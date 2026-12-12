@@ -40,7 +40,8 @@ async def bus(monkeypatch):
     hookapi._own_cache.clear()
     rows, checks, holds = [], [], {}
 
-    async def channels(client, watched):
+    def queued():
+        # what waits in the inbox's queue per channel (hookapi.queued, #812): the count of a session over NATS
         return [unread.Pending(UnreadChannel(cid), n, []) for cid, n in rows]
 
     last, own = hookapi._last, hookapi._own_posts
@@ -56,7 +57,7 @@ async def bus(monkeypatch):
             await holds["own"].wait()
         return await own(client, uid, body)
 
-    monkeypatch.setattr(unread, "channels", channels)
+    monkeypatch.setattr(hookapi, "queued", queued)
     monkeypatch.setattr(hookapi, "_last", counted_last)
     monkeypatch.setattr(hookapi, "_own_posts", held_own)
     monkeypatch.setattr(hookapi, "MIN_GAP_SEC", 0.0)
