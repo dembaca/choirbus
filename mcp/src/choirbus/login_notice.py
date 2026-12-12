@@ -88,7 +88,7 @@ def open_browser(url: str) -> bool:
 class _Notifier(Protocol):
     async def start(self) -> None: ...
 
-    async def waiting(self, grant: DeviceGrant) -> str | None: ...
+    async def waiting(self, grant: DeviceGrant) -> None: ...
 
     async def settled(self, outcome: str) -> None: ...
 
@@ -162,8 +162,8 @@ NOTICE_HOST_KEY = (
 def settle_without_bot(key: str) -> int:
     """A session decided without a bot (nobot.hold, plan B piece 14, RT-6.34): the login asks
     an earlier session with a bot left open under this session's key (copied with the kept
-    state at the latch, RT-6.2 step 9) are resolved in the bus record only, since this
-    session's DMNotifier settles none (no token: no reaction, no Mattermost call). Only asks
+    state at the latch, RT-6.2 step 9) are resolved in the bus record only: no reaction and no
+    Mattermost call, since this session has no token. Only asks
     titled ASK_TITLE; returns how many. Their Mattermost posts keep no done mark."""
     if not key:
         return 0

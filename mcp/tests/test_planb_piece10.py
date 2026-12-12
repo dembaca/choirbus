@@ -25,7 +25,7 @@ from test_planb_piece1 import _record
 from test_planb_piece6 import _att
 from test_planb_piece7 import Carrier, _world
 
-from choirbus import channel, compose, lease, natsbus, permission, requests, server
+from choirbus import channel, compose, lease, natsbus, permission, requests, server, session_file
 from choirbus.nats_port import NatsPort, NatsPortError
 from choirbus.natsbus import Attestation, NatsSettings, PersonMessage
 
@@ -41,6 +41,9 @@ class _Conn:
 
     async def notify(self, method: str, params: dict[str, Any]) -> None:
         self.sent.append((method, params))
+
+
+_REAL_NOTE = permission.note  # the fixture below stubs `permission.note`; the log tests put it back
 
 
 class World:
@@ -379,3 +382,73 @@ async def test_on_a_reply_outside_the_prompts_thread_approves_nothing(world: Wor
     await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde",
                                                              mm_root=PROMPT))
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "allow"}]
+
+
+# --- the relay log over NATS (RT-6.13 step 6) ---------------------------------------------------
+
+def _log_lines() -> list[dict[str, Any]]:
+    path = permission.log_path()
+    assert path is not None
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+@pytest.fixture
+def real_log(world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> World:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", "b" * 26)
+    session_file.state_dir().mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(permission, "note", _REAL_NOTE)
+    return world
+
+
+async def test_the_relay_over_nats_leaves_one_line_per_step_in_the_real_log(real_log: World) -> None:
+    """RT-6.13 step 6: every step of the NATS relay is a JSON line (time, id, tool, step, reason);
+    none holds the description, the preview or any of the tool's input."""
+    w = real_log
+    secret = REQUEST | {"description": "DESCRIPTION-TEXT",
+                        "input_preview": '{"command": "curl https://internal.example/TOKEN-IN-COMMAND"}'}
+    await server._permission_request(secret)  # request received, dm posted
+    w.refuse = "no single Mattermost account is bound to that person"
+    await server._permission_request(secret | {"request_id": "fghij"})  # request received, posting failed
+    w.refuse = ""
+    await server._permission_answer("mallory", PersonMessage("post", ANSWER, "mallory", text="yes abcde"))
+    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes zzzzz"))
+    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="hello"))
+    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="Yes abcde"))
+    await server._permission_request(secret | {"request_id": "klmno"})
+    await server.permissions_obsolete(w.port)  # closed at turn end
+    rows = [(r["step"], r["id"], r["reason"]) for r in _log_lines()]
+    assert rows == [
+        ("request received", "abcde", ""), ("dm posted", "abcde", "over the bridge"),
+        ("request received", "fghij", ""), ("posting failed", "fghij", "RequestError"),
+        ("verdict refused", "abcde", "not the responsible human"),
+        ("unknown id", "zzzzz", "allow for an id that is not open"),
+        ("not a verdict", "", "a direct message that is no yes or no with an id"),
+        ("verdict sent", "abcde", "allow by dembaca"),
+        ("request received", "klmno", ""), ("dm posted", "klmno", "over the bridge"),
+        ("closed at turn end", "klmno", "answered in the terminal"),
+    ]
+    lines = _log_lines()
+    assert {r["tool"] for r in lines} <= {"Bash", ""} and all(r["t"].endswith("Z") for r in lines)
+    text = permission.log_path().read_text()  # type: ignore[union-attr]
+    for hidden in ("DESCRIPTION-TEXT", "internal.example", "TOKEN-IN-COMMAND", "curl"):
+        assert hidden not in text
+
+
+async def test_a_verdict_with_no_connection_is_logged_and_an_unwritable_log_breaks_nothing(
+        real_log: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 6: `, no connection` when Claude Code's channel is gone; a log that cannot be
+    written is a warning, never a failed relay."""
+    w = real_log
+    await _prompted(w)
+    w.conn.sent.clear()
+    server._pusher.connection = None
+    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="no abcde"))
+    assert _log_lines()[-1]["reason"] == "deny by dembaca, no connection"
+
+    def broken(*a: Any, **k: Any) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(session_file, "append_private", broken)
+    await server._permission_request(REQUEST | {"request_id": "pqrst"})
+    assert server._relay.get("pqrst") is not None  # the prompt went out all the same

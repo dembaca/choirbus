@@ -1305,9 +1305,8 @@ async def reply_route(client: ChatPort, query: Mapping[str, str],
 
 
 async def upload_channel(client: ChatPort, cid: str) -> str:
-    """`cid` when a file may be uploaded there (RT-6.33 step 2): where the
-    bot's posts go, the home, a guest channel, the lobby (the channels the
-    bus watches) or a DM of the bot; anything else, a group too, is Forbidden."""
+    """`cid` when a file may be uploaded there (RT-6.33 step 2): the home, a guest channel
+    or the lobby (the channels the bus watches); anything else, a DM or a group, is Forbidden."""
     if cid in await watched(client):
         return cid
     # A DM of the bot is Mattermost's, and no session has a bot (ADR-032, B2b-3).

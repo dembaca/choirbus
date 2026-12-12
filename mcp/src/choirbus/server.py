@@ -4299,54 +4299,25 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> Non
 
 
 async def _push_intercept(item: dict[str, Any]) -> bool:
-    """A trusted human's verdict on a relayed prompt goes to Claude Code, not
-    to the agent (RT-6.13). Anyone else's `yes <id>` is data like any post, and so is
-    one marked not_approver (a person over NATS without a fresh approver record, RT-6.42)."""
-    if not item.get("from_trusted_human") or item.get("not_approver"):
+    """A `yes <id>` or `no <id>` that reaches the inbox is data like any post (RT-6.13 step 7):
+    the verdict of a relayed prompt comes over NATS from the person it went to, never through
+    the inbox. Only a verdict for an id that is not open gets the server's reply, in a DM from
+    a trusted human; nothing else is taken here (a reaction never is)."""
+    if not item.get("from_trusted_human") or item.get("not_approver") or item.get("kind") != "dm":
         return False
     post = item.get("post") or {}
     try:
+        parsed = permission.parse(slim.text_of(item))
+        if parsed is None or parsed[1] in _relay:  # an open prompt answers over NATS alone
+            return False
+        behavior, rid = parsed
         client = _get_client()
-        if item.get("kind") == "reaction":
-            rid = _relay.for_post(item.get("ask") or "")
-            if rid is None or (open_ := _relay.get(rid)) is None or open_.to:
-                return False  # a prompt the bridge DMed answers over NATS alone (plan B piece 10)
-            behavior = {"yes": "allow", "no": "deny"}.get(item.get("answer") or "")
-            if behavior is None:
-                return True  # another emoji on a prompt: a remark, no wake-up
-        else:
-            parsed = permission.parse(slim.text_of(item))
-            if parsed is None:
-                return False
-            behavior, rid = parsed
-            if (open_ := _relay.get(rid)) is not None and open_.to:
-                # A prompt the bridge DMed (plan B piece 10): its verdict comes over NATS from
-                # the person it went to, never from a post read on Mattermost (RT-6.13 step 7).
-                return False
-            if rid not in _relay:  # never sent, answered, or more than 24 h old
-                if item.get("kind") != "dm":
-                    return False  # in a channel it may be another agent's prompt
-                permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
-                text = (f"No open permission prompt `{rid}`: answered in the terminal, or more "
-                        "than 24 h old.")
-                stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
-                with unanswered.server_line():  # RT-6.2 step 2: the server's line, no answer
-                    await _posted(client, await client.post(text, root_id=post.get("id")))
-                return True
-        pending = _relay.take(rid)
-        if pending is None:  # expired since the check above
-            return True
-        await _pusher.verdict(rid, behavior)
-        who = item.get("trusted_human") or post.get("author") or "?"
-        permission.note("verdict sent", rid, pending.tool,
-                        f"{behavior} by {who}" + ("" if _pusher.connection is not None else ", no connection"))
-        word = f"{a2a.symbol(Mark.ALLOWED)} allowed" if behavior == "allow" else f"{a2a.symbol(Mark.DENIED)} denied"
-        text = f"{word} by {who} · `{rid}` sent to Claude Code; it applies unless the terminal answered first."
+        permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
+        text = (f"No open permission prompt `{rid}`: answered in the terminal, or more "
+                "than 24 h old.")
         stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
         with unanswered.server_line():  # RT-6.2 step 2: the server's line, no answer
-            await _posted(client, await client.post(text, root_id=pending.post_id))
-        asks.resolve((await identity.self_me(client)).id, pending.post_id)
-        _done_typing()
+            await _posted(client, await client.post(text, root_id=post.get("id")))
         return True
     except Exception as exc:  # noqa: BLE001 — undecided: hand it to the agent
         log.warning("permission verdict not handled: %s", exc)
@@ -4355,25 +4326,13 @@ async def _push_intercept(item: dict[str, Any]) -> bool:
 
 async def permissions_obsolete(client: ChatPort) -> None:
     """The turn ended (RT-6.13 step 5; hookapi.presence, idle or listening):
-    no prompt can still be open, the terminal answered each one left. Say so
-    under it and close it, so a late `yes <id>` gets the unknown-id reply."""
-    uid = ""
+    no prompt can still be open, the terminal answered each one left. The bridge writes
+    the line under each (RT-6.13 step 7) and a late `yes <id>` gets the unknown-id reply."""
     for rid, pending in _relay.take_all().items():
         permission.note("closed at turn end", rid, pending.tool, "answered in the terminal")
-        if pending.to:  # plan B piece 10: the bridge writes the line, never Mattermost (RT-6.13 step 7)
-            if (port := compose.nats_port_of(client)) is not None:
-                await _permission_line(port, rid, f"{a2a.symbol(Mark.DESKTOP)} Answered in the terminal · "
-                                                  f"`{rid}`: this prompt is closed.")
-            continue
-        try:
-            uid = uid or (await identity.self_me(client)).id
-            text = f"{a2a.symbol(Mark.DESKTOP)} Answered in the terminal · `{rid}`: this prompt is closed."
-            stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
-            with unanswered.server_line():  # RT-6.2 step 2: the server's line, no answer
-                await _posted(client, await client.post(text, root_id=pending.post_id))
-            asks.resolve(uid, pending.post_id)
-        except Exception as exc:  # noqa: BLE001 — a note, never fail the turn's end
-            log.info("permission prompt %s: no terminal note: %s", rid, exc)
+        if (port := compose.nats_port_of(client)) is not None:
+            await _permission_line(port, rid, f"{a2a.symbol(Mark.DESKTOP)} Answered in the terminal · "
+                                              f"`{rid}`: this prompt is closed.")
 
 
 async def serve(read_stream: Any, write_stream: Any) -> None:

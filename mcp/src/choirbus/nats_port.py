@@ -1213,16 +1213,14 @@ class NatsPort:
             return config.env("CB_MM_BOT_USERNAME")
 
     async def _on_notice(self, notice: natsbus.Notice) -> None:
-        """A theft notice from the login service (RT-6.34): a line in the terminal and, with a
-        bot, a DM to the responsible human.
+        """A theft notice from the login service (RT-6.34): a line in the terminal.
 
         Every live server of the owner reads the record, and exactly one tells - the named
         agent's if it is live, else the owner's live agent with the smallest name - so the
         owner hears it once. The teller queues the line (login_notice.theft_pending), naming the
         agent the record names; its harness shows it at each session start while the record
         lives and once at a turn end. Nothing goes to Mattermost and no told mark is kept
-        (ADR-032, B2b-3). A move is
-        only logged here; the console shows it (ADR-015)."""
+        (ADR-032, B2b-3). A move is only logged here; the console shows it (ADR-015)."""
         from . import login_notice
 
         if notice.verdict != "copied":
@@ -1237,11 +1235,11 @@ class NatsPort:
             # One teller: the named agent's server, else the smallest live name (RT-6.34).
             log.info("login notice: %s tells it", teller)
             return
-        # The state key (the bot's id, without a bot the NATS name): the told mark and the
-        # pending lines are kept under it; none known, nothing is kept (never notice-.env).
+        # The state key (the NATS name): the pending lines are kept under it; none known,
+        # nothing is kept (never theft-.env).
         try:
             me = await identity.self_key(self)
-        except Exception as exc:  # noqa: BLE001 — no key: the line in memory, no told mark, no DM
+        except Exception as exc:  # noqa: BLE001 — no key: the line in memory only
             log.info("login notice: the session's key was not read (%s)", type(exc).__name__)
             me = ""
         me = me if session_file.key_ok(me) else ""

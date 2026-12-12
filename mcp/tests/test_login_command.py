@@ -32,14 +32,6 @@ def _waiting(lg: login.Login, by: str = "link") -> login.Login:
     return lg
 
 
-class Asked(Note):
-    """A notifier that asked the responsible human by DM, as DMNotifier does."""
-
-    async def waiting(self, grant):
-        await super().waiting(grant)
-        return "approval"
-
-
 class Declines(Script):
     """Every device approval is declined until `approve` is set."""
 
@@ -93,22 +85,6 @@ def test_a_foreign_link_is_never_in_the_state():
                                             verification_uri_complete="https://evil.example/d?c=1"), 600.0
     got = login.describe(lg.state())
     assert got["state"] == "waiting" and "link" not in got and "code" not in got
-
-
-async def test_waiting_by_approval_when_the_human_was_asked_by_dm():
-    seen: list[dict[str, Any]] = []
-    lg = mk(transport=httpx.MockTransport(Script()), notifier=Asked())
-    real_poll = lg._poll
-
-    async def poll(*a: Any) -> str:
-        seen.append(login.describe(lg.state()))
-        return await real_poll(*a)
-
-    lg._poll = poll  # type: ignore[method-assign]
-    await lg.access_token()
-    assert seen[0]["state"] == "waiting" and seen[0]["by"] == "approval"
-    assert "direct message" in seen[0]["reason"]
-    assert login.describe(lg.state()) == {"state": "token", "reason": login._REASONS["token"]}
 
 
 async def test_a_decline_is_cooling_and_names_why_and_when():
@@ -644,10 +620,10 @@ class _NoBotClient:
 
 def test_off_the_bus_carries_the_login(monkeypatch):
     monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(login, "current", lambda: _waiting(mk(), by="approval"))
+    monkeypatch.setattr(login, "current", lambda: _waiting(mk()))
     out = json.loads(asyncio.run(server.bus_info()))
     assert out["on_bus"] is False
-    assert out["login"]["state"] == "waiting" and out["login"]["by"] == "approval"
+    assert out["login"]["state"] == "waiting" and out["login"]["by"] == "link"
     assert out["login"]["code"] == CODE
 
 
