@@ -658,7 +658,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #831 (B1, ADR-032 point 1): the instructions' corral sentence drops "and plan B piece" (every piece is on).
 # #831 (B2b-2): SKILL.md's crown block says the bridge shows the status, coordinator.md's mandate line names
 # the console's signed record (no pinned post).
-_MODEL_TEXT_SHA256 = "8dd29428835c817ecb06ad5ace67def726968469c64234357d758e43a335752e"
+# #831 (package C): the OpenCode plugin says "your bus name changed" (it names no bot any more).
+_MODEL_TEXT_SHA256 = "45acdc878856c027dc29822e8422186e6a56192a818a9d1f1d8e3287172ed990"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
