@@ -1764,6 +1764,11 @@ async def test_a_copy_under_the_agents_own_bot_is_dropped() -> None:
     fake.bots[ME] = "q" * 26
     fake.presence[ME] = "online"
     assert await port.mirrored(_by(inner, "e" * 26, "q" * 26, 12, "mine"))
+    # a prop that names another home, or no NATS post at all, is no copy (even under Alice's bot)
+    elsewhere = _by(inner, "q" * 26, ALICE_BOT, 3, "other home")
+    elsewhere = dataclasses.replace(elsewhere, props={"x_nats_id": "n1:elsewhere:3"})
+    junk = dataclasses.replace(elsewhere, id="x" * 26, props={"x_nats_id": "not-an-id"})
+    assert not await port.mirrored(elsewhere) and not await port.mirrored(junk)
 
 
 async def test_a_person_with_the_agent_bots_username_is_no_copy() -> None:
