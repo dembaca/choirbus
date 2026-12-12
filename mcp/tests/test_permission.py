@@ -349,10 +349,9 @@ async def test_the_dm_holds_nothing_unread_after_prompt_and_verdict(relay, monke
     """RT-6.13, RT-6.2 step 1: the bot's own prompt and verdict posts, and the
     human's intercepted answer reaches no inbox, so nothing would collect them:
     the Stop hook drained an empty inbox every turn. Each of these posts is
-    handled: the read watermark passes it, and Mattermost's display is cleared."""
+    handled: the read watermark passes it."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     c, _ = relay
-    viewed = []
     made = []
 
     async def post(message, channel_id=None, root_id=None, props=None):
@@ -360,23 +359,15 @@ async def test_the_dm_holds_nothing_unread_after_prompt_and_verdict(relay, monke
         made.append(post_of({"id": PROMPT, "channel_id": DM, "create_at": 1000 + len(made)}))
         return made[-1]
 
-    async def view_channel(cid):
-        viewed.append(cid)
-
     inbox = WebSocketInbox(client=c, source=FakeEvents())  # connected
     inbox._bot_user_id = "b" * 26
     monkeypatch.setattr(c, "post", post, raising=False)
-    c.view_channel = view_channel
     monkeypatch.setattr(server, "_inbox", inbox)
     await server._permission_request(REQUEST)
-    assert viewed == [DM]
     assert await server._push_intercept(_item("yes abcde"))
-    assert viewed == [DM, DM]
     assert await server._push_intercept(_item("yes fghij"))  # no such prompt: the note is a post too
-    assert viewed == [DM, DM, DM]
     await server._permission_request(REQUEST)
     await server.permissions_obsolete(c)  # the turn's end note too (step 5)
-    assert viewed == [DM, DM, DM, DM, DM]
     assert watermark.at("b" * 26, DM) == made[-1].create_at
 
 

@@ -112,7 +112,6 @@ async def test_a_dm_counts_others_posts_a_channel_those_for_me(mm, client):
     mm.channel(DM, "D", total=5, seen=2, posts=[post("d1", "hi"), post("d2", "there")])
     mm.channel(CHAN, total=40, mentions=1, posts=[
         post("c1", "@agent-me look"), post("c2", "just talk"), post("c3", "@agent-mex no")])
-    mm.channel(QUIET, total=9, mentions=3, posts=[post("q1", "@agent-me old", at=BORN - 5)])
     assert await pending(client) == [(DM, 2), (CHAN, 1)]
     assert [cid for cid, _ in mm.read] == [DM, CHAN]
 
@@ -172,8 +171,9 @@ async def test_posts_for_all_agents_count_without_a_mention(mm, client, tmp_path
     assert mm.read == [(CHAN, mark)]
 
 
-async def test_reads_a_day_back_at_most_and_never_before_the_bot(mm, client):
-    mm.born = now_ms(-3 * 86400)
+async def test_reads_a_day_back_at_most(mm, client):
+    """No session has a Mattermost account to date (ADR-032): the floor is a day back."""
+    mm.born = now_ms(-3 * 86400)  # no longer read: an old account is no floor
     mm.channel(CHAN, total=1, posts=[post("p1", props=ALL, at=now_ms(-2 * 86400))],
                last=now_ms(-2 * 86400))
     mm.channel(DM, "D", posts=[post("d1", "hi")])
@@ -182,7 +182,7 @@ async def test_reads_a_day_back_at_most_and_never_before_the_bot(mm, client):
     mm.born, mm.read[:] = now_ms(-60), []
     client._me = None
     await pending(client)
-    assert mm.read == [(DM, mm.born)]
+    assert mm.read and abs(mm.read[0][1] - now_ms(-86400)) < 5000
 
 
 async def test_detail_counts_an_agents_fyi_posts_for_me(mm, client):

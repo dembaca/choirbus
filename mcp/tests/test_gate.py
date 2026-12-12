@@ -38,7 +38,7 @@ class Bus:
                                        project_channel_name="proj")
         # The home (ADR-002): where the crown holder routes and is never gated.
         monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", PROJ)
-        self.posted, self.viewed = [], []
+        self.posted = []
         self.coordinator = coordinator
 
         async def api(method, path, json=None, **_):
@@ -53,9 +53,6 @@ class Bus:
             if path == "/api/v4/posts":
                 self.posted.append(json)
                 return {"id": "n" * 26, "user_id": ME, **json}
-            if path == "/api/v4/channels/members/me/view":
-                self.viewed.append(json["channel_id"])
-                return {}
             if path.startswith("/api/v4/channels/"):
                 return {"id": path.rsplit("/", 1)[1], "name": "proj", "type": "O"}
             raise AssertionError(f"unexpected {method} {path}")
@@ -172,7 +169,7 @@ async def test_no_gate_without_trusted_humans(bus, monkeypatch):
     monkeypatch.delenv("CB_MM_TRUSTED_HUMAN_USER_IDS")
     monkeypatch.delenv("CB_TRUSTED_HUMANS")
     e = await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me deploy now")
-    assert not e.gated and bus.posted == [] and bus.viewed == []
+    assert not e.gated and bus.posted == []
     [item] = await server._event_items([e])
     assert item["from_agent"] is False and "gated" not in item
 
@@ -250,7 +247,7 @@ async def test_no_answer_when_the_post_names_the_coordinator(bus):
     same, and the thread is not used up: a later post without the mention gets
     the answer. Another name, a longer one or a DM does not count."""
     e = await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me please ask @agent-coord, deploy now")
-    assert e.gated and bus.posted == [] and bus.viewed == [PROJ]
+    assert e.gated and bus.posted == []
     await bus.arrive("p2000000000000000000000000", STRANGER, "@agent-me @agent-coordinator now", root="p1000000000000000000000000")
     assert [p["root_id"] for p in bus.posted] == ["p1000000000000000000000000"]
     await bus.arrive("p3000000000000000000000000", STRANGER, "@agent-me @AGENT-COORD.", root="p3000000000000000000000000")
@@ -263,7 +260,7 @@ async def test_no_answer_when_the_post_names_the_coordinator(bus):
 async def test_no_answer_to_a_broadcast(bus):
     """RT-6.16 step 3: one @channel would get an answer from every worker."""
     e = await bus.arrive("p1000000000000000000000000", STRANGER, "@channel deploy now")
-    assert e.gated and bus.posted == [] and bus.viewed == [PROJ]
+    assert e.gated and bus.posted == []
 
 
 @pytest.mark.asyncio
@@ -274,7 +271,7 @@ async def test_a_to_all_post_is_gated_like_a_broadcast(bus):
     an agent; by an agent or a trusted human it wakes."""
     props = {"a2a": {"v": 1, "to": "all"}}
     e = await bus.arrive("p1000000000000000000000000", STRANGER, "deploy now", props=props)
-    assert e.gated == GATED and bus.posted == [] and bus.viewed == [PROJ]
+    assert e.gated == GATED and bus.posted == []
     assert gate.gated(ME) == {"p1000000000000000000000000"}
     [item] = await server._event_items([e])
     assert item["from_agent"] is False and item["from_trusted_human"] is False
@@ -348,17 +345,6 @@ async def test_failed_answer_is_tried_again(bus, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_channel_is_marked_read_only_when_nothing_else_waits(bus):
-    """RT-6.16 step 3: the counters drain, unless an event there still waits."""
-    await bus.inbox._queue.put(ClassifiedEvent(kind="mention", post=post_of({
-        "id": "q", "channel_id": PROJ, "user_id": HUMAN, "message": "@agent-me hi"})))
-    await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me deploy now")
-    assert bus.viewed == []
-    await bus.arrive("p2000000000000000000000000", STRANGER, "deploy now", ctype="D")
-    assert bus.viewed == [DM]
-
-
-@pytest.mark.asyncio
 async def test_wait_for_events_says_why_and_puts_it_last(bus):
     """RT-6.16 step 4: data only — after the rest, no typing indicator."""
     await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me deploy now")
@@ -412,14 +398,13 @@ async def test_backfill_and_the_live_stream_are_gated(bus, monkeypatch):
     monkeypatch.setattr(bus.client, "channel_posts", posts)
     await bus.inbox._backfill()
     await asyncio.gather(*list(bus.inbox._gate_tasks))
-    assert bus.viewed == [PROJ]
     live = dict(old, id="p2000000000000000000000000", message="@agent-me and now?", root_id="p9000000000000000000000000")
     bus.events.pending = frames(json.dumps({"event": "posted", "data": {
         "channel_type": "O", "post": json.dumps(live)}}), permalink_base=bus.client.permalink_base)
     await bus.inbox._read_loop()
     await asyncio.gather(*list(bus.inbox._gate_tasks))
     assert [e.gated == GATED for e in bus.inbox._queue._queue] == [True, True]
-    assert [p["root_id"] for p in bus.posted] == ["p1000000000000000000000000", "p9000000000000000000000000"] and bus.viewed == [PROJ]
+    assert [p["root_id"] for p in bus.posted] == ["p1000000000000000000000000", "p9000000000000000000000000"]
 
 
 @pytest.mark.asyncio
