@@ -177,7 +177,6 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_lease, "_stepped_aside", set())
     # Plan B piece 9: the status the presence states, and the warning about piece 2.
     monkeypatch.setattr(_lease, "_shown", None)
-    monkeypatch.setattr(_lease, "_mirror_warned", set())
     # What the attestation code remembers per process (RT-6.24).
     from choirbus import askroute, attest, debug, lease, life, mandate, owners, receipt, usage
 

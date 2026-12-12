@@ -920,26 +920,17 @@ def _rfc3339(epoch: int) -> str:
 # The status this server would show, as its presence states it for the bridge (home, emoji,
 # text, until, crown); None while the agent is offline or nothing was shown yet.
 _shown: dict[str, Any] | None = None
-_mirror_warned: set[str] = set()
 
 
 def status_mirrored(name: str) -> bool:
     """Plan B piece 9 (RT-6.6 step 1): the home `name` runs over NATS with a NATS side and
-    its switch `planb.on(9, name)` is on, so the bridge shows this agent's status, presence
+    its switch always on (ADR-032) is on, so the bridge shows this agent's status, presence
     and crown under the agent's bridge bot (RT-6.44) and this server writes none of them to
     Mattermost; the bus line of the header goes to the bridge too (step 7). It needs the
     roster from NATS (piece 2): the registrar bot's status carries the link today (RT-6.37),
     so with piece 2 off the status stays on the registrar's bot, logged once. A switch that
-    cannot be read is off (planb.on), so nothing moves by doubt."""
-    if not name or not is_nats_home(name) or _nats_source is None or not bool(name):
-        return False
-    if bool(name):
-        return True
-    if name not in _mirror_warned:
-        _mirror_warned.add(name)
-        log.warning("plan B piece 9 is on in ~%s but piece 2 is not: the status stays on the "
-                    "registrar's bot (it carries the link, RT-6.37)", name)
-    return False
+    cannot be read is off (always on, ADR-032), so nothing moves by doubt."""
+    return bool(name) and is_nats_home(name) and _nats_source is not None
 
 
 def presence_shown() -> dict[str, Any] | None:
@@ -1315,7 +1306,7 @@ def live_home(user: ChannelUser) -> str | None:
 def nats_roster_on(name: str) -> bool:
     """The roster of the home `name` comes from NATS (plan B piece 2, RT-6.37 step 6): the
     home runs over NATS and the switch is on for it."""
-    return bool(name) and is_nats_home(name) and _nats_source is not None and bool(name)
+    return bool(name) and is_nats_home(name) and _nats_source is not None
 
 
 def own_name() -> str:

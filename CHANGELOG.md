@@ -110,6 +110,8 @@ For the release entry (`Needs:` lines go there, not here):
 - **`planb.py` is gone from the MCP server** (ADR-032 point 1, #831, part B2b-1): its callers answer as
   every piece being on, with no switch read; `natsbus.MAX_PIECE` bounds a bridge signal's pieces.
   The older hosts' rows load a sibling module today's package no longer has from their own tag.
+  The dead branches the constant answers left are folded (`mandate.switches`, `NatsPort`'s switch
+  wait and `_read_home_id`, `lease.status_mirrored`).
 - **The hosts read the login service's anchor record, and take the bridge's bot record on its word**
   (ADR-032 point 4, #831, part 2a of package B, after #842): `<presence>.anchor.<token>.v1` is
   decoded strictly (the newest token wins, at most 15 min from its write) and carries the approver
@@ -150,6 +152,10 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Fixed
 
+- **A start whose channel record comes late is tried again, and the person is told** (#831, B2b-1):
+  since every piece is on a start waits for the login service's channel record; one that does not
+  come is no wrong setting, so the start retries (`_RecordLate`) and the start stage `nats` says
+  so meanwhile, as for a login the login service refused.
 - **A member of the bus's group who has no home yet can open the console** (release blocker found
   by the quick start smoke, row 14): the console took only a person the directory already knew,
   but a member without a home cannot log an agent in (#863), so nobody could start. The first
