@@ -42,6 +42,12 @@ BOT = "u" * 26
 WORK = "c" * 26
 
 
+# The chat the status of the running test is shown on (see conftest: _show_by_bridge).
+ACTIVE: FakeChat | None = None
+# lease.status_mirrored as it is (conftest swaps it for tests that have only the chat fake).
+REAL_MIRRORED: Any = None
+
+
 class FakeChat:
     """A ChatPort for tests: a bot, its work channel, posts, people, reactions.
 
@@ -85,6 +91,8 @@ class FakeChat:
                  attestations: Mapping[str, str] | None = None,
                  people: Mapping[str, str] | None = None, channel: str = "agents",
                  channels: Iterable[UnreadChannel] = (), post_id: str = "new") -> None:
+        global ACTIVE
+        ACTIVE = self
         self.me = Me(id=uid, username=username, raw={"id": uid, "username": username})
         self.created = created
         # As given; a test may change them, they are read as Post and Reaction.
@@ -280,16 +288,6 @@ class FakeChat:
     async def view_channel(self, channel_id: str) -> None:
         self.viewed.append(channel_id)
 
-    async def channel_header(self, channel_id: str) -> str:
-        return self.header
-
-    async def set_channel_header(self, channel_id: str, header: str) -> None:
-        self.header = header
-
-    async def custom_emoji(self, name: str) -> bool:
-        self.emoji_asked.append(name)
-        return name in self.emojis
-
     async def channel_users(self, channel_id: str) -> list[ChannelUser]:
         return list(self.members)
 
@@ -303,13 +301,20 @@ class FakeChat:
     async def presences(self, user_ids: list[str]) -> dict[str, str]:
         return {i: self.presence[i] for i in user_ids if i in self.presence}
 
-    async def set_presence(self, user_id: str, status: str) -> None:
-        self.presence[user_id] = status
-
-    async def set_custom_status(self, emoji: str, text: str, expires_at: str) -> None:
-        """Kept as Mattermost keeps it, and shown on the own member row."""
-        self.status = {"emoji": emoji, "text": text, "duration": "date_and_time",
-                       "expires_at": expires_at}
+    def _shown_by_the_bridge(self, shown: dict[str, Any] | None) -> None:
+        """The status this server states for its presence (plan B piece 9, lease._show_by_bridge):
+        the bridge shows it as the status here, the crown by the claims (RT-6.38), and on the own
+        member row."""
+        if shown is None:
+            self.status = None
+            self.members = [ChannelUser(m.id, m.username, m.create_at, custom_status={})
+                            if m.id == self.me.id else m for m in self.members]
+            return
+        crowned = bool(shown.get("crown"))
+        self.status = {"emoji": "crown" if crowned else shown["emoji"],
+                       "text": f"coordinator · {shown['text']}" if crowned else shown["text"],
+                       "duration": "date_and_time",
+                       "expires_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(shown["until"])))}
         self.members = [ChannelUser(m.id, m.username, m.create_at, custom_status=self.status)
                         if m.id == self.me.id else m for m in self.members]
 
@@ -351,9 +356,6 @@ class FakeChat:
         if isinstance(got, BaseException):
             raise got
         return got
-
-    async def clear_custom_status(self) -> None:
-        self.status = None
 
     async def post(self, message: str, *, channel_id: str | None = None,
                    root_id: str | None = None, props: dict[str, Any] | None = None,
@@ -424,13 +426,6 @@ class FakeChat:
         """The content handed in self.contents[(id, preview)], cut at limit + 1."""
         self.calls.append(("preview" if preview else "file", limit, None))
         return self.contents[(file_id, preview)][:limit + 1]
-
-    async def pinned_posts(self, channel_id: str) -> list[Post]:
-        """`pinned` (RT-6.26 step 1), or the exception it holds; counted."""
-        self.pinned_reads += 1
-        if isinstance(self.pinned, BaseException):
-            raise self.pinned
-        return [p if isinstance(p, Post) else post_of(p) for p in self.pinned]
 
     async def reactions(self, post_id: str) -> list[Reaction]:
         return [r if isinstance(r, Reaction) else reaction_of(r) for r in self.reacts.get(post_id, [])]

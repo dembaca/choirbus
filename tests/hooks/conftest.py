@@ -128,11 +128,14 @@ class FakeMattermost:
         self.dm_posts = [{"id": f"dm{i}", "user_id": OWNER, "channel_id": dm,
                            "create_at": at + i + 1, "message": f"hi {i}"} for i in range(n)]
 
-    def custom_status(self) -> dict | None:
-        for method, path, body in reversed(self.writes):
-            if path == "/api/v4/users/me/status/custom":
-                return body if method == "PUT" else None
-        return None
+
+
+def presence_of(run) -> dict[str, str]:
+    """What the MCP server keeps of the agent's state (`presence-<uid>.env`: STATE, LABEL): the
+    status itself goes to the bridge in the presence over NATS, never to Mattermost (ADR-032,
+    #831); {} while the server has written none (offline)."""
+    f = run.state_dir / f"presence-{ME}.env"
+    return dict(ln.split("=", 1) for ln in f.read_text().splitlines()) if f.exists() else {}
 
 
 def _handler(fake: FakeMattermost):
