@@ -887,9 +887,33 @@ class NatsPort:
         # (anchor, message), for the permission relay's verdict; nothing else reads the lane.
         self.on_permission: Callable[[str, natsbus.PersonMessage], Awaitable[None]] | None = None
         self._piece10_seen = False  # piece 10 read on once in this session (permission_undecided)
+        # The session's channel names (B2b-3): this port's own, taken once from the adapter that
+        # was built from CB_MM_CHANNEL, CB_MM_PROJECT_CHANNEL and the guests; read from here on.
+        self._work_name = str(getattr(inner, "work_channel_name", "") or "")
+        self._lobby_name = str(getattr(inner, "channel_name", "") or "")
+        self._project_name = str(getattr(inner, "project_channel_name", "") or "")
+        self._guest_names: tuple[str, ...] = tuple(getattr(inner, "guest_channel_names", ()) or ())
         # The adapter's guest list leaves the lobby out by this port's id of it (piece 12).
         if hasattr(inner, "lobby_lookup"):
             inner.lobby_lookup = self.lobby_channel_id
+
+    @property
+    def work_channel_name(self) -> str:
+        """The home's name (the first CB_MM_PROJECT_CHANNEL entry, else CB_MM_CHANNEL)."""
+        return self._work_name
+
+    @property
+    def channel_name(self) -> str:
+        """The lobby's name (CB_MM_CHANNEL)."""
+        return self._lobby_name
+
+    @property
+    def project_channel_name(self) -> str:
+        return self._project_name
+
+    @property
+    def guest_channel_names(self) -> tuple[str, ...]:
+        return self._guest_names
 
     def __getattr__(self, name: str) -> Any:
         if name in ("inner", "__setstate__"):
@@ -998,7 +1022,7 @@ class NatsPort:
                     await self._wait_switch()
                     if self._piece1():
                         await self.resolve()  # the channel record of the credential (RT-6.39 step 6)
-                        work = self.inner.work_channel_name.lower()
+                        work = self.work_channel_name.lower()
                         if not self.home_id and work in self._homes:
                             self.home_id = (await self.resolve()).get(work, "")
                     else:  # the switch is read now (or counts as off): Mattermost's ids as before
@@ -1062,12 +1086,9 @@ class NatsPort:
                      type(exc).__name__)
 
     async def work_channel_id(self) -> str:
-        """The work channel's id: the adapter's (Mattermost, or the id CB_MM_PROJECT_CHANNEL_ID
-        or CB_MM_CHANNEL_ID names), as before; without a Mattermost bot (identity.bot_less, plan B
-        piece 14c-2a) the channel directory's (piece 1, RT-6.39 step 6), no Mattermost call."""
-        if not identity.bot_less(self):
-            return str(await self.inner.work_channel_id())
-        got = await self._directory_id(self.inner.work_channel_name.strip().lstrip("~").lower())
+        """The work channel's id: the channel directory's (piece 1, RT-6.39 step 6), no
+        Mattermost call."""
+        got = await self._directory_id(self.work_channel_name.strip().lstrip("~").lower())
         self.home_id = self.home_id or got
         return got
 
@@ -1121,7 +1142,7 @@ class NatsPort:
         # it was not granted, and for the lobby name the setting that decides it.
         ids = getattr(bus, "channel_ids", None)
         granted = ids() if callable(ids) else None
-        lobby = (getattr(self.inner, "channel_name", "") or "").strip().lstrip("~").lower()
+        lobby = (self.channel_name or "").strip().lstrip("~").lower()
         for ch in self._open(chans):
             if ch not in on_nats:
                 return f"~{ch} does not run over NATS"
@@ -1502,8 +1523,6 @@ class NatsPort:
                  ", ~".join(sorted(self._extra_ids())) or "-",
                  f"; ~{', ~'.join(sorted(self._closed12))} not reachable (no id in the channel record)"
                  if self._closed12 else "")
-        with contextlib.suppress(Exception):
-            self.inner.forget_guests()
         bot = identity.key_now(self)  # the bot, without one the NATS name (piece 14c-2a)
         if bot:
             self._tell(MembershipEvent(user_ids=(bot,), name="planb_piece12"))
@@ -1533,7 +1552,7 @@ class NatsPort:
         if cid:
             return cid
         if identity.bot_less(self):
-            n = (channel_name or self.inner.work_channel_name).strip().lstrip("~").lower()
+            n = (channel_name or self.work_channel_name).strip().lstrip("~").lower()
             known = {} if team_name else await self.resolve()
             if n in known:
                 return known[n]
@@ -1566,39 +1585,21 @@ class NatsPort:
         return await self.inner.lobby_channel_id()
 
     async def guest_channel_ids(self) -> set[str]:
-        """The adapter's (the bot's Mattermost memberships, RT-6.22 step 1), plus the guests
-        over NATS (piece 12) by the directory's ids; the lobby and a channel switched on but
-        not reachable are none of them. Without piece 12 the adapter's, unchanged. Without a
-        Mattermost bot (plan B piece 14c-2b) no Mattermost memberships: the NATS guests alone."""
-        extra = self._extra_ids()
-        bot_less = identity.bot_less(self)
-        if not extra and not self._closed12 and not bot_less:
-            return set(await self.inner.guest_channel_ids())
-        try:
-            got = set() if bot_less else set(await self.inner.guest_channel_ids())
-        except Exception as exc:  # noqa: BLE001 — the Mattermost guests are left out, not ours
-            log.warning("could not read the guest channels on Mattermost: %s", exc)
-            got = set()
-        if self._closed12:
-            await self._closed_by_name()
-            got -= self._closed_ids
+        """The guests over NATS (piece 12) by the directory's ids, the lobby and a channel
+        switched on but not reachable left out (RT-6.22 step 1). No Mattermost memberships: the
+        session has no bot."""
         lobby = self._s.lobby_channel if self._s.lobby else ""
-        got |= {cid for ch, cid in extra.items() if ch != lobby}
-        got -= {cid for ch, cid in extra.items() if ch == lobby}
-        return got
+        return {cid for ch, cid in self._extra_ids().items() if ch != lobby}
+
+    def forget_guests(self) -> None:
+        """The guests are read from the directory's ids at every call: nothing is kept."""
 
     async def _closed_by_name(self) -> None:
-        """The Mattermost ids of the channels switched on but not reachable, from the bot's
-        memberships by name (and CB_MM_CHANNEL_ID for the lobby): their events are dropped."""
+        """The Mattermost id of the lobby when it is switched on but not reachable
+        (CB_MM_CHANNEL_ID): its events are dropped."""
         lobby_id = config.env("CB_MM_CHANNEL_ID")
         if self._s.lobby and self._s.lobby_channel in self._closed12 and _ID.fullmatch(lobby_id):
             self._closed_ids.add(lobby_id)
-        try:
-            rows = await self.inner.member_channels()
-        except Exception as exc:  # noqa: BLE001 — what is known stays
-            log.info("nats: memberships not read for the unreachable channels: %s", type(exc).__name__)
-            return
-        self._closed_ids |= {r.channel_id for r in rows if r.name.lower() in self._closed12}
 
     async def _closed_channel(self, channel_id: str | None) -> bool:
         """Whether this Mattermost channel id is a guest or the lobby switched on to NATS but
@@ -2006,8 +2007,8 @@ class NatsPort:
                 continue
             if planb.on(1, name):
                 ids[name] = await self._directory_id(name)
-            elif name == self.inner.work_channel_name.lower():
-                ids[name] = await self.inner.work_channel_id()
+            elif name == self.work_channel_name.lower():
+                ids[name] = await self.work_channel_id()
             else:
                 ids[name] = await self.inner.get_channel_id(name)
         closed: set[str] = set()
@@ -3145,8 +3146,8 @@ class NatsPort:
                     self._people_ids[ch] = got[ch]
                 elif ch in (await self.resolve()):
                     self._people_ids[ch] = (await self.resolve())[ch]
-                elif ch == self.inner.work_channel_name.lower():
-                    self._people_ids[ch] = await self.inner.work_channel_id()
+                elif ch == self.work_channel_name.lower():
+                    self._people_ids[ch] = await self.work_channel_id()
                 else:
                     self._people_ids[ch] = await self.inner.get_channel_id(ch)
             except Exception as exc:  # noqa: BLE001 — not known now: its people stay on Mattermost
@@ -5446,7 +5447,7 @@ class NatsPort:
 
     def nats_home(self) -> str:
         """The session's home as a NATS name, '' when it is not one of this port's homes."""
-        name = self.inner.work_channel_name.strip().lstrip("~").lower()
+        name = self.work_channel_name.strip().lstrip("~").lower()
         return name if name in (self._homes or ()) else ""
 
     def goal_record(self, home: str) -> dict[str, Any] | None:

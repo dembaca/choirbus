@@ -1693,6 +1693,16 @@ async def _elected(client: ChatPort, uid: str, rows: list[dict[str, Any]]) -> bo
     return bool(ids) and ids[0] == uid
 
 
+async def _home_id_or_empty(client: ChatPort) -> str:
+    """The home's id, the directory's (B2b-3): '' while the bus is not up, which _command_nats
+    answers as "cannot be read now" (RT-6.38 step 2) instead of failing before it."""
+    try:
+        return await home_id(client)
+    except Exception as exc:  # noqa: BLE001 — the view is unknown, answered by the caller
+        log.debug("lease: the home's id not read: %s", exc)
+        return ""
+
+
 async def _command(client: ChatPort, action: str, passed: list[bool] | None = None, to: str = "") -> str:
     uid = await _user_id(client)
     if not session_file.key_ok(uid):  # a bot id or, without a bot, the NATS name (piece 14c-2a)
@@ -1700,9 +1710,9 @@ async def _command(client: ChatPort, action: str, passed: list[bool] | None = No
     now = int(time.time())
     state = _coord(uid)
     crown, pending, yield_until = (state.get(k, 0) for k in ("CROWN_UNTIL", "PENDING", "YIELD_UNTIL"))
-    cid = await home_id(client)
     if is_nats_home(client.work_channel_name):
-        return await _command_nats(client, action, passed, uid, cid, to)
+        return await _command_nats(client, action, passed, uid, await _home_id_or_empty(client), to)
+    cid = await home_id(client)
     if action == "tick":
         await _render(client)
         # Re-read: the renewal may have let an idle crown run out.
