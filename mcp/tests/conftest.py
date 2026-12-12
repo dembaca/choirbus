@@ -144,6 +144,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     from choirbus import startstage as _startstage
 
     monkeypatch.setattr(_startstage, "_entries", {})
+    monkeypatch.setattr(_startstage, "_notes", [])  # a stop noted by an earlier test is not this one's
     # The NATS link tag a started port registers for the status (RT-6.37).
     from choirbus import lease as _lease
 
