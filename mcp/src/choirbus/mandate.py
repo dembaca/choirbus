@@ -48,7 +48,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, attest, gate, lease, owners, planb, release, stats
+from . import a2a, attest, gate, lease, owners, release, stats
 from .ids import _ID, NATS_POST
 from .model import CrownNotKnown, Mark, NoMandateEndpoint, Post
 
@@ -230,15 +230,15 @@ def switches(client: ChatPort) -> bool | None:
     expected = False
     try:
         expected = nats_port_of(client) is not None
-        if expected and not planb.forced(PIECES) and not (planb.attached() and planb.known()):
+        if expected and not True and not (True and True):
             return None
         home = client.work_channel_name.strip().lstrip("~").lower()
-        if home and planb.undecided(home, PIECES):
+        if home and False:
             return None
-        return bool(home) and all(planb.on(p, home) for p in PIECES)
+        return bool(home) and all(bool(home) for p in PIECES)
     except Exception as exc:  # noqa: BLE001 — in doubt: not known where a source is expected
         log.info("mandate: the plan B switches were not read (%s)", type(exc).__name__)
-        return None if expected or planb.attached() else False
+        return None if expected or True else False
 
 
 def records_only(client: ChatPort) -> bool:

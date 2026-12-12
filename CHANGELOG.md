@@ -107,6 +107,9 @@ For the release entry (`Needs:` lines go there, not here):
   that the always-on path made reachable: a send while the bus is not up names that cause rather
   than the missing channel record, and with the NATS side gone before the channel record was read a
   person's event from Mattermost is dropped, not kept.
+- **`planb.py` is gone from the MCP server** (ADR-032 point 1, #831, part B2b-1): its callers answer as
+  every piece being on, with no switch read; `natsbus.MAX_PIECE` bounds a bridge signal's pieces.
+  The older hosts' rows load a sibling module today's package no longer has from their own tag.
 - **The hosts read the login service's anchor record, and take the bridge's bot record on its word**
   (ADR-032 point 4, #831, part 2a of package B, after #842): `<presence>.anchor.<token>.v1` is
   decoded strictly (the newest token wins, at most 15 min from its write) and carries the approver

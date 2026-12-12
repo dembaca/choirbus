@@ -616,11 +616,8 @@ async def test_the_file_names_the_state_key_for_the_sweep(api, monkeypatch):
     """RT-6.1 step 7, RT-6.2 step 9: once the kept state is keyed by the NATS name, the
     endpoint file names it (CB_STATE_KEY), so choirbus-sweep.sh keeps that name's files while
     the server runs, whichever bot it runs as; before that the file names none."""
-    from choirbus import planb
-
     monkeypatch.setattr(session_file, "_nats_name", None)
     monkeypatch.setattr(session_file, "_key_listener", None)
-    monkeypatch.setattr(planb, "on", lambda piece, home: True)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-key")
     a, h = await api(FakeClient(), write_file=True)
     f = hookapi.file_path()
