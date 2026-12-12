@@ -1160,16 +1160,6 @@ STATUS_MAX = 100
 _HOME = " · ~"
 _LINK = " · ⇄"
 
-# The link to the agent's NATS name (RT-6.37), set by the NATS port: a function
-# returning the tag to show, "" for none. Without a NATS home there is none.
-_nats_link: Callable[[], str] | None = None
-
-
-def use_nats_link(fn: Callable[[], str] | None) -> None:
-    global _nats_link
-    _nats_link = fn
-
-
 def _tail(home: str, link: str) -> str:
     """What status texts never lose: the link segment, then the home."""
     return (f"{_LINK}{link}" if link else "") + (f"{_HOME}{home}" if home else "")

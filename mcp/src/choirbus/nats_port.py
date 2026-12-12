@@ -969,7 +969,6 @@ class NatsPort:
                 except BaseException:
                     await bus.stop()
                     raise
-                lease.use_nats_link(partial(_tag_of, bus))
                 await self._announce_membership(bus)
                 await self._theft_load()
                 if self._closed12:
@@ -1299,8 +1298,6 @@ class NatsPort:
         self.fail(exc)
 
     async def stop(self) -> None:
-        if self._bus is not None:
-            lease.use_nats_link(None)  # a stopped bus links nothing any more
         bus, self._bus = self._bus, None
         for t in [*self._catching_up, *([self._watch] if self._watch is not None else []),
                   *([self._homes_task] if self._homes_task is not None else [])]:
@@ -5393,10 +5390,6 @@ class NatsPort:
             return await self.inner.is_member(channel_id, user_id)
         name = await self.nats_name(channel_id)
         return name is not None and any(p.user_id == user_id for p in self._posts.get(name, {}).values())
-
-
-def _tag_of(bus: BusLike) -> str:
-    return natsbus.link_tag(bus.name)
 
 
 def _tell_retry(exc: BaseException) -> None:

@@ -659,7 +659,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the console's signed record (no pinned post).
 # #831 (B2b-4): session_start registers no bot (answers no_bot or refuses), session_end closes the inbox only.
 # #831 (B2b-4): the instructions and SKILL.md say no bot registers (the bot-handed-in and sandbox variants go).
-_MODEL_TEXT_SHA256 = "f1ac1f9b96293ab8992bd055cdda20d78d7423e58ffd02f7bf4c39d4cae97f43"
+# #813 (RT-6.12 step 7): SKILL.md says a waking post gets its 👀 once its agent has it.
+_MODEL_TEXT_SHA256 = "f53e5a0ccfcca2096ae7c1ae869753888c09c7823233679a939384934404a2bc"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

@@ -148,7 +148,6 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # The NATS link tag a started port registers for the status (RT-6.37).
     from choirbus import lease as _lease
 
-    monkeypatch.setattr(_lease, "_nats_link", None)
     # The home over NATS and its NATS side that compose registers (RT-6.38).
     monkeypatch.setattr(_lease, "_nats_home", "")
     monkeypatch.setattr(_lease, "_nats_source", None)
