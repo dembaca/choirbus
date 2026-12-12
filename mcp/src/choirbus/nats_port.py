@@ -1,14 +1,13 @@
 """A home that runs over NATS (RT-6.36, ADR-014 points 3 and 16).
 
-`NatsPort` wraps the Mattermost adapter (the BusClient) and a `natsbus.NatsBus`.
-For the channels of a home named in CB_NATS_HOMES the agents' posts, threads and
-reactions go over NATS, and the roster and presence (plan B piece 2, RT-6.37), DMs between
-agents (piece 3), trust (piece 4, RT-6.41) and asks for people (piece 6, RT-6.11) too where
-the home's switch has them on; people see the agents' posts in Mattermost only through the
-bridge's copies (RT-6.44). What a piece left off keeps stays the adapter's, handed on
-unchanged: people's posts and reactions arrive over the Mattermost WebSocket unless the
-bridge signals the channel (see "People over NATS" below), and headers, pinned posts,
-files, status and users are read there. The agents' tools do not change. The crown of the
+`NatsPort` is the chat port of a session with a home over NATS (ADR-032): it wraps a
+`natsbus.NatsBus`, holds no Mattermost bot and makes no Mattermost call; what Mattermost once
+answered for the session is answered from NATS state (the channel record, the bridge's bot records,
+the login service's attestations) or refused with a text. The agents' posts, threads and reactions go
+over NATS, and so do the roster and presence (RT-6.37), DMs between agents (RT-6.36 step 7), trust
+(RT-6.41) and asks for people (RT-6.11); people see the agents' posts in Mattermost only through the
+bridge's copies (RT-6.44), and their posts and reactions arrive over NATS from the bridge (see "People
+over NATS" below). The agents' tools do not change. The crown of the
 home is the claim order on the NATS bus, its status on Mattermost only the mirror
 (crown_view, claim: RT-6.38). An agent's text goes out as people will read it in the
 bridge's copy: links.send's misleading-link guard and table fix (RT-6.15, #599, for_people).
@@ -135,7 +134,7 @@ from collections.abc import Set as AbstractSet
 from datetime import datetime, timezone
 from functools import partial
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
+from typing import Any, NamedTuple, Protocol, cast
 
 from . import (
     a2a,
@@ -170,9 +169,6 @@ from .natsbus import (
     closed_text,
 )
 from .port import AttestedCircle
-
-if TYPE_CHECKING:
-    pass
 
 log = logging.getLogger(__name__)
 
@@ -477,8 +473,6 @@ def parse_dm_id(value: str) -> int | None:
     return dm_seq(value)
 
 
-# How long a bot id that a presence states and Mattermost lacks is not asked again (bot_rows,
-# #402): the adapter's PEER_TTL_SEC for the bots it reads by name (client.py, not imported here).
 
 
 def person_id(anchor: str) -> str:
@@ -719,8 +713,8 @@ def _kept_step(s: Any) -> Any:
 
 
 class NatsPort:
-    """The chat port of a session with a home over NATS (module docstring). Members
-    not defined here are the Mattermost adapter's (`__getattr__`)."""
+    """The chat port of a session with a home over NATS (module docstring). No member is
+    handed on to a Mattermost adapter: none stands behind it (ADR-032)."""
 
     def __init__(self, settings: NatsSettings, homes: Iterable[str], *,
                  memory: int = DEFAULT_MEMORY, echo_wait: float = ECHO_WAIT_SEC,

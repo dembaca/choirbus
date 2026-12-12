@@ -2275,6 +2275,18 @@ async def test_a_dm_back_through_the_bridge_settles_the_open_nats_dm(monkeypatch
     assert [r.author for r in unanswered.read(me)] == [NAME_B]  # only the one answered
 
 
+async def test_get_me_gives_the_nats_name_and_refuses_raw(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No session holds a bot (ADR-032): get_me is the NATS name; raw (users/me) has nothing to read
+    and says so, never an empty answer."""
+    port, inner, _ = make()
+    _without_a_bot(port, inner)
+    monkeypatch.setattr(server, "_get_client", lambda: port)
+    out = json.loads(await server.get_me())
+    assert out["id"] == ME and out["username"]
+    out = json.loads(await server.get_me(raw=True))
+    assert "needs a Mattermost bot" in out["refused"]
+
+
 async def test_post_message_to_an_agent_goes_over_nats_and_reads_no_dm_channel(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.36 step 7 through the tool: `post_message(to=)` answers that it went over NATS,
