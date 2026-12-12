@@ -3632,26 +3632,17 @@ class NatsPort:
                     raw=MappingProxyType(raw))
 
     async def trusted_humans(self) -> dict[str, str]:
-        """The adapter's, and a person over NATS by each anchor of this session's own fresh
-        attestation (RT-6.41), under the name it was attested with (RT-6.42 step 9). UNBOUND
-        is no anchor: never one of them. With plan B piece 4 on, the login service's alone
-        (_attested_humans): no Mattermost id from the host, no lookup."""
-        if self._piece4():
-            return self._attested_humans()
-        out = dict(await self.inner.trusted_humans())
-        bus = self._live()
-        att = bus.attestation_of(bus.name) if bus is not None else None
-        for anchor, name in att.trusted if att is not None else ():
-            out.setdefault(person_id(anchor), name)
-        return out
+        """A person over NATS by each anchor of this session's own fresh attestation (RT-6.41),
+        under the name it was attested with (RT-6.42 step 9). UNBOUND is no anchor: never one of
+        them. The login service's alone (_attested_humans): no Mattermost id from the host, no
+        lookup."""
+        return self._attested_humans()
 
     async def humans_among(self, names: set[str]) -> set[str]:
-        """The adapter's; with plan B piece 6 on in this home (RT-6.11), from the directory alone:
-        the usernames a fresh account record of the login service binds to a person, without a
-        Mattermost read. Without the bus, nobody: the names stay as written, and the bridge posts
-        every mention but an ask's own as plain text."""
-        if not self._piece6(self._s.home):
-            return await self.inner.humans_among(names)
+        """The names of people (RT-6.11), from the directory alone, without a Mattermost read:
+        the usernames a fresh account record of the login service binds to a person, and the
+        people of this session's own attestation. Without the bus, nobody: the names stay as
+        written, and the bridge posts every mention but an ask's own as plain text."""
         bus = self._live()
         if bus is None:
             return set()
@@ -3663,14 +3654,11 @@ class NatsPort:
         return {n for n in names if n.lower() in people}
 
     async def may_approve(self, user_id: str) -> bool | None:
-        """A person over NATS approves only with a fresh approver record (RT-6.42 step 9);
-        None for everyone else (the adapter's rule). With plan B piece 4 on, a person over
-        NATS approves by being one of the attested trusted anchors and a Mattermost account by
-        the trusted anchor its record binds it to (_person_approves, _account_approves)."""
-        if self._piece4() and not is_person(user_id):
-            return self._account_approves(user_id)
+        """A person over NATS approves by being one of the attested trusted anchors and a
+        Mattermost account by the trusted anchor its record binds it to (_person_approves,
+        _account_approves; RT-6.42 step 9)."""
         if not is_person(user_id):
-            return await self.inner.may_approve(user_id)
+            return self._account_approves(user_id)
         return self._person_approves(user_id[len(PERSON):])
 
     def _person_approves(self, anchor: str) -> bool:
@@ -3694,7 +3682,7 @@ class NatsPort:
         rest = {i for i in user_ids if not is_nats_user(i) and not is_person(i)}
         bots, known = self._known2(rest)  # plan B piece 2: a bot the bridge made (its record)
         rest -= known
-        return (known & set(bots)) | (await self.inner.bot_accounts(rest) if rest else set()) | nats
+        return (known & set(bots)) | nats  # no Mattermost read for any other id
 
     # --- reading ---------------------------------------------------------------------------
     def _shown(self, ch: str, seq: int) -> Post:

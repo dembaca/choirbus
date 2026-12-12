@@ -12,7 +12,6 @@ shows the round trip and that an agent cannot publish a bot record.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace as dataclasses_replace
 import json
 import time
 from types import SimpleNamespace
@@ -305,33 +304,6 @@ async def test_shown_as_and_names_and_kinds_of_accounts_come_from_the_records(mo
                                        _account_body(anchor=None, name=None)))
     inner.names[ALICE] = "alice-mm"
     assert await port.usernames({ALICE}) == {ALICE: "alice-mm"} and inner.reads == ["usernames"]
-
-
-async def test_an_id_the_records_do_not_know_is_what_mattermost_says_never_a_person(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.37 step 6, RT-6.16: a registrar bot in the lobby (or a bot of a guest channel or of the
-    Mattermost half of a split home) has no bot record, and a bridge bot's record can lapse: such
-    an id keeps Mattermost's answer, so the gate never takes it for a
-    person (OTHER)."""
-    from choirbus import gate
-    from choirbus.model import Post
-    port, bus, inner = await _world(monkeypatch)
-    inner.names[STRAY], inner._agents = "registrar-bot", {STRAY, BOT_A}
-    inner.descriptions[STRAY] = "for @alice"
-    assert await port.agents({STRAY, BOT_A}) == {STRAY, BOT_A}
-    assert await port.usernames({STRAY, BOT_A}) == {STRAY: "registrar-bot", BOT_A: "bb-" + AGENT_A}
-    assert await port.username(STRAY) == "registrar-bot"
-    assert await port.bot_accounts({STRAY}) == {STRAY}
-    assert await port.agent_owner(STRAY) == ""  # no login record: no owner, foreign (piece 4, RT-6.41 step 6)
-    post = Post(id="p" * 26, channel_id=WORK, user_id=STRAY, message="hi")
-    assert gate.author_class(post, {}, await port.agents({STRAY})) == gate.AGENT
-    assert {"usernames", "username", "agents", "bot_accounts"} <= set(inner.reads)
-    # the bridge's record of agent-a lapses (past its 180 s): its bot is again what Mattermost says
-    await _presence(bus, "z" * 25, 95, T0 + 181, owner="alice")
-    inner.names[BOT_A] = "bb-" + AGENT_A + "-mm"
-    assert await port.agents({BOT_A}) == {BOT_A}
-    assert await port.usernames({BOT_A}) == {BOT_A: "bb-" + AGENT_A + "-mm"}
-    assert gate.author_class(dataclasses_replace(post, user_id=BOT_A), {}, await port.agents({BOT_A})) == gate.AGENT
 
 
 async def test_a_stale_account_record_names_no_person(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -79,21 +79,6 @@ async def test_a_guest_by_name_without_a_bot_is_its_nats_id(
     assert b.calls == []
 
 
-async def test_with_a_bot_a_channel_name_is_the_adapters(bl: BotLess) -> None:
-    """With a bot the name goes to the adapter as before (its NotFound or its id)."""
-    nobot.reset()
-    asked: list[Any] = []
-
-    async def adapter(name: Any = None, team: Any = None) -> str:
-        asked.append((name, team))
-        return "c" * 26
-
-    bl.inner.get_channel_id = adapter
-    assert not identity.bot_less(bl.port)
-    assert await bl.port.get_channel_id("nope") == "c" * 26
-    assert asked == [("nope", None)]
-
-
 # --- the open login ask of an earlier session with a bot (RT-6.34) -------------------------------
 
 def _two_asks(key: str) -> None:
