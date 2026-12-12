@@ -65,6 +65,13 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **A post that wakes an agent gets its 👀 from that agent, and a receipt that fails is seen** (#813, RT-6.12 step 7):
+  the receipt is owed by whom `channel.wake_reason` wakes, not by the 👑 alone. The addressee sets it for a post
+  that names it or answers in its own thread (the home, a guest channel and the lobby alike), the 👑 or the
+  awaited taker (#618) for a post that wakes only the crown, and nobody extra for a human's reply in another
+  agent's thread (before, the 👑 showed a 👀 for a post it was never given). A reaction that fails twice is a
+  warning, and `bus_info.receipts` counts owed, set and failed with the last failure. Not yet: a DM, an edited
+  post, a receipt across a restart, a mark for a post nobody is woken for (own issues for 0.119.0).
 - **A session start that fails says so, with the next step** (#825): a new `startstage.py` records
   each failed stage (a removed name, the console's served settings, the login, the bus, a home the
   credential does not grant) and shows it in the session start's line, as the first key `for_person` of

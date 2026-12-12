@@ -1744,6 +1744,8 @@ async def bus_info() -> str:
         "crown": f"~{client.work_channel_name}" if await lease.crown_here(client, me.id) else False,
         # ADR-008 step 3: the last report, and why it does or does not reach the roster.
         "usage": usage.info(),
+        # RT-6.12 step 7 (#813): the receipts owed now, set and failed since the start.
+        "receipts": receipt.info(),
         "announced": _announced(me.id),  # #665: the HELLO stated, so the roster knows the project
         # RT-6.25: direct or coordinator, from CB_ASK_ROUTE ("env"), the switching post,
         # or the registrar's signed record ("registrar", with set_by; step 8).

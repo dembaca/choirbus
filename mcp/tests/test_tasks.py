@@ -656,7 +656,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # (the model reads that script's lines); the hash had not moved with #838 (the review ran two test files).
 # #844 (#812) changes no text the model reads.
 # #831 (B1, ADR-032 point 1): the instructions' corral sentence drops "and plan B piece" (every piece is on).
-_MODEL_TEXT_SHA256 = "b93697310dff8cf79cc712792ff43a849f98fd59744ca0aae62b23598b63a8d8"
+# #813 (RT-6.12 step 7): SKILL.md says every post that wakes an agent gets its 👀 from that agent.
+_MODEL_TEXT_SHA256 = "bf1411f853ac3233bd4c6caa9d2da3a68c6a430bd9bfdd6622aa96c2cf73a67e"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

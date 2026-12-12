@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from choirbus import a2a, askroute, crownlog, lease, life, receipt
+from choirbus import a2a, askroute, crownlog, gate, lease, life, receipt
 from choirbus.client import post_of
 from choirbus.gate import AGENT, OTHER, TRUSTED
 from choirbus.model import ChannelUser, Mark, Reaction
@@ -139,6 +139,76 @@ async def test_a_failed_receipt_is_tried_once_more(chat, monkeypatch):
     receipt.delivered([PID])
     await _settle()
     assert calls == [SEEN, SEEN]
+
+
+# --- who owes the receipt (#813, RT-6.12 step 7) ----------------------------------------
+
+async def test_the_addressee_owes_the_eyes_for_a_mention_without_the_crown(chat):
+    """Blind spot 1: a post that names this agent is its to receipt, whoever holds the crown."""
+    _holder_seen()
+    await receipt.arrived(chat, _post("@agent-me which branch?"), ME, False)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)] and receipt.due() == 0  # no watch of the holder's either
+
+
+async def test_a_mention_in_a_guest_channel_is_receipted_too(chat):
+    """Blind spot 4: not only the home; a guest channel's mention is the addressee's."""
+    await receipt.arrived(chat, _post("@agent-me look", channel_id="g" * 26), ME, False)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)]
+
+
+async def test_a_reply_in_the_agents_own_thread_is_its_to_receipt(chat):
+    """Blind spot 2: the thread's agent sets the 👀 for a reply that names nobody."""
+    await receipt.arrived(chat, _post("thanks, go on", root_id="r" * 26), ME, False, True)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)]
+    receipt.reset()
+    chat.reacted.clear()
+    await receipt.arrived(chat, _post("thanks, go on", root_id="r" * 26), ME, False, False)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == []  # not its thread, no crown: nothing owed
+
+
+async def test_the_holder_owes_nothing_for_a_reply_in_another_agents_thread(chat, monkeypatch):
+    """Blind spot 2: a human's reply in a reachable peer's thread is that agent's; the 👑 would
+    show a 👀 for a post it was never given."""
+    async def theirs(client, root, uid):
+        return True
+    monkeypatch.setattr(gate, "other_agents_thread", theirs)
+    _hold()
+    await receipt.arrived(chat, _post("and the tests?", root_id="r" * 26), ME, False)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == []
+
+
+async def test_the_awaited_taker_owes_the_eyes_in_the_window_without_a_crown(chat, monkeypatch):
+    """Blind spot 3 (#618): no one holds the crown, the taker a release named is woken for a
+    person's plain post and owes its receipt, so the push `for_crown` never goes unreceipted."""
+    monkeypatch.setattr(lease, "wakes_as_crown", lambda uid: True)
+    await receipt.arrived(chat, _post(), ME, False)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)]
+
+
+async def test_a_receipt_that_fails_twice_is_counted_and_shown_in_bus_info(chat, monkeypatch, caplog):
+    """Blind spot 10: never silent: a warning, and `receipts` in bus_info says how many failed."""
+    async def refused(post_id, emoji):
+        raise OSError("refused")
+    monkeypatch.setattr(chat, "add_reaction", refused)
+    _hold()
+    await receipt.arrived(chat, _post(), ME, False)
+    with caplog.at_level("WARNING", logger="choirbus.receipt"):
+        receipt.delivered([PID])
+        await _settle()
+    assert receipt.info()["failed"] == 1 and "OSError" in receipt.info()["last_failure"]
+    assert any("not set" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
 
 
 @pytest.mark.parametrize("message, cls, wakes", [

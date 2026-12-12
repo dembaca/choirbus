@@ -72,10 +72,12 @@ _watch: dict[str, _Watch] = {}
 
 def reset() -> None:
     """A new process's state (tests)."""
-    global _client
+    global _client, _last_failure
     _client = None
     _owed.clear()
     _watch.clear()
+    _counts.update(set=0, failed=0)
+    _last_failure = ""
 
 
 def wakes_holder(post: Post, cls: str, holder_id: str, holder_name: str, home: str) -> bool:
@@ -93,12 +95,16 @@ def wakes_holder(post: Post, cls: str, holder_id: str, holder_name: str, home: s
             and not tasks.mentions(post.message) and not channel.broadcast(post.message))
 
 
-async def arrived(client: ChatPort, post: Post, uid: str, gated: bool) -> None:
+async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: bool = False) -> None:
     """A live post the inbox queued (websocket_inbox._on_post), after its gate.
-    A crown_taken naming this agent goes to the lease (it yields at its tick);
-    holding the crown, a post that wakes it owes a 👀 (and gets ⏳ now while a
-    turn runs); else, with a marked holder, a post that wakes the holder is
-    watched. Never raises."""
+    A crown_taken naming this agent goes to the lease (it yields at its tick).
+    The receipt is owed by whoever the post wakes (RT-6.12 step 7, #813): the
+    addressee for a post that names it or answers in its own thread (`mine`),
+    in the home, a guest channel or the lobby alike; the crown holder, or the
+    awaited taker (#618), for a post that wakes only the crown, but not for a
+    human's reply in another agent's thread, which is that agent's. An owed
+    receipt is a ⏳ now while a turn runs and a 👀 at the take-up. Else, with a
+    marked holder, a post that wakes the holder is watched. Never raises."""
     global _client
     _client = client
     try:
@@ -108,29 +114,23 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool) -> None:
             return
         if gated:
             return  # RT-6.16: a post this server gates starts nothing
-        holding = lease.crown_held(uid)
+        me = await identity.self_name(client)
+        cls = (await gate.author_classes(client, [post]))[0]
+        if await _owed_by_me(client, post, uid, me, cls, mine):
+            now = time.time()
+            for pid in [p for p, (_, at) in _owed.items() if now - at > KEEP_SEC]:
+                del _owed[pid]
+            busy = life.in_turn()
+            _owed[post.id] = (busy, now)
+            if busy:
+                _spawn(_react(client, [post.id], Mark.WAITS))
+            return
         holder, name, marked = lease.holder()
-        if not holding and not (holder and marked):
-            return  # no holder seen, or an older plugin's: judged as before
+        if lease.crown_held(uid) or not (holder and marked):
+            return  # holding: nothing to watch; no holder seen, or an older plugin's: judged as before
         home = await lease.home_id(client)
-        if post.channel_id != home:
+        if post.channel_id != home or post.user_id == holder:
             return
-        holding = lease.crown_held(uid)  # against this home now: its crown only (ADR-002, #258)
-        if holding:
-            me = await identity.self_name(client)
-            cls = (await gate.author_classes(client, [post]))[0]
-            if wakes_holder(post, cls, uid, me, home):
-                now = time.time()
-                for pid in [p for p, (_, at) in _owed.items() if now - at > KEEP_SEC]:
-                    del _owed[pid]
-                busy = life.in_turn()
-                _owed[post.id] = (busy, now)
-                if busy:
-                    _spawn(_react(client, [post.id], Mark.WAITS))
-            return
-        if post.user_id == holder:
-            return
-        cls =(await gate.author_classes(client, [post]))[0]
         if cls in (gate.OTHER, gate.FOREIGN) and await gate.active(client):
             return  # its own trust (RT-6.16): it would not count the post as a wake
         if wakes_holder(post, cls, holder, name, home):
@@ -140,6 +140,25 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool) -> None:
         raise
     except Exception as exc:  # noqa: BLE001 — a receipt is never worth a lost post
         log.info("receipt: post %s not judged: %s", post.id or None, exc)
+
+
+async def _owed_by_me(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine: bool) -> bool:
+    """Whether this agent owes the post's receipt (#813): the post wakes it as the addressee or
+    as the crown's holder (or awaited taker), by the rules `channel.wake_reason` pushes by."""
+    if not post.id or post.type or post.user_id == uid:
+        return False
+    if cls in gate.AGENTS and post.kind in a2a.QUIET:
+        return False
+    if unread.names_me(post.message, uid, me):
+        return True  # a mention, in the home, a guest channel or the lobby
+    if mine and not post.from_webhook:
+        return True  # a reply in a thread this agent posted in
+    if not lease.wakes_as_crown(uid) or post.channel_id != await lease.home_id(client):
+        return False
+    if not wakes_holder(post, cls, uid, me, post.channel_id):
+        return False
+    # A human's reply in another agent's thread is that agent's (RT-6.6 step 5), not the crown's.
+    return not (post.root_id and cls not in gate.AGENTS and await gate.other_agents_thread(client, post.root_id, uid))
 
 
 def _taken(boundary: bool) -> None:
@@ -177,19 +196,34 @@ def _spawn(coro: Coroutine[Any, Any, None]) -> None:
     task.add_done_callback(_tasks.discard)
 
 
+_counts = {"set": 0, "failed": 0}
+_last_failure = ""
+
+
+def info() -> dict[str, Any]:
+    """bus_info's `receipts` (#813): the receipts owed now, set and failed since the start, and
+    the last failure's text."""
+    return {"owed": len(_owed), **_counts, **({"last_failure": _last_failure} if _last_failure else {})}
+
+
 async def _react(client: ChatPort, ids: list[str], mark: Mark) -> None:
     """Put the receipt on each post; a failed call is tried once more (the
-    amendment's open question: a WebSocket dead one way)."""
+    amendment's open question: a WebSocket dead one way); one that fails twice
+    is a warning and counted (`info`), never silent."""
+    global _last_failure
     for pid in ids:
         for attempt in (1, 2):
             try:
                 await client.add_reaction(pid, a2a.receipt_reaction(mark))
+                _counts["set"] += 1
                 break
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 — the others may claim: a clean handover
                 if attempt == 2:
-                    log.info("receipt %s not set on %s: %s", mark.value, pid, exc)
+                    _counts["failed"] += 1
+                    _last_failure = f"{mark.value} on {pid}: {type(exc).__name__}: {exc}"[:200]
+                    log.warning("receipt %s not set on %s: %s", mark.value, pid, exc)
 
 
 def heard(reaction: Reaction) -> None:

@@ -611,8 +611,16 @@ class WebSocketInbox:
         if not edited:
             # ADR-007 step 3, amendment step 2: the 👑's receipt owed, or a watch
             # for the holder's (RT-6.12 step 7); a crown_taken naming this agent.
-            await receipt.arrived(self.client, post, self._bot_user_id, bool(queued.gated))
+            await receipt.arrived(self.client, post, self._bot_user_id, bool(queued.gated),
+                                  await self._in_own_thread(post, kind))
         await self._put(queued)
+
+    async def _in_own_thread(self, post: Post, kind: str) -> bool:
+        """A reply in a thread this agent posted in (not a mention or DM, which name it): its
+        receipt is owed by this agent too (#813, RT-6.12 step 7)."""
+        if not (post.root_id and kind not in ("mention", "dm") and self.in_my_thread and self._bot_user_id):
+            return False
+        return bool(await self.in_my_thread({"post": {"root_id": post.root_id}}, self._bot_user_id))
 
     def _edit_may_wake(self, post: Post) -> bool:
         """RT-6.12 step 3: an edit wakes at most once per post, never for one
