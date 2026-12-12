@@ -916,6 +916,19 @@ class NatsPort:
     def guest_channel_names(self) -> tuple[str, ...]:
         return self._guest_names
 
+    @property
+    def permalink_base(self) -> str:
+        """Always empty: no host has a chat URL since 0.118.0 (CB_MM_CHAT_URL is ignored), so a
+        post's permalinks stay bare ids (RT-6.15)."""
+        return ""
+
+    def with_links(self, post: Post) -> Post:
+        """A post read in the Mattermost JSON's form, its links read as the bus reads them
+        (RT-6.15), with no permalink base."""
+        from .client import with_links
+
+        return with_links(post, self.permalink_base)
+
     def __getattr__(self, name: str) -> Any:
         if name in ("inner", "__setstate__"):
             raise AttributeError(name)
@@ -3027,7 +3040,7 @@ class NatsPort:
         if entry is not None and entry[0] == ch and not entry[1].done() \
                 and self._bus is not None and ev.sender == self._bus.name:
             entry[1].set_result(post)
-        self._tell(PostEvent(post=self.inner.with_links(post),
+        self._tell(PostEvent(post=self.with_links(post),
                              channel_type="D" if ch == DM_SINCE else None,  # a DM: no channel
                              edited=False,
                              # a DM written before this session started, read back by the `@dm`
@@ -3396,7 +3409,7 @@ class NatsPort:
         for p in sorted(posts, key=lambda p: p.create_at):
             if (p.create_at >= since and person(p.user_id) and not p.from_webhook and not p.type
                     and not p.delete_at and self._keys.take(("post", p.id))):
-                self._tell(PostEvent(post=self.inner.with_links(p), channel_type=None, edited=False))
+                self._tell(PostEvent(post=self.with_links(p), channel_type=None, edited=False))
             for r in sorted(p.reactions, key=lambda r: r.create_at):
                 if (r.create_at >= since and person(r.user_id)
                         and self._keys.take_reaction("reaction", p.id, r.emoji_name,
@@ -3482,7 +3495,7 @@ class NatsPort:
             self._judge(("post", m.mm), ev.anchor)
             self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
             self._people_post_at[ch] = max(self._people_post_at.get(ch, 0), ms)
-            post = self.inner.with_links(self._person_post(ev, cid))
+            post = self.with_links(self._person_post(ev, cid))
             if m.files or m.file_count:
                 post = await self._with_files(post)
             if parse_post_id(post.root_id) and self._piece6(ch):
@@ -4073,7 +4086,7 @@ class NatsPort:
         base = Post(id=pid, channel_id=channel_id, root_id=str(body.get("root_id") or ""),
                     user_id=str(body.get("user_id") or ""), create_at=create_at,
                     message=str(body.get("message") or ""), raw=MappingProxyType(dict(body)))
-        post = self.inner.with_links(base)  # the adapter's one mapping of Mattermost's JSON
+        post = self.with_links(base)  # the adapter's one mapping of Mattermost's JSON
         if is_person(post.user_id):
             post = dataclasses.replace(post, title="")  # a person's post is no ask of ours
         self._note_mm(pid, channel)
@@ -4551,7 +4564,7 @@ class NatsPort:
         posts = self._merged(name, mm, lambda p: since_ms is None or p.create_at >= since_ms)
         if since_ms is None:
             posts = posts[-per_page:] if per_page > 0 else []
-        return [self.inner.with_links(p) for p in posts]
+        return [self.with_links(p) for p in posts]
 
     async def posts_after(self, since_ms: int, *, channel_id: str | None = None,
                           max_pages: int = 25) -> list[Post]:
