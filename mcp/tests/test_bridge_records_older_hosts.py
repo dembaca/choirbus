@@ -51,9 +51,9 @@ PROVEN = {
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
         # (reached the same way) has every piece on (ADR-032 point 1), and natsbus gained the reserved
         # names `identity` and `anchor` (#842) and reads the anchor record (#831, B2a); the tags pass again
-        "1e32f7c55a772312824558fbb7e8913e160a5d2a6eabd3fd4546ca454af41b24",
+        "f7a15e3cfed4817404a4c63e798eb2a5055fb09512c784ce3f1c113a668cad03",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
-        "58ff7b0c1d2665a391284cfe5a5f17ddde10a2b8a53bbae878ef91c064919062",
+        "c205df1e7c9e1ffe7043d46502d8116971906ac79ad753acc40cc6af4f3c1198",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

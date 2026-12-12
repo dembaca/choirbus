@@ -185,7 +185,7 @@ async def test_none_set_serves_an_empty_settings_object() -> None:
     ("CB_CONSOLE_SERVE_LOGIN_ISSUER", "https://good.example\\.evil.example"),
     ("CB_CONSOLE_SERVE_MM_CHAT_URL", "https://chat.\u202eelpmaxe.org"),
     ("CB_CONSOLE_SERVE_MM_TEAM", "bus\u200b"),
-    ("CB_CONSOLE_SERVE_MM_CHANNEL", "age\u00a0nts"),
+    ("CB_CONSOLE_SERVE_AGENT_LOBBY", "age\u00a0nts"),
     ("CB_CONSOLE_SERVE_NATS_URL", ","),
     ("CB_CONSOLE_SERVE_NATS_URL", "tls://a.example.org,"),
     ("CB_CONSOLE_SERVE_NATS_URL", "tls://a.example.org tls://b.example.org"),
@@ -209,12 +209,12 @@ def test_a_pin_in_the_wrong_form_stops_the_start(monkeypatch: pytest.MonkeyPatch
 
 
 def test_a_too_large_answer_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    many = {n: "x" * 2000 for n in ("CB_CONSOLE_SERVE_MM_TEAM", "CB_CONSOLE_SERVE_MM_CHANNEL",
-                                    "CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL", "CB_CONSOLE_SERVE_NATS_HOMES",
+    many = {n: "x" * 2000 for n in ("CB_CONSOLE_SERVE_MM_TEAM", "CB_CONSOLE_SERVE_AGENT_LOBBY",
+                                    "CB_CONSOLE_SERVE_AGENT_HOMES", "CB_CONSOLE_SERVE_NATS_HOMES",
                                     "CB_CONSOLE_SERVE_MM_BRIDGE_BOT", "CB_CONSOLE_SERVE_LOGIN_CLIENT_ID",
                                     "CB_CONSOLE_SERVE_MM_TEAM")}
-    many.update({n: "y" * 4000 for n in ("CB_CONSOLE_SERVE_MM_TEAM", "CB_CONSOLE_SERVE_MM_CHANNEL",
-                                         "CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL",
+    many.update({n: "y" * 4000 for n in ("CB_CONSOLE_SERVE_MM_TEAM", "CB_CONSOLE_SERVE_AGENT_LOBBY",
+                                         "CB_CONSOLE_SERVE_AGENT_HOMES",
                                          "CB_CONSOLE_SERVE_NATS_HOMES")})
     with pytest.raises(config.ConfigError, match="exceed"):
         find(monkeypatch, **many)

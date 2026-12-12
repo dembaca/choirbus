@@ -729,8 +729,8 @@ else of the table above but what the console leaves out.
    | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | `CB_RECORD_SIGNERS` (served under the form's label `MM_REGISTRAR_KEYS`, so the fingerprint did not change with the rename, #671) | the entry `bridge-keygen` printed |
    | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` | `https://chat.example.test` |
    | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` | `example-team` |
-   | `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_AGENT_LOBBY` | `agents` |
-   | `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | the installation's default home |
+   | `CB_CONSOLE_SERVE_AGENT_LOBBY` | `CB_AGENT_LOBBY` | `agents` |
+   | `CB_CONSOLE_SERVE_AGENT_HOMES` | `CB_AGENT_HOMES` | the installation's default home |
    | `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_NATS_HOMES` | `payments-dev,agents` |
    | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` | `bus-bridge` |
 
