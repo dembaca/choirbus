@@ -559,14 +559,8 @@ def _instructions() -> str:
            "(RT-6.36). A post's shown_as is its "
            "NATS sender's bot, to show and to DM (to=), never an identity. "
            if compose.nats_homes_from_env() else "")
-        + ("The bot was handed to this server and the channels are set: post and reply "
-           "directly. " if HOST_MANAGED else
-           "In this corral sandbox session_start registers no bot: with every channel over NATS "
-           "it runs the session without one, else it refuses (RT-6.18). " if SANDBOX else
-           "No bot yet: with CB_MM_PROJECT_CHANNEL set, register with session_start "
-           "(MM_REG_SECRET in this server's environment) and session_end when done; "
-           "without it, stay off the bus unless your human asks. After "
-           "`--resume <id>` your bot is taken over automatically: try get_me first. ")
+        + ("No Mattermost bot (ADR-032): session_start only answers no_bot, or why the session "
+           "is off. ")
         # RT-6.48 step 10: only where a console serves the settings, so no other variant pays for it.
         + ("Your settings come from a console (a join URL or CB_SETTINGS_URL): when bus_info's "
            "settings show a fingerprint mismatch, propose no change to CB_SETTINGS_FINGERPRINT "
@@ -1322,22 +1316,11 @@ def _dump(obj: Any) -> str:
 async def session_start(
     name: str, display_name: str = "", unique: bool = True
 ) -> str:
-    """Register an ephemeral Mattermost bot via the registrar; a session without a bot
-    (fully switched to NATS) answers no_bot.
-
-    Requires MM_REG_SECRET and MM_REGISTER_URL / CB_MM_CHAT_URL.
-    A session suffix is appended to ``name`` (unique=false opts out): a live
-    name cannot be registered twice. Joins every CB_MM_PROJECT_CHANNEL entry (home,
-    then guest channels, RT-6.22). Returns
-    session fields (name, username, user_id, url) and the join result. The bot
-    token goes to a 0600 session file for the Claude Code hooks.
-    A bot this session already has (taken over after `claude --continue`) comes
-    back with reused=true, no new one. Bots of
-    sessions that ended over CB_SESSION_KEEP_SEC (24 h) ago are unregistered
-    first (reaped_stale_bots). In a corral sandbox no registration (RT-6.18).
-    """
+    """No bot registers any more (ADR-032): a session runs over NATS without one and this
+    answers no_bot; a session none of whose channels runs over NATS is refused with why
+    (bus_info says more). name, display_name and unique are kept for older callers."""
     marker = corral_sandbox()
-    for _ in range(110):  # the workspace first: its kept bot (RT-6.10 step 7)
+    for _ in range(110):  # the workspace first (RT-6.10 step 7)
         if not _roots_pending:
             break
         await asyncio.sleep(0.1)
@@ -1347,63 +1330,31 @@ async def session_start(
         if marker:  # no bus configured in the sandbox: the refusal says more
             return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker)})
         raise
-    # Plan B piece 14a (RT-6.10 step 8): a session that may be fully switched decides after its
-    # own NATS read; every channel and piece on: no bot, now or later in this session. In a
-    # corral sandbox too, since the host process that decided there is gone (plan B piece 14d).
+    # Plan B piece 14a (RT-6.10 step 8): decided at the server's start, or here when this comes
+    # first; since 0.118.0 every session with a NATS side holds no bot.
     if not nobot.held() and nobot.deferrable(client):
         why = await nobot.decide(client)
         if why:
-            log.info("registration: a bot is needed (%s)", why)
+            log.info("session_start: no bot and no NATS side (%s)", why)
     if nobot.held():
         return _out("session_start", {"registered": False, "no_bot": nobot.STATE})
-    if marker:  # a bot is needed, and nothing registers one from inside (client.session_start too)
-        return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker)})
-    info = await client.session_start(name, display_name or None, unique=unique)
-    if (port := compose.nats_port_of(client)) is not None and port.bot_deferred:
-        port.link_bot(info.user_id, info.username)  # the bus started without one (piece 14a)
-    if client.reused:
-        # This session's bot already (taken over after `claude --continue`):
-        # same identity, same inbox — nothing to set up again (RT-6.10).
-        return _out("session_start", {
-            "name": info.name, "username": info.username, "user_id": info.user_id,
-            "url": info.url, "token_set": True, "reused": True,
-        })
-    stats.set_user(info.user_id)
-    global _inbox
-    _inbox = None  # reset inbox for new identity
-    setup = await client.finish_session_setup()
-    await attest.start(client)  # RT-6.24: check and log the attestation, if any
-    out: dict[str, Any] = {
-        "name": info.name,
-        "username": info.username,
-        "user_id": info.user_id,
-        "url": info.url,
-        "token_set": True,
-        # Hooks read the token from here; written=false means they stay inert.
-        "hooks_session_file": client.session_file_status,
-        **setup,
-    }
-    if client.reaped:
-        out["reaped_stale_bots"] = client.reaped
-    warnings = [w for w in (client.profile_warning, out.pop("guest_warning", ""),
-                            _hook_warning().get("warning", ""), *hookapi.start_notes()) if w]
-    if warnings:
-        out["warning"] = "; ".join(warnings)
-    return _out("session_start", out)
+    return _out("session_start", {"registered": False, "refused": NO_REGISTRATION})
+
+
+# ADR-032 (0.118.0, #831): what session_start says to a session that is not on the bus over NATS.
+NO_REGISTRATION = ("no Mattermost bot registers since 0.118.0 (ADR-032): a session runs over "
+                   "NATS alone, so each of its channels must be listed in CB_NATS_HOMES and its "
+                   "NATS login must hold; bus_info says why it is off the bus")
 
 
 @tool()
 async def session_end(name: str = "") -> str:
-    """Unregister the ephemeral bot (DELETE registrar). Call when the task ends."""
-    client = _get_client()
+    """Close this session's inbox; there is no bot to unregister since 0.118.0 (ADR-032)."""
     global _inbox
     if _inbox is not None:
         await _inbox.close()
         _inbox = None
-    # The registered name, before session_end forgets it.
-    ended = name or (client.session.name if client.session else "") or os.environ.get("MM_REG_BOT_NAME", "")
-    await client.session_end(name or None)
-    return _out("session_end", {"ok": True, "ended": ended})
+    return _out("session_end", {"ok": True, "ended": ""})
 
 
 NO_BOT_ATTESTATION = "none (no fresh attestation of this session from the login service over NATS)"
@@ -1572,9 +1523,8 @@ def _off_how(client: BusClient | None = None) -> str:
         return LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
-    return ("session_start when MM_REG_SECRET (in this server's environment) and "
-            "CB_MM_PROJECT_CHANNEL are set; otherwise the host must pass the bus "
-            "settings into the session")
+    return ("list the session's channels in CB_MM_PROJECT_CHANNEL and CB_NATS_HOMES and join a "
+            "console (/choirbus:join); no Mattermost bot registers since 0.118.0 (ADR-032)")
 
 
 GATED_LOGIN = ("no NATS login starts: the console's served settings are not confirmed; "

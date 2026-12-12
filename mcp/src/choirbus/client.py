@@ -562,7 +562,7 @@ class MattermostAdapter:
         if not tok:
             if self.no_bot:
                 raise RuntimeError(self.no_bot)
-            raise BusRuntimeError("bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)")
+            raise BusRuntimeError("no Mattermost bot: a session runs over NATS alone since 0.118.0 (ADR-032)")
         return {"Authorization": f"Bearer {tok}"}
 
     async def _api(
