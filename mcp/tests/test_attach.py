@@ -165,10 +165,10 @@ async def test_a_body_over_the_cap_is_refused_before_it_is_read(api, monkeypatch
 
 @pytest.mark.parametrize("query,cid", [
     ("", WORK), ("&channel=guest-x", GUEST), ("&channel=~guest-x", GUEST), (f"&channel={GUEST}", GUEST),
-    (f"&channel={DM}", DM), ("&to=agent-peer", DM), (f"&root={ROOT}", GUEST)])
+    (f"&root={ROOT}", GUEST)])
 async def test_the_channels_a_post_goes_to(api, query, cid):
-    """RT-6.33 step 2: the home, a guest channel, the lobby, a DM of the bot;
-    by name, id, the thread's root or the agent of the DM."""
+    """RT-6.33 step 2: the home, a guest channel, the lobby; by name, id or the thread's root
+    (a DM of the bot is refused: no session has a bot, ADR-032)."""
     c = Chat()
     _, h = await api(c)
     r = await h.post(f"/v1/files?name=data.csv{query}", content=CSV)
@@ -177,9 +177,10 @@ async def test_the_channels_a_post_goes_to(api, query, cid):
 
 
 @pytest.mark.parametrize("query,status,why", [
-    (f"&channel={GROUP}", 403, "only the home, a guest channel, the lobby or a DM"),
-    (f"&channel={OTHER}", 403, "only the home"),
-    (f"&channel={GONE}", 403, "not a channel of the bot"),
+    (f"&channel={GROUP}", 403, "not the home, a guest channel or the lobby"),
+    (f"&channel={OTHER}", 403, "not the home, a guest channel or the lobby"),
+    (f"&channel={GONE}", 403, "not the home, a guest channel or the lobby"),
+    ("&to=agent-peer", 403, "not the home, a guest channel or the lobby"),
     ("&channel=elsewhere", 400, "not the home, a guest channel or the lobby"),
     ("&to=dembaca", 400, "is a person"),
     (f"&to=agent-peer&channel={GUEST}", 400, "one of them"),
@@ -319,12 +320,10 @@ async def test_attach_uploads_a_small_text(monkeypatch):
     assert out["file_id"] in attach._pending
     out = json.loads(await server.attach_text("t.md", "# x", channel="~guest-a"))
     assert out["posted"] is False and 'unknown channel "guest-a"' in out["refused"]
-    out = json.loads(await server.attach_text("t.md", "# x", channel=DM))
-    assert out["channel"] == DM
-    out = json.loads(await server.attach_text("t.md", "# x", to="agent-peer"))  # as --to
-    assert out["channel"] == DM
     for kw, why in (({"to": "dembaca"}, "is a person"), ({"to": "agent-peer", "channel": DM}, "one of them"),
-                    ({"channel": GONE}, "not a channel of the bot")):
+                    ({"to": "agent-peer"}, "not the home, a guest channel or the lobby"),
+                    ({"channel": DM}, "not the home, a guest channel or the lobby"),
+                    ({"channel": GONE}, "not the home, a guest channel or the lobby")):
         out = json.loads(await server.attach_text("t.md", "# x", **kw))
         assert out["posted"] is False and why in out["refused"], out
     for name, text, why in (("chart.png", "not a png", "named .png"),
@@ -333,8 +332,8 @@ async def test_attach_uploads_a_small_text(monkeypatch):
         out = json.loads(await server.attach_text(name, text))
         assert out["posted"] is False and why in out["refused"], out
     out = json.loads(await server.attach_text("a.txt", "x", channel=GROUP))
-    assert out["posted"] is False and "only the home" in out["refused"]
-    assert len(c.uploads) == 3
+    assert out["posted"] is False and "not the home, a guest channel or the lobby" in out["refused"]
+    assert len(c.uploads) == 1
 
 
 # --- the adapter (RT-6.33 step 4) ------------------------------------------------------
