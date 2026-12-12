@@ -72,7 +72,7 @@ from choirbus.natsbus import Message, NatsSettings, encode
 
 HOME, GUEST, LOBBY = "home", "guest", "lobby"
 CHANNELS = (HOME, GUEST, LOBBY)
-# every piece on in every channel: planb.on reads this before any source (planb.py)
+# every plan B piece: all are on in every channel since ADR-032 (test_planb_flip_nats.py)
 PIECES = "1,2,3,4,5,6,7,8,9,10,11,12,13"
 HOME_ID, GUEST_ID, LOBBY_ID = "h" * 26, "g" * 26, "l" * 26
 FILE_ID, OTHER_FILE_ID = "f" * 26, "z" * 26
@@ -451,7 +451,6 @@ async def switched(
     before its bus starts (test_planb_flip_nats.py adds what its rows read). One at a time:
     the server's module state is the session's."""
     for name, value in (
-        ("CB_PLANB_TEST", PIECES),
         ("CB_NATS_HOMES", " ".join(CHANNELS)),
         ("CB_MM_CHAT_URL", CHAT),
         ("CB_AGENT_LOBBY", LOBBY),
@@ -484,7 +483,7 @@ async def switched(
     files._seen.clear()
     attach._pending.clear()
 
-    # the lab's records: every piece in every channel, the directory's channel ids (piece 1),
+    # the lab's records: the directory's channel ids (piece 1),
     # and the bridge's signal naming piece 6 (asks, RT-6.42 step 7) - published once the
     # consumers exist, as consumers/manager.go shapes them, so the bus reads them at its start
     name = rig.names[who]
@@ -502,11 +501,6 @@ async def switched(
             rig.admin,
             f"$JS.API.CONSUMER.CREATE.{stream}.{cname}",
             {"stream_name": stream, "config": cfg},
-        )
-    for ch in CHANNELS:
-        await rig.admin.publish(
-            f"presence.planb.{ch}.v1",
-            json.dumps({"v": 1, "channel": ch, "pieces": list(range(1, 14))}).encode(),
         )
     await rig.admin.publish(
         f"presence.directory.{name}.v1",
@@ -622,9 +616,6 @@ async def switched(
         lambda: all(bus.is_member(ch, bus.name) for ch in CHANNELS),
         what="the session's own memberships read back",
     )
-    assert (
-        port.bot_needed() == ""
-    )  # the 14a predicate: this session needs no Mattermost bot
     nobot.hold(port)  # once the bus is up: the name keys the state (stats.set_user)
     client = compose.Remembered(port)  # type: ignore[arg-type]
     monkeypatch.setattr(server, "_client", client)
@@ -815,9 +806,9 @@ async def _(a: Audit) -> None:
     out = await server.get_file(file_id=OTHER_FILE_ID)
     refused = json.loads(out[0])["refused"]
     assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw (a "
-                       "post that carries only a file count names no ids: plan B piece 15 is "
-                       "off in its home, or the bridge is older); a session without a bot reads "
-                       "no Mattermost file")
+                       "post that carries only a file count names no ids: the bridge is older, "
+                       "or its file handler is not wired); a session without a bot reads no "
+                       "Mattermost file")
 
 
 @row("attach_to_dm")

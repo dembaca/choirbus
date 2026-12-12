@@ -28,12 +28,12 @@ from older_hosts import (
     reader_digest,
 )
 
-from choirbus import attest, natsbus, planb
+from choirbus import attest, natsbus
 from choirbus import requests as bus_requests
 
 RECORDS = TESTDATA / "bridge_records"
 HOSTS = ("today", *OLDER_HOSTS)
-TODAY = {"natsbus": natsbus, "requests": bus_requests, "attest": attest, "planb": planb}
+TODAY = {"natsbus": natsbus, "requests": bus_requests, "attest": attest}
 # The readers a host runs on the records; each one's digest covers it and every
 # module-level name it reaches (older_hosts.reader_digest).
 READERS = {
@@ -45,15 +45,15 @@ READERS = {
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal":
-        "3c3578b4bb408919d42489ec68f8fc64f855937e99e04b695fd87f5ede054090",
+        "37755cda2920fb3e0ee1fb7651e12c087e4bb6290e9bc37cbfb8cf79ccdc6f2c",
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
         # (reached the same way) has every piece on (ADR-032 point 1), and natsbus gained the reserved
         # names `identity` and `anchor` (#842) and reads the anchor record (#831, B2a); the tags pass again
-        "bc27e08859c0a35581536f07a19f2d3c8de770375f88c9af37a574bb8bace64c",
+        "1e32f7c55a772312824558fbb7e8913e160a5d2a6eabd3fd4546ca454af41b24",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
-        "c205df1e7c9e1ffe7043d46502d8116971906ac79ad753acc40cc6af4f3c1198",
+        "58ff7b0c1d2665a391284cfe5a5f17ddde10a2b8a53bbae878ef91c064919062",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

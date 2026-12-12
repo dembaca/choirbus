@@ -65,6 +65,15 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **The hosts write no status, header or emoji call to Mattermost, and read no switch or pinned post** (ADR-032
+  point 1, #831, package B2b-2): `lease` shows the status only through the presence the bridge shows
+  (`status_mirrored`) and sends the header line only to the bridge (`_to_bridge`); the direct header write
+  (`channel_header`, `set_channel_header`, `with_bus_header`), the custom-emoji lookup, the console link of the
+  direct path and `set_presence`/`set_custom_status`/`clear_custom_status` are gone from the chat port. The ask
+  mode reads no posts of the home for a switch (`askroute.mode` has no `reread`), which also ends the history
+  wait of up to 35 s at the crown's tick in a home without pinned keys: the default holds until a switch arrives
+  as an event. A mandate is read only from the signed record (no `pinned_posts`). The shared test vectors keep
+  their `headers` cases for the bridge's own test. RT-6.6 steps 1 and 7, RT-6.25 step 2 and RT-6.26 step 1.
 - **A session start that fails says so, with the next step** (#825): a new `startstage.py` records
   each failed stage (a removed name, the console's served settings, the login, the bus, a home the
   credential does not grant) and shows it in the session start's line, as the first key `for_person` of
@@ -107,6 +116,9 @@ For the release entry (`Needs:` lines go there, not here):
   that the always-on path made reachable: a send while the bus is not up names that cause rather
   than the missing channel record, and with the NATS side gone before the channel record was read a
   person's event from Mattermost is dropped, not kept.
+- **`planb.py` is gone from the MCP server** (ADR-032 point 1, #831, part B2b-1): its callers answer as
+  every piece being on, with no switch read; `natsbus.MAX_PIECE` bounds a bridge signal's pieces.
+  The older hosts' rows load a sibling module today's package no longer has from their own tag.
 - **The hosts read the login service's anchor record, and take the bridge's bot record on its word**
   (ADR-032 point 4, #831, part 2a of package B, after #842): `<presence>.anchor.<token>.v1` is
   decoded strictly (the newest token wins, at most 15 min from its write) and carries the approver
@@ -144,6 +156,12 @@ For the release entry (`Needs:` lines go there, not here):
   which the holder reads; members keep the short crown block (who holds it, never claim it,
   the 👀/⏳ receipts, a move told and never acted on, stay quiet while the 👑 answers).
   `SKILL.md` has 330 characters more room under its budget (RT-6.9).
+
+- **The console in the DG-I style** (the owner's design of 2026-12-12; style only, no page or
+  feature added): a cobalt top bar in light and a navy one in dark, IBM Plex Sans, IBM Plex
+  Mono and Titillium Web bundled in the image (OFL; the console still calls no font host),
+  the word colors orange asks, blue work, green done, red gone; 6 px corners, 8 px on cards.
+  A test pins the text contrast (4.5:1) of the colour tokens in both themes.
 
 ### Fixed
 

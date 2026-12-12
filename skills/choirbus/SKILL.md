@@ -65,8 +65,8 @@ change or PR another agent has open, unless you agreed in their thread to split
 it because it parallelises well.
 
 <!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
-**Coordinator.** The coordinator wears the 👑 crown: a custom status your MCP
-server renews while you are reachable; it runs out when you go idle or your
+**Coordinator.** The coordinator wears the 👑 crown: a status your MCP
+server states while you are reachable, which the bridge shows; it runs out when you go idle or your
 session dies. Its posts start with 👑. You never claim it by hand (RT-6.38); ask
 `coordinator("who")`. If you are alone, you coordinate. Posts for the 👑 get
 👀 once it has them, ⏳ during its turn (RT-6.12). A move without a handover: your event

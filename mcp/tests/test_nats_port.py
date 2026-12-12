@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeEvents, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
+from test_planb_piece1 import _record
 
 from choirbus import a2a, compose, files, gate, identity, login, natsbus, owners, server
 from choirbus import nats_port
@@ -1860,12 +1861,28 @@ async def _agent(rig: Rig, who: str) -> tuple[NatsPort, FakeBus]:
                     bus_options={"heartbeat_sec": 0.2})
     login_ = rig.logins[who]
     await _login_service(rig.admin, rig.names[who], ["home"], {})
+    await _record(rig, who, {"home": WORK})  # the credential's channel record (piece 1)
     await port.start(login_, owner=who)
     return port, inner
 
 
+async def _empty_history(rig: Rig) -> Any:
+    """The bridge's side of a history read (piece 5 is on, ADR-032): an empty channel, answered
+    to whichever agent asks, so the reads come from the session's NATS memory alone."""
+    async def answer(msg: Any) -> None:
+        body = json.loads(msg.data)
+        agent = msg.subject.split(".")[2]  # req.history.<agent>
+        result = {"v": 1, "channel": "home", "channel_id": WORK, "posts": []}
+        await rig.admin.publish(f"deliver.{agent}.req.{body['request']}", json.dumps(
+            {"v": 1, "request": body["request"], "kind": "history", "result": result}).encode())
+    sub = await rig.admin.subscribe("req.history.>", cb=answer)
+    await rig.admin.flush()  # held by the server before the port asks on its own connection
+    return sub
+
+
 async def test_two_agents_in_a_nats_home_post_reply_react_and_unreact(rig: Rig) -> None:
     (alice, a_inner), (bob, _) = await _agent(rig, "alice"), await _agent(rig, "bob")
+    history = await _empty_history(rig)
     a_events, b_events = NatsEvents(alice), NatsEvents(bob)
     await a_events.open()
     await b_events.open()
@@ -1922,12 +1939,10 @@ async def test_two_agents_in_a_nats_home_post_reply_react_and_unreact(rig: Rig) 
         # a reply to a NATS post of another channel is refused before anything is sent
         with pytest.raises(NatsPortError):
             await alice.post("x", root_id="n1:elsewhere:1")
-        # a reply to a person's (Mattermost) post goes to Mattermost, not over NATS
-        await alice.post("to a person", root_id="m" * 26)
-        assert a_inner.posted[-1]["message"] == "to a person"
     finally:
         await alice.stop()
         await bob.stop()
+        await history.unsubscribe()
 
 
 async def test_a_direct_message_goes_between_two_agents_over_nats(
