@@ -708,6 +708,17 @@ async def nats_bus_run(count: int = 10, fault: str | None = None, *, fault_sec: 
         stack.push_async_callback(admin.close)
         await admin.connect()
         await admin.streams()
+        # Since 0.118.0 every plan B piece is on in the sessions (ADR-032): a session takes its
+        # channel ids from the login service's channel record alone (piece 1), which this rig,
+        # with no login service, writes itself, as for `coord-run` (#831).
+        await admin.write_planb([sender_id, receiver_id])
+        records = asyncio.create_task(admin.play_planb([sender_id, receiver_id]))
+
+        async def stop_records() -> None:
+            records.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await records
+        stack.push_async_callback(stop_records)
         if run.roster_on:
             bridge = asyncio.create_task(admin.play_bridge([sender_id, receiver_id]))
 
