@@ -126,7 +126,8 @@ describe("the state pill (ADR-015 point 5, the console server's state_of)", () =
   })
 
   it("colours waiting amber and idle neutral, from the tokens", () => {
-    expect(css).toContain("--state-waiting: var(--step-check);")
+    // amber text on its tint, darker in light than the in-check step fill (contrast.test.ts)
+    expect(css).toMatch(/--state-waiting: #8a6400;/)
     expect(css).toContain(".pill--waiting { color: var(--state-waiting);")
     expect(css).toMatch(/\.pill--idle[^{]*\{ color: var\(--muted\); background: var\(--idle-bg\); \}/)
   })

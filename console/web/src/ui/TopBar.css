@@ -4,9 +4,11 @@
   position: sticky;
   top: 0;
   z-index: 10;
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  background: var(--nav);
+  color: var(--nav-text);
 }
+/* the bar is dark in both themes: its focus ring is white, the page's would vanish on it */
+.topbar :focus-visible { outline-color: var(--nav-text); }
 
 .topbar__inner {
   max-width: 1320px;
@@ -26,10 +28,10 @@
   border: 0;
   padding: 0;
   background: none;
-  color: var(--ink);
+  color: var(--nav-text);
+  font-family: var(--display);
   font-weight: 600;
-  font-size: 15px;
-  letter-spacing: -.01em;
+  font-size: 20px;
   cursor: pointer;
 }
 
@@ -44,8 +46,8 @@
 .topbar__nav {
   display: flex;
   align-items: stretch;
-  align-self: stretch;
-  gap: 2px;
+  align-self: center;
+  gap: 4px;
   flex-wrap: wrap;
 }
 
@@ -53,30 +55,31 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 10px;
-  min-height: var(--topbar-h);
+  padding: 0 12px;
+  min-height: 36px;
   border: 0;
+  border-radius: var(--radius);
   background: none;
-  color: var(--muted);
+  color: var(--nav-muted);
   cursor: pointer;
 }
-.topbar__link:hover { color: var(--ink); }
+.topbar__link:hover { color: var(--nav-text); background: var(--nav-pill); }
 .topbar__label { display: inline-grid; }
 .topbar__label > span { grid-area: 1 / 1; }
 .topbar__label-bold { font-weight: 600; visibility: hidden; }
 .topbar__link--active {
-  color: var(--accent);
+  color: var(--nav-text);
   font-weight: 600;
-  box-shadow: inset 0 -2px 0 var(--accent);
+  background: var(--nav-pill);
 }
 
 .topbar__badge {
   padding: 0 5px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   font-size: 11px;
   font-weight: 600;
-  background: var(--idle-bg);
-  color: var(--text);
+  background: var(--nav-pill);
+  color: var(--nav-text);
 }
 .topbar__badge--for-me { background: var(--ask-fill); color: var(--on-ask); }
 
@@ -91,34 +94,35 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--muted);
+  color: var(--nav-muted);
   font-size: 12px;
 }
 .topbar__conn i {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--idle);
+  background: var(--nav-muted);
 }
-.topbar__conn--live i { background: var(--done); }
+/* a live dot in the design's lime, which reads on the cobalt and on the navy alike */
+.topbar__conn--live i { background: #aeec46; }
 .topbar__conn--connecting i,
 .topbar__conn--reconnecting i,
 .topbar__conn--syncing i { background: var(--ask-fill); }
-.topbar__conn--error { color: var(--gone); }
-.topbar__conn--error i { background: var(--gone); }
+.topbar__conn--error { color: var(--nav-text); }
+.topbar__conn--error i { background: #ff8a82; }
 
 .topbar__icon {
   width: 30px;
   height: 30px;
   display: grid;
   place-items: center;
-  background: var(--surface);
-  color: var(--ink);
-  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--nav-text);
+  border: 1px solid transparent;
   border-radius: var(--radius);
   cursor: pointer;
 }
-.topbar__icon:hover { background: var(--surface-2); }
+.topbar__icon:hover { background: var(--nav-pill); }
 
 .topbar__who {
   display: inline-flex;
@@ -131,11 +135,11 @@
   height: 28px;
   display: grid;
   place-items: center;
-  background: var(--btn);
-  color: var(--on-btn);
-  font-weight: 600;
+  background: #ffffff;
+  color: #1c4dba;
+  font-weight: 700;
   font-size: 11px;
-  border-radius: var(--radius);
+  border-radius: 50%;
 }
 .topbar__name {
   max-width: 14ch;
@@ -151,13 +155,13 @@
   gap: 5px;
   height: 30px;
   padding: 0 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--nav-line);
   border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--ink);
+  background: transparent;
+  color: var(--nav-text);
   cursor: pointer;
 }
-.topbar__logout button:hover { background: var(--surface-2); }
+.topbar__logout button:hover { background: var(--nav-pill); }
 
 /* the notice under the bar: one failed load, dismissable */
 .notice {
