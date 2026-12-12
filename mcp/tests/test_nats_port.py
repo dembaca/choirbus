@@ -418,8 +418,6 @@ def test_a_nats_home_with_login_and_url_wraps_the_adapter_inside_remembered(
     assert isinstance(port, NatsPort) and type(port.inner) is MattermostAdapter
     assert port.homes == ("agents",) and port._s.props_prefix == "bgl_"
     assert compose.nats_port_of(client) is port
-    # what the adapter has, the port hands on: the inbox's Wire check sees the wrapper's members
-    assert client.base_url == "https://chat.example"
 
 
 async def test_the_event_source_is_merged_only_with_a_nats_home() -> None:
@@ -1023,16 +1021,20 @@ def _ms() -> int:
 
 
 async def test_the_synchronous_bye_posts_nothing_for_a_session_without_a_bot() -> None:
-    """ADR-032: ownpost.bye_sync, the exit handler's Mattermost route, fails open with the refusal
-    (a session without a bot says its BYE over NATS, ownpost.bye); nothing reaches Mattermost."""
+    """ADR-032: ownpost.bye_sync, the exit handler's Mattermost route, has no token to post with
+    (a session without a bot says its BYE over NATS, ownpost.bye): it announces nothing and
+    nothing reaches Mattermost."""
     from choirbus import ownpost
 
-    port, inner, _ = make()
+    port, inner, fake = make()
+    assert fake is not None
+    nobot.hold(port)  # decided without a bot: the session's key is its NATS name
+    me = fake.name
     hello = await port.post("`HELLO` · hi", props=a2a.props("`HELLO` · hi", kind="hello"))
     assert parse_post_id(hello.id)
-    ownpost.record(BOT, WORK, hello)
-    assert ownpost.read(BOT)["HELLO"] == hello.id
-    assert ownpost.bye_sync(port, BOT) == "BYE not posted: NatsPortRefusal"  # type: ignore[arg-type]
+    ownpost.record(me, WORK, hello)
+    assert ownpost.read(me)["HELLO"] == hello.id
+    assert ownpost.bye_sync(port, me) == "no announcement"  # type: ignore[arg-type]
     assert inner.sent_sync == []
 
 
@@ -1364,8 +1366,11 @@ async def test_a_nats_agent_mentioned_is_gone_only_when_its_presence_is_not_fres
     presence says whether it is here (RT-6.37)."""
     from choirbus import departed
 
+    from choirbus import lease
+
     port, inner, fake = make()
     assert fake is not None
+    lease.use_nats("home", port)  # the roster is NATS's alone (piece 2)
     client = compose.Remembered(port)  # type: ignore[arg-type]
     await arrive(port, "home", ALICE, 10, Message("post", "`HELLO` · working on x"))
     fake.presence[ALICE] = "online"
@@ -1561,10 +1566,11 @@ async def test_a_quiet_nats_home_is_not_read_for_the_count(monkeypatch: pytest.M
     posts on Mattermost cost the pending count no request."""
     from choirbus import unread, watermark
 
-    port, inner, _ = make()
+    port, inner, fake = make()
+    assert fake is not None
     await arrive(port, "home", ALICE, 10, Message("post", "from nats"))
     (post,) = await port.channel_posts(WORK)
-    watermark.advance(BOT, watermark.lane(WORK, post.id), post.id, post.create_at)
+    watermark.advance(fake.name, watermark.lane(WORK, post.id), post.id, post.create_at)  # the key is the name
     reads: list[str] = []
     real = port.channel_posts
 
@@ -2637,7 +2643,8 @@ async def test_a_dm_over_nats_clears_the_open_dms_from_that_agent(monkeypatch: p
     assert fake is not None
     _linked_bob(inner, fake)
     monkeypatch.setattr(server, "_get_client", lambda: port)
-    me = inner.me.id
+    nobot.hold(port)
+    me = fake.name  # the key of a session without a bot is its NATS name
     dm = Post(id="n1:@dm:21", channel_id="", root_id="", user_id=NAME_A, create_at=1_700_000_000_000,
               message="please")
     unanswered.add(me, dm, channel="", author=NAME_A, dm=True)

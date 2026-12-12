@@ -130,16 +130,6 @@ async def test_without_a_bot_the_name_is_the_bridges_bot_of_it() -> None:
     assert await identity.self_key(port) == NAME
 
 
-async def test_not_decided_without_a_bot_reads_users_me_as_before() -> None:
-    """Inert: a session without a token that has not decided keeps today's path (it fails)."""
-    port, _ = _port(bot=False)
-    assert identity.key_now(port) == ""
-    with pytest.raises(RuntimeError, match="no Mattermost bot"):
-        await identity.self_key(port)
-    with pytest.raises(RuntimeError):
-        await identity.self_me(port)
-
-
 # --- the gates and the sites -----------------------------------------------------------------
 
 async def test_the_crown_command_takes_a_nats_name_and_refuses_junk(
@@ -178,10 +168,6 @@ async def test_the_inbox_knows_itself_without_users_me(monkeypatch: pytest.Monke
     inbox = websocket_inbox.WebSocketInbox(client=port, watched_channel_ids={WORK})  # type: ignore[arg-type]
     await inbox.ensure_identity()
     assert (inbox._bot_user_id, inbox._bot_username) == (NAME, NAME)
-    port2, inner = _port(bot=True)
-    inbox2 = websocket_inbox.WebSocketInbox(client=port2, watched_channel_ids={WORK})  # type: ignore[arg-type]
-    await inbox2.ensure_identity()
-    assert (inbox2._bot_user_id, inbox2._bot_username) == (BOT, inner.me.username)
 
 
 def test_the_event_source_without_a_bot_is_nats_alone() -> None:

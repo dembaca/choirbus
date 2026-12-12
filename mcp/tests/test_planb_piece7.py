@@ -19,13 +19,13 @@ import time
 from typing import Any
 
 import pytest
-from fakes import BOT, WORK, FakeRegistrar
+from fakes import WORK, FakeRegistrar
 from test_nats_port import ME, _settings
 from test_natsbus import Rig, _api, _consumer_specs, until
 from test_planb_piece1 import _record
 from test_planb_piece6 import ALL_PIECES, Recording, Records, _att
 
-from choirbus import a2a, asks, natsbus, server
+from choirbus import a2a, asks, natsbus, nobot, server
 from choirbus import requests as bridge_requests
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.nats_port import NatsEvents, NatsPort, NatsPortError, NatsPortRefusal, parse_post_id
@@ -64,6 +64,7 @@ def _world(monkeypatch: pytest.MonkeyPatch,
     fake.switched.add("home")
     monkeypatch.setattr(server, "_get_client", lambda: port)
     monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
+    nobot.hold(port)  # decided without a bot (ADR-032): the session's key is its NATS name
     return port, inner, fake
 
 
@@ -171,9 +172,9 @@ async def test_on_resolve_ask_of_an_ask_from_before_the_switch_goes_over_nats(mo
     """RT-6.11 step 7: an ask asked on Mattermost before the switch gets its ✅ and its note over
     NATS, which the bridge writes on that Mattermost post under the agent's bot."""
     port, inner, fake = _world(monkeypatch)
-    asks.add(BOT, OLD_ASK, "dembaca", OLD_ASK, title="old")
+    asks.add(ME, OLD_ASK, "dembaca", OLD_ASK, title="old")
     out = json.loads(await server.resolve_ask(OLD_ASK, note="done, thanks"))
-    assert out["was_open"] is True and asks.open_asks(BOT) == []
+    assert out["was_open"] is True and asks.open_asks(ME) == []
     assert ("react_mm", "home", OLD_ASK, a2a.done_reaction()) in fake.sent
     assert [s[3] for s in _sent(fake, "post_mm")] == [OLD_ASK]
     assert inner.mm_calls == []
@@ -418,10 +419,10 @@ async def test_on_resolve_asks_note_goes_home_with_two_replying_channels(monkeyp
     longer knows it as the session's own; the note names the home, and is never refused there
     (piece 5 off, two channels taking replies)."""
     port, inner, fake = _guest(monkeypatch)
-    asks.add(BOT, OLD_ASK, "dembaca", OLD_ASK, title="old")
+    asks.add(ME, OLD_ASK, "dembaca", OLD_ASK, title="old")
     # as wire_nats does: the ✅ goes on while the ask is still open, so it is the session's own and
     # names the home (#470); the server's asks are keyed by this session's bot id
-    monkeypatch.setattr(server.stats, "bot_id", lambda: BOT)
+    monkeypatch.setattr(server.stats, "bot_id", lambda: ME)
     port.ask_source = server._open_asks
     out = json.loads(await server.resolve_ask(OLD_ASK, note="done, thanks"))
     assert out["was_open"] is True
