@@ -305,7 +305,8 @@ UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"})
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:
     """The reason an old name set alone refuses the start (names only)."""
     since = REMOVED_SINCE.get(new, REMOVED_IN)
-    why = (f"{old} is no longer read since {since}, and nothing on a host replaces it: remove it" if new in UNREAD
+    why = (f"{old} is no longer read since {since}, and nothing on a host replaces it: remove it"
+           if new in UNREAD or new in REMOVED_IF_SET
            else f"{old} is no longer read since {since}; set {new} instead")
     if old in HOOK_WRITTEN and keyless_sandbox(environ):
         why += (" (an old corral host hook wrote it here, from a release before 0.103.0: remove"

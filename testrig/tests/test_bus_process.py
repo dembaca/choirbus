@@ -34,6 +34,11 @@ from bus_testrig import bus as bus_module
 from bus_testrig.proxy import GatewayProxy, ProxyFault
 from bus_testrig.stub import MattermostStub, posted_frame
 
+# The rig's Mattermost transport starts the server with a bot token, which refuses the start
+# since 0.118.0 (ADR-032, #831): its rows wait for B2b-4 part 2, which takes that transport out.
+# CI runs the NATS transport alone (testrig.yml).
+NO_BOT = pytest.mark.skip(reason="#831: the Mattermost transport needs a bot; hosts hold none since 0.118.0")
+
 
 def _can_import() -> bool:
     try:
@@ -66,6 +71,7 @@ async def test_the_server_speaks_mcp_and_lists_the_bus_tools():
             assert "wait_for_events" in bus.tools
 
 
+@NO_BOT
 @skip_no_bus
 async def test_a_read_only_tool_answers_without_a_traceback():
     """`get_me` is the harmless one: it reads the stub's own `/users/me` and
@@ -80,6 +86,7 @@ async def test_a_read_only_tool_answers_without_a_traceback():
         assert stub.unknown == []
 
 
+@NO_BOT
 @skip_no_bus
 async def test_the_stub_tells_two_tokens_apart_by_the_bearer():
     """Two servers, one stub: the token each presents decides the bot, as
@@ -180,6 +187,7 @@ async def test_a_spawn_cancelled_after_the_temp_dir_still_removes_it(monkeypatch
     assert bus._state == ""
 
 
+@NO_BOT
 @skip_no_bus
 async def test_the_stub_carries_a_created_post_into_its_frame():
     """The frame a run pushes is the post the bus asked the stub to create, so
@@ -346,6 +354,7 @@ def test_alive_counts_a_zombie_as_gone(monkeypatch):
     assert mod._alive(1234) is False
 
 
+@NO_BOT
 @skip_no_bus
 async def test_a_run_reports_the_bus_as_its_target():
     """`target: bus`, every measurand in the file, and the numbers the run's
@@ -365,6 +374,7 @@ async def test_a_run_reports_the_bus_as_its_target():
     assert report["notes"] == [], report["notes"]
 
 
+@NO_BOT
 @skip_no_bus
 async def test_a_drop_on_the_socket_measures_loss():
     """The acceptance for `--fault drop`: the loss is greater than zero and the
@@ -378,6 +388,7 @@ async def test_a_drop_on_the_socket_measures_loss():
     assert wired.closed, "a run that lost every frame must say why"
 
 
+@NO_BOT
 @skip_no_bus
 async def test_a_run_that_receives_nothing_says_whether_the_fault_explains_it():
     """Issue #47, with real numbers: a `drop` that discards every frame is a
@@ -395,6 +406,7 @@ async def test_a_run_that_receives_nothing_says_whether_the_fault_explains_it():
     assert run.relay["posted_altered"] >= run.sent_frames, run.relay
 
 
+@NO_BOT
 @skip_no_bus
 async def test_a_duplicate_on_the_wire_is_handed_over_once():
     """The bus's inbox dedups by post id, so the tool boundary sees each post
@@ -406,6 +418,7 @@ async def test_a_duplicate_on_the_wire_is_handed_over_once():
     assert any("more than once" in note for note in run.notes), run.notes
 
 
+@NO_BOT
 @skip_no_bus
 async def test_a_stall_delays_the_bus_without_losing():
     run = await bus_run(count=4, fault=ProxyFault(kind="stall", after=1, stall_sec=0.1))
@@ -425,6 +438,7 @@ async def test_a_cut_is_marked_as_not_a_delivery_measurement():
     assert any("not a socket-delivery measurement" in note for note in half.notes), half.notes
 
 
+@NO_BOT
 @skip_no_bus
 async def test_a_failed_send_is_neither_sent_nor_lost(monkeypatch):
     """Review point 5: a `post_message` that raises, times out or answers
@@ -534,6 +548,7 @@ async def test_the_server_environment_carries_no_proxy(monkeypatch):
     assert env["CB_MM_CHAT_URL"] == "http://127.0.0.1:1"
 
 
+@NO_BOT
 @skip_no_bus
 async def test_a_post_delivered_while_post_message_runs_is_counted(monkeypatch):
     """The arrival decided *while* `post_message` is in flight, through `bus_run`.
