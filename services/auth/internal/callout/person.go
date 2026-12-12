@@ -418,6 +418,12 @@ func (s *Service) enrolPerson(ctx context.Context, dir Persons, id token.Identit
 	if err := s.braked(ctx, id); err != nil {
 		return "", "", err
 	}
+	// the name first, so a refusal for it writes nothing; a rival may still claim it between this read and
+	// the index write below (a Keycloak username reused at that very moment), which Account then refuses,
+	// after the identity and its anchor were written (RISK-44)
+	if err := s.nameOpenTo(ctx, id); err != nil {
+		return "", "", err
+	}
 	if anchor, err = s.anchorOf(ctx, id); err != nil {
 		return anchor, "", err
 	}
@@ -441,15 +447,12 @@ func (s *Service) enrolPerson(ctx context.Context, dir Persons, id token.Identit
 // a token it has already checked against the bus's member group. A member
 // without a home cannot log an agent in (ErrNoHome, #863), so the console is where
 // they start. The same checks as an operator's login (enrolPerson): the realm
-// role, a usable name, the brake, the account index; the name is looked at first
+// role, a usable name, the brake, the account index; enrolPerson looks at the name first
 // (nameOpenTo), so a refusal for it writes nothing. Without the console's path (SetPersons) it refuses.
 func (s *Service) EnrolMember(ctx context.Context, id token.Identity) error {
 	h := s.personHooks()
 	if h.dir == nil {
 		return ErrPersonPath
-	}
-	if err := s.nameOpenTo(ctx, id); err != nil {
-		return err
 	}
 	_, _, err := s.enrolPerson(ctx, h.dir, id)
 	return err

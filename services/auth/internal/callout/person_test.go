@@ -546,6 +546,9 @@ func TestAConsoleLoginMakesTheOperatorKnown(t *testing.T) {
 	if !strings.Contains(c.logs.String()[seen:], ErrNameHeld.Error()) {
 		t.Fatal("no held-name refusal in the log")
 	}
+	if _, _, ok, _ := dir.Identity(ctx5(t), "sub-other"); ok {
+		t.Fatal("a refused operator login wrote the identity of the one who asked for bob's name")
+	}
 }
 
 func TestOperatorsRefused(t *testing.T) {
