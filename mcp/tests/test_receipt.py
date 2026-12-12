@@ -263,6 +263,28 @@ async def test_the_self_yield_counts_only_the_crowns_posts(chat, monkeypatch):
     assert await receipt.silent_holder(chat, ME)
 
 
+async def test_a_dm_that_names_the_agent_is_no_mention_for_a_receipt(chat):
+    """A: the inbox classifies a DM with an @-mention as `mention` (the mention is checked first),
+    so the channel type decides: a DM's reaction is refused over NATS, nothing is owed."""
+    from choirbus.websocket_inbox import classify_post
+    post = _post("@agent-me hi")
+    kind = classify_post(post, bot_user_id=ME, bot_username="agent-me", channel_type="D")
+    assert kind == "mention"
+    await receipt.arrived(chat, post, ME, False, False, kind, True)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == []
+
+
+async def test_the_holder_yields_over_a_routed_question_nobody_receipted(chat, monkeypatch):
+    """B (RT-6.25, RT-6.38 step 5): a question routed to the holder names it, in its home: a
+    mention for the receipt, and still one the self-yield counts."""
+    monkeypatch.setattr(life, "ack_wait_sec", lambda: 0)
+    _hold()
+    await receipt.arrived(chat, _post("@agent-me which branch?"), ME, False, False, "mention")
+    assert await receipt.silent_holder(chat, ME)
+
+
 async def test_a_receipt_that_fails_twice_is_counted_and_shown_in_bus_info(chat, monkeypatch, caplog):
     """Blind spot 10: never silent: a warning, and `receipts` in bus_info says how many failed."""
     async def refused(post_id, emoji):

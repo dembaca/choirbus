@@ -100,7 +100,7 @@ def wakes_holder(post: Post, cls: str, holder_id: str, holder_name: str, home: s
 
 
 async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: bool = False,
-                  kind: str = "") -> None:
+                  kind: str = "", dm: bool = False) -> None:
     """A live post the inbox queued (websocket_inbox._on_post), after its gate.
     A crown_taken naming this agent goes to the lease (it yields at its tick).
     The receipt is owed by whom the post wakes, as `channel.wake_reason` pushes
@@ -108,8 +108,8 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: boo
     it, by any of its names) or a reply in its own thread (`mine`, not an fyi
     post), in the home, a guest channel or the lobby; the crown holder, or the
     awaited taker (#618), for a post that wakes only the crown (`crown_owes`), and
-    neither for a human's reply in another agent's thread. A DM is none (its
-    reaction is refused over NATS). An owed receipt is a ⏳ now while a turn runs
+    neither for a human's reply in another agent's thread. A DM is none (`dm`, also
+    one that names this agent: its reaction is refused over NATS). An owed receipt is a ⏳ now while a turn runs
     and a 👀 at the take-up. Else, with a marked holder, a post that wakes the
     holder is watched (the same `crown_owes`). Never raises."""
     global _client
@@ -123,9 +123,10 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: boo
             return  # RT-6.16: a post this server gates starts nothing
         me = await identity.self_name(client)
         cls = (await gate.author_classes(client, [post]))[0]
-        owes = await _owes(client, post, uid, me, cls, mine, kind)
+        owes = await _owes(client, post, uid, me, cls, mine, kind, dm)
         if owes:
-            _owe(client, post, uid, owes)
+            held = await _held_here(client, post, cls, uid, me)
+            _owe(client, post, held)
         else:
             await _watch_holder(client, post, uid, cls)
     except asyncio.CancelledError:
@@ -134,16 +135,24 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: boo
         log.info("receipt: post %s not judged: %s", post.id or None, exc)
 
 
-def _owe(client: ChatPort, post: Post, uid: str, owes: str) -> None:
+async def _held_here(client: ChatPort, post: Post, cls: str, uid: str, me: str) -> bool:
+    """The post wakes the crown this agent holds in its home, whatever else it also is (a routed
+    question names the holder, RT-6.25): it counts toward the self-yield (`silent_holder`)."""
+    return (lease.crown_held(uid) and post.channel_id == await lease.home_id(client)
+            and await crown_owes(client, post, cls, uid, me, post.channel_id))
+
+
+def _owe(client: ChatPort, post: Post, held: bool) -> None:
     """Record the receipt this agent owes for the post: a ⏳ now while a turn runs, the 👀 at
-    the take-up. Only the holder's own crown posts feed the self-yield (`silent_holder`)."""
+    the take-up. Only the posts the holder owes as the holder feed the self-yield
+    (`silent_holder`); the awaited taker's window posts stay its own."""
     now = time.time()
     for pid in [p for p, (_, at) in _owed.items() if now - at > KEEP_SEC]:
         _owed.pop(pid, None)
         _crown_owed.discard(pid)
     busy = life.in_turn()
     _owed[post.id] = (busy, now)
-    if owes == CROWN and lease.crown_held(uid):  # the awaited taker's window posts stay its own
+    if held:
         _crown_owed.add(post.id)
     if busy:
         _spawn(_react(client, [post.id], Mark.WAITS))
@@ -181,11 +190,12 @@ async def crown_owes(client: ChatPort, post: Post, cls: str, holder_id: str, hol
 CROWN, ADDRESSED = "crown", "addressed"
 
 
-async def _owes(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine: bool, kind: str) -> str:
+async def _owes(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine: bool, kind: str,
+                dm: bool = False) -> str:
     """What this agent owes for the post: CROWN (it wakes the crown's holder here), ADDRESSED
     (it wakes this agent as its addressee), or "" (nothing), by the rules `channel.wake_reason`
     pushes by."""
-    if not post.id or post.type or post.user_id == uid or kind == "dm":
+    if not post.id or post.type or post.user_id == uid or dm or kind == "dm":
         return ""
     if cls in gate.AGENTS and post.kind in a2a.QUIET:
         return ""
