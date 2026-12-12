@@ -307,11 +307,11 @@ def _keep_state_key(client: object, port: NatsPort) -> None:
     switch off. port.start returns once the bus has read plan B's switches (planb.known), or
     after SWITCH_WAIT_SEC with them counted off, so the switch read here is the records'.
     Never raises: the state stays keyed by the bot id."""
-    from . import planb, session_file
+    from . import session_file
 
     try:
         name, home = port.own_name(), port.home_name()
-        if not name or not home or not planb.on(2, home):
+        if not name or not home or not bool(home):
             return
         # The copy comes before the key is latched (piece 14c-1): a hook that learns the
         # name appends its counters to a file that holds the bot id's already.

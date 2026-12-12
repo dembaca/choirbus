@@ -25,7 +25,7 @@ import pytest
 
 from test_natsbus import _api, until
 import test_planb_gate9_audit as gate9
-from test_planb_gate9_audit import HOME, KNOWN, PIECES, switched
+from test_planb_gate9_audit import HOME, KNOWN, switched
 
 from choirbus import asks, crownlog, identity, lease, natsbus, nobot, server, session_file
 from choirbus.nats_port import parse_post_id
@@ -131,21 +131,16 @@ async def _items(timeout: float = 5.0) -> list[dict[str, Any]]:
 # --- RT-6.18 step 13: no bot, and the login ------------------------------------------------------
 
 
-async def test_no_bot_is_needed_with_every_channel_and_piece_on_and_the_records_decide(flip: Any, rig: Any) -> None:
-    """RT-6.18 step 13: the records carry pieces 1 to 13 for the home, the guest and the
-    lobby: no bot, and session_start registers none. A record without piece 13 names it,
-    though CB_PLANB_TEST still says every piece: the decision reads the records alone."""
-    assert os.environ["CB_PLANB_TEST"] == PIECES
-    assert flip.port.bot_needed() == "" and nobot.held() and not nobot.has_bot(flip.port)
+async def test_no_bot_is_needed_and_session_start_registers_none(flip: Any, rig: Any) -> None:
+    """RT-6.18 step 13: plan B is the only plan (ADR-032): no bot, and session_start
+    registers none, whatever plan B record an older login service still writes."""
+    assert nobot.held() and not nobot.has_bot(flip.port)
     assert flip.chat.token is None
     out = json.loads(await server.session_start("flip"))
     assert out["registered"] is False and "no Mattermost bot" in out["no_bot"]
     await rig.admin.publish("presence.planb.guest.v1", json.dumps(
         {"v": 1, "channel": "guest", "pieces": list(range(1, 13))}).encode())
-    await until(lambda: flip.port.bot_needed() == "plan B piece 13 is off in ~guest", what="piece 13 off")
-    await rig.admin.publish("presence.planb.guest.v1", json.dumps(
-        {"v": 1, "channel": "guest", "pieces": list(range(1, 14))}).encode())
-    await until(lambda: flip.port.bot_needed() == "", what="piece 13 on again")
+    assert nobot.held()  # a record without piece 13 changes nothing
     assert flip.chat.attempts == [] and not flip.direct
 
 
