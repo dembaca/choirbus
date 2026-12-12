@@ -200,11 +200,8 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "XDG_CACHE_HOME": str(home / ".cache"),
         "TMPDIR": str(home / "tmp"),
         "LANG": "C.UTF-8",
-        "CB_MM_CHAT_URL": MM,
-        "CB_MM_TEAM": "agents",
         "CB_AGENT_LOBBY": "agents",
         "CB_AGENT_HOMES": f"{HOME_CH},core-infra",
-        "CB_MM_BRIDGE_BOT": "choirbus-bridge",
         "CB_NATS_URL": NATS_URL,
         "CB_NATS_CA_FILE": str(SECRETS / "ca.pem"),
         # Every channel the session is in, the lobby included: only then may it
