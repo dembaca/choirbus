@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from choirbus import a2a, channel, server, tasks
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import RosterEntry
 
 from fakes import FakeChat

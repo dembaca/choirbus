@@ -8,7 +8,7 @@ import time
 import pytest
 
 from choirbus import askroute, lease, mandate, stall
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import Refused
 
 from fakes import BOT, WORK, FakeChat

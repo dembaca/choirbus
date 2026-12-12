@@ -9,7 +9,8 @@ import httpx
 import pytest
 
 from choirbus import a2a, compose, hookapi, server, turnend, unanswered
-from choirbus.client import MattermostAdapter, post_of
+from choirbus.client import MattermostAdapter
+from choirbus.mmjson import post_of
 from choirbus.websocket_inbox import ClassifiedEvent
 
 from fakes import HookClient

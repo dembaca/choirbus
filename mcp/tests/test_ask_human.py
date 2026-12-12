@@ -7,7 +7,7 @@ import time
 import pytest
 
 from choirbus import a2a, asks, channel, server
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import Reaction
 from choirbus.nats_port import NatsPortError
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox

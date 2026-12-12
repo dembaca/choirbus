@@ -12,7 +12,7 @@ from mcp_types import INVALID_REQUEST, JSONRPCNotification, JSONRPCRequest
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 
 from choirbus import channel, life, server, slim
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import Thread
 
 MENTION = {

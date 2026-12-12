@@ -15,7 +15,7 @@ import time
 import pytest
 
 from choirbus import attest, lease, mandate, owners, release
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import CrownNotKnown
 
 from fakes import WORK

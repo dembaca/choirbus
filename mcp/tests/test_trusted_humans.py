@@ -6,7 +6,8 @@ import httpx
 import pytest
 
 from choirbus import server
-from choirbus.client import MattermostAdapter, post_of
+from choirbus.client import MattermostAdapter
+from choirbus.mmjson import post_of
 from choirbus.model import Channel
 from choirbus.websocket_inbox import ClassifiedEvent
 

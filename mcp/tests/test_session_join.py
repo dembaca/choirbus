@@ -10,7 +10,9 @@ import httpx
 import pytest
 
 from choirbus import config, ownpost, session_file
-from choirbus.client import MattermostAdapter, SessionInfo, post_of, unique_name
+from choirbus.client import MattermostAdapter, unique_name
+from choirbus.mmjson import post_of
+from choirbus.session_file import SessionInfo
 
 REPO = Path(__file__).resolve().parents[2]
 INFO = SessionInfo(

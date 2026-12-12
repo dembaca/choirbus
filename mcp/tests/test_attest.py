@@ -20,7 +20,9 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fakes import BOT, FakeChat
 
 from choirbus import a2a, attest, owners, server, session_file
-from choirbus.client import MattermostAdapter, SessionInfo, post_of
+from choirbus.client import MattermostAdapter
+from choirbus.mmjson import post_of
+from choirbus.session_file import SessionInfo
 from choirbus.model import NoAttestationEndpoint
 
 # The interop vector shared with the registrar: a public test seed, no credential.

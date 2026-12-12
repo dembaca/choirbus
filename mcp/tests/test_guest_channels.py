@@ -16,7 +16,9 @@ from fakes import BOT, WORK, FakeChat, FakeEvents, frames, read_frames
 from test_channel import Conn
 
 from choirbus import channel, gate, lease, ownpost, server, unread
-from choirbus.client import MattermostAdapter, SessionInfo, channel_list, post_of
+from choirbus.client import MattermostAdapter, channel_list
+from choirbus.mmjson import post_of
+from choirbus.session_file import SessionInfo
 from choirbus.model import Channel, ChannelUser, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 

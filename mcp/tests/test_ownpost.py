@@ -8,7 +8,8 @@ import httpx
 import pytest
 
 from choirbus import a2a, compose, ownpost, server
-from choirbus.client import MattermostAdapter, post_of
+from choirbus.client import MattermostAdapter
+from choirbus.mmjson import post_of
 from choirbus.model import Me
 
 UID, WORK, DM = "u" * 26, "w" * 26, "d" * 26

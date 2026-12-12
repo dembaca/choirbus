@@ -11,7 +11,7 @@ import time
 import pytest
 
 from choirbus import a2a, askroute, crownlog, gate, lease, life, receipt
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.gate import AGENT, OTHER, TRUSTED
 from choirbus.model import ChannelUser, Mark, Reaction
 

@@ -23,7 +23,8 @@ from bus_testrig.stub import MattermostStub  # noqa: E402
 
 async def main() -> int:
     from choirbus import lease
-    from choirbus.client import MattermostAdapter, channel_user_of
+    from choirbus.client import MattermostAdapter
+    from choirbus.mmjson import channel_user_of
 
     async with MattermostStub() as stub:
         stub.identify(SENDER_TOKEN, SENDER_ID, "agent-sender")

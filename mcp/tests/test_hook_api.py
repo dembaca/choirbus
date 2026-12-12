@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from choirbus import channel, gate, hookapi, identity, lease, life, ownpost, session_file, stats, unread
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import NotFound, UnreadChannel
 
 from fakes import HookClient

@@ -2665,7 +2665,7 @@ async def test_get_thread_refuses_a_direct_message_with_the_answer_hint(monkeypa
 def test_with_links_keeps_what_the_port_attached_beside_the_json() -> None:
     """#503: with_links reads a post again from its JSON; its reactions, reply count and files are the
     port's own and stay as the post has them, and a bare Post gets its ask title from the JSON."""
-    from choirbus.client import post_of, with_links
+    from choirbus.mmjson import post_of, with_links
     from choirbus.model import FileInfo, Reaction
 
     raw = {"id": "p" * 26, "channel_id": "c" * 26, "user_id": "hu:bob", "create_at": 1, "message": "see x",

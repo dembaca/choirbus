@@ -194,7 +194,7 @@ async def test_a_claim_records_its_home(home):
 async def test_departed_answers_outside_the_home_without_the_crown(home):
     """RT-6.21, ADR-002: the departed note in B's thread is plain, in the home 👑."""
     _claim()
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     for channel_id, crowned in ((B, False), (WORK, True)):
         home.posted.clear()
         await departed.tell(home, post_of({"id": "p" * 26, "channel_id": channel_id}), BOT,

@@ -15,7 +15,8 @@ from websockets.exceptions import ConnectionClosedError
 
 from fakes import FakeChat, FakeEvents, read_frames
 from choirbus import compose, mattermost_ws, websocket_inbox
-from choirbus.client import MattermostAdapter, post_of, reaction_of, read_links
+from choirbus.client import MattermostAdapter
+from choirbus.mmjson import post_of, reaction_of, read_links
 from choirbus.events import MembershipEvent, PostEvent, ReactionEvent
 from choirbus.mattermost_ws import MattermostEvents, event_of
 

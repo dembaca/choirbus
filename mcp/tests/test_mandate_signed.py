@@ -11,7 +11,8 @@ import httpx
 import pytest
 
 from choirbus import attest, lease, mandate, server
-from choirbus.client import MattermostAdapter, post_of
+from choirbus.client import MattermostAdapter
+from choirbus.mmjson import post_of
 from choirbus.model import NoMandateEndpoint
 
 from fakes import BOT, WORK

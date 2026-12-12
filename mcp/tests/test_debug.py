@@ -12,7 +12,8 @@ import httpx
 import pytest
 
 from choirbus import askroute, attest, channel, debug, gate, lease, server
-from choirbus.client import MattermostAdapter, props_view, with_debug
+from choirbus.client import MattermostAdapter
+from choirbus.a2a import props_view, with_debug
 from choirbus.model import Channel, NoDebugEndpoint
 
 from fakes import BOT, WORK

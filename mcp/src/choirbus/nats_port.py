@@ -894,7 +894,7 @@ class NatsPort:
     def with_links(self, post: Post) -> Post:
         """A post read in the Mattermost JSON's form, its links read as the bus reads them
         (RT-6.15), with no permalink base."""
-        from .client import with_links
+        from .mmjson import with_links
 
         return with_links(post, self.permalink_base)
 

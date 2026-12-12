@@ -11,7 +11,8 @@ import pytest
 
 from fakes import WORK, FakeChat, FakeEvents
 from choirbus import channel, departed, gate, server, session_file
-from choirbus.client import MattermostAdapter, post_of
+from choirbus.client import MattermostAdapter
+from choirbus.mmjson import post_of
 from choirbus.model import ChannelUser
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox, classify_post
 

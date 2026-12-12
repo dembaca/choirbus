@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from choirbus import a2a, asks, attest, channel, gate, server, session_file, slim
-from choirbus.client import Account, MattermostAdapter, post_of
+from choirbus.client import MattermostAdapter
+from choirbus.mmjson import Account, post_of
 from choirbus.model import Me, RosterEntry, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox, classify_post
 

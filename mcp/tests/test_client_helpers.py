@@ -181,7 +181,7 @@ async def test_get_me_started_before_a_takeover_keeps_no_old_identity(monkeypatc
     the old bot, it asks again as the new one."""
     import asyncio
 
-    from choirbus.client import SessionInfo
+    from choirbus.session_file import SessionInfo
 
     c = MattermostAdapter(base_url="https://mm.example", token="old", channel_name="agents")
     started, release = asyncio.Event(), asyncio.Event()

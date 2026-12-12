@@ -23,7 +23,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from choirbus import owners
-from choirbus.client import dm_partner, post_of, reaction_of, with_links
+from choirbus.mmjson import dm_partner, post_of, reaction_of, with_links
 from choirbus.events import ChatEvent, PostEvent
 from choirbus.ids import mm_name
 from choirbus.mattermost_ws import event_of

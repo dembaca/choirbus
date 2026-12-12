@@ -17,7 +17,8 @@ from typing import Any, Protocol, runtime_checkable
 
 from websockets.asyncio.client import connect as ws_connect
 
-from .client import post_of, reaction_of, read_links, ws_url_from_http
+from .client import ws_url_from_http
+from .mmjson import post_of, reaction_of, read_links
 from .buserror import BusRuntimeError
 from .events import ChatEvent, MembershipEvent, PostEvent, ReactionEvent
 

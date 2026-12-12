@@ -6,7 +6,7 @@ import time
 import pytest
 
 from fakes import FakeEvents, frames
-from choirbus.client import post_of, with_links
+from choirbus.mmjson import post_of, with_links
 from choirbus import watermark
 from choirbus.model import Me, UnreadChannel
 from choirbus.websocket_inbox import WebSocketInbox

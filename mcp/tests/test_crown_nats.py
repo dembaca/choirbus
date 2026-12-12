@@ -601,7 +601,7 @@ async def test_a_holder_whose_post_gets_no_receipt_yields_within_the_wait_plus_a
     from types import SimpleNamespace
 
     from choirbus import life
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
@@ -706,7 +706,7 @@ async def test_the_holder_yields_within_the_wait_plus_one_crown_beat_through_the
     from types import SimpleNamespace
 
     from choirbus import life
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
@@ -941,7 +941,7 @@ async def test_a_silent_holder_in_its_last_lease_does_not_yield_over_a_missing_r
     from types import SimpleNamespace
 
     from choirbus import life
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)

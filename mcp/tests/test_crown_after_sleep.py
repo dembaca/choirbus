@@ -12,7 +12,7 @@ import pytest
 from fakes import BOT, WORK, FakeChat
 
 from choirbus import channel, gate, lease, mattermost_ws, server
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import ChannelUser, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 

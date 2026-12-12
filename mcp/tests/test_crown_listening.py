@@ -271,7 +271,7 @@ async def test_a_listening_holder_that_takes_up_no_post_still_yields_by_the_miss
         clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 5, RT-6.6 step 10, kept by amendment 2: a post that needs the holder gets
     no 👀/⏳ for CB_ACK_WAIT_SEC (45 s): the holder's own server claims again, once."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     w = await _holder(monkeypatch)
     await receipt.arrived(w.port, post_of({"id": "p" * 26, "message": "please look", "user_id": HUMAN,  # type: ignore[arg-type]
                                            "channel_id": WORK, "create_at": 1}), NAME_ME, False)
@@ -286,7 +286,7 @@ async def test_a_yield_by_the_missing_receipt_followed_by_an_unknown_view_keeps_
         clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
     """fcae45's read of 6bf1cb90: after this holder's own yield (it claimed again and moved
     behind), an unknown view that comes before the next known one keeps no crown for it."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     w = await _holder(monkeypatch)
     switch = _unknown(w, monkeypatch, "unsynced")
     await receipt.arrived(w.port, post_of({"id": "p" * 26, "message": "please look", "user_id": HUMAN,  # type: ignore[arg-type]

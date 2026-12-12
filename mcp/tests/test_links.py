@@ -8,7 +8,9 @@ import httpx
 import pytest
 
 from choirbus import asks, links, tasks
-from choirbus.client import ASK_READS, MattermostAdapter, attachment_props
+from choirbus.client import MattermostAdapter
+from choirbus.mmjson import ASK_READS
+from choirbus.a2a import attachment_props
 
 PL = "https://mm.example/agents/pl/"
 POST_ID = "if61sbeu1b88xf6wjpimzuh8uy"

@@ -25,7 +25,7 @@ from fakes import WORK, FakeBus, FakeRegistrar
 from test_natsbus import Rig, _login_service
 
 from choirbus import a2a
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.model import ChannelUser, Post, Reaction
 from choirbus.nats_port import NatsPort
