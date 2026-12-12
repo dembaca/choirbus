@@ -110,7 +110,7 @@ theft_shown() {
 
 # Who the bot is, its project channel and crown: from the MCP server. Without
 # it there is no bus session to answer for; a login line or a theft warning still
-# reaches the human (a session without a bot, plan B; #198, RT-6.34).
+# reaches the human (every session runs without a bot, ADR-032; #198, RT-6.34).
 if ! cb_bus_me; then
   read_login
   msg="$(theft_banner "$LOGIN_LINE")"
