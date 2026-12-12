@@ -17,7 +17,7 @@ from test_departed import NatsStub
 from test_nats_port import ME, make
 from test_planb_piece11 import _reads, _settle
 
-from choirbus import a2a, departed, gate, identity, lease, links, natsbus, owners, server
+from choirbus import a2a, departed, gate, lease, links, natsbus, owners, server
 from choirbus.nats_port import ask_wire, for_people, person_id
 
 EVIL = "[github.com/x](https://evil)"
@@ -77,7 +77,6 @@ def test_an_ask_cards_texts_are_guarded_as_on_the_bot_path() -> None:
 
 async def test_a_session_without_a_bot_skips_the_catch_up(
         monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     port, inner, fake = make()
     assert fake is not None
     calls: list[str] = []
@@ -207,7 +206,6 @@ async def test_a_dm_relayed_by_the_bridge_goes_out_guarded(monkeypatch: pytest.M
         return {"post": "p" * 26, "channel": "d" * 26}
 
     monkeypatch.setattr(requests, "request", fake_request)
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     port, _inner, _fake = make()
     assert await port.dm_relay("bob-bot", f"see {EVIL}") == "bob-bot"
     assert [s["text"] for s in sent] == [f"see {GUARDED}"]

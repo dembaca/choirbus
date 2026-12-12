@@ -21,7 +21,7 @@ from fakes import BOT, WORK, FakeBus, FakeEvents, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
 from test_planb_piece1 import _record
 
-from choirbus import a2a, compose, files, gate, identity, login, natsbus, owners, server
+from choirbus import a2a, compose, files, gate, login, natsbus, owners, server
 from choirbus import nats_port
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.ids import _ID, post_id_arg
@@ -2191,7 +2191,6 @@ async def test_a_dm_without_a_mattermost_path_goes_over_nats_by_the_dm_lane(
     assert fake is not None
     _linked_bob(inner, fake, flag=False)  # the recipient's own switch is off
     fake.dm_lane.add(NAME_A)
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     # A bot-less session names the agent by its NATS name: it cannot read a bot's link.
     assert await port.dm(NAME_A, "hello") == NAME_A
     assert fake.sent[-1][0] == "dm" and fake.sent[-1][1] == NAME_A
@@ -2244,7 +2243,6 @@ async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
     port, _, _ = make()
     assert await port.dm_relay("bob-bot", "hello", props={"x_k": 1}) == ""  # it has a bot
     assert sent == []
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     assert await port.dm_relay("@Bob-Bot", "hello", props={"x_k": 1, "y_nope": 2}) == "bob-bot"
     # the bridge's payload is exactly {"to", "text", "props"}: it refuses any other key (#461)
     assert sent == [{"kind": "dm", "to": "bob-bot", "text": "hello", "props": {"x_k": 1}}]
@@ -2418,7 +2416,6 @@ async def test_a_relay_refuses_an_ask_a_bridge_agent_bot_and_says_no_relay_yet(
         raise requests.RequestError("not built")
 
     monkeypatch.setattr(requests, "request", not_built)
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     port, _, fake = make()
     assert fake is not None
     with pytest.raises(ValueError, match="ask_human"):
@@ -2502,7 +2499,6 @@ async def test_post_message_through_the_bridge_answers_with_the_relay(
     from choirbus.requests import RequestError
 
     port, _, _ = make()
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
 
     async def relay(to: str, message: str, **kw: Any) -> str:
         return "bob-bot"
@@ -2715,7 +2711,6 @@ async def test_a_readable_bots_copy_is_dropped_and_the_bot_less_sees_it_too(
     fake2.bot_recs.pop(ALICE)  # the agent left: no fresh record, only the stale one by bot id
     fake2.attestations[ALICE] = natsbus.Attestation(
         "a", "alice", (), False, fake2.server_now - 60, alias="alice-shop-a1b2")  # stale
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     fake2.records_by_bot_id[ALICE_BOT] = natsbus.BotRecord(
         agent=ALICE, bot=ALICE_BOT, username="mm-alice-shop-a1b2",
         owner_account="a", exp=0.0)
@@ -2740,7 +2735,7 @@ async def test_a_thread_read_waits_for_the_bridge_to_know_the_membership(
     read; the bridge answers `not_this_channel` while it has not read the session's membership.
     The read asks again after a short wait and gets the thread; when every round says so, it
     refuses with the reason instead of an empty thread."""
-    from choirbus import identity, nats_port
+    from choirbus import nats_port
     from choirbus import requests as bridge_requests
     from choirbus.model import Thread
 
@@ -2748,7 +2743,6 @@ async def test_a_thread_read_waits_for_the_bridge_to_know_the_membership(
     assert fake is not None
     monkeypatch.setattr(nats_port, "THREAD_RETRY_SEC", (0.01, 0.01))
     monkeypatch.setattr(nats_port, "THREAD_READY_SEC", 0.05)
-    monkeypatch.setattr(identity, "bot_less", lambda _c: True)
     monkeypatch.setattr(port, "_piece5_homes", lambda: ["home"])
     unknown = "x" * 26
     answers: list[str] = ["not", "found"]
