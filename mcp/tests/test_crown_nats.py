@@ -110,7 +110,6 @@ class World:
         self.inner.channel = HOME
         bot(self.inner, BOT, "agent-me", 1000, tag=TAG[NAME_ME])
         lease.use_nats(HOME, self.port)
-        lease.use_nats_link(lambda: TAG[NAME_ME])
         _fill_in(fake)
 
     def attest_all(self) -> None:
@@ -742,10 +741,12 @@ async def test_the_holder_yields_within_the_wait_plus_one_crown_beat_through_the
 async def test_a_new_hold_forgets_the_posts_of_an_earlier_one(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 5: an old receipt._owed entry cannot trigger a late yield in a new hold."""
     receipt._owed["o" * 26] = (False, 1.0)
+    receipt._crown_owed.add("o" * 26)
     lease._nats_hold = False
     lease._nats_hold_track(lease.CrownView(me=NAME_ME, holder=NAME_ME))
     assert not receipt._owed and lease._nats_hold
     receipt._owed["o" * 26] = (False, 1.0)
+    receipt._crown_owed.add("o" * 26)
     lease._nats_hold_track(lease.CrownView(me=NAME_ME, holder=NAME_ME))  # still the same hold
     assert receipt._owed
     lease._nats_hold_track(lease.CrownView(me=NAME_ME, holder=NAME_A))
