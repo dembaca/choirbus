@@ -160,7 +160,7 @@ NOTICE_HOST_KEY = (
 
 
 def settle_without_bot(key: str) -> int:
-    """A session decided without a bot (nobot.hold, plan B piece 14, RT-6.34): the login asks
+    """A session without a bot (identity.settle, RT-6.34): the login asks
     an earlier session with a bot left open under this session's key (copied with the kept
     state at the latch, RT-6.2 step 9) are resolved in the bus record only: no reaction and no
     Mattermost call, since this session has no token. Only asks

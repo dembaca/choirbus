@@ -413,7 +413,7 @@ class MattermostAdapter:
     # CB_AGENT_HOMES entries 2..n (RT-6.22); a list given as
     # project_channel_name is split into the home and these.
     guest_channel_names: list[str] = field(default_factory=list)
-    # Plan B piece 14a (nobot.py, RT-6.18 step 13): why this session holds no bot, kept for its
+    # Plan B piece 14a (identity.settle, RT-6.18 step 13): why this session holds no bot, kept for its
     # whole run; what still needs Mattermost fails with it, and nothing registers one later.
     no_bot: str = field(default="", repr=False, init=False)
     _client: httpx.AsyncClient | None = field(default=None, repr=False, init=False)
@@ -597,7 +597,7 @@ class MattermostAdapter:
         """
         if marker := corral_sandbox():
             raise RuntimeError(sandbox_refusal(marker))
-        if self.no_bot:  # plan B piece 14a: decided at the start, kept (nobot.py)
+        if self.no_bot:  # plan B piece 14a: decided at the start, kept (identity.settle)
             raise RuntimeError(self.no_bot)
         if not self.reg_secret:
             raise BusRuntimeError("MM_REG_SECRET is required for session_start")
@@ -1116,7 +1116,7 @@ class MattermostAdapter:
         """DELETE registrar agent. Uses reg secret or bot token."""
         if self.no_bot and self.session is None and not self.token:
             # plan B piece 14a: no bot by decision, not decided yet, or its registration failed
-            # (nobot.py): say that, not "call session_start first".
+            # (identity.settle): say that, not "call session_start first".
             raise RuntimeError(self.no_bot)
         short = name or (self.session.name if self.session else os.environ.get("MM_REG_BOT_NAME"))
         if not short:

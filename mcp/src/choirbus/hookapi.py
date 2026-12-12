@@ -71,10 +71,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
 HTTP/1.1 on 127.0.0.1 only, an ephemeral port, one random key per server: every
 request carries ``Authorization: Bearer <key>``, compared in constant time, or
 gets 401 (a malformed request: 400, before the key is looked at). 503 means
-no bus session: no token, and no decision to run without a Mattermost bot that
-has a NATS name (nobot.held, plan B piece 14c-2b: then every route keys by the
-NATS name, identity.py); the answer's no_bot says why when there is no bot
-(nobot.status). 502 means the chat failed. At most
+no bus session: the session has no NATS name yet (every route keys by the NATS
+name, identity.py; no session holds a Mattermost bot, ADR-032). 502 means the chat failed. At most
 MAX_CONNECTIONS connections at once and MAX_HEAVY_RUNS Mattermost-heavy requests.
 The hooks find endpoint and key in CB_BUS_ENDPOINT / CB_BUS_KEY, else in the
 discovery file ``endpoint-sid-<key>.env`` (0600) in the state dir, keyed like the

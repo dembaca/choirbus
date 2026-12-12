@@ -148,6 +148,27 @@ def nats_homes_from_env(environ: Mapping[str, str] | None = None) -> frozenset[s
     return frozenset(n.lstrip("~").lower() for n in re.split(r"[,\s]+", raw) if n.lstrip("~"))
 
 
+def session_channels(client: Any) -> list[str]:
+    """The session's channels by name, lower case: the home, the guests, the lobby."""
+    port = nats_port_of(client)
+    if port is None:
+        return []
+    names = [getattr(port, "work_channel_name", ""), *getattr(port, "guest_channel_names", ()),
+             getattr(port, "channel_name", "")]
+    return list(dict.fromkeys(n.strip().lstrip("~").lower() for n in names if n and n.strip()))
+
+
+def all_channels_listed(client: Any, environ: Mapping[str, str] | None = None) -> bool:
+    """A NATS side (compose built a NatsPort) and every channel of the session listed in
+    CB_NATS_HOMES: the session can be on the bus (ADR-032). Only a pre-filter, read from the
+    host's settings: whether it is on the bus takes its NATS login."""
+    if nats_port_of(client) is None:
+        return False
+    listed = nats_homes_from_env(environ)
+    chans = session_channels(client)
+    return bool(chans) and all(c in listed for c in chans)
+
+
 def nats_settings_from_env(home: str, lobby: str = "",
                            environ: Mapping[str, str] | None = None,
                            guests: Sequence[str] = ()) -> NatsSettings | None:
@@ -265,11 +286,6 @@ def _with_nats(adapter: BusClient) -> BusClient:
                     names=ChannelNames(adapter.work_channel_name, adapter.channel_name,
                                        adapter.project_channel_name,
                                        tuple(getattr(adapter, "guest_channel_names", ()))))
-    from . import nobot
-
-    # Plan B piece 14a (RT-6.18 step 13, RT-6.10 step 8): a session that may be fully switched
-    # and has no bot yet starts its bus without one; nobot.decide says whether it registers.
-    port.bot_deferred = nobot.deferrable(port)
     lease.use_nats(home, port)  # the crown of the home is the NATS bus's (RT-6.38)
     return cast("BusClient", port)
 

@@ -12,10 +12,51 @@ are listed, each with its reason, in mcp/tests/test_planb_piece14c2a.py.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from . import session_file
 from .model import Me
+
+log = logging.getLogger(__name__)
+
+
+_settled = False
+
+# What bus_info and session_start say of a session with no Mattermost bot (#637).
+NO_BOT_STATE = ("no Mattermost bot needed: every channel of this session runs over NATS "
+                "(plan B is the only plan, ADR-032; RT-6.18 step 13)")
+
+
+def settle(client: Any) -> None:
+    """Once per session, when its NATS side has a name (RT-6.18 step 13, RT-6.10 step 8): the
+    counters and the presence card's asks are keyed by the NATS name (stats.set_user), and an
+    earlier session's open login ask is settled by the bus record, without a Mattermost call
+    (RT-6.34). Called at the server's NATS start and by session_start when that comes first."""
+    global _settled
+    if _settled or not (name := nats_name(client)):
+        return
+    _settled = True
+    from . import login_notice, stats
+
+    stats.set_user(name)
+    if why := session_file.latch_refused():
+        # The name is another live server's (the latch was refused, RT-6.2 step 9): its
+        # asks-<name>.env is that process's, whose own login ask may be running; leave it
+        # (review of #369).
+        log.info("registration: the open login asks are left alone, the latch was refused (%s)", why)
+    else:
+        try:
+            login_notice.settle_without_bot(name)
+        except Exception as exc:  # noqa: BLE001 — a kept file: the decision stands
+            log.warning("registration: the open login asks were not resolved (%s)", type(exc).__name__)
+    log.info("registration: no Mattermost bot for this session, every channel and piece runs over NATS")
+
+
+def reset() -> None:
+    """Tests only."""
+    global _settled
+    _settled = False
 
 
 def nats_name(client: Any) -> str:

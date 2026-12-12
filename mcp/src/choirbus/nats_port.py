@@ -751,9 +751,6 @@ class NatsPort:
         self._ungranted_told: Any = None  # the bus whose ungranted channels were told (#825)
         self._home_refused = ""  # why the credential does not grant the session's own home (#825)
         self._up = False  # the bus is started: once it is synced the switch can be read
-        # Plan B piece 14a (RT-6.18 step 13, RT-6.10 step 8): the session may be fully switched and
-        # has no bot yet, so the bus starts without one (nobot.deferrable); compose sets it.
-        self.bot_deferred = False
         self._ids: dict[str, str] | None = None  # channel name -> Mattermost id
         self._ids_shut: frozenset[str] = frozenset()  # the closed homes left out of _ids (RT-6.50 step 8)
         # Plan B piece 12 (RT-6.22 step 7): the guests and the lobby switched to NATS whose id the
@@ -1111,45 +1108,6 @@ class NatsPort:
         """The session's channels by name, lower case: the home, the guests, the lobby."""
         names = (self.work_channel_name, *self.guest_channel_names, self.channel_name)
         return list(dict.fromkeys(n.strip().lstrip("~").lower() for n in names if n and n.strip()))
-
-    NOT_READ = "the plan B records are not read yet"
-
-    def bot_needed(self) -> str:
-        """Plan B piece 14a (RT-6.18 step 13, RT-6.10 step 8): '' when this session needs no
-        Mattermost bot, else why it does. None is needed only when every channel of the session -
-        the home, each guest, the lobby - runs over NATS on this bus with every piece of the
-        flip on (1 to 13, `nobot.ALL_PIECES`; later switches such as 15, the file ids, do not
-        count) in its record. The STATS never need a bot: they go on NATS alone (#542). Read from the login service's records as this bus
-        holds them (`planb_pieces`: a stale record reads as none), never from the environment;
-        only once the bus is up, connected and has read the presence replay (synced), else
-        NOT_READ. Never raises for a missing reading: that answers a reason."""
-        from . import nobot
-
-        bus = self._live()
-        if not self._up or bus is None or not bus.connected or not getattr(bus, "synced", False):
-            return self.NOT_READ
-        pieces_of = getattr(bus, "planb_pieces", None)
-        if pieces_of is None:
-            return "this bus reads no plan B records"
-        on_nats = set(getattr(bus, "channels", ()))
-        chans = self._session_channels()
-        if not chans:
-            return "the session names no channel"
-        # #428: a channel the session asks for, listed for NATS, and the credential does not
-        # grant has no plan B record at all, so "piece 1 is off" would name the wrong cause: say
-        # it was not granted, and for the lobby name the setting that decides it.
-        ids = getattr(bus, "channel_ids", None)
-        granted = ids() if callable(ids) else None
-        lobby = (self.channel_name or "").strip().lstrip("~").lower()
-        for ch in self._open(chans):
-            if ch not in on_nats:
-                return f"~{ch} does not run over NATS"
-            if granted is not None and ch not in granted:
-                return self._not_granted(ch, lobby)
-            missing = nobot.ALL_PIECES - pieces_of(ch)
-            if missing:
-                return f"plan B piece {min(missing)} is off in ~{ch}"
-        return ""
 
     def ungranted(self) -> list[dict[str, Any]]:
         """The session's channels (home, guests, lobby) listed for NATS that the credential does
