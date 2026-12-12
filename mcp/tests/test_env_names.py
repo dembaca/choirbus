@@ -448,10 +448,11 @@ def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
 def test_put_sets_the_new_name_and_drop_covers_every_name():
     """put: a child of this version reads the new name only, and an old one left
     beside it would disagree with it."""
-    env = {"MM_BOT_TOKEN": "stale", "MATTERMOST_TOKEN": "stale"}
-    config.put("CB_MM_BOT_TOKEN", SECRET, env)
-    assert env == {"CB_MM_BOT_TOKEN": SECRET}
+    # (not the bot token: set with a value it refuses the start since 0.118.0, ADR-032)
+    env = {"MM_CHAT_URL": "stale", "MATTERMOST_URL": "stale"}
+    config.put("CB_MM_CHAT_URL", SECRET, env)
+    assert env == {"CB_MM_CHAT_URL": SECRET}
     config.check(env)
-    env |= config.both("CB_MM_BOT_TOKEN", SECRET)
-    config.drop("MM_BOT_TOKEN", env)
+    env |= config.both("CB_MM_CHAT_URL", SECRET)
+    config.drop("MM_CHAT_URL", env)
     assert env == {}
