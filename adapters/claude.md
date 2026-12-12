@@ -44,7 +44,7 @@ export CB_AGENT_BUS_ROOT="/path/to/choirbus"
 ```
 
 Link the whole skill directory, not only `SKILL.md`: the skill points to files next
-to it (`runtime-claude-code.md`, `coordinator.md`, `self-registration.md`).
+to it (`runtime-claude-code.md`, `coordinator.md`).
 
 MCP server, if you want it without the plugin:
 

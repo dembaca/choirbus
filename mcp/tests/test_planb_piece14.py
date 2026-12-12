@@ -173,9 +173,10 @@ async def test_without_a_bot_mattermost_calls_fail_with_the_reason() -> None:
         await adapter.session_start("x")
 
 
-async def test_with_a_bot_the_old_error_is_unchanged() -> None:
+async def test_without_a_token_the_adapter_says_no_bot() -> None:
+    """ADR-032 (#831): an adapter without a token says there is no bot, never to register one."""
     adapter = MattermostAdapter(base_url="https://mm.example")
-    with pytest.raises(RuntimeError, match=r"bot token required \(outside a corral sandbox: session_start or CB_MM_BOT_TOKEN\)"):
+    with pytest.raises(RuntimeError, match=r"no Mattermost bot: a session runs over NATS alone since 0\.118\.0"):
         adapter._auth_headers()
 
 
@@ -307,14 +308,15 @@ async def test_a_session_with_a_bot_is_never_held(mcp: Any, monkeypatch: pytest.
     assert why == "a Mattermost bot was handed in" and not nobot.held()
 
 
-async def test_session_start_without_the_opt_in_does_not_wait(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every install today: a channel not in CB_NATS_HOMES registers at once, as before 14a."""
+async def test_session_start_without_the_opt_in_registers_nothing(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-032 (#831): a channel not in CB_NATS_HOMES no longer registers a bot: session_start
+    is refused with why, at once, and nothing reaches the registrar."""
     monkeypatch.setenv("CB_NATS_HOMES", "home")
     port, inner, _ = _port()  # all on, but not opted in
     mcp(port)
-    await asyncio.wait_for(server.session_start("x"), 5)
-    assert inner.registrar.calls == ["session_start x", "finish_session_setup"]
-    assert not nobot.held()
+    out = json.loads(await asyncio.wait_for(server.session_start("x"), 5))
+    assert out == {"registered": False, "refused": server.NO_REGISTRATION}
+    assert inner.registrar.calls == [] and not nobot.held()
 
 
 # --- against a real nats-server (CB_TEST_NATS=1) ----------------------------------------------
@@ -363,15 +365,13 @@ async def test_bus_info_without_a_client_is_off_the_bus(mcp: Any, monkeypatch: p
 
 
 async def test_session_end_without_a_bot_says_why(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.18 step 13, RT-6.10 step 8: session_end of a session without a bot answers with the
-    no_bot text, not "call session_start first", also with the bot's name in the environment."""
+    """ADR-032 (#831): session_end has no bot to unregister: it closes the inbox and says so,
+    also with an old bot's name in the environment."""
     monkeypatch.setenv("MM_REG_BOT_NAME", "host-proj-abc")
     adapter = MattermostAdapter(base_url="https://mm.example")
     nobot.hold(adapter)
     monkeypatch.setattr(server, "_get_client", lambda: adapter)
-    with pytest.raises(RuntimeError) as err:
-        await server.session_end()
-    assert str(err.value) == nobot.status() and "session_start first" not in str(err.value)
+    assert json.loads(await server.session_end()) == {"ok": True, "ended": ""}
 
 
 

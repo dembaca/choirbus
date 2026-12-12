@@ -115,7 +115,6 @@
   "mcp/src/choirbus/server.py::bus_info": [25],
   "mcp/src/choirbus/server.py::post_as_bot": [58],
   "mcp/src/choirbus/server.py::reply_as_bot": [22],
-  "mcp/src/choirbus/server.py::session_start": [18],
   "mcp/src/choirbus/session_file.py::_candidates": [17],
   "mcp/src/choirbus/session_file.py::_move": [24],
   "mcp/src/choirbus/session_file.py::copy_state_once": [19],
