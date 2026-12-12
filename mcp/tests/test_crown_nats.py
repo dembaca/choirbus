@@ -18,7 +18,7 @@ from fakes import BOT, WORK, FakeBus
 from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's own name, unused here
 from test_nats_port import FakeNats, make
 
-from choirbus import a2a, compose, crownlog, debug, lease, natsbus, nobot, owners, receipt, server, usage
+from choirbus import a2a, compose, crownlog, debug, lease, natsbus, nobot, owners, receipt, server, usage, identity
 from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
 from choirbus.nats_port import NatsPort
 
@@ -611,7 +611,7 @@ async def test_a_holder_whose_post_gets_no_receipt_yields_within_the_wait_plus_a
     await w.tick()
     assert lease.crown_held(NAME_ME)
     life.turn(False)
-    await w.port.get_me()
+    await identity.self_me(w.port)
     for pid in ("p" * 26, "q" * 26):
         await receipt.arrived(w.port, post_of({"id": pid, "message": "please look", "user_id": HUMAN,  # type: ignore[arg-type]
                                                "channel_id": WORK, "create_at": 1}), NAME_ME, False)
@@ -717,7 +717,7 @@ async def test_the_holder_yields_within_the_wait_plus_one_crown_beat_through_the
     await w.tick()
     assert lease.crown_held(NAME_ME)
     life.turn(False)
-    await w.port.get_me()
+    await identity.self_me(w.port)
     await receipt.arrived(w.port, post_of({"id": "p" * 26, "message": "please look", "user_id": HUMAN,  # type: ignore[arg-type]
                                            "channel_id": WORK, "create_at": 1}), NAME_ME, False)
     assert set(receipt._owed) == {"p" * 26}
@@ -951,7 +951,7 @@ async def test_a_silent_holder_in_its_last_lease_does_not_yield_over_a_missing_r
     await w.tick()
     assert lease.crown_held(NAME_ME)
     life.turn(False)
-    await w.port.get_me()
+    await identity.self_me(w.port)
     pid = "p" * 26
     await receipt.arrived(w.port, post_of({"id": pid, "message": "please look", "user_id": HUMAN,  # type: ignore[arg-type]
                                            "channel_id": WORK, "create_at": 1}), NAME_ME, False)

@@ -1237,6 +1237,7 @@ async def test_the_nats_lane_has_no_floor_of_this_hosts_clock(monkeypatch: pytes
     from choirbus import unread
 
     port, inner, _ = make()
+    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
     await port._on_event(Event("home", ALICE, 10, time.time() - 2 * 86400, Message("post", "behind")))
     rows = await unread.after(compose.Remembered(port))  # type: ignore[arg-type]
     assert [p.message for r in rows for p in r.posts] == ["behind"]
@@ -1246,6 +1247,7 @@ async def test_the_inbox_closes_its_stream_when_its_reader_is_cancelled() -> Non
     """A reader cancelled by close() or a connect cut short closes its stream (finally), so a
     merged NATS side stops reading with it."""
     port, inner, _ = make()
+    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
     chat = FakeEvents(connected=False, held=True)
     merged = MergedEvents(chat, NatsEvents(port), port, retry_sec=0.01)
     inbox = WebSocketInbox(client=compose.Remembered(port), watched_channel_ids={WORK},  # type: ignore[arg-type]
@@ -1567,6 +1569,7 @@ async def test_a_quiet_nats_home_is_not_read_for_the_count(monkeypatch: pytest.M
     from choirbus import unread, watermark
 
     port, inner, fake = make()
+    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
     assert fake is not None
     await arrive(port, "home", ALICE, 10, Message("post", "from nats"))
     (post,) = await port.channel_posts(WORK)
