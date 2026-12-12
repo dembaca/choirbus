@@ -296,7 +296,9 @@ async def test_an_unknown_view_is_neither_free_nor_mine(w: World, break_it: str)
     # and a tick decides nothing then: no claim, no yield, the lease runs out by itself
     claims = list(w.fake.claimed_homes)
     answer = await lease.command(w.port, "take")  # type: ignore[arg-type]
-    if break_it not in ("fatal", "names", "detached"):  # (a command reads the trusted humans again; a detached bus beats nothing without a mirror: "")
+    if break_it == "detached":  # nothing beats without a bus: the answer says so, never an empty one
+        assert answer == "pending: the NATS crown cannot be read now (no bus is attached to this session)"
+    elif break_it not in ("fatal", "names"):  # (a command reads the trusted humans again)
         assert answer == "pending: the NATS crown cannot be read now"
     await w.tick()
     assert w.fake.claimed_homes == claims

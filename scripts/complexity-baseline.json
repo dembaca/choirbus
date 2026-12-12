@@ -81,7 +81,6 @@
   "mcp/src/choirbus/nats_port.py::crown_view": [29],
   "mcp/src/choirbus/nats_port.py::post": [37],
   "mcp/src/choirbus/nats_port.py::roster_rows": [17],
-  "mcp/src/choirbus/nats_port.py::start": [17],
   "mcp/src/choirbus/nats_port.py::thread": [16],
   "mcp/src/choirbus/natsbus.py::__init__": [18],
   "mcp/src/choirbus/natsbus.py::_check": [40],

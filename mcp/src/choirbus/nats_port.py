@@ -1088,6 +1088,11 @@ class NatsPort:
         """The Mattermost user id of the bot: none, no session holds one (ADR-032)."""
         return ""
 
+    def _session_channels(self) -> list[str]:
+        """The session's channels by name, lower case: the home, the guests, the lobby."""
+        names = (self.work_channel_name, *self.guest_channel_names, self.channel_name)
+        return list(dict.fromkeys(n.strip().lstrip("~").lower() for n in names if n and n.strip()))
+
     NOT_READ = "the plan B records are not read yet"
 
     def bot_needed(self) -> str:
@@ -1108,9 +1113,7 @@ class NatsPort:
         if pieces_of is None:
             return "this bus reads no plan B records"
         on_nats = set(getattr(bus, "channels", ()))
-        chans = list(dict.fromkeys(
-            n.strip().lstrip("~").lower() for n in (self.work_channel_name, *self.guest_channel_names,
-                                                    self.channel_name) if n and n.strip()))
+        chans = self._session_channels()
         if not chans:
             return "the session names no channel"
         # #428: a channel the session asks for, listed for NATS, and the credential does not
