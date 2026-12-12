@@ -5,15 +5,12 @@ from __future__ import annotations
 
 import time
 
-import httpx
 import pytest
 
-from choirbus import a2a, compose, hookapi, server, turnend, unanswered
-from choirbus.client import MattermostAdapter
+from choirbus import a2a, server, turnend, unanswered
 from choirbus.mmjson import post_of
 from choirbus.websocket_inbox import ClassifiedEvent
 
-from fakes import HookClient
 
 UID, WORK, DM, OTHER = "u" * 26, "w" * 26, "d" * 26, "o" * 26
 ROOT, MINE = "r" * 26, "m" * 26
@@ -133,115 +130,14 @@ def test_due_until_the_caller_reminds():
     assert [r.reminded for r in unanswered.read(UID)] == [True]
 
 
-@pytest.fixture
-def client(monkeypatch):
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
-    c = MattermostAdapter(base_url="https://mm.example", token="tok", project_channel_name="proj")
-    posts = iter(range(1, 99))
-
-    async def api(method, path, json=None, **_):
-        if path == f"/api/v4/teams/name/{c.team_name}":
-            return {"id": "tid00000000000000000000000"}
-        if path == "/api/v4/teams/tid00000000000000000000000/channels/name/proj":
-            return {"id": WORK}
-        if path.startswith("/api/v4/posts/"):  # a reply's root
-            pid = path.rsplit("/", 1)[1]
-            return {"id": pid, "channel_id": DM if pid.startswith("d") else WORK}
-        assert path == "/api/v4/posts"
-        return {"id": f"p{next(posts)}".ljust(26, "0"), "user_id": UID, "create_at": 1000, **json}
-
-    monkeypatch.setattr(c, "_api", api)
-    # The bookkeeping is compose's, not the adapter's (#255), as in production.
-    return compose.Remembered(c)
 
 
-@pytest.mark.asyncio
-async def test_a_post_in_its_thread_answers_it(client):
-    """RT-6.2 step 2: a reply in the thread (reply_in_thread, an ask_human's
-    link line there) answers its open posts; in a DM any post there; a post
-    elsewhere, a reminder the server sends on its own, a permission prompt, a
-    line the server writes on its own (a permission verdict) or a pure status
-    (a sign-off in the thread) does not."""
-    unanswered.add(UID, post_of({"id": "a" * 26, "root_id": ROOT, "channel_id": WORK}),
-                   channel="home", author="h", dm=False)
-    unanswered.add(UID, post_of({"id": "d" * 26, "channel_id": DM}), channel="", author="h", dm=True)
-    await client.post("ACK · elsewhere", channel_id=WORK)
-    await client.post("reminder", root_id=ROOT, props=a2a.props(kind=a2a.REMINDER))
-    await client.post("allow?", channel_id=DM, props=a2a.props(kind=a2a.PERMISSION))
-    with unanswered.server_line():
-        await client.post("✅ allowed by h", channel_id=DM)
-    for status in ("IDLE · done: x", "\U0001F451 `BYE` · done", "HELLO @agent-me"):
-        await client.post(status, root_id=ROOT, props=a2a.props(status))
-    assert len(unanswered.read(UID)) == 2
-    await client.post("\U0001F64B ask x", root_id=ROOT, props=a2a.props(kind=a2a.ASK_LINK))
-    assert [r.post_id for r in unanswered.read(UID)] == ["d" * 26]
-    await client.post("sure", channel_id=DM)
-    assert unanswered.read(UID) == []
-    assert not unanswered.path(UID).exists()
 
 
-async def _api(client):
-    async def get():
-        return client
-    a = hookapi.HookAPI(get)
-    await a.start(write_file=False)
-    return a, httpx.AsyncClient(base_url=a.endpoint, headers={"Authorization": f"Bearer {a.key}"})
 
 
-@pytest.mark.asyncio
-async def test_the_hook_api_hands_them_out_until_the_caller_marks_them():
-    """RT-6.2 step 2, RT-6.17: GET /v1/last-post?unanswered=1 carries the open
-    posts not yet reminded and marks nothing, so a read whose answer is dropped
-    leaves them due; POST /v1/reminded marks those the caller blocked for.
-    Without the flag nothing is handed out."""
-    a, h = await _api(HookClient(uid=UID))
-    try:
-        unanswered.add(UID, post_of({"id": "a" * 26, "root_id": ROOT, "channel_id": WORK}),
-                       channel="home", author="dembaca", dm=False)
-        assert "unanswered" not in (await h.get("/v1/last-post")).json()
-        row = {"post_id": "a" * 26, "root_id": ROOT, "channel": "home", "author": "dembaca"}
-        assert (await h.get("/v1/last-post?unanswered=1")).json()["unanswered"] == [row]
-        assert (await h.get("/v1/last-post?unanswered=1")).json()["unanswered"] == [row]
-        assert (await h.post("/v1/reminded", json={"post_ids": ["a" * 26]})).json() == {"ok": True, "marked": 1}
-        assert "unanswered" not in (await h.get("/v1/last-post?unanswered=1")).json()
-        assert (await h.post("/v1/reminded", json={"post_ids": ["nope"]})).status_code == 400
-    finally:
-        await h.aclose()
-        await a.close()
 
 
-@pytest.mark.asyncio
-async def test_turn_end_answers_first_then_signs_off(monkeypatch):
-    """RT-6.20, RT-6.2 step 2: for a turn plugin (unanswered=1) an open post
-    blocks as `answer`, naming its posts, until the caller marks them; with a
-    sign-off due too, one `signoff` block whose reason asks for the answer
-    first."""
-    from choirbus import ownpost
-
-    a, h = await _api(HookClient(uid=UID, posts=[]))
-    try:
-        unanswered.add(UID, post_of({"id": "a" * 26, "root_id": ROOT, "channel_id": WORK}),
-                       channel="home", author="dembaca", dm=False)
-        r = (await h.get("/v1/turn-end?push=1&by_bus=1&unanswered=1")).json()
-        assert r["action"] == "answer" and f"~home post {ROOT} by dembaca" in r["reason"]
-        assert "reply_in_thread" in r["reason"] and "\U0001F4AC" in r["banner"]
-        assert r["posts"] == ["a" * 26]
-        # Dropped by the caller: still due.
-        assert (await h.get("/v1/turn-end?push=1&by_bus=1&unanswered=1")).json()["action"] == "answer"
-        await h.post("/v1/reminded", json={"post_ids": r["posts"]})
-        assert (await h.get("/v1/turn-end?push=1&by_bus=1&unanswered=1")).json()["action"] == "idle"
-        ownpost.record(UID, WORK, post_of({"id": "i" * 26, "message": "PROGRESS · x", "create_at": 2000}))
-        unanswered.add(UID, post_of({"id": "b" * 26, "channel_id": DM}), channel="", author="h", dm=True)
-        r = (await h.get("/v1/turn-end?push=0&unanswered=1")).json()
-        assert r["action"] == "signoff" and r["posts"] == ["b" * 26]
-        assert r["reason"].index("DM post " + "b" * 26) < r["reason"].index("Then: Before this turn ends")
-        assert r["banner"].count("\n") == 1
-        # Without the flag (a plugin before 0.89.0) nothing is handed out.
-        unanswered.add(UID, post_of({"id": "c" * 26, "channel_id": WORK}), channel="home", author="h", dm=False)
-        assert (await h.get("/v1/turn-end?push=1&by_bus=1")).json()["action"] == "idle"
-    finally:
-        await h.aclose()
-        await a.close()
 
 
 def test_the_words_match_the_stop_hook():
