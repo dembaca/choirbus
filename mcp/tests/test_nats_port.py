@@ -2237,14 +2237,13 @@ async def test_the_bot_name_falls_back_to_the_environment_then_to_nothing(
 
 def _linked_bob(inner: Any, fake: FakeNats, *, flag: bool = True, tag: str = TAG_A,
                 name: str = NAME_A, bot: str = BOT_A) -> None:
-    """Bob as a sender needs him: his bot in the roster (its status names the tag), the fresh
-    name whose presence names that very bot, and the name's own DM flag."""
+    """Bob as a sender needs him: the fresh name whose presence names his bot, and the name's own DM
+    flag. No Mattermost status links the bot to the name any more (ADR-032): the DM is addressed
+    by the NATS name."""
     fake.presence[name] = "online"
     fake.bots[name] = bot
     if flag:
         fake.dms.add(name)
-    inner.bots["bob-bot"] = ChannelUser(id=bot, username="bob-bot",
-                                        custom_status={"text": f"working · ⇄{tag} · ~home"})
 
 
 async def test_a_direct_message_arrives_as_a_dm_event(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2266,7 +2265,7 @@ async def test_a_dm_to_a_linked_agent_goes_over_nats(monkeypatch: pytest.MonkeyP
     port, inner, fake = make()
     assert fake is not None
     _linked_bob(inner, fake)
-    where = await port.dm("@Bob-Bot", "`PING` · hello",
+    where = await port.dm("@" + NAME_A.upper(), "`PING` · hello",
                           props={"a2a": {"kind": "ping"}, "x_k": "v", "y_nope": 1})
     assert where == NAME_A
     kind, recipient, text, root, props = fake.sent[-1]
@@ -2341,27 +2340,6 @@ async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
     # the bridge's payload is exactly {"to", "text", "props"}: it refuses any other key (#461)
     assert sent == [{"kind": "dm", "to": "bob-bot", "text": "hello", "props": {"x_k": 1}}]
     assert "dm" in requests.KINDS
-
-
-async def test_a_dm_stays_on_mattermost_for_a_recipient_not_on_nats(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The recipient's own flag counts (ADR-014 phase 5, piece 3): a presence without it, an
-    absent or unlinked name, and an ambiguous tag all leave the DM on Mattermost."""
-    port, inner, fake = make()
-    assert fake is not None
-    _linked_bob(inner, fake, flag=False)
-    assert await port.dm("bob-bot", "hello") == ""
-    fake.dms.add(NAME_A)
-    fake.bots[NAME_A] = BOT_B  # the presence names another bot: no link
-    assert await port.dm("bob-bot", "hello") == ""
-    fake.bots[NAME_A] = BOT_A
-    twin = "a" * 16 + "d" * 9  # the same tag, a second fresh name
-    fake.presence[twin] = "online"
-    fake.bots[twin] = BOT_A
-    fake.dms.add(twin)
-    assert await port.dm("bob-bot", "hello") == ""  # ambiguous: no link
-    assert not [sent for sent in fake.sent if sent[0] == "dm"]  # none of these left NATS
-    del fake.bots[twin], fake.presence[twin]
-    assert await port.dm("bob-bot", "hello") == NAME_A  # one name, linked and switched on
 
 
 async def test_a_dm_to_a_person_an_unknown_name_an_ask_or_a_thread_stays_on_mattermost(
@@ -2650,7 +2628,7 @@ async def test_post_message_to_an_agent_goes_over_nats_and_reads_no_dm_channel(
 
     monkeypatch.setattr(port, "direct_channel_with_bot", never, raising=False)
     monkeypatch.setattr(server, "_get_client", lambda: port)
-    raw = await server.post_message("`PING` · hello", to="bob-bot")
+    raw = await server.post_message("`PING` · hello", to=NAME_A)
     out = json.loads(raw) if isinstance(raw, str) else raw
     assert (out["posted"], out["over"], out["to"]) == (True, "nats", NAME_A)
     assert fake.sent[-1][0] == "dm" and fake.sent[-1][1] == NAME_A
@@ -2718,7 +2696,7 @@ async def test_a_dm_over_nats_clears_the_open_dms_from_that_agent(monkeypatch: p
               message="please")
     unanswered.add(me, dm, channel="", author=NAME_A, dm=True)
     assert [r.author for r in unanswered.read(me)] == [NAME_A]
-    raw = await server.post_message("`PONG` · hello", to="bob-bot")
+    raw = await server.post_message("`PONG` · hello", to=NAME_A)
     out = json.loads(raw) if isinstance(raw, str) else raw
     assert out["over"] == "nats" and out["to"] == NAME_A
     assert unanswered.read(me) == []

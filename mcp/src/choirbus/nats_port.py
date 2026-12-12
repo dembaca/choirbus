@@ -4241,9 +4241,16 @@ class NatsPort:
 
     async def post_channel_id(self, post_id: str) -> str:
         got = parse_post_id(post_id)
-        if got is None:
-            raise BusNotFound("not a NATS post id: no Mattermost to ask which channel it is in")
         ids = await self.resolve()
+        if got is None:
+            # A person's Mattermost post: the channel the session saw it in, else the one its
+            # root lookup finds (_mm_root_channel); no Mattermost read tells (ADR-032).
+            seen = self._mm_where.get(post_id, self._mm_post_channel.get(post_id))
+            name = seen if seen is not None else await self._mm_root_channel(post_id, self._s.home)
+            if not name or name not in ids:
+                raise BusNotFound("the post is in no NATS home of this session: no Mattermost to ask "
+                                  "which channel it is in")
+            return ids[name]
         if got[0] not in ids:
             raise BusNotFound("the post's channel is no NATS home of this session")
         return ids[got[0]]
