@@ -2027,7 +2027,7 @@ async def test_whereabouts_of_a_name_in_a_nats_home() -> None:
     assert await bare.whereabouts(WORK, NAME_A) is None
 
 
-async def test_start_links_the_bot_and_announces_membership_of_every_channel_not_the_crown(
+async def test_start_announces_membership_of_every_channel_not_the_crown(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.37: membership of the homes and the guests, never a crown claim."""
     from choirbus import nats_port
@@ -2045,8 +2045,7 @@ async def test_start_links_the_bot_and_announces_membership_of_every_channel_not
     await port.start(FakeLogin(), owner="alice")
     try:
         (fake,) = made
-        assert fake.linked_bot == BOT  # the bot's Mattermost id, as the session names it
-        assert fake.linked_name == inner.me.username  # its username, for the console (ADR-015)
+        assert fake.linked_bot == ""  # no session holds a bot: nothing is linked (ADR-032)
         # a guest only while plan B piece 12 runs it over NATS (RT-6.22 step 7): off here
         assert fake.announced == ["home", "other"]
         assert fake.claimed_homes == []  # the crown claim is not made at start
@@ -2058,33 +2057,6 @@ async def test_start_links_the_bot_and_announces_membership_of_every_channel_not
         assert seen == [port.home_id]
     finally:
         await port.stop()
-
-
-async def test_a_bad_bot_id_does_not_stop_the_nats_home(monkeypatch: pytest.MonkeyPatch,
-                                                         caplog: pytest.LogCaptureFixture) -> None:
-    from choirbus import nats_port
-
-    made: list[FakeNats] = []
-
-    class Picky(FakeNats):
-        def link_bot(self, bot_id: str, username: str = "") -> None:
-            raise ValueError("not a Mattermost user id")
-
-    def build(*a: Any, **kw: Any) -> FakeNats:
-        fake = Picky(port, name=NAME_A)
-        made.append(fake)
-        return fake
-
-    monkeypatch.setattr(nats_port, "NatsBus", build)
-    port, inner, _ = make(bus=False)
-    caplog.set_level(logging.WARNING)
-    await port.start(FakeLogin(), owner="alice")
-    try:
-        assert port.failure is None and port.bus_attached and made[0].announced == ["home"]
-        assert "starting without a link" in caplog.text
-    finally:
-        await port.stop()
-
 
 
 def test_the_since_cursor_comes_from_the_read_marks_nats_lane() -> None:
@@ -2151,37 +2123,22 @@ async def test_the_first_connect_names_the_read_marks_cursor_and_a_bye_keeps_it(
         return FakeNats(port, name=NAME_A)
 
     monkeypatch.setattr(nats_port, "NatsBus", build)
-    assert watermark.advance(BOT, f"{WORK}:nats", "n1:home:7", 5_000)
     port, inner, _ = make(bus=False)
-    await port.start(FakeLogin(), owner="alice")
+    login = FakeLogin()
+    key = port._name_before(login, "alice")  # the key is the NATS name the bus will have
+    assert key and watermark.advance(key, f"{WORK}:nats", "n1:home:7", 5_000)
+    await port.start(login, owner="alice")
     try:
         assert made[0]["since"] == {"home": (7, 5_000)}
     finally:
         await port.stop()
-    assert watermark.read(BOT)[f"{WORK}:nats"] == watermark.Mark("n1:home:7", 5_000)  # the bye kept it
+    assert watermark.read(key)[f"{WORK}:nats"] == watermark.Mark("n1:home:7", 5_000)  # the bye kept it
     again, _, _ = make(bus=False)
-    await again.start(FakeLogin(), owner="alice")
+    await again.start(login, owner="alice")
     try:
         assert made[1]["since"] == {"home": (7, 5_000)}
     finally:
         await again.stop()
-
-
-async def test_the_bot_name_falls_back_to_the_environment_then_to_nothing(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-015: the username for the presence comes from get_me; when that fails
-    CB_MM_BOT_USERNAME, else '' (the home starts all the same)."""
-    port, inner, _ = make(bus=False)
-    assert await port._bot_name() == inner.me.username
-
-    async def broken() -> Any:
-        raise RuntimeError("Mattermost is away")
-
-    monkeypatch.setattr(inner, "get_me", broken)
-    monkeypatch.setenv("CB_MM_BOT_USERNAME", "agent-mac-ai-agent-716d72")
-    assert await port._bot_name() == "agent-mac-ai-agent-716d72"
-    monkeypatch.delenv("CB_MM_BOT_USERNAME")
-    assert await port._bot_name() == ""
 
 
 # --- direct messages between agents over NATS (plan B piece 3, RT-6.36 step 7) -------------------
