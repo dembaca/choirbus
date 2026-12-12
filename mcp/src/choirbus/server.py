@@ -2556,7 +2556,6 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
             client, uid, props_final, channel_id=channel_id, root_id=root_id,
             call=_changed(debug.call_line("post_message", notes, **given), notes))
     dm_sent = await _dm_send(client, dm_to, body, props_final) if nats_dm else ""
-    dm_agent = ""  # the NATS name a DM that stays on Mattermost answers
     relayed = ""  # the recipient's username when the bridge sent the DM (RT-6.47)
     if nats_dm and not dm_sent:
         # No NATS lane: a session without a Mattermost path of its own sends through the bridge
@@ -2594,19 +2593,13 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         return {"posted": True, "over": "nats", "to": dm_sent,
                 "message": f"the direct message is on its way over NATS{note}"}
     if nats_dm:
-        # The port kept the DM for Mattermost (its home's switch is off, the recipient states
-        # none, or it is a person or an unknown name): its channel, and the refusal of a person
-        # or an unknown name, are read now - as before, and never into the home by mistake.
+        # Neither the NATS lane nor the bridge carried the DM, and no session has a Mattermost DM
+        # to fall back on (ADR-032): the port says why, never into the home by mistake.
         try:
-            channel_id = await client.direct_channel_with_bot(dm_to)
+            await client.direct_channel_with_bot(dm_to)
         except (InvalidId, ValueError) as exc:
             return _refusal(str(exc))
-        # A DM that stays on Mattermost carries the debug card like every post (RT-6.31); a
-        # DM over NATS has no post to carry it, so it was skipped above.
-        props_final = await _with_debug(
-            client, uid, props_final, channel_id=channel_id, root_id=root_id,
-            call=_changed(debug.call_line("post_message", notes, **given), notes))
-        dm_agent = await _dm_agent(client, dm_to)  # the row a DM back would settle
+        return _refusal(f"the direct message to {dm_to} could not be carried over NATS: nothing sent")
     stats.record("post", chars=len(message), w=_post_word(message))
     try:
         post = await client.post(
@@ -2623,13 +2616,6 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         attach.give_back(ups)
         raise
     await _posted(client, post)
-    if dm_agent and unanswered.answers(post):
-        # A DM answered with a Mattermost DM settles the NATS DM it answers (RT-6.2 step 2): that
-        # record has no channel to match, so it is cleared by the agent the DM goes to.
-        try:
-            unanswered.answered_dm(uid, dm_agent)
-        except Exception as exc:  # noqa: BLE001 — bookkeeping never fails a post
-            log.info("the open direct messages were not cleared: %s", type(exc).__name__)
     gate.saw(post)  # RT-6.6 step 5, RT-6.2 step 4: its own post counts in the thread record at once
     await _as_guest(client, uid, guest, post)
     word = a2a.word(message) or ""

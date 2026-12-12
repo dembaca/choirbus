@@ -271,7 +271,7 @@ async def _real_port(rig: Rig) -> tuple[NatsPort, Watched]:
     inner = Watched(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    port = NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
     return port, inner
 

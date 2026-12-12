@@ -7,6 +7,12 @@ before 0.5.0 are described in the git history.
 
 ### Breaking
 
+- **A home's signed records are read from the bridge only** (ADR-032, #831, part B2b-4): the ask mode,
+  the mandate, the crown and the debug setting come over HTTP from `CB_RECORDS_URL`, which the console
+  serves; the fallback to the registrar's `…/register/v1` (`MM_REGISTER_URL`, `CB_MM_CHAT_URL`) is gone,
+  so a host without `CB_RECORDS_URL` reads none of them (it reads nothing and sends no request). The
+  readers live in `records.py`, no longer in the Mattermost adapter. Check the console serves
+  `CB_RECORDS_URL` before the hosts update (operator guide, upgrade step 5).
 - **No session holds a Mattermost bot** (ADR-032 point 2, #831, part B2b-4): `CB_MM_BOT_TOKEN`,
   `CB_MM_BOT_USER_ID` and `CB_MM_BOT_USERNAME` set with a value refuse the start (empty, they pass);
   `session_start` registers nothing (it answers `no_bot`, or why the session is off) and

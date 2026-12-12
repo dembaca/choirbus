@@ -79,7 +79,7 @@ def _port(*, bot: bool, record: BotRecord | None = None) -> tuple[NatsPort, Fake
             raise RuntimeError("no Mattermost bot in this session")
 
         inner.get_me = no_me  # type: ignore[method-assign]
-    port = NatsPort(inner, NatsSettings(servers=("nats://127.0.0.1:1",), home=HOME), (HOME,))  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=("nats://127.0.0.1:1",), home=HOME), (HOME,))  # type: ignore[arg-type]
     port.use_bus(Bus(record))  # type: ignore[arg-type]
     return port, inner
 
@@ -130,16 +130,6 @@ async def test_without_a_bot_the_name_is_the_bridges_bot_of_it() -> None:
     assert await identity.self_key(port) == NAME
 
 
-async def test_not_decided_without_a_bot_reads_users_me_as_before() -> None:
-    """Inert: a session without a token that has not decided keeps today's path (it fails)."""
-    port, _ = _port(bot=False)
-    assert identity.key_now(port) == ""
-    with pytest.raises(RuntimeError, match="no Mattermost bot"):
-        await identity.self_key(port)
-    with pytest.raises(RuntimeError):
-        await identity.self_me(port)
-
-
 # --- the gates and the sites -----------------------------------------------------------------
 
 async def test_the_crown_command_takes_a_nats_name_and_refuses_junk(
@@ -178,19 +168,11 @@ async def test_the_inbox_knows_itself_without_users_me(monkeypatch: pytest.Monke
     inbox = websocket_inbox.WebSocketInbox(client=port, watched_channel_ids={WORK})  # type: ignore[arg-type]
     await inbox.ensure_identity()
     assert (inbox._bot_user_id, inbox._bot_username) == (NAME, NAME)
-    port2, inner = _port(bot=True)
-    inbox2 = websocket_inbox.WebSocketInbox(client=port2, watched_channel_ids={WORK})  # type: ignore[arg-type]
-    await inbox2.ensure_identity()
-    assert (inbox2._bot_user_id, inbox2._bot_username) == (BOT, inner.me.username)
 
 
 def test_the_event_source_without_a_bot_is_nats_alone() -> None:
     port = _bot_less()
-    port.inner.base_url = "https://mm.example"  # type: ignore[attr-defined]
     assert isinstance(compose.event_source(compose.Remembered(port)), NatsEvents)  # type: ignore[arg-type]
-    port2, inner = _port(bot=True)
-    inner.base_url = "https://mm.example"  # type: ignore[attr-defined]
-    assert not isinstance(compose.event_source(compose.Remembered(port2)), NatsEvents)  # type: ignore[arg-type]
 
 
 async def test_an_own_post_is_remembered_without_a_bot(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -266,8 +248,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("attest.py", "start"): "the registrar's attestation of the bot (needs its token)",
     ("lease.py", "_crown_taken"): "the crown_taken post of Mattermost's election (no NATS home)",
     ("login_notice.py", "*"): "the login approval's DM and ask: piece 14c-3",
-    ("nats_port.py", "_bot_id"): "the bot's own Mattermost id: none without a bot",
-    ("nats_port.py", "_bot_name"): "the bot's username in the presence: none without a bot",
     ("server.py", "bus_info"): "with a bot: users/me as before",
     ("server.py", "get_me"): "the get_me tool's raw=true: users/me as is",
 }

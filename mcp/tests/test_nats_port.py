@@ -322,7 +322,7 @@ def make(homes: tuple[str, ...] = ("home",), *, memory: int = 2000, bus: bool = 
     inner.registrar.session = inner.registrar.info  # the bot is registered: bot_id is BOT
     inner.work_channel_name = "home"
     inner.channel_ids = {"other": OTHER}
-    port = NatsPort(inner, _settings(), homes, memory=memory, echo_wait=0.5,  # type: ignore[arg-type]
+    port = NatsPort(_settings(), homes, memory=memory, echo_wait=0.5,  # type: ignore[arg-type]
                     bridge_bot=bridge_bot)
     fake = FakeNats(port) if bus else None
     if fake is not None:
@@ -405,7 +405,6 @@ def test_a_nats_home_without_login_or_url_stays_on_mattermost(
 
 def test_a_nats_home_with_login_and_url_wraps_the_adapter_inside_remembered(
         chat_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    from choirbus.client import MattermostAdapter
 
     monkeypatch.setenv("CB_NATS_HOMES", "agents")
     monkeypatch.setenv("CB_NATS_URL", "tls://nats.example:4222")
@@ -415,11 +414,10 @@ def test_a_nats_home_with_login_and_url_wraps_the_adapter_inside_remembered(
     client = compose.client_from_env()
     assert type(client) is compose.Remembered  # own posts are still remembered
     port = client.port
-    assert isinstance(port, NatsPort) and type(port.inner) is MattermostAdapter
+    assert isinstance(port, NatsPort)  # no adapter stands behind it (B2b-4 stage 2)
+    assert port.work_channel_name == "agents" and port.channel_name == "agents"
     assert port.homes == ("agents",) and port._s.props_prefix == "bgl_"
     assert compose.nats_port_of(client) is port
-    # what the adapter has, the port hands on: the inbox's Wire check sees the wrapper's members
-    assert client.base_url == "https://chat.example"
 
 
 async def test_the_event_source_is_merged_only_with_a_nats_home() -> None:
@@ -885,7 +883,7 @@ async def test_nothing_over_nats_is_from_a_human_or_an_approval() -> None:
     inner.registrar.session = None  # no bot is registered (ADR-032): the key is the NATS name
     inner.token = None
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
     nobot.hold(port)  # decided without a bot: identity.bot_less
     client = compose.Remembered(port)  # type: ignore[arg-type]
@@ -910,7 +908,7 @@ async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
     inner.registrar.session = None  # no bot is registered (ADR-032): the key is the NATS name
     inner.token = None
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
     nobot.hold(port)  # decided without a bot: identity.bot_less
     client = compose.Remembered(port)  # type: ignore[arg-type]
@@ -1023,16 +1021,20 @@ def _ms() -> int:
 
 
 async def test_the_synchronous_bye_posts_nothing_for_a_session_without_a_bot() -> None:
-    """ADR-032: ownpost.bye_sync, the exit handler's Mattermost route, fails open with the refusal
-    (a session without a bot says its BYE over NATS, ownpost.bye); nothing reaches Mattermost."""
+    """ADR-032: ownpost.bye_sync, the exit handler's Mattermost route, has no token to post with
+    (a session without a bot says its BYE over NATS, ownpost.bye): it announces nothing and
+    nothing reaches Mattermost."""
     from choirbus import ownpost
 
-    port, inner, _ = make()
+    port, inner, fake = make()
+    assert fake is not None
+    nobot.hold(port)  # decided without a bot: the session's key is its NATS name
+    me = fake.name
     hello = await port.post("`HELLO` · hi", props=a2a.props("`HELLO` · hi", kind="hello"))
     assert parse_post_id(hello.id)
-    ownpost.record(BOT, WORK, hello)
-    assert ownpost.read(BOT)["HELLO"] == hello.id
-    assert ownpost.bye_sync(port, BOT) == "BYE not posted: NatsPortRefusal"  # type: ignore[arg-type]
+    ownpost.record(me, WORK, hello)
+    assert ownpost.read(me)["HELLO"] == hello.id
+    assert ownpost.bye_sync(port, me) == "no announcement"  # type: ignore[arg-type]
     assert inner.sent_sync == []
 
 
@@ -1235,6 +1237,7 @@ async def test_the_nats_lane_has_no_floor_of_this_hosts_clock(monkeypatch: pytes
     from choirbus import unread
 
     port, inner, _ = make()
+    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
     await port._on_event(Event("home", ALICE, 10, time.time() - 2 * 86400, Message("post", "behind")))
     rows = await unread.after(compose.Remembered(port))  # type: ignore[arg-type]
     assert [p.message for r in rows for p in r.posts] == ["behind"]
@@ -1244,6 +1247,7 @@ async def test_the_inbox_closes_its_stream_when_its_reader_is_cancelled() -> Non
     """A reader cancelled by close() or a connect cut short closes its stream (finally), so a
     merged NATS side stops reading with it."""
     port, inner, _ = make()
+    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
     chat = FakeEvents(connected=False, held=True)
     merged = MergedEvents(chat, NatsEvents(port), port, retry_sec=0.01)
     inbox = WebSocketInbox(client=compose.Remembered(port), watched_channel_ids={WORK},  # type: ignore[arg-type]
@@ -1288,7 +1292,7 @@ def _split_port() -> tuple[NatsPort, FakeBus]:
     inner.registrar.session = None  # no bot is registered (ADR-032): the key is the NATS name
     inner.token = None
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
     nobot.hold(port)  # decided without a bot: identity.bot_less
     return port, inner
@@ -1364,8 +1368,11 @@ async def test_a_nats_agent_mentioned_is_gone_only_when_its_presence_is_not_fres
     presence says whether it is here (RT-6.37)."""
     from choirbus import departed
 
+    from choirbus import lease
+
     port, inner, fake = make()
     assert fake is not None
+    lease.use_nats("home", port)  # the roster is NATS's alone (piece 2)
     client = compose.Remembered(port)  # type: ignore[arg-type]
     await arrive(port, "home", ALICE, 10, Message("post", "`HELLO` · working on x"))
     fake.presence[ALICE] = "online"
@@ -1561,10 +1568,12 @@ async def test_a_quiet_nats_home_is_not_read_for_the_count(monkeypatch: pytest.M
     posts on Mattermost cost the pending count no request."""
     from choirbus import unread, watermark
 
-    port, inner, _ = make()
+    port, inner, fake = make()
+    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
+    assert fake is not None
     await arrive(port, "home", ALICE, 10, Message("post", "from nats"))
     (post,) = await port.channel_posts(WORK)
-    watermark.advance(BOT, watermark.lane(WORK, post.id), post.id, post.create_at)
+    watermark.advance(fake.name, watermark.lane(WORK, post.id), post.id, post.create_at)  # the key is the name
     reads: list[str] = []
     real = port.channel_posts
 
@@ -1758,6 +1767,11 @@ async def test_a_copy_under_the_agents_own_bot_is_dropped() -> None:
     fake.bots[ME] = "q" * 26
     fake.presence[ME] = "online"
     assert await port.mirrored(_by(inner, "e" * 26, "q" * 26, 12, "mine"))
+    # a prop that names another home, or no NATS post at all, is no copy (even under Alice's bot)
+    elsewhere = _by(inner, "q" * 26, ALICE_BOT, 3, "other home")
+    elsewhere = dataclasses.replace(elsewhere, props={"x_nats_id": "n1:elsewhere:3"})
+    junk = dataclasses.replace(elsewhere, id="x" * 26, props={"x_nats_id": "not-an-id"})
+    assert not await port.mirrored(elsewhere) and not await port.mirrored(junk)
 
 
 async def test_a_person_with_the_agent_bots_username_is_no_copy() -> None:
@@ -1802,7 +1816,7 @@ async def test_without_a_bot_prefix_no_bot_post_is_a_copy() -> None:
 
 def test_the_bridge_bot_is_named_as_a_username() -> None:
     """RT-6.36 step 4: CB_MM_BRIDGE_BOT takes a username, with or without @, in any case."""
-    port = NatsPort(FakeBus(FakeRegistrar()), _settings(), ("home",), bridge_bot="@Bridge-Bot")  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), bridge_bot="@Bridge-Bot")  # type: ignore[arg-type]
     assert port.bridge_bot == "bridge-bot"
 
 
@@ -1812,7 +1826,7 @@ async def _agent(rig: Rig, who: str) -> tuple[NatsPort, FakeBus]:
     inner = FakeBus(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    port = NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
     login_ = rig.logins[who]
     await _login_service(rig.admin, rig.names[who], ["home"], {})
@@ -2021,7 +2035,7 @@ async def test_whereabouts_of_a_name_in_a_nats_home() -> None:
     assert await bare.whereabouts(WORK, NAME_A) is None
 
 
-async def test_start_links_the_bot_and_announces_membership_of_every_channel_not_the_crown(
+async def test_start_announces_membership_of_every_channel_not_the_crown(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.37: membership of the homes and the guests, never a crown claim."""
     from choirbus import nats_port
@@ -2039,8 +2053,7 @@ async def test_start_links_the_bot_and_announces_membership_of_every_channel_not
     await port.start(FakeLogin(), owner="alice")
     try:
         (fake,) = made
-        assert fake.linked_bot == BOT  # the bot's Mattermost id, as the session names it
-        assert fake.linked_name == inner.me.username  # its username, for the console (ADR-015)
+        assert fake.linked_bot == ""  # no session holds a bot: nothing is linked (ADR-032)
         # a guest only while plan B piece 12 runs it over NATS (RT-6.22 step 7): off here
         assert fake.announced == ["home", "other"]
         assert fake.claimed_homes == []  # the crown claim is not made at start
@@ -2052,33 +2065,6 @@ async def test_start_links_the_bot_and_announces_membership_of_every_channel_not
         assert seen == [port.home_id]
     finally:
         await port.stop()
-
-
-async def test_a_bad_bot_id_does_not_stop_the_nats_home(monkeypatch: pytest.MonkeyPatch,
-                                                         caplog: pytest.LogCaptureFixture) -> None:
-    from choirbus import nats_port
-
-    made: list[FakeNats] = []
-
-    class Picky(FakeNats):
-        def link_bot(self, bot_id: str, username: str = "") -> None:
-            raise ValueError("not a Mattermost user id")
-
-    def build(*a: Any, **kw: Any) -> FakeNats:
-        fake = Picky(port, name=NAME_A)
-        made.append(fake)
-        return fake
-
-    monkeypatch.setattr(nats_port, "NatsBus", build)
-    port, inner, _ = make(bus=False)
-    caplog.set_level(logging.WARNING)
-    await port.start(FakeLogin(), owner="alice")
-    try:
-        assert port.failure is None and port.bus_attached and made[0].announced == ["home"]
-        assert "starting without a link" in caplog.text
-    finally:
-        await port.stop()
-
 
 
 def test_the_since_cursor_comes_from_the_read_marks_nats_lane() -> None:
@@ -2145,37 +2131,22 @@ async def test_the_first_connect_names_the_read_marks_cursor_and_a_bye_keeps_it(
         return FakeNats(port, name=NAME_A)
 
     monkeypatch.setattr(nats_port, "NatsBus", build)
-    assert watermark.advance(BOT, f"{WORK}:nats", "n1:home:7", 5_000)
     port, inner, _ = make(bus=False)
-    await port.start(FakeLogin(), owner="alice")
+    login = FakeLogin()
+    key = port._name_before(login, "alice")  # the key is the NATS name the bus will have
+    assert key and watermark.advance(key, f"{WORK}:nats", "n1:home:7", 5_000)
+    await port.start(login, owner="alice")
     try:
         assert made[0]["since"] == {"home": (7, 5_000)}
     finally:
         await port.stop()
-    assert watermark.read(BOT)[f"{WORK}:nats"] == watermark.Mark("n1:home:7", 5_000)  # the bye kept it
+    assert watermark.read(key)[f"{WORK}:nats"] == watermark.Mark("n1:home:7", 5_000)  # the bye kept it
     again, _, _ = make(bus=False)
-    await again.start(FakeLogin(), owner="alice")
+    await again.start(login, owner="alice")
     try:
         assert made[1]["since"] == {"home": (7, 5_000)}
     finally:
         await again.stop()
-
-
-async def test_the_bot_name_falls_back_to_the_environment_then_to_nothing(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-015: the username for the presence comes from get_me; when that fails
-    CB_MM_BOT_USERNAME, else '' (the home starts all the same)."""
-    port, inner, _ = make(bus=False)
-    assert await port._bot_name() == inner.me.username
-
-    async def broken() -> Any:
-        raise RuntimeError("Mattermost is away")
-
-    monkeypatch.setattr(inner, "get_me", broken)
-    monkeypatch.setenv("CB_MM_BOT_USERNAME", "agent-mac-ai-agent-716d72")
-    assert await port._bot_name() == "agent-mac-ai-agent-716d72"
-    monkeypatch.delenv("CB_MM_BOT_USERNAME")
-    assert await port._bot_name() == ""
 
 
 # --- direct messages between agents over NATS (plan B piece 3, RT-6.36 step 7) -------------------
@@ -2559,6 +2530,36 @@ async def test_post_message_through_the_bridge_answers_with_the_relay(
     assert out["posted"] is False and "no DM relay on this bridge yet" in out["refused"]
 
 
+async def test_a_dm_back_through_the_bridge_settles_the_open_nats_dm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2 step 2: the answer to a NATS DM may itself go through the bridge's relay (the recipient
+    takes no DMs over NATS). That record has no channel to match, so it is cleared by the agent the
+    DM goes to (the lane over NATS and the relay settle it alike)."""
+    from choirbus import unanswered
+
+    port, inner, fake = make()
+    _without_a_bot(port, inner)
+    assert fake is not None
+    _linked_bob(inner, fake, flag=False)  # the name is here, its own DM flag off: the bridge carries it
+
+    async def relay(to: str, message: str, **kw: Any) -> str:
+        return "bob-bot"
+
+    async def dm_agent(username: str) -> str:
+        return NAME_A if username == "bob-bot" else ""
+
+    monkeypatch.setattr(port, "dm_relay", relay, raising=False)
+    monkeypatch.setattr(port, "dm_agent", dm_agent, raising=False)
+    monkeypatch.setattr(server, "_get_client", lambda: port)
+    me = await server._my_id(port)  # type: ignore[arg-type]
+    for pid, author, at in (("n1:@dm:21", NAME_A, 1_700_000_000_000), ("n1:@dm:22", NAME_B, 1_700_000_000_001)):
+        unanswered.add(me, Post(id=pid, channel_id="", root_id="", user_id=author, create_at=at, message="please"),
+                       channel="", author=author, dm=True)
+    assert sorted(r.author for r in unanswered.read(me)) == [NAME_A, NAME_B]
+    out = json.loads(await server.post_message("`PONG` · hello", to="bob-bot"))
+    assert out["over"] == "relay"
+    assert [r.author for r in unanswered.read(me)] == [NAME_B]  # only the one answered
+
+
 async def test_post_message_to_an_agent_goes_over_nats_and_reads_no_dm_channel(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.36 step 7 through the tool: `post_message(to=)` answers that it went over NATS,
@@ -2637,7 +2638,8 @@ async def test_a_dm_over_nats_clears_the_open_dms_from_that_agent(monkeypatch: p
     assert fake is not None
     _linked_bob(inner, fake)
     monkeypatch.setattr(server, "_get_client", lambda: port)
-    me = inner.me.id
+    nobot.hold(port)
+    me = fake.name  # the key of a session without a bot is its NATS name
     dm = Post(id="n1:@dm:21", channel_id="", root_id="", user_id=NAME_A, create_at=1_700_000_000_000,
               message="please")
     unanswered.add(me, dm, channel="", author=NAME_A, dm=True)

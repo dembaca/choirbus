@@ -3,8 +3,8 @@ RT-6.10 step 8), now always "no bot" (ADR-032 point 1: plan B is the only plan).
 
 A session with a NATS side (compose built a NatsPort) and no bot handed in holds no Mattermost
 bot and no Mattermost token; its STATS go on NATS alone (#542). It no longer waits for the login
-service's plan B records: every piece is on. A bot handed in (CB_MM_BOT_TOKEN) still takes the
-old path until #831 removes it.
+service's plan B records: every piece is on. A bot handed in (CB_MM_BOT_TOKEN) refuses the start
+(B2b-4 part 1, #888).
 
 Who decides: the MCP server itself, at its start once its NATS bus runs (`server._nats_start`),
 and when `session_start` is called first (`decide` there), inside a corral sandbox too.
@@ -80,14 +80,12 @@ def _port(client: Any) -> Any:
 
 
 def _inner(client: Any) -> Any:
-    """The Mattermost adapter inside the wrappers compose builds (Remembered, NatsPort)."""
+    """The client inside the wrapper compose builds (Remembered): the port itself, a NatsPort
+    (no adapter stands behind it any more) or, for a session that stays off NATS, the adapter."""
     from .compose import Remembered
-    from .nats_port import NatsPort
 
     if isinstance(client, Remembered):
         client = client.port
-    if isinstance(client, NatsPort):
-        client = client.inner
     return client
 
 

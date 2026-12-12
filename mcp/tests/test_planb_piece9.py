@@ -128,8 +128,8 @@ async def test_the_crown_is_stated_apart_and_the_bridge_decides_it(
     await world.tick()
     # the roster is NATS's (piece 2): the own row by the NATS name, reachable without any
     # Mattermost status, so the mirror is armed with nothing written to Mattermost
-    assert lease.nats_roster_on(HOME) and lease.roster_self(world.port, BOT) == NAME_ME  # type: ignore[arg-type]
-    assert world.view().holder == NAME_ME and lease.crown_held(BOT)  # type: ignore[union-attr]
+    assert lease.nats_roster_on(HOME) and lease.roster_self(world.port, NAME_ME) == NAME_ME  # type: ignore[arg-type]
+    assert world.view().holder == NAME_ME and lease.crown_held(NAME_ME)  # type: ignore[union-attr]
     shown = lease.presence_shown()
     assert shown is not None and shown["crown"] is True
     assert shown["emoji"] in natsbus.SHOWN_EMOJIS and shown["emoji"] != CROWN
@@ -137,7 +137,7 @@ async def test_the_crown_is_stated_apart_and_the_bridge_decides_it(
     assert abs(shown["until"] - (time.time() + lease.crown_lease_sec())) < 5
     claims = len(world.fake.claimed_homes)
     await lease.nats_beat(world.port)  # type: ignore[arg-type]
-    assert len(world.fake.claimed_homes) == claims and lease.crown_held(BOT)  # reachable: it keeps it
+    assert len(world.fake.claimed_homes) == claims and lease.crown_held(NAME_ME)  # reachable: it keeps it
     await lease.set_status(world.port, "renew")  # type: ignore[arg-type]
     assert (lease.presence_shown() or {}).get("crown") is True
     assert header.sent and header.sent[0][0] == HOME
@@ -169,7 +169,7 @@ async def test_the_header_line_goes_to_the_bridge_and_mattermost_is_not_read(
     header = Header()
     world.port.header_line = header  # type: ignore[method-assign]
     monkeypatch.setenv("CB_SETTINGS_URL", "https://console.example.com")
-    await lease._header(world.port, WORK, BOT)  # type: ignore[arg-type]
+    await lease._header(world.port, WORK, NAME_ME)  # type: ignore[arg-type]
     # the custom emoji's mark and no link: the bridge sets both from its own settings (#541)
     assert header.sent == [(HOME, NEW)] and lease._header_line[WORK] == NEW
     assert calls == [] and world.inner.emoji_asked == []
@@ -186,11 +186,11 @@ async def test_a_bridge_before_541_gets_the_old_form_once_per_change(
     header = Header(refuse=lambda line: None if line.startswith(lease.OLD_BUS_HEADER) else NOT_A_BUS_LINE)
     world.port.header_line = header  # type: ignore[method-assign]
     monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    await lease.header_tick(world.port, BOT)  # type: ignore[arg-type]
-    await lease.header_tick(world.port, BOT)  # type: ignore[arg-type]
+    await lease.header_tick(world.port, NAME_ME)  # type: ignore[arg-type]
+    await lease.header_tick(world.port, NAME_ME)  # type: ignore[arg-type]
     assert header.sent == [(HOME, NEW), (HOME, lease.OLD_BUS_HEADER)] and lease._header_line[WORK] == NEW
     coord = lease.bus_line(True)
-    await lease._header(world.port, WORK, BOT, coord)  # type: ignore[arg-type]
+    await lease._header(world.port, WORK, NAME_ME, coord)  # type: ignore[arg-type]
     assert header.sent[2:] == [(HOME, coord), (HOME, lease.old_bus_line(True))]
     assert lease._header_line[WORK] == coord
 
@@ -207,16 +207,16 @@ async def test_an_unchanged_line_goes_to_the_bridge_again_at_most_hourly(
     monkeypatch.setattr(lease, "crown_held", lambda uid: True)
     t = 1_800_000_000.0
     for at in (t, t + 600, t + 3599):
-        await lease.header_tick(world.port, BOT, now=at)  # type: ignore[arg-type]
+        await lease.header_tick(world.port, NAME_ME, now=at)  # type: ignore[arg-type]
     assert header.sent == [(HOME, NEW)]
-    await lease.header_tick(world.port, BOT, now=t + 3600)  # type: ignore[arg-type]
-    await lease.header_tick(world.port, BOT, now=t + 4000)  # type: ignore[arg-type]
+    await lease.header_tick(world.port, NAME_ME, now=t + 3600)  # type: ignore[arg-type]
+    await lease.header_tick(world.port, NAME_ME, now=t + 4000)  # type: ignore[arg-type]
     assert header.sent == [(HOME, NEW)] * 2
     header.refuse = lambda line: None if line.startswith(lease.OLD_BUS_HEADER) else NOT_A_BUS_LINE
-    await lease.header_tick(world.port, BOT, now=t + 7200)  # type: ignore[arg-type]
+    await lease.header_tick(world.port, NAME_ME, now=t + 7200)  # type: ignore[arg-type]
     assert header.sent[2:] == [(HOME, NEW), (HOME, lease.OLD_BUS_HEADER)]
     for at in (t + 10_800, t + 20_000):
-        await lease.header_tick(world.port, BOT, now=at)  # type: ignore[arg-type]
+        await lease.header_tick(world.port, NAME_ME, now=at)  # type: ignore[arg-type]
     assert len(header.sent) == 4  # an old bridge: no hourly resend
 
 
@@ -230,8 +230,8 @@ async def test_a_bridge_that_refuses_both_forms_is_logged_once_and_left(
     monkeypatch.setattr(lease, "crown_held", lambda uid: True)
     with caplog.at_level("WARNING", logger="choirbus.lease"):
         for _ in range(3):
-            await lease.header_tick(world.port, BOT)  # type: ignore[arg-type]
-        await lease._header(world.port, WORK, BOT, lease.bus_line(True))  # type: ignore[arg-type]
+            await lease.header_tick(world.port, NAME_ME)  # type: ignore[arg-type]
+        await lease._header(world.port, WORK, NAME_ME, lease.bus_line(True))  # type: ignore[arg-type]
     assert len(header.sent) == 4 and lease._header_line[WORK] == lease.bus_line(True)
     assert len([r for r in caplog.records if "both forms" in r.getMessage()]) == 1
 
@@ -243,10 +243,10 @@ async def test_a_refused_header_line_is_tried_again(
     _no_mattermost_status(world.inner)
     header = Header(RequestError("not the crown holder of ~home by the claims"))
     world.port.header_line = header  # type: ignore[method-assign]
-    await lease._header(world.port, WORK, BOT)  # type: ignore[arg-type]
+    await lease._header(world.port, WORK, NAME_ME)  # type: ignore[arg-type]
     assert WORK not in lease._header_line and len(header.sent) == 1  # no old form for this refusal
     header.answer = False  # the header had the line already
-    await lease._header(world.port, WORK, BOT)  # type: ignore[arg-type]
+    await lease._header(world.port, WORK, NAME_ME)  # type: ignore[arg-type]
     assert len(header.sent) == 2 and lease._header_line[WORK] == NEW
 
 
@@ -449,7 +449,7 @@ async def test_the_header_line_is_a_request_to_the_bridge(rig: Rig) -> None:
     """`<req>.header.<agent>`, answered on deliver.<agent>.req.<request id>; an error answer
     raises, so the line is tried again."""
     bus, _ = await rig.agent("alice")
-    port = NatsPort(FakeBus(FakeRegistrar()), NatsSettings(servers=(rig.url,), home="home"),  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"),  # type: ignore[arg-type]
                     ("home",))
     port.use_bus(bus)
     asked: list[tuple[str, dict[str, Any]]] = []

@@ -26,6 +26,8 @@ ALLOWED = {
     "a2a.py": "the bus's props: agent_card and a2a, written and read back",
     "lease.py": "custom status, crown and roster: the lease, read and written through client.py",
     "release.py": "the bridge's signed release record over HTTP, no chat carrier (RT-6.30)",
+    "records.py": "the bridge's signed records of a home (ask mode, mandate, crown, debug) over HTTP, no chat "
+                  "carrier (RT-6.25, RT-6.26, RT-6.31)",
     "natsbus.py": "the NATS transport: its own message format v1 has a props object, no Mattermost carrier "
                   "(ADR-014 point 16)",
     "nats_port.py": "the NATS adapter: the bus's note (a2a) as the flat props of message format v1 and "
@@ -290,8 +292,12 @@ def test_the_fake_is_a_typed_subset_of_the_port():
 
     port = _port_members()
     members = {n for n in vars(FakeChat) if not n.startswith("_")}
-    assert members - port == set()
-    for name in sorted(members):
+    # What B2b-4 stage 2 took out of the port (no session has a bot to read or DM with): the fake
+    # keeps it for the adapter's own tests until stage 3 deletes both.
+    leftover = {"account_created", "human_id", "dm_partner", "direct_channel_with", "view_channel",
+                "file_info", "file_bytes"}
+    assert members - port - leftover == set()
+    for name in sorted(members - leftover):
         if callable(inspect.getattr_static(FakeChat, name)):
             assert _signature(FakeChat, name) == _signature(ChatPort, name), name
 

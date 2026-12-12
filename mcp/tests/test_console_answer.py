@@ -19,13 +19,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import BOT, WORK, FakeBus, FakeRegistrar
+from fakes import WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings
 from test_natsbus import Rig, _api, _consumer_specs, _unit_bus, until
 from test_people_over_nats import all_on
 from test_planb_piece1 import _record
 
-from choirbus import asks, channel, compose, natsbus, server, stats
+from choirbus import asks, channel, compose, natsbus, nobot, server, stats
 from choirbus.events import ReactionEvent
 from choirbus.nats_port import REPEAT, NatsEvents, NatsPort, console_emoji, person_id
 from choirbus.natsbus import (
@@ -297,15 +297,16 @@ class World:
         inner = FakeBus(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
         inner.registrar.session = inner.registrar.info
         inner.work_channel_name = "home"
-        self.port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+        self.port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
         self.fake = all_on(FakeNats(self.port))
         self.port.use_bus(self.fake)
+        nobot.hold(self.port)  # no session holds a bot (ADR-032): its key is its NATS name
         self.fake.attestations[ME] = _att()
         self.fake.switched.add("home")
-        monkeypatch.setattr(stats, "bot_id", lambda: BOT)
+        monkeypatch.setattr(stats, "bot_id", lambda: ME)
         self.port.ask_source = server._open_asks  # the server's own wiring (server.wire_nats)
         if ask:
-            asks.add(BOT, ASK_ID, "dembaca", ASK_ID, title="Merge PR 118?", answers=answers,
+            asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Merge PR 118?", answers=answers,
                      at=time.time() if asked is None else asked, card=CARD if card is None else card)
         client = compose.Remembered(self.port)  # type: ignore[arg-type]
         monkeypatch.setattr(server, "_get_client", lambda: client)
@@ -350,8 +351,8 @@ async def test_a_trusted_approvers_answer_within_24h_approves_via_the_console(mo
         assert item["from_trusted_human"] is True and item["answer"] == "yes" and item["chosen"] == "go"
         assert "expired" not in item and "not_approver" not in item
         assert e.post.user_id == person_id("dembaca") and server._ask_answer(e, item)
-        assert ASK_ID not in [a[0] for a in asks.waiting(BOT)]  # answered: the reminders stop
-        assert asks.chosen_answers(BOT)[ASK_ID] == "go"
+        assert ASK_ID not in [a[0] for a in asks.waiting(ME)]  # answered: the reminders stop
+        assert asks.chosen_answers(ME)[ASK_ID] == "go"
         assert channel.notification(item)["meta"]["via"] == "console"
     finally:
         await w.inbox.close()
@@ -382,7 +383,7 @@ async def test_the_author_is_the_subjects_anchor_whatever_the_body_named(monkeyp
                                      _body(card=w.card(), name="dembaca"))
         ((e, item),) = await w.items()
         assert e.post.user_id == person_id("mallory") and item["from_trusted_human"] is False
-        assert not server._ask_answer(e, item) and ASK_ID in [a[0] for a in asks.waiting(BOT)]
+        assert not server._ask_answer(e, item) and ASK_ID in [a[0] for a in asks.waiting(ME)]
     finally:
         await w.inbox.close()
 
@@ -422,7 +423,7 @@ async def test_an_untrusted_anchor_is_no_trusted_human(monkeypatch: pytest.Monke
         await w.answer("go", anchor="mallory")
         ((e, item),) = await w.items()
         assert item["from_trusted_human"] is False and not server._ask_answer(e, item)
-        assert ASK_ID in [a[0] for a in asks.waiting(BOT)]
+        assert ASK_ID in [a[0] for a in asks.waiting(ME)]
     finally:
         await w.inbox.close()
 
@@ -473,7 +474,7 @@ async def test_these_answers_approve_nothing_and_are_dropped(
         elif case == "no such ask":
             await w.answer("go", ask=79, card=card)
         elif case == "resolved":
-            asks.resolve(BOT, ASK_ID)
+            asks.resolve(ME, ASK_ID)
             await w.answer("go", card=card)
         elif case == "choice not among the answers":
             for c in ("A", "B", "C", "D"):
@@ -507,8 +508,8 @@ async def test_the_same_wording_under_another_ask_id_is_refused(monkeypatch: pyt
     try:
         await w.inbox.ensure_connected()
         old = w.card()
-        asks.resolve(BOT, ASK_ID)
-        asks.add(BOT, "n1:home:80", "dembaca", "n1:home:80", title="Merge PR 118?", card=CARD, at=at)
+        asks.resolve(ME, ASK_ID)
+        asks.add(ME, "n1:home:80", "dembaca", "n1:home:80", title="Merge PR 118?", card=CARD, at=at)
         await w.answer("go", card=old)  # the replay on the resolved ask
         await w.answer("go", ask=80, card=old)  # the old card on the new ask, same wording
         assert await w.items(timeout=0.3) == []
@@ -551,7 +552,7 @@ async def test_an_own_ask_outside_the_home_takes_no_console_answer(
     """The record lists the home's asks alone: an own open ask in a guest channel is never
     answered from the console, even with its own card's hash."""
     w = World(monkeypatch)
-    asks.add(BOT, "n1:guest:5", "dembaca", "n1:guest:5", title="in the guest channel")
+    asks.add(ME, "n1:guest:5", "dembaca", "n1:guest:5", title="in the guest channel")
 
     async def people() -> dict[str, str]:
         return {"home": WORK, "guest": "g" * 26}
@@ -727,8 +728,8 @@ async def test_a_new_ask_under_a_reused_number_starts_afresh(monkeypatch: pytest
     await q.open()
     try:
         await w.answer("go")
-        asks.resolve(BOT, ASK_ID)
-        asks.add(BOT, ASK_ID, "dembaca", ASK_ID, title="Merge PR 118?", card=CARD, at=t0 + 300)
+        asks.resolve(ME, ASK_ID)
+        asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Merge PR 118?", card=CARD, at=t0 + 300)
         await w.answer("go")
         qq = q._queue
         assert qq is not None
@@ -747,9 +748,9 @@ async def test_a_console_answer_to_a_question_routed_to_the_crown_is_the_humans_
     is): from a trusted approver within 24 h it answers the question as a 👍 in the chat would,
     and the record counts it as an answer to a question to the 👑 (`coord`)."""
     w = World(monkeypatch, ask=False)
-    asks.add(BOT, ASK_ID, "crownagent", ASK_ID, title="Which branch?", question="dembaca", kind="question",
+    asks.add(ME, ASK_ID, "crownagent", ASK_ID, title="Which branch?", question="dembaca", kind="question",
              at=time.time(), card=CARD)
-    assert ASK_ID in asks.questions(BOT)
+    assert ASK_ID in asks.questions(ME)
     recorded: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr(stats, "record", lambda kind, **kw: recorded.append((kind, kw)))
     try:
@@ -791,8 +792,8 @@ async def test_against_a_real_server_a_console_answer_becomes_a_reaction_via_the
     publish), the agent's `hu` consumer with the login service's two filters, and the session's
     port: a `reaction` event on the NATS ask, `via: console`, by the subject's anchor, at the
     stream's time."""
-    monkeypatch.setattr(stats, "bot_id", lambda: BOT)
-    asks.add(BOT, ASK_ID, "dembaca", ASK_ID, title="Merge PR 118?", answers=["go", "no-go"], card=CARD)
+    monkeypatch.setattr(stats, "bot_id", lambda: ME)
+    asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Merge PR 118?", answers=["go", "no-go"], card=CARD)
     inner = FakeBus(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
@@ -803,7 +804,7 @@ async def test_against_a_real_server_a_console_answer_becomes_a_reaction_via_the
           "deliver_policy": "new", "filter_subjects": ["bus.hu.home.*", "bus.ans.home.*"],
           "metadata": {"agent": name}}
     await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.BUS.{name}_hu_home", {"stream_name": "BUS", "config": hu})
-    port = NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
     port.ask_source = server._open_asks
     q = NatsEvents(port)
@@ -917,6 +918,6 @@ def test_an_old_ask_with_a_long_answer_has_no_whole_card() -> None:
 
 
 def test_a_card_line_written_now_is_marked_whole() -> None:
-    asks.add(BOT, "n1:home:6", "dembaca", "n1:home:6", title="t", card={"decision": "Merge"})
-    (rec,) = [r for r in asks.records(BOT) if r[0] == "n1:home:6"]
+    asks.add(ME, "n1:home:6", "dembaca", "n1:home:6", title="t", card={"decision": "Merge"})
+    (rec,) = [r for r in asks.records(ME) if r[0] == "n1:home:6"]
     assert rec[-1]["full"] is True and rec[-1]["decision"] == "Merge"

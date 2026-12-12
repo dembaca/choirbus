@@ -100,7 +100,7 @@ def _world(monkeypatch: pytest.MonkeyPatch) -> tuple[NatsPort, Recording, Record
     inner.registrar.session = None  # no bot is registered (ADR-032)
     inner.token = None
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     nobot.hold(port)  # decided without one: its key is its NATS name
     fake = Records(port)
     fake.carries = {"home"}
@@ -329,7 +329,7 @@ async def test_against_a_real_server_the_ask_goes_out_and_a_persons_thumbs_up_co
     inner = Recording(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    port = NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
     seen: list[Any] = []
 

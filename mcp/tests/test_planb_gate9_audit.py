@@ -587,7 +587,7 @@ async def switched(
     settings = NatsSettings(
         servers=(rig.url,), home=HOME, guests=(GUEST,), lobby=True, lobby_channel=LOBBY
     )
-    port = NatsPort(chat, settings, (HOME,), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
+    port = NatsPort(settings, (HOME,), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
     port.bot_deferred = nobot.deferrable(port)
     assert port.bot_deferred
     lease.use_nats(HOME, port)

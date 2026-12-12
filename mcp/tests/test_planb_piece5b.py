@@ -165,7 +165,7 @@ async def _setup(rig: Rig, monkeypatch: pytest.MonkeyPatch, *,
     inner.work_channel_name = HOME
     if bridge_bot:
         inner.bots[bridge_bot] = ChannelUser(id=BOT, username=bridge_bot)
-    port = NatsPort(inner, NatsSettings(servers=(rig.url,), home=HOME), (HOME,),
+    port = NatsPort(NatsSettings(servers=(rig.url,), home=HOME), (HOME,),
                     bridge_bot=bridge_bot,
                     bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 15)

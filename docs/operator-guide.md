@@ -956,6 +956,10 @@ steps in this order; each says how to check it.
 5. **The console** after the bridge (chapter 8). It keeps serving `CB_MM_CHAT_URL`, `CB_MM_TEAM`,
    `CB_AGENT_LOBBY` and `CB_MM_BRIDGE_BOT` until 0.120.0, so the served settings and the fingerprint
    do not change by this release.
+   **It must serve `CB_RECORDS_URL`** (the bridge's address): since 0.118.0 a host reads a home's signed
+   records (ask mode, mandate, crown, debug) from the bridge only, and a host without that address reads
+   none, so the ask mode stays unsigned and the crown's mandate off. Check: the console's `/settings/v1`
+   answer holds `CB_RECORDS_URL`, and a session's `bus_info.ask_mode.signed` is `true`.
 6. **The hosts:** update the plugin or the packages as the harness's adapter says
    ([adapters](../adapters/)); restart the sessions. **Hosts at 0.118.0 together with the login
    service:** an older host loses the approver flag and the person binding, since the account

@@ -1542,6 +1542,15 @@ def entry(row: Mapping[str, Any], crown_of: str = "") -> RosterEntry:
 
 # --- the crown --------------------------------------------------------------------------
 
+_NO_BUS = "no bus is attached to this session"
+
+
+def _no_bus_answer(action: str) -> str:
+    """What take and release answer while no bus is up (nothing beats, no NATS name yet)."""
+    return {"take": f"pending: the NATS crown cannot be read now ({_NO_BUS})",
+            "release": f"not released: the NATS crown cannot be read now ({_NO_BUS})"}.get(action, "")
+
+
 async def command(client: ChatPort, action: str, to: str = "") -> str:
     """The coordinator crown (RT-6.6): who (the coordinator's username), take
     (now, or as soon as the holder releases or its lease runs out), release
@@ -1550,14 +1559,16 @@ async def command(client: ChatPort, action: str, to: str = "") -> str:
     status, then claim or yield). '' when the bus cannot be read."""
     if action not in ACTIONS:
         raise ValueError(f"action must be one of {', '.join(ACTIONS)}")
-    if not _beats(client):
-        return ""
+    if not _beats(client):  # no bus attached (nothing beats): say so, an empty answer looks like a bug
+        return _no_bus_answer(action)
     passed: list[bool] = []
     try:
         async with _lock():
             out = await _command(client, action, passed, to)
     except asyncio.CancelledError:
         raise
+    except identity.NoName:  # the session has no NATS name yet: the bus is not up
+        return _no_bus_answer(action)
     except Exception as exc:  # noqa: BLE001 — fail open, like the status
         log.debug("lease %s: %s", action, exc)
         return ""

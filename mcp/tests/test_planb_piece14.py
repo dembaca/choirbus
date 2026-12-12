@@ -83,7 +83,7 @@ def _port(bus: Bus | None = None, inner: FakeBus | None = None) -> tuple[NatsPor
     inner = inner or _inner()
     settings = NatsSettings(servers=("nats://127.0.0.1:1",), home="home", guests=("guest",), lobby=True,
                             lobby_channel="lobby")
-    port = NatsPort(inner, settings, ("home",))  # type: ignore[arg-type]
+    port = NatsPort(settings, ("home",))  # type: ignore[arg-type]
     port.bot_deferred = nobot.deferrable(port)
     bus = bus or Bus()
     port.use_bus(bus)  # type: ignore[arg-type]
@@ -132,19 +132,9 @@ def test_a_channel_not_listed_in_cb_nats_homes_is_not_deferred(monkeypatch: pyte
     assert not port.bot_deferred and not nobot.deferrable(port)
 
 
-def test_a_session_with_a_bot_is_not_deferred() -> None:
-    inner = _inner()
-    inner.token = "t"
-    port, _, _ = _port(inner=inner)
-    assert not port.bot_deferred
-
-
 async def test_a_deferred_bus_starts_without_the_bots_id() -> None:
     port, inner, _ = _port()
-    assert await port._bot_id() == ""
-    inner.token = "t"
-    port.bot_deferred = False
-    assert await port._bot_id() == inner.registrar.info.user_id  # the old path, as before
+    assert await port._bot_id() == ""  # no session holds a bot (ADR-032): the key is the NATS name
 
 
 # --- the decision ----------------------------------------------------------------------------
@@ -334,7 +324,7 @@ async def _real(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,  # no
     await _login_service(rig.admin, name, list(CHANNELS), {})
     inner = _inner()
     settings = NatsSettings(servers=(rig.url,), home="home", guests=("guest",), lobby=True, lobby_channel="lobby")
-    port = NatsPort(inner, settings, ("home",), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
+    port = NatsPort(settings, ("home",), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
     port.bot_deferred = nobot.deferrable(port)
     assert port.bot_deferred
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 20)
