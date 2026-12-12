@@ -150,10 +150,10 @@ def test_a_reader_that_is_not_defined_is_an_error(tmp_path: Path) -> None:
 
 def test_the_bridge_signal_reader_reaches_its_sibling_s_bound() -> None:
     """In the package itself: decode_bridge_signal_pieces checks pieces against
-    planb.MAX_PIECE, a sibling module's constant, and the username prefix
+    MAX_PIECE (natsbus's own since #831; planb.py's before), and the username prefix
     against BOT_PREFIX_RE; decode_bot_record reaches the regexes and helpers it
     checks with."""
     got = reached(SRC, "natsbus", ("decode_bridge_signal_pieces", "decode_bot_record"))
-    assert {("planb", "MAX_PIECE"), ("natsbus", "BOT_PREFIX_RE"), ("natsbus", "_BRIDGE_KEYS"),
+    assert {("natsbus", "MAX_PIECE"), ("natsbus", "BOT_PREFIX_RE"), ("natsbus", "_BRIDGE_KEYS"),
             ("natsbus", "USERNAME_RE"), ("natsbus", "_mm_id"), ("natsbus", "BOT_RE"),
             ("natsbus", "MessageError"), ("natsbus", "BotRecord")} <= got

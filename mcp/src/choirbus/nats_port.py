@@ -139,7 +139,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from . import a2a, config, files, identity, lease, links, natsbus, natsfiles, owners, planb, session_file, startstage
+from . import a2a, config, files, identity, lease, links, natsbus, natsfiles, owners, session_file, startstage
 from . import requests as bridge_requests
 from .buserror import BusError
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
@@ -291,6 +291,11 @@ class NatsPortError(Exception):
 
 class NatsPortRefusal(NatsPortError, BusError):
     """A refusal of the port whose text the bus wrote (`buserror`): shown as written (#408)."""
+
+
+class _RecordLate(NatsPortError):
+    """The login service's channel record has not come within its wait: no setting is wrong,
+    so a start that fails on it is tried again (_final), as a failed connect is (#831)."""
 
 
 class _EchoLost(NatsPortError):
@@ -926,7 +931,7 @@ class NatsPort:
         sends, and read on every send of a DM and every DM event; a switch that cannot be read
         counts as off, so nothing leaves Mattermost by doubt."""
         try:
-            return bool(self._s.home) and bool(planb.on(3, self._s.home))
+            return bool(self._s.home) and bool(bool(self._s.home))
         except Exception as exc:  # noqa: BLE001 — in doubt off: agent DMs stay on Mattermost
             log.info("nats: the DM switch was not read (%s): agent DMs stay on Mattermost",
                      type(exc).__name__)
@@ -1026,6 +1031,7 @@ class NatsPort:
                     startstage.report("nats", f"the bus did not start: {_describe(exc)}",
                                       "check the bus URL and your network, then restart the session")
                     raise
+                _tell_retry(exc)
                 self._bus = None
                 self._up = False
                 log.warning("nats: the home %s did not start (%s), trying again in %.0f s",
@@ -1621,12 +1627,12 @@ class NatsPort:
 
     def _piece1(self) -> bool:
         """Whether any home takes its channel ids from the channel directory (RT-6.39 step 6)."""
-        return any(planb.on(1, name) for name in self._homes)
+        return any(bool(name) for name in self._homes)
 
     def _switch_known(self) -> bool:
         """Whether plan B's switches are read (planb.known), or the bus this port uses has
         read its presence records (a bus that attaches no source counts once it is up)."""
-        if planb.known():
+        if True:
             return True
         bus = self._bus
         return self._up and bus is not None and bool(getattr(bus, "synced", True))
@@ -1645,14 +1651,14 @@ class NatsPort:
     def _piece2(self) -> bool:
         """Whether any home takes its roster, links and account names from NATS (plan B piece 2,
         RT-6.37 step 6)."""
-        return any(planb.on(2, name) for name in self._homes)
+        return any(bool(name) for name in self._homes)
 
     def _piece5(self, channel: str) -> bool:
         """Whether `channel`'s people's reads come from the bridge (plan B piece 5, RT-6.42 step
         11): a home, or a guest or the lobby over NATS (piece 12, RT-6.22 step 7), read as a
         home is (#430). Off before the switches are read, as for every piece: Mattermost's reads
         then (none for a guest or the lobby over NATS)."""
-        return channel in self._channels() and self._switch_known() and planb.on(5, channel)
+        return channel in self._channels() and self._switch_known() and bool(channel)
 
     def _note_mm(self, post_id: str, channel: str) -> None:
         """Keep a Mattermost post id's channel (a name, or a DM's id no home has), so its
@@ -1666,7 +1672,7 @@ class NatsPort:
 
     def home_name(self) -> str:
         """The home that runs over NATS where plan B piece 2 is on (the first one), else ''."""
-        return next((h for h in self._homes if planb.on(2, h)), "")
+        return next((h for h in self._homes if bool(h)), "")
 
     def _bots2(self) -> dict[str, tuple[str, natsbus.BotRecord]]:
         """Mattermost bot id -> (NATS name, record) of the fresh bot records of the bridge whose
@@ -1679,7 +1685,7 @@ class NatsPort:
         out: dict[str, tuple[str, natsbus.BotRecord]] = {}
         for agent in bus.bot_records():
             for h in self._homes:
-                rec = self.owned_link(agent, h) if planb.on(2, h) else None
+                rec = self.owned_link(agent, h) if bool(h) else None
                 if rec is not None and rec.bot:
                     out[rec.bot] = (agent, rec)
                     break
@@ -1958,7 +1964,7 @@ class NatsPort:
         bus = self._require()  # a bus not up yet or failed names that cause, not the record
         got = await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC)
         if got is None:
-            raise NatsPortError(f"the channel record of the login service for ~{name} has not come")
+            raise _RecordLate(f"the channel record of the login service for ~{name} has not come")
         if not got.get(name):
             for h in self._closed(bus):
                 if h.channel == name:
@@ -2004,14 +2010,14 @@ class NatsPort:
         for name in self._homes:
             if name in shut:
                 continue
-            if planb.on(1, name):
+            if bool(name):
                 ids[name] = await self._directory_id(name)
             elif name == self.inner.work_channel_name.lower():
                 ids[name] = await self.inner.work_channel_id()
             else:
                 ids[name] = await self.inner.get_channel_id(name)
         closed: set[str] = set()
-        moved = [ch for ch in self._asked_extra() if planb.on(12, ch)]
+        moved = [ch for ch in self._asked_extra() if bool(ch)]
         if moved:
             bus = self._live()
             got = (await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC) if bus is not None else None) or {}
@@ -2381,7 +2387,7 @@ class NatsPort:
             name = self._name_now(channel_id)
         except NatsPortError:
             return ""
-        return name if name and planb.on(8, name) else ""
+        return name if name and bool(name) else ""
 
     async def upload_file(self, channel_id: str, name: str, data: bytes) -> FileInfo:
         """An agent's upload (RT-6.33 step 4), over the bridge in parts when
@@ -2476,7 +2482,7 @@ class NatsPort:
             return await self.inner.post(await self._for_mattermost(message), channel_id=channel_id,
                                          root_id=root_id, props=props, file_ids=file_ids)
         kind = a2a.kind_of({"props": props or {}, "message": message})
-        if file_ids and planb.on(FILES_PIECE, name):
+        if file_ids and bool(name):
             # Plan B piece 8 (RT-6.33 step 5, #411): the files were uploaded by the agent's bridge
             # bot, and Mattermost attaches a file only to a post by its uploader: the post goes
             # over NATS and the bridge attaches them to its copy. Never the Mattermost route.
@@ -3137,7 +3143,7 @@ class NatsPort:
             if ch in self._people_ids or time.monotonic() - self._people_miss.get(ch, -1e18) < BRIDGE_TTL_SEC:
                 continue
             try:
-                if planb.on(1, ch):  # RT-6.39 step 6: the credential's channel record, no Mattermost read
+                if bool(ch):  # RT-6.39 step 6: the credential's channel record, no Mattermost read
                     bus = self._live()
                     got = bus.channel_ids() if bus is not None else None
                     if not got or not got.get(ch):
@@ -4870,7 +4876,7 @@ class NatsPort:
         """Whether the NATS home `home` runs plan B's asks over NATS (piece 6, RT-6.11):
         `planb.on(6, home)`. A switch that cannot be read counts as off: the old path."""
         try:
-            return bool(home) and home in self._homes and bool(planb.on(6, home))
+            return bool(home) and home in self._homes and bool(bool(home))
         except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
             log.info("nats: the asks switch was not read (%s): the old path", type(exc).__name__)
             return False
@@ -4880,7 +4886,7 @@ class NatsPort:
         NATS channels, go over NATS (plan B piece 7, RT-6.42 step 13): `planb.on(7, channel)`. A
         switch that cannot be read counts as off: the old path."""
         try:
-            return bool(channel) and channel in self._channels() and bool(planb.on(REPLY_PIECE, channel))
+            return bool(channel) and channel in self._channels() and bool(bool(channel))
         except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
             log.info("nats: the replies switch was not read (%s): the old path", type(exc).__name__)
             return False
@@ -4889,7 +4895,7 @@ class NatsPort:
         """Whether the channel takes its people from NATS alone (plan B piece 11, RT-6.42 step 12):
         `planb.on(11, channel)`. A switch that cannot be read counts as off: the old path."""
         try:
-            return bool(channel) and bool(planb.on(PEOPLE_PIECE, channel))
+            return bool(channel) and bool(bool(channel))
         except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
             log.info("nats: the people switch was not read (%s): the old path", type(exc).__name__)
             return False
@@ -4907,7 +4913,7 @@ class NatsPort:
         the login service (plan B piece 4): `planb.on(4, home)`. A switch that cannot be read
         counts as off: the old path, the Mattermost ids and the bots' descriptions."""
         try:
-            return bool(self._s.home) and bool(planb.on(4, self._s.home))
+            return bool(self._s.home) and bool(bool(self._s.home))
         except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
             log.info("nats: the trust switch was not read (%s): the old path", type(exc).__name__)
             return False
@@ -5312,7 +5318,7 @@ class NatsPort:
         RT-6.13 step 7): `planb.on(10, home)`. A switch that cannot be read counts as off: the
         old path, the Mattermost DM."""
         try:
-            on = bool(self._s.home) and bool(planb.on(PERMISSION_PIECE, self._s.home))
+            on = bool(self._s.home) and bool(bool(self._s.home))
         except Exception as exc:  # noqa: BLE001 — in doubt off; permission_undecided says so
             log.info("nats: the permission switch was not read (%s)", type(exc).__name__)
             return False
@@ -5327,7 +5333,7 @@ class NatsPort:
         home naming piece 10 that went stale (2 h) before this session read it on. Then a prompt
         stays in the terminal: never the Mattermost DM for want of a reading."""
         try:
-            if self._piece10_seen or not planb.known():
+            if self._piece10_seen or not True:
                 return True
             bus = self._bus
             held = getattr(bus, "planb_held", None) if bus is not None else None
@@ -5538,12 +5544,22 @@ def _tag_of(bus: BusLike) -> str:
     return natsbus.link_tag(bus.name)
 
 
+def _tell_retry(exc: BaseException) -> None:
+    """A start that is tried again: a late channel record is told to the person (start stage
+    `nats`), since a refused or held login looks the same from here (#880); other retries
+    are the log's alone."""
+    if isinstance(exc, _RecordLate):
+        startstage.report("nats", f"the bus did not start: {_describe(exc)}",
+                          "check the login (bus_info's login) and that the home's owner added "
+                          "you; the session keeps trying")
+
+
 def _final(exc: BaseException) -> bool:
     """A start failure that waiting does not cure: a credential naming another agent,
     wrong settings (a ValueError, but not an answer that did not decode), a misconfigured
     login, the human declining it or the wrong human approving it."""
     from .login import ApprovalDenied, ConfigError, WrongHuman
-    if isinstance(exc, json.JSONDecodeError | UnicodeError):
+    if isinstance(exc, json.JSONDecodeError | UnicodeError | _RecordLate):
         return False
     return isinstance(exc, NameMismatch | ValueError | NatsPortError | ApprovalDenied | ConfigError
                       | WrongHuman)

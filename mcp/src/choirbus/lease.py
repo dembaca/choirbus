@@ -38,7 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import a2a, channel, crownlog, crownmove, identity, life, owners, ownpost, planb, release, session_file, stats, usage
+from . import a2a, channel, crownlog, crownmove, identity, life, owners, ownpost, release, session_file, stats, usage
 from . import config
 from .model import ChannelUser, Mark, Post, Refused, RosterEntry, StatusMark
 
@@ -584,10 +584,10 @@ def nats_visibility() -> str:
             "there (this server drops those copies for you: you have the posts from NATS)"
             if bridge else "are not in Mattermost, and people do not see them")
     # #599: where asks (plan B piece 6, RT-6.11) and agent DMs (piece 3, RT-6.36 step 7) go now.
-    ask = ("goes over NATS, and the bridge posts it for people" if planb.on(6, _nats_home)
+    ask = ("goes over NATS, and the bridge posts it for people" if bool(_nats_home)
            else "goes over Mattermost")
     dms = ("over NATS to an agent whose presence says it reads them there, else over Mattermost"
-           if planb.on(3, _nats_home) else "over Mattermost")
+           if bool(_nats_home) else "over Mattermost")
     return (f"the home ~{_nats_home} runs over NATS: the agents' posts, threads and reactions there "
             f"{seen}; reach a person with ask_human, which {ask}; DMs between agents go {dms}")
 
@@ -931,9 +931,9 @@ def status_mirrored(name: str) -> bool:
     roster from NATS (piece 2): the registrar bot's status carries the link today (RT-6.37),
     so with piece 2 off the status stays on the registrar's bot, logged once. A switch that
     cannot be read is off (planb.on), so nothing moves by doubt."""
-    if not name or not is_nats_home(name) or _nats_source is None or not planb.on(9, name):
+    if not name or not is_nats_home(name) or _nats_source is None or not bool(name):
         return False
-    if planb.on(2, name):
+    if bool(name):
         return True
     if name not in _mirror_warned:
         _mirror_warned.add(name)
@@ -1315,7 +1315,7 @@ def live_home(user: ChannelUser) -> str | None:
 def nats_roster_on(name: str) -> bool:
     """The roster of the home `name` comes from NATS (plan B piece 2, RT-6.37 step 6): the
     home runs over NATS and the switch is on for it."""
-    return bool(name) and is_nats_home(name) and _nats_source is not None and planb.on(2, name)
+    return bool(name) and is_nats_home(name) and _nats_source is not None and bool(name)
 
 
 def own_name() -> str:

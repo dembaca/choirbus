@@ -50,7 +50,7 @@ from typing import AbstractSet, Any, Protocol
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 
-from . import a2a, ids, planb
+from . import a2a, ids
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -109,6 +109,9 @@ DELIVER = "deliver"  # consumers.DeliverPrefix / callout.DeliverPrefix
 
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Go checkToken
 AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")  # Go consumers.agentRE
+# plan B's highest piece (1 to 15; 14, "registration ends", has none): a bridge signal's
+# `pieces` and an older login service's plan B record name pieces up to it (ADR-032).
+MAX_PIECE = 15
 # #274: an agent's name is its hash alone (no prefix by default), 25 characters: never 26,
 # the length of a Mattermost id, so a NATS name and a Mattermost id never read alike
 # (is_nats_user). Go callout.NameHashLen and the bridge's presence.LinkTag.
@@ -1819,8 +1822,8 @@ def decode_bridge_signal_pieces(data: bytes, channel: str) -> tuple[float, str, 
     obj = _obj(data)
     _exact(obj, _BRIDGE_KEYS, ("bot_prefix", "pieces"))
     pieces = obj.get("pieces", [])
-    if not isinstance(pieces, list) or len(pieces) > planb.MAX_PIECE or any(
-            isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= planb.MAX_PIECE for n in pieces) \
+    if not isinstance(pieces, list) or len(pieces) > MAX_PIECE or any(
+            isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_PIECE for n in pieces) \
             or len(set(pieces)) != len(pieces):
         raise MessageError("pieces is not a list of plan B pieces")
     if obj["home"] != channel:
@@ -1864,10 +1867,10 @@ def decode_planb(data: bytes, channel: str) -> frozenset[int]:
     if obj["channel"] != channel:
         raise MessageError("record of another channel")
     pieces = obj["pieces"]
-    if not isinstance(pieces, list) or len(pieces) > planb.MAX_PIECE:
+    if not isinstance(pieces, list) or len(pieces) > MAX_PIECE:
         raise MessageError("pieces is not a short list")
     for n in pieces:
-        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= planb.MAX_PIECE:
+        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_PIECE:
             raise MessageError("a piece is not a plan B piece")
     out = frozenset(pieces)
     if len(out) != len(pieces):
@@ -2592,8 +2595,6 @@ class NatsBus:
         for ch in self.channels:
             if not CHANNEL_RE.fullmatch(ch):
                 raise ValueError("invalid channel name")
-        planb.attach(self.planb_pieces, lambda: self._synced,  # known once the presence replay is read
-                     self.planb_held)
         _ = self.name
         retry = False
         try:
@@ -2616,7 +2617,6 @@ class NatsBus:
             self._wake.set()
 
     async def stop(self) -> None:
-        planb.detach(self.planb_pieces)
         self._stopping = True
         self._wake.set()
         self._ready.set()

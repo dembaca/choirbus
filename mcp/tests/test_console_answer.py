@@ -23,6 +23,7 @@ from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings
 from test_natsbus import Rig, _api, _consumer_specs, _unit_bus, until
 from test_people_over_nats import all_on
+from test_planb_piece1 import _record
 
 from choirbus import asks, channel, compose, natsbus, server, stats
 from choirbus.events import ReactionEvent
@@ -806,6 +807,7 @@ async def test_against_a_real_server_a_console_answer_becomes_a_reaction_via_the
                     bus_options={"heartbeat_sec": 0.2})
     port.ask_source = server._open_asks
     q = NatsEvents(port)
+    await _record(rig, "alice", {"home": WORK})  # the credential's channel record (piece 1)
     await port.start(rig.logins["alice"], owner="alice")
     await q.open()
     try:

@@ -22,6 +22,7 @@ import pytest
 from fakes import BOT, WORK, FakeRegistrar
 from test_nats_port import ME, _settings
 from test_natsbus import Rig, _api, _consumer_specs, until
+from test_planb_piece1 import _record
 from test_planb_piece6 import ALL_PIECES, Recording, Records, _att
 
 from choirbus import a2a, asks, natsbus, server
@@ -295,6 +296,7 @@ async def test_against_a_real_server_a_reply_and_a_reaction_go_out_naming_the_pe
     async def keep(m: Any) -> None:
         seen.append(m)
     sub = await rig.admin.subscribe("bus.ch.home.*", cb=keep)
+    await _record(rig, "alice", {"home": WORK})  # the credential's channel record (piece 1)
     await port.start(rig.logins["alice"], owner="alice")
     try:
         port._ids = {"home": WORK}

@@ -1,13 +1,12 @@
-"""RT-6.42 step 11 (ADR-014 phase 5, plan B piece 5b): with piece 5 switched on for a home
-over NATS (`planb.on(5, home)`, RT-6.39 step 5), a session reads what people wrote while it
-was away through the bridge's history request (`<req>.history.<agent>`), not Mattermost.
+"""RT-6.42 step 11 (ADR-014 phase 5, plan B piece 5b; always on since ADR-032): for a home
+over NATS (RT-6.39 step 5) a session reads what people wrote while it was away through the bridge's history request (`<req>.history.<agent>`), not Mattermost.
 
 Unit tests of the reads' mapping with a fake bridge on a real nats-server: the posts keep
 their Mattermost ids and carry `hu:<anchor>` authors with the account record beside them, a
 bot's post stays Mattermost's (an ask), reactions carry their senders' anchors and records,
 a stale record still names the person and approves nothing (RT-6.42's freshness rule), the
 bridge's `more`/`next` pages forward and dedupes, a failed request reads nothing (no
-Mattermost fallback), and with the switch off Mattermost is read as before.
+Mattermost fallback).
 
 CB_TEST_NATS=1 and CB_NATS_SERVER run them against a real nats-server whose users hold the
 login service's rights for a home (the rig of test_natsbus.py).
@@ -25,7 +24,7 @@ import pytest
 from fakes import WORK, FakeBus, FakeRegistrar
 from test_natsbus import Rig, _login_service
 
-from choirbus import a2a, planb
+from choirbus import a2a
 from choirbus.client import post_of
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.model import ChannelUser, Post, Reaction
@@ -154,13 +153,12 @@ class Bridge:
             await self.sub.unsubscribe()
 
 
-async def _setup(rig: Rig, monkeypatch: pytest.MonkeyPatch, pieces: list[int], *,
+async def _setup(rig: Rig, monkeypatch: pytest.MonkeyPatch, *,
                  bridge_bot: str = "") -> tuple[NatsPort, Watched]:
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    await rig.admin.publish(f"presence.planb.{HOME}.v1",
-                            json.dumps({"v": 1, "channel": HOME, "pieces": pieces}).encode())
-    await rig.admin.flush()
     name = rig.names["alice"]
+    await rig.admin.publish(f"presence.directory.{name}.v1", json.dumps(
+        {"v": 1, "agent": name, "channels": {HOME: WORK}, "iat": 1, "exp": 2 ** 40}).encode())
+    await rig.admin.flush()
     await _login_service(rig.admin, name, [HOME], {})
     inner = Watched(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
@@ -179,7 +177,7 @@ async def test_with_the_switch_on_the_reads_come_from_the_bridge_and_no_mattermo
     """RT-6.42 step 11: a person's post keeps its Mattermost id and is `hu:<anchor>` with no
     props; a bot's post is Mattermost's (an ask); reactions carry their senders' anchors; the
     five reads make no Mattermost call for the channel."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
     bob = _account("bob-anchor", BOB, approver=False, name="bob")
@@ -198,7 +196,6 @@ async def test_with_the_switch_on_the_reads_come_from_the_bridge_and_no_mattermo
 
     async with Bridge(rig, bridge) as fake:
         try:
-            assert planb.on(5, HOME)
             posts = await port.channel_posts(WORK)
             by_id = {p.id: p for p in posts}
             assert [p.id for p in posts] == [ASK, P2, P1]  # newest first
@@ -241,7 +238,7 @@ async def test_a_stale_record_still_names_the_person_and_approves_nothing(
     event's - `approver` and a fresh `exp` (never past its write plus 15 minutes) - so an
     approval read back from history counts only with a fresh record; a stale one names the
     person and approves nothing; a post without a record approves nothing."""
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
     now = _now()
     fresh = _account("trusted", ALICE, approver=True, name="Tina", iat=now, exp=now + 600)
     stale = _account("stale", BOB, approver=True, name="Sam", iat=now - 3600, exp=now + 600)  # clamped
@@ -287,7 +284,7 @@ async def test_a_channel_read_walks_next_while_more_and_dedupes(
     later ones with the full page while `more`, from `next` (exclusive); a post in two pages is
     read once, a page whose cursor does not advance ends the read, and a read still holding
     `more` at the page cap says so (it carries the oldest window, not the newest)."""
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
     base = _now() * 1000
     since = base - 1000
     p1 = _post(P1, anchor="", create_at=base)
@@ -341,7 +338,7 @@ async def test_a_whole_window_is_read_newest_first_one_page_per_request(
     asked again after HISTORY_NEWEST_RETRY_SEC."""
     from choirbus import nats_port
 
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
     base = _now() * 1000
     p1 = _post(P1, anchor="", create_at=base)
     p2 = _post(P2, anchor="", create_at=base + 1000)
@@ -393,7 +390,7 @@ async def test_an_older_bridge_after_the_first_page_and_one_milliseconds_order(
     """#459 cross-review L5 and L6: an older bridge that refuses `newest` on a later page (a
     mixed rollout) still leads to the forward walk, not to nothing; and posts of one
     millisecond keep the order the forward walk gives them."""
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
     base = _now() * 1000
     p1 = _post(P1, anchor="", create_at=base)
     p2 = _post(P2, anchor="", create_at=base + 1000)
@@ -433,7 +430,7 @@ async def test_a_failed_request_reads_nothing_and_never_mattermost(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: an answer with an error (or one that does not hold together) gives
     nothing, logged; the switch's channel is never read on Mattermost instead."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     base = _now() * 1000
     person = _post(P1, anchor="alice-anchor", account=_account("alice-anchor", ALICE),
                    create_at=base - 1000)
@@ -465,40 +462,11 @@ async def test_a_failed_request_reads_nothing_and_never_mattermost(
             await port.stop()
 
 
-async def test_with_the_switch_off_the_reads_are_mattermost_as_before(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.42 step 11: without piece 5 in the channel's record nothing changes - the five
-    reads are Mattermost's and no history request goes out."""
-    port, inner = await _setup(rig, monkeypatch, [2])
-    base = _now() * 1000
-    mine = post_of({"id": "m" * 26, "channel_id": WORK, "user_id": UNBOUND,
-                    "message": "on Mattermost", "create_at": base - 1000})
-    inner.posts = [mine]
-    asked: list[dict[str, Any]] = []
-
-    def bridge(payload: dict[str, Any]) -> Any:
-        asked.append(payload)
-        return _result([])
-
-    async with Bridge(rig, bridge):
-        try:
-            assert not planb.on(5, HOME)
-            assert [p.id for p in await port.channel_posts(WORK)] == [mine.id]
-            assert [p.id for p in await port.list_recent(channel_id=WORK)] == [mine.id]
-            assert [p.id for p in await port.posts_after(0, channel_id=WORK)] == [mine.id]
-            assert [p.id for p in (await port.thread(mine.id)).posts] == [mine.id]
-            assert await port.reactions(mine.id) == []
-            assert set(inner.log) == set(TRACKED)
-            assert asked == []  # no history request
-        finally:
-            await port.stop()
-
-
 async def test_a_cursor_older_than_the_bridge_bound_is_clamped(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: a caller's `since` older than the bridge's 14 days (tasks.since_ms()
     is exactly that) is clamped to the bound the bridge accepts, not refused."""
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
     asked: list[dict[str, Any]] = []
 
     def bridge(payload: dict[str, Any]) -> Any:
@@ -523,7 +491,7 @@ async def test_a_forged_copy_is_no_copy_and_a_copys_reactions_count(
     """RT-6.42 step 11: a copy must be the bridge's (`bot` and the live author check), so a
     member's forged `<prefix>nats_id` re-roots no approver's reply onto the NATS post it names.
     The checked copy's reactions are the NATS post's, as the live path maps them."""
-    port, inner = await _setup(rig, monkeypatch, [5], bridge_bot="bridgebot")
+    port, inner = await _setup(rig, monkeypatch, bridge_bot="bridgebot")
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
     mine = await port.post("an agent's post", channel_id=WORK)
@@ -562,7 +530,7 @@ async def test_the_switch_gates_the_other_mattermost_reads(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: with the switch on, the unread watermark's copy pass and a person's
     file read make no Mattermost read for the channel (the file count stays in the raw post)."""
-    port, inner = await _setup(rig, monkeypatch, [5], bridge_bot="bridgebot")
+    port, inner = await _setup(rig, monkeypatch, bridge_bot="bridgebot")
     person = Post(id=P1, channel_id=WORK, user_id="hu:alice-anchor", message="with files")
     port._note_mm(P1, HOME)  # as a live person's event does
     try:
@@ -577,7 +545,7 @@ async def test_copies_through_reads_the_history_with_the_switch_on(
     """RT-6.42 step 11: the unread watermark's copy pass reads the switched channel's posts
     through the bridge, never Mattermost, and passes a copy it can see there instead of asking
     the same old mark forever."""
-    port, inner = await _setup(rig, monkeypatch, [5], bridge_bot="bridgebot")
+    port, inner = await _setup(rig, monkeypatch, bridge_bot="bridgebot")
     now = _now() * 1000
     mine = await port.post("an agent's post", channel_id=WORK)
     prefix = port._s.props_prefix
@@ -600,7 +568,7 @@ async def test_two_history_reads_do_not_overlap(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: one history request runs at a time (the bridge answers `busy` to a
     second), so a port serializes its reads instead of provoking that answer."""
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
     active = 0
     peak = 0
 
@@ -626,7 +594,7 @@ async def test_a_malformed_answer_drops_what_does_not_hold_together(
     """RT-6.42 step 11: a post without a Mattermost channel id or a time is dropped, never
     raised; a thread answer whose root is no id of its posts is an empty thread, never
     Mattermost's."""
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
     base = _now() * 1000
     good = _post(P1, anchor="", create_at=base - 2000)
     bad_time = _post(P2, anchor="", create_at=base - 1000)
@@ -653,7 +621,7 @@ async def test_a_read_without_a_cursor_starts_narrow_and_returns_the_newest(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: a newest-N read starts one day back, not at the 14-day floor, so a busy
     home's newest posts are the ones it returns."""
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
     now = _now() * 1000
     day = 24 * 60 * 60 * 1000
     old = _post(P1, anchor="", create_at=now - 5 * day)
@@ -678,7 +646,7 @@ async def test_a_narrow_window_with_too_few_posts_widens(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: a one-day window with fewer than per_page posts widens to three days;
     the caller's own cursor is not widened."""
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
     now = _now() * 1000
     day = 24 * 60 * 60 * 1000
     one = _post(P1, anchor="", create_at=now - 2 * 3600 * 1000)
@@ -719,7 +687,7 @@ async def test_an_unknown_post_id_asks_the_bridge_before_mattermost(
     """RT-6.42 step 11: a post id the session never read is tried on each piece-5 home first,
     because its channel is unknown and the bridge's request needs one; a thread and its
     reactions come from there and no Mattermost read is made."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     unknown, react_unknown = "y" * 26, "z" * 26
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
@@ -751,7 +719,7 @@ async def test_an_unknown_post_id_falls_back_only_on_the_not_in_answer(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: only the bridge's explicit "the thread is not in ~<channel>" sends an
     unknown id to Mattermost, once every piece-5 home has said so."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     unknown = "x" * 26
     base = _now() * 1000
     mine = post_of({"id": unknown, "channel_id": WORK, "user_id": UNBOUND,
@@ -781,7 +749,7 @@ async def test_an_unknown_post_id_falls_back_on_a_channel_the_bridge_cannot_serv
     agent announced no membership of (`errNotChannel`) or one its bot is not in yet
     (`agentbots.NotInChannel`) answers like "the thread is not in ~<channel>": the walk goes on
     and returns None, never raising, so Mattermost is read for the id as before."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     unknown = "y" * 26
     base = _now() * 1000
     mine = post_of({"id": unknown, "channel_id": WORK, "user_id": UNBOUND,
@@ -806,9 +774,13 @@ async def test_an_unknown_post_id_falls_back_on_a_channel_the_bridge_cannot_serv
 async def test_without_a_bot_an_unknown_post_id_reads_no_mattermost(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """#431's review, the crown's question: for a session without a bot the walk ends in None
-    (the docstring's answer) and the thread and reaction reads answer empty — there is no
-    Mattermost to fall back to, and none is called."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    (the docstring's answer): the thread read refuses with a word (#856) and the reaction read
+    answers empty — there is no Mattermost to fall back to, and none is called."""
+    from choirbus import nats_port
+
+    port, inner = await _setup(rig, monkeypatch)
+    port._thread_ready_waited = True  # no bridge in the rig makes the bot record #856 waits for
+    monkeypatch.setattr(nats_port, "THREAD_RETRY_SEC", (0.01,))
     # the session as the flip leaves it: decided without a bot (identity.bot_less, RT-6.18 step 13)
     monkeypatch.setattr("choirbus.identity.bot_less", lambda client: True)
     unknown = "z" * 26
@@ -818,8 +790,8 @@ async def test_without_a_bot_an_unknown_post_id_reads_no_mattermost(
 
     async with Bridge(rig, bridge):
         try:
-            thread = await port.thread(unknown)
-            assert thread.posts == ()
+            with pytest.raises(nats_port.NatsPortRefusal, match="no home of this session has that post"):
+                await port.thread(unknown)
             assert await port.reactions(unknown) == []
             assert inner.log == []  # no Mattermost call without a bot
         finally:
@@ -830,7 +802,7 @@ async def test_an_unknown_post_id_raises_on_another_bridge_failure(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: any bridge failure other than "the thread is not in" raises; an
     unknown id is never quietly read on Mattermost instead."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     unknown = "w" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:
@@ -852,7 +824,7 @@ async def test_a_thread_drops_replies_of_another_root(
     """RT-6.42 step 11: a reply whose Mattermost root is not the thread's root, or a top-level
     post that is not the root, is dropped as a live event's root check would; a root that is
     itself a reply is no root (the thread reads empty)."""
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
     root = _post(P1, anchor="alice-anchor", account=alice, create_at=base - 4000)
@@ -884,7 +856,7 @@ async def test_after_a_restart_the_sessions_own_bot_copy_of_an_open_ask_counts(
     """RT-6.42 step 11: after a restart the memory may lack the copy's NATS sender; a post by
     this session's own bot naming an open ask's sequence is still a copy, any other unknown
     sequence is not."""
-    port, inner = await _setup(rig, monkeypatch, [5, 6])
+    port, inner = await _setup(rig, monkeypatch)
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
     name = rig.names["alice"]
@@ -917,7 +889,7 @@ async def test_a_dm_post_known_from_mattermost_skips_the_bridge(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: a post the session saw on Mattermost outside a piece-5 home (a DM
     answer, a permission prompt) is read there; a known id does not ask the bridge first."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     dm_channel = "d" * 26
     dm = Post(id="v" * 26, channel_id=dm_channel, user_id=UNBOUND, message="a DM")
     inner.posts = [dm]
@@ -943,7 +915,7 @@ async def test_a_reaction_without_a_channel_does_not_mark_a_home_post(
     """#305's second review: a reaction whose event carries no channel must not note the raw
     id (or an empty one) and so overwrite a home post's entry from a history read; the post
     still reads through the bridge."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     post_id = "w" * 26
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
@@ -978,7 +950,7 @@ async def test_an_unknown_post_id_falls_back_only_on_the_not_this_channel_code(
     """RT-6.42 step 11: only the bridge's answer coded `not_this_channel` sends an unknown id
     to Mattermost, once every piece-5 home has said so - whichever of its three cases the
     answer is, and by the code, never by the words."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     unknown = "x" * 26
     base = _now() * 1000
     mine = post_of({"id": unknown, "channel_id": WORK, "user_id": UNBOUND,
@@ -1004,7 +976,7 @@ async def test_an_unknown_post_id_falls_back_on_an_old_bridges_words(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """#437's review: a bridge before this release sends no code, so its three texts still
     answer - one release of compatibility, then the code alone."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     unknown = "y" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:
@@ -1023,7 +995,7 @@ async def test_an_unknown_post_id_raises_when_the_answer_is_no_not_this_channel(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: a text that is none of the three, and no code, raises - a reworded or
     forged text falls into no Mattermost read."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     unknown = "y" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:
@@ -1044,7 +1016,7 @@ async def test_an_unknown_post_id_raises_on_another_code(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: only the one code falls back; any other code, such as a busy bridge,
     raises, never Mattermost's read."""
-    port, inner = await _setup(rig, monkeypatch, [5])
+    port, inner = await _setup(rig, monkeypatch)
     unknown = "z" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:
@@ -1067,7 +1039,8 @@ async def test_the_unknown_post_walk_lives_under_one_deadline(
     deadline and asks the next channel only while that holds."""
     from choirbus import nats_port
 
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
+    port._thread_ready_waited = True  # #856's membership wait is not what this test measures
     monkeypatch.setattr(nats_port.bridge_requests, "HISTORY_SEC", 0.2)
     asked: list[str] = []
 
@@ -1086,24 +1059,6 @@ async def test_the_unknown_post_walk_lives_under_one_deadline(
         await port.stop()
 
 
-async def test_the_unknown_post_walk_asks_nothing_with_no_piece_5_channel(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#481: with no channel switched on there is nothing to ask, so the walk returns at once
-    (Mattermost's read decides, as before)."""
-    port, inner = await _setup(rig, monkeypatch, [])
-    asked: list[str] = []
-
-    async def slow(channel: str, post_id: str) -> Any:
-        asked.append(channel)
-        await asyncio.sleep(5)
-
-    monkeypatch.setattr(port, "_history_thread_at", slow)
-    try:
-        await port.thread("y" * 26)  # nothing to ask: the walk returns without a wait
-        assert asked == []
-    finally:
-        await port.stop()
-
 async def test_the_unknown_post_walk_does_not_read_a_first_timeout_as_nowhere(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """#483's read (a low): a timeout used to break out of the walk and read as "the bridge found
@@ -1111,7 +1066,8 @@ async def test_the_unknown_post_walk_does_not_read_a_first_timeout_as_nowhere(
     did not answer, and the walk stops there instead of asking the next channel."""
     from choirbus import nats_port
 
-    port, _inner = await _setup(rig, monkeypatch, [5])
+    port, _inner = await _setup(rig, monkeypatch)
+    port._thread_ready_waited = True  # #856's membership wait is not what this test measures
     monkeypatch.setattr(nats_port.bridge_requests, "HISTORY_SEC", 0.2)
     asked: list[str] = []
 

@@ -17,9 +17,10 @@ import time
 from typing import Any
 
 import pytest
-from fakes import BOT, FakeBus, FakeRegistrar
+from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_crown_nats import claimant
 from test_nats_port import OTHER, FakeNats, make
+from test_planb_piece1 import _record
 from test_natsbus import T0, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _unit_bus, until  # the rig fixture comes from conftest.py
 
 from choirbus import gate, lease, owners, server
@@ -536,6 +537,7 @@ async def _agent4(rig: Rig, who: str) -> tuple[NatsPort, FakeBus]:
         await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{cname}", {"stream_name": stream, "config": cfg})
     port = NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
+    await _record(rig, who, {"home": WORK})  # the credential's channel record (piece 1)
     await port.start(rig.logins[who], owner=who)
     return port, inner
 

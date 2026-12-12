@@ -23,6 +23,7 @@ from fakes import WORK, FakeBus, FakeRegistrar
 from test_nats_port import make
 from test_natsbus import Rig, _api, _consumer_specs, until
 from test_people_over_nats import all_on
+from test_planb_piece1 import _record
 
 from choirbus import lease, server
 from choirbus.events import PostEvent, ReactionEvent
@@ -299,6 +300,7 @@ async def test_against_a_real_server_a_signal_that_runs_out(rig: Rig, monkeypatc
     """Piece 11 is on (ADR-032) and the bridge's signal runs out: no Mattermost read and
     Mattermost's person dropped, the people not heard, a person's post over NATS still delivered."""
     port, inner = await _real_port(rig)
+    await _record(rig, "alice", {"home": WORK})  # the credential's channel record (piece 1)
     await port.start(rig.logins["alice"], owner="alice")
     events = NatsEvents(port)
     await events.open()
