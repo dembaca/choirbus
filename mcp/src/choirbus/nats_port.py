@@ -2074,10 +2074,7 @@ class NatsPort:
         if not mine and not any(self._bot_prefix(h) for h in self._channels()):
             return False
         if not channel_id:
-            try:
-                channel_id = await self.inner.post_channel_id(reaction.post_id)
-            except Exception:  # noqa: BLE001 — not known: kept
-                return False
+            return False  # no Mattermost to ask which channel the post is in: not known, kept
         if mine:
             return await self._in_home(channel_id)
         try:
@@ -2118,14 +2115,10 @@ class NatsPort:
         home = await self.nats_name(channel_id)
         if home is None or not await self._copiers(home):
             return 0
-        if self._piece5(home):
-            # The switched channel's people come through the bridge: its history answer still
-            # carries the bridge's copies (nothing strips them here), so `_had` sees them and
-            # the mark can pass them instead of asking the same old mark again forever.
-            raw = await self._history_posts(home, since_ms=since_ms, per_page=None)
-        else:
-            raw = await self._people_read(
-                home, lambda: self.inner.channel_posts(channel_id, since_ms=since_ms))
+        # The people come through the bridge: its history answer still carries the bridge's
+        # copies (nothing strips them here), so `_had` sees them and the mark can pass them
+        # instead of asking the same old mark again forever.
+        raw = await self._history_posts(home, since_ms=since_ms, per_page=None)
         if len(raw) >= COPY_READ_CAP:
             return 0
         after = [p for p in raw if p.create_at > since_ms]
@@ -3242,7 +3235,7 @@ class NatsPort:
         last = self._people_at.get(ch, 0) if start is None else start
         since = max(0, last - PEOPLE_MARGIN_MS, floor)
         try:
-            posts = await self.inner.channel_posts(cid, since_ms=since)
+            posts = await self._history_posts(ch, since_ms=since, per_page=None)
             authors = {p.user_id for p in posts} | {r.user_id for p in posts for r in p.reactions}
             bots = await self.inner.bot_accounts(authors - {""})
         except Exception as exc:  # noqa: BLE001 — tried again at the next look
@@ -3603,20 +3596,10 @@ class NatsPort:
         return out
 
     async def _with_files(self, post: Post) -> Post:
-        """A person's files stay on Mattermost (point 18) unless the body names their ids
-        (plan B piece 15): read by the post's Mattermost id, so get_file fetches them; without
-        them on a failed read (logged). With piece 5 on for the post's channel, no Mattermost
-        read: the ids the body named stay, else the count in the raw post."""
-        channel = self._mm_post_channel.get(post.id)
-        if channel is not None and self._piece5(channel):
-            return post
-        try:
-            thread = await self.inner.thread(post.id)
-            found = next((p for p in thread.posts if p.id == post.id), None)
-        except Exception as exc:  # noqa: BLE001 — the count stays in the raw post
-            log.info("nats: the files of a person's post were not read (%s)", type(exc).__name__)
-            return post
-        return dataclasses.replace(post, files=found.files) if found is not None else post
+        """A person's files: the ids the body named stay, else the count in the raw post; no
+        Mattermost read (ADR-032, #831: no session has a Mattermost bot, so none reads a post's
+        files there)."""
+        return post
 
     def _person_post(self, ev: natsbus.PersonEvent, channel_id: str) -> Post:
         """A person's post as a read gives it: its Mattermost id, its root (the NATS post
@@ -4323,21 +4306,13 @@ class NatsPort:
                 found = await self._history_thread_any(post_id)
                 if found is not None:
                     return found
-            # A known channel without the switch, or no piece-5 channel with the post: only the
-            # bridge's explicit "the thread is not in ~<channel>" reaches Mattermost here — and a
-            # session without a bot has no Mattermost at all, so it reads an empty thread there
-            # (RT-6.18 step 13; #431's review).
-            if identity.bot_less(self):
-                # #856: never an empty thread without a word: no home of this session has the
-                # post, or the bridge does not count this session as a member yet
-                raise NatsPortRefusal(
-                    "no home of this session has that post, or the bridge does not count this "
-                    "session as a member there yet: ask again in a moment, or pass a post id this "
-                    "session read")
-            found = await self.inner.thread(post_id)
-            if self._closed12 and any([await self._closed_channel(p.channel_id) for p in found.posts]):
-                return Thread(post_id)  # a closed channel's thread reads empty (piece 12)
-            return found
+            # A known channel without the switch, or no channel with the post: no Mattermost to
+            # ask. #856: never an empty thread without a word: no home of this session has the
+            # post, or the bridge does not count this session as a member yet.
+            raise NatsPortRefusal(
+                "no home of this session has that post, or the bridge does not count this "
+                "session as a member there yet: ask again in a moment, or pass a post id this "
+                "session read")
         ch, seq = got
         self._home(ch)
         known = self._posts[ch].get(seq) if ch in self._posts else None
@@ -4355,7 +4330,7 @@ class NatsPort:
     async def post_channel_id(self, post_id: str) -> str:
         got = parse_post_id(post_id)
         if got is None:
-            return await self.inner.post_channel_id(post_id)
+            raise BusNotFound("not a NATS post id: no Mattermost to ask which channel it is in")
         ids = await self.resolve()
         if got[0] not in ids:
             raise BusNotFound("the post's channel is no NATS home of this session")
@@ -4378,16 +4353,12 @@ class NatsPort:
         if await self._closed_channel(channel_id):
             return []
         name = await self.nats_name(channel_id)
-        if name is not None and self._piece5(name):
-            if since_ms is None and per_page is not None:
-                mm = await self._history_recent(name, per_page)  # newest N: narrow, then widen
-            else:
-                mm = await self._history_posts(name, since_ms=since_ms, per_page=per_page)
-        else:
-            mm = await self._people_read(name, lambda: self.inner.channel_posts(
-                channel_id, per_page=per_page, since_ms=since_ms))
         if name is None:
-            return mm
+            return []  # no NATS home: no Mattermost to read
+        if since_ms is None and per_page is not None:
+            mm = await self._history_recent(name, per_page)  # newest N: narrow, then widen
+        else:
+            mm = await self._history_posts(name, since_ms=since_ms, per_page=per_page)
         mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
         posts = self._merged(name, mm, lambda p: since_ms is None or p.create_at >= since_ms)
         posts.reverse()  # newest first
@@ -4399,16 +4370,12 @@ class NatsPort:
         if await self._closed_channel(cid):
             return []
         name = await self.nats_name(cid)
-        if name is not None and self._piece5(name):
-            if since_ms is None:
-                mm = await self._history_recent(name, per_page)  # newest N: narrow, then widen
-            else:
-                mm = await self._history_posts(name, since_ms=since_ms, per_page=per_page)
-        else:
-            mm = await self._people_read(name, lambda: self.inner.list_recent(
-                channel_id=channel_id, per_page=per_page, since_ms=since_ms))
         if name is None:
-            return mm
+            return []  # no NATS home: no Mattermost to read
+        if since_ms is None:
+            mm = await self._history_recent(name, per_page)  # newest N: narrow, then widen
+        else:
+            mm = await self._history_posts(name, since_ms=since_ms, per_page=per_page)
         mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
         posts = self._merged(name, mm, lambda p: since_ms is None or p.create_at >= since_ms)
         if since_ms is None:
@@ -4421,16 +4388,12 @@ class NatsPort:
         if await self._closed_channel(cid):
             return []
         name = await self.nats_name(cid)
-        if name is not None and self._piece5(name):
-            # the whole window, newest first (#457); an older bridge: forward, as before
-            got = await self._history_back(name, since_ms=since_ms, pages=max(0, max_pages))
-            mm = got if got is not None else await self._history_posts(
-                name, since_ms=since_ms, per_page=None, pages=max(0, max_pages))
-        else:
-            mm = await self._people_read(name, lambda: self.inner.posts_after(
-                since_ms, channel_id=channel_id, max_pages=max_pages))
         if name is None:
-            return mm
+            return []  # no NATS home: no Mattermost to read
+        # the whole window, newest first (#457); an older bridge: forward, as before
+        got = await self._history_back(name, since_ms=since_ms, pages=max(0, max_pages))
+        mm = got if got is not None else await self._history_posts(
+            name, since_ms=since_ms, per_page=None, pages=max(0, max_pages))
         mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
         return self._merged(name, mm, lambda p: p.create_at >= since_ms)  # since, as Mattermost's
 
@@ -4446,13 +4409,7 @@ class NatsPort:
                 found = await self._history_reactions_any(post_id)
                 if found is not None:
                     return found
-            if identity.bot_less(self):
-                return []  # no Mattermost without a bot, and no piece-5 channel holds the post
-            if self._closed12 and await self._closed_channel(await self.inner.post_channel_id(post_id)):
-                return []  # a post of a closed channel has no reactions to read (piece 12)
-            # A known channel without the switch, or no piece-5 channel with the post: only the
-            # bridge's explicit "the thread is not in ~<channel>" reaches Mattermost here.
-            return await self.inner.reactions(post_id)
+            return []  # no Mattermost to ask, and no channel holds the post
         ch, seq = got
         self._home(ch)
         if ch not in self._posts or seq not in self._posts[ch]:

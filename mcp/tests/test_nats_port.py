@@ -623,7 +623,7 @@ async def test_the_other_channels_get_no_post_from_a_session_without_a_bot() -> 
         await port.post("to another channel", channel_id=OTHER)
     assert inner.posted == [] and fake.sent == []
     assert port.work_channel_name == "home" and await port.work_channel_id() == WORK
-    assert await port.channel_posts(OTHER) == await inner.channel_posts(OTHER)
+    assert await port.channel_posts(OTHER) == []  # no Mattermost to read (ADR-032, #831)
     # seen live in the other channel: no reaction goes to Mattermost either
     assert not await port.skip(inner.arrive({"id": "p" * 26, "channel_id": OTHER, "user_id": HUMAN,
                                              "message": "elsewhere"}))
@@ -1727,8 +1727,8 @@ async def test_the_bridges_copies_and_reactions_wake_no_one() -> None:
         e = await stream.__anext__()
         got.append(e.post.id if isinstance(e, PostEvent) else (e.reaction.user_id, e.channel_id))  # type: ignore[union-attr]
     assert got == ["n" * 26, "d" * 26, (BRIDGE, OTHER)]
-    # a reaction event without its channel: the channel of its post decides
-    assert await port.skip(react(BRIDGE, ""))
+    # a reaction event without its channel is kept: no Mattermost to ask where its post is
+    assert not await port.skip(react(BRIDGE, ""))
     await merged.close()
 
 
