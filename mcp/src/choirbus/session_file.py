@@ -1359,7 +1359,7 @@ def session_file_path() -> Path:
 
 def write(info: SessionInfo, team: str, channel: str, project: str = "") -> Path:
     """Write the session file, 0600 in a 0700 directory. Returns its path.
-    project: CB_MM_PROJECT_CHANNEL, the home first, then the guests (RT-6.22)."""
+    project: CB_AGENT_HOMES, the home first, then the guests (RT-6.22)."""
     path = session_file_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Each renamed key under all its names, the alias keys MATTERMOST_URL and
@@ -1377,8 +1377,8 @@ def write(info: SessionInfo, team: str, channel: str, project: str = "") -> Path
         *both("CB_MM_BOT_USER_ID", info.user_id),
         *both("CB_MM_BOT_TOKEN", info.bot_token),
         *both("CB_MM_TEAM", team),
-        *both("CB_MM_CHANNEL", channel),
-        *(both("CB_MM_PROJECT_CHANNEL", project) if project else []),
+        *both("CB_AGENT_LOBBY", channel),
+        *(both("CB_AGENT_HOMES", project) if project else []),
         # The registrar's signed owner claim (RT-6.24): not secret, kept for adopt.
         *([f"MM_BOT_ATTESTATION={info.attestation}"] if info.attestation else []),
         *both("CB_SESSION_PID", str(os.getppid())),

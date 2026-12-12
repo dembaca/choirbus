@@ -230,7 +230,7 @@ def test_home_the_own_home_not_granted_reports_reason_and_step() -> None:
     port.check_homes()
     row = _rows()[0]
     assert row["stage"] == "home" and row["why"].startswith("~home was not granted")
-    assert "Homes page" in row["step"] and "CB_MM_PROJECT_CHANNEL" in row["step"]
+    assert "Homes page" in row["step"] and "CB_AGENT_HOMES" in row["step"]
     assert port.failure is not None and port.home_refused() == row["why"]  # final: no second look needed
 
 

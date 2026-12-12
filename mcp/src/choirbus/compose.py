@@ -151,8 +151,8 @@ def nats_homes_from_env(environ: Mapping[str, str] | None = None) -> frozenset[s
 def nats_settings_from_env(home: str, lobby: str = "",
                            environ: Mapping[str, str] | None = None,
                            guests: Sequence[str] = ()) -> NatsSettings | None:
-    """The NATS settings of a session whose home channel is `home` (the lobby, CB_MM_CHANNEL,
-    is `lobby`; the guest channels CB_MM_PROJECT_CHANNEL names after the home, `guests`):
+    """The NATS settings of a session whose home channel is `home` (the lobby, CB_AGENT_LOBBY,
+    is `lobby`; the guest channels CB_AGENT_HOMES names after the home, `guests`):
     CB_NATS_URL (one or more URLs, comma or space separated, all one scheme:
     tls:// or wss://, or nats:///ws:// to a loopback host), CB_NATS_CA_FILE (optional),
     CB_PROPS_PREFIX. None

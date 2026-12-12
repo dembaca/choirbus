@@ -121,14 +121,14 @@ def test_an_unexpanded_placeholder_counts_as_unset(tmp_path):
 
 def test_a_quiet_hook_logs_to_its_file_and_decides_itself(tmp_path):
     script = 'CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$1"; echo "err=$CB_ENV_ERR"'
-    r = _bash(script, {"CB_MM_TEAM": "t", "MM_TEAM": "t", "CB_MM_CHANNEL": "a", "MM_CHANNEL": "b",
+    r = _bash(script, {"CB_MM_TEAM": "t", "MM_TEAM": "t", "CB_AGENT_LOBBY": "a", "CB_MM_CHANNEL": "b",
                        "MM_OWNER": "o"}, tmp_path)
     assert r.returncode == 0 and r.stderr == ""
-    assert r.stdout.strip() == ("err=CB_MM_CHANNEL, MM_CHANNEL are set to different values; set only CB_MM_CHANNEL;"
+    assert r.stdout.strip() == ("err=CB_AGENT_LOBBY, CB_MM_CHANNEL are set to different values; set only CB_AGENT_LOBBY;"
                                 " MM_OWNER is no longer read since 0.106.0; set CB_OWNER instead")
     log = (tmp_path / "state" / "choirbus" / "env-names.log").read_text()
     assert "MM_TEAM is no longer read since 0.106.0 and holds the same value as CB_MM_TEAM" in log
-    assert "refused: CB_MM_CHANNEL, MM_CHANNEL" in log and "MM_OWNER is no longer read" in log
+    assert "refused: CB_AGENT_LOBBY, CB_MM_CHANNEL" in log and "MM_OWNER is no longer read" in log
 
 
 def test_a_turn_hook_with_an_old_name_stays_quiet(tmp_path):
@@ -206,7 +206,9 @@ def test_the_hook_written_names_are_the_hooks():
     import ast
     keys = HOOK_ENV_JSON_KEYS
     renamed = _renamed()
-    want = {old for k in keys for old in renamed[k]}
+    # the two renamed in 0.118.0 (#815): the hook wrote their then-names; HOOK_WRITTEN holds the `MM_` ones
+    later = {"CB_MM_CHANNEL": "CB_AGENT_LOBBY", "CB_MM_PROJECT_CHANNEL": "CB_AGENT_HOMES"}
+    want = {old for k in keys for old in renamed[later.get(k, k)] if not old.startswith("CB_")}
     src = (ROOT / "mcp" / "src" / "choirbus" / "config.py").read_text()
     node = next(n for n in ast.parse(src).body if isinstance(n, ast.Assign)
                 and any(isinstance(t, ast.Name) and t.id == "HOOK_WRITTEN" for t in n.targets))
@@ -278,10 +280,10 @@ def test_a_session_file_is_loaded_under_the_new_names(tmp_path):
     f.write_text("MM_BOT_USERNAME=old-name\nMM_TEAM=old-team\nCB_MM_TEAM=new-team\nMATTERMOST_URL=https://o\n"
                  "CB_MM_CHANNEL=new-lobby\nMM_CHANNEL=later-lobby\n")
     r = _bash('source "$1"; cb_load_env_file "$2"; echo "$CB_MM_BOT_USERNAME ${MM_BOT_USERNAME-unset} '
-              '$CB_MM_TEAM $CB_MM_CHAT_URL ${MATTERMOST_URL-unset} $CB_MM_CHANNEL ${MM_CHANNEL-unset}"',
-              {"MM_CHANNEL": "x", "CB_MM_CHANNEL": "x"}, tmp_path, str(f))
+              '$CB_MM_TEAM $CB_MM_CHAT_URL ${MATTERMOST_URL-unset} $CB_AGENT_LOBBY ${MM_CHANNEL-unset} ${CB_MM_CHANNEL-unset}"',
+              {"CB_AGENT_LOBBY": "x"}, tmp_path, str(f))
     assert r.returncode == 0, r.stderr
-    assert r.stdout.split() == ["old-name", "unset", "new-team", "https://o", "unset", "later-lobby", "unset"]
+    assert r.stdout.split() == ["old-name", "unset", "new-team", "https://o", "unset", "later-lobby", "unset", "unset"]
 
 
 def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
@@ -337,10 +339,12 @@ def test_the_grace_set_and_release_are_config_s(tmp_path):
     since = next(n for n in body if isinstance(n, ast.AnnAssign)
                  and isinstance(n.target, ast.Name) and n.target.id == "REMOVED_SINCE")
     lib = LIB.read_text()
-    assert not grace.value.args and not re.search(r'^CB_ENV_GRACE="([^"]*)"$', lib, re.M)[1].split()
+    both = {"CB_AGENT_HOMES", "CB_AGENT_LOBBY"}  # 0.118.0, #815: until 0.120.0
+    assert set(ast.literal_eval(grace.value.args[0])) == both
+    assert set(re.search(r'^CB_ENV_GRACE="([^"]*)"$', lib, re.M)[1].split()) == both
     assert dict(p.split("=") for p in re.search(r'^cb_env_removed_since="([^"]*)"$', lib, re.M)[1].split()) \
         == ast.literal_eval(since.value) == {"CB_RECORD_SIGNERS": "0.114.0"}
-    assert re.search(r'^CB_ENV_GRACE_UNTIL=(\S+)$', lib, re.M)[1] == ast.literal_eval(until.value) == "0.114.0"
+    assert re.search(r'^CB_ENV_GRACE_UNTIL=(\S+)$', lib, re.M)[1] == ast.literal_eval(until.value) == "0.120.0"
 
 
 def test_record_signers_alone_is_read_without_a_word(tmp_path):
@@ -371,3 +375,15 @@ def test_the_keys_under_both_names_different_refuse_naming_no_value(tmp_path):
     assert r.returncode == 2 and "ran" not in r.stdout
     assert "CB_RECORD_SIGNERS, MM_REGISTRAR_KEYS are set to different values; set only CB_RECORD_SIGNERS" in r.stderr
     assert "kid.one" not in r.stderr and "kid.two" not in r.stderr
+
+
+def test_the_cb_mm_names_of_the_home_list_and_the_lobby_are_read_until_0_120_0(tmp_path):
+    """#815: CB_MM_PROJECT_CHANNEL and CB_MM_CHANNEL alone are read, under the new name, with a
+    notice; the `MM_` spellings are refused as since 0.106.0."""
+    show = 'echo "$CB_AGENT_HOMES|${CB_MM_PROJECT_CHANNEL-unset}|$CB_AGENT_LOBBY|${CB_MM_CHANNEL-unset}"'
+    r = _bash('source "$1"; ' + show, {"CB_MM_PROJECT_CHANNEL": "web-app,core", "CB_MM_CHANNEL": "lobby"}, tmp_path)
+    assert r.returncode == 0 and r.stdout.strip() == "web-app,core|web-app,core|lobby|lobby"
+    assert "CB_MM_PROJECT_CHANNEL is read only until 0.120.0, which refuses it: set CB_AGENT_HOMES instead" in r.stderr
+    assert "web-app" not in r.stderr
+    r = _bash('source "$1"; ' + show, {"MM_CHANNEL": "lobby"}, tmp_path)
+    assert r.returncode == 2 and "MM_CHANNEL is no longer read since 0.106.0; set CB_AGENT_LOBBY instead" in r.stderr

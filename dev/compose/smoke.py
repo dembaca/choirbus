@@ -202,8 +202,8 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "LANG": "C.UTF-8",
         "CB_MM_CHAT_URL": MM,
         "CB_MM_TEAM": "agents",
-        "CB_MM_CHANNEL": "agents",
-        "CB_MM_PROJECT_CHANNEL": f"{HOME_CH},core-infra",
+        "CB_AGENT_LOBBY": "agents",
+        "CB_AGENT_HOMES": f"{HOME_CH},core-infra",
         "CB_MM_BRIDGE_BOT": "choirbus-bridge",
         "CB_NATS_URL": NATS_URL,
         "CB_NATS_CA_FILE": str(SECRETS / "ca.pem"),
@@ -914,7 +914,7 @@ def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, 
 PRIVATE_CH = "ops-private"
 # The session of a private home: its home is that channel alone, and every channel it is in is a
 # NATS home (the lobby too, as for the others).
-PRIVATE_ENV = {"CB_MM_PROJECT_CHANNEL": PRIVATE_CH, "CB_NATS_HOMES": f"{PRIVATE_CH},agents"}
+PRIVATE_ENV = {"CB_AGENT_HOMES": PRIVATE_CH, "CB_NATS_HOMES": f"{PRIVATE_CH},agents"}
 
 
 def _goal_ids(body: Any) -> dict[str, dict]:

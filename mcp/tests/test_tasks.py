@@ -661,7 +661,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #831 (B2b-4): the instructions and SKILL.md say no bot registers (the bot-handed-in and sandbox variants go).
 # #813 (RT-6.12 step 7): SKILL.md says a waking post gets its 👀 once its agent has it.
 # #831 (package C): the OpenCode plugin says "your bus name changed" (it names no bot any more).
-_MODEL_TEXT_SHA256 = "4648018bae438cdb476d5f2096d198456387d7315ed65001aa1516cba669539c"
+# #815: the home list and the lobby are CB_AGENT_HOMES and CB_AGENT_LOBBY in the skill and the MCP
+# instructions (the old CB_MM_ names are read until 0.120.0).
+_MODEL_TEXT_SHA256 = "13f47a3bbd1b0a67deb40e18088d4bf4511d5035d52360d8da77dd228f679b7c"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

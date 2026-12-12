@@ -146,7 +146,7 @@ class Watched(FakeBus):
 def _port(rig: Rig, inner: FakeBus) -> NatsPort:
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    inner.channel_name = "lobby"  # CB_MM_CHANNEL
+    inner.channel_name = "lobby"  # CB_AGENT_LOBBY
     # what compose asks for with CB_NATS_HOMES="home guest lobby" (the opt-in; ~mmonly is not listed)
     settings = NatsSettings(servers=(rig.url,), home="home", guests=("guest",), lobby=True,
                             lobby_channel="lobby")

@@ -28,8 +28,8 @@ SIX = {
 }
 FIVE = {
     "CB_MM_TEAM": "agents",
-    "CB_MM_CHANNEL": "lobby",
-    "CB_MM_PROJECT_CHANNEL": "web-app",
+    "CB_AGENT_LOBBY": "lobby",
+    "CB_AGENT_HOMES": "web-app",
     "CB_NATS_HOMES": "web-app,lobby",
     "CB_MM_BRIDGE_BOT": "agent-bus-bridge",
 }
@@ -218,8 +218,8 @@ def test_under_corral_the_cache_holds_only_the_six(store):
     state = run(env, store, silent())
     assert state.reason == "" and state.source == "cache"
     assert {n: env[served.HOST_NAME.get(n, n)] for n in SIX} == SIX
-    assert env["CB_MM_TEAM"] == "by-hand" and not {"CB_MM_CHANNEL", "CB_NATS_HOMES", "CB_MM_BRIDGE_BOT",
-                                                    "CB_MM_PROJECT_CHANNEL"} & set(env)
+    assert env["CB_MM_TEAM"] == "by-hand" and not {"CB_AGENT_LOBBY", "CB_NATS_HOMES", "CB_MM_BRIDGE_BOT",
+                                                    "CB_AGENT_HOMES"} & set(env)
     assert state.changed == ()  # a cache without the five says nothing about them
 
 
@@ -404,7 +404,7 @@ def test_no_tool_reaches_the_bus_past_the_gate(monkeypatch):
     monkeypatch.setattr(server, "_client", None)
     monkeypatch.setenv("CB_MM_CHAT_URL", "https://chat.example.org")
     monkeypatch.setenv("CB_MM_BOT_TOKEN", "t" * 26)
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL", "web-app")
+    monkeypatch.setenv("CB_AGENT_HOMES", "web-app")
     monkeypatch.setenv("MM_REG_SECRET", "s")
     _close(monkeypatch)
 
@@ -459,7 +459,9 @@ def test_the_served_keys_fill_the_new_host_name_and_the_fingerprint_stays(tmp_pa
     """#671: the form keeps its label, so the fingerprint over today's values is the one it
     was before the rename (pinned here); the host applies the value as CB_RECORD_SIGNERS and
     never under the old name."""
-    assert served.KEYS == "MM_REGISTRAR_KEYS" and served.HOST_NAME == {"MM_REGISTRAR_KEYS": "CB_RECORD_SIGNERS"}
+    assert served.KEYS == "MM_REGISTRAR_KEYS" and served.HOST_NAME == {
+        "MM_REGISTRAR_KEYS": "CB_RECORD_SIGNERS", "CB_MM_CHANNEL": "CB_AGENT_LOBBY",
+        "CB_MM_PROJECT_CHANNEL": "CB_AGENT_HOMES"}
     assert served.canonical(SIX).endswith(f"MM_REGISTRAR_KEYS={KEY}\n".encode())
     assert served.fingerprint(SIX) == PINNED_FINGERPRINT
     env: dict[str, str] = {}
@@ -476,3 +478,41 @@ def test_keys_set_by_hand_win(monkeypatch, caplog, by_hand):
     env = {by_hand: "mine"}
     hostsettings._apply(SIX, env)
     assert env == {by_hand: "mine", **{n: v for n, v in SIX.items() if n != "MM_REGISTRAR_KEYS"}}
+
+
+def test_a_console_before_0_118_0_serves_the_old_labels_and_the_host_fills_the_new_names(store):
+    """#815: the labels CB_MM_CHANNEL and CB_MM_PROJECT_CHANNEL of a console of 0.117.x fill the
+    host's CB_AGENT_LOBBY and CB_AGENT_HOMES; a value set by hand under either name wins; nothing
+    is applied under the old names; and they are no "other" value of their own."""
+    assert served.OLD_LABELS == ("CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL")
+    assert not set(served.OLD_LABELS) & set(hostsettings.OTHERS)
+    old = {k: v for k, v in ALL.items() if k not in ("CB_AGENT_LOBBY", "CB_AGENT_HOMES")}
+    old |= {"CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app"}
+    state = run(given(served.fingerprint(old)), store, answering(body(old)))
+    assert state.reason == ""
+    env: dict[str, str] = {}
+    hostsettings._apply(old, env)
+    assert env["CB_AGENT_LOBBY"] == "lobby" and env["CB_AGENT_HOMES"] == "web-app"
+    assert "CB_MM_CHANNEL" not in env and "CB_MM_PROJECT_CHANNEL" not in env
+    by_hand = {"CB_MM_PROJECT_CHANNEL": "mine"}   # the old name, set by hand: still a value by hand
+    hostsettings._apply(old, by_hand)
+    assert by_hand["CB_MM_PROJECT_CHANNEL"] == "mine" and "CB_AGENT_HOMES" not in by_hand
+    both = {**old, "CB_AGENT_HOMES": "web-app"}   # a console of 0.118.0 serves both: no conflict
+    env2: dict[str, str] = {}
+    hostsettings._apply(both, env2)
+    assert env2["CB_AGENT_HOMES"] == "web-app"
+
+
+def test_changed_compares_by_the_host_setting_whichever_label_carried_it():
+    """#815: a host of 0.117 stored the old labels; the first start on 0.118 reads the new ones from a
+    console of 0.118, or still the old ones from a console of 0.117: nothing changed, and a real change
+    shows either way."""
+    before = {"CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app", "CB_NATS_HOMES": "web-app"}
+    names = hostsettings.OTHERS
+    new = {"CB_AGENT_LOBBY": "lobby", "CB_AGENT_HOMES": "web-app", "CB_NATS_HOMES": "web-app"}
+    old = {"CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app", "CB_NATS_HOMES": "web-app"}
+    assert hostsettings._changed(new, before, names) == ()
+    assert hostsettings._changed(old, before, names) == ()
+    assert hostsettings._changed({**old, "CB_MM_PROJECT_CHANNEL": "other"}, before, names) == ("CB_AGENT_HOMES",)
+    assert hostsettings._changed({**new, "CB_AGENT_LOBBY": "other"}, before, names) == ("CB_AGENT_LOBBY",)
+    assert hostsettings._changed(new, {**new, "CB_AGENT_HOMES": "x"}, names) == ("CB_AGENT_HOMES",)

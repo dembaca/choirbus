@@ -834,7 +834,7 @@ class NatsPort:
         self.on_permission: Callable[[str, natsbus.PersonMessage], Awaitable[None]] | None = None
         self._piece10_seen = False  # piece 10 read on once in this session (permission_undecided)
         # The session's channel names (B2b-3): this port's own, taken once from the adapter that
-        # was built from CB_MM_CHANNEL, CB_MM_PROJECT_CHANNEL and the guests; read from here on.
+        # was built from CB_AGENT_LOBBY, CB_AGENT_HOMES and the guests; read from here on.
         self._work_name = str(getattr(inner, "work_channel_name", "") or "")
         self._lobby_name = str(getattr(inner, "channel_name", "") or "")
         self._project_name = str(getattr(inner, "project_channel_name", "") or "")
@@ -842,12 +842,12 @@ class NatsPort:
 
     @property
     def work_channel_name(self) -> str:
-        """The home's name (the first CB_MM_PROJECT_CHANNEL entry, else CB_MM_CHANNEL)."""
+        """The home's name (the first CB_AGENT_HOMES entry, else CB_AGENT_LOBBY)."""
         return self._work_name
 
     @property
     def channel_name(self) -> str:
-        """The lobby's name (CB_MM_CHANNEL)."""
+        """The lobby's name (CB_AGENT_LOBBY)."""
         return self._lobby_name
 
     @property
@@ -1144,13 +1144,13 @@ class NatsPort:
         own = [m for m in missing if m["own"]]
         if own:
             startstage.report("home", own[0]["why"], "make or join it on the console's Homes page, "
-                              "or take it out of CB_MM_PROJECT_CHANNEL")
+                              "or take it out of CB_AGENT_HOMES")
             self._home_refused = own[0]["why"]  # final: the session stays off the bus (RT-6.10 step 8)
             self.fail(NatsPortError(self._home_refused))
         elif missing:
             startstage.report("home", missing[0]["why"], "the session keeps running on the channels "
                               "granted; make or join it on the console's Homes page, or take it out "
-                              "of CB_MM_PROJECT_CHANNEL")
+                              "of CB_AGENT_HOMES")
         else:
             startstage.clear("home")
 

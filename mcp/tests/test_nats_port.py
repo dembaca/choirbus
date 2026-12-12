@@ -363,7 +363,7 @@ def test_the_homes_are_a_list_of_names() -> None:
 @pytest.fixture
 def chat_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CB_MM_CHAT_URL", "https://chat.example")
-    monkeypatch.setenv("CB_MM_CHANNEL", "agents")
+    monkeypatch.setenv("CB_AGENT_LOBBY", "agents")
 
 
 def test_without_nats_homes_the_client_is_what_it_was(chat_env: None, monkeypatch: pytest.MonkeyPatch) -> None:

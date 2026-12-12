@@ -39,10 +39,10 @@ CB_ENV_HOOK_WRITTEN="${CB_ENV_HOOK_WRITTEN//$'\n'/ }"
 # to it): an old name of one set alone refuses with "remove it", not "set <NEW> instead".
 CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
 # Settings renamed after 0.106.0 whose old name is still read until CB_ENV_GRACE_UNTIL, with a
-# notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it). Empty since 0.114.0:
-# the one grace release (#671) is over.
-CB_ENV_GRACE=" "
-CB_ENV_GRACE_UNTIL=0.114.0
+# notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it). Since 0.118.0 (#815)
+# the home list and the lobby: their `CB_MM_` names, never the `MM_` ones refused since 0.106.0.
+CB_ENV_GRACE=" CB_AGENT_HOMES CB_AGENT_LOBBY "
+CB_ENV_GRACE_UNTIL=0.120.0
 # NEW=VERSION: the release from which the old name of NEW is refused, where that is not 0.106.0
 # (config.REMOVED_SINCE, the same; a test holds both to it).
 cb_env_removed_since=" CB_RECORD_SIGNERS=0.114.0 "
@@ -115,7 +115,7 @@ cb_env() {
     for n in $also; do
       [[ "$CB_ENV_WARNED" != *" $n "* ]] || continue
       CB_ENV_WARNED+="$n "
-      if [[ "$CB_ENV_GRACE" == *" $new "* ]]; then
+      if [[ "$CB_ENV_GRACE" == *" $new "* && "$n" == CB_* ]]; then
         cb_env_warn "${n} is read only until ${CB_ENV_GRACE_UNTIL} and holds the same value as ${new}: remove ${n}"
       else
         cb_env_warn "${n} is no longer read since $(cb_env_since "$new") and holds the same value as ${new}: remove ${n}"
@@ -123,8 +123,8 @@ cb_env() {
     done
     return 0
   fi
-  if [[ "$CB_ENV_GRACE" == *" $new "* ]]; then
-    # Renamed after 0.106.0 (#671): the old name alone is still read, with a notice.
+  if [[ "$CB_ENV_GRACE" == *" $new "* && "$from" == CB_* ]]; then
+    # Renamed after 0.106.0 (#671, #815): the old name alone is still read, with a notice.
     if [[ "$CB_ENV_WARNED" != *" $from "* ]]; then
       CB_ENV_WARNED+="$from "
       cb_env_warn "${from} is read only until ${CB_ENV_GRACE_UNTIL}, which refuses it: set ${new} instead"
@@ -164,9 +164,9 @@ CB_ENV_NAMES=(
   "CB_AGENT_KIND MM_AGENT_KIND" "CB_MM_BOT_USER_ID MM_BOT_USER_ID" "CB_MM_BOT_USERNAME MM_BOT_USERNAME"
   "CB_BUS_ENDPOINT MM_BUS_ENDPOINT" "CB_BUS_KEPT_SID MM_BUS_KEPT_SID" "CB_BUS_KEY MM_BUS_KEY"
   "CB_BUS_MCP_ENDPOINT MM_BUS_MCP_ENDPOINT" "CB_BUS_UNAVAILABLE MM_BUS_UNAVAILABLE"
-  "CB_MM_CHANNEL MM_CHANNEL" "CB_MM_CHANNEL_ID MM_CHANNEL_ID" "CB_CHANNEL_PUSH MM_CHANNEL_PUSH"
+  "CB_AGENT_LOBBY CB_MM_CHANNEL MM_CHANNEL" "CB_MM_CHANNEL_ID MM_CHANNEL_ID" "CB_CHANNEL_PUSH MM_CHANNEL_PUSH"
   "CB_LEASE_SEC MM_LEASE_SEC" "CB_LISTEN_COORD_SEC MM_LISTEN_COORD_SEC" "CB_LISTEN_DIGEST_SEC MM_LISTEN_DIGEST_SEC"
-  "CB_LISTEN_SEC MM_LISTEN_SEC" "CB_OWNER MM_OWNER" "CB_MM_PROJECT_CHANNEL MM_PROJECT_CHANNEL"
+  "CB_LISTEN_SEC MM_LISTEN_SEC" "CB_OWNER MM_OWNER" "CB_AGENT_HOMES CB_MM_PROJECT_CHANNEL MM_PROJECT_CHANNEL"
   "CB_MM_PROJECT_CHANNEL_ID MM_PROJECT_CHANNEL_ID" "CB_RESPONSIBLE_HUMAN MM_RESPONSIBLE_HUMAN"
   "CB_SESSION_KEEP_SEC MM_SESSION_KEEP_SEC" "CB_MM_STATS_CHANNEL MM_STATS_CHANNEL" "CB_MM_TEAM MM_TEAM"
   "CB_MM_TRUSTED_HUMAN_USER_IDS MM_TRUSTED_HUMAN_USER_IDS" "CB_TRUSTED_HUMANS MM_TRUSTED_HUMANS"
@@ -348,16 +348,16 @@ cb_team() {
 }
 
 cb_channel() {
-  printf '%s' "${CB_MM_CHANNEL:-agents}"
+  printf '%s' "${CB_AGENT_LOBBY:-agents}"
 }
 
-# CB_MM_PROJECT_CHANNEL as a list (ADR-002, RT-6.22), one name per line: the
+# CB_AGENT_HOMES as a list (ADR-002, RT-6.22), one name per line: the
 # comma-separated entries without blanks or a leading ~, empty and repeated
 # ones dropped, as client.channel_list reads them. The first is the home, the
 # others are guest channels. Splits on ASCII only, so any locale (CI's C too)
 # reads the same names.
 cb_project_channels() {
-  local raw="${CB_MM_PROJECT_CHANNEL:-}" entry seen=","
+  local raw="${CB_AGENT_HOMES:-}" entry seen=","
   local -a parts=()
   [[ -n "$raw" ]] || return 0
   IFS=, read -r -a parts <<<"$raw"
@@ -370,7 +370,7 @@ cb_project_channels() {
   done
 }
 
-# The agent's home (ADR-002): the first CB_MM_PROJECT_CHANNEL entry, else CB_MM_CHANNEL.
+# The agent's home (ADR-002): the first CB_AGENT_HOMES entry, else CB_AGENT_LOBBY.
 cb_home_channel() {
   local first
   first="$(cb_project_channels | head -n 1)"
@@ -412,7 +412,7 @@ cb_api() {
 }
 
 # Print the id of the work channel: the argument (an id or a channel name in
-# CB_MM_TEAM) when given, else the home (the first CB_MM_PROJECT_CHANNEL entry,
+# CB_MM_TEAM) when given, else the home (the first CB_AGENT_HOMES entry,
 # RT-6.22), else the default channel.
 # Prefers resolved ids from the environment and asks the API only for names.
 # One home (ADR-002, #258): CB_MM_PROJECT_CHANNEL_ID counts only while it is the
@@ -513,11 +513,15 @@ cb_load_env_file() {
     [[ "$line" =~ ^# || -z "$line" ]] && continue
     key="${line%%=*}" val="${line#*=}"
     case "$key" in
-      CB_MM_CHAT_URL|CB_MM_BOT_USERNAME|CB_MM_BOT_USER_ID|CB_MM_BOT_TOKEN|CB_MM_TEAM|CB_MM_CHANNEL|CB_MM_PROJECT_CHANNEL)
+      CB_AGENT_LOBBY|CB_MM_CHANNEL|MM_CHANNEL)
+        cb_env_set CB_AGENT_LOBBY CB_MM_CHANNEL MM_CHANNEL "$val"; continue ;;
+      CB_AGENT_HOMES|CB_MM_PROJECT_CHANNEL|MM_PROJECT_CHANNEL)
+        cb_env_set CB_AGENT_HOMES CB_MM_PROJECT_CHANNEL MM_PROJECT_CHANNEL "$val"; continue ;;
+      CB_MM_CHAT_URL|CB_MM_BOT_USERNAME|CB_MM_BOT_USER_ID|CB_MM_BOT_TOKEN|CB_MM_TEAM)
         new="$key" old="MM_${key#CB_MM_}" ;;
       MM_CHAT_URL|MATTERMOST_URL) new=CB_MM_CHAT_URL old=MM_CHAT_URL ;;
       MM_BOT_TOKEN|MATTERMOST_TOKEN) new=CB_MM_BOT_TOKEN old=MM_BOT_TOKEN ;;
-      MM_BOT_USERNAME|MM_BOT_USER_ID|MM_TEAM|MM_CHANNEL|MM_PROJECT_CHANNEL) new="CB_${key}" old="$key" ;;
+      MM_BOT_USERNAME|MM_BOT_USER_ID|MM_TEAM) new="CB_${key}" old="$key" ;;
       MM_REG_BOT_NAME|MM_AGENT_PREFIX|MM_BOT_ATTESTATION)
         export "$key=$val"; continue ;;
       *) continue ;;

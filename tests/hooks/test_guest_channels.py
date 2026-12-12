@@ -1,4 +1,4 @@
-"""RT-6.22 on the shell side: CB_MM_PROJECT_CHANNEL is a list, its first entry
+"""RT-6.22 on the shell side: CB_AGENT_HOMES is a list, its first entry
 the home (cb_home_channel, cb_work_channel_id), the others guest channels (the
 join itself is the MCP server's, RT-6.22). One entry behaves as before."""
 
@@ -20,7 +20,7 @@ def _lib(value: str) -> list[str]:
         ["bash", "-c", 'source "$1"; cb_project_channels; cb_home_channel', "_",
          str(ROOT / "cli" / "choirbus-lib.sh")],
         env={"PATH": os.environ["PATH"], "LC_ALL": "C", "LANG": "C",
-             "CB_MM_PROJECT_CHANNEL": value, "CB_MM_CHANNEL": "agents"},
+             "CB_AGENT_HOMES": value, "CB_AGENT_LOBBY": "agents"},
         capture_output=True, text=True, timeout=30)
     assert p.returncode == 0, p.stderr
     return p.stdout.split("\n")
@@ -55,7 +55,7 @@ def test_the_shell_posts_in_a_guest_channel_by_name(mm, run):
     that does not exist is refused, exit 1, and nothing is posted or joined."""
     mm.members.append({"channel_id": GUEST, "msg_count": 0, "mention_count": 0, "last_viewed_at": 0})
     mm.channels.append({"id": GUEST, "type": "O", "total_msg_count": 0})
-    env = {"CB_MM_PROJECT_CHANNEL": "proj-x", "CB_MM_PROJECT_CHANNEL_ID": PROJECT}
+    env = {"CB_AGENT_HOMES": "proj-x", "CB_MM_PROJECT_CHANNEL_ID": PROJECT}
     r = run(POST, "--channel", "guest-x", "PROGRESS · on it", **env)
     assert r.code == 0, r.stderr
     body = [b for m, p, b in mm.writes if (m, p) == ("POST", "/api/v4/posts")][-1]
@@ -74,8 +74,8 @@ def _work_channel_id(mm, **env: str) -> tuple[str, str]:
     p = subprocess.run(
         ["bash", "-c", 'source "$1"; cb_work_channel_id', "_", str(ROOT / "cli" / "choirbus-lib.sh")],
         env={"PATH": os.environ["PATH"], "LC_ALL": "C", "LANG": "C", "CB_MM_CHAT_URL": mm.url,
-             "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_TEAM_ID": TEAM, "CB_MM_CHANNEL": "agents",
-             "CB_MM_PROJECT_CHANNEL": "proj-x"} | env,
+             "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_TEAM_ID": TEAM, "CB_AGENT_LOBBY": "agents",
+             "CB_AGENT_HOMES": "proj-x"} | env,
         capture_output=True, text=True, timeout=30)
     assert p.returncode == 0, p.stderr
     # Callers read it with $(…), which drops the trailing newline the name path prints.

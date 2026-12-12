@@ -262,11 +262,22 @@ SERVE: tuple[tuple[str, str], ...] = (
     ("MM_REGISTRAR_KEYS", "CB_CONSOLE_SERVE_RECORD_SIGNERS"),
     ("CB_MM_CHAT_URL", "CB_CONSOLE_SERVE_MM_CHAT_URL"),
     ("CB_MM_TEAM", "CB_CONSOLE_SERVE_MM_TEAM"),
-    ("CB_MM_CHANNEL", "CB_CONSOLE_SERVE_MM_CHANNEL"),
-    ("CB_MM_PROJECT_CHANNEL", "CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL"),
+    ("CB_AGENT_LOBBY", "CB_CONSOLE_SERVE_AGENT_LOBBY"),
+    ("CB_AGENT_HOMES", "CB_CONSOLE_SERVE_AGENT_HOMES"),
     ("CB_NATS_HOMES", "CB_CONSOLE_SERVE_NATS_HOMES"),
     ("CB_MM_BRIDGE_BOT", "CB_CONSOLE_SERVE_MM_BRIDGE_BOT"),
+    # until 0.120.0 (#815) the old labels of the two renamed in 0.118.0 are served beside the
+    # new ones, with the same values, for the hosts before 0.118.0 (served.OLD_LABELS)
+    ("CB_MM_CHANNEL", "CB_CONSOLE_SERVE_AGENT_LOBBY"),
+    ("CB_MM_PROJECT_CHANNEL", "CB_CONSOLE_SERVE_AGENT_HOMES"),
 )
+# The console's own old names of those two (#815): read until GRACE_SERVE_UNTIL, with a notice,
+# when the new one is not set; both set with different values refuse the start.
+GRACE_SERVE: dict[str, str] = {
+    "CB_CONSOLE_SERVE_AGENT_LOBBY": "CB_CONSOLE_SERVE_MM_CHANNEL",
+    "CB_CONSOLE_SERVE_AGENT_HOMES": "CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL",
+}
+GRACE_SERVE_UNTIL = "0.120.0"
 SERVED_VALUE_MAX = 4096        # one served value
 SERVED_BODY_MAX = 16 * 1024    # the whole answer, pin included; the fetch's bound
 _HTTPS_SERVED = ("CB_LOGIN_ISSUER", "CB_RECORDS_URL", "CB_MM_CHAT_URL")
@@ -277,7 +288,7 @@ def served_settings(given: Callable[[str], str]) -> tuple[tuple[str, str], ...]:
     start, naming the console's setting, never the value."""
     out = []
     for host_name, name in SERVE:
-        value = given(name)
+        value = _served_value(given, name)
         if value:
             check_served(host_name, name, value)
             out.append((host_name, value))
@@ -286,6 +297,26 @@ def served_settings(given: Callable[[str], str]) -> tuple[tuple[str, str], ...]:
     if len(body.encode()) > SERVED_BODY_MAX:
         raise ConfigError(f"CB_CONSOLE_SERVE_*: the served settings exceed {SERVED_BODY_MAX} bytes")
     return tuple(out)
+
+
+def _served_value(given: Callable[[str], str], name: str) -> str:
+    """The value of one served setting: its own name, else (the two renamed in 0.118.0, #815) the
+    old name with a notice once per process; both set with different values refuse the start."""
+    value = given(name)
+    old = GRACE_SERVE.get(name)
+    if not old or not given(old):
+        return value
+    if value and value != given(old):
+        raise ConfigError(f"{name} and {old} are both set and differ (values are never shown)")
+    if old not in _WARNED:
+        _WARNED.add(old)
+        if value:
+            log.warning("console: %s is read only until %s and holds the same value as %s: remove %s",
+                        old, GRACE_SERVE_UNTIL, name, old)
+        else:
+            log.warning("console: %s is read only until %s, which refuses it: set %s instead",
+                        old, GRACE_SERVE_UNTIL, name)
+    return value or given(old)
 
 
 def check_served(host_name: str, name: str, value: str) -> None:
