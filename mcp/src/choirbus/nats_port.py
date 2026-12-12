@@ -859,6 +859,11 @@ class NatsPort:
         return self._guest_names
 
     @property
+    def bot_id(self) -> str:
+        """Always empty: no session holds a Mattermost bot (ADR-032); its key is its NATS name."""
+        return ""
+
+    @property
     def permalink_base(self) -> str:
         """Always empty: no host has a chat URL since 0.118.0 (CB_MM_CHAT_URL is ignored), so a
         post's permalinks stay bare ids (RT-6.15)."""
@@ -1962,7 +1967,7 @@ class NatsPort:
         post = mem.get(seq) if mem is not None else None
         if post is None:
             return None
-        if post.user_id and post.user_id == self.inner.bot_id:  # its own (_uid)
+        if post.user_id and post.user_id == self.bot_id:  # its own (_uid)
             return self._bus.name if self._bus is not None else None
         return post.user_id if is_nats_user(post.user_id) else None
 
@@ -2240,7 +2245,7 @@ class NatsPort:
     def _uid(self, sender: str) -> str:
         """The author id of a sender: the bot's own Mattermost id for itself."""
         me = self._bus.name if self._bus is not None else ""
-        bot = self.inner.bot_id
+        bot = self.bot_id
         return bot if bot and sender == me else sender
 
     # --- files (plan B piece 8, RT-6.23, RT-6.33) -----------------------------------
