@@ -276,7 +276,9 @@ def _changed(values: Mapping[str, str], before: Any, names: tuple[str, ...]) -> 
     """Which of the five others changed since the last start; none without a record."""
     if not isinstance(before, dict):
         return ()
-    return tuple(n for n in names if values.get(n, "") != str(before.get(n, "")))
+    # by the host's setting, whichever label carried it: a host before 0.118.0 stored the old labels
+    # of the two renamed in #815, and a console before it still serves only those
+    return tuple(n for n in names if served.value_of(values, n) != served.value_of(before, n))
 
 
 def _save(store: keystore.HostFile, state: State, got: _Got, others: dict[str, str],
@@ -323,7 +325,7 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     before = confirmed.get("others")
     state.changed = _changed(values, before, names)
     others = {str(k): str(v) for k, v in before.items()} if isinstance(before, dict) else {}
-    others.update({n: values.get(n, "") for n in names})
+    others.update({n: served.value_of(values, n) for n in names})
     _save(store, state, got, others, corral)
 
 

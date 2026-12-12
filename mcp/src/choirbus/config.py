@@ -332,7 +332,7 @@ def lookup(name: str, environ: Mapping[str, str] | None = None, *, quiet: bool =
         return value
     for old, _ in found[1:]:
         _warn_once(old, (f"{old} is read only until {GRACE_UNTIL} and holds the same value as {new}: remove {old}"
-                         if new in GRACE else
+                         if new in GRACE and old.startswith("CB_") else
                          f"{old} is no longer read since {REMOVED_SINCE.get(new, REMOVED_IN)}"
                          f" and holds the same value as {new}: remove {old}"))
     return value

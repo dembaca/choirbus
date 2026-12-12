@@ -122,6 +122,11 @@ def test_the_old_serve_names_of_the_two_renamed_are_read_until_0_120_0(
     assert "lobby-old" not in caplog.text  # never a value
     same = find(monkeypatch, CB_CONSOLE_SERVE_AGENT_LOBBY="lobby-old")
     assert dict(same.served)["CB_AGENT_LOBBY"] == "lobby-old"
+    config._WARNED.clear()
+    caplog.clear()
+    find(monkeypatch, CB_CONSOLE_SERVE_AGENT_LOBBY="lobby-old", CB_CONSOLE_SERVE_MM_CHANNEL="lobby-old")
+    assert ("CB_CONSOLE_SERVE_MM_CHANNEL is read only until 0.120.0 and holds the same value as "
+            "CB_CONSOLE_SERVE_AGENT_LOBBY: remove CB_CONSOLE_SERVE_MM_CHANNEL") in caplog.text
     monkeypatch.setenv("CB_CONSOLE_SERVE_AGENT_LOBBY", "other")
     with pytest.raises(config.ConfigError, match="CB_CONSOLE_SERVE_AGENT_LOBBY and CB_CONSOLE_SERVE_MM_CHANNEL"):
         config.find()

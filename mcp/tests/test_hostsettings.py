@@ -501,3 +501,18 @@ def test_a_console_before_0_118_0_serves_the_old_labels_and_the_host_fills_the_n
     env2: dict[str, str] = {}
     hostsettings._apply(both, env2)
     assert env2["CB_AGENT_HOMES"] == "web-app"
+
+
+def test_changed_compares_by_the_host_setting_whichever_label_carried_it():
+    """#815: a host of 0.117 stored the old labels; the first start on 0.118 reads the new ones from a
+    console of 0.118, or still the old ones from a console of 0.117: nothing changed, and a real change
+    shows either way."""
+    before = {"CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app", "CB_NATS_HOMES": "web-app"}
+    names = hostsettings.OTHERS
+    new = {"CB_AGENT_LOBBY": "lobby", "CB_AGENT_HOMES": "web-app", "CB_NATS_HOMES": "web-app"}
+    old = {"CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app", "CB_NATS_HOMES": "web-app"}
+    assert hostsettings._changed(new, before, names) == ()
+    assert hostsettings._changed(old, before, names) == ()
+    assert hostsettings._changed({**old, "CB_MM_PROJECT_CHANNEL": "other"}, before, names) == ("CB_AGENT_HOMES",)
+    assert hostsettings._changed({**new, "CB_AGENT_LOBBY": "other"}, before, names) == ("CB_AGENT_LOBBY",)
+    assert hostsettings._changed(new, {**new, "CB_AGENT_HOMES": "x"}, names) == ("CB_AGENT_HOMES",)

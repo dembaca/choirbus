@@ -51,6 +51,15 @@ KEYS = "MM_REGISTRAR_KEYS"  # the form's label (#671: the host's setting is CB_R
 OLD_LABELS = ("CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL")
 HOST_NAME = {KEYS: "CB_RECORD_SIGNERS", "CB_MM_CHANNEL": "CB_AGENT_LOBBY",
              "CB_MM_PROJECT_CHANNEL": "CB_AGENT_HOMES"}
+
+
+def value_of(values: Mapping[str, Any], name: str) -> str:
+    """The served value of one host setting: under its own label, else under the old label of a
+    console before 0.118.0 (#815); "" when neither is there."""
+    old = next((label for label in OLD_LABELS if HOST_NAME.get(label) == name), "")
+    return str(values.get(name) or (values.get(old) if old else "") or "")
+
+
 # what a console may serve, in the ADR table's order (the answer's order); the two old labels
 # last: a console of 0.118.0 serves both until 0.120.0, an older host reads only those
 SERVED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL", KEYS,

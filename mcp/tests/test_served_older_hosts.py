@@ -16,7 +16,7 @@ from older_hosts import SRC, check_proven, file_digest, older
 # Hosts that read a console's settings: 0.110.0 on; the first and the last before the rename.
 SERVING_HOSTS = ("v0.114.0", "v0.117.0")
 PROVEN = {
-    "served.py": "91ce7c583f4453bda8bdd867d5ab0e20702727bb9b687fd7dc2899efdb655b03",
+    "served.py": "027404388217afd155760a50a03b3cd9fc57470781ef2eaee8b24be890b28a6a",
 }
 
 
@@ -34,10 +34,11 @@ def test_a_host_before_0_118_0_reads_the_old_labels_of_a_console_that_serves_bot
               "CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app,core-infra", "CB_NATS_HOMES": "web-app"}
     body = json.dumps({"form": 1, "settings": {n: values[n] for n in served.SERVED if n in values},
                        "pin": {"tag": f"v{release.VERSION}", "commit": "a" * 40}}).encode()
-    got = old.parse_answer(body).settings
-    assert got["CB_MM_CHANNEL"] == "lobby" and got["CB_MM_PROJECT_CHANNEL"] == "web-app,core-infra"
-    assert got["CB_NATS_HOMES"] == "web-app"
-    assert "CB_AGENT_LOBBY" not in got and "CB_AGENT_HOMES" not in got  # unknown to it: left out, no refusal
+    if from_tag:  # without the tags today's reader stands in, which knows the new labels
+        got = old.parse_answer(body).settings
+        assert got["CB_MM_CHANNEL"] == "lobby" and got["CB_MM_PROJECT_CHANNEL"] == "web-app,core-infra"
+        assert got["CB_NATS_HOMES"] == "web-app"
+        assert "CB_AGENT_LOBBY" not in got and "CB_AGENT_HOMES" not in got  # unknown to it: left out, no refusal
     # today's host reads the same answer and fills the new names from either pair
     today = served.parse_answer(body).settings
     assert today["CB_AGENT_LOBBY"] == today["CB_MM_CHANNEL"] == "lobby"

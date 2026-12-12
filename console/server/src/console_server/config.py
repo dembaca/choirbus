@@ -310,8 +310,12 @@ def _served_value(given: Callable[[str], str], name: str) -> str:
         raise ConfigError(f"{name} and {old} are both set and differ (values are never shown)")
     if old not in _WARNED:
         _WARNED.add(old)
-        log.warning("console: %s is read only until %s%s: set %s instead", old, GRACE_SERVE_UNTIL,
-                    " and holds the same value as " + name if value else "", name)
+        if value:
+            log.warning("console: %s is read only until %s and holds the same value as %s: remove %s",
+                        old, GRACE_SERVE_UNTIL, name, old)
+        else:
+            log.warning("console: %s is read only until %s, which refuses it: set %s instead",
+                        old, GRACE_SERVE_UNTIL, name)
     return value or given(old)
 
 

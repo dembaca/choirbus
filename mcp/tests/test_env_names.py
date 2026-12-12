@@ -490,3 +490,15 @@ def test_the_renamed_home_list_and_lobby_keep_their_cb_mm_names_until_0_120_0(mo
     with pytest.raises(config.EnvRefused, match=f"{refused} is no longer read since 0.106.0; set {new} instead"):
         config.env(new)
     assert config.known(old) and old in config.NEW_NAME
+
+
+def test_an_mm_spelling_beside_the_new_name_is_no_grace_in_python_either(monkeypatch, caplog):
+    """#815: as the shell says it: the `MM_` spelling is no longer read since 0.106.0, the grace covers
+    only the `CB_MM_` names."""
+    monkeypatch.setattr(config, "_warned", set())
+    monkeypatch.setenv("CB_AGENT_LOBBY", "lobby")
+    monkeypatch.setenv("MM_CHANNEL", "lobby")
+    with caplog.at_level("WARNING"):
+        assert config.env("CB_AGENT_LOBBY") == "lobby"
+    assert "MM_CHANNEL is no longer read since 0.106.0 and holds the same value as CB_AGENT_LOBBY" in caplog.text
+    assert "read only until" not in caplog.text
