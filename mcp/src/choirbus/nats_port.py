@@ -138,7 +138,20 @@ from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from . import a2a, config, files, identity, lease, links, natsbus, natsfiles, owners, session_file, startstage
+from . import (
+    a2a,
+    config,
+    files,
+    identity,
+    lease,
+    links,
+    natsbus,
+    natsfiles,
+    owners,
+    records,
+    session_file,
+    startstage,
+)
 from . import requests as bridge_requests
 from .buserror import BusError
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
@@ -705,6 +718,7 @@ class NatsPort:
                  bus_options: Mapping[str, Any] | None = None, bridge_bot: str = "",
                  session: str = "", session_pending: bool = False) -> None:
         self.inner = inner
+        self._records = records.Reader()  # a home's signed records over HTTP from the bridge (CB_RECORDS_URL)
         self._thread_ready_waited = False  # #856: the first thread lookup waited for the bridge
         # CB_MM_BRIDGE_BOT: the bot the bridge mirrors NATS with (RT-6.36 step 4); "" drops only the
         # copies under the agents' own bots (the bot prefix of the bridge's signal, _bot_prefix).
@@ -1718,6 +1732,19 @@ class NatsPort:
         name = self.named(username)
         raise ValueError(f"this session has no bot to DM from: nothing sent to {to}; mention it "
                          f"in its home{f' (@{name})' if name else ''}")
+
+    # --- a home's signed records over HTTP, from the bridge (records.py; RT-6.25, RT-6.26, RT-6.31) ---
+    async def ask_mode_record(self, channel_id: str) -> str | None:
+        return await self._records.ask_mode_record(channel_id)
+
+    async def mandate_record(self, channel_id: str) -> str | None:
+        return await self._records.mandate_record(channel_id)
+
+    async def crown_record(self, channel_id: str) -> str | None:
+        return await self._records.crown_record(channel_id)
+
+    async def debug_record(self, channel_id: str) -> str | None:
+        return await self._records.debug_record(channel_id)
 
     def own_name(self) -> str:
         """This session's NATS name ('' without a bus): the id of its own row in roster_rows."""
