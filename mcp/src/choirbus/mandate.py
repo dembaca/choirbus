@@ -181,22 +181,13 @@ def switches(client: ChatPort) -> bool | None:
     a NATS name), False for a home whose name is empty, None while it is not known. Since
     0.118.0 every piece is on in every home (ADR-032 point 1), so every session with a home is
     records only, a client without a NATS port (a plain Mattermost session) too: no pinned post
-    mandates anything any more. Not known: the home's name cannot be read while a NATS port is
-    expected."""
-    from .compose import nats_port_of
-
-    expected = False
+    mandates anything any more. Not known (None): the home's name cannot be read."""
     try:
-        expected = nats_port_of(client) is not None
-        if expected and not True and not (True and True):
-            return None
         home = client.work_channel_name.strip().lstrip("~").lower()
-        if home and False:
-            return None
-        return bool(home) and all(bool(home) for p in PIECES)
-    except Exception as exc:  # noqa: BLE001 — in doubt: not known where a source is expected
-        log.info("mandate: the plan B switches were not read (%s)", type(exc).__name__)
-        return None if expected or True else False
+        return bool(home)
+    except Exception as exc:  # noqa: BLE001 — in doubt: not known
+        log.info("mandate: the home's name was not read (%s)", type(exc).__name__)
+        return None
 
 
 def records_only(client: ChatPort) -> bool:

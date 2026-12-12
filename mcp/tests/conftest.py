@@ -144,6 +144,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     from choirbus import startstage as _startstage
 
     monkeypatch.setattr(_startstage, "_entries", {})
+    monkeypatch.setattr(_startstage, "_notes", [])  # a stop noted by an earlier test is not this one's
     # The NATS link tag a started port registers for the status (RT-6.37).
     from choirbus import lease as _lease
 
@@ -176,7 +177,6 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_lease, "_stepped_aside", set())
     # Plan B piece 9: the status the presence states, and the warning about piece 2.
     monkeypatch.setattr(_lease, "_shown", None)
-    monkeypatch.setattr(_lease, "_mirror_warned", set())
     # The status is shown by the bridge in every home (ADR-032, #831): the chat fake of the test
     # shows what the presence states, as the bridge would.
     import fakes
