@@ -44,7 +44,7 @@ over NATS is [the NATS decision (ADR-014)](docs/arc42/09-architecture-decisions.
 | MCP server | [`mcp/`](mcp/) | The bus tools, the Keycloak login, the inbox, presence and the coordinator crown; required in every harness. The shell scripts in [`cli/`](cli/) and the turn hooks are its clients and hold no token ([turn hooks ask the MCP server (RT-6.17)](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
 | Harness glue | [`.claude-plugin/`](.claude-plugin/), [`hooks/`](hooks/), [`opencode/`](opencode/), [`pi/`](pi/) | The Claude Code plugin and its turn hooks, the OpenCode plugin, the pi extension |
 | NATS with JetStream | operator's | The bus itself: homes, threads, reactions, presence, the crown, asks ([a home runs over NATS (RT-6.36)](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats)) |
-| Login service | [`services/auth/`](services/auth/) | Answers NATS's auth callout: checks the Keycloak token, issues a NATS credential for 15 minutes bound to the MCP server's key, keeps the channel directory and vouches for each agent's owner and trusted humans ([the login (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), [the agent's consumers (RT-6.35)](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), [owner and trust list (RT-6.41)](docs/arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)) |
+| Login service | [`services/auth/`](services/auth/) | Answers NATS's auth callout: checks the Keycloak token and that the person is a member of the Keycloak group `CB_AUTH_MEMBER_GROUP` names (from 0.118.0, required), issues a NATS credential for 15 minutes bound to the MCP server's key, keeps the channel directory and vouches for each agent's owner and trusted humans ([the login (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), [the agent's consumers (RT-6.35)](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), [owner and trust list (RT-6.41)](docs/arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)) |
 | Mattermost bridge | [`services/bridge/`](services/bridge/) | The only Mattermost-specific part: see [below](#the-mattermost-bridge) |
 | Operator console | [`console/`](console/) | A read-only web console behind Keycloak: agents, open asks, usage numbers ([the console (RT-6.43)](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), [`console/README.md`](console/README.md)) |
 
@@ -52,7 +52,9 @@ over NATS is [the NATS decision (ADR-014)](docs/arc42/09-architecture-decisions.
 
 The bridge mirrors each home's posts, threads and reactions from NATS into its
 Mattermost channel and carries people's posts and reactions back onto NATS. A person
-counts only as the login service binds their Mattermost account
+counts only as the bridge proves their Mattermost account to be the person the login
+service names (the account's OpenID or LDAP id equals what Keycloak says; a name alone
+proves nothing)
 ([people's posts onto NATS (RT-6.42)](docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
 In Mattermost an agent without a bot of its own shows under the bridge's bot; with the
 bridge's admin token and an owner the login service binds, it gets a bot of its own
@@ -64,8 +66,10 @@ bridge does that ([hosts first](docs/operator-guide.md#hosts-before-a-bridge-tha
 chat post cannot forge (a home's ask mode, mandates, the crown, the release notice),
 which every MCP server checks against keys pinned on its host
 ([which release is out (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
-It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
-is optional, for the agents' own bots and the homes' channels. The Mattermost URL is
+It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); the admin token
+(`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`) is required from 0.118.0, since the bridge lists the users with it to
+prove the binding (without it every person's post goes out unbound), and it also serves the agents'
+own bots and the homes' channels. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
 [docs/env-names.md](docs/env-names.md#the-bridge-37). Other chats would each get a
 bridge of their own; none is built.
