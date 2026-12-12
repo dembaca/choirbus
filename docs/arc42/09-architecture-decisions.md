@@ -2968,7 +2968,9 @@ decided against it (Context).
    piece, the channel records and the attestations): since 0.118.0 a session
    takes its channel ids from the channel record alone (ADR-032 point 1). The rig
    also answers every request to the bridge at once with an error (it plays no bridge for
-   requests), so a session falls back at once instead of waiting out a request's timeout. Both count
+   requests), so a session falls back at once instead of waiting out a request's timeout.
+   Its sessions carry no bot token since 0.118.0 (one set refuses the start); the rows of its
+   Mattermost transport, which needs one, wait for #831's last part. Both count
    samples with two holders. The first runs (2026-11-29, one stop of two
    sessions each) measured one crown and a take-over of about 94 to 95 s. It runs on one machine, not in
    the Lab, and CI runs it (small on every PR, 100 messages per fault and

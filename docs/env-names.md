@@ -413,10 +413,10 @@ each component's pull request renames its own reads.
 | `MM_ASK_REMIND_SEC` | `CB_ASK_REMIND_SEC` | no | `remind.py` | |
 | `MM_ASK_ROUTE` | `CB_ASK_ROUTE` | no | `askroute.py`, `server.py` | |
 | `MM_ASK_ROUTE_WAIT_MIN` | `CB_ASK_ROUTE_WAIT_MIN` | no | `askroute.py` | |
-| `MM_BOT_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `compose.py`, `registration.py`, `sandbox.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `cli/choirbus-sweep.sh`, `testrig/src/bus_testrig/bus.py` | |
-| `MATTERMOST_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `cli/choirbus-sweep.sh` | alias of `MM_BOT_TOKEN` today; dropped with the fallbacks |
-| `MM_BOT_USER_ID` | `CB_MM_BOT_USER_ID` | yes | `client.py`, `hookapi.py`, `lease.py`, `nats_port.py`, `owners.py`, `server.py`, `session_file.py`, `stats.py`; `cli/choirbus-lib.sh`, `cli/choirbus-listen.sh`, `cli/choirbus-status.sh`, `cli/choirbus-statusline.sh`, `cli/choirbus-sweep.sh` | |
-| `MM_BOT_USERNAME` | `CB_MM_BOT_USERNAME` | yes | `client.py`, `nats_port.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-listen.sh`, `cli/choirbus-statusline.sh`, `cli/choirbus-sweep.sh` | |
+| `MM_BOT_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `compose.py`, `registration.py`, `sandbox.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `cli/choirbus-sweep.sh`, `testrig/src/bus_testrig/bus.py` |  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
+| `MATTERMOST_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `cli/choirbus-sweep.sh` | alias of `MM_BOT_TOKEN` today; dropped with the fallbacks  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
+| `MM_BOT_USER_ID` | `CB_MM_BOT_USER_ID` | yes | `client.py`, `hookapi.py`, `lease.py`, `nats_port.py`, `owners.py`, `server.py`, `session_file.py`, `stats.py`; `cli/choirbus-lib.sh`, `cli/choirbus-listen.sh`, `cli/choirbus-status.sh`, `cli/choirbus-statusline.sh`, `cli/choirbus-sweep.sh` |  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
+| `MM_BOT_USERNAME` | `CB_MM_BOT_USERNAME` | yes | `client.py`, `nats_port.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-listen.sh`, `cli/choirbus-statusline.sh`, `cli/choirbus-sweep.sh` |  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
 | `MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` | yes | `compose.py`, `lease.py`, `nats_port.py` | the bridge's Mattermost bot account |
 | `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | `hookapi.py`, `sandbox.py`; `cli/choirbus-lib.sh` | internal: the hook API, set by the host hook |
 | `MM_BUS_KEPT_SID` | `CB_BUS_KEPT_SID` | no |  | internal |
@@ -955,8 +955,8 @@ Each component's pull request also updates:
   `mcp/src/choirbus/server.py` (they name `MM_CHANNEL` and
   `MM_LISTEN_DIGEST_SEC`), and the deprecation and error messages.
 - **The skill:** `skills/choirbus/SKILL.md` and its pages
-  (`channels.md`, `runtime-claude-code.md`, `runtime-no-hooks.md`,
-  `self-registration.md`).
+  (`channels.md`, `runtime-claude-code.md`, `runtime-no-hooks.md`, and
+  `self-registration.md` until 0.118.0).
 - **The specification:** the arc42 sections under [docs/arc42](arc42),
   [docs/protocol.md](protocol.md) and [docs/smoke-test.md](smoke-test.md).
 - **CI:** the names the workflows set (see [Tests and CI](#tests-and-ci-6)).

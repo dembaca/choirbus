@@ -105,35 +105,6 @@ def _port(*, bot: bool, teller: str = NAME) -> tuple[NatsPort, Chat]:
     return port, Chat(port, fail=not bot)
 
 
-async def test_a_teller_with_a_bot_sends_the_dm_and_queues_the_line() -> None:
-    """RT-6.34: with a bot the DM stays as before, and the terminal line comes in addition."""
-    port, chat = _port(bot=True)
-    await port._on_notice(_notice())
-    assert len(chat.posts) == 1 and chat.posts[0][1] == "dm" + HUMAN_ID[:24]
-    assert "agent-b" in chat.posts[0][0]
-    line = login_notice.theft_line()
-    assert line.startswith("Bus warning: ") and "agent-b" in line
-    assert SID not in line and "203.0.113" not in line and "http" not in line
-    # The told mark is the bot's (self_key), never notice-.env.
-    state = session_file.state_dir()
-    assert (state / f"notice-{BOT}.env").exists()
-    assert not (state / "notice-.env").exists()
-    assert (state / f"theft-{BOT}.env").exists()
-
-
-async def test_the_dm_goes_out_whatever_happens_to_the_line(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.34 (review of #362): the terminal line is in addition; if queueing it fails, the DM
-    with a bot still goes out."""
-    port, chat = _port(bot=True)
-
-    def boom(*a: Any, **k: Any) -> bool:
-        raise ValueError("a broken theft file")
-
-    monkeypatch.setattr(login_notice, "theft_pending", boom)
-    await port._on_notice(_notice())
-    assert len(chat.posts) == 1 and "agent-b" in chat.posts[0][0]
-
-
 def test_a_live_record_longer_than_a_day_queues_no_line() -> None:
     """RT-6.34 (review of #362): the live path caps a record's life as the load path does."""
     now = time.time()

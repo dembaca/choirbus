@@ -4,7 +4,6 @@ with no registrar and no Mattermost (RT-6.1, RT-6.10, RT-6.18)."""
 
 from __future__ import annotations
 
-import json
 
 import pytest
 from fakes import BOT, FakeRegistrar
@@ -59,44 +58,3 @@ def test_a_bot_not_kept_says_bye_then_goes(monkeypatch, exit_state):
     assert order == [f"bye {BOT}"] and reg.calls == ["shutdown_sync"]
 
 
-@pytest.mark.anyio
-async def test_session_start_registers_and_sets_up(monkeypatch):
-    """RT-6.1: a new bot is registered, then joins its channels."""
-    async def no_attestation(_client):
-        return None
-
-    monkeypatch.setattr(server, "corral_sandbox", lambda: None)
-    monkeypatch.setattr(server, "_roots_pending", False)
-    monkeypatch.setattr(server.attest, "start", no_attestation)
-    monkeypatch.setattr(server.stats, "set_user", lambda _uid: None)
-    reg = FakeRegistrar(setup={"project_channel": {"name": "dev", "joined": True}})
-    reg.reaped = ["agent-gone"]
-    monkeypatch.setattr(server, "_get_client", lambda: reg)
-    out = json.loads(await server.session_start("x"))
-    assert out["user_id"] == BOT and out["project_channel"]["joined"]
-    assert out["reaped_stale_bots"] == ["agent-gone"]
-    assert reg.calls == ["session_start x", "finish_session_setup"]
-
-
-@pytest.mark.anyio
-async def test_session_start_returns_this_sessions_bot(monkeypatch):
-    """RT-6.10: after a take-over the bot is reused, nothing set up again."""
-    monkeypatch.setattr(server, "corral_sandbox", lambda: None)
-    monkeypatch.setattr(server, "_roots_pending", False)
-    reg = FakeRegistrar()
-    reg.session = KEPT
-    monkeypatch.setattr(server, "_get_client", lambda: reg)
-    out = json.loads(await server.session_start("x"))
-    assert out["reused"] and out["user_id"] == KEPT.user_id
-    assert reg.calls == ["session_start x"]
-
-
-@pytest.mark.anyio
-async def test_session_end_unregisters_the_bot(monkeypatch):
-    """RT-6.1: the tool ends this server's bot and names it."""
-    monkeypatch.setattr(server, "_inbox", None)
-    reg = FakeRegistrar()
-    reg.session = reg.info
-    monkeypatch.setattr(server, "_get_client", lambda: reg)
-    out = json.loads(await server.session_end())
-    assert out == {"ok": True, "ended": "agent-x"} and reg.session is None

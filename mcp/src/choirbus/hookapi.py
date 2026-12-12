@@ -113,7 +113,7 @@ from . import (
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import guest_ids, watched_channel_ids
-from .ids import NATS_POST, InvalidId, mm_id, mm_name, post_id_arg
+from .ids import NATS_POST, InvalidId, mm_name, post_id_arg
 # model.NotAllowed and model.NotFound stay qualified below: attach.NotAllowed,
 # a refused file, is a different one.
 from .model import Post, Refused
@@ -1305,22 +1305,12 @@ async def reply_route(client: ChatPort, query: Mapping[str, str],
 
 
 async def upload_channel(client: ChatPort, cid: str) -> str:
-    """`cid` when a file may be uploaded there (RT-6.33 step 2): where the
-    bot's posts go, the home, a guest channel, the lobby (the channels the
-    bus watches) or a DM of the bot; anything else, a group too, is Forbidden."""
+    """`cid` when a file may be uploaded there (RT-6.33 step 2): the home, a guest channel
+    or the lobby (the channels the bus watches); anything else, a DM or a group, is Forbidden."""
     if cid in await watched(client):
         return cid
-    if identity.bot_less(client):  # a DM of the bot is Mattermost's (plan B piece 14c-2b)
-        raise Forbidden(f"channel {cid}: not the home, a guest channel or the lobby; {NEEDS_BOT}")
-    try:
-        found = await client.get_channel(mm_id(cid, "channel"))
-    except InvalidId:
-        raise
-    except (model.NotAllowed, model.NotFound) as exc:  # not there, or not the bot's: refused, never a 502
-        raise Forbidden(f"channel {cid}: not a channel of the bot") from exc
-    if client.dm_partner(found, await _uid(client)):
-        return cid
-    raise Forbidden("channel: only the home, a guest channel, the lobby or a DM of the bot")
+    # A DM of the bot is Mattermost's, and no session has a bot (ADR-032, B2b-3).
+    raise Forbidden(f"channel {cid}: not the home, a guest channel or the lobby; {NEEDS_BOT}")
 
 
 async def files_route(client: ChatPort, query: Mapping[str, str],

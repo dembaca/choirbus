@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from choirbus import (
-    askroute, asks, channel, crownlog, gate, lease, nats_port, permission, remind, session_file, stall, stats,
+    askroute, asks, channel, crownlog, gate, lease, permission, remind, session_file, stall, stats,
     watermark,
 )
 
@@ -37,7 +37,7 @@ def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _paths(uid: str) -> dict[str, Path | None]:
     return {
         "asks": asks._path(uid), "read": watermark.path(uid), "remind": remind._path(uid),
-        "gate": gate._path(uid), "stall": stall._path(uid), "notice": nats_port._notice_file(uid),
+        "gate": gate._path(uid), "stall": stall._path(uid), "notice": session_file.state_dir() / f"notice-{session_file.state_key(uid)}.env",
         "askmode": askroute._path(uid), "presence": lease._file("presence", uid),
         "coord": lease._file("coord", uid), "channel": channel.confirmed_file(uid),
         "stats": stats._path(), "crown": crownlog.log_path(), "permission": permission.log_path(),
