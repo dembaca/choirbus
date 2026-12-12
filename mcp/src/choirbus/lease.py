@@ -605,11 +605,10 @@ async def shown_as(client: ChatPort, user_ids: AbstractSet[str]) -> dict[str, st
     if not names or not _nats_home or source is None:  # a lost side links none (linked)
         return {}
     if nats_roster_on(_nats_home):
-        # plan B piece 2: the agent's own bot where the one test of a link proves it (own_bots,
-        # #402: a session that holds a bot reads it on Mattermost), else the bridge's bot record
-        own = await own_bots(client, names)
-        recs = {n: source.owned_link(n, _nats_home) for n in names if n not in own}
-        return own | {n: str(r.username) for n, r in recs.items() if r is not None and r.username}
+        # plan B piece 2: the bridge's bot record names the agent's bot (no session holds a bot of
+        # its own to read the link of, ADR-032)
+        recs = {n: source.owned_link(n, _nats_home) for n in names}
+        return {n: str(r.username) for n, r in recs.items() if r is not None and r.username}
     try:
         rows = await _rows(client, await client.get_channel_id(_nats_home))
         links = await _linked_owned(client, source, rows)
@@ -1316,13 +1315,9 @@ async def _rows(client: ChatPort, channel_id: str, name: str = "") -> list[dict[
     nothing about a live session. Reachable: not offline, a live status, not
     💤. Crown: reachable with a live 👑."""
     if nats_roster_on(name):
-        # plan B piece 2: no Mattermost read at all (channel_users, status, owner), but for the
-        # agents' own bots in a session that holds one (own_bots, #402)
+        # plan B piece 2: no Mattermost read at all (channel_users, status, owner)
         assert _nats_source is not None
-        rows = _nats_source.roster_rows(_nats_home)
-        own = await own_bots(client, {str(r["id"]) for r in rows})
-        return [dict(r, username=own[r["id"]], names=[own[r["id"]], *r.get("names", ())])
-                if r["id"] in own else r for r in rows]
+        return _nats_source.roster_rows(_nats_home)
     prefix = session_file.agent_prefix()
     users = sorted((u for u in await client.channel_users(channel_id)
                     if u.username.startswith(prefix) and not u.deleted),
@@ -1423,18 +1418,6 @@ async def _prime(source: NatsSource) -> None:
         raise
     except Exception as exc:  # noqa: BLE001
         log.info("crown over NATS: the trusted humans were not read: %s", exc)
-
-
-async def own_bots(client: ChatPort, names: AbstractSet[str]) -> dict[str, str]:
-    """{}: no session holds a Mattermost bot or reads one's status (ADR-032), so no agent's own
-    bot is found by its link; the bridge's bot record stands for the roster's username."""
-    return {}
-
-
-async def linked_names(client: ChatPort, rows: list[dict[str, Any]]) -> dict[str, list[str]]:
-    """{}: no Mattermost read of a bot's link (ADR-032); a NATS-form name is answered by the
-    NATS side alone (#402)."""
-    return {}
 
 
 async def _linked_owned(client: ChatPort, source: NatsSource, rows: list[dict[str, Any]]) -> dict[str, str]:

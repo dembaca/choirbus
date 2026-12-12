@@ -112,14 +112,11 @@ async def _authors(client: ChatPort, posts: list[Post]) -> dict[str, str]:
 async def _members(client: ChatPort, channel_id: str) -> dict[str, dict[str, Any]]:
     """The channel's agents by lower-case name, with their lease (lease._rows): by the
     username and, for a row from NATS, by each name only that agent owns (`names`: its NATS
-    name, the bridge's bot of it, its own bot where the one test of a link proves it, #402);
-    with plan B piece 2 off, a bot row whose link to a NATS name that test proves, bound to the
-    owner, also by that name's (lease.linked_names)."""
+    name, the bridge's bot of it)."""
     rows = await lease._rows(client, channel_id, client.work_channel_name)
-    extra = await lease.linked_names(client, rows)
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
-        for n in (r["username"], *r.get("names", ()), *extra.get(str(r["id"]), ())):
+        for n in (r["username"], *r.get("names", ())):
             out.setdefault(str(n).lower(), r)
     return out
 

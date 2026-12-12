@@ -968,7 +968,7 @@ class NatsPort:
         sends, and read on every send of a DM and every DM event; a switch that cannot be read
         counts as off, so nothing leaves Mattermost by doubt."""
         try:
-            return bool(self._s.home) and True
+            return bool(self._s.home)
         except Exception as exc:  # noqa: BLE001 — in doubt off: agent DMs stay on Mattermost
             log.info("nats: the DM switch was not read (%s): agent DMs stay on Mattermost",
                      type(exc).__name__)
@@ -1522,10 +1522,6 @@ class NatsPort:
         if name is not None and name not in self._homes:
             return []
         return await read()
-
-    def _piece1(self) -> bool:
-        """Whether any home takes its channel ids from the channel directory (RT-6.39 step 6)."""
-        return any(bool(name) for name in self._homes)
 
     def _piece2(self) -> bool:
         """Whether any home takes its roster, links and account names from NATS (plan B piece 2,
@@ -4522,7 +4518,7 @@ class NatsPort:
         """Whether the NATS home `home` runs plan B's asks over NATS (piece 6, RT-6.11):
         always on (ADR-032)."""
         try:
-            return bool(home) and home in self._homes and True
+            return bool(home) and home in self._homes
         except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
             log.info("nats: the asks switch was not read (%s): the old path", type(exc).__name__)
             return False
@@ -4532,7 +4528,7 @@ class NatsPort:
         NATS channels, go over NATS (plan B piece 7, RT-6.42 step 13): always on (ADR-032). A
         switch that cannot be read counts as off: the old path."""
         try:
-            return bool(channel) and channel in self._channels() and True
+            return bool(channel) and channel in self._channels()
         except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
             log.info("nats: the replies switch was not read (%s): the old path", type(exc).__name__)
             return False
@@ -4541,7 +4537,7 @@ class NatsPort:
         """Whether the channel takes its people from NATS alone (plan B piece 11, RT-6.42 step 12):
         always on (ADR-032)."""
         try:
-            return bool(channel) and True
+            return bool(channel)
         except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
             log.info("nats: the people switch was not read (%s): the old path", type(exc).__name__)
             return False
@@ -4941,7 +4937,7 @@ class NatsPort:
         RT-6.13 step 7): always on (ADR-032). A switch that cannot be read counts as off: the
         old path, the Mattermost DM."""
         try:
-            on = bool(self._s.home) and True
+            on = bool(self._s.home)
         except Exception as exc:  # noqa: BLE001 — in doubt off; permission_undecided says so
             log.info("nats: the permission switch was not read (%s)", type(exc).__name__)
             return False
