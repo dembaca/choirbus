@@ -3084,10 +3084,8 @@ async def _ask_route(client: ChatPort, me: Any, kind: str,
     """RT-6.25: where an ask of this class goes. {"to": <the 👑>} for a
     question in ask mode coordinator from an agent without the crown while a
     👑 is reachable; else the human. ask_mode, route and route_note only in
-    ask mode coordinator. An inbox that is not connected saw no switch: the
-    home is read again."""
-    connected = _inbox is not None and _inbox.client is client and _inbox.connected
-    mode, _ = await askroute.mode(client, me.id, reread=not connected)
+    ask mode coordinator."""
+    mode, _ = await askroute.mode(client, me.id)
     if mode != askroute.COORDINATOR:
         return {}
     out = {"ask_mode": mode, "route": "human"}

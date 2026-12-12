@@ -178,6 +178,42 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # Plan B piece 9: the status the presence states, and the warning about piece 2.
     monkeypatch.setattr(_lease, "_shown", None)
     monkeypatch.setattr(_lease, "_mirror_warned", set())
+    # The status is shown by the bridge in every home (ADR-032, #831): the chat fake of the test
+    # shows what the presence states, as the bridge would.
+    import fakes
+    monkeypatch.setattr(fakes, "ACTIVE", None)
+    real_mirrored = _lease.status_mirrored
+    fakes.REAL_MIRRORED = real_mirrored
+
+    def mirrored(name):
+        # With a NATS side the real rule; a test with only the chat fake has the fake show it.
+        return real_mirrored(name) if _lease._nats_source is not None else fakes.ACTIVE is not None
+
+    monkeypatch.setattr(_lease, "status_mirrored", mirrored)
+    real_show = _lease._show_by_bridge
+
+    def show(shown):
+        real_show(shown)
+        if fakes.ACTIVE is not None:
+            fakes.ACTIVE._shown_by_the_bridge(shown)
+
+    monkeypatch.setattr(_lease, "_show_by_bridge", show)
+
+    # The header line goes to the bridge in every home, which writes it (RT-6.6 step 7): a test
+    # with no NATS side of its own has the chat fake take it.
+    real_over, real_to = _lease._over_bridge, _lease._to_bridge
+
+    def over_bridge(client):
+        return real_over(client) if _lease._nats_source is not None else fakes.ACTIVE is not None
+
+    async def to_bridge(home: str, line: str) -> bool:
+        if _lease._nats_source is not None or fakes.ACTIVE is None:
+            return await real_to(home, line)
+        fakes.ACTIVE.header = line
+        return True
+
+    monkeypatch.setattr(_lease, "_over_bridge", over_bridge)
+    monkeypatch.setattr(_lease, "_to_bridge", to_bridge)
     # What the attestation code remembers per process (RT-6.24).
     from choirbus import askroute, attest, debug, lease, life, mandate, owners, receipt, usage
 
@@ -197,15 +233,12 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # The bus line each home's header was last checked for (RT-6.6 step 7), and
     # what the ask-mode reader keeps per process (RT-6.25).
     monkeypatch.setattr(lease, "_header_line", {})
-    # the custom emoji's lookup, the console link's and the old bridge's logged once (#541)
-    for name, value in (("_emoji_found", False), ("_emoji_looked", 0.0), ("_link_logged", ""),
-                        ("_old_bridge_logged", False)):
-        monkeypatch.setattr(lease, name, value)
+    # the old bridge's refusal, logged once (#541)
+    monkeypatch.setattr(lease, "_old_bridge_logged", False)
     monkeypatch.setattr(lease, "_bridge_took", {})
     monkeypatch.delenv("CB_SETTINGS_URL", raising=False)
     # The home crown_held compares CROWN_HOME with (ADR-002, #258).
     monkeypatch.setattr(lease, "_home", [""])
-    askroute._looked.clear()
     askroute._fetched.clear()
     # What the mandate reader keeps per process (RT-6.26).
     for kept in (mandate._reads, mandate._fetched, mandate._judged, mandate._noted, mandate._crowns):
