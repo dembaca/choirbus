@@ -1438,22 +1438,18 @@ class NatsPort:
 
     async def get_channel_id(self, channel_name: str | None = None,
                              team_name: str | None = None) -> str:
-        """The adapter's, but a guest or the lobby over NATS (piece 12) by the directory's id.
-        Without a Mattermost bot (identity.bot_less, plan B gate 6, RT-6.22 step 7) the
-        session's homes too come from the directory (resolve), as in get_channel, so the
-        channels the bus watches (homes.watched_channel_ids, RT-6.2 step 1) need no Mattermost
-        call; any other name, or a team_name, is NotFound without one."""
+        """A guest or the lobby over NATS (piece 12) by the directory's id, else the session's
+        homes (resolve; RT-6.22 step 7), so the channels the bus watches (homes.watched_channel_ids,
+        RT-6.2 step 1) need no Mattermost call; any other name, or a team_name, is NotFound."""
         cid = self._named12(channel_name) if not team_name else None
         if cid:
             return cid
-        if identity.bot_less(self):
-            n = (channel_name or self.work_channel_name).strip().lstrip("~").lower()
-            known = {} if team_name else await self.resolve()
-            if n in known:
-                return known[n]
-            raise BusNotFound("the channel is no channel of this session over NATS, and without a "
-                              "Mattermost bot no other channel is looked up")
-        return await self.inner.get_channel_id(channel_name, team_name)
+        n = (channel_name or self.work_channel_name).strip().lstrip("~").lower()
+        known = {} if team_name else await self.resolve()
+        if n in known:
+            return known[n]
+        raise BusNotFound("the channel is no channel of this session over NATS, and no session "
+                          "has a Mattermost bot to look any other channel up")
 
     async def join_channel(self, channel_name: str) -> str:
         """A guest or the lobby over NATS (piece 12): its id, and nothing joined in Mattermost;
@@ -1461,16 +1457,17 @@ class NatsPort:
         cid = self._named12(channel_name)
         if cid:
             return cid
-        return await self.inner.join_channel(channel_name)
+        raise BusNotFound(f"~{channel_name} is no channel of this session over NATS: nothing is "
+                          "joined in Mattermost, the login service's grant is the membership")
 
     async def get_channel(self, channel_id: str) -> Channel:
-        # Without a Mattermost bot (plan B piece 14c-2b) the homes too come from the directory;
-        # any other channel is Mattermost's and fails with the no-bot text.
-        known = await self.resolve() if identity.bot_less(self) else self._extra_ids()
-        for ch, cid in known.items():
+        # The homes, guests and the lobby come from the channel record; any other channel is
+        # Mattermost's and no session has a bot to read it with.
+        for ch, cid in (await self.resolve()).items():
             if cid == channel_id:
                 return Channel(id=cid, name=ch, type="O")
-        return await self.inner.get_channel(channel_id)
+        raise BusNotFound("the channel is no channel of this session over NATS, and no session "
+                          "has a Mattermost bot to look any other channel up")
 
     async def lobby_channel_id(self) -> str:
         """The lobby's id: the channel record's, by its name (B2b-3); no Mattermost lookup."""
@@ -4514,8 +4511,7 @@ class NatsPort:
         Mattermost bot (identity.bot_less, plan B piece 14c-2b) no Mattermost read: the NATS
         homes, guests and lobby are the rows, each with its NATS lane and its Mattermost lane
         dated by the newest person's post delivered over NATS (#450)."""
-        bot_less = identity.bot_less(self)
-        rows = [] if bot_less else await self.inner.member_channels()
+        rows: list[UnreadChannel] = []  # no Mattermost membership is read: no session has a bot
         ids = await self.resolve()
         newest = {ids[ch]: max((p.create_at for p in mem.values()), default=0)
                   for ch, mem in self._posts.items() if ch in ids}
@@ -4525,13 +4521,12 @@ class NatsPort:
         # A guest or the lobby over NATS (plan B piece 12) the bot is no Mattermost member of:
         # a row of its own, so the count and the backfill read its NATS lane (RT-6.22 step 7).
         have = {r.channel_id for r in rows}
-        more = ({ch: cid for ch, cid in ids.items() if cid not in self._closed_ids} if bot_less
-                else self._extra_ids())
+        more = {ch: cid for ch, cid in ids.items() if cid not in self._closed_ids}
         # Without a bot no Mattermost read dates a row's Mattermost lane, where a person's posts
         # are (their Mattermost id): the newest one delivered over NATS does, or a person's post
         # that came before the first wait_for_events is never read (#450, RT-6.36 step 4).
         out += [UnreadChannel(cid, "O", name=ch, nats=True, nats_last_post_at=newest.get(cid, 0),
-                              last_post_at=self._people_post_at.get(ch, 0) if bot_less else 0)
+                              last_post_at=self._people_post_at.get(ch, 0))
                 for ch, cid in more.items() if cid not in have]
         return out
 
@@ -5401,7 +5396,7 @@ class NatsPort:
 
     async def is_member(self, channel_id: str, user_id: str) -> bool:
         if not is_nats_user(user_id):
-            return await self.inner.is_member(channel_id, user_id)
+            return False  # a Mattermost account: no Mattermost membership is read
         name = await self.nats_name(channel_id)
         return name is not None and any(p.user_id == user_id for p in self._posts.get(name, {}).values())
 
