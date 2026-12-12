@@ -497,21 +497,39 @@ async def row4() -> None:
         await a.__aexit__()
 
 
-async def refused_login(name: str, row: str, approver: str, deny: bool, what: str, why: str = "") -> None:
+async def refused_login(name: str, row: str, approver: str, deny: bool, what: str, why: str = "",
+                        responsible: str = "") -> None:
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
-    a = Agent(name, approver=approver, **({"_deny": "1"} if deny else {}))
+    env = {"_deny": "1"} if deny else {}
+    if responsible:
+        # Else the host itself refuses a person other than its responsible human (alice) before it
+        # ever calls NATS (#864): with the approver as the agent's own human, the login service decides.
+        env["CB_RESPONSIBLE_HUMAN"] = responsible
+    a = Agent(name, approver=approver, **env)
     await a.__aenter__()
     try:
         check(row, await a.approve(), f"{name}: {approver} answers the login page ({'no' if deny else 'yes'})")
+        if why:
+            # the host first reads the bus's records, then asks the login service: wait for its answer
+            for _ in range(45):
+                if why in authd_log(since):
+                    break
+                await asyncio.sleep(1)
+            await asyncio.sleep(3)
         info = await a.on_bus(timeout=25)
-        check(row, not info.get("on_bus"), f"{what}: not on the bus", info.get("reason"))
+        if why:
+            # bus_info still says on_bus (the session has its NATS name) while no home started:
+            # what shows the refusal is the start stage's line for the person
+            check(row, "did not start" in str(info.get("for_person")), f"{what}: the bus did not start",
+                  info.get("for_person"))
+        else:
+            check(row, not info.get("on_bus"), f"{what}: not on the bus", info.get("reason"))
         log = authd_log(since)
         if why and why in log:
             ok(row, f"{what}: the login service refused it with {why!r}")
         elif why:
-            # The agent never reaches the callout on this stack (#864); the Go tests hold the refusal.
-            known(row, f"{what}: the login service refused it with {why!r}; the agent's reason was "
-                       f"{str(info.get('reason'))[:120]!r}", "#864")
+            bad(row, f"{what}: the login service did not refuse it with {why!r}; the agent's reason was "
+                     f"{str(info.get('reason'))[:120]!r}")
         say(f"   (login service: issued={log.count(chr(34) + 'event' + chr(34) + ':' + chr(34) + 'issued')}"
             f" refused={log.count('refused')})")
     finally:
@@ -527,7 +545,7 @@ async def row5() -> None:
     # ADR-032 point 3: only the bus's members (CB_AUTH_MEMBER_GROUP=members) get a credential, as an agent
     # and as a person at the console. erin is a person of the realm in no group.
     await refused_login("smoke-erin", row, "erin", False, "erin (outside the members group) approves",
-                        why="not a member of the bus's group")
+                        why="not a member of the bus's group", responsible="erin")
     status, body = await asyncio.to_thread(homes_list, console_browser("erin"))
     check(row, status == 403 and "not a member of the bus's group" in str(body),
           "erin (outside the members group) gets no Homes page at the console", (status, str(body)[:200]))
