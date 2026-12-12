@@ -5050,25 +5050,20 @@ class NatsPort:
     async def bot_description(self, user_id: str) -> str | None:
         if (desc := self._relay_descriptions.get(user_id)) is not None:
             return desc  # a relayed bot's, as the bridge read it (RT-6.47)
-        # plan B piece 4: never a bot's description, nor the registrar's attestation of it
-        return (None if is_nats_user(user_id) or is_person(user_id) or self._piece4()
-                else await self.inner.bot_description(user_id))
+        # never a bot's description, nor the registrar's attestation of it (ADR-032, B2b-4)
+        return None
 
     async def agent_attestation(self, user_id: str) -> str | None:
-        return (None if is_nats_user(user_id) or is_person(user_id) or self._piece4()
-                else await self.inner.agent_attestation(user_id))
+        return None  # the login service attests an agent (RT-6.41); no registrar's record is read
 
     async def attestation_record(self, bot_id: str) -> str | None:
-        return (None if is_nats_user(bot_id) or is_person(bot_id) or self._piece4()
-                else await self.inner.attestation_record(bot_id))
+        return None  # no registrar's record is read (ADR-032, B2b-4)
 
     async def presences(self, user_ids: list[str]) -> dict[str, str]:
-        """Mattermost's for its accounts; for a NATS sender its NATS presence (RT-6.37):
-        online or away while fresh by the server's clock, else offline."""
+        """A NATS sender's NATS presence (RT-6.37): online or away while fresh by the server's
+        clock, else offline; any other id (a person, a Mattermost account) has none here."""
         nats = [i for i in user_ids if is_nats_user(i)]
-        rest = [i for i in user_ids if not is_nats_user(i) and not is_person(i)]
-        out = await self.inner.presences(rest) if rest else {}
-        out |= {i: "offline" for i in user_ids if is_person(i)}  # no Mattermost account (RT-6.42)
+        out = {i: "offline" for i in user_ids if not is_nats_user(i)}
         bus = self._bus if self._fatal is None else None
         return out | {i: bus.presence_of(i) if bus is not None else "offline" for i in nats}
 
