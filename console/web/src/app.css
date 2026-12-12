@@ -1,21 +1,78 @@
-/* ai-agent-bus: operator console (ADR-015), in the company colours (#547): navy page,
-   periwinkle accent in dark and cobalt in light, cobalt buttons; the status words in
-   their own colours (coral asks, blue work, green done, amber in check). Inter only.
-   Light by default; dark follows prefers-color-scheme until the top bar's toggle sets
-   data-theme on <html>. Compact, 2 px corners, soft shadows. Plain CSS: every colour is
-   a token here, one file per component beside it.
+/* ai-agent-bus: operator console (ADR-015), in the DG-I style: a cobalt top bar in
+   light and a deep navy one in dark, IBM Plex Sans for text, IBM Plex Mono for names and
+   small labels, Titillium Web for the brand and the page titles; ask orange, work blue,
+   done green, gone red. Fonts are bundled (src/fonts, OFL), the console calls no font
+   host: it also runs in closed networks. Light by default; dark follows
+   prefers-color-scheme until the top bar's toggle sets data-theme on <html>. Plain CSS:
+   every colour is a token here, one file per component beside it.
 
-   Text contrast (WCAG AA, 4.5:1) was checked for every text token on the surfaces it
-   sits on, in both themes: on the page, a card and a hovered row, each tint over each
-   of them, and the text on the buttons, badges and filled steps. The lowest pairs are
-   4.54 (dark: the accent on its soft fill over a hovered row) and 4.61 (light: green on
-   its tint over a hovered row). Work blue and done green are a touch darker in light and
-   work blue lighter in dark than #547's values, same hue, for that. */
+   Text contrast (WCAG AA, 4.5:1) is pinned by contrast.test.ts for the text tokens on the
+   surfaces they sit on, in both themes: on the page, a card and a hovered row, the status
+   words on their tints, the text on the buttons and badges, and the top bar's text on the
+   bar. Where the design's tints (12 to 14 %) would put a state colour under 4.5:1 on its tint
+   in dark, the tint is 8 % and a hovered row only 3 % lighter than a card. Keyboard focus
+   stays visible: a 2 px outline in the focus token, white on the bar. */
 
 @font-face {
-  font-family: "Inter";
-  src: url("./fonts/inter-latin-wght-normal.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "IBM Plex Sans";
+  src: url("./fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./fonts/ibm-plex-sans-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Titillium Web";
+  src: url("./fonts/titillium-web-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Titillium Web";
+  src: url("./fonts/titillium-web-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Titillium Web";
+  src: url("./fonts/titillium-web-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
@@ -23,46 +80,59 @@
 :root {
   color-scheme: light;
 
-  --bg: #f3f4f9;
+  --bg: #f8fafc;
   --surface: #ffffff;
   /* a hovered row: the soft accent over a surface */
-  --surface-2: color-mix(in srgb, #3450c4 7%, #ffffff);
-  --hair: rgba(14, 19, 34, .05);
-  --line: rgba(14, 19, 34, .10);
-  --ink: #0e1322;
-  --text: #0e1322;
-  --muted: #4c5270;
-  --shadow: 0 1px 2px rgba(14, 19, 34, .06), 0 4px 14px rgba(14, 19, 34, .07);
-  --shadow-drawer: -8px 0 24px rgba(14, 19, 34, .12);
+  --surface-2: color-mix(in srgb, #1c4dba 6%, #ffffff);
+  --hair: rgba(29, 41, 61, .06);
+  --line: #e2e8f0;
+  --ink: #1d293d;
+  --text: #1d293d;
+  --muted: #45556c;
+  --shadow: 0 0 0 1px rgba(29, 41, 61, .10), 0 1px 2px rgba(2, 6, 24, .06);
+  --shadow-drawer: -20px 0 40px rgba(2, 6, 24, .12), -4px 0 10px rgba(2, 6, 24, .06);
 
-  /* the accent (cobalt here, periwinkle in dark) and the buttons */
-  --accent: #3450c4;
-  --accent-soft: rgba(52, 80, 196, .07);
-  --btn: #3450c4;
+  /* the top bar: cobalt in light, navy in dark; its text, muted text, active pill and hairline */
+  --nav: #1c4dba;
+  --nav-text: #ffffff;
+  --nav-muted: rgba(255, 255, 255, .84);
+  --nav-pill: rgba(255, 255, 255, .16);
+  --nav-line: rgba(255, 255, 255, .36);
+  /* the user's initials on the bar: a white disc with cobalt letters; the stream's live and error dots */
+  --nav-avatar: #ffffff;
+  --nav-avatar-text: #1c4dba;
+  --live: #aeec46;
+  --nav-error: #ff8a82;
+
+  /* the accent (cobalt here, light blue in dark) and the buttons */
+  --accent: #1c4dba;
+  --accent-soft: #e4eeff;
+  --btn: #1c4dba;
   --on-btn: #ffffff;
-  --focus: #3450c4;
+  --focus: #1c4dba;
 
-  /* the status words: asks coral, work blue, done green; ask-coloured text for gone */
-  --ask-fill: #e0553e;
-  --ask-text: #b3361f;
-  --ask-bg: rgba(224, 85, 62, .12);
+  /* the status words: asks orange, work blue, done green; red for gone */
+  --ask-fill: #e17100;
+  --ask-text: #bb4d00;
+  --ask-bg: #fffbeb;
   --on-ask: #1d1206;
-  --task: #2662c3;
-  --task-bg: rgba(38, 98, 195, .09);
-  --done: #1d7446;
-  --done-bg: rgba(29, 116, 70, .09);
-  --gone: #b3361f;
-  --gone-bg: rgba(179, 54, 31, .08);
+  --task: #1c4dba;
+  --task-bg: #e4eeff;
+  --done: #008236;
+  --done-bg: #f0fdf4;
+  --gone: #c10007;
+  --gone-bg: #fef2f2;
   /* organising and trend bars; a quiet chip's tint is the open step's */
-  --idle: rgba(14, 19, 34, .25);
-  --idle-bg: rgba(14, 19, 34, .06);
+  --idle: #90a1b9;
+  --idle-bg: #f1f5f9;
   /* the Progress steps: in check amber, an open box the quiet tint, the number on a filled box */
   --step-check: #a77d00;
   --step-open: var(--idle-bg);
   --on-step: #ffffff;
 
   /* the status colors, by the state words the bus carries; waiting on a human the amber */
-  --state-waiting: var(--step-check);
+  /* amber as text on its tint needs a darker shade than the fill of an in-check step */
+  --state-waiting: #785700;
   --state-working: var(--task);
   --state-listening: var(--done);
   --state-bus: var(--task);
@@ -72,75 +142,91 @@
   --for-me: var(--ask-text);
   --danger: var(--gone);
 
-  --radius: 2px;
+  /* buttons and fields 6 px, cards 8 px, small marks (chips, badges) 4 px */
+  --radius: 6px;
+  --radius-lg: 8px;
+  --radius-sm: 4px;
   /* the top bar's height: the sticky detail sits below it */
-  --topbar-h: 52px;
-  --font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --topbar-h: 60px;
+  --font: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --display: "Titillium Web", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0e1322;
-    --surface: #151b2e;
-    --surface-2: color-mix(in srgb, #8fa0f0 12%, #151b2e);
-    --hair: rgba(143, 160, 240, .07);
-    --line: rgba(143, 160, 240, .14);
-    --ink: #f2f4fb;
-    --text: #f2f4fb;
-    --muted: #a6abc2;
-    --shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 8px 24px rgba(0, 0, 0, .35);
-    --accent: #8fa0f0;
-    --accent-soft: rgba(143, 160, 240, .12);
-    --btn: #3450c4;
-    --on-btn: #ffffff;
-    --focus: #8fa0f0;
-    --ask-fill: #ff7a5c;
-    --ask-text: #ff8f75;
-    --ask-bg: rgba(255, 122, 92, .13);
-    --task: #81a7ff;
-    --task-bg: rgba(129, 167, 255, .14);
-    --done: #5fd39a;
-    --done-bg: rgba(95, 211, 154, .14);
-    --gone: #ff8f75;
-    --gone-bg: rgba(255, 143, 117, .12);
-    --idle: rgba(166, 171, 194, .32);
-    --idle-bg: rgba(143, 160, 240, .10);
+    --bg: #1d293d;
+    --surface: #283449;
+    --surface-2: color-mix(in srgb, #88b0ff 3%, #283449);
+    --hair: rgba(255, 255, 255, .06);
+    --line: #3d4b61;
+    --ink: #ffffff;
+    --text: #ffffff;
+    --muted: #a3b2c8;
+    --shadow: 0 0 0 1px #3d4b61, 0 1px 2px rgba(2, 6, 24, .3);
+    --shadow-drawer: -20px 0 40px rgba(2, 6, 24, .5), -4px 0 10px rgba(2, 6, 24, .3);
+    --nav: #0f172b;
+    --nav-muted: #a3b2c8;
+    --nav-pill: rgba(255, 255, 255, .10);
+    --nav-line: #3d4b61;
+    --accent: #88b0ff;
+    --accent-soft: #314158;
+    --btn: #88b0ff;
+    --on-btn: #020618;
+    --focus: #88b0ff;
+    --ask-fill: #fe9a00;
+    --ask-text: #fe9a00;
+    --ask-bg: rgba(254, 154, 0, .08);
+    --task: #88b0ff;
+    --task-bg: rgba(136, 176, 255, .08);
+    --done: #00c950;
+    --done-bg: rgba(0, 201, 80, .08);
+    --gone: #ff8a82;
+    --gone-bg: rgba(255, 138, 130, .08);
+    --idle: rgba(255, 255, 255, .4);
+    --idle-bg: rgba(255, 255, 255, .07);
     --step-check: #e6c35c;
-    --on-step: #0e1322;
+    --state-waiting: #e6c35c;
+    --on-step: #020618;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0e1322;
-  --surface: #151b2e;
-  --surface-2: color-mix(in srgb, #8fa0f0 12%, #151b2e);
-  --hair: rgba(143, 160, 240, .07);
-  --line: rgba(143, 160, 240, .14);
-  --ink: #f2f4fb;
-  --text: #f2f4fb;
-  --muted: #a6abc2;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .45), 0 8px 24px rgba(0, 0, 0, .35);
-  --accent: #8fa0f0;
-  --accent-soft: rgba(143, 160, 240, .12);
-  --btn: #3450c4;
-  --on-btn: #ffffff;
-  --focus: #8fa0f0;
-  --ask-fill: #ff7a5c;
-  --ask-text: #ff8f75;
-  --ask-bg: rgba(255, 122, 92, .13);
-  --task: #81a7ff;
-  --task-bg: rgba(129, 167, 255, .14);
-  --done: #5fd39a;
-  --done-bg: rgba(95, 211, 154, .14);
-  --gone: #ff8f75;
-  --gone-bg: rgba(255, 143, 117, .12);
-  --idle: rgba(166, 171, 194, .32);
-  --idle-bg: rgba(143, 160, 240, .10);
+  --bg: #1d293d;
+  --surface: #283449;
+  --surface-2: color-mix(in srgb, #88b0ff 3%, #283449);
+  --hair: rgba(255, 255, 255, .06);
+  --line: #3d4b61;
+  --ink: #ffffff;
+  --text: #ffffff;
+  --muted: #a3b2c8;
+  --shadow: 0 0 0 1px #3d4b61, 0 1px 2px rgba(2, 6, 24, .3);
+  --shadow-drawer: -20px 0 40px rgba(2, 6, 24, .5), -4px 0 10px rgba(2, 6, 24, .3);
+  --nav: #0f172b;
+  --nav-muted: #a3b2c8;
+  --nav-pill: rgba(255, 255, 255, .10);
+  --nav-line: #3d4b61;
+  --accent: #88b0ff;
+  --accent-soft: #314158;
+  --btn: #88b0ff;
+  --on-btn: #020618;
+  --focus: #88b0ff;
+  --ask-fill: #fe9a00;
+  --ask-text: #fe9a00;
+  --ask-bg: rgba(254, 154, 0, .08);
+  --task: #88b0ff;
+  --task-bg: rgba(136, 176, 255, .08);
+  --done: #00c950;
+  --done-bg: rgba(0, 201, 80, .08);
+  --gone: #ff8a82;
+  --gone-bg: rgba(255, 138, 130, .08);
+  --idle: rgba(255, 255, 255, .4);
+  --idle-bg: rgba(255, 255, 255, .07);
   --step-check: #e6c35c;
-  --on-step: #0e1322;
+  --state-waiting: #e6c35c;
+  --on-step: #020618;
 }
 
 * { box-sizing: border-box; }
@@ -233,13 +319,13 @@ button, input, select { font: inherit; color: inherit; }
   gap: 12px;
 }
 .page-head__title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.page-head h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -.015em; }
+.page-head h1 { margin: 0; font-family: var(--display); font-size: 30px; line-height: 1.2; font-weight: 700; }
 .page-head__sub { color: var(--muted); }
 
 /* a card on the page: white on the grey ground, a soft shadow, no border */
 .panel {
   background: var(--surface);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
   min-width: 0;
 }
@@ -253,10 +339,11 @@ button, input, select { font: inherit; color: inherit; }
 }
 .panel h2, .section-title {
   margin: 0;
-  font-size: 13px;
+  font-family: var(--mono);
+  font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: .05em;
+  letter-spacing: .08em;
   color: var(--muted);
 }
 
@@ -266,7 +353,7 @@ button, input, select { font: inherit; color: inherit; }
   align-items: center;
   gap: 6px;
   padding: 1px 7px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
@@ -293,7 +380,7 @@ button, input, select { font: inherit; color: inherit; }
 .chip {
   display: inline-block;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   padding: 0 6px;
   font-size: 11px;
   line-height: 17px;

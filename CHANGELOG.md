@@ -145,6 +145,12 @@ For the release entry (`Needs:` lines go there, not here):
   the 👀/⏳ receipts, a move told and never acted on, stay quiet while the 👑 answers).
   `SKILL.md` has 330 characters more room under its budget (RT-6.9).
 
+- **The console in the DG-I style** (the owner's design of 2026-12-12; style only, no page or
+  feature added): a cobalt top bar in light and a navy one in dark, IBM Plex Sans, IBM Plex
+  Mono and Titillium Web bundled in the image (OFL; the console still calls no font host),
+  the word colors orange asks, blue work, green done, red gone; 6 px corners, 8 px on cards.
+  A test pins the text contrast (4.5:1) of the colour tokens in both themes.
+
 ### Fixed
 
 - **A member of the bus's group who has no home yet can open the console** (release blocker found
