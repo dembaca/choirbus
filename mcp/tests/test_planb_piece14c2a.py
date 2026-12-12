@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -172,13 +173,13 @@ async def test_the_crown_command_takes_a_nats_name_and_refuses_junk(
     for uid in (NAME, BOT):
         monkeypatch.setattr(lease, "_user_id", lambda c, u=uid: _const(u))
         with pytest.raises(Past):
-            await lease._command(object(), "tick")  # type: ignore[arg-type]
+            await lease._command(SimpleNamespace(work_channel_name="agents"), "tick")  # type: ignore[arg-type]
     for junk in ("", NAME.upper(), "../" + NAME, "a.b", "-" + NAME, "x" * 129, NAME[:24], NAME + "aa",  # 24 and 27 characters; 26 of [a-z0-9] is a bot id's shape
                 
                  BOT[:24], BOT + "a", "xxxxx", NAME[:-1] + "1", NAME[:-1] + ".", NAME[:-1] + "/",
                  NAME[:-1] + "-"):
         monkeypatch.setattr(lease, "_user_id", lambda c, u=junk: _const(u))
-        assert await lease._command(object(), "tick") == ""  # type: ignore[arg-type]
+        assert await lease._command(SimpleNamespace(work_channel_name="agents"), "tick") == ""  # type: ignore[arg-type]
 
 
 async def _const(value: str) -> str:
@@ -226,12 +227,13 @@ async def test_an_own_post_is_remembered_without_a_bot(monkeypatch: pytest.Monke
 
 
 async def test_the_home_id_without_a_bot_is_the_directorys() -> None:
-    """RT-6.39 step 6: no Mattermost read; with a bot the adapter's, as before."""
+    """RT-6.39 step 6: no Mattermost read, with or without a bot (B2b-3: the id is the
+    directory's, never the adapter's)."""
     port = _bot_less()
     assert await port.work_channel_id() == HOME_ID
     assert await port._home_or(None) == HOME_ID and port.home_id == HOME_ID
     port2, _ = _port(bot=True)
-    assert await port2.work_channel_id() == WORK
+    assert await port2.work_channel_id() == HOME_ID
     assert await port2._home_or("c" * 26) == "c" * 26
 
 

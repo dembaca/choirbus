@@ -1693,6 +1693,16 @@ async def _elected(client: ChatPort, uid: str, rows: list[dict[str, Any]]) -> bo
     return bool(ids) and ids[0] == uid
 
 
+async def _home_id_or_empty(client: ChatPort) -> str:
+    """The home's id, the directory's (B2b-3): '' while the bus is not up, which _command_nats
+    answers as "cannot be read now" (RT-6.38 step 2) instead of failing before it."""
+    try:
+        return await home_id(client)
+    except Exception as exc:  # noqa: BLE001 — the view is unknown, answered by the caller
+        log.debug("lease: the home's id not read: %s", exc)
+        return ""
+
+
 async def _command(client: ChatPort, action: str, passed: list[bool] | None = None, to: str = "") -> str:
     uid = await _user_id(client)
     if not session_file.key_ok(uid):  # a bot id or, without a bot, the NATS name (piece 14c-2a)
@@ -1700,9 +1710,9 @@ async def _command(client: ChatPort, action: str, passed: list[bool] | None = No
     now = int(time.time())
     state = _coord(uid)
     crown, pending, yield_until = (state.get(k, 0) for k in ("CROWN_UNTIL", "PENDING", "YIELD_UNTIL"))
-    cid = await home_id(client)
     if is_nats_home(client.work_channel_name):
-        return await _command_nats(client, action, passed, uid, cid, to)
+        return await _command_nats(client, action, passed, uid, await _home_id_or_empty(client), to)
+    cid = await home_id(client)
     if action == "tick":
         await _render(client)
         # Re-read: the renewal may have let an idle crown run out.
@@ -1913,6 +1923,20 @@ async def nats_beat(client: ChatPort) -> None:
     await _tell_moves(client)  # ADR-007 amendment 2 point 2: after the lock, never raises
 
 
+def _nats_unread(action: str, state: Any, source: Any, cid: str) -> str | None:
+    """The answer to take and release while the NATS crown cannot be read (RT-6.38 step 2):
+    the bus is down, the view is unknown, or the channel record names no id for the home (so
+    nothing is claimed for it, B2b-3); None when it can be read."""
+    if state.kind == "down":
+        return {"take": f"no crown: {HINT_NATS_DOWN}",
+                "release": f"not released: {HINT_NATS_DOWN}"}.get(action, "")
+    if state.kind != "ok" or state.view is None or source is None or not cid:
+        why = f" ({state.why})" if state.why and state.kind != "ok" else ""
+        return {"take": f"pending: the NATS crown cannot be read now{why}",
+                "release": f"not released: the NATS crown cannot be read now{why}"}.get(action, "")
+    return None
+
+
 async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None,
                         uid: str, cid: str, to: str = "") -> str:
     """_command in a home over NATS (RT-6.38): the crown is the claim order on the NATS bus,
@@ -1931,13 +1955,9 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     if source is not None and not source.down():
         await _prime(source)
     state = nats_state()
-    if state.kind != "ok" or state.view is None or source is None:
-        if state.kind == "down":
-            return {"take": f"no crown: {HINT_NATS_DOWN}",
-                    "release": f"not released: {HINT_NATS_DOWN}"}.get(action, "")
-        why = f" ({state.why})" if state.why else ""
-        return {"take": f"pending: the NATS crown cannot be read now{why}",
-                "release": f"not released: the NATS crown cannot be read now{why}"}.get(action, "")
+    if (unread := _nats_unread(action, state, source, cid)) is not None:
+        return unread
+    assert state.view is not None and source is not None  # _nats_unread answered otherwise
     view = state.view
     _note_view(state)  # the tick's read counts too: a peer seen holding it between (#539)
     rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
