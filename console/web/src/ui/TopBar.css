@@ -104,12 +104,12 @@
   background: var(--nav-muted);
 }
 /* a live dot in the design's lime, which reads on the cobalt and on the navy alike */
-.topbar__conn--live i { background: #aeec46; }
+.topbar__conn--live i { background: var(--live); }
 .topbar__conn--connecting i,
 .topbar__conn--reconnecting i,
 .topbar__conn--syncing i { background: var(--ask-fill); }
 .topbar__conn--error { color: var(--nav-text); }
-.topbar__conn--error i { background: #ff8a82; }
+.topbar__conn--error i { background: var(--nav-error); }
 
 .topbar__icon {
   width: 30px;
@@ -135,8 +135,8 @@
   height: 28px;
   display: grid;
   place-items: center;
-  background: #ffffff;
-  color: #1c4dba;
+  background: var(--nav-avatar);
+  color: var(--nav-avatar-text);
   font-weight: 700;
   font-size: 11px;
   border-radius: 50%;

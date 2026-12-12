@@ -1,4 +1,4 @@
-/* ai-agent-bus: operator console (ADR-015), in the DG-I style (#889): a cobalt top bar in
+/* ai-agent-bus: operator console (ADR-015), in the DG-I style: a cobalt top bar in
    light and a deep navy one in dark, IBM Plex Sans for text, IBM Plex Mono for names and
    small labels, Titillium Web for the brand and the page titles; ask orange, work blue,
    done green, gone red. Fonts are bundled (src/fonts, OFL), the console calls no font
@@ -6,10 +6,12 @@
    prefers-color-scheme until the top bar's toggle sets data-theme on <html>. Plain CSS:
    every colour is a token here, one file per component beside it.
 
-   Text contrast (WCAG AA, 4.5:1) is pinned by theme.test.tsx for the text tokens on the
+   Text contrast (WCAG AA, 4.5:1) is pinned by contrast.test.ts for the text tokens on the
    surfaces they sit on, in both themes: on the page, a card and a hovered row, the status
    words on their tints, the text on the buttons and badges, and the top bar's text on the
-   bar. Keyboard focus stays visible: a 2 px outline in the focus token, white on the bar. */
+   bar. Where the design's tints (12 to 14 %) would put a state colour under 4.5:1 on its tint
+   in dark, the tint is 8 % and a hovered row only 3 % lighter than a card. Keyboard focus
+   stays visible: a 2 px outline in the focus token, white on the bar. */
 
 @font-face {
   font-family: "IBM Plex Sans";
@@ -96,6 +98,11 @@
   --nav-muted: rgba(255, 255, 255, .84);
   --nav-pill: rgba(255, 255, 255, .16);
   --nav-line: rgba(255, 255, 255, .36);
+  /* the user's initials on the bar: a white disc with cobalt letters; the stream's live and error dots */
+  --nav-avatar: #ffffff;
+  --nav-avatar-text: #1c4dba;
+  --live: #aeec46;
+  --nav-error: #ff8a82;
 
   /* the accent (cobalt here, light blue in dark) and the buttons */
   --accent: #1c4dba;
@@ -125,7 +132,7 @@
 
   /* the status colors, by the state words the bus carries; waiting on a human the amber */
   /* amber as text on its tint needs a darker shade than the fill of an in-check step */
-  --state-waiting: #8a6400;
+  --state-waiting: #785700;
   --state-working: var(--task);
   --state-listening: var(--done);
   --state-bus: var(--task);
@@ -151,7 +158,7 @@
     color-scheme: dark;
     --bg: #1d293d;
     --surface: #283449;
-    --surface-2: color-mix(in srgb, #88b0ff 10%, #283449);
+    --surface-2: color-mix(in srgb, #88b0ff 3%, #283449);
     --hair: rgba(255, 255, 255, .06);
     --line: #3d4b61;
     --ink: #ffffff;
@@ -170,13 +177,13 @@
     --focus: #88b0ff;
     --ask-fill: #fe9a00;
     --ask-text: #fe9a00;
-    --ask-bg: rgba(254, 154, 0, .12);
+    --ask-bg: rgba(254, 154, 0, .08);
     --task: #88b0ff;
-    --task-bg: rgba(136, 176, 255, .10);
+    --task-bg: rgba(136, 176, 255, .08);
     --done: #00c950;
-    --done-bg: rgba(0, 201, 80, .12);
+    --done-bg: rgba(0, 201, 80, .08);
     --gone: #ff8a82;
-    --gone-bg: rgba(255, 138, 130, .12);
+    --gone-bg: rgba(255, 138, 130, .08);
     --idle: rgba(255, 255, 255, .4);
     --idle-bg: rgba(255, 255, 255, .07);
     --step-check: #e6c35c;
@@ -189,7 +196,7 @@
   color-scheme: dark;
   --bg: #1d293d;
   --surface: #283449;
-  --surface-2: color-mix(in srgb, #88b0ff 10%, #283449);
+  --surface-2: color-mix(in srgb, #88b0ff 3%, #283449);
   --hair: rgba(255, 255, 255, .06);
   --line: #3d4b61;
   --ink: #ffffff;
@@ -208,13 +215,13 @@
   --focus: #88b0ff;
   --ask-fill: #fe9a00;
   --ask-text: #fe9a00;
-  --ask-bg: rgba(254, 154, 0, .12);
+  --ask-bg: rgba(254, 154, 0, .08);
   --task: #88b0ff;
-  --task-bg: rgba(136, 176, 255, .10);
+  --task-bg: rgba(136, 176, 255, .08);
   --done: #00c950;
-  --done-bg: rgba(0, 201, 80, .12);
+  --done-bg: rgba(0, 201, 80, .08);
   --gone: #ff8a82;
-  --gone-bg: rgba(255, 138, 130, .12);
+  --gone-bg: rgba(255, 138, 130, .08);
   --idle: rgba(255, 255, 255, .4);
   --idle-bg: rgba(255, 255, 255, .07);
   --step-check: #e6c35c;

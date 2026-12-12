@@ -79,6 +79,8 @@ const PAIRS: [string, string, string?][] = [
   ["accent", "bg"], ["accent", "surface"], ["accent", "surface-2"], ["accent", "accent-soft"],
   ["ask-text", "bg"], ["ask-text", "surface"], ["ask-text", "ask-bg"], ["ask-text", "surface-2"],
   ["task", "task-bg"], ["done", "done-bg"], ["gone", "gone-bg"], ["gone", "surface"],
+  ["task", "task-bg", "surface-2"], ["done", "done-bg", "surface-2"], ["gone", "gone-bg", "surface-2"],
+  ["ask-text", "ask-bg", "surface-2"],
   ["done", "surface"], ["task", "surface"],
   ["state-waiting", "surface"], ["muted", "idle-bg"], ["accent", "accent-soft"],
   ["on-btn", "btn"], ["on-ask", "ask-fill"], ["on-ask", "step-check"],
@@ -87,6 +89,14 @@ const PAIRS: [string, string, string?][] = [
   ["nav-text", "nav"], ["nav-muted", "nav"], ["nav-text", "nav-pill", "nav"],
 ]
 
+/** A text token on its own translucent tint (`alpha`) over a ground. */
+function onOwnTint(theme: Record<string, string>, fg: string, alpha: number, ground: string): number {
+  const base = parse(`var(--${ground})`, theme)
+  const [r, g, b] = parse(`var(--${fg})`, theme)
+  const tint = over([r, g, b, alpha], base)
+  return ratio(over(parse(`var(--${fg})`, theme), tint), tint)
+}
+
 describe("text contrast of the console's colour tokens (WCAG AA, 4.5:1)", () => {
   for (const [name, theme] of [["light", light], ["dark", dark]] as const) {
     it(`holds in ${name}`, () => {
@@ -94,6 +104,14 @@ describe("text contrast of the console's colour tokens (WCAG AA, 4.5:1)", () => 
         .filter((p) => p.r < 4.5)
         .map((p) => `${p.fg} on ${p.bg}: ${p.r.toFixed(2)}`)
       expect(low).toEqual([])
+    })
+  }
+
+  // .pill--waiting: the state colour as text on its own 14 % tint (app.css), on a card and on a hovered row
+  for (const [name, theme] of [["light", light], ["dark", dark]] as const) {
+    it(`the waiting pill reads on a card and on a hovered row in ${name}`, () => {
+      expect(onOwnTint(theme, "state-waiting", 0.14, "surface")).toBeGreaterThanOrEqual(4.5)
+      expect(onOwnTint(theme, "state-waiting", 0.14, "surface-2")).toBeGreaterThanOrEqual(4.5)
     })
   }
 

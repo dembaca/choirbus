@@ -1,6 +1,6 @@
 Fonts bundled with the console (latin subsets via Fontsource, no request to a font host):
 
-IBM Plex Sans, IBM Plex Mono: Copyright 2019 IBM Corp. All rights reserved.
+IBM Plex Sans, IBM Plex Mono: Copyright (c) 2017 IBM Corp. with Reserved Font Name "Plex" (the Sans files of the Fontsource package are marked 2019)
 Titillium Web: Copyright (c) 2009-2011 by Accademia di Belle Arti di Urbino and students of MA course of Visual design. Some rights reserved.
 
 These Font Software are licensed under the SIL Open Font License, Version 1.1.
