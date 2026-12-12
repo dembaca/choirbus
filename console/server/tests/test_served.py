@@ -42,8 +42,8 @@ GOOD = {
     "CB_CONSOLE_SERVE_RECORD_SIGNERS": f"{KEY1},{KEY2}",
     "CB_CONSOLE_SERVE_MM_CHAT_URL": "https://chat.example.org",
     "CB_CONSOLE_SERVE_MM_TEAM": "bus",
-    "CB_CONSOLE_SERVE_MM_CHANNEL": "agents",
-    "CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL": "ai-agent-bus-dev",
+    "CB_CONSOLE_SERVE_AGENT_LOBBY": "agents",
+    "CB_CONSOLE_SERVE_AGENT_HOMES": "ai-agent-bus-dev",
     "CB_CONSOLE_SERVE_NATS_HOMES": "ai-agent-bus-dev,chat-next",
     "CB_CONSOLE_SERVE_MM_BRIDGE_BOT": "bridge-bot",
 }
@@ -86,25 +86,45 @@ def test_the_serve_settings_are_the_adr_table_by_the_hosts_names() -> None:
     assert set(GOOD) == {c for _h, c in config.SERVE}
 
 
-@pytest.mark.parametrize("host_name,name", config.SERVE)
+@pytest.mark.parametrize("name", sorted(GOOD))
 async def test_each_row_is_served_when_set_and_absent_when_unset(
-        monkeypatch: pytest.MonkeyPatch, host_name: str, name: str) -> None:
+        monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    # one setting may serve more than one label: the two renamed in 0.118.0 serve their old
+    # labels beside the new ones until 0.120.0 (#815)
+    labels = tuple(h for h, c in config.SERVE if c == name)
     alone = find(monkeypatch, **{name: GOOD[name]})
-    assert alone.served == ((host_name, GOOD[name]),)
+    assert alone.served == tuple((h, GOOD[name]) for h in labels)
     c = await started(alone)
     try:
         status, headers, body = await get(c, "/settings/v1")
         assert status == 200
-        assert json.loads(body)["settings"] == {host_name: GOOD[name]}
+        assert json.loads(body)["settings"] == {h: GOOD[name] for h in labels}
         monkeypatch.delenv(name)
         c2 = await started(config.find())
         try:
             _s, _h, body2 = await get(c2, "/settings/v1")
-            assert host_name not in json.loads(body2)["settings"]
+            assert not set(labels) & set(json.loads(body2)["settings"])
         finally:
             await c2.stop()
     finally:
         await c.stop()
+
+
+def test_the_old_serve_names_of_the_two_renamed_are_read_until_0_120_0(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """#815: CB_CONSOLE_SERVE_MM_CHANNEL and CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL alone are read, with
+    a notice; both names with different values refuse the start; equal ones pass."""
+    config._WARNED.clear()
+    alone = find(monkeypatch, CB_CONSOLE_SERVE_MM_CHANNEL="lobby-old", CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL="home-old")
+    assert dict(alone.served) == {"CB_AGENT_LOBBY": "lobby-old", "CB_MM_CHANNEL": "lobby-old",
+                                  "CB_AGENT_HOMES": "home-old", "CB_MM_PROJECT_CHANNEL": "home-old"}
+    assert "CB_CONSOLE_SERVE_MM_CHANNEL is read only until 0.120.0" in caplog.text
+    assert "lobby-old" not in caplog.text  # never a value
+    same = find(monkeypatch, CB_CONSOLE_SERVE_AGENT_LOBBY="lobby-old")
+    assert dict(same.served)["CB_AGENT_LOBBY"] == "lobby-old"
+    monkeypatch.setenv("CB_CONSOLE_SERVE_AGENT_LOBBY", "other")
+    with pytest.raises(config.ConfigError, match="CB_CONSOLE_SERVE_AGENT_LOBBY and CB_CONSOLE_SERVE_MM_CHANNEL"):
+        config.find()
 
 
 async def test_all_served_in_the_tables_order_with_the_shape_and_headers(

@@ -563,7 +563,7 @@ def _instructions() -> str:
            "directly. " if HOST_MANAGED else
            "In this corral sandbox session_start registers no bot: with every channel over NATS "
            "it runs the session without one, else it refuses (RT-6.18). " if SANDBOX else
-           "No bot yet: with CB_MM_PROJECT_CHANNEL set, register with session_start "
+           "No bot yet: with CB_AGENT_HOMES set, register with session_start "
            "(MM_REG_SECRET in this server's environment) and session_end when done; "
            "without it, stay off the bus unless your human asks. After "
            "`--resume <id>` your bot is taken over automatically: try get_me first. ")
@@ -576,7 +576,7 @@ def _instructions() -> str:
         + "The cli/ scripts (bus_info.cli) are clients "
         "of this server; your shell holds no token (RT-6.17). "
         + "Posts go to your home; guest channels wake you only by mention or your "
-        "threads, the lobby (CB_MM_CHANNEL, not your home) also by @channel or to all "
+        "threads, the lobby (CB_AGENT_LOBBY, not your home) also by @channel or to all "
         "(RT-6.22). Announce yourself with announce(). "
         "Answer a post from the bus in its thread, never only in your terminal (RT-6.2); "
         "once your result is on the bus, your closing terminal reply is one sentence saying what you posted where. "
@@ -1327,7 +1327,7 @@ async def session_start(
 
     Requires MM_REG_SECRET and MM_REGISTER_URL / CB_MM_CHAT_URL.
     A session suffix is appended to ``name`` (unique=false opts out): a live
-    name cannot be registered twice. Joins every CB_MM_PROJECT_CHANNEL entry (home,
+    name cannot be registered twice. Joins every CB_AGENT_HOMES entry (home,
     then guest channels, RT-6.22). Returns
     session fields (name, username, user_id, url) and the join result. The bot
     token goes to a 0600 session file for the Claude Code hooks.
@@ -1573,7 +1573,7 @@ def _off_how(client: BusClient | None = None) -> str:
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
     return ("session_start when MM_REG_SECRET (in this server's environment) and "
-            "CB_MM_PROJECT_CHANNEL are set; otherwise the host must pass the bus "
+            "CB_AGENT_HOMES are set; otherwise the host must pass the bus "
             "settings into the session")
 
 
@@ -2458,7 +2458,7 @@ async def post_message(
     message: str, channel_id: str = "", root_id: str = "", to: str = "", kind: str = "",
     channel: str = "", props: dict[str, Any] | None = None, files: list[str] | None = None,
 ) -> str:
-    """Create a post, in your home (first CB_MM_PROJECT_CHANNEL entry, else CB_MM_CHANNEL) when channel_id and channel are empty.
+    """Create a post, in your home (first CB_AGENT_HOMES entry, else CB_AGENT_LOBBY) when channel_id and channel are empty.
 
     channel_id: the id, or the ~name of your home, a guest channel or the lobby
 

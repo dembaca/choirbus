@@ -1195,13 +1195,13 @@ class NatsPort:
         own = [m for m in missing if m["own"]]
         if own:
             startstage.report("home", own[0]["why"], "make or join it on the console's Homes page, "
-                              "or take it out of CB_MM_PROJECT_CHANNEL")
+                              "or take it out of CB_AGENT_HOMES")
             self._home_refused = own[0]["why"]  # final: the session stays off the bus (RT-6.10 step 8)
             self.fail(NatsPortError(self._home_refused))
         elif missing:
             startstage.report("home", missing[0]["why"], "the session keeps running on the channels "
                               "granted; make or join it on the console's Homes page, or take it out "
-                              "of CB_MM_PROJECT_CHANNEL")
+                              "of CB_AGENT_HOMES")
         else:
             startstage.clear("home")
 

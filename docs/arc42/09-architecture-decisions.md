@@ -10,7 +10,7 @@ code does today and point here where a decision will change them.
 | ADR | Decision | Status | Work packages / issue |
 |-----|----------|--------|--------------------------|
 | ADR-001 | Authority comes from trust, not from a role or a channel | Decided 2026-10-29; built 0.60.0 to 0.64.0 | — |
-| ADR-002 | One home per agent; guests only talk; a crown per (agent, home); `CB_MM_CHANNEL` is the lobby | Decided 2026-10-29; built 0.59.0 to 0.64.0 | — |
+| ADR-002 | One home per agent; guests only talk; a crown per (agent, home); `CB_AGENT_LOBBY` is the lobby | Decided 2026-10-29; built 0.59.0 to 0.64.0 | — |
 | ADR-003 | An agent's owner came from its registrar-bound bot description; kept as a stub | Obsolete since 0.106.0 (stub): the owner comes from the login service, not a registrar bot | — |
 | ADR-004 | Ask delegates (never built); kept as a stub | Obsolete (stub): proposed 2026-11-01, never built | #83 |
 | ADR-005 | Ask routing modes: workers ask their coordinator first; the coordinator answers questions, never grants approvals; a mode per home, switched by a trusted human | Accepted 2026-11-01; `direct` and `coordinator` built (0.67.0, 0.68.0), set by the console since 0.115.0 (ADR-029); `delegated` obsolete with ADR-004, standing approvals not built (ADR-025) | #83 |
@@ -46,10 +46,10 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418), not built; for 0.118.0 | #828 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
-`CB_MM_PROJECT_CHANNEL`, else `CB_MM_CHANNEL`, and exactly one per agent. Its **guest channels** are
+`CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
 the further entries and any other home it may talk in, zero or more. A home is a record in the
 channel directory (RT-6.39), which the bridge may mirror into a chat channel. The **lobby** is
-`CB_MM_CHANNEL`, the default home everyone may talk in, whatever its name. The **owner** is the
+`CB_AGENT_LOBBY`, the default home everyone may talk in, whatever its name. The **owner** is the
 responsible human the login service names for the agent's login (RT-6.34, RT-6.41). A **bus agent**
 is a session logged in to the bus under a readable name (ADR-018); the setting names above say
 Mattermost for history, and ADR-032 gives the bus names for them. No home name is assumed.
@@ -136,12 +136,12 @@ project channel has no way to, short of a second session.
 
 **Decision:**
 
-- **One home:** the first `CB_MM_PROJECT_CHANNEL` entry, else `CB_MM_CHANNEL`. All
+- **One home:** the first `CB_AGENT_HOMES` entry, else `CB_AGENT_LOBBY`. All
   coordination state lives there: the crown and its election, the header,
   `HELLO`, `BYE`, handback, tasks and `ASSIGNMENTS`, the stall watch, the
   `ask_human` card. A task lives in the worker's home: a guest that has work
   for me posts the `TASK` in my home or mentions me.
-- **Guests only talk:** guest channels are `CB_MM_PROJECT_CHANNEL` entries 2..n
+- **Guests only talk:** guest channels are `CB_AGENT_HOMES` entries 2..n
   and every channel the bot is a Mattermost member of besides its home, the
   lobby and the stats channel. There an agent wakes only for a mention, a
   reply in its own thread or a DM; not for `@channel` or `to="all"`. No digest,
@@ -158,14 +158,14 @@ project channel has no way to, short of a second session.
 - **Ambassador listing:** the roster and `bus_info` of channel A list a guest
   that holds the crown of its own home B as `👑 of ~B`, not as a crown, so A's
   coordinator knows whom to mention for work that belongs in team B.
-- **The lobby:** `CB_MM_CHANNEL`, whatever its name, stays for reachability,
+- **The lobby:** `CB_AGENT_LOBBY`, whatever its name, stays for reachability,
   discovery and broadcasts (the registrar adds every bot). A plain post there
   wakes nobody unless the lobby is someone's home and they hold its crown.
   For an agent whose home it is not, it acts as a guest channel, plus
   broadcasts by trusted humans and peers. In a channel that is nobody's home
   nobody wakes for a plain post.
 - **Configuration:** no new variable and no switch; the list in
-  `CB_MM_PROJECT_CHANNEL` and Mattermost membership. One entry behaves exactly
+  `CB_AGENT_HOMES` and Mattermost membership. One entry behaves exactly
   as today.
 
 **Alternatives:** Keep one channel per session (two sessions for two
@@ -275,7 +275,7 @@ it does not reduce how many asks arrive.
    |------|-------------------|
    | `direct` | Today. Every ask goes to the responsible human. |
    | `coordinator` | Workers ask their 👑. It answers questions itself and escalates the rest to the human, sorted by impact and by what it blocks, one ask at a time (the one-open-ask-per-human rule stays). |
-   | `delegated` | `coordinator` plus ADR-004. Approvals may go to another human, bounded by impact. Questions may go to a meta coordinator, e.g. a coordinator in the lobby (`CB_MM_CHANNEL`) for cross-project coordination. It never approves. |
+   | `delegated` | `coordinator` plus ADR-004. Approvals may go to another human, bounded by impact. Questions may go to a meta coordinator, e.g. a coordinator in the lobby (`CB_AGENT_LOBBY`) for cross-project coordination. It never approves. |
 
    The mode applies to the asks of the agents whose home it is. A guest
    channel has no mode of its own; an agent's asks follow its home.
@@ -4135,7 +4135,7 @@ the record of how the move was made.
         service already granted guests and the lobby and wrote their switches
         and ids with the credential; no session asked for them. A session
         whose home runs over NATS now asks in its hello also for a guest
-        `CB_MM_PROJECT_CHANNEL` names and for the lobby, each only when
+        `CB_AGENT_HOMES` names and for the lobby, each only when
         `CB_NATS_HOMES` lists it (the opt-in for a channel over NATS), since a
         switch reaches it only for a granted channel; with `CB_NATS_HOMES`
         naming the home alone the hello is unchanged, and for a channel asked
@@ -6332,8 +6332,8 @@ serve and change.
      | `CB_RECORDS_URL` | the bridge's address for its signed records | the records are public and count only when a confirmed key verifies them |
      | `MM_REGISTRAR_KEYS` | the bridge's public keys, which sign its records (the form's label; the host applies them as `CB_RECORD_SIGNERS` since 0.113.0, #671, so the label and every fingerprint stayed) | public keys; they count only when the fingerprint of point 2 matches |
      | `CB_MM_CHAT_URL` | the Mattermost server's address | the address every member opens in a browser |
-     | `CB_MM_TEAM`, `CB_MM_CHANNEL` | the names of the team and the lobby | names, no right: membership is the channel directory's |
-     | `CB_MM_PROJECT_CHANNEL`, `CB_NATS_HOMES` | the default home and the channels that run over NATS | names again; served as the installation's default, a project's own value is set by hand |
+     | `CB_MM_TEAM`, `CB_AGENT_LOBBY` | the names of the team and the lobby | names, no right: membership is the channel directory's |
+     | `CB_AGENT_HOMES`, `CB_NATS_HOMES` | the default home and the channels that run over NATS | names again; served as the installation's default, a project's own value is set by hand |
      | `CB_MM_BRIDGE_BOT` | the bridge bot's username | visible to every member of the chat |
      | the pinned version | the release the administrator wants hosts to run | a public tag and commit |
 
@@ -6358,7 +6358,7 @@ serve and change.
      values stops the start and asks again (point 2). The others are followed
      at the next start, and `bus_info` names what changed: the team and
      channel names (`CB_MM_TEAM`,
-     `CB_MM_CHANNEL`, `CB_MM_PROJECT_CHANNEL`, `CB_NATS_HOMES`), the bridge
+     `CB_AGENT_LOBBY`, `CB_AGENT_HOMES`, `CB_NATS_HOMES`), the bridge
      bot's name (`CB_MM_BRIDGE_BOT`) and the pinned version. They pick where a
      session posts and listens, not whom it believes: over NATS a person counts
      by the login service's word and the bridge's signed records, and both are
@@ -10290,7 +10290,7 @@ ADR-023. No code is designed here; the build tasks are named.
 - **The goal *no-remote-control* fixed who approves and who is trusted**
   (ADR-020 to ADR-025). A setting that routes work must not become a back door
   to either.
-- **The lobby** (`CB_MM_CHANNEL`) is today also a fallback home with a crown of
+- **The lobby** (`CB_AGENT_LOBBY`) is today also a fallback home with a crown of
   its own; #721 proposes to narrow it.
 
 **Decision:**
@@ -11072,7 +11072,7 @@ ADR-023. No code is designed here; the build tasks are named.
      value set by hand still beats a served one (RT-6.48 step 10).
    - **The home, when given,** becomes the agent's home where none is set by
      hand, ahead of the default home the console serves
-     (`CB_MM_PROJECT_CHANNEL`). It names where the agent wants to be; whether
+     (`CB_AGENT_HOMES`). It names where the agent wants to be; whether
      it is a member is the channel directory's word (point 3).
    - **`?owner=`** is a username that pre-fills the expected owner at the
      host's terminal (point 3). It decides nothing by itself.
@@ -12842,10 +12842,10 @@ besides what is needed to use the bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`).
    - Whom an agent trusts is named by anchor (`hu:<anchor>`); a Mattermost user id appears
      only in the bridge's binding.
 5. **The console serves no Mattermost setting for hosts** from 0.120.0 on. Until then it
-   keeps serving the ones older hosts read (`CB_MM_CHAT_URL`, `CB_MM_TEAM`, `CB_MM_CHANNEL`,
+   keeps serving the ones older hosts read (`CB_MM_CHAT_URL`, `CB_MM_TEAM`, `CB_AGENT_LOBBY`,
    `CB_MM_BRIDGE_BOT`), with the same grace as point 1, so the served settings and their
    fingerprint do not change in 0.118.0; hosts of 0.118.0 ignore the ones they no longer
-   need and read `CB_MM_CHANNEL` only as the lobby's old name (point 2). Its Homes
+   need and read `CB_AGENT_LOBBY` only as the lobby's old name (point 2). Its Homes
    page still shows a home's mirror, from the home record.
 6. **What goes with it in the lab** (after the release, the operator's): the homes
    `nats-pilot`, `agents-stats` and `agent-playground` are retired and leave every served

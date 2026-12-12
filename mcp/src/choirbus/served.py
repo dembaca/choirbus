@@ -46,11 +46,16 @@ PATH = "/settings/v1"
 KEYS = "MM_REGISTRAR_KEYS"  # the form's label (#671: the host's setting is CB_RECORD_SIGNERS)
 # A label whose host setting has another name since the label was fixed (#671): the host
 # applies the served value under that name; every other label is its host setting's name.
-HOST_NAME = {KEYS: "CB_RECORD_SIGNERS"}
-# what a console may serve, in the ADR table's order (the answer's order)
+# The same for the two renamed in 0.118.0 (#815): a console of the release before still
+# serves their old labels, which a host applies under the new names.
+OLD_LABELS = ("CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL")
+HOST_NAME = {KEYS: "CB_RECORD_SIGNERS", "CB_MM_CHANNEL": "CB_AGENT_LOBBY",
+             "CB_MM_PROJECT_CHANNEL": "CB_AGENT_HOMES"}
+# what a console may serve, in the ADR table's order (the answer's order); the two old labels
+# last: a console of 0.118.0 serves both until 0.120.0, an older host reads only those
 SERVED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL", KEYS,
-          "CB_MM_CHAT_URL", "CB_MM_TEAM", "CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL",
-          "CB_NATS_HOMES", "CB_MM_BRIDGE_BOT")
+          "CB_MM_CHAT_URL", "CB_MM_TEAM", "CB_AGENT_LOBBY", "CB_AGENT_HOMES",
+          "CB_NATS_HOMES", "CB_MM_BRIDGE_BOT", *OLD_LABELS)
 # the six values under the fingerprint, in the canonical form's order
 FINGERPRINTED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL",
                  "CB_MM_CHAT_URL", KEYS)

@@ -123,10 +123,10 @@ def botless_expected(environ: Mapping[str, str] | None = None) -> bool:
 
     if env("CB_MM_BOT_TOKEN", environ=environ).strip():
         return False
-    # CB_MM_PROJECT_CHANNEL as client.channel_list reads it (comma-separated, a leading ~
+    # CB_AGENT_HOMES as client.channel_list reads it (comma-separated, a leading ~
     # dropped; the adapter is the composition root's alone, test_adapter_boundary)
-    project = (n.strip().lstrip("~").strip() for n in env("CB_MM_PROJECT_CHANNEL", environ=environ).split(","))
-    chans = [*(n for n in project if n), env("CB_MM_CHANNEL", "agents", environ=environ).strip().lstrip("~")]
+    project = (n.strip().lstrip("~").strip() for n in env("CB_AGENT_HOMES", environ=environ).split(","))
+    chans = [*(n for n in project if n), env("CB_AGENT_LOBBY", "agents", environ=environ).strip().lstrip("~")]
     names = [c.lower() for c in chans if c]
     listed = compose.nats_homes_from_env(environ)
     return bool(names) and all(c in listed for c in names)

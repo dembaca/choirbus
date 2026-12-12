@@ -329,7 +329,7 @@ def _channel_error(exc: httpx.HTTPStatusError, what: str) -> Exception:
 
 
 def channel_list(value: str) -> list[str]:
-    """CB_MM_PROJECT_CHANNEL as a list (ADR-002, RT-6.22): comma-separated names,
+    """CB_AGENT_HOMES as a list (ADR-002, RT-6.22): comma-separated names,
     each trimmed of blanks and a leading ~, empty and repeated ones dropped.
     The first is the home, the others guest channels joined at start."""
     names = (n.strip().lstrip("~").strip() for n in value.split(","))
@@ -338,7 +338,7 @@ def channel_list(value: str) -> list[str]:
 
 # The channels Mattermost puts every member into on joining the team: the bot
 # is in them only because the registrar added it to the team, so they are
-# guests only when CB_MM_PROJECT_CHANNEL names them (RT-6.22 step 1).
+# guests only when CB_AGENT_HOMES names them (RT-6.22 step 1).
 TEAM_DEFAULT_CHANNELS = frozenset({"town-square", "off-topic"})
 
 # How long the guest channels (memberships) are kept before they are read
@@ -410,7 +410,7 @@ class MattermostAdapter:
     team_name: str = "agents"
     channel_name: str = "agents"
     project_channel_name: str = ""
-    # CB_MM_PROJECT_CHANNEL entries 2..n (RT-6.22); a list given as
+    # CB_AGENT_HOMES entries 2..n (RT-6.22); a list given as
     # project_channel_name is split into the home and these.
     guest_channel_names: list[str] = field(default_factory=list)
     # Plan B piece 14a (nobot.py, RT-6.18 step 13): why this session holds no bot, kept for its
@@ -486,7 +486,7 @@ class MattermostAdapter:
 
     @property
     def project_channels(self) -> str:
-        """CB_MM_PROJECT_CHANNEL as configured, the home first: for the session file."""
+        """CB_AGENT_HOMES as configured, the home first: for the session file."""
         return ",".join(n for n in (self.project_channel_name, *self.guest_channel_names) if n)
 
     @property
@@ -543,8 +543,8 @@ class MattermostAdapter:
             register_url=reg.rstrip("/"),
             reg_secret=env("MM_REG_SECRET") or None,
             team_name=env("CB_MM_TEAM", "agents"),
-            channel_name=env("CB_MM_CHANNEL", "agents"),
-            project_channel_name=env("CB_MM_PROJECT_CHANNEL"),
+            channel_name=env("CB_AGENT_LOBBY", "agents"),
+            project_channel_name=env("CB_AGENT_HOMES"),
         )
 
     def _http(self) -> httpx.AsyncClient:
@@ -1080,10 +1080,10 @@ class MattermostAdapter:
 
     async def finish_session_setup(self) -> dict[str, Any]:
         """What session_start leaves undone: join the home and the guest
-        channels (CB_MM_PROJECT_CHANNEL, RT-6.22), empty the inbox.
+        channels (CB_AGENT_HOMES, RT-6.22), empty the inbox.
 
         Best effort — the bot is already registered, so a failure is reported,
-        never raised. The registrar only makes the bot a member of CB_MM_CHANNEL;
+        never raised. The registrar only makes the bot a member of CB_AGENT_LOBBY;
         without the join, posting to the project channel is a 403 even though
         reading it works. A guest channel that cannot be joined is reported
         once, here (guest_channels, guest_warning), and the session goes on.
@@ -1316,7 +1316,7 @@ class MattermostAdapter:
     ) -> str:
         """Resolve a channel name to its id.
 
-        Defaults to the work channel (project channel when set, else CB_MM_CHANNEL).
+        Defaults to the work channel (project channel when set, else CB_AGENT_LOBBY).
         Never creates a channel: a missing one is NotFound (Mattermost's 404, as
         an invalid name is its 400); one the bot may not see is NotAllowed.
         """
@@ -1832,7 +1832,7 @@ class MattermostAdapter:
         return False
 
     async def lobby_channel_id(self) -> str:
-        """CB_MM_CHANNEL's id (ADR-002: the lobby), by the id the host passed or by name."""
+        """CB_AGENT_LOBBY's id (ADR-002: the lobby), by the id the host passed or by name."""
         if _ID.fullmatch(env("CB_MM_CHANNEL_ID")):
             return env("CB_MM_CHANNEL_ID")
         return await self.get_channel_id(self.channel_name)
@@ -1844,9 +1844,9 @@ class MattermostAdapter:
     async def guest_channel_ids(self) -> set[str]:
         """The bot's guest channels (ADR-002, RT-6.22): every team channel it
         is a member of (open or private) other than its home, the lobby
-        (CB_MM_CHANNEL, lobby_ids), and other than the
-        team's default channels (TEAM_DEFAULT_CHANNELS) unless CB_MM_PROJECT_CHANNEL
-        names them. The CB_MM_PROJECT_CHANNEL entries 2..n are among them once joined. Kept GUEST_TTL_SEC and
+        (CB_AGENT_LOBBY, lobby_ids), and other than the
+        team's default channels (TEAM_DEFAULT_CHANNELS) unless CB_AGENT_HOMES
+        names them. The CB_AGENT_HOMES entries 2..n are among them once joined. Kept GUEST_TTL_SEC and
         forgotten on a membership event (forget_guests); raises when the
         memberships cannot be read."""
         now = time.monotonic()

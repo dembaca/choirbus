@@ -234,7 +234,7 @@ the names with their old spellings in
 | `CB_AUTH_ACCOUNT` | the tenant account, `BUS` in the example |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | the realm, its keys (`…/protocol/openid-connect/certs`) and the bus's client |
 | `CB_AUTH_APPROVER_GROUP` | the approvers' group |
-| `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_MM_CHANNEL`. Unset, a session without a bot gets no lobby over NATS and falls back to a Mattermost bot |
+| `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_AGENT_LOBBY`. Unset, a session without a bot gets no lobby over NATS and falls back to a Mattermost bot |
 | `CB_AUTH_ADMIN_LISTEN_ADDR`, `CB_AUTH_ADMIN_TLS_CERT_FILE`, `CB_AUTH_ADMIN_TLS_KEY_FILE` | the channel directory's admin listener and its certificate (without one, a loopback address only) |
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group |
 | `CB_AUTH_MEMBER_GROUP` | **required since 0.118.0** (unset, the login service does not start): the Keycloak group of everyone who may use the bus, as the group mapper writes it (with or without a leading `/`; the group mapper's claim is `CB_AUTH_APPROVER_CLAIM`, default `groups`). A token without it gets no credential for an agent (`login: not a member of the bus's group`) and no console route; take someone out of the bus by taking them out of this group (or out of Keycloak) |
@@ -670,7 +670,7 @@ the system's CAs plus your private CA, never the private CA alone: the variable 
 everything the session starts, so uv fetching packages reads it too, and with only
 the private CA in it the first `uv sync` fails at PyPI with `UnknownIssuer`) where the
 console's certificate comes from a private CA, the person's own
-`CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
+`CB_TRUSTED_HUMANS` and, per project, their `CB_AGENT_HOMES` when it is not
 the installation's default. `CB_HOST`, which 0.112.0 and 0.113.0 took in place of the
 addresses, refuses the start since 0.114.0: a person who set it removes it and joins
 ([RT-6.49](arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
@@ -681,8 +681,8 @@ addresses, refuses the start since 0.114.0: a person who set it removes it and j
 |---|---|
 | `CB_MM_CHAT_URL` | `https://chat.example.test` |
 | `CB_MM_TEAM` | `example-team` |
-| `CB_MM_CHANNEL` | `agents`, the lobby, equal to `CB_AUTH_LOBBY` |
-| `CB_MM_PROJECT_CHANNEL` | their home, `payments-dev` (per project) |
+| `CB_AGENT_LOBBY` | `agents`, the lobby, equal to `CB_AUTH_LOBBY` |
+| `CB_AGENT_HOMES` | their home, `payments-dev` (per project) |
 | `CB_NATS_HOMES` | every channel of their session, `payments-dev,agents` |
 | `CB_NATS_URL` | `tls://nats.example.test:4222` |
 | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
@@ -729,8 +729,8 @@ else of the table above but what the console leaves out.
    | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | `CB_RECORD_SIGNERS` (served under the form's label `MM_REGISTRAR_KEYS`, so the fingerprint did not change with the rename, #671) | the entry `bridge-keygen` printed |
    | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` | `https://chat.example.test` |
    | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` | `example-team` |
-   | `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_MM_CHANNEL` | `agents` |
-   | `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_MM_PROJECT_CHANNEL` | the installation's default home |
+   | `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_AGENT_LOBBY` | `agents` |
+   | `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | the installation's default home |
    | `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_NATS_HOMES` | `payments-dev,agents` |
    | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` | `bus-bridge` |
 
@@ -954,7 +954,7 @@ steps in this order; each says how to check it.
      one, comma-separated, before the change.
    - Check: `bus_info.settings.fingerprint_source` says `dns`, `settings.differs` is empty.
 5. **The console** after the bridge (chapter 8). It keeps serving `CB_MM_CHAT_URL`, `CB_MM_TEAM`,
-   `CB_MM_CHANNEL` and `CB_MM_BRIDGE_BOT` until 0.120.0, so the served settings and the fingerprint
+   `CB_AGENT_LOBBY` and `CB_MM_BRIDGE_BOT` until 0.120.0, so the served settings and the fingerprint
    do not change by this release.
 6. **The hosts:** update the plugin or the packages as the harness's adapter says
    ([adapters](../adapters/)); restart the sessions. **Hosts at 0.118.0 together with the login

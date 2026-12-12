@@ -8,10 +8,10 @@ sets it. From it:
 
 - the console's address, everything before ``/join``: ``hostsettings`` fetches its settings
   and compares the fingerprint (set by hand, the file's, or the TXT record);
-- the home, where none is set by hand: ``CB_MM_PROJECT_CHANNEL``, ahead of the default
+- the home, where none is set by hand: ``CB_AGENT_HOMES``, ahead of the default
   home the console serves; once the console's settings are applied, that home also runs over
   NATS (``nats_home``): with a join, the session's homes (home and guests from
-  ``CB_MM_PROJECT_CHANNEL``, set by the join, by hand or by the project) join
+  ``CB_AGENT_HOMES``, set by the join, by hand or by the project) join
   ``CB_NATS_HOMES``, which the console serves as a fixed list that a home made on the Homes
   page is not in (#318's walk, #814). The list is a pre-filter: the login service grants a
   home only to the directory's members (RT-6.39);
@@ -38,7 +38,7 @@ from . import config, joinfile, served
 RESPONSIBLE = "CB_RESPONSIBLE_HUMAN"
 TRUSTED = "CB_TRUSTED_HUMANS"
 OWNER = "CB_OWNER"
-HOME = "CB_MM_PROJECT_CHANNEL"
+HOME = "CB_AGENT_HOMES"
 NATS_HOMES = "CB_NATS_HOMES"
 NATS_URL = "CB_NATS_URL"
 # a channel's name as the bus takes it (natsbus.CHANNEL_RE, Go checkToken), lower case
@@ -62,7 +62,7 @@ class State:
     owner_from: str = ""                   # login, typed (the file), url (?owner=), preset (set by hand)
     file: str = ""                         # the join file's path
     unreadable: str = ""                   # why the file's place could not be looked at
-    home_applied: bool = False             # the URL's home became CB_MM_PROJECT_CHANNEL
+    home_applied: bool = False             # the URL's home became CB_AGENT_HOMES
     nats_home: bool = False                # nats_home added any of the session's homes to CB_NATS_HOMES
     notices: tuple[str, ...] = ()
     reason: str = ""                       # not empty: the gate is closed
@@ -210,7 +210,7 @@ def _session_homes(env: Mapping[str, str]) -> list[str]:
     """The homes nats_home may add. With a Mattermost bot (``CB_MM_BOT_TOKEN``) only the home
     this join set, as before 0.117.1, so a host with a bot keeps a hand-set or project home on
     Mattermost. Without one (a corral sandbox, RT-6.18) every entry of
-    ``CB_MM_PROJECT_CHANNEL``, the home and the guests, whoever set it, read as
+    ``CB_AGENT_HOMES``, the home and the guests, whoever set it, read as
     client.channel_list reads it (comma-separated, a leading ~ dropped). A name that is no
     channel name (``NAME_RE``) is never added."""
     s = _state
@@ -227,7 +227,7 @@ def nats_home(environ: MutableMapping[str, str] | None = None) -> None:
     on the Homes page is not in, so its session would stay on Mattermost and start no NATS
     login (RT-6.51 step 6; #814). With a usable join (the join file or ``CB_JOIN_URL`` read,
     the gate open) and a NATS address, the homes of ``_session_homes`` that the list does not
-    name are appended to it; the lobby only where ``CB_MM_PROJECT_CHANNEL`` names it. Without
+    name are appended to it; the lobby only where ``CB_AGENT_HOMES`` names it. Without
     a join nothing is added. The list is a pre-filter: the login service grants a home only to
     the directory's members (RT-6.39)."""
     env = os.environ if environ is None else environ

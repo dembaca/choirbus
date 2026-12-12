@@ -111,7 +111,7 @@ type Hello struct {
 	Home   string   `json:"home,omitempty"`
 	Guests []string `json:"guests,omitempty"`
 	Lobby  bool     `json:"lobby,omitempty"`
-	// LobbyName is the channel the session calls its lobby (#428): CB_MM_CHANNEL on its side.
+	// LobbyName is the channel the session calls its lobby (#428): CB_AGENT_LOBBY on its side.
 	// It only names a mismatch with this service's CB_AUTH_LOBBY in the log; what is granted
 	// stays this service's channel.
 	LobbyName string `json:"lobby_name,omitempty"`

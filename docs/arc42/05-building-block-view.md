@@ -90,7 +90,7 @@ chat adapter swaps `a2a` and `symbols` together. What the channel shows stays as
 was, byte for byte.
 
 **Port.** `ChatPort` covers who and where (the bot's token and session, the
-work channel, the names of `CB_MM_CHANNEL` (the lobby while a project channel is
+work channel, the names of `CB_AGENT_LOBBY` (the lobby while a project channel is
 the home, else the home) and of the project channel (`channel_name`,
 `project_channel_name`), permalink base, `get_me`, `account_created`, `work_channel_id`, `join_channel`, `get_channel`, `get_channel_id`,
 `channel_header`, `set_channel_header`, `lobby_channel_id`, `guest_channel_ids`,

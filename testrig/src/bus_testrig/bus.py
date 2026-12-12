@@ -103,7 +103,7 @@ def _clean_env(base_url: str, token: str, state_dir: str) -> dict[str, str]:
         "CB_MM_CHAT_URL": base_url,
         "CB_MM_BOT_TOKEN": token,
         "CB_MM_TEAM": "agents",
-        "CB_MM_CHANNEL": "agents",
+        "CB_AGENT_LOBBY": "agents",
         "CB_CHANNEL_PUSH": "0",
         "PYTHONPATH": str(MCP / "src"),
         "XDG_STATE_HOME": state_dir,

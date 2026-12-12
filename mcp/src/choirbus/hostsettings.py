@@ -44,7 +44,7 @@ FINGERPRINT_ENV = "CB_SETTINGS_FINGERPRINT"
 ANSWER_ENTRY = "served_answer"
 CONFIRMED_ENTRY = "served_confirmed"
 # the five served values outside the fingerprint: followed at the next start, named in `changed`
-OTHERS = tuple(n for n in served.SERVED if n not in served.FINGERPRINTED)
+OTHERS = tuple(n for n in served.SERVED if n not in served.FINGERPRINTED and n not in served.OLD_LABELS)
 TLS_ONLY = dnsfp.TLS_ONLY
 LOOKUP_PAUSES = (1.0, 2.0)  # the TXT lookup is tried 3 times at a start: pauses between the tries
 LOOKUP_STEP = ("restart the session; the lookup is tried 3 times at each start; an operator can "

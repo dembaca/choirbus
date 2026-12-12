@@ -96,7 +96,7 @@ def test_the_list_names_the_home_first_then_the_guests(monkeypatch):
     assert channel_list(" ~home , guest-a,,home, guest-b ") == ["home", "guest-a", "guest-b"]
     assert channel_list("") == []
     monkeypatch.setenv("CB_MM_CHAT_URL", "https://mm.example")
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL", "home, guest-a,guest-b")
+    monkeypatch.setenv("CB_AGENT_HOMES", "home, guest-a,guest-b")
     c = MattermostAdapter.from_env()
     assert c.work_channel_name == "home" and c.project_channel_name == "home"
     assert c.guest_channel_names == ["guest-a", "guest-b"]

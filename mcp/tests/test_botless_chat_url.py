@@ -25,8 +25,8 @@ def botless(monkeypatch):
     monkeypatch.delenv("CB_MM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("MM_REGISTER_URL", raising=False)
     monkeypatch.delenv("CB_RECORDS_URL", raising=False)
-    monkeypatch.setenv("CB_MM_CHANNEL", "agents")
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL", "home")
+    monkeypatch.setenv("CB_AGENT_LOBBY", "agents")
+    monkeypatch.setenv("CB_AGENT_HOMES", "home")
     monkeypatch.setenv("CB_NATS_HOMES", "home,agents")
     sent: list[str] = []
 

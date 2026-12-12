@@ -817,7 +817,7 @@ async def test_a_fatal_port_is_the_same_as_none(w: World, caplog: pytest.LogCapt
 async def test_compose_registers_a_home_it_could_not_build_a_port_for(
         monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     monkeypatch.setenv("CB_MM_CHAT_URL", "https://chat.example")
-    monkeypatch.setenv("CB_MM_CHANNEL", "agents")
+    monkeypatch.setenv("CB_AGENT_LOBBY", "agents")
     monkeypatch.setenv("CB_NATS_HOMES", "agents")
     monkeypatch.setenv("CB_NATS_URL", "tls://nats.example:4222")  # no login
     with caplog.at_level(logging.ERROR):

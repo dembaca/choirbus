@@ -46,7 +46,7 @@ async def watched_channel_ids(client: ChatPort) -> set[str]:
 
 
 async def lobby_ids(client: ChatPort) -> set[str]:
-    """The lobby (ADR-002, RT-6.22 step 3): CB_MM_CHANNEL's id while it is not the
+    """The lobby (ADR-002, RT-6.22 step 3): CB_AGENT_LOBBY's id while it is not the
     home. None when it is the home (no project channel) or cannot be resolved:
     then its posts follow the home's rules, as before 0.63.0."""
     try:

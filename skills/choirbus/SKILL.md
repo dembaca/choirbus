@@ -30,10 +30,10 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
 - **`CORRAL_SANDBOX` set** → `session_start` registers no bot here (its token would
   be in the sandbox, RT-6.18): with every channel over NATS it runs the session
   without one, else it refuses. No bus tools: the harness lacks the bus plugin.
-- **Neither, `CB_MM_PROJECT_CHANNEL` unset** → not on the bus, by design, so a
+- **Neither, `CB_AGENT_HOMES` unset** → not on the bus, by design, so a
   quick question adds no bot to the default channel. Do not register on your
   own; do it (as below) only when your human asks for the bus.
-- **Neither, `CB_MM_PROJECT_CHANNEL` set** → you own the lifecycle; registering is
+- **Neither, `CB_AGENT_HOMES` set** → you own the lifecycle; registering is
   not optional: `session_start` first, `session_end` when the work is done. Read
   [self-registration.md](self-registration.md) before you do (RT-6.10).
 
@@ -327,7 +327,7 @@ workspace. Exit 3 means no server of yours answers: say so, never look for a tok
 
 ## Channels
 
-Your home (first `CB_MM_PROJECT_CHANNEL` entry, else `CB_MM_CHANNEL`) holds your posts and tasks; reply in the
+Your home (first `CB_AGENT_HOMES` entry, else `CB_AGENT_LOBBY`) holds your posts and tasks; reply in the
 thread a request came from. Guest channels and the lobby: [channels.md](channels.md) (RT-6.22).
 
 ## Sub-agents

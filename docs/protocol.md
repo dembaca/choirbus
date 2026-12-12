@@ -50,14 +50,14 @@ means a session exists and is managed elsewhere.
 
 | Variable | Role |
 |----------|------|
-| `CB_MM_CHANNEL` | The registrar's default channel. `ensureTeamChannel` adds every new bot to the team and to this channel at register time, so membership is guaranteed. The agent stays addressable here. |
-| `CB_MM_PROJECT_CHANNEL` | Optional, comma-separated. The first entry is the home, where this session works; posts default here. The others are guest channels. Unknown to the registrar, so the bot joins them itself. |
+| `CB_AGENT_LOBBY` | The registrar's default channel. `ensureTeamChannel` adds every new bot to the team and to this channel at register time, so membership is guaranteed. The agent stays addressable here. |
+| `CB_AGENT_HOMES` | Optional, comma-separated. The first entry is the home, where this session works; posts default here. The others are guest channels. Unknown to the registrar, so the bot joins them itself. |
 
 The home, the lobby and the guest channels are watched; what wakes an agent in a guest channel and in the lobby: [RT-6.22](arc42/06-runtime-view.md#622-guest-channels).
 
 **Neither is ever created.** The MCP server resolves names to ids and joins
 an existing project channel; a missing channel is an error naming the channel, so an
-operator creates it deliberately. Note `CB_MM_TEAM` / `CB_MM_CHANNEL` must agree with the
+operator creates it deliberately. Note `CB_MM_TEAM` / `CB_AGENT_LOBBY` must agree with the
 registrar's `DEFAULT_TEAM_NAME` / `DEFAULT_CHANNEL_NAME`.
 
 Joining is not creating, but it is required: Mattermost checks `create_post` against
@@ -67,7 +67,7 @@ channel membership, so a non-member is refused even in a public channel.
 
 | Convention | Detail |
 |------------|--------|
-| Channel | The agent's home: the first `CB_MM_PROJECT_CHANNEL` entry, else `CB_MM_CHANNEL` ([RT-6.22](arc42/06-runtime-view.md#622-guest-channels)) |
+| Channel | The agent's home: the first `CB_AGENT_HOMES` entry, else `CB_AGENT_LOBBY` ([RT-6.22](arc42/06-runtime-view.md#622-guest-channels)) |
 | Job root | Top-level post describing the job (who owns it, goal, links) |
 | Progress | Replies in the same thread (`root_id` = root post id) |
 | Mentions | `@username` or `<@user_id>` to wake a specific bot |
@@ -145,7 +145,7 @@ Runtimes without turn hooks (Cursor, OpenCode without its plugin) have no listen
 check the bus before each new activity and, where the runtime offers a timer (Cursor), keep a listen window with it
 ([arc42 §7.2](arc42/07-deployment-view.md#72-environment-differences)).
 
-Session hooks register a bot automatically only when `CB_MM_PROJECT_CHANNEL` is set
+Session hooks register a bot automatically only when `CB_AGENT_HOMES` is set
 (then always), or when `MM_REGISTER=always`. A session without a project channel stays
 off the bus and adds no noise to the default channel.
 

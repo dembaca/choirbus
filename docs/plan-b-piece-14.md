@@ -228,7 +228,7 @@ memory only, so a restarted session takes whatever the bridge serves.
   every plan B piece, 1 to 13, switched on in every home's directory record
   (`authd dir planb`, RT-6.40 step 5), with gate 10's rights and config. A session
   that runs without a bot needs `CB_AUTH_LOBBY` on the login service set to its
-  `CB_MM_CHANNEL`: unset, the hello's lobby is not granted (the service logs
+  `CB_AGENT_LOBBY`: unset, the hello's lobby is not granted (the service logs
   `CB_AUTH_LOBBY is unset`, #428), and the session keeps its bot for the lobby.
   Piece 15 (the file ids on a person's post, RT-6.42 step 2) is no part of the
   flip: switch it on in a home only once every host there **and the bridge** run the

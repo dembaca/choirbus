@@ -656,7 +656,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # (the model reads that script's lines); the hash had not moved with #838 (the review ran two test files).
 # #844 (#812) changes no text the model reads.
 # #831 (B1, ADR-032 point 1): the instructions' corral sentence drops "and plan B piece" (every piece is on).
-_MODEL_TEXT_SHA256 = "b93697310dff8cf79cc712792ff43a849f98fd59744ca0aae62b23598b63a8d8"
+# #815: the home list and the lobby are CB_AGENT_HOMES and CB_AGENT_LOBBY in the skill and the MCP
+# instructions (the old CB_MM_ names are read until 0.120.0).
+_MODEL_TEXT_SHA256 = "d016ee76f81496e6a826a660674ce941a09994e5d514cbe5d7863a9597313a3c"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

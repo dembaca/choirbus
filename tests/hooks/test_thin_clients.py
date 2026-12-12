@@ -136,8 +136,8 @@ def test_poll_prints_new_posts_oldest_first(mm, run):
     assert {"user_id", "root_id", "create_at", "intent", "fyi", "gated"} <= set(lines[0])
     # The server names the channel it reads: the work channel when none is given.
     assert "polling channel=agents since_ms=1000" in r.stderr
-    assert "polling channel=proj-x " in run(POLL, "--once", CB_MM_PROJECT_CHANNEL="proj-x").stderr
-    r = run(POLL, "--once", "--channel", "proj-x", CB_MM_PROJECT_CHANNEL="proj-x")
+    assert "polling channel=proj-x " in run(POLL, "--once", CB_AGENT_HOMES="proj-x").stderr
+    r = run(POLL, "--once", "--channel", "proj-x", CB_AGENT_HOMES="proj-x")
     assert r.code == 0 and "polling channel=proj-x " in r.stderr
     r = run(POLL, "--once", "--channel", "o" * 26)  # a DM, say: not a channel the bus watches
     assert r.code == 1 and "HTTP 403" in r.stderr

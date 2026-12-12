@@ -1653,18 +1653,18 @@ async def test_the_pending_grant_is_served_while_it_waits_and_gone_after():
     assert lg.pending_line() is None
 
 
-BOTLESS = {"CB_NATS_HOMES": "home, guest, agents", "CB_MM_PROJECT_CHANNEL": "home,guest",
-           "CB_MM_CHANNEL": "agents"}
+BOTLESS = {"CB_NATS_HOMES": "home, guest, agents", "CB_AGENT_HOMES": "home,guest",
+           "CB_AGENT_LOBBY": "agents"}
 
 
 @pytest.mark.parametrize(("extra", "want"), [
     ({}, "host"),                                   # every channel listed, no bot: may run without one
     ({"CB_MM_BOT_TOKEN": "t"}, "ephemeral"),        # a bot handed in
     ({"CB_NATS_HOMES": "home, guest"}, "ephemeral"),  # the lobby not on NATS: a bot is needed
-    ({"CB_MM_PROJECT_CHANNEL": "", "CB_NATS_HOMES": "home"}, "ephemeral"),  # the lobby is the home, not on NATS
+    ({"CB_AGENT_HOMES": "", "CB_NATS_HOMES": "home"}, "ephemeral"),  # the lobby is the home, not on NATS
     ({"CB_LOGIN_NKEY": "ephemeral"}, "ephemeral"),  # an explicit setting wins
-    ({"CB_MM_CHANNEL": ""}, "host"),                # the lobby's default, agents, is listed
-    ({"CB_MM_PROJECT_CHANNEL": "~Home, ~guest"}, "host"),  # a leading ~ and case, as channel_list
+    ({"CB_AGENT_LOBBY": ""}, "host"),                # the lobby's default, agents, is listed
+    ({"CB_AGENT_HOMES": "~Home, ~guest"}, "host"),  # a leading ~ and case, as channel_list
 ])
 def test_the_nkey_store_defaults_to_host_without_a_bot(monkeypatch, extra, want):
     """RT-6.34 step 7 (the owner's go of 2026-11-29): unset, CB_LOGIN_NKEY is `host` for a session

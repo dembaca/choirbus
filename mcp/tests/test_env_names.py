@@ -83,12 +83,12 @@ def test_empty_counts_as_set_both_ways(monkeypatch):
 
 
 def test_an_unexpanded_placeholder_counts_as_unset(monkeypatch, caplog):
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL", "${CB_MM_PROJECT_CHANNEL}")
-    assert config.lookup("CB_MM_PROJECT_CHANNEL") is None and config.env("CB_MM_PROJECT_CHANNEL") == ""
+    monkeypatch.setenv("CB_AGENT_HOMES", "${CB_AGENT_HOMES}")
+    assert config.lookup("CB_AGENT_HOMES") is None and config.env("CB_AGENT_HOMES") == ""
     config.check()
     monkeypatch.setenv("MM_PROJECT_CHANNEL", "proj")
     with pytest.raises(config.EnvRefused):  # the placeholder is no value: the old name stands alone
-        config.env("CB_MM_PROJECT_CHANNEL")
+        config.env("CB_AGENT_HOMES")
 
 
 @pytest.mark.parametrize(("new", "old", "alias"), [
@@ -285,7 +285,9 @@ KEYS_A, KEYS_B = "kid1.AAAA", "kid2.BBBB"
 def test_record_signers_is_the_new_name_of_the_registrar_keys():
     assert config.spellings("CB_RECORD_SIGNERS") == ("CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS")
     assert config.NEW_NAME["MM_REGISTRAR_KEYS"] == "CB_RECORD_SIGNERS"
-    assert config.GRACE == frozenset() and config.REMOVED_SINCE == {"CB_RECORD_SIGNERS": "0.114.0"}
+    assert config.REMOVED_SINCE == {"CB_RECORD_SIGNERS": "0.114.0"}
+    # #815: the home list and the lobby are renamed with a grace release, until 0.120.0
+    assert config.GRACE == frozenset({"CB_AGENT_HOMES", "CB_AGENT_LOBBY"}) and config.GRACE_UNTIL == "0.120.0"
 
 
 def test_the_new_name_alone_is_read_without_a_word(monkeypatch, caplog):
@@ -393,8 +395,8 @@ def test_the_session_file_holds_both_names_and_reads_either(monkeypatch):
     data = session_file.parse(path)
     for new, value in (("CB_MM_CHAT_URL", info.url), ("CB_MM_BOT_TOKEN", SECRET),
                        ("CB_MM_BOT_USERNAME", "agent-proj"), ("CB_MM_BOT_USER_ID", "u" * 26),
-                       ("CB_MM_TEAM", "agents"), ("CB_MM_CHANNEL", "lobby"),
-                       ("CB_MM_PROJECT_CHANNEL", "home"), ("CB_SESSION_PID", str(os.getppid()))):
+                       ("CB_MM_TEAM", "agents"), ("CB_AGENT_LOBBY", "lobby"),
+                       ("CB_AGENT_HOMES", "home"), ("CB_SESSION_PID", str(os.getppid()))):
         for name in config.spellings(new):
             assert data[name] == value, name
     assert "MATTERMOST_URL" in data and "MATTERMOST_TOKEN" in data
@@ -455,3 +457,36 @@ def test_put_sets_the_new_name_and_drop_covers_every_name():
     env |= config.both("CB_MM_BOT_TOKEN", SECRET)
     config.drop("MM_BOT_TOKEN", env)
     assert env == {}
+
+
+# --- #815: the home list and the lobby, renamed in 0.118.0, their CB_MM_ names read until 0.120.0 --
+
+@pytest.mark.parametrize(("new", "old", "refused"), [
+    ("CB_AGENT_HOMES", "CB_MM_PROJECT_CHANNEL", "MM_PROJECT_CHANNEL"),
+    ("CB_AGENT_LOBBY", "CB_MM_CHANNEL", "MM_CHANNEL"),
+])
+def test_the_renamed_home_list_and_lobby_keep_their_cb_mm_names_until_0_120_0(monkeypatch, caplog, new, old, refused):
+    monkeypatch.setattr(config, "_warned", set())
+    assert config.spellings(new) == (new, old, refused)
+    monkeypatch.setenv(old, "secret-name")
+    with caplog.at_level("WARNING"):
+        assert config.env(new) == "secret-name"   # the old name alone is read, with a notice
+    assert f"{old} is read only until 0.120.0, which refuses it: set {new} instead" in caplog.text
+    assert "secret-name" not in caplog.text
+    config.check()
+    monkeypatch.setenv(new, "other")
+    with pytest.raises(config.EnvConflict, match="are set to different values"):
+        config.env(new)
+    monkeypatch.setenv(new, "secret-name")        # equal: passes, with a notice that the old one can go
+    monkeypatch.setattr(config, "_warned", set())
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        assert config.env(new) == "secret-name"
+    assert f"{old} is read only until 0.120.0 and holds the same value as {new}" in caplog.text
+    # the `MM_` spelling was refused before the grace and stays so
+    monkeypatch.delenv(old)
+    monkeypatch.delenv(new)
+    monkeypatch.setenv(refused, "x")
+    with pytest.raises(config.EnvRefused, match=f"{refused} is no longer read since 0.106.0; set {new} instead"):
+        config.env(new)
+    assert config.known(old) and old in config.NEW_NAME
