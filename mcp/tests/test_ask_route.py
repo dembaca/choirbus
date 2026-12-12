@@ -226,7 +226,7 @@ async def test_without_a_kept_switch_no_post_is_read_and_the_default_stands():
     assert c.calls == []
     assert await askroute.observe(c, c.posts[0], BOT) is True
     assert await askroute.mode(c, BOT) == ("coordinator", SWITCH)
-    assert c.calls == [("thread", SWITCH)] or all(call[0] != "posts" for call in c.calls)
+    assert all(call[0] != "posts" for call in c.calls)
 
 
 @pytest.mark.asyncio

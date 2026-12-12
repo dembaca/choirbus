@@ -141,10 +141,6 @@ def _iso(ms: int) -> str:
     return time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(ms / 1000))
 
 
-def _at(post: Post) -> int:
-    return post.edit_at or post.create_at
-
-
 NO_KEYS = ("no valid signing key in CB_RECORD_SIGNERS (unset or broken) and records only in this home: "
            "a pinned post mandates nothing, so none holds")
 OTHER_HOME = ("the crown of ~{home} is another home's: its holder is known here only from the "

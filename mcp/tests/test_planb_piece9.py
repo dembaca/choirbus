@@ -104,6 +104,19 @@ async def test_nothing_of_the_status_goes_to_mattermost(
     assert calls == [] and world.inner.status is before
 
 
+async def test_a_session_without_a_mirror_shows_nothing_and_writes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.6 step 1 (ADR-032, #831): no NATS side, no status: the server writes none to
+    Mattermost either, and its presence states none."""
+    import fakes
+    monkeypatch.setattr(lease, "status_mirrored", fakes.REAL_MIRRORED)
+    monkeypatch.setattr(lease, "_nats_source", None)
+    inner = FakeBus(FakeRegistrar())
+    inner.registrar.session = inner.registrar.info
+    await lease.set_status(inner, "working", "proj")  # type: ignore[arg-type]
+    assert not lease.status_mirrored(inner.work_channel_name)
+    assert lease.presence_shown() is None and inner.status is None
+
+
 async def test_the_crown_is_stated_apart_and_the_bridge_decides_it(
         world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 3: the mirror's 👑 is `crown`, never the emoji or a `coordinator` head; the
@@ -269,12 +282,8 @@ def test_the_lines_since_541_are_the_ones_the_bridge_writes() -> None:
     vector = json.loads(CHOIRBUS_LINES.read_text(encoding="utf-8"))
     assert vector["lines"] and len(vector["linked"]) == len(vector["lines"])
     for case in vector["lines"]:
-        assert lease.bus_line(case["coordinator"], _mandate_of(case), custom=case["custom"]) == case["line"]
-    for case in vector["linked"]:
-        origin = served.console_origin(case["console"])
-        assert origin is not None
-        link = served.console_link(origin, case["home"])
-        assert lease.bus_line(case["coordinator"], _mandate_of(case), custom=case["custom"], link=link) == case["line"]
+        if case["custom"]:  # this server sends the custom mark and no link; the bridge's test reads the rest
+            assert lease.bus_line(case["coordinator"], _mandate_of(case)) == case["line"]
 
 
 def test_the_console_address_rule_is_the_bridges() -> None:

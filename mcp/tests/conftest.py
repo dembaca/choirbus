@@ -182,7 +182,14 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # shows what the presence states, as the bridge would.
     import fakes
     monkeypatch.setattr(fakes, "ACTIVE", None)
-    monkeypatch.setattr(_lease, "status_mirrored", lambda name: True)
+    real_mirrored = _lease.status_mirrored
+    fakes.REAL_MIRRORED = real_mirrored
+
+    def mirrored(name):
+        # With a NATS side the real rule; a test with only the chat fake has the fake show it.
+        return real_mirrored(name) if _lease._nats_source is not None else fakes.ACTIVE is not None
+
+    monkeypatch.setattr(_lease, "status_mirrored", mirrored)
     real_show = _lease._show_by_bridge
 
     def show(shown):

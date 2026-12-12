@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import CHANNEL, ME, PROJECT, ROOT, VSEG, presence_of
+from conftest import CHANNEL, ME, PROJECT, ROOT, presence_of
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"

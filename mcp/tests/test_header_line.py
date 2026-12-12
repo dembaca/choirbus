@@ -94,16 +94,13 @@ def _no_mandate() -> None:
 
 def test_the_line_per_mode_and_mandate():
     """RT-6.6 step 7, RT-6.25, RT-6.26: both facts always shown, the mandate with
-    its end (RT-6.26 step 3) or without one; the custom emoji or its stand-in;
-    the words a link only when one is given."""
-    assert lease.bus_line(custom=False) == DIRECT
-    assert lease.bus_line() == _line(mark=":choirbus:")
-    assert lease.bus_line(True, custom=False) == COORD
-    assert lease.bus_line(mandate=("hub", END), custom=False) == _line(delegation=HUB_UNTIL)
-    assert lease.bus_line(mandate=("hub", 0), custom=False) == _line(delegation=f"{CROWN} of ~hub")
+    its end (RT-6.26 step 3) or without one; the custom mark and no link (the bridge sets
+    both from its own settings)."""
+    assert lease.bus_line() == SENT
+    assert lease.bus_line(True) == SENT_COORD
+    assert lease.bus_line(mandate=("hub", END)) == _line(delegation=HUB_UNTIL, mark=":choirbus:")
+    assert lease.bus_line(mandate=("hub", 0)) == _line(delegation=f"{CROWN} of ~hub", mark=":choirbus:")
     assert lease.bus_line(True, ("hub", END)) == _line("coordinator", HUB_UNTIL, ":choirbus:")
-    link = "https://console.example.com/?group=home&open=work"
-    assert lease.bus_line(link=link) == _line(mark=":choirbus:", link=link)
 
 
 def test_the_old_form_of_a_line_has_the_same_facts():

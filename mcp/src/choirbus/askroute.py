@@ -80,7 +80,7 @@ WAIT_MIN = 15
 KIND = "ask_route"
 # The server's own fyi when it posted a queued ask (RT-6.11 step 2).
 POSTED = "ask_posted"
-# How far back a server looks for the newest switch without a stored one.
+# How many posts of the home `_confirm` reads to see whether the signed switch was acknowledged.
 READ_POSTS = 200
 ENV_SOURCE = "env"
 

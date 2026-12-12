@@ -1040,7 +1040,7 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
     if _NO_TAKE_WORDS.search(label):
         label = ""
 
-    until, reachable, presence, named = now + lease, True, "online", ""
+    until, reachable, named = now + lease, True, ""
     if state == "listening":
         if not label.isdigit():
             raise ValueError("listening needs the window's end as epoch seconds")
@@ -1059,7 +1059,7 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
     elif state == "bus":
         emoji, text, named = a2a.status_emoji(StatusMark.BUS), "on the bus", label
     else:
-        presence, emoji, text = "offline", "", ""
+        emoji, text = "", ""
     # ADR-007 amendment step 1: an agent that would be reachable but shows no
     # sign is silent, shown with the 💤 every plugin reads as not reachable.
     since = _silent(uid, state)
@@ -1144,7 +1144,7 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
         head = base_text if mirrored and crowned else text
         text = status_text(head, named, usage.segments(), client.work_channel_name,
                            version=release.segment(),
-                           link="" if mirrored else _nats_link() if _nats_link else "")
+                           link="")
         usage.shown()
     if coord is not None and coord.is_file():
         # The beat records the home too (ADR-002, #258): a file from before has none.
@@ -2769,14 +2769,13 @@ def _mandate_end(end_ms: int) -> str:
     return time.strftime('%Y-%m-%d %H:%MZ', time.gmtime(end_ms / 1000))
 
 
-def bus_line(coordinator: bool = False, mandate: tuple[str, int] | None = None, *,
-             custom: bool = True, link: str = "") -> str:
-    """The bus part (RT-6.6 step 7): the mark (`custom`: the custom emoji, else the bus
-    symbol), the words (a link to `link` when one is given), the ask mode (RT-6.25) and
-    the mandate that holds here, as (named home, end in epoch ms; RT-6.26 step 3), or
-    `none`. Both facts are always shown. Display only: no server reads it for a decision."""
-    mark = a2a.custom_symbol(Mark.HEADER) if custom else a2a.symbol(Mark.HEADER)
-    words = f"[{HEADER_WORDS}]({link})" if link else HEADER_WORDS
+def bus_line(coordinator: bool = False, mandate: tuple[str, int] | None = None) -> str:
+    """The bus part (RT-6.6 step 7), as it goes to the bridge: the custom mark, the words
+    without a link (the bridge sets mark and link from its own settings), the ask mode
+    (RT-6.25) and the mandate that holds here, as (named home, end in epoch ms; RT-6.26
+    step 3), or `none`. Both facts are always shown. Display only: no server reads it for
+    a decision."""
+    mark, words = a2a.custom_symbol(Mark.HEADER), HEADER_WORDS
     delegation = "none"
     if mandate is not None:
         home, end_ms = mandate

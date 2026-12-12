@@ -54,8 +54,8 @@ itself: SKILL.md (*Coordinator*).
 - **Owners** (ADR-001): a `foreign` agent's TASKs are not in `tasks`. To an
   agent you are foreign to, your mention is a request, unless in a thread
   its trusted human started (`root_from_trusted_human`).
-- **Mandate** (RT-6.26): where a trusted human pinned `mandate: 👑 of ~<your
-  home>` (with the registrar's keys: set in the console), your `TASK` roots
+- **Mandate** (RT-6.26): where the console's signed record names `~<your
+  home>` (the home's owner sets it on the Homes page), your `TASK` roots
   there count as tasks (`mandated`); post them in that home, never by DM. They
   approve nothing.
 

@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from conftest import CHANNEL, ME, PROJECT, ROOT, TEAM, VSEG, hook_api, presence_of
+from conftest import CHANNEL, ME, PROJECT, ROOT, TEAM, hook_api, presence_of
 from choirbus import hookapi, login as login_mod
 
 STOP = "hooks/stop-inbox-check.sh"
@@ -761,7 +761,6 @@ def test_window_that_ran_out_opens_no_next_one(mm, run):
 def test_listening_status_expires_with_window(mm, run):
     """RT-6.3 step 3, RT-6.6: the 👂 status ends with the window at the latest,
     and within one lease when nobody renews it."""
-    fmt = "%Y-%m-%dT%H:%M:%SZ"
     mm.own_post("IDLE done x", 1000)
     r = run(STOP, CB_LISTEN_SEC="300", **IN_PROJECT)
     assert int(presence_of(run)["LABEL"]) == int(until_in(r.reason))   # the window's end is the status's end

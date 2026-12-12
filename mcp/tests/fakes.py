@@ -44,6 +44,8 @@ WORK = "c" * 26
 
 # The chat the status of the running test is shown on (see conftest: _show_by_bridge).
 ACTIVE: FakeChat | None = None
+# lease.status_mirrored as it is (conftest swaps it for tests that have only the chat fake).
+REAL_MIRRORED: Any = None
 
 
 class FakeChat:
