@@ -66,6 +66,12 @@ type Config struct {
 	PersonClient string
 	// Realm answers the orphan check; nil: its routes answer 501.
 	Realm Persons
+	// Enrol writes the directory entry of a console person the directory does
+	// not know yet, as an agent's login writes it (RT-6.43 step 1; the callout's
+	// EnrolMember). It is called only for a token that passed the bus's member
+	// group and the realm role; nil: such a person stays unknown until an agent
+	// of theirs logs in.
+	Enrol func(ctx context.Context, id token.Identity) error
 	// A person's own homes (ADR-023): how many one person owns (0: creating
 	// is off), how long a retired home still counts, the plan B pieces a new
 	// home starts with and the chat products a person may bind.
@@ -327,7 +333,10 @@ func (h *handler) outsideRule(ctx context.Context, id token.Identity) (string, e
 	if _, _, known, err := h.store.Identity(ctx, id.Subject); err != nil {
 		return "", err
 	} else if !known {
-		return "the directory does not know you yet: log an agent in once", nil
+		why, err := h.enrol(ctx, id)
+		if why != "" || err != nil {
+			return why, err
+		}
 	}
 	sub, state, err := h.store.ResolveName(ctx, "mattermost", id.Owner)
 	switch {
@@ -341,6 +350,25 @@ func (h *handler) outsideRule(ctx context.Context, id token.Identity) (string, e
 		return "your chat account is not bound to this login", nil
 	}
 	return "", nil
+}
+
+// enrol writes the entry of a member the directory does not know yet, on their
+// first person route (RT-6.50 step 1): a member who has no home yet cannot log an
+// agent in (#863), so the console is where they start. "" and nil when they are
+// known now; without Enrol, or when the entry is refused, the reason.
+func (h *handler) enrol(ctx context.Context, id token.Identity) (string, error) {
+	if h.cfg.Enrol == nil {
+		return "the directory does not know you yet: log an agent in once", nil
+	}
+	err := h.cfg.Enrol(ctx, id)
+	switch {
+	case err == nil:
+		return "", nil
+	case errors.Is(err, token.ErrDirectory):
+		return "", err
+	}
+	h.cfg.Log.Info("a console person was not enrolled", "sub", id.Subject, "owner", id.Owner, "why", err.Error())
+	return "the directory cannot enrol you: " + err.Error(), nil
 }
 
 func (h *handler) isAdmin(id token.Identity) bool {

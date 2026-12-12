@@ -616,6 +616,9 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 			HomesBridges: s.HomesBridges,
 			Rooms:        mgr} // mgr is never nil here, so no typed nil in the interface
 		withPerson(&acfg, pv, s.Callout.Console.ClientID)
+		if pv != nil {
+			acfg.Enrol = svc.EnrolMember // a member's first console route enrols them (RT-6.50 step 1)
+		}
 		h, err := newAdmin(acfg, s, v, dir)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrConfig, err)

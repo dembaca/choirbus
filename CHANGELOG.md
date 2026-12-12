@@ -147,6 +147,12 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Fixed
 
+- **A member of the bus's group who has no home yet can open the console** (release blocker found
+  by the quick start smoke, row 14): the console took only a person the directory already knew,
+  but a member without a home cannot log an agent in (#863), so nobody could start. The first
+  person route of such a member now writes their directory entry, as an operator's console login
+  does (the realm role, a usable name, the emergency brake, the account index; a refusal writes
+  nothing and says why); a token outside the group never reaches it (RT-6.50 step 1).
 - **Three release blockers from the first smoke run of 0.118.0** (#856):
   - **An admin-created home with an owner has the owner as its member.** `PUT
     /v1/directory/channels/<name>` with `If-None-Match: *` and an `owner` (`authd dir create

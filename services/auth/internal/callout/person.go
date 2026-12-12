@@ -434,6 +434,23 @@ func (s *Service) enrolPerson(ctx context.Context, dir Persons, id token.Identit
 	return anchor, tok, nil
 }
 
+// EnrolMember writes the directory entry of a member who comes to the console
+// and is not known yet, as their first agent login would (RT-6.43 step 1,
+// RT-6.50 step 1): the admin API calls it on a console person's first route, for
+// a token it has already checked against the bus's member group. A member
+// without a home cannot log an agent in (ErrNoHome, #863), so the console is where
+// they start. The same checks as an operator's login (enrolPerson): the realm
+// role, a usable name, the brake, the account index; nothing is written for a
+// refusal. Without the console's path (SetPersons) it refuses.
+func (s *Service) EnrolMember(ctx context.Context, id token.Identity) error {
+	h := s.personHooks()
+	if h.dir == nil {
+		return ErrPersonPath
+	}
+	_, _, err := s.enrolPerson(ctx, h.dir, id)
+	return err
+}
+
 // personAllowed: the operator group names the console's operators (ErrNotOperator), and an
 // operator is first one of the bus's members (CB_AUTH_MEMBER_GROUP, ErrNotMember, ADR-032 point 3).
 func (s *Service) personAllowed(id token.Identity) error {
