@@ -895,40 +895,95 @@ removed`, a host that ran the old host login before plan B removes them by hand:
 says none is found) or `secret-tool clear service mm-agent-bus-login` (Linux). The new
 service, `choirbus-login`, stays as it is.
 
-### Updating to 0.118.0: the core without Mattermost (the lab's steps)
+### Upgrading to 0.118.0: the core without Mattermost
 
 From 0.118.0 plan B is the only plan ([ADR-032](arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)):
-no host holds a Mattermost bot or token, and the login service asks Mattermost nothing.
-Keycloak and the directory's membership decide who logs in; only the bridge still talks
-to Mattermost. Do these after the release, in this order:
+the login service asks Mattermost nothing, the directory's switches are gone, and only the
+bridge still talks to Mattermost about people. **Keycloak and the directory now decide who
+logs in** (a new required group, step 1), so an offboarding happens in the realm. The release's
+`Needs:` lines are the short form of this list ([which release is out, and what it needs
+(RT-6.30)](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)). Do the
+steps in this order; each says how to check it.
 
-1. **Update as under *Updating*:** the login service before the bridge (the bridge reads
-   the identity record the login service now publishes), then the console, then the hosts.
-   Hosts before 0.118.0 keep working until 0.120.0: the login service keeps writing the
-   plan B record with every piece on for them.
-   Piece 15 (the file ids in a person's post) is then on in every home: a host or bridge that
-   does not know piece 15 reads *every* piece as off (RT-6.39 step 5), so no host or bridge
-   before 0.107.0 may be left when you update the login service.
-   The same holds for a home the bridge carries: a person's post names its files' ids whenever
-   the bridge's file handler is wired, and a host before 0.107.0 drops such a post. Set
-   `CB_BRIDGE_MM_ADMIN_TOKEN_FILE` on the bridge: without it no person's post is carried, since
-   the proof of the account binding is always required.
-2. **Check every home has a binding and an owner** (`authd dir show <home>`). A home with
-   no plan B record of its own is no longer a trap; the switches are not read at all.
-3. **Retire the homes `nats-pilot`, `agents-stats` and `agent-playground`** on the console's
-   Homes page (or `authd dir retire <home> --yes`): they leave every served list, and their
-   Mattermost channels are archived by the bridge.
-4. **Remove the Mattermost settings from the login service:** `CB_AUTH_MM_URL`,
-   `CB_AUTH_MM_TEAM`, `CB_AUTH_MM_TOKEN_FILE` and the other settings
-   [`docs/env-names.md`](env-names.md) lists as removed; the service refuses to start
-   while one is set. Keep them on the bridge, which owns everything Mattermost.
-5. **Remove the Mattermost settings from the hosts:** `CB_MM_BOT_TOKEN` and the other
-   removed names (same list); a host that still sets one refuses the start. What the
-   console still serves for older hosts is ignored by a 0.118.0 host.
-6. **Offboard in Keycloak.** A person deactivated or made a guest only in Mattermost is no
-   longer refused at the next login. Disable the identity in the realm, or remove the
-   person from the directory's homes; the [emergency brake](../services/auth/README.md#auth-callout-internalcallout) still holds a person
-   by identity. The bridge still refuses to carry the posts of an account it cannot prove.
+1. **Keycloak: a group for the bus's members, and its mapper** (chapter 3).
+   - Make a group, for example `bus-members`, and put in it everyone who may use the bus:
+     the people whose agents log in, and every console operator.
+   - The group membership mapper (claim `groups`, [chapter 3](#3-keycloak-everything-the-bus-needs-in-one-place))
+     must write it into the access token of **both clients**, the bus's (`agent-bus`) and the
+     console's (`choirbus-console`). A client without the mapper gives no group, and its logins
+     are refused after step 2.
+   - Check: decode a device-login token of a person in the group: `groups` names it.
+2. **The login service** ([its settings](../services/auth/README.md#configuration)):
+   - Set `CB_AUTH_MEMBER_GROUP` to that group, as the mapper writes it (with or without a
+     leading `/`, the same rule as for the approvers' group). **Without it the login service
+     does not start.**
+   - Remove its Mattermost settings: `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM`,
+     `CB_AUTH_MM_TOKEN_FILE`, `CB_AUTH_NAME_BINDING` and `CB_AUTH_HOMES_PLANB` (the list is
+     in [env-names.md](env-names.md)); each, set, refuses the start in one line naming it.
+     The service's Mattermost token is no longer needed; keep the bridge's.
+   - Update it **before the bridge**: it publishes the identity records the bridge now reads.
+   - **Before updating it, check that every person whose agents log in has a home:** an agent's
+     login that is granted no home at all is refused (`login: no home granted; …`) before anything
+     is written. `authd dir ls` shows each home's members; a person with none makes one on the
+     console's Homes page or is added to one.
+   - Check: its log shows the start without a refusal; a person outside the group is refused
+     with `login: not a member of the bus's group`.
+3. **The bridge** (chapter 6):
+   - Set `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, together with `CB_BRIDGE_MM_BOT_PREFIX` (the bridge
+     refuses to start with the one and not the other). The setting is optional for the start, but
+     the bridge proves which Mattermost account is which person with the token: **without it the
+     bridge starts, warns once and carries every person's post unnamed (`-`)**, so the agents
+     hear no named person.
+   - Its consumer is now `bridge_identity`: the bridge makes it itself at every start, the login
+     service only grants the right (hence the order below). The old `bridge_planb` and
+     `bridge_accounts` consumers are gone and can be deleted by hand.
+   - Update it after the login service and before the console.
+   - Check: a person's post in a home's channel reaches an agent with the person named, not `-`.
+4. **The record key and the settings' fingerprint** (chapter 10, step 4 to 7). Hosts that take
+   their settings from the console check the bridge's signed records against `CB_RECORD_SIGNERS`,
+   which the console serves from `CB_CONSOLE_SERVE_RECORD_SIGNERS`. If your console does not serve
+   the bridge's current key yet (a session's `bus_info.ask_mode.signed` stays `false`, and
+   `bus_info.settings.differs` names `MM_REGISTRAR_KEYS`, the old label of that list):
+   - take the public entry from the bridge's seed (`bridge-keygen`, chapter 6 step 3; the key id
+     in the bridge's log is the check) and set it as `CB_CONSOLE_SERVE_RECORD_SIGNERS`;
+   - the six values that decide whom a session believes include these keys, so the fingerprint
+     changes with them. **Publish both values in DNS** (`_choirbus.<the console's name>`, one
+     `v=cb1 fp=…` record for the old fingerprint, one for the new), change the console, then
+     remove the old record. At most two `v=cb1` records at a time: a third keeps every host that
+     reads the record off the bus. Hosts with a fingerprint set by hand need the old and the new
+     one, comma-separated, before the change.
+   - Check: `bus_info.settings.fingerprint_source` says `dns`, `settings.differs` is empty.
+5. **The console** after the bridge (chapter 8). It keeps serving `CB_MM_CHAT_URL`, `CB_MM_TEAM`,
+   `CB_MM_CHANNEL` and `CB_MM_BRIDGE_BOT` until 0.120.0, so the served settings and the fingerprint
+   do not change by this release.
+6. **The hosts:** update the plugin or the packages as the harness's adapter says
+   ([adapters](../adapters/)); restart the sessions. **Hosts at 0.118.0 together with the login
+   service:** an older host loses the approver flag and the person binding, since the account
+   records are gone. A host before 0.107.0 must not be left: piece 15 (the file ids in a
+   person's post) is on in every home, and such a host reads *every* piece as off
+   ([RT-6.39 step 5](arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)) and drops a post that names
+   file ids. Until 0.120.0 the login service still writes for each home the record that names
+   every piece on, so a host before 0.118.0 keeps running without a bot.
+   - **What is still read.** A host still reads its Mattermost settings (`CB_MM_BOT_TOKEN`,
+     `CB_MM_CHAT_URL`, …): the hosts' own code without Mattermost comes with 0.119.0, and the
+     removed names refuse the start from then on. Do not remove them from the hosts yet.
+   - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
+     next step (`for_person`).
+7. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
+   on the console's Homes page or with `authd dir retire <home> --yes`. They leave every served
+   list, and the bridge archives their channels. Check `authd dir ls`: none left.
+8. **Offboarding changes.** A person deactivated, made a guest or unbound only in Mattermost is
+   no longer refused at the next login. Disable them in Keycloak, or take them out of the member
+   group (step 1) or out of the directory's homes; the [emergency
+   brake](../services/auth/README.md#auth-callout-internalcallout) holds a person by identity. The
+   bridge still refuses to carry the posts of an account it cannot prove, but for up to 24 hours
+   after an offboarding in Keycloak alone it still carries a person's posts under their anchor
+   (RISK-46): disable the Mattermost account too ([the risks](arc42/11-risks-and-technical-debt.md#111-risk-register)).
+
+**What is gone with this release** (nothing to set; a set value of these refuses the start of the
+login service): the directory's `planb` list and `authd dir planb`, `authd dir import` and
+`stats-import`, the Mattermost address, team and token of the login service. `CB_HOST` has been refused
+since 0.114.0. The development stack's seed makes its homes with `authd dir create --bridge mattermost`.
 
 ### Hosts before a bridge that makes readable bots
 
