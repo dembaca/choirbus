@@ -630,7 +630,7 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
 | 7 | A reply in another thread than the prompt's, or a reaction on another post | Approves nothing: `verdict refused`, `not under the prompt` |
 | 7 | The bridge refuses the prompt (no single account bound to the anchor, another name on the record, piece 4's proof missing or no admin token for it) or does not answer | `posting failed` with the error's class; the terminal dialog is still open |
 | 7 | An answer from anyone but the person the prompt went to: another trusted human, an account bound to nobody, a stranger | Approves nothing and reaches no agent: `verdict refused`, `not the responsible human` |
-| 7 | The person no longer approves (no fresh approver record with piece 4 off), or the session's own attestation is gone | Approves nothing: `verdict refused`, `not a trusted approver`; the prompt stays open for the terminal or a later answer |
+| 7 | The person no longer approves (the session's own attestation no longer names the person as a trusted approver), or the session's own attestation is gone | Approves nothing: `verdict refused`, `not a trusted approver`; the prompt stays open for the terminal or a later answer |
 | 7 | Another post of the person in the DM, or another person's DM to the bot | Not carried: it stays on Mattermost (a person's other DMs to an agent are not part of this piece) |
 | 7 | The bridge restarts while a prompt is open | Its prompts are in memory only: answers to them are no longer carried; the terminal answers, and the session's line under it fails quietly |
 | 7 | The line under the prompt fails | Logged; the verdict was sent all the same |
