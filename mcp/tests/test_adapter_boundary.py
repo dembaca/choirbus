@@ -22,7 +22,7 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "src" / "choirbus"
 
 ALLOWED = {
-    "client.py": "the Mattermost adapter: REST, unread counters, profile, Mattermost's own props",
+    "mmjson.py": "Mattermost's JSON as bus types: post_of and its siblings, the bus's links read into them",
     "a2a.py": "the bus's props: agent_card and a2a, written and read back",
     "lease.py": "custom status, crown and roster: the lease, read and written through client.py",
     "release.py": "the bridge's signed release record over HTTP, no chat carrier (RT-6.30)",
@@ -57,8 +57,7 @@ POST_KEYS_ALLOWED = {
     "slim.py": "its own output: the slim posts in wait_for_events items",
     "channel.py": "wait_for_events items, whose posts are slim (slim.py)",
     "overhead.py": "Claude Code transcript entries, no posts",
-    "mattermost_ws.py": "Mattermost's WebSocket frames and reaction JSON, the adapter's event source; "
-                        "posts go through client.post_of",
+    "mmjson.py": "Mattermost's post, reaction and channel JSON read into bus types (post_of and its siblings)",
     "turnend.py": "the hook API's post items (hookapi._slim, GET /v1/posts), bus output",
     "attest.py": "the claims of the registrar's signed ask-mode record (RT-6.25 step 8), no post",
 }
@@ -117,8 +116,6 @@ def post_key_reads(source: str) -> list[str]:
 # source (mattermost_ws.py) reads a frame; the inbox gets events (events.py).
 FRAME_KEYS = {"data", "broadcast"}
 FRAME_KEYS_ALLOWED = {
-    "mattermost_ws.py": "the adapter's event source: Mattermost's WebSocket frames",
-    "client.py": "the Mattermost adapter",
     "hookapi.py": "the hook API's own request body (an upload's bytes), no frame",
     "natsfiles.py": "the bridge's answer parts (a file's bytes), no frame",
 }
@@ -218,32 +215,6 @@ def test_port_modules_use_only_the_port():
     assert {name: extra for name, extra in found.items() if extra} == {}
 
 
-def test_the_adapter_has_every_port_member():
-    from choirbus.client import MattermostAdapter
-    missing = {m for m in _port_members()
-               if not hasattr(MattermostAdapter, m) and m not in MattermostAdapter.__dataclass_fields__}
-    assert missing == set()
-
-
-def test_the_adapter_has_every_registration_member():
-    """Each with the port's signature: mypy's structural check lets a
-    default or an extra defaulted parameter drift."""
-    from choirbus.client import MattermostAdapter
-    from choirbus.registration import RegistrationPort
-    missing = {m for m in _registration_members()
-               if not hasattr(MattermostAdapter, m) and m not in MattermostAdapter.__dataclass_fields__}
-    assert missing == set()
-    for name in sorted(_registration_members()):
-        if callable(inspect.getattr_static(MattermostAdapter, name, None)):
-            assert _signature(MattermostAdapter, name) == _signature(RegistrationPort, name), name
-
-
-def test_the_registration_port_imports_no_adapter():
-    """Registration is no chat operation, and a second adapter brings its own
-    (RT-6.1, RT-6.10): the port names it without client.py."""
-    assert client_imports((SRC / "registration.py").read_text()) == []
-
-
 def test_the_port_guard_sees_an_import():
     source = ("from .client import MattermostAdapter\n"
               "from . import a2a, client\n"
@@ -311,27 +282,7 @@ def test_the_fake_has_every_port_member():
     assert {m for m in _port_members() if not hasattr(fake, m)} == set()
 
 
-def test_the_fake_registrar_is_the_registration_port():
-    """fakes.FakeRegistrar stands in for the registration port: every member
-    of it; its public methods and properties are the port's, with its
-    signatures; plain values stand for the port's other properties."""
-    from fakes import FakeRegistrar
-    from choirbus.registration import RegistrationPort
-
-    fake = FakeRegistrar()
-    port = _registration_members()
-    assert {m for m in port if not hasattr(fake, m)} == set()
-    assert {n for n in vars(FakeRegistrar) if not n.startswith("_")} - port == set()
-    for name in sorted(port):
-        member = inspect.getattr_static(FakeRegistrar, name, None)
-        if callable(member) or isinstance(member, property):
-            assert _signature(FakeRegistrar, name) == _signature(RegistrationPort, name), name
-
-
-# Who may import symbols.py, the one Python module that knows Mattermost's
-# characters and shortcodes: the wire door a2a (the core calls a2a.symbol,
-# a2a.head and the like, in meanings from model.py) and the adapter.
-SYMBOL_IMPORTERS = {"a2a.py", "client.py"}
+SYMBOL_IMPORTERS = {"a2a.py"}
 
 
 def imports_symbols(source: str) -> bool:
@@ -364,23 +315,6 @@ def test_nobody_reaches_symbols_through_a2a():
     assert found == set()
 
 
-# Who may import client.py besides the adapter itself: the composition root,
-# which builds it, and Mattermost's event source (its WebSocket), which reads
-# the frames' posts and reactions with the adapter's post_of and reaction_of.
-# nats_port.py takes the one pure function with_links from client.py until B2b-4 stage 3 moves the
-# helpers out and deletes client.py.
-CLIENT_IMPORTERS = {"compose.py", "mattermost_ws.py", "nats_port.py"}
-
-
-def test_only_the_composition_root_builds_the_adapter():
-    """The entry points hold a compose.BusClient and get it from
-    compose.client_from_env, the inbox its events from compose.event_source;
-    none of them imports client.py."""
-    found = {f.name for f in sorted(SRC.glob("*.py"))
-             if f.name != "client.py" and client_imports(f.read_text())}
-    assert found == CLIENT_IMPORTERS
-
-
 def imports_module(source: str, name: str) -> bool:
     """Any import of the package's module `name`: relative or absolute,
     module or member, at the top or inside a function."""
@@ -402,20 +336,8 @@ def imports_module(source: str, name: str) -> bool:
 ENTRY_POINTS = ("entry.py", "server.py", "hookapi.py", "websocket_inbox.py")
 
 
-def test_the_entry_points_import_no_adapter():
-    """Phase 2 of the NATS move (ADR-014): no entry point imports Mattermost's
-    adapter (client.py) or its event source (mattermost_ws.py); only the
-    composition root does."""
-    found = {(f, m) for f in ENTRY_POINTS for m in ("client", "mattermost_ws")
-             if imports_module((SRC / f).read_text(), m)}
-    assert found == set()
-    builders = {f.name for f in sorted(SRC.glob("*.py"))
-                if f.name != "mattermost_ws.py" and imports_module(f.read_text(), "mattermost_ws")}
-    assert builders == {"compose.py"}
-
-
 def test_the_entry_point_guard_sees_an_import():
-    assert imports_module("def f():\n    from .mattermost_ws import Wire\n", "mattermost_ws")
+    assert imports_module("def f():\n    from .nats_port import NatsPort\n", "nats_port")
     assert imports_module("from . import client\n", "client")
     assert imports_module("import choirbus.client as c\n", "client")
     assert not imports_module("from .compose import client_from_env\n", "client")
@@ -451,13 +373,3 @@ def test_moved_helpers_do_not_import_the_adapter():
     assert {name: names for name, names in found.items() if names} == {}
 
 
-def test_client_reexports_the_moved_helpers():
-    import importlib
-
-    from choirbus import client
-
-    for module, names in MOVED_HELPERS.items():
-        home = importlib.import_module(f"choirbus.{module}")
-        for name in names:
-            assert getattr(client, name) is getattr(home, name), f"{module}.{name}"
-    assert issubclass(client.InvalidId, ValueError)

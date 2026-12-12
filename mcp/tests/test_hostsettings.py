@@ -394,11 +394,10 @@ def _arguments(schema: dict) -> dict:
 
 def test_no_tool_reaches_the_bus_past_the_gate(monkeypatch):
     """RT-6.48 step 11: every MCP tool, also one added later, refuses or answers off the bus
-    while the gate is closed; none makes a chat client, a NATS bus or a login."""
-    from choirbus import client as client_mod, natsbus, server
+    while the gate is closed; none makes a NATS bus or a login."""
+    from choirbus import natsbus, server
 
     made: list[str] = []
-    monkeypatch.setattr(client_mod.MattermostAdapter, "from_env", classmethod(lambda cls: made.append("chat")))
     monkeypatch.setattr(natsbus, "NatsBus", lambda *a, **k: made.append("nats"))
     monkeypatch.setattr(login, "Login", lambda *a, **k: made.append("login"))
     monkeypatch.setattr(server, "_client", None)
