@@ -922,19 +922,27 @@ steps in this order; each says how to check it.
      in [env-names.md](env-names.md)); each, set, refuses the start in one line naming it.
      The service's Mattermost token is no longer needed; keep the bridge's.
    - Update it **before the bridge**: it publishes the identity records the bridge now reads.
+   - **Before updating it, check that every person whose agents log in has a home:** an agent's
+     login that is granted no home at all is refused (`login: no home granted; …`) before anything
+     is written. `authd dir ls` shows each home's members; a person with none makes one on the
+     console's Homes page or is added to one.
    - Check: its log shows the start without a refusal; a person outside the group is refused
      with `login: not a member of the bus's group`.
 3. **The bridge** (chapter 6):
-   - Set `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`. It is **required**: the bridge proves which Mattermost
-     account is which person with it, and without it no person's post is carried.
-   - Its consumer is now `bridge_identity` (the login service makes it); the old `bridge_planb`
-     and `bridge_accounts` consumers are gone and can be deleted by hand.
+   - Set `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, together with `CB_BRIDGE_MM_BOT_PREFIX` (the bridge
+     refuses to start with the one and not the other). The setting is optional for the start, but
+     the bridge proves which Mattermost account is which person with the token: **without it the
+     bridge starts, warns once and carries every person's post unnamed (`-`)**, so the agents
+     hear no named person.
+   - Its consumer is now `bridge_identity`: the bridge makes it itself at every start, the login
+     service only grants the right (hence the order below). The old `bridge_planb` and
+     `bridge_accounts` consumers are gone and can be deleted by hand.
    - Update it after the login service and before the console.
    - Check: a person's post in a home's channel reaches an agent with the person named, not `-`.
 4. **The record key and the settings' fingerprint** (chapter 10, step 4 to 7). Hosts that take
    their settings from the console check the bridge's signed records against `CB_RECORD_SIGNERS`,
    which the console serves from `CB_CONSOLE_SERVE_RECORD_SIGNERS`. If your console does not serve
-   the bridge's current key yet (a session's `bus_info.signed` stays `false`, and
+   the bridge's current key yet (a session's `bus_info.ask_mode.signed` stays `false`, and
    `bus_info.settings.differs` names `MM_REGISTRAR_KEYS`, the old label of that list):
    - take the public entry from the bridge's seed (`bridge-keygen`, chapter 6 step 3; the key id
      in the bridge's log is the check) and set it as `CB_CONSOLE_SERVE_RECORD_SIGNERS`;
@@ -959,8 +967,7 @@ steps in this order; each says how to check it.
    - **What is still read.** A host still reads its Mattermost settings (`CB_MM_BOT_TOKEN`,
      `CB_MM_CHAT_URL`, …): the hosts' own code without Mattermost comes with 0.119.0, and the
      removed names refuse the start from then on. Do not remove them from the hosts yet.
-   - Check: `bus_info` of a restarted session says `on_bus: true`, `signed: true` for the
-     ask mode, `settings.differs` empty; a session whose home is not granted names it with the
+   - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
      next step (`for_person`).
 7. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
    on the console's Homes page or with `authd dir retire <home> --yes`. They leave every served
