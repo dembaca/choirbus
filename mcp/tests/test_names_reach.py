@@ -234,20 +234,6 @@ async def test_a_dm_with_files_to_a_nats_name_is_refused_in_neutral_words(
     assert inner.dms == set()
 
 
-async def test_a_bot_id_mattermost_lacks_is_not_asked_again_within_the_ttl(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    port, bus, inner = await _world(monkeypatch)
-    await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", "u" * 26, "agent-ghost"))
-    inner.reads.clear()
-    for _ in range(3):
-        assert await port.bot_rows([AGENT_A]) == []
-        await lease.shown_as(inner, {AGENT_A})  # type: ignore[arg-type]
-    assert inner.reads.count("usernames") == 1
-    port._no_bot = {b: t - 3600 for b, t in port._no_bot.items()}  # the TTL ran out
-    await port.bot_rows([AGENT_A])
-    assert inner.reads.count("usernames") == 2
-
-
 async def test_the_dm_path_binds_the_own_bot_to_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
     _own_bot(inner, owner="mallory")  # linked both ways, but another owner's bot

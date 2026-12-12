@@ -310,7 +310,7 @@ async def test_a_stale_account_record_names_no_person(monkeypatch: pytest.Monkey
     port, bus, inner = await _world(monkeypatch)
     await _presence(bus, "z" * 25, 80, T0 + 901, owner="alice")  # past the record's 15 minutes
     inner.names[ALICE] = "alice-mm"
-    assert await port.usernames({ALICE}) == {ALICE: "alice-mm"}  # Mattermost's name
+    assert await port.usernames({ALICE}) == {ALICE: ALICE}  # no Mattermost name is read (#479)
     assert await port.agents({ALICE}) == set()
 
 
