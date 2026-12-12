@@ -268,9 +268,10 @@ func calloutLimit(get func(string) string, l *callout.Limit) error {
 
 // withPerson lets the admin API take the console's token. Person is set only
 // for a verifier that exists: a nil *token.Verifier in the interface is not nil.
-func withPerson(c *admin.Config, pv *token.Verifier, client string) {
+func withPerson(c *admin.Config, pv *token.Verifier, client string, enrol func(context.Context, token.Identity) error) {
 	if pv != nil {
 		c.Person, c.PersonClient = pv, client
+		c.Enrol = enrol // a member's first console route enrols them (RT-6.50 step 1)
 	}
 }
 
@@ -615,7 +616,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 			HomesPerPerson: s.HomesPerPerson, HomesRetiredTerm: s.HomesRetiredTerm,
 			HomesBridges: s.HomesBridges,
 			Rooms:        mgr} // mgr is never nil here, so no typed nil in the interface
-		withPerson(&acfg, pv, s.Callout.Console.ClientID)
+		withPerson(&acfg, pv, s.Callout.Console.ClientID, svc.EnrolMember)
 		h, err := newAdmin(acfg, s, v, dir)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrConfig, err)

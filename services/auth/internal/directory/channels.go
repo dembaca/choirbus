@@ -112,6 +112,12 @@ func (a Anchors) NameHeld(ctx context.Context, name string) (bool, error) {
 	return ok, err
 }
 
+// ResolveName reads who holds the chat name in the account index and why
+// none does (callout.NameResolver): it writes nothing.
+func (a Anchors) ResolveName(ctx context.Context, product, name string) (string, NameState, error) {
+	return a.Store.ResolveName(ctx, product, name)
+}
+
 // Account keeps the account index (a person's chat name beside their `sub`)
 // current from a verified login, by the token's `preferred_username`: the
 // caller (the callout) calls it at every login that names one. A name now

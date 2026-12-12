@@ -12,6 +12,7 @@ import (
 	"github.com/nats-io/jwt/v2"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
@@ -432,6 +433,49 @@ func (s *Service) enrolPerson(ctx context.Context, dir Persons, id token.Identit
 		}
 	}
 	return anchor, tok, nil
+}
+
+// EnrolMember writes the directory entry of a member who comes to the console
+// and is not known yet, as their first agent login would (RT-6.43 step 1,
+// RT-6.50 step 1): the admin API calls it on a console person's first route, for
+// a token it has already checked against the bus's member group. A member
+// without a home cannot log an agent in (ErrNoHome, #863), so the console is where
+// they start. The same checks as an operator's login (enrolPerson): the realm
+// role, a usable name, the brake, the account index; the name is looked at first
+// (nameOpenTo), so a refusal for it writes nothing. Without the console's path (SetPersons) it refuses.
+func (s *Service) EnrolMember(ctx context.Context, id token.Identity) error {
+	h := s.personHooks()
+	if h.dir == nil {
+		return ErrPersonPath
+	}
+	if err := s.nameOpenTo(ctx, id); err != nil {
+		return err
+	}
+	_, _, err := s.enrolPerson(ctx, h.dir, id)
+	return err
+}
+
+// nameOpenTo refuses, before anything is written, a name the account index gives
+// to another identity or holds back (pending an administrator's confirmation, or
+// moving): enrolPerson writes the identity and its anchor, and redeems a confirmed
+// claim's homes, before the index says no. A token that enrolPerson refuses for its
+// role or name is left to it.
+func (s *Service) nameOpenTo(ctx context.Context, id token.Identity) error {
+	nr, ok := s.anchorHook().(NameResolver)
+	if !ok || !id.OfflineAccess || id.Owner == "" {
+		return nil
+	}
+	sub, state, err := nr.ResolveName(ctx, "mattermost", id.Owner)
+	switch {
+	case errors.Is(err, directory.ErrBadKey):
+		return ErrBadUsername
+	case err != nil:
+		return fmt.Errorf("%w: account index: %v", token.ErrDirectory, err)
+	case state == directory.NamePending, state == directory.NameMoving,
+		state == directory.NameHeld && sub != id.Subject:
+		return ErrNameHeld
+	}
+	return nil
 }
 
 // personAllowed: the operator group names the console's operators (ErrNotOperator), and an

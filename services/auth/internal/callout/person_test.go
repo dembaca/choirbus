@@ -931,3 +931,80 @@ func TestAConfirmedNoticeIsGoneForEveryLoginOfTheOwner(t *testing.T) {
 	}
 	noticeState(t, c.listen(a3, "deliver.person."+loginToken(k3)+".notices"), own, notices.StateConfirmed)
 }
+
+// RT-6.50 step 1: the admin API enrols a member who comes to the console and is
+// not known yet (EnrolMember), as a console login of an operator does: the same
+// checks, and a refusal writes nothing.
+func TestEnrolMemberWritesWhatAnOperatorsLoginWrites(t *testing.T) {
+	c, _ := personLab(t)
+	js, err := jetstream.New(c.nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := directory.Open(ctx5(t), js, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.svc.SetAnchors(directory.Anchors{Store: dir})
+	id := token.Identity{Subject: "sub-eve", Owner: "eve", OfflineAccess: true}
+
+	noRole := id
+	noRole.OfflineAccess = false
+	if err := c.svc.EnrolMember(ctx5(t), noRole); !errors.Is(err, ErrNoOfflineAccess) {
+		t.Fatalf("without offline_access: %v", err)
+	}
+	noName := id
+	noName.Owner = ""
+	if err := c.svc.EnrolMember(ctx5(t), noName); !errors.Is(err, ErrBadUsername) {
+		t.Fatalf("without a username: %v", err)
+	}
+	if _, _, ok, _ := dir.Identity(ctx5(t), "sub-eve"); ok {
+		t.Fatal("a refusal wrote the identity")
+	}
+
+	if err := c.svc.EnrolMember(ctx5(t), id); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, ok, err := dir.Identity(ctx5(t), "sub-eve"); err != nil || !ok || got.Anchor != "eve" {
+		t.Fatalf("eve's identity %+v %v %v", got, ok, err)
+	}
+	if sub, state, err := dir.ResolveName(ctx5(t), "mattermost", "eve"); err != nil || state != directory.NameHeld || sub != "sub-eve" {
+		t.Fatalf("eve's name %q %v %v", sub, state, err)
+	}
+	if err := c.svc.EnrolMember(ctx5(t), id); err != nil { // asked again: still fine
+		t.Fatal(err)
+	}
+
+	// another identity under eve's name, with a confirmed claim on that name waiting: refused, and
+	// nothing is written: no identity, no entry in the index, no redemption of the claim's home
+	if _, err := dir.PutChannel(ctx5(t), directory.Channel{Name: "walk", Owner: "sub-x"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.AddPending(ctx5(t), "eve", "walk"); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := dir.PendingEntries(ctx5(t))
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("pending claims %v %v", ps, err)
+	}
+	if err := dir.ConfirmPending(ctx5(t), "eve", "sub-admin", ps[0].Revision); err != nil {
+		t.Fatal(err)
+	}
+	thief := id
+	thief.Subject = "sub-other"
+	if err := c.svc.EnrolMember(ctx5(t), thief); !errors.Is(err, ErrNameHeld) {
+		t.Fatalf("another identity took eve's name: %v", err)
+	}
+	if _, _, ok, _ := dir.Identity(ctx5(t), "sub-other"); ok {
+		t.Fatal("the refusal wrote the thief's identity")
+	}
+	if sub, _, _ := dir.ResolveName(ctx5(t), "mattermost", "eve"); sub != "sub-eve" {
+		t.Fatalf("eve's name now belongs to %q", sub)
+	}
+	if m, err := dir.Memberships(ctx5(t), "sub-other", []string{"walk"}); err != nil || m["walk"] {
+		t.Fatalf("the claim's home was redeemed to the thief: %v %v", m, err)
+	}
+	if ps, _ := dir.PendingEntries(ctx5(t)); len(ps) != 1 {
+		t.Fatalf("the confirmed claim was consumed: %v", ps)
+	}
+}
