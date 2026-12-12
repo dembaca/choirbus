@@ -612,7 +612,7 @@ class WebSocketInbox:
             # ADR-007 step 3, amendment step 2: the 👑's receipt owed, or a watch
             # for the holder's (RT-6.12 step 7); a crown_taken naming this agent.
             await receipt.arrived(self.client, post, self._bot_user_id, bool(queued.gated),
-                                  await self._in_own_thread(post, kind))
+                                  await self._in_own_thread(post, kind), kind)
         await self._put(queued)
 
     async def _in_own_thread(self, post: Post, kind: str) -> bool:
