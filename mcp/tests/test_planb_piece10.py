@@ -307,7 +307,7 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
     inner = Recording(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    port = NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
     monkeypatch.setattr(server, "_get_client", lambda: port)
     monkeypatch.setattr(server, "_relay", permission.Relay())

@@ -83,7 +83,7 @@ def _port(bus: Bus | None = None, inner: FakeBus | None = None) -> tuple[NatsPor
     inner = inner or _inner()
     settings = NatsSettings(servers=("nats://127.0.0.1:1",), home="home", guests=("guest",), lobby=True,
                             lobby_channel="lobby")
-    port = NatsPort(inner, settings, ("home",))  # type: ignore[arg-type]
+    port = NatsPort(settings, ("home",))  # type: ignore[arg-type]
     port.bot_deferred = nobot.deferrable(port)
     bus = bus or Bus()
     port.use_bus(bus)  # type: ignore[arg-type]
@@ -334,7 +334,7 @@ async def _real(rig: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,  # no
     await _login_service(rig.admin, name, list(CHANNELS), {})
     inner = _inner()
     settings = NatsSettings(servers=(rig.url,), home="home", guests=("guest",), lobby=True, lobby_channel="lobby")
-    port = NatsPort(inner, settings, ("home",), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
+    port = NatsPort(settings, ("home",), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
     port.bot_deferred = nobot.deferrable(port)
     assert port.bot_deferred
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 20)

@@ -52,7 +52,7 @@ def _world(monkeypatch: pytest.MonkeyPatch,
     inner = Recording(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), homes, echo_wait=0.5)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), homes, echo_wait=0.5)  # type: ignore[arg-type]
     fake = Carrier(port)
     fake.carries = {"home"}
     port.use_bus(fake)
@@ -289,7 +289,7 @@ async def test_against_a_real_server_a_reply_and_a_reaction_go_out_naming_the_pe
     inner = Recording(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    port = NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
     seen: list[Any] = []
 

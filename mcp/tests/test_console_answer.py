@@ -297,7 +297,7 @@ class World:
         inner = FakeBus(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
         inner.registrar.session = inner.registrar.info
         inner.work_channel_name = "home"
-        self.port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+        self.port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
         self.fake = all_on(FakeNats(self.port))
         self.port.use_bus(self.fake)
         self.fake.attestations[ME] = _att()
@@ -803,7 +803,7 @@ async def test_against_a_real_server_a_console_answer_becomes_a_reaction_via_the
           "deliver_policy": "new", "filter_subjects": ["bus.hu.home.*", "bus.ans.home.*"],
           "metadata": {"agent": name}}
     await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.BUS.{name}_hu_home", {"stream_name": "BUS", "config": hu})
-    port = NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
     port.ask_source = server._open_asks
     q = NatsEvents(port)

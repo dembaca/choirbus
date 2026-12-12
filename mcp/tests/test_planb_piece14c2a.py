@@ -79,7 +79,7 @@ def _port(*, bot: bool, record: BotRecord | None = None) -> tuple[NatsPort, Fake
             raise RuntimeError("no Mattermost bot in this session")
 
         inner.get_me = no_me  # type: ignore[method-assign]
-    port = NatsPort(inner, NatsSettings(servers=("nats://127.0.0.1:1",), home=HOME), (HOME,))  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=("nats://127.0.0.1:1",), home=HOME), (HOME,))  # type: ignore[arg-type]
     port.use_bus(Bus(record))  # type: ignore[arg-type]
     return port, inner
 
@@ -172,11 +172,7 @@ async def test_the_inbox_knows_itself_without_users_me(monkeypatch: pytest.Monke
 
 def test_the_event_source_without_a_bot_is_nats_alone() -> None:
     port = _bot_less()
-    port.inner.base_url = "https://mm.example"  # type: ignore[attr-defined]
     assert isinstance(compose.event_source(compose.Remembered(port)), NatsEvents)  # type: ignore[arg-type]
-    port2, inner = _port(bot=True)
-    inner.base_url = "https://mm.example"  # type: ignore[attr-defined]
-    assert not isinstance(compose.event_source(compose.Remembered(port2)), NatsEvents)  # type: ignore[arg-type]
 
 
 async def test_an_own_post_is_remembered_without_a_bot(monkeypatch: pytest.MonkeyPatch) -> None:

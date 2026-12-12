@@ -322,7 +322,7 @@ def make(homes: tuple[str, ...] = ("home",), *, memory: int = 2000, bus: bool = 
     inner.registrar.session = inner.registrar.info  # the bot is registered: bot_id is BOT
     inner.work_channel_name = "home"
     inner.channel_ids = {"other": OTHER}
-    port = NatsPort(inner, _settings(), homes, memory=memory, echo_wait=0.5,  # type: ignore[arg-type]
+    port = NatsPort(_settings(), homes, memory=memory, echo_wait=0.5,  # type: ignore[arg-type]
                     bridge_bot=bridge_bot)
     fake = FakeNats(port) if bus else None
     if fake is not None:
@@ -405,7 +405,6 @@ def test_a_nats_home_without_login_or_url_stays_on_mattermost(
 
 def test_a_nats_home_with_login_and_url_wraps_the_adapter_inside_remembered(
         chat_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    from choirbus.client import MattermostAdapter
 
     monkeypatch.setenv("CB_NATS_HOMES", "agents")
     monkeypatch.setenv("CB_NATS_URL", "tls://nats.example:4222")
@@ -415,7 +414,8 @@ def test_a_nats_home_with_login_and_url_wraps_the_adapter_inside_remembered(
     client = compose.client_from_env()
     assert type(client) is compose.Remembered  # own posts are still remembered
     port = client.port
-    assert isinstance(port, NatsPort) and type(port.inner) is MattermostAdapter
+    assert isinstance(port, NatsPort)  # no adapter stands behind it (B2b-4 stage 2)
+    assert port.work_channel_name == "agents" and port.channel_name == "agents"
     assert port.homes == ("agents",) and port._s.props_prefix == "bgl_"
     assert compose.nats_port_of(client) is port
 
@@ -883,7 +883,7 @@ async def test_nothing_over_nats_is_from_a_human_or_an_approval() -> None:
     inner.registrar.session = None  # no bot is registered (ADR-032): the key is the NATS name
     inner.token = None
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
     nobot.hold(port)  # decided without a bot: identity.bot_less
     client = compose.Remembered(port)  # type: ignore[arg-type]
@@ -908,7 +908,7 @@ async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
     inner.registrar.session = None  # no bot is registered (ADR-032): the key is the NATS name
     inner.token = None
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
     nobot.hold(port)  # decided without a bot: identity.bot_less
     client = compose.Remembered(port)  # type: ignore[arg-type]
@@ -1290,7 +1290,7 @@ def _split_port() -> tuple[NatsPort, FakeBus]:
     inner.registrar.session = None  # no bot is registered (ADR-032): the key is the NATS name
     inner.token = None
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
     nobot.hold(port)  # decided without a bot: identity.bot_less
     return port, inner
@@ -1813,7 +1813,7 @@ async def test_without_a_bot_prefix_no_bot_post_is_a_copy() -> None:
 
 def test_the_bridge_bot_is_named_as_a_username() -> None:
     """RT-6.36 step 4: CB_MM_BRIDGE_BOT takes a username, with or without @, in any case."""
-    port = NatsPort(FakeBus(FakeRegistrar()), _settings(), ("home",), bridge_bot="@Bridge-Bot")  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), bridge_bot="@Bridge-Bot")  # type: ignore[arg-type]
     assert port.bridge_bot == "bridge-bot"
 
 
@@ -1823,7 +1823,7 @@ async def _agent(rig: Rig, who: str) -> tuple[NatsPort, FakeBus]:
     inner = FakeBus(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    port = NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
     login_ = rig.logins[who]
     await _login_service(rig.admin, rig.names[who], ["home"], {})

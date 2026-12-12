@@ -449,7 +449,7 @@ async def test_the_header_line_is_a_request_to_the_bridge(rig: Rig) -> None:
     """`<req>.header.<agent>`, answered on deliver.<agent>.req.<request id>; an error answer
     raises, so the line is tried again."""
     bus, _ = await rig.agent("alice")
-    port = NatsPort(FakeBus(FakeRegistrar()), NatsSettings(servers=(rig.url,), home="home"),  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"),  # type: ignore[arg-type]
                     ("home",))
     port.use_bus(bus)
     asked: list[tuple[str, dict[str, Any]]] = []

@@ -80,14 +80,12 @@ def _port(client: Any) -> Any:
 
 
 def _inner(client: Any) -> Any:
-    """The Mattermost adapter inside the wrappers compose builds (Remembered, NatsPort)."""
+    """The client inside the wrapper compose builds (Remembered): the port itself, a NatsPort
+    (no adapter stands behind it any more) or, for a session that stays off NATS, the adapter."""
     from .compose import Remembered
-    from .nats_port import NatsPort
 
     if isinstance(client, Remembered):
         client = client.port
-    if isinstance(client, NatsPort):
-        client = client.inner
     return client
 
 

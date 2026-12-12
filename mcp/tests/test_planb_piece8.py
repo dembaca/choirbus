@@ -410,7 +410,7 @@ class UpNats(NatsBus):
 
 def _port(inner: FakeBus | None = None) -> tuple[NatsPort, FakeBus]:
     inner = inner or FakeBus()
-    port = NatsPort(inner, NatsSettings(servers=("nats://127.0.0.1:4222",), home="home"), ("home",),
+    port = NatsPort(NatsSettings(servers=("nats://127.0.0.1:4222",), home="home"), ("home",),
                     session="s")
     port._ids = {"home": CID}  # noqa: SLF001 - resolved, as piece 1 leaves it
     bus = object.__new__(UpNats)  # no start: nothing reaches the wire, `request` is scripted

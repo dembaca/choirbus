@@ -231,7 +231,7 @@ def _with_nats(adapter: BusClient) -> BusClient:
         lease.left_out(home, homes)
         return adapter
     from . import login
-    from .nats_port import DEFAULT_MEMORY, NatsPort
+    from .nats_port import DEFAULT_MEMORY, ChannelNames, NatsPort
 
     # The home is named: without a NATS side it has no crown and no election (RT-6.38 step 6).
     if login.settings_from_env() is None:
@@ -260,8 +260,11 @@ def _with_nats(adapter: BusClient) -> BusClient:
     # #163: with one shared host key, each session's name carries its own part. It is taken
     # only when the bus starts, once the client named itself and its roots came
     # (NatsPort.settle_session, server._settle_session, RT-6.2 step 9).
-    port = NatsPort(adapter, settings, {home}, memory=memory, bridge_bot=env("CB_MM_BRIDGE_BOT"),
-                    session_pending=login.shared_key())
+    port = NatsPort(settings, {home}, memory=memory, bridge_bot=env("CB_MM_BRIDGE_BOT"),
+                    session_pending=login.shared_key(),
+                    names=ChannelNames(adapter.work_channel_name, adapter.channel_name,
+                                       adapter.project_channel_name,
+                                       tuple(getattr(adapter, "guest_channel_names", ()))))
     from . import nobot
 
     # Plan B piece 14a (RT-6.18 step 13, RT-6.10 step 8): a session that may be fully switched

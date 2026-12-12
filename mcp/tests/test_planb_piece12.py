@@ -150,7 +150,7 @@ def _port(rig: Rig, inner: FakeBus) -> NatsPort:
     # what compose asks for with CB_NATS_HOMES="home guest lobby" (the opt-in; ~mmonly is not listed)
     settings = NatsSettings(servers=(rig.url,), home="home", guests=("guest",), lobby=True,
                             lobby_channel="lobby")
-    return NatsPort(inner, settings, ("home",), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
+    return NatsPort(settings, ("home",), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
 
 
 async def _setup(rig: Rig, record: dict[str, str]) -> tuple[NatsPort, Watched, Any, list[Any]]:

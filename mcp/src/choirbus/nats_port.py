@@ -136,7 +136,7 @@ from collections.abc import Set as AbstractSet
 from datetime import datetime, timezone
 from functools import partial
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
 
 from . import (
     a2a,
@@ -173,7 +173,7 @@ from .natsbus import (
 from .port import AttestedCircle
 
 if TYPE_CHECKING:
-    from .compose import BusClient
+    pass
 
 log = logging.getLogger(__name__)
 
@@ -294,6 +294,16 @@ THREAD_RETRY_SEC = (0.5, 1.0, 2.0, 4.0)
 THREAD_READY_SEC = 20.0
 # #856: the bridge's code for a transient "not yet" (the owner's binding pending): asked again.
 PENDING_CODE = "pending"
+
+
+class ChannelNames(NamedTuple):
+    """The session's channel names as configured (CB_AGENT_HOMES, CB_AGENT_LOBBY): the home, the
+    lobby, the project channel (the home's name when the home is a project's) and the guests."""
+
+    work: str
+    lobby: str
+    project: str
+    guests: tuple[str, ...]
 
 
 class NatsPortError(Exception):
@@ -713,11 +723,11 @@ class NatsPort:
     """The chat port of a session with a home over NATS (module docstring). Members
     not defined here are the Mattermost adapter's (`__getattr__`)."""
 
-    def __init__(self, inner: BusClient, settings: NatsSettings, homes: Iterable[str], *,
+    def __init__(self, settings: NatsSettings, homes: Iterable[str], *,
                  memory: int = DEFAULT_MEMORY, echo_wait: float = ECHO_WAIT_SEC,
                  bus_options: Mapping[str, Any] | None = None, bridge_bot: str = "",
-                 session: str = "", session_pending: bool = False) -> None:
-        self.inner = inner
+                 session: str = "", session_pending: bool = False,
+                 names: ChannelNames | None = None) -> None:
         self._records = records.Reader()  # a home's signed records over HTTP from the bridge (CB_RECORDS_URL)
         self._thread_ready_waited = False  # #856: the first thread lookup waited for the bridge
         # CB_MM_BRIDGE_BOT: the bot the bridge mirrors NATS with (RT-6.36 step 4); "" drops only the
@@ -843,12 +853,13 @@ class NatsPort:
         # (anchor, message), for the permission relay's verdict; nothing else reads the lane.
         self.on_permission: Callable[[str, natsbus.PersonMessage], Awaitable[None]] | None = None
         self._piece10_seen = False  # piece 10 read on once in this session (permission_undecided)
-        # The session's channel names (B2b-3): this port's own, taken once from the adapter that
-        # was built from CB_AGENT_LOBBY, CB_AGENT_HOMES and the guests; read from here on.
-        self._work_name = str(getattr(inner, "work_channel_name", "") or "")
-        self._lobby_name = str(getattr(inner, "channel_name", "") or "")
-        self._project_name = str(getattr(inner, "project_channel_name", "") or "")
-        self._guest_names: tuple[str, ...] = tuple(getattr(inner, "guest_channel_names", ()) or ())
+        # The session's channel names: the composition root gives them (the home, the lobby, the
+        # project channel and the guests as configured); without them the first home, `agents`
+        # and the settings' guests.
+        first = next((h.strip().lower() for h in homes if h.strip()), "")
+        given = names or ChannelNames(first, settings.lobby_channel or "agents", "", tuple(settings.guests))
+        self._work_name, self._lobby_name = given.work, given.lobby
+        self._project_name, self._guest_names = given.project, tuple(given.guests)
 
     @property
     def work_channel_name(self) -> str:
@@ -904,20 +915,6 @@ class NatsPort:
     async def bots_named(self, usernames: set[str]) -> dict[str, ChannelUser]:
         """No Mattermost read: no session has a bot to read it with (#479)."""
         return {}
-
-    # The bridge's and the registrar's signed records are read over HTTP by the adapter still
-    # behind this port (B2b-4 stage 3 moves the four readers out and drops the adapter).
-    async def ask_mode_record(self, channel_id: str) -> str | None:
-        return await self.inner.ask_mode_record(channel_id)
-
-    async def debug_record(self, channel_id: str) -> str | None:
-        return await self.inner.debug_record(channel_id)
-
-    async def mandate_record(self, channel_id: str) -> str | None:
-        return await self.inner.mandate_record(channel_id)
-
-    async def crown_record(self, channel_id: str) -> str | None:
-        return await self.inner.crown_record(channel_id)
 
     async def get_me(self) -> Me:
         """The session's own account: its NATS name is the id, and it is mentioned by the name

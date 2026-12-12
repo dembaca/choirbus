@@ -62,7 +62,7 @@ class NoMattermost(FakeBus):
 def _port(rig: Rig, inner: FakeBus) -> NatsPort:
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    return NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
+    return NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
 
 

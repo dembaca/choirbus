@@ -26,6 +26,8 @@ ALLOWED = {
     "a2a.py": "the bus's props: agent_card and a2a, written and read back",
     "lease.py": "custom status, crown and roster: the lease, read and written through client.py",
     "release.py": "the bridge's signed release record over HTTP, no chat carrier (RT-6.30)",
+    "records.py": "the bridge's signed records of a home (ask mode, mandate, crown, debug) over HTTP, no chat "
+                  "carrier (RT-6.25, RT-6.26, RT-6.31)",
     "natsbus.py": "the NATS transport: its own message format v1 has a props object, no Mattermost carrier "
                   "(ADR-014 point 16)",
     "nats_port.py": "the NATS adapter: the bus's note (a2a) as the flat props of message format v1 and "

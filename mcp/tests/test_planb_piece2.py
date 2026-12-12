@@ -142,7 +142,7 @@ async def _world(monkeypatch: pytest.MonkeyPatch, records: bool = True,
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
     bus, _ = _unit_bus()
-    port = NatsPort(inner, _settings(), ("home",))  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",))  # type: ignore[arg-type]
     port.use_bus(bus)
     port._ids = {"home": WORK}
     port._names = {}

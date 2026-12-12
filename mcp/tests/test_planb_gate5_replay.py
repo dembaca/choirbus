@@ -377,7 +377,7 @@ async def _through_server(monkeypatch: pytest.MonkeyPatch, history: History,
     inner = FakeBus(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     fake = all_on(FakeNats(port))
     port.use_bus(fake)
     port._history = history  # type: ignore[method-assign]

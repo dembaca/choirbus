@@ -98,7 +98,7 @@ def _port(*, bot: bool, teller: str = NAME) -> tuple[NatsPort, Chat]:
 
         inner.get_me = no_me  # type: ignore[method-assign]
         inner._api = no_api  # type: ignore[attr-defined]
-    port = NatsPort(inner, NatsSettings(servers=("nats://127.0.0.1:1",), home=HOME), (HOME,))  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=("nats://127.0.0.1:1",), home=HOME), (HOME,))  # type: ignore[arg-type]
     port.use_bus(TellerBus(teller))  # type: ignore[arg-type]
     if not bot:
         nobot.hold(port)
