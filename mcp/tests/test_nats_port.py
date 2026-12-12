@@ -1599,16 +1599,17 @@ BRIDGE = "b" * 26
 
 
 def bridged(**kw: Any) -> tuple[NatsPort, FakeBus]:
-    """A NATS home whose session names the bridge bot (CB_MM_BRIDGE_BOT), a bot account."""
-    port, inner, _ = make(bridge_bot="@Bridge-Bot", **kw)
-    inner.bots["bridge-bot"] = ChannelUser(id=BRIDGE, username="bridge-bot")
+    """A NATS home whose bridge copies Alice's posts under her bot `mm-<name>` (its bot record
+    and its signal's prefix); the bridge bot's own id is no longer read (ADR-032, #831)."""
+    port, inner, _ = agent_bots(**kw)
     return port, inner
 
 
 def _copies(inner: FakeBus) -> None:
-    """On Mattermost: the bridge's copy, a forged prop of a person and of an agent, the bridge
-    bot without the prop, and the bridge's copy in another channel, oldest first."""
-    inner.arrive({"id": "c" * 26, "user_id": BRIDGE, "message": "**agent-alice**\ncopy",
+    """On Mattermost: the bridge's copy of Alice's post 10 (under her bot), a forged prop of a
+    person and of an agent, the bridge bot without the prop, and the bridge's copy in another
+    channel, oldest first."""
+    inner.arrive({"id": "c" * 26, "user_id": ALICE_BOT, "message": "**agent-alice**\ncopy",
                   "props": {"x_nats_id": "n1:home:10", "x_shown_as": "agent-alice"}})
     inner.arrive({"id": "h" * 26, "user_id": HUMAN, "message": "a person, forged", "props": {"x_nats_id": "n1:home:10"}})
     inner.arrive({"id": "a" * 26, "user_id": "g" * 26, "message": "an agent, forged",
@@ -1653,43 +1654,13 @@ async def test_the_sessions_own_post_comes_back_under_its_own_bot_as_a_copy() ->
     assert home == "home"
 
 
-async def test_a_bridge_bot_that_is_no_bot_account_drops_nothing(caplog: pytest.LogCaptureFixture) -> None:
-    """RT-6.36 step 4: a name that is no bot account (a person's, a typo) hides nothing: logged once."""
-    port, inner, _ = make(bridge_bot="bridge-bot")
-    await arrive(port, "home", ALICE, 10, Message("post", "copy"))
-    _copies(inner)
-    copy = next(p for p in await inner.channel_posts(WORK) if p.id == "c" * 26)
-    with caplog.at_level(logging.WARNING):
-        assert not await port.mirrored(copy)
-        assert not await port.mirrored(copy)
-    assert caplog.text.count("CB_MM_BRIDGE_BOT bridge-bot is no bot account") == 1
-
-
-async def test_a_failed_read_of_the_bridge_bot_keeps_the_copies_and_is_tried_again() -> None:
-    port, inner = bridged()
-    await arrive(port, "home", ALICE, 10, Message("post", "copy"))  # the session has it
-    _copies(inner)
-    real = inner.bots_named
-    calls: list[int] = []
-
-    async def down(names: set[str]) -> Any:
-        calls.append(1)
-        raise RuntimeError("mattermost is down")
-
-    inner.bots_named = down  # type: ignore[method-assign]
-    copy = next(p for p in await inner.channel_posts(WORK) if p.id == "c" * 26)
-    assert not await port.mirrored(copy)
-    inner.bots_named = real  # type: ignore[method-assign]
-    assert await port.mirrored(copy)
-    assert calls == [1]
-
-
 async def test_the_bridges_copies_and_reactions_wake_no_one() -> None:
-    """RT-6.36 step 4: the merged events drop the bridge's copies and its reactions in the
-    NATS home, before the inbox; the bridge's notice and its copy and reaction in another
-    channel arrive. A person's post or reaction in the home, a forged prop included, comes over
+    """RT-6.36 step 4: the merged events drop the bridge's copies (under the agents' bots, by
+    their records) and its reactions in the NATS home, before the inbox; its copy and reaction
+    in another channel arrive. A person's post or reaction in the home, a forged prop included, comes over
     NATS alone (plan B piece 11): dropped here too."""
     port, inner = bridged()
+    await arrive(port, "home", ALICE, 10, Message("post", "copy"))  # the session has the post
     chat = FakeEvents(held=True)
     merged = MergedEvents(chat, NatsEvents(port), port)
     await merged.open()
@@ -1704,15 +1675,18 @@ async def test_the_bridges_copies_and_reactions_wake_no_one() -> None:
     def react(user: str, channel: str) -> ReactionEvent:
         return ReactionEvent(Reaction(user_id=user, post_id="c" * 26, emoji_name="eyes"), channel)
 
-    chat.push(ev("c" * 26), react(BRIDGE, WORK), ev("h" * 26), ev("a" * 26), ev("n" * 26), ev("d" * 26),
-              react(BRIDGE, OTHER), react(HUMAN, WORK))
+    chat.push(ev("c" * 26), react(ALICE_BOT, WORK), ev("h" * 26), ev("a" * 26), ev("n" * 26), ev("d" * 26),
+              react(ALICE_BOT, OTHER), react(HUMAN, WORK))
     got = []
-    for _ in range(3):
+    for _ in range(2):
         e = await stream.__anext__()
         got.append(e.post.id if isinstance(e, PostEvent) else (e.reaction.user_id, e.channel_id))  # type: ignore[union-attr]
-    assert got == ["n" * 26, "d" * 26, (BRIDGE, OTHER)]
+    # The bridge's notice in the home no longer arrives: no session reads the bridge bot's id
+    # (ADR-032, #831), so an account no bot record names is a person's, and a person's post in
+    # a NATS home comes over NATS alone (piece 11).
+    assert got == ["d" * 26, (ALICE_BOT, OTHER)]
     # a reaction event without its channel is kept: no Mattermost to ask where its post is
-    assert not await port.skip(react(BRIDGE, ""))
+    assert not await port.skip(react(ALICE_BOT, ""))
     await merged.close()
 
 
@@ -1732,33 +1706,6 @@ def _copy(inner: FakeBus, pid: str, seq: int, home: str = "home") -> None:
     inner.arrive({"id": pid, "user_id": BRIDGE, "message": f"copy {seq}", "props": {"x_nats_id": f"n1:{home}:{seq}"}})
 
 
-async def test_a_copy_of_a_post_the_session_never_had_stays_in_the_reads() -> None:
-    """RT-6.36 step 4: a copy of a NATS post the session never had is still the bridge's copy; a
-    prop that names another home or no NATS post is no copy at all."""
-    port, inner = bridged()
-    _copy(inner, "c" * 26, 50)
-    _copy(inner, "q" * 26, 3, home="elsewhere")
-    inner.arrive({"id": "x" * 26, "user_id": BRIDGE, "message": "junk", "props": {"x_nats_id": "not-an-id"}})
-    by_id = {p.id: p for p in await inner.channel_posts(WORK)}
-    assert await port.mirrored(by_id["c" * 26])
-    assert not await port.mirrored(by_id["q" * 26]) and not await port.mirrored(by_id["x" * 26])
-
-
-async def test_a_bridge_bot_found_later_is_read_again_after_the_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.36 step 4: "no bot account" holds BRIDGE_TTL_SEC, not for the process's life."""
-    from choirbus import nats_port
-
-    port, inner, _ = make(bridge_bot="bridge-bot")
-    await _had(port, inner, 10)
-    _copy(inner, "c" * 26, 10)
-    copy = next(p for p in await inner.channel_posts(WORK) if p.id == "c" * 26)
-    assert not await port.mirrored(copy)
-    inner.bots["bridge-bot"] = ChannelUser(id=BRIDGE, username="bridge-bot")
-    assert not await port.mirrored(copy)  # within the TTL
-    monkeypatch.setattr(nats_port, "BRIDGE_TTL_SEC", 0.0)
-    assert await port.mirrored(copy)
-
-
 ALICE_BOT = "k" * 26  # the bridge's bot for ALICE: "mm-" + ALICE
 BOB_BOT = "m" * 26  # the bridge's bot for BOB: "mm-" + BOB
 
@@ -1770,8 +1717,14 @@ def agent_bots(bridge_bot: str = "", prefix: str = "mm-") -> tuple[NatsPort, Fak
     assert fake is not None
     if prefix:
         fake.prefixes["home"] = prefix
-    inner.bots["mm-" + ALICE] = ChannelUser(id=ALICE_BOT, username="mm-" + ALICE)
-    inner.bots["mm-" + BOB] = ChannelUser(id=BOB_BOT, username="mm-" + BOB)
+    # the bridge's fresh bot records (RT-6.44 step 3): the only way to tell a copy's author;
+    # no Mattermost read names a bot any more (ADR-032, #831)
+    fake.server_now = 1_000_000.0
+    for name, bot in ((ALICE, ALICE_BOT), (BOB, BOB_BOT)):
+        fake.owners[name] = "u1"
+        fake.bot_recs[name] = natsbus.BotRecord(name, bot, "mm-" + name, HUMAN, fake.server_now + 600)
+        fake.bots[name] = bot
+        fake.presence[name] = "online"
     return port, inner, fake
 
 
@@ -1787,7 +1740,7 @@ def _ev(post: Post) -> PostEvent:
 async def test_a_copy_under_the_agents_own_bot_is_dropped() -> None:
     """RT-6.36 step 4: a bot post whose username is the bridge's bot prefix plus the NATS sender
     of the post its <prefix>nats_id names is a copy: the reads and the events drop it."""
-    port, inner, _ = agent_bots()
+    port, inner, fake = agent_bots()
     await arrive(port, "home", ALICE, 10, Message("post", "hello"))
     inner.clock = _ms()
     copy = _by(inner, "c" * 26, ALICE_BOT, 10, "hello")
@@ -1800,15 +1753,18 @@ async def test_a_copy_under_the_agents_own_bot_is_dropped() -> None:
     assert await port.skip(react)
     # the agent's own post's copy under its own bot
     await arrive(port, "home", ME, 12, Message("post", "mine"))
-    inner.bots["mm-" + ME] = ChannelUser(id="q" * 26, username="mm-" + ME)
+    fake.owners[ME] = "u1"
+    fake.bot_recs[ME] = natsbus.BotRecord(ME, "q" * 26, "mm-" + ME, HUMAN, fake.server_now + 600)
+    fake.bots[ME] = "q" * 26
+    fake.presence[ME] = "online"
     assert await port.mirrored(_by(inner, "e" * 26, "q" * 26, 12, "mine"))
 
 
 async def test_a_person_with_the_agent_bots_username_is_no_copy() -> None:
     """RT-6.36 step 4: only a bot account counts; a person's account named like the agent's
-    bot, with a forged <prefix>nats_id, is no copy (bots_named leaves people out)."""
-    port, inner, _ = agent_bots()
-    del inner.bots["mm-" + ALICE]
+    bot, with a forged <prefix>nats_id, is no copy (only a bot record's bot counts)."""
+    port, inner, fake = agent_bots()
+    fake.bot_recs.pop(ALICE)
     inner.people[HUMAN] = "mm-" + ALICE
     await arrive(port, "home", ALICE, 10, Message("post", "hello"))
     inner.clock = _ms()
@@ -1833,25 +1789,15 @@ async def test_another_agents_bot_hides_no_post() -> None:
     assert not await port.mirrored(dataclasses.replace(_by(inner, "d" * 26, ALICE_BOT, 10, "x"), channel_id=OTHER))
 
 
-async def test_without_a_bot_prefix_only_the_bridge_bot_drops() -> None:
-    """RT-6.36 step 4: no signal named a bot prefix: the agent's bot's post is no copy, and the
-    one bridge bot's copy (CB_MM_BRIDGE_BOT) still is."""
+async def test_without_a_bot_prefix_no_bot_post_is_a_copy() -> None:
+    """RT-6.36 step 4: no signal named a bot prefix: the agent's bot's post is no copy (the one
+    bridge bot's id is no longer read, so CB_MM_BRIDGE_BOT drops nothing, ADR-032)."""
     port, inner, _ = agent_bots(bridge_bot="bridge-bot", prefix="")
-    inner.bots["bridge-bot"] = ChannelUser(id=BRIDGE, username="bridge-bot")
     await arrive(port, "home", ALICE, 10, Message("post", "hello"))
     inner.clock = _ms()
     agent = _by(inner, "c" * 26, ALICE_BOT, 10, "agent bot")
-    bridge = _by(inner, "e" * 26, BRIDGE, 10, "bridge bot")
-    assert not await port.mirrored(agent) and await port.mirrored(bridge)
-    assert not await port.skip(ReactionEvent(Reaction(user_id=ALICE_BOT, post_id=agent.id, emoji_name="eyes"), WORK))
-    # with both, both rules drop
-    port2, inner2, _ = agent_bots(bridge_bot="bridge-bot")
-    inner2.bots["bridge-bot"] = ChannelUser(id=BRIDGE, username="bridge-bot")
-    await arrive(port2, "home", ALICE, 10, Message("post", "hello"))
-    inner2.clock = _ms()
-    agent2 = _by(inner2, "c" * 26, ALICE_BOT, 10, "agent bot")
-    bridge2 = _by(inner2, "e" * 26, BRIDGE, 10, "bridge bot")
-    assert await port2.mirrored(agent2) and await port2.mirrored(bridge2)
+    assert not await port.mirrored(agent)
+    assert not await port.mirrored_reaction(Reaction(user_id=ALICE_BOT, post_id=agent.id, emoji_name="eyes"), WORK)
 
 
 def test_the_bridge_bot_is_named_as_a_username() -> None:
@@ -2762,10 +2708,9 @@ async def test_a_readable_bots_copy_is_dropped_and_the_bot_less_sees_it_too(
     # bot under it: the branch with the Mattermost read finds it
     fake.attestations[ALICE] = natsbus.Attestation(
         "a", "alice", (), False, fake.server_now + 600, alias="alice-shop-a1b2")
-    # the bridge's bot under the readable form: found by both usernames
-    del inner.bots["mm-" + ALICE]
-    inner.bots["mm-alice-shop-a1b2"] = ChannelUser(id=ALICE_BOT,
-                                                   username="mm-alice-shop-a1b2")
+    # the bridge's bot under the readable form: its fresh record names that username
+    fake.bot_recs[ALICE] = natsbus.BotRecord(ALICE, ALICE_BOT, "mm-alice-shop-a1b2", HUMAN,
+                                             fake.server_now + 600)
     await arrive(port, "home", ALICE, 10, Message("post", "hello"))
     inner.clock = _ms()
     readable = _by(inner, "r" * 26, ALICE_BOT, 10, "readable copy")
@@ -2775,6 +2720,7 @@ async def test_a_readable_bots_copy_is_dropped_and_the_bot_less_sees_it_too(
     # the bot-less branch: a stale bot record with the readable username, taken as it is
     port2, inner2, fake2 = agent_bots()
     assert fake2 is not None
+    fake2.bot_recs.pop(ALICE)  # the agent left: no fresh record, only the stale one by bot id
     fake2.attestations[ALICE] = natsbus.Attestation(
         "a", "alice", (), False, fake2.server_now - 60, alias="alice-shop-a1b2")  # stale
     monkeypatch.setattr(identity, "bot_less", lambda client: True)
