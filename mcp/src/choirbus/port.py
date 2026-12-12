@@ -76,10 +76,6 @@ class ChatPort(Protocol):
 
     async def get_me(self) -> Me: ...
 
-    async def account_created(self) -> int:
-        """When the bot's account was created, epoch ms; 0 unknown."""
-        ...
-
     async def work_channel_id(self) -> str:
         """The home's id (ADR-002): the project channel, else CB_AGENT_LOBBY."""
         ...
@@ -147,23 +143,9 @@ class ChatPort(Protocol):
         """Where trusted_humans found them (RT-6.8), for bus_info; '' before it ran."""
         ...
 
-    async def human_id(self, username: str) -> str | None:
-        """A person's user id by username; None for a bot, an unknown or an
-        invalid name."""
-        ...
-
     async def humans_among(self, names: set[str]) -> set[str]:
         """The usernames among `names` that belong to people, not bots; unknown
         names count as no one."""
-        ...
-
-    def dm_partner(self, channel: Channel, me: str) -> str:
-        """The other account of a DM channel, by user id; '' for any other
-        channel or a DM with oneself (`me`)."""
-        ...
-
-    async def direct_channel_with(self, user_id: str) -> str:
-        """The DM channel id between this bot and a user id; no checks."""
         ...
 
     async def direct_channel_with_bot(self, username: str) -> str:
@@ -247,11 +229,6 @@ class ChatPort(Protocol):
 
     # --- channel membership, status and presence -----------------------------
     async def member_channels(self) -> list[UnreadChannel]: ...
-
-    async def view_channel(self, channel_id: str) -> None:
-        """Mark a channel read for the chat's own UI: best-effort cleanup; the
-        bus counts what waits by its own watermark (RT-6.2)."""
-        ...
 
     async def channel_users(self, channel_id: str) -> list[ChannelUser]: ...
 
@@ -349,11 +326,3 @@ class ChatPort(Protocol):
         """Put the bot's reaction (a shortcode) on a post (RT-6.12 step 7)."""
         ...
 
-    async def file_info(self, file_id: str) -> FileInfo:
-        """A file attached to a post (RT-6.23); raises where the bot may not read it."""
-        ...
-
-    async def file_bytes(self, file_id: str, *, preview: bool = False, limit: int) -> bytes:
-        """A file's content, or with preview its image preview: at most
-        limit + 1 bytes (more than limit: it is longer)."""
-        ...

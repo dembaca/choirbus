@@ -144,7 +144,7 @@ from .buserror import BusError
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
 from .ids import _ID, MIRROR_PROP, NATS_POST, dm_seq
 from .natsbus import is_nats_user as is_nats_user  # natsbus's since #599, as before here too
-from .model import BusNotFound, Channel, FileInfo, Post, Reaction, Thread, UnreadChannel
+from .model import BusNotFound, Channel, ChannelUser, FileInfo, Me, Post, Reaction, Thread, UnreadChannel
 from .natsbus import (
     BOT_RE,
     DM_SINCE,
@@ -876,10 +876,50 @@ class NatsPort:
 
         return with_links(post, self.permalink_base)
 
-    def __getattr__(self, name: str) -> Any:
-        if name in ("inner", "__setstate__"):
-            raise AttributeError(name)
-        return getattr(self.inner, name)
+    @property
+    def session(self) -> None:
+        """No session holds a registered Mattermost bot (ADR-032)."""
+        return None
+
+    @property
+    def token(self) -> None:
+        """No session holds a Mattermost token (ADR-032)."""
+        return None
+
+    @property
+    def guest_join_failures(self) -> dict[str, str]:
+        """Nothing is joined in Mattermost, so nothing fails to join."""
+        return {}
+
+    async def bots_named(self, usernames: set[str]) -> dict[str, ChannelUser]:
+        """No Mattermost read: no session has a bot to read it with (#479)."""
+        return {}
+
+    # The bridge's and the registrar's signed records are read over HTTP by the adapter still
+    # behind this port (B2b-4 stage 3 moves the four readers out and drops the adapter).
+    async def ask_mode_record(self, channel_id: str) -> str | None:
+        return await self.inner.ask_mode_record(channel_id)
+
+    async def debug_record(self, channel_id: str) -> str | None:
+        return await self.inner.debug_record(channel_id)
+
+    async def mandate_record(self, channel_id: str) -> str | None:
+        return await self.inner.mandate_record(channel_id)
+
+    async def crown_record(self, channel_id: str) -> str | None:
+        return await self.inner.crown_record(channel_id)
+
+    async def get_me(self) -> Me:
+        """The session's own account: its NATS name is the id, and it is mentioned by the name
+        people see it by (identity._shown); no Mattermost user exists for it (ADR-032)."""
+        name = identity.nats_name(self)
+        if not name:
+            raise identity.NoName("no NATS name yet")
+        return Me(id=name, username=identity._shown(self, name))
+
+    async def channel_users(self, channel_id: str) -> list[ChannelUser]:
+        """No Mattermost channel is read: the roster of a NATS home is `roster_rows`."""
+        return []
 
 # --- lifecycle ---------------------------------------------------------------
     @property
@@ -970,13 +1010,6 @@ class NatsPort:
                 bus.dm_source = self._dm_on  # plan B piece 3: stated in every presence
                 bus.shown_source = lease.presence_shown  # plan B piece 9: None while it is off
                 bus.ask_source = self._asks
-                try:
-                    if bot or not self.bot_deferred:  # piece 14a: no bot yet, linked once registered
-                        bus.link_bot(bot, await self._bot_name())
-                except ValueError:
-                    # A bot id that is no Mattermost user id (a bad CB_MM_BOT_USER_ID): the NATS
-                    # home still starts, only without a link between bot and NATS name.
-                    log.warning("nats: the bot id is not a Mattermost user id: starting without a link")
                 await bus.start()
                 try:  # a start that fails from here stops its bus: the retry starts the only one
                     self._up = True
@@ -1052,13 +1085,8 @@ class NatsPort:
         return name if key_ok(name) else ""
 
     async def _bot_id(self) -> str:
-        """The Mattermost user id of the bot, as lease._user_id resolves it."""
-        inner: Any = self.inner
-        if inner.session:
-            return str(inner.session.user_id)
-        if self.bot_deferred and not getattr(inner, "token", None):
-            return ""  # plan B piece 14a: no bot yet, maybe none at all (nobot.py)
-        return config.env("CB_MM_BOT_USER_ID") or (await inner.get_me()).id
+        """The Mattermost user id of the bot: none, no session holds one (ADR-032)."""
+        return ""
 
     NOT_READ = "the plan B records are not read yet"
 
@@ -1080,7 +1108,9 @@ class NatsPort:
         if pieces_of is None:
             return "this bus reads no plan B records"
         on_nats = set(getattr(bus, "channels", ()))
-        chans = nobot.session_channels(self.inner)
+        chans = list(dict.fromkeys(
+            n.strip().lstrip("~").lower() for n in (self.work_channel_name, *self.guest_channel_names,
+                                                    self.channel_name) if n and n.strip()))
         if not chans:
             return "the session names no channel"
         # #428: a channel the session asks for, listed for NATS, and the credential does not
@@ -1222,12 +1252,7 @@ class NatsPort:
     async def _bot_name(self) -> str:
         """The bot's username, for the presence (the name the operator console shows,
         ADR-015); CB_MM_BOT_USERNAME, or '' when it cannot be read: the home starts all the same."""
-        inner: Any = self.inner
-        try:
-            return str((await inner.get_me()).username)
-        except Exception as exc:  # noqa: BLE001 — a label, never a reason to stop
-            log.info("nats: the bot's username was not read (%s)", type(exc).__name__)
-            return config.env("CB_MM_BOT_USERNAME")
+        return ""  # no session holds a bot (ADR-032)
 
     async def _on_notice(self, notice: natsbus.Notice) -> None:
         """A theft notice from the login service (RT-6.34): a line in the terminal.
