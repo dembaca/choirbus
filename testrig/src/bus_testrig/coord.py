@@ -222,15 +222,17 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
             relay = await stack.enter_async_context(
                 ByteProxy("127.0.0.1", server.port, on_connect=admin.on_connect))
             nats_url = relay.url
-            if bots != "all":
-                await admin.write_planb(pool)  # before the first session reads its records
-                planb_task = asyncio.create_task(admin.play_planb(pool))
+            # Every session needs the login service's records since 0.118.0 (ADR-032: the
+            # channel ids from its channel record, piece 1), with a bot or without (#831).
+            await admin.answer_requests()
+            await admin.write_planb(pool)  # before the first session reads its records
+            planb_task = asyncio.create_task(admin.play_planb(pool))
 
-                async def stop_planb() -> None:
-                    planb_task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await planb_task
-                stack.push_async_callback(stop_planb)
+            async def stop_planb() -> None:
+                planb_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await planb_task
+            stack.push_async_callback(stop_planb)
 
         async def stop_all() -> None:
             for s in alive:

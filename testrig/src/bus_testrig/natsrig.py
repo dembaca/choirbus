@@ -511,6 +511,25 @@ class Admin:
             await asyncio.sleep(0.1)
         return [n for n in names if n not in self.last_presence]
 
+    async def answer_requests(self) -> None:
+        """Answer every request to the bridge (`req.<kind>.<agent>`, RT-6.36) at once with an
+        error, as a bridge that does not serve that kind would: this rig plays no bridge for
+        requests. Since 0.118.0 every plan B piece is on, so a session asks the bridge (a
+        history read for the ask mode's switch posts, the header line, ...) and would
+        otherwise wait out each request's timeout (up to 35 s for a history read) before it
+        falls back, longer than a tool call may take (#831)."""
+        assert self.nc is not None
+
+        async def answer(msg: Any) -> None:
+            with contextlib.suppress(Exception):
+                req = json.loads(msg.data)
+                agent = msg.subject.rsplit(".", 1)[-1]
+                body = {"v": 1, "request": req["request"], "kind": req["kind"],
+                        "error": "the testrig plays no bridge for requests"}
+                await self.nc.publish(f"deliver.{agent}.req.{req['request']}", json.dumps(body).encode())
+
+        await self.nc.subscribe("req.>", cb=answer)
+
     async def play_bridge(self, agents: list[Identity], home: str = HOME) -> None:
         """What the bridge writes for the roster from NATS (plan B piece 2, RT-6.44 steps 2
         and 3), until cancelled: its signal for `home` with the bot prefix, a bot record per
@@ -708,6 +727,18 @@ async def nats_bus_run(count: int = 10, fault: str | None = None, *, fault_sec: 
         stack.push_async_callback(admin.close)
         await admin.connect()
         await admin.streams()
+        # Since 0.118.0 every plan B piece is on in the sessions (ADR-032): a session takes its
+        # channel ids from the login service's channel record alone (piece 1), which this rig,
+        # with no login service, writes itself, as for `coord-run` (#831).
+        await admin.answer_requests()
+        await admin.write_planb([sender_id, receiver_id])
+        records = asyncio.create_task(admin.play_planb([sender_id, receiver_id]))
+
+        async def stop_records() -> None:
+            records.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await records
+        stack.push_async_callback(stop_records)
         if run.roster_on:
             bridge = asyncio.create_task(admin.play_bridge([sender_id, receiver_id]))
 
