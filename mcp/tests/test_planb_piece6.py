@@ -17,12 +17,12 @@ import time
 from typing import Any
 
 import pytest
-from fakes import BOT, WORK, FakeBus, FakeRegistrar
+from fakes import WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings
 from test_natsbus import Rig, _api, _consumer_specs, until
 from test_planb_piece1 import _record
 
-from choirbus import a2a, asks, compose, natsbus, remind, server
+from choirbus import a2a, asks, compose, natsbus, nobot, remind, server
 from choirbus.events import ReactionEvent
 from choirbus.nats_port import (
     NatsEvents,
@@ -97,9 +97,11 @@ def _att() -> Attestation:
 
 def _world(monkeypatch: pytest.MonkeyPatch) -> tuple[NatsPort, Recording, Records]:
     inner = Recording(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"})
-    inner.registrar.session = inner.registrar.info
+    inner.registrar.session = None  # no bot is registered (ADR-032)
+    inner.token = None
     inner.work_channel_name = "home"
     port = NatsPort(inner, _settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
+    nobot.hold(port)  # decided without one: its key is its NATS name
     fake = Records(port)
     fake.carries = {"home"}
     port.use_bus(fake)
@@ -130,7 +132,7 @@ async def test_on_the_ask_goes_over_nats_with_its_card_and_one_mention(monkeypat
     port, inner, fake = _world(monkeypatch)
     ask = await _ask(port)
     assert parse_post_id(ask) == ("home", fake.seq)
-    assert asks.open_asks(BOT) == [ask]
+    assert asks.open_asks(ME) == [ask]
     (sent,) = [s for s in fake.sent if s[0] == "post"]
     _, channel, text, root, props = sent
     assert channel == "home" and root is None and "@dembaca" in text
@@ -167,7 +169,7 @@ async def test_on_without_the_bridges_signal_for_piece_6_the_ask_fails(monkeypat
     fake.carries = set()
     with pytest.raises(NatsPortError, match="no fresh word from the bridge"):
         await _ask(port)
-    assert inner.mm_calls == [] and asks.open_asks(BOT) == []
+    assert inner.mm_calls == [] and asks.open_asks(ME) == []
     assert not [s for s in fake.sent if s[0] == "post"]
 
 
@@ -179,7 +181,7 @@ async def test_on_a_failed_send_fails_the_ask_and_nothing_goes_to_mattermost(mon
     fake.post = down  # type: ignore[method-assign]
     with pytest.raises(ConnectionError):
         await _ask(port)
-    assert inner.mm_calls == [] and asks.open_asks(BOT) == []
+    assert inner.mm_calls == [] and asks.open_asks(ME) == []
 
 
 async def test_on_humans_among_comes_from_the_sessions_attested_people(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -225,8 +227,8 @@ async def test_on_a_yes_after_24_hours_comes_expired(monkeypatch: pytest.MonkeyP
     port, inner, fake = _world(monkeypatch)
     ask = await _ask(port)
     seq = parse_post_id(ask)[1]  # type: ignore[index]
-    asks.resolve(BOT, ask)
-    asks.add(BOT, ask, "dembaca", ask, title="Merge #42?", at=time.time() - 25 * 3600)
+    asks.resolve(ME, ask)
+    asks.add(ME, ask, "dembaca", ask, title="Merge #42?", at=time.time() - 25 * 3600)
     inbox = await _inbox(port, monkeypatch)
     try:
         await port._on_person(_person(seq + 1, PersonMessage("reaction", MM_COPY, "dembaca", emoji="+1", ref=seq)))
@@ -242,13 +244,13 @@ async def test_on_a_persons_reply_in_the_asks_thread_answers_it_and_stops_the_re
     port, inner, fake = _world(monkeypatch)
     ask = await _ask(port)
     seq = parse_post_id(ask)[1]  # type: ignore[index]
-    assert not (await remind._answered(port, BOT, ask, "", "dembaca"))[0]  # type: ignore[arg-type]
+    assert not (await remind._answered(port, ME, ask, "", "dembaca"))[0]  # type: ignore[arg-type]
     await port._on_person(_person(seq + 1, PersonMessage("post", MM_REPLY, "dembaca", text="go ahead",
                                                          mm_root=MM_COPY, root=seq), t=time.time() + 1))
     thread = await port.thread(ask)
     assert [p.id for p in thread.posts] == [ask, MM_REPLY]
     assert thread.posts[1].root_id == ask and thread.posts[1].user_id == person_id("dembaca")
-    assert (await remind._answered(port, BOT, ask, "", "dembaca"))[0]  # type: ignore[arg-type]
+    assert (await remind._answered(port, ME, ask, "", "dembaca"))[0]  # type: ignore[arg-type]
     # the merged reads give the reply in the NATS thread too, not under the copy's id
     (reply,) = [p for p in await port.channel_posts(WORK) if p.id == MM_REPLY]
     assert reply.root_id == ask
@@ -258,9 +260,9 @@ async def test_on_a_persons_reply_in_the_asks_thread_answers_it_and_stops_the_re
 async def test_on_a_reminder_goes_over_nats_with_its_mention(monkeypatch: pytest.MonkeyPatch) -> None:
     port, inner, fake = _world(monkeypatch)
     ask = await _ask(port)
-    asks.resolve(BOT, ask)
-    asks.add(BOT, ask, "dembaca", ask, title="Merge #42?", at=time.time() - 3 * 3600)
-    await remind.tick(port, BOT)  # type: ignore[arg-type]
+    asks.resolve(ME, ask)
+    asks.add(ME, ask, "dembaca", ask, title="Merge #42?", at=time.time() - 3 * 3600)
+    await remind.tick(port, ME)  # type: ignore[arg-type]
     reminders = [s for s in fake.sent if s[0] == "post" and s[4].get(f"{P}a2a_kind") == a2a.REMINDER]
     assert reminders, fake.sent
     _, _, text, root, props = reminders[0]
@@ -274,7 +276,7 @@ async def test_on_resolve_ask_puts_its_check_mark_and_note_over_nats(monkeypatch
     ask = await _ask(port)
     seq = parse_post_id(ask)[1]  # type: ignore[index]
     out = json.loads(await server.resolve_ask(ask, note="merged, thanks"))
-    assert out["was_open"] is True and asks.open_asks(BOT) == []
+    assert out["was_open"] is True and asks.open_asks(ME) == []
     assert ("react", "home", seq, a2a.done_reaction()) in fake.sent
     assert [s[3] for s in fake.sent if s[0] == "post"][-1] == seq  # the note in the ask's thread
     assert inner.mm_calls == []

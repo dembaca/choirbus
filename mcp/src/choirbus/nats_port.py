@@ -1735,44 +1735,13 @@ class NatsPort:
         return found[0] if len(found) == 1 else ""
 
     async def direct_channel_with_bot(self, username: str) -> str:
-        """The Mattermost DM channel with `username` (RT-6.36 step 7, #402). A session without a
-        bot (identity.bot_less) has none: refused before any Mattermost call. A name of a NATS
-        agent (named: its NATS name or the bridge's bot of it) goes to the agent's own bot, the
-        one its presence names, proven by the one test of a link bound to the owner; never to the
-        bridge's bot, which reads no DMs: refused, with the name to use. So is a NATS name behind
-        another prefix (_tail_name) that is not the agent's own bot, and a bot any bridge bot
-        record names, fresh or stale (NatsBus.recorded_bot: its agent offline, not yet read, or
-        a name with two fresh tails). Every other name is Mattermost's."""
+        """No Mattermost DM channel for a session without a bot (RT-6.36 step 7, #402, ADR-032):
+        refused before any Mattermost call, with the NATS name to mention instead when `username`
+        is one."""
         to = username.strip().lstrip("@")
         name = self.named(username)
-        if identity.bot_less(self):
-            raise ValueError(f"this session has no bot to DM from: nothing sent to {to}; mention it "
-                             f"in its home{f' (@{name})' if name else ''}")
-        if name:
-            own = await self.own_bot(name)
-            if own:
-                return str(await self.inner.direct_channel_with_bot(own))
-            raise ValueError(f"{to} is the agent {name}: this DM cannot go over NATS and {name} has no "
-                             "Mattermost bot of its own: nothing sent; mention it in its home instead "
-                             f"(@{name})")
-        if tail := self._tail_name(to):
-            own = await self.own_bot(tail)
-            if own.lower() == to.lower():
-                return str(await self.inner.direct_channel_with_bot(own))
-            raise ValueError(f"{to} is no name of the agent {tail} that reaches it (a bot of the bridge's "
-                             f"form reads no DMs): nothing sent; did you mean {tail}?")
-        if part := self.bridge_part(username):
-            hint = (f"did you mean {self.named(part)}?" if self.named(part)
-                    else "no agent by that name is on the bus now")
-            raise ValueError(f"{username.strip().lstrip('@')} is the bridge's bot of the NATS name {part}, "
-                             f"which reads no DMs: nothing sent; {hint}")
-        bus = self._live()
-        if bus is not None and (made := bus.recorded_bot(to)):
-            hint = (f"did you mean {self.named(made)}?" if self.named(made)
-                    else f"mention it in its home instead (@{made})")
-            raise ValueError(f"{to} is the bridge's bot of the NATS name {made}, which reads no DMs: "
-                             f"nothing sent; {hint}")
-        return str(await self.inner.direct_channel_with_bot(username))
+        raise ValueError(f"this session has no bot to DM from: nothing sent to {to}; mention it "
+                         f"in its home{f' (@{name})' if name else ''}")
 
     def own_name(self) -> str:
         """This session's NATS name ('' without a bus): the id of its own row in roster_rows."""
@@ -2262,10 +2231,11 @@ class NatsPort:
         """An agent's upload (RT-6.33 step 4), over the bridge in parts when
         piece 8 is on for the channel (ADR-014 phase 5): no Mattermost call,
         the bridge uploads with the agent's own bot; a failure raises, no
-        fallback. Otherwise the Mattermost adapter's, unchanged."""
+        fallback: a channel that does not run over NATS takes no upload (ADR-032)."""
         token, bus = self._files_route(channel_id)
         if not token:
-            return await self.inner.upload_file(channel_id, name, data)
+            raise NatsPortRefusal("files go over NATS to a channel of this session's bus, and this one is "
+                                  "none (or its id is not known yet): nothing uploaded")
         return await natsfiles.upload(bus, token, name, data)
 
     async def fetch_file(self, file_id: str) -> files.Fetched | None:
@@ -2349,8 +2319,8 @@ class NatsPort:
             if root_id and parse_post_id(root_id):
                 raise NatsPortRefusal("a reply to a NATS post goes into its own NATS home, "
                                     "not into another channel: nothing sent")
-            return await self.inner.post(await self._for_mattermost(message), channel_id=channel_id,
-                                         root_id=root_id, props=props, file_ids=file_ids)
+            raise NatsPortRefusal("this channel does not run over NATS, and a session without a Mattermost "
+                                  "bot posts nowhere else: nothing sent")
         kind = a2a.kind_of({"props": props or {}, "message": message})
         if file_ids and bool(name):
             # Plan B piece 8 (RT-6.33 step 5, #411): the files were uploaded by the agent's bridge
@@ -2362,24 +2332,14 @@ class NatsPort:
             # post, and the bridge posts it in that thread. Over NATS or not at all.
             return await self._reply_mm(name, message, root_id, kind, props)
         if root_id and parse_post_id(root_id) is None:
-            # A reply to a person's post: people stay on Mattermost, so the reply goes
-            # where their thread is (RT-6.36). A reminder of the session's own ask from before
-            # the switch keeps its mention: it re-pings the asked person (RT-6.11 step 7).
-            text = message if kind == a2a.REMINDER and self._own_ask(root_id) else \
-                await self._for_mattermost(message)
-            return await self.inner.post(text, channel_id=channel_id,
-                                         root_id=root_id, props=props, file_ids=file_ids)
+            # A reply to a person's post goes over NATS only (piece 7, always on in the session's
+            # channels); a channel that cannot carry it has no Mattermost path to fall back to.
+            raise NatsPortRefusal(f"a reply to a person's post in ~{name} cannot go over NATS "
+                                  "(the channel is not one of this session's NATS channels): nothing sent")
         asks_on = self._piece6(name)  # plan B piece 6: an ask goes over NATS, the bridge posts it
         if file_ids or (kind == a2a.ASK and not asks_on):
-            # For people (an ask for a human, files): Mattermost, as before.
-            if root_id and parse_post_id(root_id):
-                raise NatsPortRefusal("an ask or a post with files is for people and goes to Mattermost, "
-                                    "where it cannot be a reply to a NATS post: post it top-level "
-                                    "(no root_id) in the home; nothing sent")
-            # An ask (a home with piece 6 off) keeps its mention, as the server cleaned it.
-            text = message if kind == a2a.ASK else await self._for_mattermost(message)
-            return await self.inner.post(text, channel_id=channel_id,
-                                         root_id=root_id, props=props, file_ids=file_ids)
+            raise NatsPortRefusal(f"a post with files or an ask in ~{name} cannot go over NATS (the "
+                                  "channel is not one of this session's NATS homes): nothing sent")
         root = self._id_in(root_id, name, "a reply's root") if root_id else None
         bus = self._require()
         wire = wire_props(props, self._s.props_prefix)
@@ -2662,18 +2622,14 @@ class NatsPort:
 
     def post_sync(self, message: str, *, channel_id: str, root_id: str = "",
                   props: dict[str, Any] | None = None, timeout: float = 5.0) -> Post:
-        # The exit handler's last words (a BYE) are for the people in the home: Mattermost.
-        # Its root may be a NATS post (the HELLO): Mattermost has no such post, so it goes
-        # top-level in the channel, the prop naming the NATS post it answers.
-        if parse_post_id(root_id):
-            props = {**(props or {}), f"{self._s.props_prefix}{_ROOT}": root_id}
-            root_id = ""
-        return self.inner.post_sync(message, channel_id=channel_id, root_id=root_id,
-                                    props=props, timeout=timeout)
+        # No Mattermost post from a session without a bot (ADR-032): its BYE goes over NATS at the
+        # shutdown (ownpost.bye), never through this synchronous route.
+        raise NatsPortRefusal("a session without a Mattermost bot posts over NATS only: its last words "
+                              "go as a BYE over the bus (RT-6.2); nothing sent")
 
     def post_by_name_sync(self, channel_name: str, message: str, *, join: str = "") -> bool:
-        # As post_sync: a synchronous post goes to Mattermost, also in a NATS home.
-        return self.inner.post_by_name_sync(channel_name, message, join=join)
+        # As post_sync: there is no Mattermost route for a synchronous post any more.
+        raise NatsPortRefusal("a session without a Mattermost bot posts over NATS only: nothing sent")
 
     async def add_reaction(self, post_id: str, emoji: str) -> None:
         got = parse_post_id(post_id)
@@ -2687,9 +2643,9 @@ class NatsPort:
                 # bridge puts it on there. Over NATS or not at all.
                 await self._react_mm(ch, post_id, emoji)
                 return
-            # A Mattermost post (a person's, also in a NATS home): the reaction goes there.
-            await self.inner.add_reaction(post_id, emoji)
-            return
+            # A post in a channel that does not run over NATS: no Mattermost route (ADR-032).
+            raise NatsPortRefusal("that post is not in one of this session's NATS channels, and a session "
+                                  "without a Mattermost bot reacts over NATS only: nothing sent")
         channel, seq = got
         self._home(channel)
         await self._require().react(channel, seq, emoji)
@@ -4716,20 +4672,6 @@ class NatsPort:
         return self._own_anchors()
 
     # --- plan B piece 4: trusted humans and owners from the login service (RT-6.41 step 6) ------
-    async def _for_mattermost(self, message: str) -> str:
-        """A post that goes on to Mattermost while plan B piece 6 is on in this home: `humans_among`
-        knows only the directory's people then, so the text is checked again with Mattermost's
-        lookup (`unmention`, the server's), and a person's @-mention turns plain as before
-        (RT-6.11 step 1). Off, or without the server's check, the text as it is; fails open."""
-        fn = self.unmention
-        if fn is None or not self._piece6(self._s.home):
-            return message
-        try:
-            return await fn(self.inner, message)
-        except Exception as exc:  # noqa: BLE001 — as the server's check: never block a post
-            log.info("nats: the mention check for Mattermost was skipped (%s)", type(exc).__name__)
-            return message
-
     def _own_ask(self, post_id: str) -> bool:
         """Whether `post_id` is one of this session's open asks (ask_source); in doubt not."""
         try:

@@ -83,7 +83,7 @@
   "mcp/src/choirbus/nats_port.py::_replay": [25],
   "mcp/src/choirbus/nats_port.py::bot_rows": [23],
   "mcp/src/choirbus/nats_port.py::crown_view": [29],
-  "mcp/src/choirbus/nats_port.py::post": [42],
+  "mcp/src/choirbus/nats_port.py::post": [37],
   "mcp/src/choirbus/nats_port.py::roster_rows": [17],
   "mcp/src/choirbus/nats_port.py::start": [17],
   "mcp/src/choirbus/nats_port.py::thread": [20],

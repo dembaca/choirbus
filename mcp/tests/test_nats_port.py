@@ -31,6 +31,7 @@ from choirbus.nats_port import (
     NatsEvents,
     NatsPort,
     NatsPortError,
+    NatsPortRefusal,
     dm_post_id,
     is_nats_user,
     parse_post_id,
@@ -613,19 +614,24 @@ async def test_a_post_in_a_nats_home_goes_over_nats_and_comes_back_with_its_id()
     assert other.id == "n1:home:102"
 
 
-async def test_the_other_channels_stay_on_mattermost() -> None:
+async def test_the_other_channels_get_no_post_from_a_session_without_a_bot() -> None:
+    """ADR-032: a channel that does not run over NATS takes no post, no reaction and no upload from a
+    session without a Mattermost bot: refused, never sent to Mattermost."""
     port, inner, fake = make()
     assert fake is not None
-    await port.post("to another channel", channel_id=OTHER)
-    assert [p["message"] for p in inner.posted] == ["to another channel"]
-    assert fake.sent == [] and await port.get_me() is inner.me
+    with pytest.raises(NatsPortRefusal, match="does not run over NATS"):
+        await port.post("to another channel", channel_id=OTHER)
+    assert inner.posted == [] and fake.sent == []
     assert port.work_channel_name == "home" and await port.work_channel_id() == WORK
     assert await port.channel_posts(OTHER) == await inner.channel_posts(OTHER)
-    # seen live in the other channel: its reaction stays on Mattermost
+    # seen live in the other channel: no reaction goes to Mattermost either
     assert not await port.skip(inner.arrive({"id": "p" * 26, "channel_id": OTHER, "user_id": HUMAN,
                                              "message": "elsewhere"}))
-    await port.add_reaction("p" * 26, "eyes")  # a Mattermost post of another channel: Mattermost
-    assert inner.reacts["p" * 26][0].emoji_name == "eyes"
+    with pytest.raises(NatsPortRefusal, match="reacts over NATS only"):
+        await port.add_reaction("p" * 26, "eyes")
+    assert inner.reacts == {}
+    with pytest.raises(NatsPortRefusal, match="nothing uploaded"):
+        await port.upload_file(OTHER, "a.txt", b"x")
 
 
 async def test_a_persons_post_names_its_files_and_their_channel(
@@ -645,22 +651,18 @@ async def test_a_persons_post_names_its_files_and_their_channel(
     assert await port._with_files(post) is post  # piece 5: no Mattermost read
 
 
-async def test_the_synchronous_posts_go_to_mattermost_also_for_a_nats_home() -> None:
-    """The exit handler's last words (a BYE) are for the people in the home: Mattermost,
-    also in a NATS home; only a synchronous reply to a NATS post is refused."""
+async def test_the_synchronous_posts_are_refused_without_a_bot() -> None:
+    """ADR-032: no Mattermost route for the synchronous posts (the exit handler's last words):
+    refused in a NATS home and elsewhere, nothing sent; the BYE goes over NATS (ownpost.bye)."""
     port, inner, _ = make()
     await port.resolve()  # as start does
-    port.post_sync("bye", channel_id=WORK)
-    port.post_by_name_sync("~home", "x")
-    port.post_sync("bye", channel_id=OTHER)
-    port.post_by_name_sync("agents", "stats")
-    assert [s.get("channel_id") or s.get("channel_name") for s in inner.sent_sync] == [
-        WORK, "~home", OTHER, "agents"]
-    # a reply to a NATS post (the HELLO): Mattermost has no such post, so it goes top-level
-    port.post_sync("bye", channel_id=WORK, root_id="n1:home:3", props={"a2a": {"kind": "bye"}})
-    last = inner.sent_sync[-1]
-    assert last["root_id"] == "" and last["channel_id"] == WORK
-    assert last["props"] == {"a2a": {"kind": "bye"}, "x_nats_root": "n1:home:3"}
+    for call in (lambda: port.post_sync("bye", channel_id=WORK),
+                 lambda: port.post_sync("bye", channel_id=OTHER, root_id="n1:home:3"),
+                 lambda: port.post_by_name_sync("~home", "x"),
+                 lambda: port.post_by_name_sync("agents", "stats")):
+        with pytest.raises(NatsPortRefusal, match="over NATS only"):
+            call()
+    assert inner.sent_sync == []
 
 
 async def test_a_post_without_its_echo_is_an_error_that_says_the_id_is_unknown() -> None:
@@ -1020,19 +1022,18 @@ def _ms() -> int:
     return int(_clock[0] * 1000)
 
 
-async def test_the_bye_reaches_the_people_of_a_nats_home_through_the_exit_handler() -> None:
+async def test_the_synchronous_bye_posts_nothing_for_a_session_without_a_bot() -> None:
+    """ADR-032: ownpost.bye_sync, the exit handler's Mattermost route, fails open with the refusal
+    (a session without a bot says its BYE over NATS, ownpost.bye); nothing reaches Mattermost."""
     from choirbus import ownpost
 
     port, inner, _ = make()
     hello = await port.post("`HELLO` · hi", props=a2a.props("`HELLO` · hi", kind="hello"))
     assert parse_post_id(hello.id)
     ownpost.record(BOT, WORK, hello)
-    assert ownpost.read(BOT)["HELLO"] == hello.id  # the BYE's root is a NATS post
-    assert ownpost.bye_sync(port, BOT) == "BYE posted"  # type: ignore[arg-type]
-    (sent,) = inner.sent_sync
-    assert sent["channel_id"] == WORK and sent["root_id"] == ""  # top-level on Mattermost
-    assert sent["props"]["x_nats_root"] == hello.id and sent["props"]["a2a"]["kind"] == "bye"
-    assert "BYE" in sent["message"]
+    assert ownpost.read(BOT)["HELLO"] == hello.id
+    assert ownpost.bye_sync(port, BOT) == "BYE not posted: NatsPortRefusal"  # type: ignore[arg-type]
+    assert inner.sent_sync == []
 
 
 async def test_a_persons_mattermost_event_is_dropped_while_no_channel_can_be_told_apart() -> None:
@@ -2709,24 +2710,6 @@ async def test_a_root_on_the_dm_lane_is_ignored_and_a_reaction_to_a_dm_is_droppe
     assert not port._reacts.get(21)
 
 
-async def test_a_mattermost_dm_keeps_the_debug_card(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.31: a DM that stays on Mattermost carries the debug attachment like any post. Only
-    a DM over NATS has no post for it, and the fallback must not lose it."""
-    seen: list[str] = []
-
-    async def card(_client: Any, _uid: str, props: Any, *, channel_id: str, root_id: str,
-                   call: str, thread: str = "") -> Any:
-        seen.append(channel_id)
-        return props
-
-    monkeypatch.setattr(server, "_with_debug", card)
-    port, inner, _ = make()  # the switch is off: the DM stays on Mattermost
-    inner.bots["bob-bot"] = ChannelUser(id=BOT_A, username="bob-bot")
-    out = await server.post_as_bot(port, "hello", to="bob-bot")
-    assert out["id"] and out["channel"]  # a slim post, as from any Mattermost post
-    assert seen == [inner.posted[-1]["channel_id"]] and seen[0]  # the DM's channel, not the home
-
-
 async def test_a_direct_message_has_no_thread_to_answer_in(monkeypatch: pytest.MonkeyPatch) -> None:
     """A NATS DM has no thread: answering it is a DM back, and the refusal says so (RT-6.36
     step 7). Nothing is read or sent for the refused reply."""
@@ -2767,33 +2750,6 @@ async def test_get_thread_refuses_a_direct_message_with_the_answer_hint(monkeypa
     assert "direct message has no thread" in out["refused"]
     assert "post_message(to=<its sender, as shown_as>)" in out["refused"]
     assert "nothing read" in out["refused"]
-
-
-async def test_a_dm_back_on_mattermost_settles_the_open_nats_dm(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.2 step 2: the answer to a NATS DM may itself stay on Mattermost (the recipient takes
-    no DMs over NATS). That record has no channel to match, so it is cleared by the agent the
-    DM goes to - and a status-only DM answers nothing, as in a thread."""
-    from choirbus import unanswered
-
-    port, inner, fake = make()
-    assert fake is not None
-    _linked_bob(inner, fake, flag=False)  # linked, its own flag off: a Mattermost DM
-    monkeypatch.setattr(server, "_get_client", lambda: port)
-    me = inner.me.id
-
-    def open_dm() -> None:
-        unanswered.add(me, Post(id="n1:@dm:21", channel_id="", root_id="", user_id=NAME_A,
-                                create_at=1_700_000_000_000, message="please"),
-                       channel="", author=NAME_A, dm=True)
-
-    other = Post(id="n1:@dm:22", channel_id="", root_id="", user_id=NAME_B,
-                 create_at=1_700_000_000_001, message="me too")
-    open_dm()
-    unanswered.add(me, other, channel="", author=NAME_B, dm=True)  # another agent's DM
-    await server.post_message("`IDLE` · nothing", to="bob-bot")  # a status answers nothing
-    assert sorted(r.author for r in unanswered.read(me)) == [NAME_A, NAME_B]
-    await server.post_message("`PONG` · hello", to="bob-bot")
-    assert [r.author for r in unanswered.read(me)] == [NAME_B]  # only the one answered
 
 
 def test_with_links_keeps_what_the_port_attached_beside_the_json() -> None:

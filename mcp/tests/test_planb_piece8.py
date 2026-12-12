@@ -24,7 +24,7 @@ from fakes import FakeBus, WORK
 
 from choirbus import attach, files, natsfiles
 from choirbus.model import FileInfo, Post
-from choirbus.nats_port import NatsPort
+from choirbus.nats_port import NatsPort, NatsPortRefusal
 from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
 from choirbus.requests import HISTORY_SEC, RequestError, request
 
@@ -461,8 +461,9 @@ async def test_another_channel_or_an_unresolved_home_is_not_switched(
         monkeypatch: pytest.MonkeyPatch) -> None:
     port, inner = _port()
     port._ids = None  # noqa: SLF001 - unresolved, as before the directory's records
-    info = await port.upload_file(CID, "chart.png", b"\x89PNG\r\n\x1a\n")
-    assert inner.uploads and info.id == inner.uploads[0]["id"]  # today's path
+    with pytest.raises(NatsPortRefusal, match="nothing uploaded"):  # no Mattermost path any more (ADR-032)
+        await port.upload_file(CID, "chart.png", b"\x89PNG\r\n\x1a\n")
+    assert inner.uploads == []
     port._ids = {"home": CID}  # noqa: SLF001
     files.saw([FileInfo(id=FILE_ID)], WORK)  # the fake chat's work channel: no switch for it
     assert await port.fetch_file(FILE_ID) is None
