@@ -7,6 +7,10 @@ before 0.5.0 are described in the git history.
 
 ### Breaking
 
+- **No session holds a Mattermost bot** (ADR-032 point 2, #831, part B2b-4): `CB_MM_BOT_TOKEN`,
+  `CB_MM_BOT_USER_ID` and `CB_MM_BOT_USERNAME` set with a value refuse the start (empty, they pass);
+  `session_start` registers nothing (it answers `no_bot`, or why the session is off) and
+  `session_end` only closes the inbox; `skills/choirbus/self-registration.md` is gone.
 - **The core runs on NATS without Mattermost** (ADR-032, #828, package E #834 for the docs,
   site, test and dev): plan B is the only plan. No switch is read or written, no host holds a
   Mattermost bot or token or calls Mattermost, and the login service asks Mattermost nothing:
