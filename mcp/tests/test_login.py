@@ -16,7 +16,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fakes import FakeChat
 
-from choirbus import asks, keystore, login, login_notice
+from choirbus import keystore, login, login_notice
 
 ISSUER = "https://kc.example.test/realms/bus"
 SECRETS = ("access-secret", "refresh-secret")
@@ -364,39 +364,6 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
 
 
-async def test_the_link_goes_to_the_human_by_dm_and_the_home_only_gets_the_ask(state):
-    chat = FakeChat(people={"u1": "alice"}, post_id="ask1")
-    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
-    grant = login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH", "ABCD-EFGH", 600)
-    await note.waiting(grant)
-    dm, home = chat.posted
-    assert dm["channel_id"] == "dmu1"
-    assert "open https://kc/device, " in dm["message"] and "ABCD-EFGH" in dm["message"]
-    assert "user_code" not in dm["message"]  # the plain link: the person types the code
-    assert home["channel_id"] is None
-    assert "kc/device" not in home["message"] and "ABCD" not in home["message"]
-    assert "@alice" in home["message"] and "direct messages" in home["message"]
-    assert asks.is_open(chat.me.id, "ask1")
-    assert [h for h in asks.waiting(chat.me.id)] and asks.waiting(chat.me.id)[0][2] == "alice"
-    await note.settled("approved")
-    assert not asks.is_open(chat.me.id, "ask1")
-
-
-async def test_a_human_the_chat_does_not_know_gets_no_link_and_no_ask(state):
-    chat = FakeChat(post_id="ask1")
-    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
-    with pytest.raises(login.NotifyError):
-        await note.waiting(login.DeviceGrant("u", "u", "c", 600))
-    assert chat.posted == []
-
-
-async def test_a_refusal_goes_to_the_dm_without_a_name_or_token(state):
-    chat = FakeChat(people={"u1": "alice"})
-    await login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice").refused()
-    (dm,) = chat.posted
-    assert dm["channel_id"] == "dmu1" and "not you" in dm["message"]
-
-
 # What a person reads (RT-6.34 steps 4 and 5): only the agent's own human can approve; the
 # old "whoever approves becomes this agent's owner" was never what the code does.
 OWN_HUMAN_ONLY = ("Only the agent's own human can approve its login; anyone else's approval is "
@@ -405,17 +372,6 @@ OWN_HUMAN_ONLY = ("Only the agent's own human can approve its login; anyone else
 # The owner's go of 2026-12-04: the plain link, and the person types the code shown at their own
 # machine; Keycloak opened with the complete link skips its code page (RISK-29).
 TYPE_THE_CODE = "open https://kc/device, log in and type the code ABCD-EFGH shown here."
-
-
-async def test_the_dm_says_only_the_own_human_can_approve(state):
-    chat = FakeChat(people={"u1": "alice"}, post_id="ask1")
-    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
-    await note.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
-                                         "ABCD-EFGH", 600))
-    dm = chat.posted[0]["message"]
-    assert OWN_HUMAN_ONLY in dm and "Do not forward or share the link or the code" in dm
-    assert TYPE_THE_CODE in dm and "user_code" not in dm and "matches" not in dm
-    assert "becomes this agent's owner" not in dm and "Whoever" not in dm
 
 
 async def test_the_machine_notice_says_only_the_own_human_can_approve():
@@ -428,7 +384,7 @@ async def test_the_machine_notice_says_only_the_own_human_can_approve():
     assert TYPE_THE_CODE.replace("log in", "log in as yourself") in line
     assert "user_code" not in line and "matches" not in line
     assert "becomes this agent's owner" not in line and "Whoever" not in line
-    for text in (login_notice.STDERR_TEXT, login_notice.DM_TEXT):
+    for text in (login_notice.STDERR_TEXT,):
         assert "becomes this agent's owner" not in text and "Whoever approves" not in text
         assert "type the code {code} shown here" in text and "matches" not in text
 
@@ -795,15 +751,13 @@ def _login_env(monkeypatch, tmp_path):
 
 def _check_current():
     """RT-6.34, #154: the stdio server logs in itself, on keystore.default(), and
-    tells the human at this machine (browser, stderr) and by DM."""
+    tells the human at this machine (browser, stderr)."""
     lg = login.current()
     assert isinstance(lg, login.Login)
     assert isinstance(lg._store, login.Deferred)          # chosen off the event loop, on first use
     assert lg._store.resolve() is keystore.default()     # the store keystore chose
     assert lg._migrate                                   # outside corral: the old store moves once
-    assert isinstance(lg._notifier, login_notice.Combined)
-    kinds = [type(p) for p in lg._notifier._parts]
-    assert kinds == [login_notice.Shown, login_notice.DMNotifier]
+    assert isinstance(lg._notifier, login_notice.Shown)  # the machine only: no DM since 0.118.0
 
 
 async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeypatch, tmp_path):
@@ -824,27 +778,6 @@ async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeyp
         nobot.reset()
 
 
-async def test_the_dm_notifier_posts_nothing_once_the_session_holds_no_bot(state):
-    from choirbus import nobot
-    chat = FakeChat(people={"u1": "alice"}, post_id="ask1")
-    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
-    nobot.reset()
-    try:
-        await note.waiting(login.DeviceGrant("https://kc/d", "https://kc/d?c=1", "ABCD", 600))
-        assert len(chat.posted) == 2                     # with a bot: the DM and the ask
-        await note.refused()
-        assert len(chat.posted) == 3                     # and the refusal, too
-        nobot.hold(chat)
-        # NoBot, not a plain NotifyError (#427): the way does not exist now, so Combined neither
-        # counts it as reached nor logs it as "the approval did not go out".
-        with pytest.raises(login.NoBot):
-            await note.waiting(login.DeviceGrant("https://kc/d", "https://kc/d?c=2", "EFGH", 600))
-        await note.refused()                             # no DM either (piece 14c-3)
-        assert len(chat.posted) == 3                     # no second DM, no ask
-    finally:
-        nobot.reset()
-
-
 class _NoBotChat(FakeChat):
     """A chat without a bot: no token, and get_me is the call that used to fail (#427)."""
 
@@ -852,68 +785,6 @@ class _NoBotChat(FakeChat):
 
     async def get_me(self):
         raise RuntimeError("bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)")
-
-
-async def test_a_bot_less_start_asks_no_dm_and_logs_no_noise(state, caplog):
-    """#427 point 1: the login starts before the no-bot decision exists, so the DM notifier is
-    built; without a bot its start must leave get_me alone instead of failing it, which
-    Combined logged as "an earlier ask was not settled" on every bot-less start."""
-    from choirbus import nobot
-    chat = _NoBotChat(people={"u1": "alice"}, post_id="ask1")
-    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
-    nobot.reset()
-    try:
-        with caplog.at_level(logging.WARNING):
-            await login_notice.Combined(login_notice.Shown("https://kc"), note).start()
-        assert "not settled" not in caplog.text and "did not go out" not in caplog.text
-        assert chat.posted == []                         # no DM, no ask
-        assert "an earlier ask" not in caplog.text
-    finally:
-        nobot.reset()
-
-
-async def test_a_no_bot_notifier_is_not_counted_as_reached():
-    """#427, Fable's medium: the quiet DM without a bot must not count as a way that reached the
-    human, or an approval whose machine way failed would go on unseen (and hold the lock)."""
-    from choirbus import nobot
-
-    class ClosedErr:
-        def write(self, text):
-            raise OSError("no stderr")
-
-        def flush(self):
-            pass
-
-    chat = FakeChat(people={"u1": "alice"})
-    chat.token = None
-    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
-    shown = login_notice.Shown("https://kc", opener=lambda link: False, err=ClosedErr())
-    nobot.reset()
-    try:
-        with pytest.raises(login.NotifyError, match="reached no one"):
-            await login_notice.Combined(shown, note).waiting(
-                login.DeviceGrant("https://kc/d", "https://kc/d?c=1", "ABCD", 600))
-    finally:
-        nobot.reset()
-
-
-async def test_a_notifier_whose_session_gets_a_bot_later_sends_the_dm(state):
-    """#427: the no-bot answer is read at each approval, so a bot that registers after the login
-    started still gets the DM and the ask."""
-    from choirbus import nobot
-    chat = FakeChat(people={"u1": "alice"}, post_id="ask1")
-    chat.token = None
-    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
-    nobot.reset()
-    try:
-        with pytest.raises(login.NoBot):
-            await note.waiting(login.DeviceGrant("https://kc/d", "https://kc/d?c=1", "ABCD", 600))
-        assert chat.posted == []
-        chat.token = "t"                                 # the session registered its bot meanwhile
-        await note.waiting(login.DeviceGrant("https://kc/d", "https://kc/d?c=2", "EFGH", 600))
-        assert len(chat.posted) == 2                     # the DM and the ask
-    finally:
-        nobot.reset()
 
 
 async def test_a_ready_login_is_logged_at_warning(caplog):
@@ -1035,36 +906,6 @@ async def test_without_login_settings_the_lifespan_starts_no_login(monkeypatch, 
 
 
 # --- the notice: an ask that fails, an orphan ----------------------------------------
-
-async def test_a_failing_ask_in_the_home_does_not_abort_the_approval(state, caplog):
-    class NoHome(FakeChat):
-        async def post(self, message, channel_id=None, **kw):
-            if channel_id is None:
-                raise RuntimeError("home is down")
-            return await super().post(message, channel_id=channel_id, **kw)
-
-    chat = NoHome(people={"u1": "alice"}, post_id="ask1")
-    note = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
-    grant = login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD", "ABCD", 600)
-    with caplog.at_level(logging.WARNING):
-        await note.waiting(grant)                      # no exception
-    assert len(chat.posted) == 1 and chat.posted[0]["channel_id"] == "dmu1"
-    assert "was not posted" in caplog.text
-    await note.settled("approved")                     # nothing to settle, no error
-
-
-async def test_an_orphaned_ask_is_settled_at_start(state):
-    chat = FakeChat(people={"u1": "alice"}, post_id="ask1")
-    old = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
-    await old.waiting(login.DeviceGrant("https://kc/d", "https://kc/d?c=1", "ABCD", 600))
-    asks.add(chat.me.id, "other", "alice", "other", title="Something else")   # not the login's
-    assert asks.is_open(chat.me.id, "ask1")
-    # the session ended mid-approval; a new process starts
-    fresh = login_notice.DMNotifier(lambda: asyncio.sleep(0, chat), lambda: "alice")
-    await fresh.start()
-    assert not asks.is_open(chat.me.id, "ask1") and asks.is_open(chat.me.id, "other")
-    await fresh.start()                                 # nothing left, no error
-
 
 async def test_run_settles_an_orphan_before_it_asks_for_a_token():
     note = Note()

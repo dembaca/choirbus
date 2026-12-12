@@ -322,29 +322,6 @@ async def test_none_in_a_guest_channel_or_the_lobby(chat):
     assert _card(chat) is None
 
 
-@pytest.mark.parametrize("partner,shown", [
-    (HOLDER, set(ALL)),               # a peer agent (same owner)
-    (HUMAN, set(ALL)),                # a trusted human
-    (FOREIGN, {"calls", "props"}),    # another owner's agent
-    (OTHER, {"calls", "props"}),      # any other person
-    (GONE, {"calls", "props"}),       # a deleted bot, its description the owner's: no agent, no peer
-])
-async def test_a_dm_shows_only_what_the_other_side_may_see(chat, partner, shown):
-    """RT-6.31 step 6 (owner's decision of 2026-11-12): the home's setting; a
-    peer or trusted human gets every active category, anyone else only calls
-    and props; the lines come from that DM's events only, never the home's."""
-    dm = _dm(chat, partner)
-    in_dm = _post(partner, "hi", pid="q" * 26, cid=dm)
-    home = _post(HUMAN, "@agent-me home", pid="w" * 26)
-    [dm_item, home_item] = await _items(
-        _event(in_dm, "dm", channel=Channel(id=dm, type="D")), _event(home, "mention"))
-    assert "debug" not in dm_item and "debug" in home_item  # the agent's view: its home
-    await server.reply_in_thread(in_dm.id, "ACK · on it", channel_id=dm)
-    card = _card(chat)
-    assert card is not None and _labels(card["text"]) == shown
-    assert f"post {in_dm.id}" in card["text"] and home.id not in card["text"]
-
-
 async def test_no_key_signature_token_or_argument_value_shows(chat, monkeypatch):
     """RT-6.31 step 4: names and lengths of arguments only; a secret's key shows
     its length; the record, its signature and any token never."""
@@ -374,18 +351,11 @@ async def test_no_key_signature_token_or_argument_value_shows(chat, monkeypatch)
     assert '"bridge_note": "visible"' in text
 
 
-@pytest.mark.parametrize("where", ["group", "not mine", "no uid"])
-async def test_no_card_where_the_other_side_is_not_known(chat, where):
-    """RT-6.31 steps 6 and 7: a group message, a DM whose name lacks this bot,
-    and a bot whose id is not known yet get no card."""
-    cid = GROUP if where == "group" else DM
-    if where == "not mine":
-        chat.names_dm[DM] = f"{HOLDER}__{HUMAN}"
-    elif where == "no uid":
-        chat.partner[DM] = HOLDER
-    uid = "" if where == "no uid" else BOT
-    assert await server._debug_allowed(chat, cid, uid) is None
-    if uid:
+async def test_no_card_outside_the_home(chat):
+    """RT-6.31 steps 6 and 7: a group message, or a channel that is not the home (a DM has
+    no channel over NATS, ADR-032), gets no card."""
+    for cid in (GROUP, DM):
+        assert await server._debug_allowed(chat, cid, BOT) is None
         await server.post_message("STATUS · x", channel_id=cid)
         assert _card(chat) is None
 

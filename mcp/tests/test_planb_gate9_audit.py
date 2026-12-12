@@ -685,10 +685,9 @@ async def _(a: Audit) -> None:
 
 @row("session_end")
 async def _(a: Audit) -> None:
-    """Without a bot there is nothing to unregister: no Mattermost call (the adapter's own
-    local guard raises the nobot text; the tool's graceful answer is piece 14c's)."""
-    with pytest.raises(RuntimeError, match="no Mattermost bot"):
-        await server.session_end()
+    """Without a bot there is nothing to unregister (ADR-032, #831): it closes the inbox and
+    answers so, with no Mattermost call."""
+    assert json.loads(await server.session_end()) == {"ok": True, "ended": ""}
 
 
 @row("bus_info")

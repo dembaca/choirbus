@@ -101,7 +101,7 @@ def _clean_env(base_url: str, token: str, state_dir: str) -> dict[str, str]:
            and name.upper() not in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")}
     env.update({
         "CB_MM_CHAT_URL": base_url,
-        "CB_MM_BOT_TOKEN": token,
+        # no CB_MM_BOT_TOKEN: set with a value it refuses the start since 0.118.0 (ADR-032)
         "CB_MM_TEAM": "agents",
         "CB_AGENT_LOBBY": "agents",
         "CB_CHANNEL_PUSH": "0",

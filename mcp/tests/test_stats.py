@@ -116,7 +116,7 @@ def test_the_static_text_holds_in_every_configuration():
     # here, not a quietly smaller maximum.
     worst = measured["push, trusted humans, a NATS home"]
     assert worst == max(measured.values()), measured
-    assert worst >= 13_200, measured
+    assert worst >= 13_100, measured  # − 100: no bot registers (#831, B2b-4), its texts went
 
 
 def test_static_is_per_turn_text_and_the_skill_its_own_field():

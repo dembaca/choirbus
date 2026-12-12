@@ -559,14 +559,8 @@ def _instructions() -> str:
            "(RT-6.36). A post's shown_as is its "
            "NATS sender's bot, to show and to DM (to=), never an identity. "
            if compose.nats_homes_from_env() else "")
-        + ("The bot was handed to this server and the channels are set: post and reply "
-           "directly. " if HOST_MANAGED else
-           "In this corral sandbox session_start registers no bot: with every channel over NATS "
-           "it runs the session without one, else it refuses (RT-6.18). " if SANDBOX else
-           "No bot yet: with CB_AGENT_HOMES set, register with session_start "
-           "(MM_REG_SECRET in this server's environment) and session_end when done; "
-           "without it, stay off the bus unless your human asks. After "
-           "`--resume <id>` your bot is taken over automatically: try get_me first. ")
+        + ("No Mattermost bot (ADR-032): session_start only answers no_bot, or why the session "
+           "is off. ")
         # RT-6.48 step 10: only where a console serves the settings, so no other variant pays for it.
         + ("Your settings come from a console (a join URL or CB_SETTINGS_URL): when bus_info's "
            "settings show a fingerprint mismatch, propose no change to CB_SETTINGS_FINGERPRINT "
@@ -1322,22 +1316,11 @@ def _dump(obj: Any) -> str:
 async def session_start(
     name: str, display_name: str = "", unique: bool = True
 ) -> str:
-    """Register an ephemeral Mattermost bot via the registrar; a session without a bot
-    (fully switched to NATS) answers no_bot.
-
-    Requires MM_REG_SECRET and MM_REGISTER_URL / CB_MM_CHAT_URL.
-    A session suffix is appended to ``name`` (unique=false opts out): a live
-    name cannot be registered twice. Joins every CB_AGENT_HOMES entry (home,
-    then guest channels, RT-6.22). Returns
-    session fields (name, username, user_id, url) and the join result. The bot
-    token goes to a 0600 session file for the Claude Code hooks.
-    A bot this session already has (taken over after `claude --continue`) comes
-    back with reused=true, no new one. Bots of
-    sessions that ended over CB_SESSION_KEEP_SEC (24 h) ago are unregistered
-    first (reaped_stale_bots). In a corral sandbox no registration (RT-6.18).
-    """
+    """No bot registers any more (ADR-032): a session runs over NATS without one and this
+    answers no_bot; a session none of whose channels runs over NATS is refused with why
+    (bus_info says more). name, display_name and unique are kept for older callers."""
     marker = corral_sandbox()
-    for _ in range(110):  # the workspace first: its kept bot (RT-6.10 step 7)
+    for _ in range(110):  # the workspace first (RT-6.10 step 7)
         if not _roots_pending:
             break
         await asyncio.sleep(0.1)
@@ -1347,63 +1330,31 @@ async def session_start(
         if marker:  # no bus configured in the sandbox: the refusal says more
             return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker)})
         raise
-    # Plan B piece 14a (RT-6.10 step 8): a session that may be fully switched decides after its
-    # own NATS read; every channel and piece on: no bot, now or later in this session. In a
-    # corral sandbox too, since the host process that decided there is gone (plan B piece 14d).
+    # Plan B piece 14a (RT-6.10 step 8): decided at the server's start, or here when this comes
+    # first; since 0.118.0 every session with a NATS side holds no bot.
     if not nobot.held() and nobot.deferrable(client):
         why = await nobot.decide(client)
         if why:
-            log.info("registration: a bot is needed (%s)", why)
+            log.info("session_start: no bot and no NATS side (%s)", why)
     if nobot.held():
         return _out("session_start", {"registered": False, "no_bot": nobot.STATE})
-    if marker:  # a bot is needed, and nothing registers one from inside (client.session_start too)
-        return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker)})
-    info = await client.session_start(name, display_name or None, unique=unique)
-    if (port := compose.nats_port_of(client)) is not None and port.bot_deferred:
-        port.link_bot(info.user_id, info.username)  # the bus started without one (piece 14a)
-    if client.reused:
-        # This session's bot already (taken over after `claude --continue`):
-        # same identity, same inbox — nothing to set up again (RT-6.10).
-        return _out("session_start", {
-            "name": info.name, "username": info.username, "user_id": info.user_id,
-            "url": info.url, "token_set": True, "reused": True,
-        })
-    stats.set_user(info.user_id)
-    global _inbox
-    _inbox = None  # reset inbox for new identity
-    setup = await client.finish_session_setup()
-    await attest.start(client)  # RT-6.24: check and log the attestation, if any
-    out: dict[str, Any] = {
-        "name": info.name,
-        "username": info.username,
-        "user_id": info.user_id,
-        "url": info.url,
-        "token_set": True,
-        # Hooks read the token from here; written=false means they stay inert.
-        "hooks_session_file": client.session_file_status,
-        **setup,
-    }
-    if client.reaped:
-        out["reaped_stale_bots"] = client.reaped
-    warnings = [w for w in (client.profile_warning, out.pop("guest_warning", ""),
-                            _hook_warning().get("warning", ""), *hookapi.start_notes()) if w]
-    if warnings:
-        out["warning"] = "; ".join(warnings)
-    return _out("session_start", out)
+    return _out("session_start", {"registered": False, "refused": NO_REGISTRATION})
+
+
+# ADR-032 (0.118.0, #831): what session_start says to a session that is not on the bus over NATS.
+NO_REGISTRATION = ("no Mattermost bot registers since 0.118.0 (ADR-032): a session runs over "
+                   "NATS alone, so each of its channels must be listed in CB_NATS_HOMES and its "
+                   "NATS login must hold; bus_info says why it is off the bus")
 
 
 @tool()
 async def session_end(name: str = "") -> str:
-    """Unregister the ephemeral bot (DELETE registrar). Call when the task ends."""
-    client = _get_client()
+    """Close this session's inbox; there is no bot to unregister since 0.118.0 (ADR-032)."""
     global _inbox
     if _inbox is not None:
         await _inbox.close()
         _inbox = None
-    # The registered name, before session_end forgets it.
-    ended = name or (client.session.name if client.session else "") or os.environ.get("MM_REG_BOT_NAME", "")
-    await client.session_end(name or None)
-    return _out("session_end", {"ok": True, "ended": ended})
+    return _out("session_end", {"ok": True, "ended": ""})
 
 
 NO_BOT_ATTESTATION = "none (no fresh attestation of this session from the login service over NATS)"
@@ -1572,9 +1523,8 @@ def _off_how(client: BusClient | None = None) -> str:
         return LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
-    return ("session_start when MM_REG_SECRET (in this server's environment) and "
-            "CB_AGENT_HOMES are set; otherwise the host must pass the bus "
-            "settings into the session")
+    return ("list the session's channels in CB_AGENT_HOMES and CB_NATS_HOMES and join a "
+            "console (/choirbus:join); no Mattermost bot registers since 0.118.0 (ADR-032)")
 
 
 GATED_LOGIN = ("no NATS login starts: the console's served settings are not confirmed; "
@@ -2246,18 +2196,12 @@ def _changed(call: str, notes: list[str]) -> str:
 
 async def _debug_allowed(client: ChatPort, channel_id: str, uid: str) -> frozenset[str] | None:
     """RT-6.31 steps 6 and 7: the categories a post of this agent in `channel_id`
-    may show: all in its home, and in a DM with a peer agent or a trusted human;
-    in a DM with anyone else only what describes the post itself (calls, props);
-    None in a guest channel, the lobby or a group message."""
+    may show: all in its home; None anywhere else (a guest channel, the lobby, a group
+    message). A direct message has no channel over NATS, and no session has a Mattermost DM
+    any more (ADR-032), so none shows a card."""
     if channel_id == await client.work_channel_id():
         return frozenset(debug.CATEGORIES)
-    partner = client.dm_partner(await client.get_channel(channel_id), uid)
-    if not partner:
-        return None
-    if partner in await client.trusted_humans() or (
-            partner in await client.agents({partner}) and await owners.peer(client, partner)):
-        return frozenset(debug.CATEGORIES)
-    return debug.SHARED
+    return None
 
 
 async def _with_debug(client: ChatPort, uid: str, props: dict[str, Any] | None, *,
@@ -4191,7 +4135,8 @@ _relay = permission.Relay()
 
 
 async def _permission_request(params: dict[str, Any]) -> None:
-    """Claude Code opened a permission prompt: DM it to the responsible human (RT-6.13)."""
+    """Claude Code opened a permission prompt: relay it over NATS, where the bridge DMs it to the
+    responsible human (RT-6.13 step 7)."""
     rid = str(params.get("request_id", ""))
     tool = str(params.get("tool_name", ""))
     permission.note("request received", rid, tool)  # RT-6.13 step 6: the relay log
@@ -4206,26 +4151,10 @@ async def _permission_request(params: dict[str, Any]) -> None:
             log.info("permission prompt %s stays in the terminal: plan B's switch is not read", rid)
             permission.note("not relayed", rid, tool, "plan B switch not read")
             return
-        responsible, _ = await _responsible_and_trusted(client)
-        trusted = await client.trusted_humans()
-        to = next((i for i, n in trusted.items()
-                   if n and n.lower() == (responsible or "").lower()), None)
-        if to is None:
-            # Only a trusted human's verdict counts: nobody to ask, the terminal stays.
-            log.info("permission prompt %s stays in the terminal: %s is not trusted", rid, responsible)
-            permission.note("not relayed", rid, tool,
-                            "responsible human not trusted" if responsible else "no responsible human")
-            return
-        text = permission.prompt(params)
-        stats.record("post", chars=len(text), w="other")
-        post = await client.post(text, channel_id=await client.direct_channel_with(to),
-                                 props=a2a.props(kind=a2a.PERMISSION))
-        await _posted(client, post)
-        # An open ask, so a 👍/👎 on it reaches the inbox (RT-6.11); without a
-        # human, so it does not hold up the agent's own asks to them.
-        asks.add((await identity.self_me(client)).id, post.id)
-        _relay.add(rid, post.id, tool)
-        permission.note("dm posted", rid, tool)
+        # No NATS side to relay it (or the bridge's piece 10 is off): the terminal stays, never
+        # Mattermost (RT-6.13 step 7, ADR-032: no session has a bot to DM with).
+        log.info("permission prompt %s stays in the terminal: no relay over NATS", rid)
+        permission.note("not relayed", rid, tool, "no relay over NATS")
     except Exception as exc:  # noqa: BLE001 — the terminal dialog is still open
         log.warning("permission prompt %s not relayed: %s", rid, exc)
         permission.note("posting failed", rid, tool, type(exc).__name__)
@@ -4320,54 +4249,25 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> Non
 
 
 async def _push_intercept(item: dict[str, Any]) -> bool:
-    """A trusted human's verdict on a relayed prompt goes to Claude Code, not
-    to the agent (RT-6.13). Anyone else's `yes <id>` is data like any post, and so is
-    one marked not_approver (a person over NATS without a fresh approver record, RT-6.42)."""
-    if not item.get("from_trusted_human") or item.get("not_approver"):
+    """A `yes <id>` or `no <id>` that reaches the inbox is data like any post (RT-6.13 step 7):
+    the verdict of a relayed prompt comes over NATS from the person it went to, never through
+    the inbox. Only a verdict for an id that is not open gets the server's reply, in a DM from
+    a trusted human; nothing else is taken here (a reaction never is)."""
+    if not item.get("from_trusted_human") or item.get("not_approver") or item.get("kind") != "dm":
         return False
     post = item.get("post") or {}
     try:
+        parsed = permission.parse(slim.text_of(item))
+        if parsed is None or parsed[1] in _relay:  # an open prompt answers over NATS alone
+            return False
+        behavior, rid = parsed
         client = _get_client()
-        if item.get("kind") == "reaction":
-            rid = _relay.for_post(item.get("ask") or "")
-            if rid is None or (open_ := _relay.get(rid)) is None or open_.to:
-                return False  # a prompt the bridge DMed answers over NATS alone (plan B piece 10)
-            behavior = {"yes": "allow", "no": "deny"}.get(item.get("answer") or "")
-            if behavior is None:
-                return True  # another emoji on a prompt: a remark, no wake-up
-        else:
-            parsed = permission.parse(slim.text_of(item))
-            if parsed is None:
-                return False
-            behavior, rid = parsed
-            if (open_ := _relay.get(rid)) is not None and open_.to:
-                # A prompt the bridge DMed (plan B piece 10): its verdict comes over NATS from
-                # the person it went to, never from a post read on Mattermost (RT-6.13 step 7).
-                return False
-            if rid not in _relay:  # never sent, answered, or more than 24 h old
-                if item.get("kind") != "dm":
-                    return False  # in a channel it may be another agent's prompt
-                permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
-                text = (f"No open permission prompt `{rid}`: answered in the terminal, or more "
-                        "than 24 h old.")
-                stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
-                with unanswered.server_line():  # RT-6.2 step 2: the server's line, no answer
-                    await _posted(client, await client.post(text, root_id=post.get("id")))
-                return True
-        pending = _relay.take(rid)
-        if pending is None:  # expired since the check above
-            return True
-        await _pusher.verdict(rid, behavior)
-        who = item.get("trusted_human") or post.get("author") or "?"
-        permission.note("verdict sent", rid, pending.tool,
-                        f"{behavior} by {who}" + ("" if _pusher.connection is not None else ", no connection"))
-        word = f"{a2a.symbol(Mark.ALLOWED)} allowed" if behavior == "allow" else f"{a2a.symbol(Mark.DENIED)} denied"
-        text = f"{word} by {who} · `{rid}` sent to Claude Code; it applies unless the terminal answered first."
+        permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
+        text = (f"No open permission prompt `{rid}`: answered in the terminal, or more "
+                "than 24 h old.")
         stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
         with unanswered.server_line():  # RT-6.2 step 2: the server's line, no answer
-            await _posted(client, await client.post(text, root_id=pending.post_id))
-        asks.resolve((await identity.self_me(client)).id, pending.post_id)
-        _done_typing()
+            await _posted(client, await client.post(text, root_id=post.get("id")))
         return True
     except Exception as exc:  # noqa: BLE001 — undecided: hand it to the agent
         log.warning("permission verdict not handled: %s", exc)
@@ -4376,25 +4276,13 @@ async def _push_intercept(item: dict[str, Any]) -> bool:
 
 async def permissions_obsolete(client: ChatPort) -> None:
     """The turn ended (RT-6.13 step 5; hookapi.presence, idle or listening):
-    no prompt can still be open, the terminal answered each one left. Say so
-    under it and close it, so a late `yes <id>` gets the unknown-id reply."""
-    uid = ""
+    no prompt can still be open, the terminal answered each one left. The bridge writes
+    the line under each (RT-6.13 step 7) and a late `yes <id>` gets the unknown-id reply."""
     for rid, pending in _relay.take_all().items():
         permission.note("closed at turn end", rid, pending.tool, "answered in the terminal")
-        if pending.to:  # plan B piece 10: the bridge writes the line, never Mattermost (RT-6.13 step 7)
-            if (port := compose.nats_port_of(client)) is not None:
-                await _permission_line(port, rid, f"{a2a.symbol(Mark.DESKTOP)} Answered in the terminal · "
-                                                  f"`{rid}`: this prompt is closed.")
-            continue
-        try:
-            uid = uid or (await identity.self_me(client)).id
-            text = f"{a2a.symbol(Mark.DESKTOP)} Answered in the terminal · `{rid}`: this prompt is closed."
-            stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
-            with unanswered.server_line():  # RT-6.2 step 2: the server's line, no answer
-                await _posted(client, await client.post(text, root_id=pending.post_id))
-            asks.resolve(uid, pending.post_id)
-        except Exception as exc:  # noqa: BLE001 — a note, never fail the turn's end
-            log.info("permission prompt %s: no terminal note: %s", rid, exc)
+        if (port := compose.nats_port_of(client)) is not None:
+            await _permission_line(port, rid, f"{a2a.symbol(Mark.DESKTOP)} Answered in the terminal · "
+                                              f"`{rid}`: this prompt is closed.")
 
 
 async def serve(read_stream: Any, write_stream: Any) -> None:

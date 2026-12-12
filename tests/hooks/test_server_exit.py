@@ -16,14 +16,15 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import CHANNEL, ME, ROOT, TEAM
+from conftest import CHANNEL, ROOT, TEAM
 
 PY = ROOT / "mcp" / ".venv" / "bin" / "python"
 
 
 def _env(mm, tmp_path: Path, **extra: str) -> dict[str, str]:
     return {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
-            "CB_MM_CHAT_URL": mm.url, "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_BOT_USER_ID": ME,
+            # no bot of its own since 0.118.0 (ADR-032): its token and id set refuse the start
+            "CB_MM_CHAT_URL": mm.url,
             "CB_MM_TEAM_ID": TEAM, "CB_MM_CHANNEL_ID": CHANNEL, "MM_CHANNEL_PUSH": "0", **extra}
 
 

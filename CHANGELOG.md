@@ -7,6 +7,10 @@ before 0.5.0 are described in the git history.
 
 ### Breaking
 
+- **No session holds a Mattermost bot** (ADR-032 point 2, #831, part B2b-4): `CB_MM_BOT_TOKEN`,
+  `CB_MM_BOT_USER_ID` and `CB_MM_BOT_USERNAME` set with a value refuse the start (empty, they pass);
+  `session_start` registers nothing (it answers `no_bot`, or why the session is off) and
+  `session_end` only closes the inbox; `skills/choirbus/self-registration.md` is gone.
 - **The core runs on NATS without Mattermost** (ADR-032, #828, package E #834 for the docs,
   site, test and dev): plan B is the only plan. No switch is read or written, no host holds a
   Mattermost bot or token or calls Mattermost, and the login service asks Mattermost nothing:
@@ -119,8 +123,8 @@ For the release entry (`Needs:` lines go there, not here):
   (ADR-032 point 1, #831, part one of package B): `planb.on` is true for every piece and named
   channel, and the host no longer reads `<presence>.planb.<channel>.v1`; `nobot.decide` holds "no
   bot" without waiting for any record (no `DECIDE_SEC`), so `bus_info` never says "a bot is needed
-  (piece N is off …)". `CB_PLANB_TEST` is still a known name but read no more. A bot handed in
-  (`CB_MM_BOT_TOKEN`) keeps its bot until a later part removes it; a mandate is
+  (piece N is off …)". `CB_PLANB_TEST` is still a known name but read no more. A bot token set
+  with a value refuses the start (B2b-4, under *Breaking*); a mandate is
   only the signed record in every session, also without a NATS port (no pinned post counts). Two fail-closed fixes in `NatsPort`
   that the always-on path made reachable: a send while the bus is not up names that cause rather
   than the missing channel record, and with the NATS side gone before the channel record was read a

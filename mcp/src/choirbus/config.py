@@ -227,6 +227,16 @@ REMOVED: dict[str, str] = {
                 "(ADR-028)"),
 }
 
+# The session's own Mattermost bot, removed with ADR-032 (0.118.0, #831): a session holds no
+# bot, so a bot's token, id or name set with a value refuses the start. Set empty (an older
+# hook blanks them) it is no bot and passes.
+REMOVED_IF_SET: dict[str, str] = {
+    name: (f"{name} is removed since 0.118.0 (ADR-032): a session holds no Mattermost bot any "
+           "more, people read the agents through the bridge; take it out of the session's "
+           "environment")
+    for name in ("CB_MM_BOT_TOKEN", "CB_MM_BOT_USER_ID", "CB_MM_BOT_USERNAME")
+}
+
 # Old names whose "can go" warning this process has logged (once each).
 _warned: set[str] = set()
 
@@ -297,7 +307,8 @@ UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"})
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:
     """The reason an old name set alone refuses the start (names only)."""
     since = REMOVED_SINCE.get(new, REMOVED_IN)
-    why = (f"{old} is no longer read since {since}, and nothing on a host replaces it: remove it" if new in UNREAD
+    why = (f"{old} is no longer read since {since}, and nothing on a host replaces it: remove it"
+           if new in UNREAD or new in REMOVED_IF_SET
            else f"{old} is no longer read since {since}; set {new} instead")
     if old in HOOK_WRITTEN and keyless_sandbox(environ):
         why += (" (an old corral host hook wrote it here, from a release before 0.103.0: remove"
@@ -409,7 +420,8 @@ def drop(name: str, environ: MutableMapping[str, str] | None = None) -> None:
 def check(environ: Mapping[str, str] | None = None) -> None:
     """Refuse the start on any renamed setting whose names disagree or whose
     old name is set without its new one (since 0.106.0, or REMOVED_SINCE's release), and
-    on any removed setting that is set (REMOVED: CB_HOST since 0.114.0).
+    on any removed setting that is set (REMOVED: CB_HOST since 0.114.0), and on a bot's
+    token, id or name set with a value (REMOVED_IF_SET, since 0.118.0).
 
     Raises EnvConflict (EnvRefused when every reason is an old name set alone)
     naming each such setting's names (no values); logs once for each old name
@@ -418,6 +430,7 @@ def check(environ: Mapping[str, str] | None = None) -> None:
     errors: list[EnvConflict] = []
     env = os.environ if environ is None else environ
     errors += [EnvRefused(why) for name, why in REMOVED.items() if _given(env, name) is not None]
+    errors += [EnvRefused(why) for name, why in REMOVED_IF_SET.items() if _given(env, name)]
     for new in RENAMED:
         try:
             lookup(new, environ)
