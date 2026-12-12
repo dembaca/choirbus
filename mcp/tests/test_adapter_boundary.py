@@ -290,8 +290,12 @@ def test_the_fake_is_a_typed_subset_of_the_port():
 
     port = _port_members()
     members = {n for n in vars(FakeChat) if not n.startswith("_")}
-    assert members - port == set()
-    for name in sorted(members):
+    # What B2b-4 stage 2 took out of the port (no session has a bot to read or DM with): the fake
+    # keeps it for the adapter's own tests until stage 3 deletes both.
+    leftover = {"account_created", "human_id", "dm_partner", "direct_channel_with", "view_channel",
+                "file_info", "file_bytes"}
+    assert members - port - leftover == set()
+    for name in sorted(members - leftover):
         if callable(inspect.getattr_static(FakeChat, name)):
             assert _signature(FakeChat, name) == _signature(ChatPort, name), name
 
