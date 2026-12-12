@@ -1,6 +1,5 @@
 """RT-6.9 overhead counters in the MCP server: counting, summary, the STATS part on NATS."""
 
-import asyncio
 import inspect
 import json
 import os
