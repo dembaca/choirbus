@@ -401,7 +401,7 @@ JSON
     # The device grant's life: the test realm's 30 s, or 600 s in the quick start profile,
     # where a person approves from a chat message (#634).
     if quickstart; then life=600; fi
-    kc update realms/bus -s "attributes.oauth2DeviceCodeLifespan=$life"
+    kc update realms/bus -s "oauth2DeviceCodeLifespan=$life"
     local uid gid
     uid=$(kc get users -r bus -q username=alice --fields id | jq -r '.[0].id')
     gid=$(kc get groups -r bus -q search=ops --fields id,name | jq -r '.[] | select(.name == "ops") | .id')
