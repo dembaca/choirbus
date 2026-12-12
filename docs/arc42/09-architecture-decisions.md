@@ -2966,7 +2966,9 @@ decided against it (Context).
    with every other session holding its bot. Every run, the delivery runs
    included, writes what the login service would (the plan B record with every
    piece, the channel records and the attestations): since 0.118.0 a session
-   takes its channel ids from the channel record alone (ADR-032 point 1). Both count
+   takes its channel ids from the channel record alone (ADR-032 point 1). The rig
+   also answers every request to the bridge at once with an error (it plays no bridge for
+   requests), so a session falls back at once instead of waiting out a request's timeout. Both count
    samples with two holders. The first runs (2026-11-29, one stop of two
    sessions each) measured one crown and a take-over of about 94 to 95 s. It runs on one machine, not in
    the Lab, and CI runs it (small on every PR, 100 messages per fault and

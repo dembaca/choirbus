@@ -224,6 +224,7 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
             nats_url = relay.url
             # Every session needs the login service's records since 0.118.0 (ADR-032: the
             # channel ids from its channel record, piece 1), with a bot or without (#831).
+            await admin.answer_requests()
             await admin.write_planb(pool)  # before the first session reads its records
             planb_task = asyncio.create_task(admin.play_planb(pool))
 
