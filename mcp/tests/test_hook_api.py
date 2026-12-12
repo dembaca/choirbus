@@ -78,17 +78,18 @@ async def test_every_request_needs_the_key(api):
     assert (await h.post("/v1/me")).status_code == 404
 
 
-async def test_no_session_and_a_dead_bus_fail_the_hook_open(api):
-    """RT-6.17 error handling: no token and no decision to run without a bot → 503
-    (a session decided without one is served by its NATS name, test_planb_piece14c2b.py),
-    Mattermost down → 502; the hooks treat either as nothing to do (RT-6.4)."""
-    _, h = await api(FakeClient(token=None))
-    assert (await h.get("/v1/me")).status_code == 503
-    _, h = await api(None)
-    assert (await h.get("/v1/pending")).status_code == 503
-    _, h = await api(FakeClient(fail=True))
-    r = await h.get("/v1/me")
-    assert r.status_code == 502 and r.json() == {"error": "bus unreachable"}
+async def test_no_session_and_a_dead_bus_fail_the_hook_open(api, monkeypatch):
+    """RT-6.17 error handling: no NATS name yet → 503 (a session with one is served by it,
+    test_planb_piece14c2b.py); the hooks treat it as nothing to do (RT-6.4). No route reads
+    Mattermost for the session's own key any more (ADR-032), so no 502 for `/v1/me`."""
+    from choirbus import identity
+
+    with monkeypatch.context() as nameless:
+        nameless.setattr(identity, "nats_name", lambda client: "")
+        _, h = await api(FakeClient(token=None))
+        assert (await h.get("/v1/me")).status_code == 503
+        _, h = await api(None)
+        assert (await h.get("/v1/pending")).status_code == 503
 
 
 async def test_me_names_the_bot_its_project_and_crown(api, tmp_path, monkeypatch):
@@ -97,7 +98,7 @@ async def test_me_names_the_bot_its_project_and_crown(api, tmp_path, monkeypatch
     client = FakeClient()
     _, h = await api(client)
     assert (await h.get("/v1/me")).json() == {
-        "user_id": UID, "username": "agent-me", "project": False, "crown_until": 0,
+        "user_id": UID, "username": UID, "project": False, "crown_until": 0,
         "channel": False}
     until = int(time.time()) + 600
     d = session_file.state_dir()
@@ -138,8 +139,6 @@ async def test_pending_of_a_session_over_nats_counts_the_inbox_queue(api, monkey
     for e in (event("dm", "p1", "lane"), event("dm", "p2", "lane"), event("mention", "p3", "home"),
               event("watched_channel", "p4", "home", gated="not for you"), event("stall", "p5", "")):
         inbox._queue.put_nowait(e)
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
-
     async def self_key(client):
         return "a2c4e6g7" * 3 + "h"  # its NATS name
 
@@ -156,13 +155,13 @@ async def test_pending_of_a_session_over_nats_counts_the_inbox_queue(api, monkey
 
 
 async def test_pending_counts_and_details_when_asked(api, monkeypatch):
-    """RT-6.17, RT-6.2 step 1: the count over all channels (unread.py, with
-    the server's token); per channel with fyi counts only when asked."""
+    """RT-6.17, RT-6.2 step 1: the count of what the inbox queued (hookapi.queued);
+    per channel with fyi counts only when asked."""
     calls = []
     rows = [unread.Pending(UnreadChannel("dm", "D"), 3, []),
             unread.Pending(UnreadChannel("chan"), 1, [])]
 
-    async def channels(client, watched):
+    def queued():
         calls.append("channels")
         return list(rows)
 
@@ -170,7 +169,7 @@ async def test_pending_counts_and_details_when_asked(api, monkeypatch):
         calls.append(("detail", tuple(got)))
         return [{"id": "dm", "type": "D", "pending": 3, "fyi": 1}]
 
-    monkeypatch.setattr(unread, "channels", channels)
+    monkeypatch.setattr(hookapi, "queued", queued)
     monkeypatch.setattr(unread, "detail", detail)
     _, h = await api(FakeClient())
     assert (await h.get("/v1/pending")).json() == {"count": 4}
@@ -478,12 +477,12 @@ async def test_the_hooks_calls_are_the_agents_sign_of_life(api, monkeypatch):
     async def set_status(client, state, label=""):
         pass
 
-    async def channels(client, watched):
+    def queued():
         return [unread.Pending(UnreadChannel("dm", "D"), waiting[0], [])]
 
     waiting = [0]
     monkeypatch.setattr(lease, "set_status", set_status)
-    monkeypatch.setattr(unread, "channels", channels)
+    monkeypatch.setattr(hookapi, "queued", queued)
     _, h = await api(FakeClient())
     monkeypatch.setattr(life, "_sign", 0.0)
     await h.get("/v1/me")
@@ -698,18 +697,12 @@ async def test_heavy_routes_are_limited(api, monkeypatch):
         await gate_.wait()
         running -= 1
 
-    async def channels(client, watched):
-        await hold()
-        return []
-
     async def set_status(client, state, label=""):
         await hold()
 
-    monkeypatch.setattr(unread, "channels", channels)
     monkeypatch.setattr(lease, "set_status", set_status)
     _, h = await api(FakeClient())
-    calls = [asyncio.create_task(h.get("/v1/pending")) for _ in range(3)]
-    calls.append(asyncio.create_task(h.post("/v1/presence", json={"state": "idle"})))
+    calls = [asyncio.create_task(h.post("/v1/presence", json={"state": "idle"})) for _ in range(4)]
     await asyncio.sleep(0.3)
     assert running == hookapi.MAX_HEAVY_RUNS == 2
     assert (await h.get("/v1/me")).status_code == 200
@@ -1028,7 +1021,10 @@ async def test_a_turn_end_without_a_bus_session_still_carries_the_login_line(api
         def pending_line(self):
             return ("https://kc.example/device?user_code=ABCD-EFGH", "ABCD-EFGH", 600)
 
+    from choirbus import identity
+
     monkeypatch.setattr(login_mod, "current", lambda: Running())
+    monkeypatch.setattr(identity, "nats_name", lambda client: "")
     _, h = await api(FakeClient(token=""))
     got = await h.get("/v1/turn-end?drains=0&signoff_asked=1&push=1&unanswered=1")
     assert got.status_code == 503

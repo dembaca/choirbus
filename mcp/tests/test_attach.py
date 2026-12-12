@@ -13,7 +13,7 @@ import httpx
 import pytest
 from fakes import BOT, WORK, HookClient
 
-from choirbus import attach, hookapi, identity, secret_scan, server
+from choirbus import attach, compose, hookapi, identity, secret_scan, server
 from choirbus.client import MattermostAdapter
 from choirbus.model import Channel, NotFound, Refused
 
@@ -164,11 +164,10 @@ async def test_a_body_over_the_cap_is_refused_before_it_is_read(api, monkeypatch
 
 
 @pytest.mark.parametrize("query,cid", [
-    ("", WORK), ("&channel=guest-x", GUEST), ("&channel=~guest-x", GUEST), (f"&channel={GUEST}", GUEST),
-    (f"&root={ROOT}", GUEST)])
+    ("", WORK), ("&channel=guest-x", GUEST), ("&channel=~guest-x", GUEST), (f"&channel={GUEST}", GUEST)])
 async def test_the_channels_a_post_goes_to(api, query, cid):
-    """RT-6.33 step 2: the home, a guest channel, the lobby; by name, id or the thread's root
-    (a DM of the bot is refused: no session has a bot, ADR-032)."""
+    """RT-6.33 step 2: the home, a guest channel, the lobby; by name or id (a DM, and a thread
+    whose root is a Mattermost post, are refused: no session has a bot, ADR-032)."""
     c = Chat()
     _, h = await api(c)
     r = await h.post(f"/v1/files?name=data.csv{query}", content=CSV)
@@ -180,11 +179,12 @@ async def test_the_channels_a_post_goes_to(api, query, cid):
     (f"&channel={GROUP}", 403, "not the home, a guest channel or the lobby"),
     (f"&channel={OTHER}", 403, "not the home, a guest channel or the lobby"),
     (f"&channel={GONE}", 403, "not the home, a guest channel or the lobby"),
-    ("&to=agent-peer", 403, "not the home, a guest channel or the lobby"),
+    ("&to=agent-peer", 403, "needs a Mattermost bot"),
     ("&channel=elsewhere", 400, "not the home, a guest channel or the lobby"),
-    ("&to=dembaca", 400, "is a person"),
+    ("&to=dembaca", 403, "needs a Mattermost bot"),
+    (f"&root={ROOT}", 403, "needs a Mattermost bot"),
     (f"&to=agent-peer&channel={GUEST}", 400, "one of them"),
-    ("&root=../x", 400, "invalid"),
+    ("&root=../x", 403, "needs a Mattermost bot"),
     ("", 400, "named .csv but its bytes"),
 ])
 async def test_refused_channels_and_files(api, query, status, why):
@@ -320,8 +320,8 @@ async def test_attach_uploads_a_small_text(monkeypatch):
     assert out["file_id"] in attach._pending
     out = json.loads(await server.attach_text("t.md", "# x", channel="~guest-a"))
     assert out["posted"] is False and 'unknown channel "guest-a"' in out["refused"]
-    for kw, why in (({"to": "dembaca"}, "is a person"), ({"to": "agent-peer", "channel": DM}, "one of them"),
-                    ({"to": "agent-peer"}, "not the home, a guest channel or the lobby"),
+    for kw, why in (({"to": "dembaca"}, "needs a Mattermost bot"), ({"to": "agent-peer", "channel": DM}, "one of them"),
+                    ({"to": "agent-peer"}, "needs a Mattermost bot"),
                     ({"channel": DM}, "not the home, a guest channel or the lobby"),
                     ({"channel": GONE}, "not the home, a guest channel or the lobby")):
         out = json.loads(await server.attach_text("t.md", "# x", **kw))
@@ -811,6 +811,7 @@ async def test_bus_info_names_and_makes_the_outbox(monkeypatch, tmp_path):
 
     c = Chat()
     monkeypatch.setattr(server, "_get_client", lambda: c)
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
     outbox._held = None
     out = json.loads(await server.bus_info())

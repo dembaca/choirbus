@@ -223,9 +223,9 @@ def _answers(endpoint: str, key: str) -> bool:
         conn.close()
 
 
-NEEDS_BOT = ("a DM or a Mattermost post's channel needs a Mattermost bot, and this session runs "
-             "without one (plan B piece 14c-2b, RT-6.33): upload to the home, a guest channel or "
-             "the lobby, or to a thread there")
+NEEDS_BOT = ("a DM or a Mattermost post's channel needs a Mattermost bot, and no session holds "
+             "one (ADR-032, RT-6.33): upload to the home, a guest channel or the lobby, or to a "
+             "thread there")
 NO_NAME = ("no Mattermost bot in this session and its NATS bus is not up yet, so it has no NATS "
            "name to answer for (plan B piece 14c-2b, RT-6.17): try again in a moment")
 
