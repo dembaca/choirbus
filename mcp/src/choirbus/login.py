@@ -1543,14 +1543,10 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
             log.warning("login not started: %s: %s", stage, stop)
             startstage.note_stop(stage, f"login not started: {stop}")
             return None
-    from . import nobot
-    from .login_notice import Combined, DMNotifier, Shown
+    from .login_notice import Shown
 
-    shown = Shown(settings.issuer)
-    # The DM and its ask stay while a bot is there or not yet decided (RT-6.34); a session
-    # that decided to hold no bot (piece 14a, `nobot.held`) has neither - the owner's
-    # decision is the approval at this machine only once no agent has a bot (piece 14c-3).
-    notifier = shown if nobot.held() else Combined(shown, DMNotifier(get_client, owners.responsible_human))
+    # The approval is at this machine only: no DM and no ask in the home (RT-6.34, ADR-032).
+    notifier = Shown(settings.issuer)
     # Outside corral an earlier version's token and key move over once (#154);
     # under corral the host's state directory is not reachable.
     _current = Login(settings, store=default_store(), notifier=notifier, migrate=not corral_sandbox())

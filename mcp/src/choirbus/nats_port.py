@@ -127,7 +127,6 @@ import hmac
 import json
 import logging
 import re
-from pathlib import Path
 import secrets
 import time
 import weakref
@@ -623,12 +622,6 @@ def read_props(wire: Mapping[str, natsbus.Prop], prefix: str, asks: bool = False
     return out
 
 
-def _notice_file(uid: str) -> Path:
-    from .session_file import state_dir, state_key
-
-    return state_dir() / f"notice-{state_key(uid)}.env"
-
-
 def _since_from_read_mark(uid: str, channels: set[str]) -> dict[str, tuple[int, int]]:
     """The hand-over cursor a killed session left (#213): the read mark's NATS lane
     (`read-<uid>.env`, `<channel id>:nats`) holds the last post HANDED to the agent,
@@ -663,56 +656,6 @@ def _since_from_read_mark(uid: str, channels: set[str]) -> dict[str, tuple[int, 
 
 CHANNEL_RECORD_WAIT_SEC = 20.0  # how long resolve waits for the credential's channel record (piece 1)
 SWITCH_WAIT_SEC = 20.0  # how long the start waits for the bus to have read plan B's switches
-NOTICE_KEY_MAX = 64  # notices remembered as told, per server
-NOTICE_SAME_SEC = 30 * 60.0  # the block: the same kind, id and verdict is one DM
-
-
-def _notice_repeat(seen: dict[tuple[str, str, str], float], key: tuple[str, str, str], now: float,
-                   window: float = NOTICE_SAME_SEC) -> bool:
-    """Whether this kind, id and verdict was told within the window (then no DM)."""
-    at = seen.get(key)
-    return at is not None and now - at < window
-
-
-def _notice_read(uid: str) -> dict[str, float]:
-    """The notices this server told before a restart: "<kind>:<id>" -> iat."""
-    try:
-        text = _notice_file(uid).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return {}
-    out: dict[str, float] = {}
-    for line in text.splitlines():
-        k, _, v = line.rpartition("=")
-        try:
-            out[k] = float(v)
-        except ValueError:
-            continue
-    return out
-
-
-def _notice_told(uid: str, key: str) -> float:
-    """The iat this server told for that kind and id (0 for none), never in the
-    future: a skewed value must not silence every later notice."""
-    return min(_notice_read(uid).get(key, 0.0), time.time())
-
-
-def _notice_mark(uid: str, key: str, iat: float) -> None:
-    """Remember that this kind and id was told, so a restarted server does not tell
-    it again. Per kind and id: one copy must not hide another."""
-    from .session_file import write_private
-
-    marks = _notice_read(uid)
-    marks[key] = min(iat, time.time())
-    if len(marks) > NOTICE_KEY_MAX:
-        for k in sorted(marks, key=marks.__getitem__)[: len(marks) - NOTICE_KEY_MAX]:
-            del marks[k]
-    try:
-        write_private(_notice_file(uid), "".join(f"{k}={int(v)}\n" for k, v in sorted(marks.items())))
-    except OSError as exc:
-        # The DM is out; a restart may repeat it, which the log says.
-        log.warning("login notice: the told mark was not written: %s", type(exc).__name__)
-
-
 
 
 # The goal record's optional fields (the bridge's `omitempty`, goal.go): the bridge drops them
@@ -811,7 +754,6 @@ class NatsPort:
         self._dropped = 0  # events a full subscriber's queue lost
         self._capped = 0  # reactions dropped at MAX_REACTIONS
         self._names: AbstractSet[str] | None = None  # this session's trusted humans, read by prime (RT-6.38)
-        self._notice_recent: dict[tuple[str, str, str], float] = {}  # (kind, id, verdict) -> monotonic
         self._ambiguous: set[str] = set()  # link tags that fit more than one fresh name (RT-6.37)
         self._no_bot: dict[str, float] = {}  # bot id -> monotonic: a presence's bot Mattermost lacks (bot_rows)
         self._own_missing = False  # plan B piece 4: the missing own attestation was logged
@@ -1268,14 +1210,12 @@ class NatsPort:
 
         Every live server of the owner reads the record, and exactly one tells - the named
         agent's if it is live, else the owner's live agent with the smallest name - so the
-        owner hears it once. The teller queues the line (login_notice.theft_pending) with a bot
-        and without one, naming the agent the record names; its harness shows it at each session
-        start while the record lives and once at a turn end. With a Mattermost bot it also DMs
-        the responsible human, the server's own post, counted as overhead (RT-6.9), never into a
-        channel; a session without a bot (identity.bot_less) makes no Mattermost call. A move is
+        owner hears it once. The teller queues the line (login_notice.theft_pending), naming the
+        agent the record names; its harness shows it at each session start while the record
+        lives and once at a turn end. Nothing goes to Mattermost and no told mark is kept
+        (ADR-032, B2b-3). A move is
         only logged here; the console shows it (ADR-015)."""
-        from . import login_notice, stats
-        from .owners import responsible_human
+        from . import login_notice
 
         if notice.verdict != "copied":
             # A move is a report (the console and the log); only a copy is told here.
@@ -1303,60 +1243,15 @@ class NatsPort:
                 agent = await identity.self_name(self)
             except Exception:  # noqa: BLE001 — a label
                 agent = ""
-        try:  # the line is in addition: whatever happens to it, the DM below still goes out
+        try:
             if login_notice.theft_pending(agent, notice.kind,
                                           login_notice.theft_key(notice.kind, notice.sid, notice.iat),
                                           notice.iat, notice.exp, state=me):
                 log.warning("login notice: the terminal warning is queued (%s, %s)",
                             notice.kind, notice.network)
-        except Exception as exc:  # noqa: BLE001 — the DM is the tell with a bot (review of #362)
+        except Exception as exc:  # noqa: BLE001 — a line that was not queued is logged, never raised
             log.warning("login notice: the terminal warning was not queued (%s)", type(exc).__name__)
-        if identity.bot_less(self):
-            # No Mattermost bot: the terminal line is the tell (plan B piece 14c), no DM.
-            log.info("login notice: no bot, the terminal line only")
-            return
-        if not me:
-            # No key, no told mark: a DM now would go out again at every restart (the consumer
-            # replays the last record), so none, as before; the terminal line is queued above
-            # (review of #362).
-            log.info("login notice: no state key, no DM")
-            return
-        who = responsible_human()
-        try:
-            key = f"{notice.kind}:{notice.sid}"
-            if notice.iat <= _notice_told(me, key):
-                # Told before a restart: the consumer replays the last record.
-                log.info("login notice: already told (iat %d)", int(notice.iat))
-                return
-            # A second copy of the same kind and id within the block is the same
-            # theft: one DM, not one per record.
-            seen = (notice.kind, notice.sid, notice.verdict)
-            now = time.monotonic()
-            if _notice_repeat(self._notice_recent, seen, now):
-                log.info("login notice: %s %s already told within %d s", notice.kind, notice.verdict,
-                         int(NOTICE_SAME_SEC))
-                return
-            if not who:
-                log.info("login notice: no responsible human to tell")
-                return
-            trusted = await self.trusted_humans()
-            # a Mattermost account only: a person over NATS (hu:<anchor>) has no DM
-            uid = next((i for i, n in trusted.items()
-                        if n and n.lower() == who.lower() and _ID.fullmatch(i)), None)
-            uid = uid or await self.human_id(who)
-            if not uid:
-                log.info("login notice: %s is not found in the chat", who)
-                return
-            text = login_notice.notice_text(agent or await self._bot_name() or "the agent", notice.kind)
-            stats.record("post", chars=len(text), w="other")
-            await self.post(text, channel_id=await self.direct_channel_with(uid))
-            _notice_mark(me, key, notice.iat)
-            self._notice_recent[seen] = now
-            while len(self._notice_recent) > NOTICE_KEY_MAX:
-                self._notice_recent.pop(next(iter(self._notice_recent)))
-            log.warning("login notice: told %s by DM (%s, %s)", who, notice.kind, notice.network)
-        except Exception as exc:  # noqa: BLE001 — the next notice tries again
-            log.warning("login notice: the DM to %s failed: %s", who, exc)
+        # The terminal line is the only tell (RT-6.34): no DM, no told mark (ADR-032, B2b-3).
 
     async def _theft_load(self) -> None:
         """The terminal warnings a server before a restart kept (RT-6.34): queued again, so the

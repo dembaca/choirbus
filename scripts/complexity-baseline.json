@@ -81,7 +81,6 @@
   "mcp/src/choirbus/nats_port.py::_history_walk": [30],
   "mcp/src/choirbus/nats_port.py::_linked_name": [17],
   "mcp/src/choirbus/nats_port.py::_mm_root_channel": [17],
-  "mcp/src/choirbus/nats_port.py::_on_notice": [25],
   "mcp/src/choirbus/nats_port.py::_on_post": [35],
   "mcp/src/choirbus/nats_port.py::_person_on_mattermost": [23],
   "mcp/src/choirbus/nats_port.py::_replay": [25],

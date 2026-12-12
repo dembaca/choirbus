@@ -2246,18 +2246,12 @@ def _changed(call: str, notes: list[str]) -> str:
 
 async def _debug_allowed(client: ChatPort, channel_id: str, uid: str) -> frozenset[str] | None:
     """RT-6.31 steps 6 and 7: the categories a post of this agent in `channel_id`
-    may show: all in its home, and in a DM with a peer agent or a trusted human;
-    in a DM with anyone else only what describes the post itself (calls, props);
-    None in a guest channel, the lobby or a group message."""
+    may show: all in its home; None anywhere else (a guest channel, the lobby, a group
+    message). A direct message has no channel over NATS, and no session has a Mattermost DM
+    any more (ADR-032), so none shows a card."""
     if channel_id == await client.work_channel_id():
         return frozenset(debug.CATEGORIES)
-    partner = client.dm_partner(await client.get_channel(channel_id), uid)
-    if not partner:
-        return None
-    if partner in await client.trusted_humans() or (
-            partner in await client.agents({partner}) and await owners.peer(client, partner)):
-        return frozenset(debug.CATEGORIES)
-    return debug.SHARED
+    return None
 
 
 async def _with_debug(client: ChatPort, uid: str, props: dict[str, Any] | None, *,
@@ -4193,7 +4187,8 @@ _relay = permission.Relay()
 
 
 async def _permission_request(params: dict[str, Any]) -> None:
-    """Claude Code opened a permission prompt: DM it to the responsible human (RT-6.13)."""
+    """Claude Code opened a permission prompt: relay it over NATS, where the bridge DMs it to the
+    responsible human (RT-6.13 step 7)."""
     rid = str(params.get("request_id", ""))
     tool = str(params.get("tool_name", ""))
     permission.note("request received", rid, tool)  # RT-6.13 step 6: the relay log
@@ -4208,26 +4203,10 @@ async def _permission_request(params: dict[str, Any]) -> None:
             log.info("permission prompt %s stays in the terminal: plan B's switch is not read", rid)
             permission.note("not relayed", rid, tool, "plan B switch not read")
             return
-        responsible, _ = await _responsible_and_trusted(client)
-        trusted = await client.trusted_humans()
-        to = next((i for i, n in trusted.items()
-                   if n and n.lower() == (responsible or "").lower()), None)
-        if to is None:
-            # Only a trusted human's verdict counts: nobody to ask, the terminal stays.
-            log.info("permission prompt %s stays in the terminal: %s is not trusted", rid, responsible)
-            permission.note("not relayed", rid, tool,
-                            "responsible human not trusted" if responsible else "no responsible human")
-            return
-        text = permission.prompt(params)
-        stats.record("post", chars=len(text), w="other")
-        post = await client.post(text, channel_id=await client.direct_channel_with(to),
-                                 props=a2a.props(kind=a2a.PERMISSION))
-        await _posted(client, post)
-        # An open ask, so a 👍/👎 on it reaches the inbox (RT-6.11); without a
-        # human, so it does not hold up the agent's own asks to them.
-        asks.add((await identity.self_me(client)).id, post.id)
-        _relay.add(rid, post.id, tool)
-        permission.note("dm posted", rid, tool)
+        # No NATS side to relay it (or the bridge's piece 10 is off): the terminal stays, never
+        # Mattermost (RT-6.13 step 7, ADR-032: no session has a bot to DM with).
+        log.info("permission prompt %s stays in the terminal: no relay over NATS", rid)
+        permission.note("not relayed", rid, tool, "no relay over NATS")
     except Exception as exc:  # noqa: BLE001 — the terminal dialog is still open
         log.warning("permission prompt %s not relayed: %s", rid, exc)
         permission.note("posting failed", rid, tool, type(exc).__name__)

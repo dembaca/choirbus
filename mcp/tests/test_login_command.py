@@ -111,20 +111,6 @@ async def test_waiting_by_approval_when_the_human_was_asked_by_dm():
     assert login.describe(lg.state()) == {"state": "token", "reason": login._REASONS["token"]}
 
 
-async def test_the_dm_notifier_and_combined_say_approval():
-    from choirbus import login_notice
-
-    class Part:
-        def __init__(self, by: str | None) -> None:
-            self.by = by
-
-        async def waiting(self, grant: Any) -> str | None:
-            return self.by
-
-    assert await login_notice.Combined(Part(None), Part("approval")).waiting(_grant()) == "approval"
-    assert await login_notice.Combined(Part(None)).waiting(_grant()) is None
-
-
 async def test_a_decline_is_cooling_and_names_why_and_when():
     clock = [1000.0]
     lg = _clocked(keystore.Ephemeral(), Declines(), clock)
