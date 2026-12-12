@@ -417,6 +417,9 @@ async def test_the_relay_over_nats_leaves_one_line_per_step_in_the_real_log(real
     await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="Yes abcde"))
     await server._permission_request(secret | {"request_id": "klmno"})
     await server.permissions_obsolete(w.port)  # closed at turn end
+    write = {"request_id": "pqrst", "tool_name": "Write", "description": "DESCRIPTION-TEXT",
+             "input_preview": '{"file_path": "/r/.env", "content": "PW=x"}'}
+    await server._permission_request(write)  # the Write tool's path and content stay out too
     rows = [(r["step"], r["id"], r["reason"]) for r in _log_lines()]
     assert rows == [
         ("request received", "abcde", ""), ("dm posted", "abcde", "over the bridge"),
@@ -427,11 +430,12 @@ async def test_the_relay_over_nats_leaves_one_line_per_step_in_the_real_log(real
         ("verdict sent", "abcde", "allow by dembaca"),
         ("request received", "klmno", ""), ("dm posted", "klmno", "over the bridge"),
         ("closed at turn end", "klmno", "answered in the terminal"),
+        ("request received", "pqrst", ""), ("dm posted", "pqrst", "over the bridge"),
     ]
     lines = _log_lines()
-    assert {r["tool"] for r in lines} <= {"Bash", ""} and all(r["t"].endswith("Z") for r in lines)
+    assert {r["tool"] for r in lines} <= {"Bash", "Write", ""} and all(r["t"].endswith("Z") for r in lines)
     text = permission.log_path().read_text()  # type: ignore[union-attr]
-    for hidden in ("DESCRIPTION-TEXT", "internal.example", "TOKEN-IN-COMMAND", "curl"):
+    for hidden in ("DESCRIPTION-TEXT", "internal.example", "TOKEN-IN-COMMAND", "curl", "/r/.env", "PW=x"):
         assert hidden not in text
 
 
