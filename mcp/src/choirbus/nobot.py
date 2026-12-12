@@ -21,7 +21,7 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 # The flip's "every plan B piece on" (RT-6.18 step 13): pieces 1 to 13, deliberately not
-# planb.MAX_PIECE, which also counts later switches (15, the file ids on a person's post,
+# natsbus.MAX_PIECE, which also counts later switches (15, the file ids on a person's post,
 # RT-6.42 step 2): a home holds no bot whether or not those are on.
 ALL_PIECES = frozenset(range(1, 14))
 
