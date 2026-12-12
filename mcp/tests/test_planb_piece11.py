@@ -93,11 +93,11 @@ async def _settle(port: NatsPort) -> None:
 
 async def test_on_no_mattermost_read_when_the_signal_runs_out(monkeypatch: pytest.MonkeyPatch,
                                                             caplog: pytest.LogCaptureFixture) -> None:
-    """RT-6.42 step 12: no catch-up, Mattermost's people dropped without a signal; bots, webhooks
-    and system posts stay on Mattermost; a person's event over NATS still comes."""
+    """RT-6.42 step 12: no catch-up, Mattermost's people (and any account no record names) dropped
+    without a signal; webhooks and system posts stay on Mattermost; a person's event over NATS still
+    comes."""
     port, inner, fake = _make()
     assert fake is not None
-    inner.bots["helper"] = type("U", (), {"id": OTHER_BOT})()
     ev = await _events(port)
     fake.switched.add("home")
     await port.check_people()
@@ -117,7 +117,9 @@ async def test_on_no_mattermost_read_when_the_signal_runs_out(monkeypatch: pytes
     assert await port.skip(PostEvent(post=Post(id=MM1, channel_id=WORK, user_id=HUMAN, message="hi!"),
                                      channel_type=None, edited=True))
     assert await port.skip(ReactionEvent(Reaction(HUMAN, ASK, "+1", 1), WORK))
-    assert not await port.skip(_post(MM3, OTHER_BOT))
+    # no Mattermost read tells a bot any more (ADR-032): an account no record names is dropped with the
+    # people (fail closed); the bridge's own bots are its copies (mirrored), a webhook and a system post stay
+    assert await port.skip(_post(MM3, OTHER_BOT))
     assert not await port.skip(_post(MM3, from_webhook=True))
     assert not await port.skip(_post(MM3, type="system_join_channel"))
     assert not await port.skip(PostEvent(post=Post(id=MM3, channel_id="elsewhere", user_id=HUMAN),

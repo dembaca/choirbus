@@ -10,10 +10,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from test_crown_nats import HOME, World
+from test_crown_nats import HOME
 from test_planb_piece14c2b import HOME_ID, BotLess, _clean, serve  # noqa: F401 — fixtures
 
-from choirbus import homes, identity
+from choirbus import homes
 from choirbus.model import NotFound
 from choirbus.nats_port import NatsPortError
 
@@ -47,7 +47,7 @@ async def test_a_guest_over_nats_without_a_bot_is_the_directorys_id(bl: BotLess)
 @pytest.mark.parametrize(("name", "team"), [("elsewhere", None), (HOME, "other-team")])
 async def test_an_unknown_channel_without_a_bot_is_not_found_without_mattermost(
         bl: BotLess, name: str, team: str | None) -> None:
-    with pytest.raises(NotFound, match="without a Mattermost bot"):
+    with pytest.raises(NotFound, match="no session has a Mattermost bot"):
         await bl.port.get_channel_id(name, team)
     assert bl.calls == []
 
@@ -55,7 +55,7 @@ async def test_an_unknown_channel_without_a_bot_is_not_found_without_mattermost(
 async def test_the_default_name_with_a_team_without_a_bot_is_not_found_without_mattermost(
         bl: BotLess) -> None:
     """No name (the home) but a team_name: NotFound, and Mattermost is not asked."""
-    with pytest.raises(NotFound, match="without a Mattermost bot"):
+    with pytest.raises(NotFound, match="no session has a Mattermost bot"):
         await bl.port.get_channel_id(None, "other-team")
     assert bl.calls == []
 
@@ -87,17 +87,3 @@ async def test_the_channel_record_not_come_is_a_nats_failure_not_not_found(
     assert bl.calls == []
 
 
-async def test_with_a_bot_the_adapter_answers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With a bot nothing changes: a home's name goes to the Mattermost adapter."""
-    world = World()
-    await world.prime()
-    asked: list[Any] = []
-
-    async def adapter(name: str | None = None, team: str | None = None) -> str:
-        asked.append((name, team))
-        return "m" * 26
-
-    monkeypatch.setattr(world.inner, "get_channel_id", adapter)
-    assert not identity.bot_less(world.port)
-    assert await world.port.get_channel_id(HOME) == "m" * 26
-    assert asked == [(HOME, None)]

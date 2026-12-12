@@ -14,7 +14,7 @@ from fakes import BOT
 from test_crown_nats import HUMAN, NAME_A, NAME_B, NAME_ME, World, _file_crown, claimant
 from test_natsbus import T0, FakeMsg, _presence, _presence_reply, _unit_bus
 
-from choirbus import compose, lease, owners
+from choirbus import compose, lease, nobot, owners
 from choirbus.natsbus import Attestation, MessageError, NatsSettings, build_hello, decode_attestation
 
 AGENT = "agent-them"
@@ -168,6 +168,9 @@ def attested(fake: Any, agent: str, owner: tuple[str, str], trusted: tuple[tuple
 @pytest.fixture
 async def w() -> World:
     world = World()
+    world.inner.registrar.session = None  # no bot is registered (ADR-032): the key is the NATS name
+    world.inner.token = None
+    nobot.hold(world.port)
     world.inner.trusted = {HUMAN: "alice"}
     world.inner.descriptions = {BOT: "for @alice · trusts @alice"}
     await world.prime()

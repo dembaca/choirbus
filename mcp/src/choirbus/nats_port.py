@@ -858,6 +858,24 @@ class NatsPort:
     def guest_channel_names(self) -> tuple[str, ...]:
         return self._guest_names
 
+    @property
+    def bot_id(self) -> str:
+        """Always empty: no session holds a Mattermost bot (ADR-032); its key is its NATS name."""
+        return ""
+
+    @property
+    def permalink_base(self) -> str:
+        """Always empty: no host has a chat URL since 0.118.0 (CB_MM_CHAT_URL is ignored), so a
+        post's permalinks stay bare ids (RT-6.15)."""
+        return ""
+
+    def with_links(self, post: Post) -> Post:
+        """A post read in the Mattermost JSON's form, its links read as the bus reads them
+        (RT-6.15), with no permalink base."""
+        from .client import with_links
+
+        return with_links(post, self.permalink_base)
+
     def __getattr__(self, name: str) -> Any:
         if name in ("inner", "__setstate__"):
             raise AttributeError(name)
@@ -1420,22 +1438,18 @@ class NatsPort:
 
     async def get_channel_id(self, channel_name: str | None = None,
                              team_name: str | None = None) -> str:
-        """The adapter's, but a guest or the lobby over NATS (piece 12) by the directory's id.
-        Without a Mattermost bot (identity.bot_less, plan B gate 6, RT-6.22 step 7) the
-        session's homes too come from the directory (resolve), as in get_channel, so the
-        channels the bus watches (homes.watched_channel_ids, RT-6.2 step 1) need no Mattermost
-        call; any other name, or a team_name, is NotFound without one."""
+        """A guest or the lobby over NATS (piece 12) by the directory's id, else the session's
+        homes (resolve; RT-6.22 step 7), so the channels the bus watches (homes.watched_channel_ids,
+        RT-6.2 step 1) need no Mattermost call; any other name, or a team_name, is NotFound."""
         cid = self._named12(channel_name) if not team_name else None
         if cid:
             return cid
-        if identity.bot_less(self):
-            n = (channel_name or self.work_channel_name).strip().lstrip("~").lower()
-            known = {} if team_name else await self.resolve()
-            if n in known:
-                return known[n]
-            raise BusNotFound("the channel is no channel of this session over NATS, and without a "
-                              "Mattermost bot no other channel is looked up")
-        return await self.inner.get_channel_id(channel_name, team_name)
+        n = (channel_name or self.work_channel_name).strip().lstrip("~").lower()
+        known = {} if team_name else await self.resolve()
+        if n in known:
+            return known[n]
+        raise BusNotFound("the channel is no channel of this session over NATS, and no session "
+                          "has a Mattermost bot to look any other channel up")
 
     async def join_channel(self, channel_name: str) -> str:
         """A guest or the lobby over NATS (piece 12): its id, and nothing joined in Mattermost;
@@ -1443,16 +1457,17 @@ class NatsPort:
         cid = self._named12(channel_name)
         if cid:
             return cid
-        return await self.inner.join_channel(channel_name)
+        raise BusNotFound("that channel is no channel of this session over NATS: nothing is "
+                          "joined in Mattermost, the login service's grant is the membership")
 
     async def get_channel(self, channel_id: str) -> Channel:
-        # Without a Mattermost bot (plan B piece 14c-2b) the homes too come from the directory;
-        # any other channel is Mattermost's and fails with the no-bot text.
-        known = await self.resolve() if identity.bot_less(self) else self._extra_ids()
-        for ch, cid in known.items():
+        # The homes, guests and the lobby come from the channel record; any other channel is
+        # Mattermost's and no session has a bot to read it with.
+        for ch, cid in (await self.resolve()).items():
             if cid == channel_id:
                 return Channel(id=cid, name=ch, type="O")
-        return await self.inner.get_channel(channel_id)
+        raise BusNotFound("the channel is no channel of this session over NATS, and no session "
+                          "has a Mattermost bot to look any other channel up")
 
     async def lobby_channel_id(self) -> str:
         """The lobby's id: the channel record's, by its name (B2b-3); no Mattermost lookup."""
@@ -1673,31 +1688,7 @@ class NatsPort:
         (identity.bot_less) reads nothing on Mattermost and gets []. A bot id Mattermost does not
         know is not asked again for NO_BOT_TTL_SEC: a presence that states one costs no request per
         roster read or shown_as."""
-        bus = self._live()
-        if bus is None or identity.bot_less(self):
-            return []
-        now = time.monotonic()
-        self._no_bot = {b: t for b, t in self._no_bot.items() if now - t < NO_BOT_TTL_SEC}
-        bots = {b: n for n in names
-                if (b := bus.bot_of(n)) and bus.presence_of(n) != "offline" and b not in self._no_bot}
-        if not bots:
-            return []
-        try:
-            got = await self.inner.usernames(set(bots))
-            users = await self.inner.bots_named({u for u in got.values() if u})
-        except Exception as exc:  # noqa: BLE001 — not read: no own bot is shown
-            log.info("nats: the agents' own bots were not read (%s)", type(exc).__name__)
-            return []
-        for bot in set(bots) - {b for b, u in got.items() if u}:
-            self._no_bot[bot] = now
-        rows = []
-        for bot, username in got.items():
-            user = users.get(str(username).lower()) if username else None
-            if user is None or user.id != bot or self.bridge_part(user.username):
-                continue
-            rows.append({"id": bot, "username": user.username,
-                         "text": str((user.custom_status or {}).get("text") or "")})
-        return rows
+        return []  # no Mattermost read: no session has a bot to read it with (ADR-032)
 
     async def own_bot(self, name: str) -> str:
         """The username of the NATS name's own Mattermost bot, proven now by the one test of a
@@ -1720,44 +1711,13 @@ class NatsPort:
         return found[0] if len(found) == 1 else ""
 
     async def direct_channel_with_bot(self, username: str) -> str:
-        """The Mattermost DM channel with `username` (RT-6.36 step 7, #402). A session without a
-        bot (identity.bot_less) has none: refused before any Mattermost call. A name of a NATS
-        agent (named: its NATS name or the bridge's bot of it) goes to the agent's own bot, the
-        one its presence names, proven by the one test of a link bound to the owner; never to the
-        bridge's bot, which reads no DMs: refused, with the name to use. So is a NATS name behind
-        another prefix (_tail_name) that is not the agent's own bot, and a bot any bridge bot
-        record names, fresh or stale (NatsBus.recorded_bot: its agent offline, not yet read, or
-        a name with two fresh tails). Every other name is Mattermost's."""
+        """No Mattermost DM channel for a session without a bot (RT-6.36 step 7, #402, ADR-032):
+        refused before any Mattermost call, with the NATS name to mention instead when `username`
+        is one."""
         to = username.strip().lstrip("@")
         name = self.named(username)
-        if identity.bot_less(self):
-            raise ValueError(f"this session has no bot to DM from: nothing sent to {to}; mention it "
-                             f"in its home{f' (@{name})' if name else ''}")
-        if name:
-            own = await self.own_bot(name)
-            if own:
-                return str(await self.inner.direct_channel_with_bot(own))
-            raise ValueError(f"{to} is the agent {name}: this DM cannot go over NATS and {name} has no "
-                             "Mattermost bot of its own: nothing sent; mention it in its home instead "
-                             f"(@{name})")
-        if tail := self._tail_name(to):
-            own = await self.own_bot(tail)
-            if own.lower() == to.lower():
-                return str(await self.inner.direct_channel_with_bot(own))
-            raise ValueError(f"{to} is no name of the agent {tail} that reaches it (a bot of the bridge's "
-                             f"form reads no DMs): nothing sent; did you mean {tail}?")
-        if part := self.bridge_part(username):
-            hint = (f"did you mean {self.named(part)}?" if self.named(part)
-                    else "no agent by that name is on the bus now")
-            raise ValueError(f"{username.strip().lstrip('@')} is the bridge's bot of the NATS name {part}, "
-                             f"which reads no DMs: nothing sent; {hint}")
-        bus = self._live()
-        if bus is not None and (made := bus.recorded_bot(to)):
-            hint = (f"did you mean {self.named(made)}?" if self.named(made)
-                    else f"mention it in its home instead (@{made})")
-            raise ValueError(f"{to} is the bridge's bot of the NATS name {made}, which reads no DMs: "
-                             f"nothing sent; {hint}")
-        return str(await self.inner.direct_channel_with_bot(username))
+        raise ValueError(f"this session has no bot to DM from: nothing sent to {to}; mention it "
+                         f"in its home{f' (@{name})' if name else ''}")
 
     def own_name(self) -> str:
         """This session's NATS name ('' without a bus): the id of its own row in roster_rows."""
@@ -1864,12 +1824,7 @@ class NatsPort:
         for name in self._homes:
             if name in shut:
                 continue
-            if bool(name):
-                ids[name] = await self._directory_id(name)
-            elif name == self.work_channel_name.lower():
-                ids[name] = await self.work_channel_id()
-            else:
-                ids[name] = await self.inner.get_channel_id(name)
+            ids[name] = await self._directory_id(name)
         closed: set[str] = set()
         moved = [ch for ch in self._asked_extra() if bool(ch)]
         if moved:
@@ -1912,22 +1867,7 @@ class NatsPort:
         if not self._bridge_bot:
             self._bridge_id = ""
             return ""
-        if identity.bot_less(self):
-            return ""  # no token to read it with: neither tried nor warned at every post (#457)
-        try:
-            found = await self.inner.bots_named({self._bridge_bot})
-        except Exception as exc:  # noqa: BLE001 — nothing dropped meanwhile
-            log.warning("CB_MM_BRIDGE_BOT %s could not be read (%s): its copies are kept for now",
-                        self._bridge_bot, type(exc).__name__)
-            return ""
-        user = found.get(self._bridge_bot)
-        if user is None or not user.id:
-            if self._bridge_id is None:  # once, not at every read again
-                log.warning("CB_MM_BRIDGE_BOT %s is no bot account: nothing is dropped as the bridge's copy "
-                            "(read again every %d s)", self._bridge_bot, BRIDGE_TTL_SEC)
-            self._bridge_none_at = time.monotonic()
-        self._bridge_id = user.id if user is not None else ""
-        return self._bridge_id
+        return ""  # no token to read it with: neither tried nor warned at every post (#457)
 
     async def _in_home(self, channel_id: str) -> bool:
         try:
@@ -1949,7 +1889,7 @@ class NatsPort:
         post = mem.get(seq) if mem is not None else None
         if post is None:
             return None
-        if post.user_id and post.user_id == self.inner.bot_id:  # its own (_uid)
+        if post.user_id and post.user_id == self.bot_id:  # its own (_uid)
             return self._bus.name if self._bus is not None else None
         return post.user_id if is_nats_user(post.user_id) else None
 
@@ -1978,22 +1918,11 @@ class NatsPort:
         bots, known = self._known2({user_id})
         if known:
             return user_id in bots and bots[user_id][0] in senders
-        if identity.bot_less(self):
-            bus = self._live()
-            rec = bus.recorded_agent(user_id) if bus is not None else None
-            if rec is None or rec.agent not in senders:
-                return False
-            return self._records_username(prefix, rec)
-        # #413 (the crown's read of #524, 4): a bot may carry the readable
-        # name the sender's record states, so both usernames of each sender
-        # are looked up — the hash form and the record's alias.
-        names = self._bot_usernames(prefix, senders)
-        try:
-            found = await self.inner.bots_named(names)
-        except Exception as exc:  # noqa: BLE001 — nothing dropped meanwhile
-            log.debug("nats: the agents' bots could not be read (%s): their copies are kept", type(exc).__name__)
+        bus = self._live()
+        rec = bus.recorded_agent(user_id) if bus is not None else None
+        if rec is None or rec.agent not in senders:
             return False
-        return any(u.id and u.id == user_id for n, u in found.items() if n in names)
+        return self._records_username(prefix, rec)
 
     def _records_username(self, prefix: str, rec: Any) -> bool:
         """Whether the stale bot record's username is one of the agent's own
@@ -2090,10 +2019,7 @@ class NatsPort:
         if not mine and not any(self._bot_prefix(h) for h in self._channels()):
             return False
         if not channel_id:
-            try:
-                channel_id = await self.inner.post_channel_id(reaction.post_id)
-            except Exception:  # noqa: BLE001 — not known: kept
-                return False
+            return False  # no Mattermost to ask which channel the post is in: not known, kept
         if mine:
             return await self._in_home(channel_id)
         try:
@@ -2134,14 +2060,10 @@ class NatsPort:
         home = await self.nats_name(channel_id)
         if home is None or not await self._copiers(home):
             return 0
-        if self._piece5(home):
-            # The switched channel's people come through the bridge: its history answer still
-            # carries the bridge's copies (nothing strips them here), so `_had` sees them and
-            # the mark can pass them instead of asking the same old mark again forever.
-            raw = await self._history_posts(home, since_ms=since_ms, per_page=None)
-        else:
-            raw = await self._people_read(
-                home, lambda: self.inner.channel_posts(channel_id, since_ms=since_ms))
+        # The people come through the bridge: its history answer still carries the bridge's
+        # copies (nothing strips them here), so `_had` sees them and the mark can pass them
+        # instead of asking the same old mark again forever.
+        raw = await self._history_posts(home, since_ms=since_ms, per_page=None)
         if len(raw) >= COPY_READ_CAP:
             return 0
         after = [p for p in raw if p.create_at > since_ms]
@@ -2227,7 +2149,7 @@ class NatsPort:
     def _uid(self, sender: str) -> str:
         """The author id of a sender: the bot's own Mattermost id for itself."""
         me = self._bus.name if self._bus is not None else ""
-        bot = self.inner.bot_id
+        bot = self.bot_id
         return bot if bot and sender == me else sender
 
     # --- files (plan B piece 8, RT-6.23, RT-6.33) -----------------------------------
@@ -2247,10 +2169,11 @@ class NatsPort:
         """An agent's upload (RT-6.33 step 4), over the bridge in parts when
         piece 8 is on for the channel (ADR-014 phase 5): no Mattermost call,
         the bridge uploads with the agent's own bot; a failure raises, no
-        fallback. Otherwise the Mattermost adapter's, unchanged."""
+        fallback: a channel that does not run over NATS takes no upload (ADR-032)."""
         token, bus = self._files_route(channel_id)
         if not token:
-            return await self.inner.upload_file(channel_id, name, data)
+            raise NatsPortRefusal("files go over NATS to a channel of this session's bus, and this one is "
+                                  "none (or its id is not known yet): nothing uploaded")
         return await natsfiles.upload(bus, token, name, data)
 
     async def fetch_file(self, file_id: str) -> files.Fetched | None:
@@ -2334,8 +2257,8 @@ class NatsPort:
             if root_id and parse_post_id(root_id):
                 raise NatsPortRefusal("a reply to a NATS post goes into its own NATS home, "
                                     "not into another channel: nothing sent")
-            return await self.inner.post(await self._for_mattermost(message), channel_id=channel_id,
-                                         root_id=root_id, props=props, file_ids=file_ids)
+            raise NatsPortRefusal("this channel does not run over NATS, and a session without a Mattermost "
+                                  "bot posts nowhere else: nothing sent")
         kind = a2a.kind_of({"props": props or {}, "message": message})
         if file_ids and bool(name):
             # Plan B piece 8 (RT-6.33 step 5, #411): the files were uploaded by the agent's bridge
@@ -2347,24 +2270,14 @@ class NatsPort:
             # post, and the bridge posts it in that thread. Over NATS or not at all.
             return await self._reply_mm(name, message, root_id, kind, props)
         if root_id and parse_post_id(root_id) is None:
-            # A reply to a person's post: people stay on Mattermost, so the reply goes
-            # where their thread is (RT-6.36). A reminder of the session's own ask from before
-            # the switch keeps its mention: it re-pings the asked person (RT-6.11 step 7).
-            text = message if kind == a2a.REMINDER and self._own_ask(root_id) else \
-                await self._for_mattermost(message)
-            return await self.inner.post(text, channel_id=channel_id,
-                                         root_id=root_id, props=props, file_ids=file_ids)
+            # A reply to a person's post goes over NATS only (piece 7, always on in the session's
+            # channels); a channel that cannot carry it has no Mattermost path to fall back to.
+            raise NatsPortRefusal("a reply to a person's post in that channel cannot go over NATS "
+                                  "(the channel is not one of this session's NATS channels): nothing sent")
         asks_on = self._piece6(name)  # plan B piece 6: an ask goes over NATS, the bridge posts it
         if file_ids or (kind == a2a.ASK and not asks_on):
-            # For people (an ask for a human, files): Mattermost, as before.
-            if root_id and parse_post_id(root_id):
-                raise NatsPortRefusal("an ask or a post with files is for people and goes to Mattermost, "
-                                    "where it cannot be a reply to a NATS post: post it top-level "
-                                    "(no root_id) in the home; nothing sent")
-            # An ask (a home with piece 6 off) keeps its mention, as the server cleaned it.
-            text = message if kind == a2a.ASK else await self._for_mattermost(message)
-            return await self.inner.post(text, channel_id=channel_id,
-                                         root_id=root_id, props=props, file_ids=file_ids)
+            raise NatsPortRefusal("a post with files or an ask in that channel cannot go over NATS (the "
+                                  "channel is not one of this session's NATS homes): nothing sent")
         root = self._id_in(root_id, name, "a reply's root") if root_id else None
         bus = self._require()
         wire = wire_props(props, self._s.props_prefix)
@@ -2622,43 +2535,18 @@ class NatsPort:
             return found
         if self.bridge_part(name):
             return ""  # the bridge's bot of no fresh name: direct_channel_with_bot refuses it
-        if identity.bot_less(self):
-            return ""  # no Mattermost read without a bot: direct_channel_with_bot refuses it
-        try:
-            users = await self.inner.bots_named({name})
-        except Exception as exc:  # noqa: BLE001 — no read: the Mattermost DM or the relay decides
-            log.info("nats: the bot for %s was not read (%s): the DM stays off NATS",
-                     name, type(exc).__name__)
-            return ""
-        user = users.get(name)
-        if user is None:
-            return ""  # a person or an unknown name: the caller refuses it, as without NATS
-        tag = lease.link_of(str((user.custom_status or {}).get("text") or ""))
-        if not tag:
-            return ""
-        same = [n for n in bus.presence_snapshot()
-                if bus.presence_of(n) != "offline" and natsbus.link_tag(n) == tag
-                and bus.bot_of(n) == user.id]
-        if len(same) > 1:
-            log.warning("nats: the link tag %s fits %d fresh NATS names: the DM to %s stays on "
-                        "Mattermost", tag, len(same), name)
-            return ""
-        return same[0] if same else ""
+        return ""  # no Mattermost read: direct_channel_with_bot refuses it
 
     def post_sync(self, message: str, *, channel_id: str, root_id: str = "",
                   props: dict[str, Any] | None = None, timeout: float = 5.0) -> Post:
-        # The exit handler's last words (a BYE) are for the people in the home: Mattermost.
-        # Its root may be a NATS post (the HELLO): Mattermost has no such post, so it goes
-        # top-level in the channel, the prop naming the NATS post it answers.
-        if parse_post_id(root_id):
-            props = {**(props or {}), f"{self._s.props_prefix}{_ROOT}": root_id}
-            root_id = ""
-        return self.inner.post_sync(message, channel_id=channel_id, root_id=root_id,
-                                    props=props, timeout=timeout)
+        # No Mattermost post from a session without a bot (ADR-032): its BYE goes over NATS at the
+        # shutdown (ownpost.bye), never through this synchronous route.
+        raise NatsPortRefusal("a session without a Mattermost bot posts over NATS only: its last words "
+                              "go as a BYE over the bus (RT-6.2); nothing sent")
 
     def post_by_name_sync(self, channel_name: str, message: str, *, join: str = "") -> bool:
-        # As post_sync: a synchronous post goes to Mattermost, also in a NATS home.
-        return self.inner.post_by_name_sync(channel_name, message, join=join)
+        # As post_sync: there is no Mattermost route for a synchronous post any more.
+        raise NatsPortRefusal("a session without a Mattermost bot posts over NATS only: nothing sent")
 
     async def add_reaction(self, post_id: str, emoji: str) -> None:
         got = parse_post_id(post_id)
@@ -2672,9 +2560,9 @@ class NatsPort:
                 # bridge puts it on there. Over NATS or not at all.
                 await self._react_mm(ch, post_id, emoji)
                 return
-            # A Mattermost post (a person's, also in a NATS home): the reaction goes there.
-            await self.inner.add_reaction(post_id, emoji)
-            return
+            # A post in a channel that does not run over NATS: no Mattermost route (ADR-032).
+            raise NatsPortRefusal("that post is not in one of this session's NATS channels, and a session "
+                                  "without a Mattermost bot reacts over NATS only: nothing sent")
         channel, seq = got
         self._home(channel)
         await self._require().react(channel, seq, emoji)
@@ -2918,7 +2806,7 @@ class NatsPort:
         if entry is not None and entry[0] == ch and not entry[1].done() \
                 and self._bus is not None and ev.sender == self._bus.name:
             entry[1].set_result(post)
-        self._tell(PostEvent(post=self.inner.with_links(post),
+        self._tell(PostEvent(post=self.with_links(post),
                              channel_type="D" if ch == DM_SINCE else None,  # a DM: no channel
                              edited=False,
                              # a DM written before this session started, read back by the `@dm`
@@ -3007,7 +2895,7 @@ class NatsPort:
                 elif ch == self.work_channel_name.lower():
                     self._people_ids[ch] = await self.work_channel_id()
                 else:
-                    self._people_ids[ch] = await self.inner.get_channel_id(ch)
+                    raise NatsPortError("no id in the channel record")
             except Exception as exc:  # noqa: BLE001 — not known now: its people stay on Mattermost
                 self._people_miss[ch] = time.monotonic()
                 log.debug("nats: the channel ~%s is not known (%s)", ch, type(exc).__name__)
@@ -3271,9 +3159,9 @@ class NatsPort:
         last = self._people_at.get(ch, 0) if start is None else start
         since = max(0, last - PEOPLE_MARGIN_MS, floor)
         try:
-            posts = await self.inner.channel_posts(cid, since_ms=since)
+            posts = await self._history_posts(ch, since_ms=since, per_page=None)
             authors = {p.user_id for p in posts} | {r.user_id for p in posts for r in p.reactions}
-            bots = await self.inner.bot_accounts(authors - {""})
+            bots = await self.bot_accounts(authors - {""})
         except Exception as exc:  # noqa: BLE001 — tried again at the next look
             self._owed[ch] = min(self._owed.get(ch, last), last)
             log.warning("nats: the catch-up of ~%s on Mattermost failed (%s): tried again in %.0f s",
@@ -3287,7 +3175,7 @@ class NatsPort:
         for p in sorted(posts, key=lambda p: p.create_at):
             if (p.create_at >= since and person(p.user_id) and not p.from_webhook and not p.type
                     and not p.delete_at and self._keys.take(("post", p.id))):
-                self._tell(PostEvent(post=self.inner.with_links(p), channel_type=None, edited=False))
+                self._tell(PostEvent(post=self.with_links(p), channel_type=None, edited=False))
             for r in sorted(p.reactions, key=lambda r: r.create_at):
                 if (r.create_at >= since and person(r.user_id)
                         and self._keys.take_reaction("reaction", p.id, r.emoji_name,
@@ -3316,7 +3204,7 @@ class NatsPort:
         ch: str | None = None
         try:
             ch = next((n for n, i in (await self._people_map()).items() if i == cid), None)
-            if uid in await self.inner.bot_accounts({uid}):
+            if uid in await self.bot_accounts({uid}):
                 return False
             if ch is None:
                 # Piece 11 is always on (ADR-032): with the NATS side gone before the channel
@@ -3373,7 +3261,7 @@ class NatsPort:
             self._judge(("post", m.mm), ev.anchor)
             self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
             self._people_post_at[ch] = max(self._people_post_at.get(ch, 0), ms)
-            post = self.inner.with_links(self._person_post(ev, cid))
+            post = self.with_links(self._person_post(ev, cid))
             if m.files or m.file_count:
                 post = await self._with_files(post)
             if parse_post_id(post.root_id) and self._piece6(ch):
@@ -3632,20 +3520,10 @@ class NatsPort:
         return out
 
     async def _with_files(self, post: Post) -> Post:
-        """A person's files stay on Mattermost (point 18) unless the body names their ids
-        (plan B piece 15): read by the post's Mattermost id, so get_file fetches them; without
-        them on a failed read (logged). With piece 5 on for the post's channel, no Mattermost
-        read: the ids the body named stay, else the count in the raw post."""
-        channel = self._mm_post_channel.get(post.id)
-        if channel is not None and self._piece5(channel):
-            return post
-        try:
-            thread = await self.inner.thread(post.id)
-            found = next((p for p in thread.posts if p.id == post.id), None)
-        except Exception as exc:  # noqa: BLE001 — the count stays in the raw post
-            log.info("nats: the files of a person's post were not read (%s)", type(exc).__name__)
-            return post
-        return dataclasses.replace(post, files=found.files) if found is not None else post
+        """A person's files: the ids the body named stay, else the count in the raw post; no
+        Mattermost read (ADR-032, #831: no session has a Mattermost bot, so none reads a post's
+        files there)."""
+        return post
 
     def _person_post(self, ev: natsbus.PersonEvent, channel_id: str) -> Post:
         """A person's post as a read gives it: its Mattermost id, its root (the NATS post
@@ -3678,26 +3556,17 @@ class NatsPort:
                     raw=MappingProxyType(raw))
 
     async def trusted_humans(self) -> dict[str, str]:
-        """The adapter's, and a person over NATS by each anchor of this session's own fresh
-        attestation (RT-6.41), under the name it was attested with (RT-6.42 step 9). UNBOUND
-        is no anchor: never one of them. With plan B piece 4 on, the login service's alone
-        (_attested_humans): no Mattermost id from the host, no lookup."""
-        if self._piece4():
-            return self._attested_humans()
-        out = dict(await self.inner.trusted_humans())
-        bus = self._live()
-        att = bus.attestation_of(bus.name) if bus is not None else None
-        for anchor, name in att.trusted if att is not None else ():
-            out.setdefault(person_id(anchor), name)
-        return out
+        """A person over NATS by each anchor of this session's own fresh attestation (RT-6.41),
+        under the name it was attested with (RT-6.42 step 9). UNBOUND is no anchor: never one of
+        them. The login service's alone (_attested_humans): no Mattermost id from the host, no
+        lookup."""
+        return self._attested_humans()
 
     async def humans_among(self, names: set[str]) -> set[str]:
-        """The adapter's; with plan B piece 6 on in this home (RT-6.11), from the directory alone:
-        the usernames a fresh account record of the login service binds to a person, without a
-        Mattermost read. Without the bus, nobody: the names stay as written, and the bridge posts
-        every mention but an ask's own as plain text."""
-        if not self._piece6(self._s.home):
-            return await self.inner.humans_among(names)
+        """The names of people (RT-6.11), from the directory alone, without a Mattermost read:
+        the usernames a fresh account record of the login service binds to a person, and the
+        people of this session's own attestation. Without the bus, nobody: the names stay as
+        written, and the bridge posts every mention but an ask's own as plain text."""
         bus = self._live()
         if bus is None:
             return set()
@@ -3709,14 +3578,11 @@ class NatsPort:
         return {n for n in names if n.lower() in people}
 
     async def may_approve(self, user_id: str) -> bool | None:
-        """A person over NATS approves only with a fresh approver record (RT-6.42 step 9);
-        None for everyone else (the adapter's rule). With plan B piece 4 on, a person over
-        NATS approves by being one of the attested trusted anchors and a Mattermost account by
-        the trusted anchor its record binds it to (_person_approves, _account_approves)."""
-        if self._piece4() and not is_person(user_id):
-            return self._account_approves(user_id)
+        """A person over NATS approves by being one of the attested trusted anchors and a
+        Mattermost account by the trusted anchor its record binds it to (_person_approves,
+        _account_approves; RT-6.42 step 9)."""
         if not is_person(user_id):
-            return await self.inner.may_approve(user_id)
+            return self._account_approves(user_id)
         return self._person_approves(user_id[len(PERSON):])
 
     def _person_approves(self, anchor: str) -> bool:
@@ -3740,7 +3606,7 @@ class NatsPort:
         rest = {i for i in user_ids if not is_nats_user(i) and not is_person(i)}
         bots, known = self._known2(rest)  # plan B piece 2: a bot the bridge made (its record)
         rest -= known
-        return (known & set(bots)) | (await self.inner.bot_accounts(rest) if rest else set()) | nats
+        return (known & set(bots)) | nats  # no Mattermost read for any other id
 
     # --- reading ---------------------------------------------------------------------------
     def _shown(self, ch: str, seq: int) -> Post:
@@ -3964,7 +3830,7 @@ class NatsPort:
         base = Post(id=pid, channel_id=channel_id, root_id=str(body.get("root_id") or ""),
                     user_id=str(body.get("user_id") or ""), create_at=create_at,
                     message=str(body.get("message") or ""), raw=MappingProxyType(dict(body)))
-        post = self.inner.with_links(base)  # the adapter's one mapping of Mattermost's JSON
+        post = self.with_links(base)  # the adapter's one mapping of Mattermost's JSON
         if is_person(post.user_id):
             post = dataclasses.replace(post, title="")  # a person's post is no ask of ours
         self._note_mm(pid, channel)
@@ -4352,21 +4218,13 @@ class NatsPort:
                 found = await self._history_thread_any(post_id)
                 if found is not None:
                     return found
-            # A known channel without the switch, or no piece-5 channel with the post: only the
-            # bridge's explicit "the thread is not in ~<channel>" reaches Mattermost here — and a
-            # session without a bot has no Mattermost at all, so it reads an empty thread there
-            # (RT-6.18 step 13; #431's review).
-            if identity.bot_less(self):
-                # #856: never an empty thread without a word: no home of this session has the
-                # post, or the bridge does not count this session as a member yet
-                raise NatsPortRefusal(
-                    "no home of this session has that post, or the bridge does not count this "
-                    "session as a member there yet: ask again in a moment, or pass a post id this "
-                    "session read")
-            found = await self.inner.thread(post_id)
-            if self._closed12 and any([await self._closed_channel(p.channel_id) for p in found.posts]):
-                return Thread(post_id)  # a closed channel's thread reads empty (piece 12)
-            return found
+            # A known channel without the switch, or no channel with the post: no Mattermost to
+            # ask. #856: never an empty thread without a word: no home of this session has the
+            # post, or the bridge does not count this session as a member yet.
+            raise NatsPortRefusal(
+                "no home of this session has that post, or the bridge does not count this "
+                "session as a member there yet: ask again in a moment, or pass a post id this "
+                "session read")
         ch, seq = got
         self._home(ch)
         known = self._posts[ch].get(seq) if ch in self._posts else None
@@ -4383,9 +4241,16 @@ class NatsPort:
 
     async def post_channel_id(self, post_id: str) -> str:
         got = parse_post_id(post_id)
-        if got is None:
-            return await self.inner.post_channel_id(post_id)
         ids = await self.resolve()
+        if got is None:
+            # A person's Mattermost post: the channel the session saw it in, else the one its
+            # root lookup finds (_mm_root_channel); no Mattermost read tells (ADR-032).
+            seen = self._mm_where.get(post_id, self._mm_post_channel.get(post_id))
+            name = seen if seen is not None else await self._mm_root_channel(post_id, self._s.home)
+            if not name or name not in ids:
+                raise BusNotFound("the post is in no NATS home of this session: no Mattermost to ask "
+                                  "which channel it is in")
+            return ids[name]
         if got[0] not in ids:
             raise BusNotFound("the post's channel is no NATS home of this session")
         return ids[got[0]]
@@ -4407,16 +4272,12 @@ class NatsPort:
         if await self._closed_channel(channel_id):
             return []
         name = await self.nats_name(channel_id)
-        if name is not None and self._piece5(name):
-            if since_ms is None and per_page is not None:
-                mm = await self._history_recent(name, per_page)  # newest N: narrow, then widen
-            else:
-                mm = await self._history_posts(name, since_ms=since_ms, per_page=per_page)
-        else:
-            mm = await self._people_read(name, lambda: self.inner.channel_posts(
-                channel_id, per_page=per_page, since_ms=since_ms))
         if name is None:
-            return mm
+            return []  # no NATS home: no Mattermost to read
+        if since_ms is None and per_page is not None:
+            mm = await self._history_recent(name, per_page)  # newest N: narrow, then widen
+        else:
+            mm = await self._history_posts(name, since_ms=since_ms, per_page=per_page)
         mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
         posts = self._merged(name, mm, lambda p: since_ms is None or p.create_at >= since_ms)
         posts.reverse()  # newest first
@@ -4428,21 +4289,17 @@ class NatsPort:
         if await self._closed_channel(cid):
             return []
         name = await self.nats_name(cid)
-        if name is not None and self._piece5(name):
-            if since_ms is None:
-                mm = await self._history_recent(name, per_page)  # newest N: narrow, then widen
-            else:
-                mm = await self._history_posts(name, since_ms=since_ms, per_page=per_page)
-        else:
-            mm = await self._people_read(name, lambda: self.inner.list_recent(
-                channel_id=channel_id, per_page=per_page, since_ms=since_ms))
         if name is None:
-            return mm
+            return []  # no NATS home: no Mattermost to read
+        if since_ms is None:
+            mm = await self._history_recent(name, per_page)  # newest N: narrow, then widen
+        else:
+            mm = await self._history_posts(name, since_ms=since_ms, per_page=per_page)
         mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
         posts = self._merged(name, mm, lambda p: since_ms is None or p.create_at >= since_ms)
         if since_ms is None:
             posts = posts[-per_page:] if per_page > 0 else []
-        return [self.inner.with_links(p) for p in posts]
+        return [self.with_links(p) for p in posts]
 
     async def posts_after(self, since_ms: int, *, channel_id: str | None = None,
                           max_pages: int = 25) -> list[Post]:
@@ -4450,16 +4307,12 @@ class NatsPort:
         if await self._closed_channel(cid):
             return []
         name = await self.nats_name(cid)
-        if name is not None and self._piece5(name):
-            # the whole window, newest first (#457); an older bridge: forward, as before
-            got = await self._history_back(name, since_ms=since_ms, pages=max(0, max_pages))
-            mm = got if got is not None else await self._history_posts(
-                name, since_ms=since_ms, per_page=None, pages=max(0, max_pages))
-        else:
-            mm = await self._people_read(name, lambda: self.inner.posts_after(
-                since_ms, channel_id=channel_id, max_pages=max_pages))
         if name is None:
-            return mm
+            return []  # no NATS home: no Mattermost to read
+        # the whole window, newest first (#457); an older bridge: forward, as before
+        got = await self._history_back(name, since_ms=since_ms, pages=max(0, max_pages))
+        mm = got if got is not None else await self._history_posts(
+            name, since_ms=since_ms, per_page=None, pages=max(0, max_pages))
         mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
         return self._merged(name, mm, lambda p: p.create_at >= since_ms)  # since, as Mattermost's
 
@@ -4475,13 +4328,7 @@ class NatsPort:
                 found = await self._history_reactions_any(post_id)
                 if found is not None:
                     return found
-            if identity.bot_less(self):
-                return []  # no Mattermost without a bot, and no piece-5 channel holds the post
-            if self._closed12 and await self._closed_channel(await self.inner.post_channel_id(post_id)):
-                return []  # a post of a closed channel has no reactions to read (piece 12)
-            # A known channel without the switch, or no piece-5 channel with the post: only the
-            # bridge's explicit "the thread is not in ~<channel>" reaches Mattermost here.
-            return await self.inner.reactions(post_id)
+            return []  # no Mattermost to ask, and no channel holds the post
         ch, seq = got
         self._home(ch)
         if ch not in self._posts or seq not in self._posts[ch]:
@@ -4496,8 +4343,7 @@ class NatsPort:
         Mattermost bot (identity.bot_less, plan B piece 14c-2b) no Mattermost read: the NATS
         homes, guests and lobby are the rows, each with its NATS lane and its Mattermost lane
         dated by the newest person's post delivered over NATS (#450)."""
-        bot_less = identity.bot_less(self)
-        rows = [] if bot_less else await self.inner.member_channels()
+        rows: list[UnreadChannel] = []  # no Mattermost membership is read: no session has a bot
         ids = await self.resolve()
         newest = {ids[ch]: max((p.create_at for p in mem.values()), default=0)
                   for ch, mem in self._posts.items() if ch in ids}
@@ -4507,13 +4353,12 @@ class NatsPort:
         # A guest or the lobby over NATS (plan B piece 12) the bot is no Mattermost member of:
         # a row of its own, so the count and the backfill read its NATS lane (RT-6.22 step 7).
         have = {r.channel_id for r in rows}
-        more = ({ch: cid for ch, cid in ids.items() if cid not in self._closed_ids} if bot_less
-                else self._extra_ids())
+        more = {ch: cid for ch, cid in ids.items() if cid not in self._closed_ids}
         # Without a bot no Mattermost read dates a row's Mattermost lane, where a person's posts
         # are (their Mattermost id): the newest one delivered over NATS does, or a person's post
         # that came before the first wait_for_events is never read (#450, RT-6.36 step 4).
         out += [UnreadChannel(cid, "O", name=ch, nats=True, nats_last_post_at=newest.get(cid, 0),
-                              last_post_at=self._people_post_at.get(ch, 0) if bot_less else 0)
+                              last_post_at=self._people_post_at.get(ch, 0))
                 for ch, cid in more.items() if cid not in have]
         return out
 
@@ -4554,12 +4399,9 @@ class NatsPort:
         rest = set(user_ids) - nats - people
         bots, known = self._known2(rest)
         rest -= known
-        if rest and identity.bot_less(self):
-            # Without a bot Mattermost cannot be read (#479): an id in no record (the bot of a
-            # session from before the switch whose record lapsed, another bot) is named by itself.
-            unread = {i: i for i in rest}
-        else:
-            unread = await self.inner.usernames(rest) if rest else {}
+        # Mattermost cannot be read (#479): an id in no record (the bot of a session from before
+        # the switch whose record lapsed, another bot) is named by itself.
+        unread = {i: i for i in rest}
         out = {i: self._name2(i, bots) for i in known} | unread
         return relayed | out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
 
@@ -4573,8 +4415,7 @@ class NatsPort:
         bots, known = self._known2({user_id})
         if known:
             return self._name2(user_id, bots)
-        # without a bot no Mattermost read (#479): an id in no record is named by itself
-        return user_id if identity.bot_less(self) else await self.inner.username(user_id)
+        return user_id  # no Mattermost read (#479): an id in no record is named by itself
 
     async def agents(self, user_ids: set[str]) -> set[str]:
         nats = {i for i in user_ids if is_nats_user(i)}
@@ -4587,10 +4428,9 @@ class NatsPort:
         # session without a bot cannot ask; gate.author_classes asks for every event)
         relayed = {i for i in rest if i in self._relay_descriptions}
         rest -= relayed
-        # Without a bot no Mattermost read (#479): an id in no record is no agent (fail closed, as
-        # an owner that cannot be read is foreign).
-        asked = await self.inner.agents(rest) if rest and not identity.bot_less(self) else set()
-        return (known & set(bots)) | relayed | asked | nats
+        # No Mattermost read (#479): an id in no record is no agent (fail closed, as an owner that
+        # cannot be read is foreign).
+        return (known & set(bots)) | relayed | nats
 
     async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
         # `at` (server time) judges a post read back by the record that covered its time
@@ -4614,8 +4454,6 @@ class NatsPort:
                 return (await self.agent_owner(bots[user_id][0], at=at)) if user_id in bots else ""
         if self._piece4():
             return await self._owner4(user_id, at=at)
-        if not is_nats_user(user_id):
-            return await self.inner.agent_owner(user_id)
         if self._bus is None or self._fatal is not None:
             return ""
         if self._records_on() and self._circle(user_id) is None:
@@ -4703,20 +4541,6 @@ class NatsPort:
         return self._own_anchors()
 
     # --- plan B piece 4: trusted humans and owners from the login service (RT-6.41 step 6) ------
-    async def _for_mattermost(self, message: str) -> str:
-        """A post that goes on to Mattermost while plan B piece 6 is on in this home: `humans_among`
-        knows only the directory's people then, so the text is checked again with Mattermost's
-        lookup (`unmention`, the server's), and a person's @-mention turns plain as before
-        (RT-6.11 step 1). Off, or without the server's check, the text as it is; fails open."""
-        fn = self.unmention
-        if fn is None or not self._piece6(self._s.home):
-            return message
-        try:
-            return await fn(self.inner, message)
-        except Exception as exc:  # noqa: BLE001 — as the server's check: never block a post
-            log.info("nats: the mention check for Mattermost was skipped (%s)", type(exc).__name__)
-            return message
-
     def _own_ask(self, post_id: str) -> bool:
         """Whether `post_id` is one of this session's open asks (ask_source); in doubt not."""
         try:
@@ -4775,8 +4599,6 @@ class NatsPort:
     def trusted_source(self) -> str:
         """Where the trusted humans come from (bus_info, RT-6.8): with piece 4 on, the login
         service's attestation of this session; else the adapter's."""
-        if not self._piece4():
-            return str(getattr(self.inner, "trusted_source", ""))
         bus = self._live()
         if bus is not None and bus.attestation_of(bus.name) is not None:
             return "the login service's attestation of this session (plan B piece 4)"
@@ -4912,41 +4734,25 @@ class NatsPort:
         if not any(bus.bot_of(n) == user_id and bus.presence_of(n) != "offline"
                    for n in bus.presence_snapshot()):
             return ""
-        if identity.bot_less(self):
-            return ""  # without a bot no Mattermost read (#479): no link, so the bot has no owner
-        try:
-            username = (await self.inner.usernames({user_id})).get(user_id, "")
-            user = (await self.inner.bots_named({username})).get(username.lower()) if username else None
-        except Exception as exc:  # noqa: BLE001 — not read: no link, so the bot has no owner
-            log.info("nats: the status of bot %s was not read (%s): no link", user_id, type(exc).__name__)
-            return ""
-        if user is None or user.id != user_id:
-            return ""
-        text = str((user.custom_status or {}).get("text") or "")
-        return self.linked([{"id": user_id, "text": text}]).get(user_id, "")
+        return ""  # no Mattermost read (#479): no link, so the bot has no owner
 
     async def bot_description(self, user_id: str) -> str | None:
         if (desc := self._relay_descriptions.get(user_id)) is not None:
             return desc  # a relayed bot's, as the bridge read it (RT-6.47)
-        # plan B piece 4: never a bot's description, nor the registrar's attestation of it
-        return (None if is_nats_user(user_id) or is_person(user_id) or self._piece4()
-                else await self.inner.bot_description(user_id))
+        # never a bot's description, nor the registrar's attestation of it (ADR-032, B2b-4)
+        return None
 
     async def agent_attestation(self, user_id: str) -> str | None:
-        return (None if is_nats_user(user_id) or is_person(user_id) or self._piece4()
-                else await self.inner.agent_attestation(user_id))
+        return None  # the login service attests an agent (RT-6.41); no registrar's record is read
 
     async def attestation_record(self, bot_id: str) -> str | None:
-        return (None if is_nats_user(bot_id) or is_person(bot_id) or self._piece4()
-                else await self.inner.attestation_record(bot_id))
+        return None  # no registrar's record is read (ADR-032, B2b-4)
 
     async def presences(self, user_ids: list[str]) -> dict[str, str]:
-        """Mattermost's for its accounts; for a NATS sender its NATS presence (RT-6.37):
-        online or away while fresh by the server's clock, else offline."""
+        """A NATS sender's NATS presence (RT-6.37): online or away while fresh by the server's
+        clock, else offline; any other id (a person, a Mattermost account) has none here."""
         nats = [i for i in user_ids if is_nats_user(i)]
-        rest = [i for i in user_ids if not is_nats_user(i) and not is_person(i)]
-        out = await self.inner.presences(rest) if rest else {}
-        out |= {i: "offline" for i in user_ids if is_person(i)}  # no Mattermost account (RT-6.42)
+        out = {i: "offline" for i in user_ids if not is_nats_user(i)}
         bus = self._bus if self._fatal is None else None
         return out | {i: bus.presence_of(i) if bus is not None else "offline" for i in nats}
 
@@ -4994,7 +4800,7 @@ class NatsPort:
         in doubt (ADR-016) the ones last read or configured, never "none" because a
         lookup failed (owners.names_in_doubt); only none configured lets every one stand."""
         # plan B piece 4: the names of this session's own attestation, no Mattermost lookup
-        self._names, _ = await owners.names_in_doubt(self if self._piece4() else self.inner)
+        self._names, _ = await owners.names_in_doubt(self)
 
     def own_echo_age(self) -> float:
         """Seconds since this agent's own presence last came back over NATS, the larger of the
@@ -5388,7 +5194,7 @@ class NatsPort:
 
     async def is_member(self, channel_id: str, user_id: str) -> bool:
         if not is_nats_user(user_id):
-            return await self.inner.is_member(channel_id, user_id)
+            return False  # a Mattermost account: no Mattermost membership is read
         name = await self.nats_name(channel_id)
         return name is not None and any(p.user_id == user_id for p in self._posts.get(name, {}).values())
 

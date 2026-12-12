@@ -76,6 +76,16 @@ def _no_harness_session(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _forget_the_no_bot_decision():
+    """A test that decides its session runs without a bot (`nobot.hold`) must not make the
+    next one bot-less: the decision is process-wide state."""
+    from choirbus import nobot
+
+    yield
+    nobot.reset()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_bus_env(monkeypatch, tmp_path, request):
     """Start every test from a clean bus environment and a private state dir."""
     for name in _BUS_ENV:

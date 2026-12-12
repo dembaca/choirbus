@@ -106,22 +106,6 @@ async def test_a_dm_resolves_the_nats_name_and_the_bridges_bot_without_a_matterm
     assert await port._dm_recipient(bus, AGENT_A) == AGENT_A  # no bot of its own, a lane
 
 
-async def test_a_dm_that_stays_on_mattermost_goes_to_the_own_bot_never_to_the_bridges(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    port, bus, inner = await _world(monkeypatch, attested=True)
-    with pytest.raises(ValueError, match="no Mattermost bot of its own"):
-        await port.direct_channel_with_bot("bb-" + AGENT_A)
-    with pytest.raises(ValueError, match="bridge's bot of the NATS name .*no agent by that name"):
-        await port.direct_channel_with_bot("bb-" + "z" * 25)
-    with pytest.raises(ValueError, match=f"did you mean {AGENT_B}"):
-        await port.direct_channel_with_bot("bb-" + AGENT_B)  # the record is not AGENT_B's
-    _own_bot(inner)
-    await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", OWN_BOT, "agent-own"))
-    assert await port.direct_channel_with_bot("bb-" + AGENT_A) == await inner.direct_channel_with(OWN_BOT)
-    assert await port.direct_channel_with_bot(AGENT_A) == await inner.direct_channel_with(OWN_BOT)
-    assert await port.direct_channel_with_bot("agent-own") == await inner.direct_channel_with(OWN_BOT)
-
-
 async def test_a_presence_claiming_another_agents_bot_or_name_reaches_nothing(
         monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
@@ -131,7 +115,7 @@ async def test_a_presence_claiming_another_agents_bot_or_name_reaches_nothing(
     await _msg(bus, f"presence.alice.{AGENT_B}", encode_presence("online", OWN_BOT, "bb-" + AGENT_A))
     assert await port.own_bot(AGENT_B) == ""  # the bot's status names agent-a's tag
     assert port.named("bb-" + AGENT_A) == AGENT_A  # the record decides, never the claim
-    with pytest.raises(ValueError, match="no Mattermost bot of its own"):
+    with pytest.raises(ValueError, match="no bot to DM from"):
         await port.direct_channel_with_bot(AGENT_B)
     # a presence claiming the bridge's bot itself as its own bot: that is never an agent's own
     inner.names[OWN_BOT] = "bb-" + AGENT_A
@@ -153,20 +137,14 @@ async def test_a_nats_name_of_the_bridges_form_makes_the_name_name_nobody(
 
 # --- RT-6.37 step 6, RT-6.21: the roster's names, shown_as and the mention check ---------------
 
-async def test_the_roster_knows_an_agent_by_its_names_and_prefers_its_own_bot(
+async def test_the_roster_knows_an_agent_by_its_names(
         monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
     rows = {r["id"]: r for r in await lease._rows(inner, WORK, "home")}  # type: ignore[arg-type]
     assert rows[AGENT_A]["names"] == [AGENT_A, "bb-" + AGENT_A] and rows[AGENT_B]["names"] == [AGENT_B]
     assert inner.reads == []  # no presence names a bot: nothing read on Mattermost
-    _own_bot(inner)
-    await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", OWN_BOT, "agent-own"))
-    rows = {r["id"]: r for r in await lease._rows(inner, WORK, "home")}  # type: ignore[arg-type]
-    assert rows[AGENT_A]["username"] == "agent-own"
-    assert set(rows[AGENT_A]["names"]) == {"agent-own", AGENT_A, "bb-" + AGENT_A}
-    assert await lease.shown_as(inner, {AGENT_A, AGENT_B}) == {AGENT_A: "agent-own"}  # type: ignore[arg-type]
     members = await departed._members(inner, WORK)  # type: ignore[arg-type]
-    assert {"agent-own", AGENT_A, "bb-" + AGENT_A, AGENT_B} <= set(members)
+    assert {AGENT_A, "bb-" + AGENT_A, AGENT_B} <= set(members)
     assert members["bb-" + AGENT_A]["id"] == AGENT_A
 
 
@@ -251,24 +229,9 @@ async def test_a_dm_with_files_to_a_nats_name_is_refused_in_neutral_words(
     port, bus, inner = await _world(monkeypatch)
     out = await server.post_as_bot(port, "FYI · the log", to=AGENT_A, files=["/nonexistent/log.txt"])  # type: ignore[arg-type]
     assert out["posted"] is False
-    assert out["refused"] == (f"{AGENT_A} is the agent {AGENT_A}: this DM cannot go over NATS and {AGENT_A} "
-                              f"has no Mattermost bot of its own: nothing sent; mention it in its home "
-                              f"instead (@{AGENT_A})")
+    assert out["refused"] == (f"this session has no bot to DM from: nothing sent to {AGENT_A}; mention it "
+                              f"in its home (@{AGENT_A})")
     assert inner.dms == set()
-
-
-async def test_a_bot_id_mattermost_lacks_is_not_asked_again_within_the_ttl(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    port, bus, inner = await _world(monkeypatch)
-    await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", "u" * 26, "agent-ghost"))
-    inner.reads.clear()
-    for _ in range(3):
-        assert await port.bot_rows([AGENT_A]) == []
-        await lease.shown_as(inner, {AGENT_A})  # type: ignore[arg-type]
-    assert inner.reads.count("usernames") == 1
-    port._no_bot = {b: t - 3600 for b, t in port._no_bot.items()}  # the TTL ran out
-    await port.bot_rows([AGENT_A])
-    assert inner.reads.count("usernames") == 2
 
 
 async def test_the_dm_path_binds_the_own_bot_to_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -276,7 +239,7 @@ async def test_the_dm_path_binds_the_own_bot_to_the_owner(monkeypatch: pytest.Mo
     _own_bot(inner, owner="mallory")  # linked both ways, but another owner's bot
     await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", OWN_BOT, "agent-own"))
     assert await port.own_bot(AGENT_A) == ""
-    with pytest.raises(ValueError, match="no Mattermost bot of its own"):
+    with pytest.raises(ValueError, match="no bot to DM from"):
         await port.direct_channel_with_bot(AGENT_A)
     assert inner.dms == set()
 
@@ -287,7 +250,7 @@ async def test_a_nats_name_behind_a_prefix_the_bridge_never_named_is_refused(
     not serve) never reaches a bridge-made bot: refused with the name to use."""
     port, bus, inner = await _world(monkeypatch)
     inner.bots["nats-" + AGENT_A] = ChannelUser(id="c" * 26, username="nats-" + AGENT_A)
-    with pytest.raises(ValueError, match=f"did you mean {AGENT_A}"):
+    with pytest.raises(ValueError, match="no bot to DM from"):
         await port.direct_channel_with_bot("nats-" + AGENT_A)
     assert inner.dms == set()
 
@@ -311,10 +274,10 @@ async def test_a_bridge_made_bot_of_an_agent_that_is_not_fresh_gets_no_dm(
     gone = "p" * 25  # no presence: offline or not yet read
     await _msg(bus, f"presence.bot.{gone}.v1", _bot_body(gone, bot="c" * 26, username="nats-" + gone))
     inner.bots["nats-" + gone] = ChannelUser(id="c" * 26, username="nats-" + gone)
-    with pytest.raises(ValueError, match=f"bridge's bot of the NATS name {gone}.*mention it in its home"):
+    with pytest.raises(ValueError, match="no bot to DM from"):
         await port.direct_channel_with_bot("nats-" + gone)
     bus._server_now = T0 + 3600  # the record went stale: it still names the bridge's bot
-    with pytest.raises(ValueError, match="reads no DMs"):
+    with pytest.raises(ValueError, match="no bot to DM from"):
         await port.direct_channel_with_bot("@NATS-" + gone)
     assert inner.dms == set()
 
@@ -329,16 +292,9 @@ async def test_a_bridge_made_bot_whose_name_has_two_fresh_tails_gets_no_dm(
     await _msg(bus, f"presence.bot.{longer}.v1", _bot_body(longer, bot="c" * 26, username="nats-" + longer))
     inner.bots["nats-" + longer] = ChannelUser(id="c" * 26, username="nats-" + longer)
     assert port._tail_name("nats-" + longer) == ""
-    with pytest.raises(ValueError, match=f"did you mean {longer}"):
+    with pytest.raises(ValueError, match="no bot to DM from"):
         await port.direct_channel_with_bot("nats-" + longer)
     assert inner.dms == set()
-
-
-async def test_a_bot_no_bridge_record_names_still_gets_its_dm(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A Mattermost bot of the same form that no bot record names stays Mattermost's (#402)."""
-    port, bus, inner = await _world(monkeypatch)
-    inner.bots["nats-plain"] = ChannelUser(id="d" * 26, username="nats-plain")
-    assert await port.direct_channel_with_bot("nats-plain") == await inner.direct_channel_with("d" * 26)
 
 
 def _attest_body(agent: str, alias: str, **over: Any) -> bytes:

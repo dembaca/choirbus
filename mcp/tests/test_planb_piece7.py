@@ -28,7 +28,7 @@ from test_planb_piece6 import ALL_PIECES, Recording, Records, _att
 from choirbus import a2a, asks, natsbus, server
 from choirbus import requests as bridge_requests
 from choirbus.events import PostEvent, ReactionEvent
-from choirbus.nats_port import NatsEvents, NatsPort, NatsPortError, parse_post_id
+from choirbus.nats_port import NatsEvents, NatsPort, NatsPortError, NatsPortRefusal, parse_post_id
 from choirbus.natsbus import Event, Message, MessageError, NatsSettings, decode, encode
 
 HUMAN = "h" * 26  # dembaca's Mattermost account
@@ -153,20 +153,19 @@ async def test_on_a_root_that_is_no_post_id_is_refused(monkeypatch: pytest.Monke
     assert fake.sent == [] and inner.mm_calls == []
 
 
-async def test_on_a_post_of_a_channel_not_over_nats_keeps_its_reaction_on_mattermost(
+async def test_on_a_post_of_a_channel_not_over_nats_gets_no_reaction(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """A reaction goes to the channel the session saw the post in; one in a channel that does
-    not run over NATS (a guest on Mattermost) stays there. A post never seen counts as the home's,
-    where the bridge checks it."""
+    not run over NATS (a guest on Mattermost) is refused: a session without a Mattermost bot has
+    no other route (ADR-032). A post never seen counts as the home's, where the bridge checks it."""
     port, inner, fake = _world(monkeypatch)
     port._saw_mm("g" * 26, "")
-    await port.add_reaction("g" * 26, "eyes")
-    assert inner.mm_calls == ["add_reaction"] and fake.sent == []
+    with pytest.raises(NatsPortRefusal, match="reacts over NATS only"):
+        await port.add_reaction("g" * 26, "eyes")
+    assert inner.mm_calls == [] and fake.sent == []
     await port.add_reaction("u" * 26, "eyes")
     assert fake.sent == [("react_mm", "home", "u" * 26, "eyes")]
 
-
-# --- the uses: receipts, resolve_ask, the ask's link -------------------------------------------------
 
 async def test_on_resolve_ask_of_an_ask_from_before_the_switch_goes_over_nats(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.11 step 7: an ask asked on Mattermost before the switch gets its ✅ and its note over
@@ -414,19 +413,6 @@ async def test_on_a_reply_to_the_sessions_own_ask_after_a_restart_goes_home(
     assert inner.mm_calls == []
 
 
-async def test_on_a_session_with_a_bot_and_no_piece_7_in_its_home_keeps_its_mattermost_path(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """#471 review finding 1: with piece 7 off in the home but on in two other channels, a
-    session with a bot replies to a never-seen person's post on Mattermost as before (Mattermost
-    puts it into the root's thread), never refused and never over NATS."""
-    port, inner, fake = _world(monkeypatch, homes=("home", "guest", "lobby"))
-    port._ids = {"home": WORK, "guest": GUEST_ID, "lobby": "l" * 26}
-    monkeypatch.setattr(port, "_piece7", lambda ch: ch != "home")
-    await port.post("on it", root_id=GUEST_POST)
-    assert _sent(fake, "post_mm") == []
-    assert inner.mm_calls, "the reply took the Mattermost path"
-
-
 async def test_on_resolve_asks_note_goes_home_with_two_replying_channels(monkeypatch: pytest.MonkeyPatch) -> None:
     """#471 delta read: resolve_ask closes the ask before it posts the note, so the reply path no
     longer knows it as the session's own; the note names the home, and is never refused there
@@ -480,7 +466,7 @@ async def test_on_a_reaction_on_a_persons_post_never_seen_asks_the_bridge_where(
 async def test_on_a_reaction_no_read_places_is_refused_never_the_home(monkeypatch: pytest.MonkeyPatch) -> None:
     """#470: never the home silently. A reaction on a post found in none of the session's channels is
     refused, saying nothing was sent; with one channel over NATS it is the home, as before; the own
-    ask is in the home; a post seen in a channel not over NATS keeps the Mattermost path."""
+    ask is in the home; a post seen in a channel not over NATS is refused."""
     port, inner, fake = _guest(monkeypatch)
     for call in (port.add_reaction, port.remove_reaction):
         with pytest.raises(NatsPortError, match="nothing sent") as refused:
@@ -496,9 +482,10 @@ async def test_on_a_reaction_no_read_places_is_refused_never_the_home(monkeypatc
     await port.add_reaction(own, "white_check_mark")  # resolve_ask's ✅ on its own ask
     assert fake.sent == [("react_mm", "home", own, "white_check_mark")]
     elsewhere = "e" * 26
-    port._saw_mm(elsewhere, "")  # a channel not over NATS: Mattermost, as before
-    await port.add_reaction(elsewhere, "eyes")
-    assert inner.mm_calls == ["add_reaction"]
+    port._saw_mm(elsewhere, "")  # a channel not over NATS: no Mattermost route (ADR-032)
+    with pytest.raises(NatsPortRefusal, match="reacts over NATS only"):
+        await port.add_reaction(elsewhere, "eyes")
+    assert inner.mm_calls == []
     solo, _, solo_fake = _world(monkeypatch)
     await solo.add_reaction(GUEST_POST, "eyes")
     assert solo_fake.sent == [("react_mm", "home", GUEST_POST, "eyes")]
