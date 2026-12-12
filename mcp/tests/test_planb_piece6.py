@@ -20,6 +20,7 @@ import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings
 from test_natsbus import Rig, _api, _consumer_specs, until
+from test_planb_piece1 import _record
 
 from choirbus import a2a, asks, compose, natsbus, remind, server
 from choirbus.events import ReactionEvent
@@ -333,6 +334,7 @@ async def test_against_a_real_server_the_ask_goes_out_and_a_persons_thumbs_up_co
     async def keep(m: Any) -> None:
         seen.append(m)
     sub = await rig.admin.subscribe("bus.ch.home.*", cb=keep)
+    await _record(rig, "alice", {"home": WORK})  # the credential's channel record (piece 1)
     await port.start(rig.logins["alice"], owner="alice")
     events = NatsEvents(port)
     await events.open()

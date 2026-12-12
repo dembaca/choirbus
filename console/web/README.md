@@ -42,12 +42,14 @@ image.
   decision's wording; the ask's own answers, two side by side and more as rows with
   the key caps A to D, go / no-go for an approval with none. Everyone else reads the
   title and the answers as plain text, with no answer box.
-- **The look**: the design the owner agreed on 2026-11-25, in the website's
-  Choirbus brand, recoloured to the company colours on 2026-12-03 (#547,
-  colour only) — every colour a token in `src/app.css`: a navy page in dark,
-  a periwinkle accent in dark and cobalt in light, cobalt buttons, the word
-  colors (coral asks, blue work, green done, amber in check), Inter only (self-hosted, `src/fonts/`, hashed into `/assets/`
-  by the build), compact rows, soft shadows, 2 px corners. Light by default;
+- **The look**: the design the owner agreed on 2026-11-25, in the DG-I style
+  since 2026-12-12 (style only, no new page or feature) — every colour a token
+  in `src/app.css`: a cobalt top bar in light and a navy one in dark, cobalt
+  buttons in light and light blue ones in dark, the word colors (orange asks,
+  blue work, green done, red gone, amber in check), IBM Plex Sans, IBM Plex Mono
+  and Titillium Web (self-hosted, OFL, `src/fonts/`, hashed into `/assets/` by
+  the build: no font host is called), compact rows, 6 px corners (8 px on cards).
+  `src/contrast.test.ts` pins the text contrast (4.5:1) of the tokens. Light by default;
   dark follows `prefers-color-scheme` until the top bar's sun/moon toggle
   picks one, kept in this browser's `localStorage` (`src/theme.ts`; a
   storage that refuses is no error). `prefers-reduced-motion` turns

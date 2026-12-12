@@ -119,7 +119,8 @@ async def test_resolve_fails_when_the_directory_has_no_id_and_never_asks_matterm
 async def test_a_start_whose_resolve_fails_stops_its_bus_before_the_retry(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """A failed resolve after the bus is up (the channel record has not come) stops that bus,
-    so the retry runs the only one."""
+    so the retry runs the only one; the start stage `nats` tells the person meanwhile (RT-6.18
+    step 20, #825)."""
     monkeypatch.setattr("choirbus.nats_port.START_RETRY_SEC", 0.1)
     monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 1.0)
     buses: list[natsbus.NatsBus] = []
@@ -134,6 +135,9 @@ async def test_a_start_whose_resolve_fails_stops_its_bus_before_the_retry(
                     _record(rig, "alice", {"home": DIRECTORY_ID})))
 
     monkeypatch.setattr("choirbus.nats_port.NatsBus", Counted)
+    reported: list[tuple[str, str]] = []
+    monkeypatch.setattr("choirbus.startstage.report",
+                        lambda stage, why, step, **kw: reported.append((stage, why)))
     inner = NoMattermost(FakeRegistrar())
     port = _port(rig, inner)
     await _login_service(rig.admin, rig.names["alice"], ["home"], {})
@@ -142,6 +146,8 @@ async def test_a_start_whose_resolve_fails_stops_its_bus_before_the_retry(
         assert len(buses) == 2 and port._bus is buses[1]
         assert buses[0]._stopping and not buses[1]._stopping  # the failed start's bus is gone
         assert port.home_id == DIRECTORY_ID and inner.reads == []
+        # #880's smoke row 5: the late record is told to the person while the start retries
+        assert reported and reported[0][0] == "nats" and "has not come" in reported[0][1]
     finally:
         await port.stop()
 

@@ -62,7 +62,6 @@ class _Inbox:
 def bus(monkeypatch):
     for v in ("CB_RESPONSIBLE_HUMAN", "CB_AGENT_KIND", "CB_ASK_ROUTE", "CB_ASK_ROUTE_WAIT_MIN"):
         monkeypatch.delenv(v, raising=False)
-    askroute._looked.clear()
     monkeypatch.setattr(lease, "crown_held", lambda uid: False)
     c = _Bus()
     monkeypatch.setattr(server, "_get_client", lambda: c)
