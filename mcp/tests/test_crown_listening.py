@@ -26,7 +26,7 @@ import pytest
 from fakes import BOT, WORK
 from test_crown_nats import BOT_A, HOME, HUMAN, NAME_A, NAME_ME, TAG, World, _reactions_of_inner, _two, bot, claimant
 
-from choirbus import a2a, channel, crownlog, lease, life, natsbus, receipt
+from choirbus import a2a, channel, crownlog, lease, life, natsbus, receipt, identity
 from choirbus.model import StatusMark
 
 LEASE = 150  # lease.crown_lease_sec() by default
@@ -66,7 +66,7 @@ async def _holder(monkeypatch: pytest.MonkeyPatch, *, confirmed: bool = True, pe
         w.fake.members.add((HOME, NAME_ME))
         claimant(w.fake, NAME_ME, 5, bot_id=BOT)
     monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)  # the crown log is crown-<key>.log
-    await w.port.get_me()
+    await identity.self_me(w.port)
     if confirmed:
         ok = channel.confirmed_file(NAME_ME)
         ok.parent.mkdir(parents=True, exist_ok=True)
