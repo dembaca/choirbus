@@ -1622,22 +1622,6 @@ async def _elsewhere(inner: FakeBus) -> Post:
     return dataclasses.replace(copy, id="d" * 26, channel_id=OTHER)
 
 
-async def test_the_bridges_copies_are_told_from_the_other_posts_of_the_nats_home() -> None:
-    """RT-6.36 step 4: a post by the bridge bot AND with <prefix>nats_id is the copy of a NATS
-    post the session has from NATS. Anyone else's post with the prop is none (a forged prop
-    hides nobody), and neither is the bridge bot's post without it."""
-    port, inner = bridged()
-    await arrive(port, "home", ALICE, 10, Message("post", "copy"))
-    inner.clock = _ms()  # Mattermost's posts after it
-    _copies(inner)
-    by_id = {p.id: p for p in await inner.channel_posts(WORK)}
-    assert await port.mirrored(by_id["c" * 26])
-    for kept in ("h" * 26, "a" * 26, "n" * 26):
-        assert not await port.mirrored(by_id[kept])
-    # another channel than the NATS home: the copy is the only one there, kept
-    assert not await port.mirrored(await _elsewhere(inner))
-
-
 async def test_the_sessions_own_post_comes_back_under_its_own_bot_as_a_copy() -> None:
     """#429 point 5: with agent bots on (RT-6.44) the mirror posts this session's own post
     under the bot the bridge made for it, not the bridge bot: that copy is still a copy and

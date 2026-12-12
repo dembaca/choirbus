@@ -299,11 +299,11 @@ async def test_shown_as_and_names_and_kinds_of_accounts_come_from_the_records(mo
     assert await port.agent_owner(ALICE) == ""  # a person's account: no agent's owner
     assert await port.agent_owner(BOT_A) == await port.agent_owner(AGENT_A)
     assert inner.reads == []
-    # an unbound account's record (no anchor) names no person: Mattermost answers
+    # an unbound account's record (no anchor) names no person: no Mattermost answers either
     await bus._on_presence_msg(FakeMsg(f"presence.account.mattermost.{ALICE}.v1", _presence_reply(bus, 70, 70, T0 + 1),
                                        _account_body(anchor=None, name=None)))
     inner.names[ALICE] = "alice-mm"
-    assert await port.usernames({ALICE}) == {ALICE: "alice-mm"} and inner.reads == ["usernames"]
+    assert await port.usernames({ALICE}) == {ALICE: ALICE} and inner.reads == []  # named by itself (#479)
 
 
 async def test_a_stale_account_record_names_no_person(monkeypatch: pytest.MonkeyPatch) -> None:

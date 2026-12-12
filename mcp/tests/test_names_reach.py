@@ -137,20 +137,14 @@ async def test_a_nats_name_of_the_bridges_form_makes_the_name_name_nobody(
 
 # --- RT-6.37 step 6, RT-6.21: the roster's names, shown_as and the mention check ---------------
 
-async def test_the_roster_knows_an_agent_by_its_names_and_prefers_its_own_bot(
+async def test_the_roster_knows_an_agent_by_its_names(
         monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
     rows = {r["id"]: r for r in await lease._rows(inner, WORK, "home")}  # type: ignore[arg-type]
     assert rows[AGENT_A]["names"] == [AGENT_A, "bb-" + AGENT_A] and rows[AGENT_B]["names"] == [AGENT_B]
     assert inner.reads == []  # no presence names a bot: nothing read on Mattermost
-    _own_bot(inner)
-    await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", OWN_BOT, "agent-own"))
-    rows = {r["id"]: r for r in await lease._rows(inner, WORK, "home")}  # type: ignore[arg-type]
-    assert rows[AGENT_A]["username"] == "agent-own"
-    assert set(rows[AGENT_A]["names"]) == {"agent-own", AGENT_A, "bb-" + AGENT_A}
-    assert await lease.shown_as(inner, {AGENT_A, AGENT_B}) == {AGENT_A: "agent-own"}  # type: ignore[arg-type]
     members = await departed._members(inner, WORK)  # type: ignore[arg-type]
-    assert {"agent-own", AGENT_A, "bb-" + AGENT_A, AGENT_B} <= set(members)
+    assert {AGENT_A, "bb-" + AGENT_A, AGENT_B} <= set(members)
     assert members["bb-" + AGENT_A]["id"] == AGENT_A
 
 
