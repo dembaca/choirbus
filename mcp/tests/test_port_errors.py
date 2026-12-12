@@ -146,29 +146,13 @@ async def test_the_hook_api_answers_a_missing_channel_by_its_type():
 
 
 async def test_the_hook_api_refuses_a_channel_not_the_bots_by_its_type(monkeypatch):
-    """(3) `upload_channel` turns NotFound and NotAllowed into the same 403 as
-    before, with no look at an HTTP status; any other failure is raised."""
+    """(3) `upload_channel` refuses any channel that is not watched with a 403 and asks the chat
+    nothing (a DM of the bot is Mattermost's, and no session has a bot, ADR-032)."""
     async def watched(client):
         return set()
 
     monkeypatch.setattr(hookapi, "watched", watched)
     c = FakeChat()
     c.missing_channels.add(CHAN)
-    with pytest.raises(hookapi.Forbidden, match="not a channel of the bot") as caught:
+    with pytest.raises(hookapi.Forbidden, match="not the home, a guest channel or the lobby"):
         await hookapi.upload_channel(c, CHAN)
-    assert isinstance(caught.value.__cause__, NotFound)
-
-    class Port(FakeChat):
-        async def get_channel(self, channel_id):
-            raise NotAllowed(f"channel {channel_id}: the bot may not see it")
-
-    with pytest.raises(hookapi.Forbidden, match="not a channel of the bot") as caught:
-        await hookapi.upload_channel(Port(), CHAN)
-    assert isinstance(caught.value.__cause__, NotAllowed)
-
-    class Broken(FakeChat):
-        async def get_channel(self, channel_id):
-            raise RuntimeError("down")
-
-    with pytest.raises(RuntimeError):
-        await hookapi.upload_channel(Broken(), CHAN)

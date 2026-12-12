@@ -147,8 +147,8 @@ def hold(client: Any) -> None:
     # name now (identity.self_key, plan B piece 14c-2a), as a bot's id was set at its registration.
     if identity.bot_less(client) and (name := identity.nats_name(client)):
         stats.set_user(name)
-        # An earlier session with a bot may have left its login ask open (RT-6.34): no
-        # DMNotifier settles it now, so the bus record does, without a Mattermost call.
+        # An earlier session with a bot may have left its login ask open (RT-6.34): the bus
+        # record settles it, without a Mattermost call.
         from . import login_notice, session_file
 
         if why := session_file.latch_refused():
