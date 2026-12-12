@@ -93,7 +93,6 @@ def test_an_unexpanded_placeholder_counts_as_unset(monkeypatch, caplog):
 
 @pytest.mark.parametrize(("new", "old", "alias"), [
     ("CB_MM_CHAT_URL", "MM_CHAT_URL", "MATTERMOST_URL"),
-    ("CB_MM_BOT_TOKEN", "MM_BOT_TOKEN", "MATTERMOST_TOKEN"),
 ])
 def test_three_names_of_one_setting(monkeypatch, caplog, new, old, alias):
     monkeypatch.setenv(alias, SECRET)
@@ -456,3 +455,14 @@ def test_put_sets_the_new_name_and_drop_covers_every_name():
     env |= config.both("CB_MM_CHAT_URL", SECRET)
     config.drop("MM_CHAT_URL", env)
     assert env == {}
+
+
+@pytest.mark.parametrize("old", ["MM_BOT_TOKEN", "MATTERMOST_TOKEN", "MM_BOT_USER_ID", "MM_BOT_USERNAME"])
+def test_an_old_bot_name_alone_is_to_be_removed(monkeypatch, old):
+    """#831 (ADR-032): the bot's settings are gone, so an old name of one set alone says to
+    remove it, not to set the new name (which refuses the start too)."""
+    monkeypatch.setenv(old, SECRET)
+    with pytest.raises(config.EnvRefused) as exc:
+        config.check()
+    assert f"{old} is no longer read" in str(exc.value) and "remove it" in str(exc.value)
+    assert "instead" not in str(exc.value) and SECRET not in str(exc.value)
