@@ -966,12 +966,14 @@ steps in this order; each says how to check it.
    every piece on, so a host before 0.118.0 keeps running without a bot.
    - **Remove the host's bot settings before you update it.** A host of 0.118.0 refuses to
      start when `CB_MM_BOT_TOKEN`, `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME` (or their old
-     spellings, `MM_BOT_TOKEN` and so on) is set with a value, and so for the registrar's
-     `MM_REG_SECRET` and `MM_REGISTER_URL`: the refusal names the setting and says to remove it
-     ([the list](env-names.md)). Under corral, remove the grant too. A host before 0.118.0
-     keeps its settings and runs on, until 0.120.0 (step 2's record). `CB_MM_CHAT_URL`,
-     `CB_MM_TEAM` and `CB_MM_BRIDGE_BOT` are **ignored, not refused**: the console serves them
-     until 0.120.0, and a host takes no chat address from them.
+     spellings, `MM_BOT_TOKEN` and so on) is set with a value: the refusal names the setting
+     and says to remove it ([the list](env-names.md)). Under corral, remove the grant too. The
+     registrar's `MM_REG_SECRET` and `MM_REGISTER_URL` are no longer needed (a session
+     registers no bot), but are still read until the last Mattermost code of the host goes;
+     remove them as well. A host before 0.118.0 keeps its settings and runs on, until 0.120.0
+     (step 2's record). `CB_MM_CHAT_URL`, `CB_MM_TEAM` and `CB_MM_BRIDGE_BOT` are **ignored,
+     not refused**: the console serves them until 0.120.0, and a host takes no chat address
+     from them.
    - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
      next step (`for_person`).
 7. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
