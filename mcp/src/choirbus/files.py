@@ -82,7 +82,7 @@ class Fetched:
 # Plan B piece 8 (RT-6.23 step 2): which channel a seen file id belongs to. Every
 # slim post names the files of its post (slim._one harvests them here), so the
 # session knows a file's channel without a Mattermost read; get_file's path over
-# the bridge is switched per channel (planb.on(8, channel), NatsPort.fetch_file).
+# the bridge is switched per channel (always on, ADR-032, NatsPort.fetch_file).
 _seen: dict[str, str] = {}
 _SEEN_MAX = 4096
 

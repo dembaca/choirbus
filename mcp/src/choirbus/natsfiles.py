@@ -1,6 +1,6 @@
 """Files over the bridge: plan B piece 8 (ADR-014 phase 5, RT-6.23, RT-6.33).
 
-Behind ``planb.on(8, channel)`` the session makes no Mattermost call for
+Behind always (ADR-032) the session makes no Mattermost call for
 files: an upload's bytes go to the bridge as parts of requests on
 ``<req>.file.<agent>`` — the first part declares the length and the SHA-256
 hash of the whole, each part at most ``PART_MAX`` bytes, base64 in the
