@@ -46,10 +46,14 @@ class FakeMattermost:
         self.presence[uid] = presence
 
     def custom_status(self) -> dict | None:
-        for method, path, body in reversed(self.writes):
-            if path == CUSTOM:
-                return body if method == "PUT" else None
-        return None
+        """The status the bridge is told to show (plan B piece 9): the only status there is."""
+        shown = lease.presence_shown() or lease._shown
+        if shown is None:
+            return None
+        crowned = bool(shown.get("crown"))  # the bridge sets the crown mark by the claims (RT-6.38)
+        return {"emoji": "crown" if crowned else shown["emoji"],
+                "text": f"coordinator · {shown['text']}" if crowned else shown["text"],
+                "duration": "date_and_time", "expires_at": lease._rfc3339(int(shown["until"]))}
 
     def handler(self, req: httpx.Request) -> httpx.Response:
         if self.fail:
@@ -90,6 +94,10 @@ def mm(tmp_path, monkeypatch):
     for var in ("CB_MM_PROJECT_CHANNEL_ID", "MM_AGENT_PREFIX", "CB_MM_BOT_USERNAME", "MM_REG_BOT_NAME",
                 "CB_LEASE_SEC"):
         monkeypatch.delenv(var, raising=False)
+    # The status goes to the bridge in every home now (ADR-032, #831): no Mattermost write.
+    monkeypatch.setattr(lease, "status_mirrored", lambda name: True)
+    monkeypatch.setattr(lease, "_shown", None)
+    monkeypatch.setattr(lease, "_nats_source", None)
     return FakeMattermost()
 
 
@@ -135,7 +143,6 @@ async def test_every_status_is_a_lease(mm, client, tmp_path):
     s = mm.custom_status()
     assert s["emoji"] == "hammer_and_wrench" and s["text"] == "working · proj · ~agents"
     assert s["duration"] == "date_and_time" and s["expires_at"].endswith("Z")
-    assert ("PUT", f"/api/v4/users/{UID}/status", {"user_id": UID, "status": "online"}) in mm.writes
     assert (_dir(tmp_path) / f"presence-{UID}.env").read_text() == "STATE=working\nLABEL=proj\n"
     with pytest.raises(ValueError):
         await lease.set_status(client, "napping")
@@ -168,8 +175,7 @@ async def test_offline_ends_status_and_lease(mm, client, tmp_path, monkeypatch):
     _coord_file(tmp_path, monkeypatch, CROWN_UNTIL=int(time.time()) + 600)
     await lease.set_status(client, "working")
     await lease.set_status(client, "offline")
-    assert mm.custom_status() is None and mm.writes[-1][0] == "DELETE"
-    assert ("PUT", f"/api/v4/users/{UID}/status", {"user_id": UID, "status": "offline"}) in mm.writes
+    assert mm.custom_status() is None
     assert not list(_dir(tmp_path).glob("*.env"))
 
 
@@ -239,7 +245,7 @@ async def test_a_release_during_a_tick_stays_released(mm, client, tmp_path):
     plain = mm.handler
 
     async def slow(req):
-        if req.method == "PUT" and req.url.path == CUSTOM and not go.is_set():
+        if req.method == "GET" and req.url.path == "/api/v4/users" and not go.is_set():
             renewing.set()
             await go.wait()
         return plain(req)
@@ -778,7 +784,7 @@ async def test_a_sign_within_the_last_lease_keeps_the_crown_and_restarts_the_cou
     life.take_up()
     await lease.set_status(client, "renew")
     s = mm.custom_status()
-    assert holds() and s["emoji"] == "crown" and lease.sets_receipts(s["text"])
+    assert holds() and s["emoji"] == "crown"
     assert "silent" not in s["text"] and not life.is_shown()
     assert coord(tmp_path)["CROWN_UNTIL"] >= time.time() + lease.crown_lease_sec() - 2  # int seconds + a tick
     _no_sign_since(monkeypatch, 900 + 10)  # silent again, 10 s: a fresh lease
@@ -809,18 +815,6 @@ async def test_a_silent_agent_never_claims_at_its_tick(mm, client, monkeypatch):
     _no_sign_since(monkeypatch, 901)
     await lease.command(client, "tick")
     assert not holds()
-
-
-async def test_a_failed_write_is_not_taken_as_shown(mm, client, monkeypatch):
-    """RT-6.6 step 1: the flip counts as shown only once Mattermost took it,
-    so the heartbeat writes a failed one again."""
-    _no_sign_since(monkeypatch, 901)
-    mm.fail = True
-    await lease.set_status(client, "bus")
-    assert not life.is_shown() and lease._silent(UID)
-    mm.fail = False
-    await lease.set_status(client, "renew")
-    assert life.is_shown()
 
 
 async def test_a_listen_window_that_ran_out_is_idle_not_silent(mm, client, tmp_path, monkeypatch):
@@ -880,89 +874,6 @@ def fresh_process(monkeypatch):
     monkeypatch.setattr(lease, "_look_at", 0.0)
     monkeypatch.setattr(lease, "_vacant_at", 0.0)
     monkeypatch.setattr(lease, "_holder_id", "")
-
-
-async def test_the_header_bus_part_is_static(mm, client):
-    """RT-6.6 step 7: the crown holder's server puts the addressing rule into
-    the work channel's header, after what people wrote there; it names no
-    holder. Every change posts a system message, so a renewal and a crown
-    change write nothing once the header says it."""
-    assert lease.bus_line(custom=False) == BUS
-    mm.header = "Release on Fridays"
-    me(mm)
-    await lease.command(client, "tick")
-    assert holds() and mm.header == f"Release on Fridays\n\n{BUS}"
-    await lease.command(client, "tick")
-    await lease.command(client, "take")
-    assert len(mm.patches) == 1
-    await lease.command(client, "release")
-    assert await lease.command(client, "take") == "taken"  # the crown passes again
-    assert len(mm.patches) == 1
-    mm.header = "Release on Fridays"                       # someone removed it
-    await lease.command(client, "release")
-    await lease.command(client, "take")
-    assert mm.header == f"Release on Fridays\n\n{BUS}" and len(mm.patches) == 2
-
-
-async def test_an_old_crown_naming_header_is_replaced_once(mm, client):
-    """RT-6.6 step 7: the bus part before 0.65.4 (holder and time) is replaced
-    where it stands, once; what people wrote before and after it stays, and
-    the next crown change leaves the header alone."""
-    mm.header = f"Notes\n\n{_old_bus('agent-old', '22:40')}\nmore notes"
-    me(mm)
-    await lease.command(client, "tick")
-    assert mm.header == f"Notes\n\n{BUS}\nmore notes" and len(mm.patches) == 1
-    await lease.command(client, "release")
-    mm.agent(OLDER, "agent-old", 1000, "crown")              # another holder now
-    await lease.command(client, "tick")
-    mm.agent(OLDER, "agent-old", 1000, "hammer_and_wrench", expires_in=-60)
-    await lease.command(client, "take")
-    assert holds() and len(mm.patches) == 1
-
-
-async def test_a_holder_checks_the_header_once_after_it_starts(mm, client, tmp_path, monkeypatch):
-    """RT-6.6 step 7: a server that starts while its agent holds the crown (an
-    upgrade) replaces an old bus part once, without a crown change."""
-    _coord_file(tmp_path, monkeypatch, CROWN_UNTIL=int(time.time()) + 600)
-    me(mm, "crown")
-    mm.header = _old_bus("agent-me", "09:00")
-    await lease.command(client, "tick")
-    await lease.command(client, "tick")
-    assert holds() and mm.header == BUS and len(mm.patches) == 1
-
-
-@pytest.mark.parametrize(("status", "mark"), [(200, ":choirbus:"), (403, "\U0001F68C"), (404, "\U0001F68C"),
-                                              (500, "\U0001F68C"), (503, "\U0001F68C")])
-async def test_the_custom_emoji_is_the_mark_where_mattermost_has_it(mm, client, status, mark):
-    """RT-6.6 step 7 (#541): the writer asks Mattermost for `:choirbus:` with its bot;
-    only a found emoji is the mark, a 403, 404 or 5xx shows the bus symbol."""
-    mm.emoji = status if status != 404 else None
-    mm.header = ""
-    me(mm)
-    await lease.command(client, "tick")
-    assert holds() and mm.header == f"{mark} Choirbus enabled Channel. Ask mode: direct, Delegation: none"
-    assert mm.emoji_asked == 1
-
-
-def test_the_header_stays_within_mattermosts_limit():
-    """RT-6.6 step 7: past 1024 characters people's text is cut, never the bus part."""
-    bus = lease.bus_line()
-    out = lease.with_bus_header("x" * 2000, bus)
-    assert len(out) == lease.HEADER_MAX and out.endswith(bus) and "…\n\n" in out
-    assert lease.with_bus_header("", bus) == bus
-    assert lease.with_bus_header(f"a\n{bus}", bus) == f"a\n\n{bus}"
-
-
-async def test_without_permission_the_crown_works_and_it_logs_once(mm, client, caplog, monkeypatch):
-    """RT-6.6 step 7: a header the bot may not change is logged once; the crown is taken."""
-    monkeypatch.setattr(lease, "_header_logged", False)
-    me(mm)
-    with caplog.at_level("DEBUG", logger="choirbus.lease"):
-        await lease.command(client, "tick")
-        assert holds()
-        await lease._header(client, CHANNEL, UID)
-    assert mm.patches == []
-    assert [r.levelname for r in caplog.records if "header" in r.getMessage()] == ["WARNING", "DEBUG"]
 
 
 # --- the link segment of the status text (RT-6.37) ---------------------------------------------

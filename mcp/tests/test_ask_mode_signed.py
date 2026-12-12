@@ -78,7 +78,7 @@ class _Client(FakeChat):
 def clean(monkeypatch):
     for v in ("CB_ASK_ROUTE", "CB_ASK_ROUTE_WAIT_MIN"):
         monkeypatch.delenv(v, raising=False)
-    for kept in (askroute._looked, askroute._warned, askroute._fetched, askroute._noted, askroute._unread):
+    for kept in (askroute._warned, askroute._fetched, askroute._noted, askroute._unread):
         kept.clear()
     monkeypatch.setattr(lease, "crown_held", lambda uid: False)
 

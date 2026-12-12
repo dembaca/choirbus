@@ -64,8 +64,8 @@ async def test_the_status_names_the_home(home):
     assert home.status and home.status["text"] == "working · proj · ~agents"
     _crown(home)
     await lease.set_status(home, "working")
-    # RT-6.6 step 10: a holder's text carries the receipt marker after its state.
-    assert home.status["text"] == f"coordinator · working · {lease.RECEIPT_MARK} · proj · ~agents"
+    # The bridge shows the crown and no receipt marker (RT-6.38): a home over NATS has no receipts.
+    assert home.status["text"] == "coordinator · working · proj · ~agents"
 
 
 async def test_a_long_label_is_cut_never_the_home(home):
@@ -116,7 +116,7 @@ async def test_two_homes_keep_two_crowns(home):
     await lease.command(home, "tick")
     assert lease.crown_held(BOT)
     assert await lease.command(home, "who") == "agent-me"
-    assert home.header == lease.bus_line(custom=False)
+    assert home.header == lease.bus_line()
 
 
 async def test_a_member_whose_home_is_elsewhere_never_claims_the_crown(home):

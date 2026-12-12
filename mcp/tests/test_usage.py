@@ -161,9 +161,9 @@ class _Counting(FakeChat):
         super().__init__(**kw)
         self.writes = 0
 
-    async def set_custom_status(self, emoji, text, expires_at):
+    def _shown_by_the_bridge(self, shown):
         self.writes += 1
-        await super().set_custom_status(emoji, text, expires_at)
+        super()._shown_by_the_bridge(shown)
 
 
 async def test_a_band_crossing_writes_the_status_once_and_a_normal_beat_not_again(api):

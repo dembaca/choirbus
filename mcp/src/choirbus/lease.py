@@ -1031,7 +1031,7 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
     if _NO_TAKE_WORDS.search(label):
         label = ""
 
-    until, reachable, presence, named = now + lease, True, "online", ""
+    until, reachable, named = now + lease, True, ""
     if state == "listening":
         if not label.isdigit():
             raise ValueError("listening needs the window's end as epoch seconds")
@@ -1050,7 +1050,7 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
     elif state == "bus":
         emoji, text, named = a2a.status_emoji(StatusMark.BUS), "on the bus", label
     else:
-        presence, emoji, text = "offline", "", ""
+        emoji, text = "", ""
     # ADR-007 amendment step 1: an agent that would be reachable but shows no
     # sign is silent, shown with the 💤 every plugin reads as not reachable.
     since = _silent(uid, state)
@@ -1135,7 +1135,7 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
         head = base_text if mirrored and crowned else text
         text = status_text(head, named, usage.segments(), client.work_channel_name,
                            version=release.segment(),
-                           link="" if mirrored else _nats_link() if _nats_link else "")
+                           link="")
         usage.shown()
     if coord is not None and coord.is_file():
         # The beat records the home too (ADR-002, #258): a file from before has none.
@@ -1146,25 +1146,13 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
         _write_coord(uid, "".join(f"CROWN_UNTIL={crown}\n" if ln.startswith("CROWN_UNTIL=") else f"{ln}\n"
                               for ln in lines) + stamp)
 
-    if mirrored:
-        # Plan B piece 9: the bridge shows it under the agent's bridge bot, with the presence
-        # and the crown by the claims (RT-6.38); no Mattermost call here. Offline: the bye.
-        _show_by_bridge({"home": client.work_channel_name.lstrip("~").lower(), "emoji": base_emoji,
-                         "text": text[:STATUS_MAX], "until": until, "crown": crowned} if emoji else None)
-        life.shown(bool(since))
-        return
-    try:
-        await client.set_presence(uid, presence)
-    except Exception as exc:  # noqa: BLE001 — fail open
-        log.debug("status: %s", exc)
-    try:
-        if emoji:
-            await client.set_custom_status(emoji, text[:STATUS_MAX], _rfc3339(until))
-        else:
-            await client.clear_custom_status()
-        life.shown(bool(since))  # only once written: a failed flip is written again
-    except Exception as exc:  # noqa: BLE001
-        log.debug("custom status: %s", exc)
+    if not mirrored:
+        return  # nothing else shows a status: no Mattermost write exists any more (ADR-032, #831)
+    # Plan B piece 9: the bridge shows it under the agent's bridge bot, with the presence
+    # and the crown by the claims (RT-6.38); no Mattermost call here. Offline: the bye.
+    _show_by_bridge({"home": client.work_channel_name.lstrip("~").lower(), "emoji": base_emoji,
+                     "text": text[:STATUS_MAX], "until": until, "crown": crowned} if emoji else None)
+    life.shown(bool(since))
 
 
 # Mattermost caps custom status text at 100 characters.
@@ -1684,6 +1672,16 @@ async def _elected(client: ChatPort, uid: str, rows: list[dict[str, Any]]) -> bo
     return bool(ids) and ids[0] == uid
 
 
+async def _home_id_or_empty(client: ChatPort) -> str:
+    """The home's id, the directory's (B2b-3): '' while the bus is not up, which _command_nats
+    answers as "cannot be read now" (RT-6.38 step 2) instead of failing before it."""
+    try:
+        return await home_id(client)
+    except Exception as exc:  # noqa: BLE001 — the view is unknown, answered by the caller
+        log.debug("lease: the home's id not read: %s", exc)
+        return ""
+
+
 async def _command(client: ChatPort, action: str, passed: list[bool] | None = None, to: str = "") -> str:
     uid = await _user_id(client)
     if not session_file.key_ok(uid):  # a bot id or, without a bot, the NATS name (piece 14c-2a)
@@ -1691,9 +1689,9 @@ async def _command(client: ChatPort, action: str, passed: list[bool] | None = No
     now = int(time.time())
     state = _coord(uid)
     crown, pending, yield_until = (state.get(k, 0) for k in ("CROWN_UNTIL", "PENDING", "YIELD_UNTIL"))
-    cid = await home_id(client)
     if is_nats_home(client.work_channel_name):
-        return await _command_nats(client, action, passed, uid, cid, to)
+        return await _command_nats(client, action, passed, uid, await _home_id_or_empty(client), to)
+    cid = await home_id(client)
     if action == "tick":
         await _render(client)
         # Re-read: the renewal may have let an idle crown run out.
@@ -1904,6 +1902,20 @@ async def nats_beat(client: ChatPort) -> None:
     await _tell_moves(client)  # ADR-007 amendment 2 point 2: after the lock, never raises
 
 
+def _nats_unread(action: str, state: Any, source: Any, cid: str) -> str | None:
+    """The answer to take and release while the NATS crown cannot be read (RT-6.38 step 2):
+    the bus is down, the view is unknown, or the channel record names no id for the home (so
+    nothing is claimed for it, B2b-3); None when it can be read."""
+    if state.kind == "down":
+        return {"take": f"no crown: {HINT_NATS_DOWN}",
+                "release": f"not released: {HINT_NATS_DOWN}"}.get(action, "")
+    if state.kind != "ok" or state.view is None or source is None or not cid:
+        why = f" ({state.why})" if state.why and state.kind != "ok" else ""
+        return {"take": f"pending: the NATS crown cannot be read now{why}",
+                "release": f"not released: the NATS crown cannot be read now{why}"}.get(action, "")
+    return None
+
+
 async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None,
                         uid: str, cid: str, to: str = "") -> str:
     """_command in a home over NATS (RT-6.38): the crown is the claim order on the NATS bus,
@@ -1922,13 +1934,9 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     if source is not None and not source.down():
         await _prime(source)
     state = nats_state()
-    if state.kind != "ok" or state.view is None or source is None:
-        if state.kind == "down":
-            return {"take": f"no crown: {HINT_NATS_DOWN}",
-                    "release": f"not released: {HINT_NATS_DOWN}"}.get(action, "")
-        why = f" ({state.why})" if state.why else ""
-        return {"take": f"pending: the NATS crown cannot be read now{why}",
-                "release": f"not released: the NATS crown cannot be read now{why}"}.get(action, "")
+    if (unread := _nats_unread(action, state, source, cid)) is not None:
+        return unread
+    assert state.view is not None and source is not None  # _nats_unread answered otherwise
     view = state.view
     _note_view(state)  # the tick's read counts too: a peer seen holding it between (#539)
     rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
@@ -2733,7 +2741,6 @@ async def receipt_holder(client: ChatPort, username: str) -> tuple[str, str]:
 
 # --- the work channel's header (RT-6.6 step 7) ---------------------------------------
 
-HEADER_MAX = 1024  # Mattermost's limit, in characters
 # The bus part since #541 (the owner's request of 2026-12-03 on the bus): one line,
 # `<mark> <words>. Ask mode: <direct|coordinator>, Delegation: <none | crown of ~<home>
 # [until <YYYY-MM-DD HH:MMZ>]>`. The mark is the custom emoji `:choirbus:` where the
@@ -2751,27 +2758,16 @@ OLD_HEADER_RULE = (f"plain post → {a2a.symbol(Mark.CROWN)} routes it · @agent
                    f"{a2a.symbol(Mark.ASK)} = a question for you")
 OLD_BUS_HEADER = f"{OLD_HEADER_MARK} · {OLD_HEADER_RULE}"
 _MARKS = (a2a.custom_symbol(Mark.HEADER), a2a.symbol(Mark.HEADER))
-# The bus part as found, every form any writer put there: the old mark's line (with any
-# suffix) and a rule's line after it (before 0.65.4 the mark's line named the holder and
-# the time, the rule followed), or the new line, its words plain or a link.
-_BUS_PART = re.compile(
-    rf"\n*(?:{re.escape(OLD_HEADER_MARK)}[^\n]*(?:\n{re.escape(OLD_HEADER_RULE[:12])}[^\n]*)?"
-    rf"|(?:{'|'.join(map(re.escape, _MARKS))}) \[?{re.escape(HEADER_WORDS)}[^\n]*)")
 # The facts of a line bus_line wrote without a link, for the old form (old_line_of).
 _NEW_LINE = re.compile(
     rf"(?:{'|'.join(map(re.escape, _MARKS))}) {re.escape(HEADER_WORDS)}\. Ask mode: ({'|'.join(ASK_MODES)}), "
     rf"Delegation: (?:none|{re.escape(a2a.symbol(Mark.CROWN))} of ~([^ ]+)(?: until (.+)Z)?)")
-EMOJI_RECHECK_SEC = 3600  # a missing custom emoji is looked up again at most hourly
 _header_logged = False
 # home -> the bus line this process last put there or found there, or was
 # refused (403): the header is read again only when the line would change, or
 # the crown passes to this agent. Any other failure leaves it, so the next
 # heartbeat tries again.
 _header_line: dict[str, str] = {}
-# The custom emoji's lookup: whether it was found, and when it was last looked up.
-_emoji_found = False
-_emoji_looked = 0.0
-_link_logged = ""
 _old_bridge_logged = False
 # home -> when the bridge last took this line in the new form (piece 9): the line goes to it
 # again at most every BRIDGE_RESEND_SEC though unchanged, so the bridge's own mark (its
@@ -2784,14 +2780,13 @@ def _mandate_end(end_ms: int) -> str:
     return time.strftime('%Y-%m-%d %H:%MZ', time.gmtime(end_ms / 1000))
 
 
-def bus_line(coordinator: bool = False, mandate: tuple[str, int] | None = None, *,
-             custom: bool = True, link: str = "") -> str:
-    """The bus part (RT-6.6 step 7): the mark (`custom`: the custom emoji, else the bus
-    symbol), the words (a link to `link` when one is given), the ask mode (RT-6.25) and
-    the mandate that holds here, as (named home, end in epoch ms; RT-6.26 step 3), or
-    `none`. Both facts are always shown. Display only: no server reads it for a decision."""
-    mark = a2a.custom_symbol(Mark.HEADER) if custom else a2a.symbol(Mark.HEADER)
-    words = f"[{HEADER_WORDS}]({link})" if link else HEADER_WORDS
+def bus_line(coordinator: bool = False, mandate: tuple[str, int] | None = None) -> str:
+    """The bus part (RT-6.6 step 7), as it goes to the bridge: the custom mark, the words
+    without a link (the bridge sets mark and link from its own settings), the ask mode
+    (RT-6.25) and the mandate that holds here, as (named home, end in epoch ms; RT-6.26
+    step 3), or `none`. Both facts are always shown. Display only: no server reads it for
+    a decision."""
+    mark, words = a2a.custom_symbol(Mark.HEADER), HEADER_WORDS
     delegation = "none"
     if mandate is not None:
         home, end_ms = mandate
@@ -2833,47 +2828,6 @@ def _over_bridge(client: ChatPort) -> bool:
     return status_mirrored(client.work_channel_name) and _nats_source is not None
 
 
-async def custom_emoji(client: ChatPort, now: float | None = None) -> bool:
-    """Whether the custom emoji `:choirbus:` exists (RT-6.6 step 7), asked with the bot
-    this server writes the header with: once, then at most every EMOJI_RECHECK_SEC, found
-    or missing, so an emoji removed later falls back to the bus symbol. A refusal (403,
-    404), a 5xx or any other failure counts as missing. Never raises."""
-    global _emoji_found, _emoji_looked
-    now = time.time() if now is None else now
-    if _emoji_looked and now - _emoji_looked < EMOJI_RECHECK_SEC:
-        return _emoji_found
-    _emoji_looked = now
-    try:
-        _emoji_found = await client.custom_emoji(a2a.custom_emoji(Mark.HEADER))
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001 — missing, shown as the bus symbol
-        _emoji_found = False
-        log.debug("custom emoji: %s", exc)
-    return _emoji_found
-
-
-def console_link(home: str) -> str:
-    """The link of the header's words on the direct path (RT-6.6 step 7): the console's
-    origin from this server's CB_SETTINGS_URL (served.console_origin, the bridge's rule)
-    and the deep link to `home`; '' without the setting, and for one the rule refuses,
-    logged once per value."""
-    global _link_logged
-    from . import hostsettings, served  # the console's address rule lives beside its settings URL
-    raw = hostsettings.console_address()  # the join URL's console, else CB_SETTINGS_URL (RT-6.51)
-    if not raw:
-        return ""
-    origin = served.console_origin(raw)
-    if origin is None:
-        if _link_logged != raw:
-            _link_logged = raw
-            log.warning("the console's address (the join URL's or CB_SETTINGS_URL) is none for "
-                        "the header's link (https://, a host, no path, user, query or fragment): "
-                        "the header has no link")
-        return ""
-    return served.console_link(origin, home)
-
-
 async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str | None:
     """bus_line for the home as this server knows it now: the kept ask mode
     and the mandate, from what askroute and mandate read anyway (RT-6.25 step
@@ -2887,30 +2841,7 @@ async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str
         return None
     m, _ = await mandate.current(client, now)
     facts = (found == askroute.COORDINATOR, (m.home, m.until_ms) if m else None)
-    if _over_bridge(client):
-        return bus_line(*facts)
-    return bus_line(*facts, custom=await custom_emoji(client, now),
-                    link=console_link(client.work_channel_name.lower()))
-
-
-def _cut(text: str, room: int) -> str:
-    if len(text) <= room:
-        return text
-    return text[:room - 1].rstrip() + "…" if room > 1 else ""
-
-
-def with_bus_header(header: str, bus: str) -> str:
-    """`header` with its bus part replaced by `bus`, or `bus` appended. Every bus
-    part found goes (an older holder's line beside a newer one), `bus` stands where
-    the first stood. What people wrote stays; past HEADER_MAX it is cut, never the
-    bus part."""
-    m = _BUS_PART.search(header)
-    before, after = (header[:m.start()], _BUS_PART.sub("", header[m.end():])) if m else (header, "")
-    before = before.rstrip()
-    before = _cut(before, HEADER_MAX - len(bus) - len(after) - 2)
-    sep = "\n\n" if before else ""
-    after = _cut(after, HEADER_MAX - len(before) - len(sep) - len(bus))
-    return (before + sep + bus + after)[:HEADER_MAX]
+    return bus_line(*facts)
 
 
 def _not_a_bus_line(exc: Exception) -> bool:
@@ -2960,26 +2891,15 @@ async def _header(client: ChatPort, cid: str, uid: str, line: str | None = None,
         line = line if line is not None else await _bus_line(client, uid, now)
         if line is None:  # #728: no signed ask mode to go by: the header stays as it is
             return
-        if _over_bridge(client):
-            # Plan B piece 9: the bridge writes the line with this agent's bridge bot, only
-            # while the claims say it holds the crown, and keeps the rest of the header; no
-            # Mattermost read or write here. A refusal is tried again at the next heartbeat.
-            if await _to_bridge(client.work_channel_name.lower(), line):
-                _bridge_took[cid] = time.time() if now is None else now
-            else:
-                _bridge_took.pop(cid, None)
-            _header_line[cid] = line
-            return
-        _bridge_took.pop(cid, None)  # the direct path: nothing to resend
-        current = await client.channel_header(cid)
-        new = with_bus_header(current, line)
-        if new != current:
-            try:
-                await client.set_channel_header(cid, new)
-            except Refused as exc:
-                if exc.status == 403:
-                    _header_line[cid] = line
-                raise
+        if not _over_bridge(client):
+            return  # the bridge alone writes the header; no Mattermost write exists (ADR-032, #831)
+        # Plan B piece 9: the bridge writes the line with this agent's bridge bot, only while
+        # the claims say it holds the crown, and keeps the rest of the header; no Mattermost
+        # read or write here. A refusal is tried again at the next heartbeat.
+        if await _to_bridge(client.work_channel_name.lower(), line):
+            _bridge_took[cid] = time.time() if now is None else now
+        else:
+            _bridge_took.pop(cid, None)
         _header_line[cid] = line
     except asyncio.CancelledError:
         raise
