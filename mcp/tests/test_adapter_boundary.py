@@ -361,7 +361,9 @@ def test_nobody_reaches_symbols_through_a2a():
 # Who may import client.py besides the adapter itself: the composition root,
 # which builds it, and Mattermost's event source (its WebSocket), which reads
 # the frames' posts and reactions with the adapter's post_of and reaction_of.
-CLIENT_IMPORTERS = {"compose.py", "mattermost_ws.py"}
+# nats_port.py takes the one pure function with_links from client.py until B2b-4 stage 3 moves the
+# helpers out and deletes client.py.
+CLIENT_IMPORTERS = {"compose.py", "mattermost_ws.py", "nats_port.py"}
 
 
 def test_only_the_composition_root_builds_the_adapter():

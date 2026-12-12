@@ -377,8 +377,10 @@ async def test_mattermosts_people_are_dropped_while_switched_and_a_repeat_by_its
     person = Post(id=MM1, channel_id=WORK, user_id=HUMAN, message="hi")
     fake.switched.add("home")
     assert await port.skip(PostEvent(post=person, channel_type=None, edited=False))
-    assert not await port.skip(PostEvent(post=Post(id=MM2, channel_id=WORK, user_id="b" * 26),
-                                         channel_type=None, edited=False))
+    # a bot no bridge record names is a person's account to a session without a bot (no Mattermost
+    # read tells a bot, ADR-032): dropped with the people; the bridge's own bots are its copies
+    assert await port.skip(PostEvent(post=Post(id=MM2, channel_id=WORK, user_id="b" * 26),
+                                     channel_type=None, edited=False))
     assert not await port.skip(PostEvent(post=Post(id=MM2, channel_id=WORK, user_id=HUMAN, from_webhook=True),
                                          channel_type=None, edited=False))
     assert not await port.skip(PostEvent(post=Post(id=MM2, channel_id="elsewhere", user_id=HUMAN),

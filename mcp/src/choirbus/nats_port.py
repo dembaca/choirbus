@@ -1457,7 +1457,7 @@ class NatsPort:
         cid = self._named12(channel_name)
         if cid:
             return cid
-        raise BusNotFound(f"~{channel_name} is no channel of this session over NATS: nothing is "
+        raise BusNotFound("that channel is no channel of this session over NATS: nothing is "
                           "joined in Mattermost, the login service's grant is the membership")
 
     async def get_channel(self, channel_id: str) -> Channel:
@@ -2272,11 +2272,11 @@ class NatsPort:
         if root_id and parse_post_id(root_id) is None:
             # A reply to a person's post goes over NATS only (piece 7, always on in the session's
             # channels); a channel that cannot carry it has no Mattermost path to fall back to.
-            raise NatsPortRefusal(f"a reply to a person's post in ~{name} cannot go over NATS "
+            raise NatsPortRefusal("a reply to a person's post in that channel cannot go over NATS "
                                   "(the channel is not one of this session's NATS channels): nothing sent")
         asks_on = self._piece6(name)  # plan B piece 6: an ask goes over NATS, the bridge posts it
         if file_ids or (kind == a2a.ASK and not asks_on):
-            raise NatsPortRefusal(f"a post with files or an ask in ~{name} cannot go over NATS (the "
+            raise NatsPortRefusal("a post with files or an ask in that channel cannot go over NATS (the "
                                   "channel is not one of this session's NATS homes): nothing sent")
         root = self._id_in(root_id, name, "a reply's root") if root_id else None
         bus = self._require()
