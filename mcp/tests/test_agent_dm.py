@@ -58,34 +58,3 @@ async def test_reply_goes_where_its_root_is():
     post = await _client(calls).post("ok", root_id="rootindm000000000000000000")
     assert post.channel_id == DM and post.root_id == "rootindm000000000000000000"
     assert ("/api/v4/posts/rootindm000000000000000000", None) in calls
-
-
-@pytest.mark.asyncio
-async def test_own_post_leaves_no_unread_dm(monkeypatch):
-    """Mattermost counts the bot's own post as unread for it; in a DM the Stop
-    hook and the listener would then wake for it forever. The channel is
-    marked read, unless the inbox holds — or, unconnected, may have missed —
-    a message there still to be collected."""
-    from choirbus import server
-    from choirbus.client import post_of
-    from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
-
-    from fakes import FakeEvents
-
-    viewed = []
-
-    class Client:
-        async def view_channel(self, cid):
-            viewed.append(cid)
-
-    events = FakeEvents(connected=False)
-    inbox = WebSocketInbox(client=Client(), source=events)
-    monkeypatch.setattr(server, "_inbox", inbox)
-    await server._posted(Client(), post_of({"channel_id": DM}))
-    assert viewed == []                       # not connected: may have missed one
-    events.connected = True
-    await server._posted(Client(), post_of({"channel_id": DM}))
-    assert viewed == [DM]
-    inbox._queue.put_nowait(ClassifiedEvent(kind="dm", post=post_of({"channel_id": DM})))
-    await server._posted(Client(), post_of({"channel_id": DM}))
-    assert viewed == [DM]                     # a DM still to collect stays unread

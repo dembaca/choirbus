@@ -936,13 +936,10 @@ async def _my_id(client: ChatPort) -> str:
 async def _posted(client: ChatPort, post: Post) -> None:
     """The bot's own post is handled (RT-6.2): the read watermark passes it,
     unless the inbox holds (or, unconnected, may have missed) an older message
-    there still to be collected. Mattermost counts it unread for the bot, in a
-    DM as an unread DM; its display is cleaned up as well. Every post of the
-    server's own goes through here, the permission prompts and their verdicts
-    too (RT-6.13)."""
+    there still to be collected. Every post of the server's own goes through
+    here, the permission prompts and their verdicts too (RT-6.13)."""
     if _inbox is not None:
         _inbox.handled(post)
-        await _inbox.view(post.channel_id)
 
 
 
@@ -1694,6 +1691,8 @@ async def bus_info() -> str:
         "crown": f"~{client.work_channel_name}" if await lease.crown_here(client, me.id) else False,
         # ADR-008 step 3: the last report, and why it does or does not reach the roster.
         "usage": usage.info(),
+        # RT-6.12 step 7 (#813): the receipts owed now, set and failed since the start.
+        "receipts": receipt.info(),
         "announced": _announced(me.id),  # #665: the HELLO stated, so the roster knows the project
         # RT-6.25: direct or coordinator, from CB_ASK_ROUTE ("env"), the switching post,
         # or the registrar's signed record ("registrar", with set_by; step 8).

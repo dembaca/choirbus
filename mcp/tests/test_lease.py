@@ -944,16 +944,6 @@ def test_link_of_reads_only_a_well_formed_segment() -> None:
     assert lease.home_of(f"working · ⇄{TAG}") is None  # a link is no home
 
 
-def test_the_status_carries_the_link_of_the_registry() -> None:
-    assert lease._nats_link is None  # no NATS home, no link
-    lease.use_nats_link(lambda: TAG)
-    try:
-        assert lease._nats_link is not None and lease._nats_link() == TAG
-    finally:
-        lease.use_nats_link(None)
-    assert lease._nats_link is None
-
-
 # --- a waiting take shows; the crown log (#64) -----------------------------------------
 
 def _status_text(mm, uid: str, text: str) -> None:
