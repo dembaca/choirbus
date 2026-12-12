@@ -893,7 +893,7 @@ class NatsPort:
         self.on_permission: Callable[[str, natsbus.PersonMessage], Awaitable[None]] | None = None
         self._piece10_seen = False  # piece 10 read on once in this session (permission_undecided)
         # The session's channel names (B2b-3): this port's own, taken once from the adapter that
-        # was built from CB_MM_CHANNEL, CB_MM_PROJECT_CHANNEL and the guests; read from here on.
+        # was built from CB_AGENT_LOBBY, CB_AGENT_HOMES and the guests; read from here on.
         self._work_name = str(getattr(inner, "work_channel_name", "") or "")
         self._lobby_name = str(getattr(inner, "channel_name", "") or "")
         self._project_name = str(getattr(inner, "project_channel_name", "") or "")
@@ -901,12 +901,12 @@ class NatsPort:
 
     @property
     def work_channel_name(self) -> str:
-        """The home's name (the first CB_MM_PROJECT_CHANNEL entry, else CB_MM_CHANNEL)."""
+        """The home's name (the first CB_AGENT_HOMES entry, else CB_AGENT_LOBBY)."""
         return self._work_name
 
     @property
     def channel_name(self) -> str:
-        """The lobby's name (CB_MM_CHANNEL)."""
+        """The lobby's name (CB_AGENT_LOBBY)."""
         return self._lobby_name
 
     @property
