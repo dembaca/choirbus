@@ -604,7 +604,7 @@ async def test_a_post_in_a_nats_home_goes_over_nats_and_comes_back_with_its_id()
                            "x_nats_nonce": nonce})]
     assert "x_nats_nonce" not in (await port.channel_posts(WORK))[0].props
     assert post.id == "n1:home:101" and post.channel_id == WORK and post.root_id == ""
-    assert post.user_id == BOT  # the bot's own id: the inbox ignores its own posts
+    assert post.user_id == ME  # the session's own key (its NATS name): the inbox ignores its own posts
     assert post.kind == "HELLO" and post.intent == "fyi" and abs(post.create_at / 1000 - time.time()) < 30
     assert post.props["x_k"] == "v"
     assert await port.post_channel_id(post.id) == WORK
@@ -852,11 +852,11 @@ async def test_an_unreaction_removes_only_the_reaction_of_its_own_sender() -> No
     assert [(r.user_id, r.emoji_name) for r in await port.reactions("n1:home:10")] == [(BOB, "ok")]
 
 
-async def test_the_own_reaction_carries_the_bots_own_id() -> None:
+async def test_the_own_reaction_carries_the_sessions_own_key() -> None:
     port, _, fake = make()
     await arrive(port, "home", ALICE, 10, Message("post", "root"))
     await port.add_reaction("n1:home:10", "eyes")
-    assert [r.user_id for r in await port.reactions("n1:home:10")] == [BOT]
+    assert [r.user_id for r in await port.reactions("n1:home:10")] == [ME]
 
 
 async def test_what_is_outside_the_homes_or_no_agent_is_dropped(caplog: pytest.LogCaptureFixture) -> None:
@@ -1323,9 +1323,9 @@ async def test_a_nats_sender_is_never_mandated_even_under_the_holders_name(
     monkeypatch.setattr(mandate, "_peer", yes)
     monkeypatch.setattr(mandate, "_in_task", yes)
     assert await mandate._judge(client, posts, time.time()) == {}  # type: ignore[arg-type]
-    # The bot's own NATS post carries its Mattermost id: the n1: id keeps it out all the same.
+    # The session's own NATS post carries its NATS name: the n1: id keeps it out all the same.
     own = await port.post("`TASK` · mine", props={"x_a2a_kind": "task"})
-    assert own.user_id == BOT and own.id.startswith("n1:")
+    assert own.user_id == ME and own.id.startswith("n1:")
     bot_name = "agent-this-bot"
 
     async def usernames(ids: set[str]) -> dict[str, str]:
