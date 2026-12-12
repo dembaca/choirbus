@@ -79,15 +79,9 @@ def symbol(mark: Mark) -> str:
 
 
 # The custom emoji that stands for a meaning where the installation has uploaded
-# it (#541: the owner's `:choirbus:` in the channel header, RT-6.6 step 7); the
-# writer checks that it exists and shows symbol(mark) while it does not.
+# it (#541: the owner's `:choirbus:` in the channel header, RT-6.6 step 7); the bridge
+# checks that it exists and shows symbol(mark) while it does not.
 _CUSTOM: dict[Mark, str] = {Mark.HEADER: "choirbus"}
-
-
-def custom_emoji(mark: Mark) -> str:
-    """The name of the custom emoji for a meaning (`choirbus`), as
-    `GET /api/v4/emoji/name/<name>` looks it up."""
-    return _CUSTOM[mark]
 
 
 def custom_symbol(mark: Mark) -> str:

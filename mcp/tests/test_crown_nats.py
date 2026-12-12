@@ -110,7 +110,6 @@ class World:
         self.inner.channel = HOME
         bot(self.inner, BOT, "agent-me", 1000, tag=TAG[NAME_ME])
         lease.use_nats(HOME, self.port)
-        lease.use_nats_link(lambda: TAG[NAME_ME])
         _fill_in(fake)
 
     def attest_all(self) -> None:

@@ -387,13 +387,11 @@ async def test_the_start_cursor_without_a_bot_is_the_read_mark_of_the_nats_name(
     inner.token = None
     port.bot_deferred = True
     monkeypatch.setattr(nats_port, "NatsBus", build)
-    monkeypatch.setattr(lease, "_nats_link", None)
     await port.start(login, owner="alice")
     try:
         assert made[0]["since"] == {"home": (7, 5_000)}
     finally:
         await port.stop()
-        lease.use_nats_link(None)
 
 
 async def test_the_bye_without_a_bot_goes_over_nats(bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:

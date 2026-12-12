@@ -125,17 +125,6 @@ class ChatPort(Protocol):
         see it, never a chat system's own HTTP status."""
         ...
 
-    async def channel_header(self, channel_id: str) -> str:
-        """The channel's header as it is now, never cached (RT-6.6 step 7)."""
-        ...
-
-    async def set_channel_header(self, channel_id: str, header: str) -> None: ...
-
-    async def custom_emoji(self, name: str) -> bool:
-        """Whether the chat has a custom emoji of that name (RT-6.6 step 7); False when it
-        has none or refuses to say."""
-        ...
-
     # --- people --------------------------------------------------------------
     async def usernames(self, user_ids: set[str]) -> dict[str, str]: ...
 
@@ -272,12 +261,6 @@ class ChatPort(Protocol):
 
     async def presences(self, user_ids: list[str]) -> dict[str, str]: ...
 
-    async def set_presence(self, user_id: str, status: str) -> None: ...
-
-    async def set_custom_status(self, emoji: str, text: str, expires_at: str) -> None: ...
-
-    async def clear_custom_status(self) -> None: ...
-
     async def ask_mode_record(self, channel_id: str) -> str | None:
         """The registrar's signed ask-mode record of a home (RT-6.25 step 8),
         unverified (attest.verify_mode checks it): the compact JWS, None when
@@ -364,11 +347,6 @@ class ChatPort(Protocol):
 
     async def add_reaction(self, post_id: str, emoji: str) -> None:
         """Put the bot's reaction (a shortcode) on a post (RT-6.12 step 7)."""
-        ...
-
-    async def pinned_posts(self, channel_id: str) -> list[Post]:
-        """A channel's pinned posts, newest first (RT-6.26 step 1); raises
-        when they cannot be read."""
         ...
 
     async def file_info(self, file_id: str) -> FileInfo:

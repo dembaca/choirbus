@@ -2069,7 +2069,7 @@ async def test_whereabouts_of_a_name_in_a_nats_home() -> None:
 async def test_start_links_the_bot_and_announces_membership_of_every_channel_not_the_crown(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.37: membership of the homes and the guests, never a crown claim."""
-    from choirbus import lease, nats_port
+    from choirbus import nats_port
 
     made: list[FakeNats] = []
 
@@ -2079,7 +2079,6 @@ async def test_start_links_the_bot_and_announces_membership_of_every_channel_not
         return fake
 
     monkeypatch.setattr(nats_port, "NatsBus", build)
-    monkeypatch.setattr(lease, "_nats_link", None)
     port, inner, _ = make(("home", "other"), bus=False)
     port._s = _settings(guests=("guest", "home"))
     await port.start(FakeLogin(), owner="alice")
@@ -2087,7 +2086,6 @@ async def test_start_links_the_bot_and_announces_membership_of_every_channel_not
         (fake,) = made
         assert fake.linked_bot == BOT  # the bot's Mattermost id, as the session names it
         assert fake.linked_name == inner.me.username  # its username, for the console (ADR-015)
-        assert lease._nats_link is not None and lease._nats_link() == TAG_A
         # a guest only while plan B piece 12 runs it over NATS (RT-6.22 step 7): off here
         assert fake.announced == ["home", "other"]
         assert fake.claimed_homes == []  # the crown claim is not made at start
@@ -2099,12 +2097,11 @@ async def test_start_links_the_bot_and_announces_membership_of_every_channel_not
         assert seen == [port.home_id]
     finally:
         await port.stop()
-        lease.use_nats_link(None)
 
 
 async def test_a_bad_bot_id_does_not_stop_the_nats_home(monkeypatch: pytest.MonkeyPatch,
                                                          caplog: pytest.LogCaptureFixture) -> None:
-    from choirbus import lease, nats_port
+    from choirbus import nats_port
 
     made: list[FakeNats] = []
 
@@ -2118,7 +2115,6 @@ async def test_a_bad_bot_id_does_not_stop_the_nats_home(monkeypatch: pytest.Monk
         return fake
 
     monkeypatch.setattr(nats_port, "NatsBus", build)
-    monkeypatch.setattr(lease, "_nats_link", None)
     port, inner, _ = make(bus=False)
     caplog.set_level(logging.WARNING)
     await port.start(FakeLogin(), owner="alice")
@@ -2127,7 +2123,6 @@ async def test_a_bad_bot_id_does_not_stop_the_nats_home(monkeypatch: pytest.Monk
         assert "starting without a link" in caplog.text
     finally:
         await port.stop()
-        lease.use_nats_link(None)
 
 
 
@@ -2186,7 +2181,7 @@ async def test_the_first_connect_names_the_read_marks_cursor_and_a_bye_keeps_it(
     """#213, RT-6.35 step 3: the first CONNECT's cursor comes from the read mark's NATS lane.
     A graceful bye deletes nothing, so the next server of a kept bot sends it again and the
     consumer it recreates replays the absence."""
-    from choirbus import lease, nats_port, watermark
+    from choirbus import nats_port, watermark
 
     made: list[dict[str, Any]] = []
 
@@ -2195,7 +2190,6 @@ async def test_the_first_connect_names_the_read_marks_cursor_and_a_bye_keeps_it(
         return FakeNats(port, name=NAME_A)
 
     monkeypatch.setattr(nats_port, "NatsBus", build)
-    monkeypatch.setattr(lease, "_nats_link", None)
     assert watermark.advance(BOT, f"{WORK}:nats", "n1:home:7", 5_000)
     port, inner, _ = make(bus=False)
     await port.start(FakeLogin(), owner="alice")
@@ -2203,7 +2197,6 @@ async def test_the_first_connect_names_the_read_marks_cursor_and_a_bye_keeps_it(
         assert made[0]["since"] == {"home": (7, 5_000)}
     finally:
         await port.stop()
-        lease.use_nats_link(None)
     assert watermark.read(BOT)[f"{WORK}:nats"] == watermark.Mark("n1:home:7", 5_000)  # the bye kept it
     again, _, _ = make(bus=False)
     await again.start(FakeLogin(), owner="alice")
@@ -2211,7 +2204,6 @@ async def test_the_first_connect_names_the_read_marks_cursor_and_a_bye_keeps_it(
         assert made[1]["since"] == {"home": (7, 5_000)}
     finally:
         await again.stop()
-        lease.use_nats_link(None)
 
 
 async def test_the_bot_name_falls_back_to_the_environment_then_to_nothing(
