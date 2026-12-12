@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import CHANNEL, ME, PROJECT, ROOT, VSEG
+from conftest import CHANNEL, ME, PROJECT, ROOT, VSEG, presence_of
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
@@ -63,7 +63,7 @@ def test_listener_and_prompt_hook_through_the_server(mm, run):
     """RT-6.17 step 3: presence and the listener's wake-ups go through the
     server, which holds the token."""
     assert run(PROMPT, CORRAL_WORKDIR="/x/myproj").code == 0
-    assert mm.custom_status()["text"] == f"working · myproj{VSEG} · ~agents"
+    assert presence_of(run) == {"STATE": "working", "LABEL": "myproj"}
     mm.unread_dm(1)
     r = run(LISTEN, "--until", str(int(time.time()) + 20), CB_LISTEN_POLL_SEC="1",
             CB_MM_PROJECT_CHANNEL_ID=PROJECT)
@@ -236,7 +236,7 @@ def test_the_join_command_is_answered_to_the_person_and_starts_no_turn(mm, run, 
     assert "choirbus join '<url>'" in r.reason
     assert "Login state: none" in r.reason
     assert r.decision.get("suppressOutput") is True
-    assert mm.custom_status() is None
+    assert presence_of(run) == {}
 
 
 @pytest.mark.parametrize("typed", ["/choirbus:join now", "please run /choirbus:join",
@@ -247,4 +247,4 @@ def test_any_other_prompt_is_a_turn_as_before(mm, run, typed):
     inside a sentence or a channel message) is an ordinary turn."""
     r = run(PROMPT, stdin=json.dumps({"prompt": typed}), CORRAL_WORKDIR="/x/myproj")
     assert r.code == 0 and not r.blocked
-    assert mm.custom_status()["text"] == f"working · myproj{VSEG} · ~agents"
+    assert presence_of(run) == {"STATE": "working", "LABEL": "myproj"}

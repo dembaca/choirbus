@@ -25,8 +25,9 @@ post there whose first line is `ask-mode coordinator` or `ask-mode direct`
     SET_BY=<the human's name>
     CONFIRMED=1            (once the 👑's server confirmed it)
 
-Without that file for its home a server reads the home's newest READ_POSTS
-posts once for the newest switch; nothing there, the default. The 👑's server
+A server reads no posts of the home for a switch (ADR-032, #831: no history read at the
+crown's tick): without that file and without pinned keys the mode is the host's default
+(CB_ASK_ROUTE) until a trusted human's switch arrives as an event. The 👑's server
 acknowledges a switch once in its thread; a holder that took the crown after
 the switch does so on the heartbeat.
 
@@ -435,10 +436,7 @@ async def _heartbeat(client: ChatPort, uid: str, now: float) -> None:
         log.info("ask mode: not refreshed: %s", exc)
 
 
-_looked: set[str] = set()  # homes this process read for a switch
-
-
-async def _mode(client: ChatPort, uid: str, *, reread: bool = False) -> tuple[str, str, str]:
+async def _mode(client: ChatPort, uid: str) -> tuple[str, str, str]:
     try:
         home = await client.work_channel_id()
     except Exception as exc:  # noqa: BLE001 — the default
@@ -450,16 +448,6 @@ async def _mode(client: ChatPort, uid: str, *, reread: bool = False) -> tuple[st
         got = stored(uid, home, source=REGISTRAR)
         return ((got["MODE"], REGISTRAR, got.get("SET_BY", "")) if got
                 else (env_mode(), ENV_SOURCE, ""))
-    if reread or (stored(uid, home, source=POST_SOURCE) is None and home not in _looked):
-        try:
-            posts = await client.channel_posts(home, per_page=READ_POSTS)
-            _looked.add(home)
-            for p in sorted(posts, key=lambda q: q.create_at, reverse=True):
-                if (found := await _switches(client, p, home)) is not None:
-                    _store(uid, home, p, *found)
-                    break
-        except Exception as exc:  # noqa: BLE001 — what is kept, else the default
-            log.info("ask mode: home not read: %s", exc)
     got = stored(uid, home, source=POST_SOURCE)
     return (got["MODE"], got.get("POST") or ENV_SOURCE, "") if got else (env_mode(), ENV_SOURCE, "")
 
@@ -487,14 +475,13 @@ def _unknown_why(uid: str, home: str) -> str:
                                  f"{ENV}={env_mode()} is this host's own default")
 
 
-async def mode(client: ChatPort, uid: str, *, reread: bool = False) -> tuple[str, str]:
+async def mode(client: ChatPort, uid: str) -> tuple[str, str]:
     """The home's ask mode and its source: "registrar" (keys pinned, step 8),
     the switching post's id, or "env". Keys pinned: the registrar's record
-    only, read at the first call and then on the heartbeat. Else, without a
-    kept switch, the home is read once (READ_POSTS, newest first); reread
-    reads it again (an ask while the inbox saw nothing live). An error leaves
-    what is kept, else the default."""
-    found, source, _ = await _mode(client, uid, reread=reread)
+    only, read at the first call and then on the heartbeat. Else the kept
+    switch, else the default; no post is read. An error leaves what is kept,
+    else the default."""
+    found, source, _ = await _mode(client, uid)
     return found, source
 
 

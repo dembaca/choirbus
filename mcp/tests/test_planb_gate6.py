@@ -320,7 +320,7 @@ class _BridgeChat(_Homes):
 def e2e(monkeypatch, bridge):
     monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))
     monkeypatch.setenv(release.RECORDS_ENV, bridge.url)
-    for kept in (askroute._looked, askroute._warned, askroute._fetched, askroute._noted,
+    for kept in (askroute._warned, askroute._fetched, askroute._noted,
                  mandate._reads, mandate._fetched, debug._states):
         kept.clear()
     c = _BridgeChat()

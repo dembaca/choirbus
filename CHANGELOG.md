@@ -65,6 +65,15 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **The hosts write no status, header or emoji call to Mattermost, and read no switch or pinned post** (ADR-032
+  point 1, #831, package B2b-2): `lease` shows the status only through the presence the bridge shows
+  (`status_mirrored`) and sends the header line only to the bridge (`_to_bridge`); the direct header write
+  (`channel_header`, `set_channel_header`, `with_bus_header`), the custom-emoji lookup, the console link of the
+  direct path and `set_presence`/`set_custom_status`/`clear_custom_status` are gone from the chat port. The ask
+  mode reads no posts of the home for a switch (`askroute.mode` has no `reread`), which also ends the history
+  wait of up to 35 s at the crown's tick in a home without pinned keys: the default holds until a switch arrives
+  as an event. A mandate is read only from the signed record (no `pinned_posts`). The shared test vectors keep
+  their `headers` cases for the bridge's own test. RT-6.6 steps 1 and 7, RT-6.25 step 2 and RT-6.26 step 1.
 - **A session start that fails says so, with the next step** (#825): a new `startstage.py` records
   each failed stage (a removed name, the console's served settings, the login, the bus, a home the
   credential does not grant) and shows it in the session start's line, as the first key `for_person` of

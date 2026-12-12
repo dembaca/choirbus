@@ -9,7 +9,7 @@ import os
 import time
 
 import pytest
-from conftest import CHANNEL, ME, TEAM, VSEG, hook_api
+from conftest import CHANNEL, ME, TEAM, VSEG, hook_api, presence_of
 from choirbus import lease
 
 STATUS = "cli/choirbus-status.sh"
@@ -58,10 +58,9 @@ def test_with_the_server_it_keeps_the_crown(mm, run):
         assert r.code == 0
         until = str(int(time.time()) + 300)
         run(STATUS, "listening", until, bus=None, **bus)
-    statuses = [b for m, p, b in mm.writes if p == "/api/v4/users/me/status/custom"]
-    # RT-6.6 step 10: the server's crown text carries the receipt marker.
-    assert statuses[0]["emoji"] == "crown" and statuses[0]["text"] == f"coordinator · working · \U0001F440 · proj{VSEG} · ~agents"
-    assert statuses[1]["text"].startswith("coordinator · listening · until")
+    # The crown and the status go to the bridge (ADR-032); the server keeps the state it states.
+    assert presence_of(run)["STATE"] == "listening" and int(presence_of(run)["LABEL"]) == int(until)
+    assert (run.state_dir / f"coord-{ME}.env").read_text().startswith("CROWN_UNTIL=")
 
 
 def test_another_sessions_server_is_not_asked(mm, run):

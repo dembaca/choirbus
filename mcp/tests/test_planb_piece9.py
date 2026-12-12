@@ -104,14 +104,6 @@ async def test_nothing_of_the_status_goes_to_mattermost(
     assert calls == [] and world.inner.status is before
 
 
-async def test_a_home_not_over_nats_keeps_its_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    inner = FakeBus(FakeRegistrar())
-    inner.registrar.session = inner.registrar.info
-    await lease.set_status(inner, "working", "proj")  # type: ignore[arg-type]
-    assert inner.status is not None and inner.presence[BOT] == "online"
-    assert not lease.status_mirrored(inner.work_channel_name) and lease.presence_shown() is None
-
-
 async def test_the_crown_is_stated_apart_and_the_bridge_decides_it(
         world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 3: the mirror's 👑 is `crown`, never the emoji or a `coordinator` head; the
@@ -259,8 +251,6 @@ def test_the_bus_lines_the_bridge_checks_are_the_ones_this_server_writes() -> No
     for case in vector["lines"]:
         mandate = tuple(case["mandate"]) if case["mandate"] else None
         assert lease.old_bus_line(case["asks_first"], mandate) == case["line"]
-    for case in vector["headers"]:
-        assert lease.with_bus_header(case["header"], case["bus"]) == case["want"]
 
 
 CHOIRBUS_LINES = BUS_LINES.with_name("choirbus_lines.json")
@@ -277,7 +267,7 @@ def test_the_lines_since_541_are_the_ones_the_bridge_writes() -> None:
     facts from its own console address (and this server on the direct path), and the
     headers, alike on both sides."""
     vector = json.loads(CHOIRBUS_LINES.read_text(encoding="utf-8"))
-    assert vector["lines"] and len(vector["linked"]) == len(vector["lines"]) and vector["headers"]
+    assert vector["lines"] and len(vector["linked"]) == len(vector["lines"])
     for case in vector["lines"]:
         assert lease.bus_line(case["coordinator"], _mandate_of(case), custom=case["custom"]) == case["line"]
     for case in vector["linked"]:
@@ -285,8 +275,6 @@ def test_the_lines_since_541_are_the_ones_the_bridge_writes() -> None:
         assert origin is not None
         link = served.console_link(origin, case["home"])
         assert lease.bus_line(case["coordinator"], _mandate_of(case), custom=case["custom"], link=link) == case["line"]
-    for case in vector["headers"]:
-        assert lease.with_bus_header(case["header"], case["bus"]) == case["want"]
 
 
 def test_the_console_address_rule_is_the_bridges() -> None:
@@ -310,17 +298,6 @@ OLDER_SOURCE = (
 OLDER_PART = re.compile(rf"\n*{re.escape(lease.OLD_HEADER_MARK)}[^\n]*(?:\n{re.escape(lease.OLD_HEADER_RULE[:12])}[^\n]*)?")
 
 
-def _older_with_bus_header(header: str, bus: str) -> str:
-    """lease.with_bus_header of 0.108.0 and 0.109.0, with their _BUS_PART."""
-    m = OLDER_PART.search(header)
-    before, after = (header[:m.start()], header[m.end():]) if m else (header, "")
-    before = before.rstrip()
-    before = lease._cut(before, lease.HEADER_MAX - len(bus) - len(after) - 2)
-    sep = "\n\n" if before else ""
-    after = lease._cut(after, lease.HEADER_MAX - len(before) - len(sep) - len(bus))
-    return (before + sep + bus + after)[:lease.HEADER_MAX]
-
-
 @pytest.mark.parametrize("tag", ["v0.108.0", "v0.109.0"])
 def test_the_pinned_older_bus_part_is_the_tags(tag: str) -> None:
     root = Path(__file__).resolve().parents[2]
@@ -333,19 +310,6 @@ def test_the_pinned_older_bus_part_is_the_tags(tag: str) -> None:
              if ln.startswith(("HEADER_MARK = ", "HEADER_RULE = ", "_BUS_PART = "))]
     assert "".join(lines) == OLDER_SOURCE
     assert re.escape(lease.OLD_HEADER_MARK) in OLDER_PART.pattern
-
-
-def test_an_older_holder_adds_its_line_and_the_next_new_one_removes_both() -> None:
-    """RT-6.6 step 7, the mixed versions: a holder of 0.108.0 or 0.109.0 does not find the
-    new line (its _BUS_PART knows only the old mark), so it adds its old line beside it;
-    the next holder of this version removes both and writes one."""
-    for new in (lease.bus_line(), lease.bus_line(custom=False),
-                lease.bus_line(True, ("hub", 0), link="https://console.example.com/?group=home&open=home")):
-        header = f"Notes\n\n{new}"
-        older = _older_with_bus_header(header, lease.old_bus_line(True))
-        assert older == f"Notes\n\n{new}\n\n{lease.old_bus_line(True)}"
-        assert _older_with_bus_header(older, lease.OLD_BUS_HEADER) == f"Notes\n\n{new}\n\n{lease.OLD_BUS_HEADER}"
-        assert lease.with_bus_header(older, lease.bus_line()) == f"Notes\n\n{lease.bus_line()}"
 
 
 # --- the presence body (RT-6.37 step 6) ------------------------------------------------------------
