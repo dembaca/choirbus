@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from choirbus import a2a, askroute, crownlog, lease, life, receipt
+from choirbus import a2a, askroute, crownlog, gate, lease, life, receipt
 from choirbus.client import post_of
 from choirbus.gate import AGENT, OTHER, TRUSTED
 from choirbus.model import ChannelUser, Mark, Reaction
@@ -139,6 +139,164 @@ async def test_a_failed_receipt_is_tried_once_more(chat, monkeypatch):
     receipt.delivered([PID])
     await _settle()
     assert calls == [SEEN, SEEN]
+
+
+# --- who owes the receipt (#813, RT-6.12 step 7) ----------------------------------------
+
+async def test_the_addressee_owes_the_eyes_for_a_mention_without_the_crown(chat):
+    """Blind spot 1: a post that names this agent is its to receipt, whoever holds the crown."""
+    _holder_seen()
+    await receipt.arrived(chat, _post("@agent-me which branch?"), ME, False, False, "mention")
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)] and receipt.due() == 0  # no watch of the holder's either
+
+
+async def test_a_mention_in_a_guest_channel_is_receipted_too(chat):
+    """Blind spot 4: not only the home; a guest channel's mention is the addressee's."""
+    await receipt.arrived(chat, _post("@agent-me look", channel_id="g" * 26), ME, False, False, "mention")
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)]
+
+
+async def test_a_reply_in_the_agents_own_thread_is_its_to_receipt(chat):
+    """Blind spot 2: the thread's agent sets the 👀 for a reply that names nobody."""
+    await receipt.arrived(chat, _post("thanks, go on", root_id="r" * 26), ME, False, True)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)]
+    receipt.reset()
+    chat.reacted.clear()
+    await receipt.arrived(chat, _post("thanks, go on", root_id="r" * 26), ME, False, False)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == []  # not its thread, no crown: nothing owed
+
+
+async def test_the_holder_owes_nothing_for_a_reply_in_another_agents_thread(chat, monkeypatch):
+    """Blind spot 2: a human's reply in a reachable peer's thread is that agent's; the 👑 would
+    show a 👀 for a post it was never given."""
+    async def theirs(client, root, uid):
+        return True
+    monkeypatch.setattr(gate, "other_agents_thread", theirs)
+    _hold()
+    await receipt.arrived(chat, _post("and the tests?", root_id="r" * 26), ME, False)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == []
+
+
+async def test_the_awaited_taker_owes_the_eyes_in_the_window_without_a_crown(chat, monkeypatch):
+    """Blind spot 3 (#618): no one holds the crown, the taker a release named is woken for a
+    person's plain post and owes its receipt, so the push `for_crown` never goes unreceipted."""
+    monkeypatch.setattr(lease, "wakes_as_crown", lambda uid: True)
+    await receipt.arrived(chat, _post(), ME, False)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)]
+
+
+async def test_a_dm_and_an_fyi_in_the_own_thread_owe_nothing(chat):
+    """5a, 5c: a DM's reaction is refused over NATS; an fyi post wakes only whom it names."""
+    await receipt.arrived(chat, _post("@agent-me hi"), ME, False, False, "dm")
+    await receipt.arrived(chat, _post("ACK on it", pid="q" * 26, root_id="r" * 26, kind="ack",
+                                      props={"a2a": {"kind": "ACK", "intent": "fyi"}}), ME, False, True)
+    receipt.delivered([PID, "q" * 26])
+    await _settle()
+    assert chat.reacted == []
+
+
+async def test_the_holder_owes_one_receipt_not_two_in_another_agents_thread(chat, monkeypatch):
+    """1: a thread another agent started and the holder posted in: a human's reply is that agent's
+    (as wake_reason), so the holder owes none even though the thread is also its own."""
+    async def theirs(client, root, uid):
+        return True
+    monkeypatch.setattr(gate, "other_agents_thread", theirs)
+    _hold()
+    await receipt.arrived(chat, _post("and the tests?", root_id="r" * 26), ME, False, True)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == []
+
+
+async def test_a_peer_does_not_take_the_crown_over_another_agents_thread(chat, monkeypatch):
+    """2: the watch of the holder's receipt is the same rule: no 👀 from the holder for a human's
+    reply in another agent's thread is no reason for a claim."""
+    async def theirs(client, root, uid):
+        return True
+    monkeypatch.setattr(gate, "other_agents_thread", theirs)
+    _holder_seen()
+    await receipt.arrived(chat, _post("and the tests?", root_id="r" * 26), ME, False)
+    assert receipt.due() == 0
+    await receipt.arrived(chat, _post("plain"), ME, False)
+    assert receipt.due() > 0
+
+
+async def test_the_taker_keeps_its_window_receipts_when_its_take_lands(chat, monkeypatch):
+    """3 (#618): posts owed in the window before the take are kept when the hold begins; only the
+    holder's own set of an earlier hold is forgotten."""
+    monkeypatch.setattr(lease, "wakes_as_crown", lambda uid: True)
+    await receipt.arrived(chat, _post(), ME, False)               # the window: no crown yet
+    await receipt.arrived(chat, _post("@agent-me x", pid="m" * 26), ME, False, False, "mention")
+    lease.hold_began()
+    receipt.delivered([PID, "m" * 26])
+    await _settle()
+    assert sorted(p for p, _ in chat.reacted) == sorted([PID, "m" * 26])
+    receipt.reset()
+    chat.reacted.clear()
+    _hold()
+    await receipt.arrived(chat, _post(), ME, False)               # the holder's own set
+    lease.hold_began()
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == []
+
+
+async def test_the_self_yield_counts_only_the_crowns_posts(chat, monkeypatch):
+    """4: a mention in a guest channel with no 👀 is no reason for the holder to yield the crown."""
+    monkeypatch.setattr(life, "ack_wait_sec", lambda: 0)
+    _hold()
+    await receipt.arrived(chat, _post("@agent-me look", channel_id="g" * 26), ME, False, False, "mention")
+    assert not await receipt.silent_holder(chat, ME)
+    await receipt.arrived(chat, _post(), ME, False)
+    assert await receipt.silent_holder(chat, ME)
+
+
+async def test_a_dm_that_names_the_agent_is_no_mention_for_a_receipt(chat):
+    """A: the inbox classifies a DM with an @-mention as `mention` (the mention is checked first),
+    so the channel type decides: a DM's reaction is refused over NATS, nothing is owed."""
+    from choirbus.websocket_inbox import classify_post
+    post = _post("@agent-me hi")
+    kind = classify_post(post, bot_user_id=ME, bot_username="agent-me", channel_type="D")
+    assert kind == "mention"
+    await receipt.arrived(chat, post, ME, False, False, kind, True)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == []
+
+
+async def test_the_holder_yields_over_a_routed_question_nobody_receipted(chat, monkeypatch):
+    """B (RT-6.25, RT-6.38 step 5): a question routed to the holder names it, in its home: a
+    mention for the receipt, and still one the self-yield counts."""
+    monkeypatch.setattr(life, "ack_wait_sec", lambda: 0)
+    _hold()
+    await receipt.arrived(chat, _post("@agent-me which branch?"), ME, False, False, "mention")
+    assert await receipt.silent_holder(chat, ME)
+
+
+async def test_a_receipt_that_fails_twice_is_counted_and_shown_in_bus_info(chat, monkeypatch, caplog):
+    """Blind spot 10: never silent: a warning, and `receipts` in bus_info says how many failed."""
+    async def refused(post_id, emoji):
+        raise OSError("refused")
+    monkeypatch.setattr(chat, "add_reaction", refused)
+    _hold()
+    await receipt.arrived(chat, _post(), ME, False)
+    with caplog.at_level("WARNING", logger="choirbus.receipt"):
+        receipt.delivered([PID])
+        await _settle()
+    assert receipt.info()["failed"] == 1 and "OSError" in receipt.info()["last_failure"]
+    assert any("not set" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
 
 
 @pytest.mark.parametrize("message, cls, wakes", [

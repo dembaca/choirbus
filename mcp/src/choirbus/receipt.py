@@ -55,6 +55,9 @@ pushes: Callable[[], bool] = lambda: False  # noqa: E731
 _client: ChatPort | None = None
 # The holder's side: post id -> (it came during a turn, when): its 👀 waits for the take-up.
 _owed: dict[str, tuple[bool, float]] = {}
+# Of those, the posts the crown's holder owes as the holder (the rest are this agent's own: as an
+# addressee, or as the awaited taker before its take lands, #618).
+_crown_owed: set[str] = set()
 _tasks: set[asyncio.Task[None]] = set()
 
 
@@ -72,10 +75,13 @@ _watch: dict[str, _Watch] = {}
 
 def reset() -> None:
     """A new process's state (tests)."""
-    global _client
+    global _client, _last_failure
     _client = None
     _owed.clear()
+    _crown_owed.clear()
     _watch.clear()
+    _counts.update(set=0, failed=0)
+    _last_failure = ""
 
 
 def wakes_holder(post: Post, cls: str, holder_id: str, holder_name: str, home: str) -> bool:
@@ -93,12 +99,19 @@ def wakes_holder(post: Post, cls: str, holder_id: str, holder_name: str, home: s
             and not tasks.mentions(post.message) and not channel.broadcast(post.message))
 
 
-async def arrived(client: ChatPort, post: Post, uid: str, gated: bool) -> None:
+async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: bool = False,
+                  kind: str = "", dm: bool = False) -> None:
     """A live post the inbox queued (websocket_inbox._on_post), after its gate.
-    A crown_taken naming this agent goes to the lease (it yields at its tick);
-    holding the crown, a post that wakes it owes a 👀 (and gets ⏳ now while a
-    turn runs); else, with a marked holder, a post that wakes the holder is
-    watched. Never raises."""
+    A crown_taken naming this agent goes to the lease (it yields at its tick).
+    The receipt is owed by whom the post wakes, as `channel.wake_reason` pushes
+    (RT-6.12 step 7, #813): the addressee of a mention (`kind`, as the inbox read
+    it, by any of its names) or a reply in its own thread (`mine`, not an fyi
+    post), in the home, a guest channel or the lobby; the crown holder, or the
+    awaited taker (#618), for a post that wakes only the crown (`crown_owes`), and
+    neither for a human's reply in another agent's thread. A DM is none (`dm`, also
+    one that names this agent: its reaction is refused over NATS). An owed receipt is a ⏳ now while a turn runs
+    and a 👀 at the take-up. Else, with a marked holder, a post that wakes the
+    holder is watched (the same `crown_owes`). Never raises."""
     global _client
     _client = client
     try:
@@ -108,38 +121,99 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool) -> None:
             return
         if gated:
             return  # RT-6.16: a post this server gates starts nothing
-        holding = lease.crown_held(uid)
-        holder, name, marked = lease.holder()
-        if not holding and not (holder and marked):
-            return  # no holder seen, or an older plugin's: judged as before
-        home = await lease.home_id(client)
-        if post.channel_id != home:
-            return
-        holding = lease.crown_held(uid)  # against this home now: its crown only (ADR-002, #258)
-        if holding:
-            me = await identity.self_name(client)
-            cls = (await gate.author_classes(client, [post]))[0]
-            if wakes_holder(post, cls, uid, me, home):
-                now = time.time()
-                for pid in [p for p, (_, at) in _owed.items() if now - at > KEEP_SEC]:
-                    del _owed[pid]
-                busy = life.in_turn()
-                _owed[post.id] = (busy, now)
-                if busy:
-                    _spawn(_react(client, [post.id], Mark.WAITS))
-            return
-        if post.user_id == holder:
-            return
-        cls =(await gate.author_classes(client, [post]))[0]
-        if cls in (gate.OTHER, gate.FOREIGN) and await gate.active(client):
-            return  # its own trust (RT-6.16): it would not count the post as a wake
-        if wakes_holder(post, cls, holder, name, home):
-            now = time.time()
-            _watch[post.id] = _Watch(at=now, holder=holder, due=now + life.ack_wait_sec())
+        me = await identity.self_name(client)
+        cls = (await gate.author_classes(client, [post]))[0]
+        owes = await _owes(client, post, uid, me, cls, mine, kind, dm)
+        if owes:
+            held = await _held_here(client, post, cls, uid, me)
+            _owe(client, post, held)
+        else:
+            await _watch_holder(client, post, uid, cls)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — a receipt is never worth a lost post
         log.info("receipt: post %s not judged: %s", post.id or None, exc)
+
+
+async def _held_here(client: ChatPort, post: Post, cls: str, uid: str, me: str) -> bool:
+    """The post wakes the crown this agent holds in its home, whatever else it also is (a routed
+    question names the holder, RT-6.25): it counts toward the self-yield (`silent_holder`)."""
+    return (lease.crown_held(uid) and post.channel_id == await lease.home_id(client)
+            and await crown_owes(client, post, cls, uid, me, post.channel_id))
+
+
+def _owe(client: ChatPort, post: Post, held: bool) -> None:
+    """Record the receipt this agent owes for the post: a ⏳ now while a turn runs, the 👀 at
+    the take-up. Only the posts the holder owes as the holder feed the self-yield
+    (`silent_holder`); the awaited taker's window posts stay its own."""
+    now = time.time()
+    for pid in [p for p, (_, at) in _owed.items() if now - at > KEEP_SEC]:
+        _owed.pop(pid, None)
+        _crown_owed.discard(pid)
+    busy = life.in_turn()
+    _owed[post.id] = (busy, now)
+    if held:
+        _crown_owed.add(post.id)
+    if busy:
+        _spawn(_react(client, [post.id], Mark.WAITS))
+
+
+async def _watch_holder(client: ChatPort, post: Post, uid: str, cls: str) -> None:
+    """A member's side: with a marked holder, a post that wakes the holder is watched for its
+    receipt (ADR-007 step 3), by the same `crown_owes`."""
+    holder, name, marked = lease.holder()
+    if lease.crown_held(uid) or not (holder and marked):
+        return  # holding: nothing to watch; no holder seen, or an older plugin's: judged as before
+    home = await lease.home_id(client)
+    if post.channel_id != home or post.user_id == holder:
+        return
+    if cls in (gate.OTHER, gate.FOREIGN) and await gate.active(client):
+        return  # its own trust (RT-6.16): it would not count the post as a wake
+    if await crown_owes(client, post, cls, holder, name, home):
+        now = time.time()
+        _watch[post.id] = _Watch(at=now, holder=holder, due=now + life.ack_wait_sec())
+
+
+async def crown_owes(client: ChatPort, post: Post, cls: str, holder_id: str, holder_name: str,
+                     home: str) -> bool:
+    """The post wakes the crown's holder (RT-6.6 step 5): `wakes_holder`, but not a human's reply
+    in another agent's thread (`gate.other_agents_thread`), which is that agent's and wakes the
+    crown only where it names the holder. One rule for the holder's own receipt and for the
+    peers' watch of it."""
+    if not wakes_holder(post, cls, holder_id, holder_name, home):
+        return False
+    if not post.root_id or cls in gate.AGENTS or unread.names_me(post.message, holder_id, holder_name):
+        return True
+    return not await gate.other_agents_thread(client, post.root_id, holder_id)
+
+
+CROWN, ADDRESSED = "crown", "addressed"
+
+
+async def _owes(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine: bool, kind: str,
+                dm: bool = False) -> str:
+    """What this agent owes for the post: CROWN (it wakes the crown's holder here), ADDRESSED
+    (it wakes this agent as its addressee), or "" (nothing), by the rules `channel.wake_reason`
+    pushes by."""
+    if not post.id or post.type or post.user_id == uid or dm or kind == "dm":
+        return ""
+    if cls in gate.AGENTS and post.kind in a2a.QUIET:
+        return ""
+    if kind == "mention":
+        return ADDRESSED  # by any of the agent's names, in the home, a guest channel or the lobby
+    crown = lease.wakes_as_crown(uid) and post.channel_id == await lease.home_id(client)
+    if crown and await crown_owes(client, post, cls, uid, me, post.channel_id):
+        return CROWN
+    return ADDRESSED if mine and await _thread_wakes(client, post, cls, uid, crown) else ""
+
+
+async def _thread_wakes(client: ChatPort, post: Post, cls: str, uid: str, crown: bool) -> bool:
+    """A reply in this agent's own thread wakes it, but not an fyi post (RT-6.14) and, where it
+    holds the crown, not a human's reply in another agent's thread."""
+    if post.from_webhook or post.intent == a2a.FYI:
+        return False
+    other = crown and post.root_id and cls not in gate.AGENTS
+    return not (other and await gate.other_agents_thread(client, post.root_id, uid))
 
 
 def _taken(boundary: bool) -> None:
@@ -163,6 +237,7 @@ def delivered(post_ids: Iterable[str]) -> None:
 def _give(ids: list[str]) -> None:
     for pid in ids:
         _owed.pop(pid, None)
+        _crown_owed.discard(pid)
     if ids and _client is not None:
         _spawn(_react(_client, ids, Mark.SEEN))
 
@@ -177,19 +252,34 @@ def _spawn(coro: Coroutine[Any, Any, None]) -> None:
     task.add_done_callback(_tasks.discard)
 
 
+_counts = {"set": 0, "failed": 0}
+_last_failure = ""
+
+
+def info() -> dict[str, Any]:
+    """bus_info's `receipts` (#813): the posts owed a receipt now, the reactions set (⏳ and 👀 each
+    count) and failed since the start, and the last failure's text."""
+    return {"owed": len(_owed), **_counts, **({"last_failure": _last_failure} if _last_failure else {})}
+
+
 async def _react(client: ChatPort, ids: list[str], mark: Mark) -> None:
     """Put the receipt on each post; a failed call is tried once more (the
-    amendment's open question: a WebSocket dead one way)."""
+    amendment's open question: a WebSocket dead one way); one that fails twice
+    is a warning and counted (`info`), never silent."""
+    global _last_failure
     for pid in ids:
         for attempt in (1, 2):
             try:
                 await client.add_reaction(pid, a2a.receipt_reaction(mark))
+                _counts["set"] += 1
                 break
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 — the others may claim: a clean handover
                 if attempt == 2:
-                    log.info("receipt %s not set on %s: %s", mark.value, pid, exc)
+                    _counts["failed"] += 1
+                    _last_failure = f"{mark.value} on {pid}: {type(exc).__name__}: {exc}"[:200]
+                    log.warning("receipt %s not set on %s: %s", mark.value, pid, exc)
 
 
 def heard(reaction: Reaction) -> None:
@@ -254,12 +344,13 @@ async def silent_holder(client: ChatPort, uid: str) -> bool:
     and has neither 👀 nor ⏳; those posts are then forgotten, so it counts once.
     Unreadable reactions: not silent."""
     now, wait = time.time(), life.ack_wait_sec()
-    old = [p for p, (_, at) in _owed.items() if now - at >= wait]
+    old = [p for p, (_, at) in _owed.items() if p in _crown_owed and now - at >= wait]
     try:
         for pid in old:
             if not await _receipted(client, pid, uid):
                 for p in old:
                     _owed.pop(p, None)
+                    _crown_owed.discard(p)
                 return True
     except asyncio.CancelledError:
         raise
@@ -269,7 +360,17 @@ async def silent_holder(client: ChatPort, uid: str) -> bool:
 
 
 lease.unreceipted = silent_holder
-lease.hold_began = _owed.clear
+
+
+def _forget_crown_owed() -> None:
+    """A hold began (or ended): the crown's posts of an earlier hold are forgotten; the receipts this
+    agent owes as an addressee stay (the awaited taker keeps its window's, #618)."""
+    for pid in list(_crown_owed):
+        _owed.pop(pid, None)
+    _crown_owed.clear()
+
+
+lease.hold_began = _forget_crown_owed
 
 
 async def missing(client: ChatPort, pid: str, holder_name: str) -> bool:
