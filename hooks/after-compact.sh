@@ -23,7 +23,7 @@ cb_read_hook_input            # drains the payload; only its session id is used
 
 # The hook has 10 s (hooks.json); its two calls to the server share 8.
 cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 8 ))"
-cb_bus_me || exit 0           # the bot's id, for the stats line
+cb_bus_me || exit 0           # the session's key, for the stats line
 cb_bus GET '/v1/handoff?runtime=claude-code' || exit 0
 
 context="$(jq -r '.context // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)" || exit 0

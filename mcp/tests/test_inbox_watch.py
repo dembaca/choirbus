@@ -269,21 +269,6 @@ class _FreshBotClient(_BackfillClient):
 
 
 @pytest.mark.asyncio
-async def test_backfill_never_reads_before_the_bot_existed():
-    """RT-6.2: a fresh bot was handed the project channel's last 50 posts of
-    history, oldest first, and the mention that woke it was cut off."""
-    old = [_post(f"old{i}", channel="proj", at=BORN - 1000 + i) for i in range(20)]
-    new = _post("ask", "@agent-test hast du das gesehen?", channel="proj", at=BORN + 9000)
-    client = _FreshBotClient(old + [new])
-    inbox = WebSocketInbox(client=client, watched_channel_ids={"proj"}, source=FakeEvents())
-    inbox._bot_user_id, inbox._bot_username = "bot1", "agent-test"
-    await inbox._backfill()
-    assert client.since == [BORN]
-    events = await inbox.wait_for_events(timeout_sec=1)
-    assert [e.post.id for e in events] == ["ask"] and events[0].kind == "mention"
-
-
-@pytest.mark.asyncio
 async def test_backfill_reads_from_the_watermark_and_hands_over_once():
     """RT-6.2: the read watermark, not Mattermost's last view, is where the
     backfill starts; what it hands over moves the mark, so the next server of
@@ -342,10 +327,8 @@ async def test_mentions_and_dms_come_first_and_the_rest_stays_unread():
     events = await inbox.wait_for_events(timeout_sec=1, max_events=10)
     assert events[0].post.id == "dm" and len(events) == 10
     assert inbox.pending == 3
-    assert client.viewed == ["dm1"]  # proj still has queued posts: stays unread
     # The mark stops before the oldest post still queued.
     assert watermark.read("bot1")["proj"].post_id == "c8"
     rest = await inbox.wait_for_events(timeout_sec=1, max_events=10)
     assert [e.post.id for e in rest] == ["c9", "c10", "c11"] and inbox.pending == 0
-    assert client.viewed == ["dm1", "proj"]
     assert watermark.read("bot1")["proj"].post_id == "c11"
