@@ -975,9 +975,36 @@ func TestEnrolMemberWritesWhatAnOperatorsLoginWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// another identity under eve's name, with a confirmed claim on that name waiting: refused, and
+	// nothing is written: no identity, no entry in the index, no redemption of the claim's home
+	if _, err := dir.PutChannel(ctx5(t), directory.Channel{Name: "walk", Owner: "sub-x"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.AddPending(ctx5(t), "eve", "walk"); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := dir.PendingEntries(ctx5(t))
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("pending claims %v %v", ps, err)
+	}
+	if err := dir.ConfirmPending(ctx5(t), "eve", "sub-admin", ps[0].Revision); err != nil {
+		t.Fatal(err)
+	}
 	thief := id
 	thief.Subject = "sub-other"
-	if err := c.svc.EnrolMember(ctx5(t), thief); err == nil {
-		t.Fatal("another identity took eve's name")
+	if err := c.svc.EnrolMember(ctx5(t), thief); !errors.Is(err, ErrNameHeld) {
+		t.Fatalf("another identity took eve's name: %v", err)
+	}
+	if _, _, ok, _ := dir.Identity(ctx5(t), "sub-other"); ok {
+		t.Fatal("the refusal wrote the thief's identity")
+	}
+	if sub, _, _ := dir.ResolveName(ctx5(t), "mattermost", "eve"); sub != "sub-eve" {
+		t.Fatalf("eve's name now belongs to %q", sub)
+	}
+	if m, err := dir.Memberships(ctx5(t), "sub-other", []string{"walk"}); err != nil || m["walk"] {
+		t.Fatalf("the claim's home was redeemed to the thief: %v %v", m, err)
+	}
+	if ps, _ := dir.PendingEntries(ctx5(t)); len(ps) != 1 {
+		t.Fatalf("the confirmed claim was consumed: %v", ps)
 	}
 }

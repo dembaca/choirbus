@@ -76,3 +76,40 @@ func TestConsoleEnrolsAMemberOnTheFirstRoute(t *testing.T) {
 	fail = fmt.Errorf("%w: down", token.ErrDirectory)
 	e.send(t, "GET", "/v1/homes", e.console("later", false), "", 503)
 }
+
+// An enrolment that stops half way (the brake held the anchor, the directory was down)
+// leaves the person known but their name unbound: the next route runs it again once
+// the cause is gone, and does not lock them out for good.
+func TestConsoleEnrolmentRunsAgainAfterAPartialWrite(t *testing.T) {
+	var e *homesEnv
+	var stop error
+	calls := 0
+	e = setupHomes(t, Config{Enrol: func(c context.Context, id token.Identity) error {
+		calls++
+		a := directory.Anchors{Store: e.store}
+		if _, err := a.Anchor(c, id.Subject, id.Owner); err != nil { // the identity and its anchor
+			return err
+		}
+		if stop != nil { // then the brake or the index says no
+			return stop
+		}
+		return a.Account(c, id.Subject, id.Owner)
+	}})
+	stop = errors.New("the emergency brake holds you")
+	e.send(t, "GET", "/v1/homes", e.console("half", false), "", 403)
+	if _, _, known, _ := e.store.Identity(ctx(t), "sub-half"); !known {
+		t.Fatal("the test's hook writes the identity first")
+	}
+	stop = nil
+	e.send(t, "GET", "/v1/homes", e.console("half", false), "", 200)
+	e.send(t, "GET", "/v1/homes", e.console("half", false), "", 200)
+	if calls != 2 {
+		t.Fatalf("the hook ran %d times, want 2 (the refusal, the retry), not again once bound", calls)
+	}
+
+	// the directory down after the identity was written: 503, then the retry works
+	stop = fmt.Errorf("%w: down", token.ErrDirectory)
+	e.send(t, "GET", "/v1/homes", e.console("later", false), "", 503)
+	stop = nil
+	e.send(t, "GET", "/v1/homes", e.console("later", false), "", 200)
+}

@@ -330,18 +330,11 @@ func (h *handler) outsideRule(ctx context.Context, id token.Identity) (string, e
 		// token carries realm_access only through its client's `roles` scope
 		return "the realm role offline_access is missing from your token (the console's client needs Keycloak's roles scope)", nil
 	}
-	if _, _, known, err := h.store.Identity(ctx, id.Subject); err != nil {
-		return "", err
-	} else if !known {
-		why, err := h.enrol(ctx, id)
-		if why != "" || err != nil {
-			return why, err
-		}
+	sub, state, why, err := h.boundName(ctx, id)
+	if why != "" || err != nil {
+		return why, err
 	}
-	sub, state, err := h.store.ResolveName(ctx, "mattermost", id.Owner)
 	switch {
-	case err != nil:
-		return "", err
 	case state == directory.NamePending:
 		return "your chat account's claim waits for an administrator's confirmation", nil
 	case state == directory.NameMoving:
@@ -350,6 +343,31 @@ func (h *handler) outsideRule(ctx context.Context, id token.Identity) (string, e
 		return "your chat account is not bound to this login", nil
 	}
 	return "", nil
+}
+
+// boundName is who holds the person's chat name in the account index, after the
+// enrolment a member the directory does not know yet is owed (RT-6.50 step 1): when the
+// identity is unknown, or known but the index holds no name for it (an enrolment that
+// stopped half way, the brake or the directory down, left it so), Enrol runs, which is
+// idempotent. why is set when the enrolment refuses.
+func (h *handler) boundName(ctx context.Context, id token.Identity) (sub string, state directory.NameState, why string, err error) {
+	_, _, known, err := h.store.Identity(ctx, id.Subject)
+	if err != nil {
+		return "", 0, "", err
+	}
+	if !known {
+		if why, err = h.enrol(ctx, id); why != "" || err != nil {
+			return "", 0, why, err
+		}
+	}
+	sub, state, err = h.store.ResolveName(ctx, "mattermost", id.Owner)
+	if err == nil && state == directory.NameUnknown && known && h.cfg.Enrol != nil {
+		if why, err = h.enrol(ctx, id); why != "" || err != nil {
+			return "", 0, why, err
+		}
+		sub, state, err = h.store.ResolveName(ctx, "mattermost", id.Owner)
+	}
+	return sub, state, "", err
 }
 
 // enrol writes the entry of a member the directory does not know yet, on their

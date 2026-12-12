@@ -88,6 +88,14 @@ type AccountIndex interface {
 	Account(ctx context.Context, sub, name string) error
 }
 
+// NameResolver is an optional part of what SetAnchors is given (directory.Anchors has
+// it): who holds a chat name in the account index, read without writing. The console's
+// enrolment (EnrolMember) asks it first, so a name another identity holds, or one
+// that is pending or moving, refuses before anything is written.
+type NameResolver interface {
+	ResolveName(ctx context.Context, product, name string) (string, directory.NameState, error)
+}
+
 // NameHolder is an optional part of what SetAnchors is given: whether a chat
 // name is held in the account index by an identity (directory.Anchors has
 // it). The readable name of an agent is refused while it is (alias.go).
