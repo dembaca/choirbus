@@ -2522,6 +2522,36 @@ async def test_post_message_through_the_bridge_answers_with_the_relay(
     assert out["posted"] is False and "no DM relay on this bridge yet" in out["refused"]
 
 
+async def test_a_dm_back_through_the_bridge_settles_the_open_nats_dm(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2 step 2: the answer to a NATS DM may itself go through the bridge's relay (the recipient
+    takes no DMs over NATS). That record has no channel to match, so it is cleared by the agent the
+    DM goes to (the lane over NATS and the relay settle it alike)."""
+    from choirbus import unanswered
+
+    port, inner, fake = make()
+    _without_a_bot(port, inner)
+    assert fake is not None
+    _linked_bob(inner, fake, flag=False)  # the name is here, its own DM flag off: the bridge carries it
+
+    async def relay(to: str, message: str, **kw: Any) -> str:
+        return "bob-bot"
+
+    async def dm_agent(username: str) -> str:
+        return NAME_A if username == "bob-bot" else ""
+
+    monkeypatch.setattr(port, "dm_relay", relay, raising=False)
+    monkeypatch.setattr(port, "dm_agent", dm_agent, raising=False)
+    monkeypatch.setattr(server, "_get_client", lambda: port)
+    me = await server._my_id(port)  # type: ignore[arg-type]
+    for pid, author, at in (("n1:@dm:21", NAME_A, 1_700_000_000_000), ("n1:@dm:22", NAME_B, 1_700_000_000_001)):
+        unanswered.add(me, Post(id=pid, channel_id="", root_id="", user_id=author, create_at=at, message="please"),
+                       channel="", author=author, dm=True)
+    assert sorted(r.author for r in unanswered.read(me)) == [NAME_A, NAME_B]
+    out = json.loads(await server.post_message("`PONG` · hello", to="bob-bot"))
+    assert out["over"] == "relay"
+    assert [r.author for r in unanswered.read(me)] == [NAME_B]  # only the one answered
+
+
 async def test_post_message_to_an_agent_goes_over_nats_and_reads_no_dm_channel(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.36 step 7 through the tool: `post_message(to=)` answers that it went over NATS,

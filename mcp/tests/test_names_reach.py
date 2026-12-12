@@ -113,7 +113,6 @@ async def test_a_presence_claiming_another_agents_bot_or_name_reaches_nothing(
     await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", OWN_BOT, "agent-own"))
     # agent-b claims agent-a's own bot and the bridge's bot of agent-a as its own
     await _msg(bus, f"presence.alice.{AGENT_B}", encode_presence("online", OWN_BOT, "bb-" + AGENT_A))
-    assert await port.own_bot(AGENT_B) == ""  # the bot's status names agent-a's tag
     assert port.named("bb-" + AGENT_A) == AGENT_A  # the record decides, never the claim
     with pytest.raises(ValueError, match="no bot to DM from"):
         await port.direct_channel_with_bot(AGENT_B)
@@ -121,7 +120,6 @@ async def test_a_presence_claiming_another_agents_bot_or_name_reaches_nothing(
     inner.names[OWN_BOT] = "bb-" + AGENT_A
     inner.bots = {"bb-" + AGENT_A: ChannelUser(id=OWN_BOT, username="bb-" + AGENT_A, custom_status={
         "text": f"⇄{natsbus.link_tag(AGENT_A)} · ~home"})}
-    assert await port.own_bot(AGENT_A) == ""
 
 
 async def test_a_nats_name_of_the_bridges_form_makes_the_name_name_nobody(
@@ -238,7 +236,6 @@ async def test_the_dm_path_binds_the_own_bot_to_the_owner(monkeypatch: pytest.Mo
     port, bus, inner = await _world(monkeypatch)
     _own_bot(inner, owner="mallory")  # linked both ways, but another owner's bot
     await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", OWN_BOT, "agent-own"))
-    assert await port.own_bot(AGENT_A) == ""
     with pytest.raises(ValueError, match="no bot to DM from"):
         await port.direct_channel_with_bot(AGENT_A)
     assert inner.dms == set()
@@ -279,21 +276,6 @@ async def test_a_bridge_made_bot_of_an_agent_that_is_not_fresh_gets_no_dm(
     bus._server_now = T0 + 3600  # the record went stale: it still names the bridge's bot
     with pytest.raises(ValueError, match="no bot to DM from"):
         await port.direct_channel_with_bot("@NATS-" + gone)
-    assert inner.dms == set()
-
-
-async def test_a_bridge_made_bot_whose_name_has_two_fresh_tails_gets_no_dm(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two fresh names that both end `to` leave _tail_name with none; the bot record still
-    refuses the DM, with the name to use (#402)."""
-    port, bus, inner = await _world(monkeypatch)
-    longer = "qq" + AGENT_A  # a name with a prefix of its own that ends in agent-a's name
-    await _msg(bus, f"presence.alice.{longer}", encode_presence("online"))
-    await _msg(bus, f"presence.bot.{longer}.v1", _bot_body(longer, bot="c" * 26, username="nats-" + longer))
-    inner.bots["nats-" + longer] = ChannelUser(id="c" * 26, username="nats-" + longer)
-    assert port._tail_name("nats-" + longer) == ""
-    with pytest.raises(ValueError, match="no bot to DM from"):
-        await port.direct_channel_with_bot("nats-" + longer)
     assert inner.dms == set()
 
 
