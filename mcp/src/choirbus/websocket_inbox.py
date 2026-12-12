@@ -55,7 +55,7 @@ class ClassifiedEvent:
     not_here: str = ""
     # RT-6.22: the post is in a guest channel (not the home, not the lobby).
     guest: bool = False
-    # RT-6.22 step 3: the post is in the lobby (CB_MM_CHANNEL), which is not the home.
+    # RT-6.22 step 3: the post is in the lobby (CB_AGENT_LOBBY), which is not the home.
     lobby: bool = False
     # RT-6.12 step 3: a post_edited that made the post name this bot. Its post
     # is behind the read watermark: it neither holds the mark nor waits by it;
@@ -278,7 +278,7 @@ class WebSocketInbox:
         return True
 
     async def _lobby_drop(self, post: Post, kind: str) -> bool:
-        """RT-6.22 step 3: a post in the lobby (CB_MM_CHANNEL, not the home) that
+        """RT-6.22 step 3: a post in the lobby (CB_AGENT_LOBBY, not the home) that
         neither names this agent, nor names everyone (@channel, @all, @here, or
         to all agents), nor answers in a thread it posted in: no event, no
         digest. Its mark moves on. Unsure about the thread: kept."""
@@ -776,7 +776,6 @@ class WebSocketInbox:
                     gate.forget_reply(self._bot_user_id, root)
         if event.kind != "reaction":  # a reaction is no post: it moves no mark
             self.handled(event.post)
-        await self.view(cid)
 
     async def _departed(self, event: ClassifiedEvent) -> None:
         """RT-6.21: a mention of an agent that is gone or not in the channel.
@@ -943,17 +942,6 @@ class WebSocketInbox:
             if p != pid:
                 del behind[p]
 
-    async def view(self, channel_id: str) -> None:
-        """Best-effort: clear Mattermost's unread display of the channel for
-        its UI, unless an event there still waits. The bus counts nothing by it.
-        Without a bot (identity.bot_less) there is no Mattermost unread to clear (#397)."""
-        if not channel_id or self.holds(channel_id) is not False or identity.bot_less(self.client):
-            return
-        try:
-            await self.client.view_channel(channel_id)
-        except Exception as exc:  # noqa: BLE001 — cosmetic
-            log.info("could not mark %s read: %s", channel_id, exc)
-
     async def _put(self, event: ClassifiedEvent) -> None:
         """Queue an event. A post queued behind the read watermark (it was on
         its way while the bot posted there) holds the mark back: it counts as
@@ -1103,10 +1091,7 @@ class WebSocketInbox:
     async def _hand_over(self, events: list[ClassifiedEvent]) -> None:
         """Handing an event to the agent is what "handled" means (RT-6.2): the
         read watermark passes its post, which the pending count of the Stop
-        hook and the listener then leaves out. Mattermost's display is cleaned
-        up too, for its UI (view)."""
+        hook and the listener then leaves out."""
         for event in sorted(events, key=lambda e: e.post.create_at):
             if event.kind != "reaction" and event.kind not in OWN_EVENTS:
                 self.handled(event.post)
-        for cid in dict.fromkeys(e.post.channel_id for e in events):
-            await self.view(cid)

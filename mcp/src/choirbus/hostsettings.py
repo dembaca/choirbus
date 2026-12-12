@@ -44,7 +44,7 @@ FINGERPRINT_ENV = "CB_SETTINGS_FINGERPRINT"
 ANSWER_ENTRY = "served_answer"
 CONFIRMED_ENTRY = "served_confirmed"
 # the five served values outside the fingerprint: followed at the next start, named in `changed`
-OTHERS = tuple(n for n in served.SERVED if n not in served.FINGERPRINTED)
+OTHERS = tuple(n for n in served.SERVED if n not in served.FINGERPRINTED and n not in served.OLD_LABELS)
 TLS_ONLY = dnsfp.TLS_ONLY
 LOOKUP_PAUSES = (1.0, 2.0)  # the TXT lookup is tried 3 times at a start: pauses between the tries
 LOOKUP_STEP = ("restart the session; the lookup is tried 3 times at each start; an operator can "
@@ -276,7 +276,9 @@ def _changed(values: Mapping[str, str], before: Any, names: tuple[str, ...]) -> 
     """Which of the five others changed since the last start; none without a record."""
     if not isinstance(before, dict):
         return ()
-    return tuple(n for n in names if values.get(n, "") != str(before.get(n, "")))
+    # by the host's setting, whichever label carried it: a host before 0.118.0 stored the old labels
+    # of the two renamed in #815, and a console before it still serves only those
+    return tuple(n for n in names if served.value_of(values, n) != served.value_of(before, n))
 
 
 def _save(store: keystore.HostFile, state: State, got: _Got, others: dict[str, str],
@@ -323,7 +325,7 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     before = confirmed.get("others")
     state.changed = _changed(values, before, names)
     others = {str(k): str(v) for k, v in before.items()} if isinstance(before, dict) else {}
-    others.update({n: values.get(n, "") for n in names})
+    others.update({n: served.value_of(values, n) for n in names})
     _save(store, state, got, others, corral)
 
 

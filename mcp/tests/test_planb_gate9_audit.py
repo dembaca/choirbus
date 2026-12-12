@@ -453,7 +453,7 @@ async def switched(
     for name, value in (
         ("CB_NATS_HOMES", " ".join(CHANNELS)),
         ("CB_MM_CHAT_URL", CHAT),
-        ("CB_MM_CHANNEL", LOBBY),
+        ("CB_AGENT_LOBBY", LOBBY),
         ("CB_MM_TEAM", "agents"),
         ("CB_RESPONSIBLE_HUMAN", "dembaca"),
         ("CB_TRUSTED_HUMANS", "dembaca"),

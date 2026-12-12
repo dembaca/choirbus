@@ -38,13 +38,17 @@ PKG = "choirbus"
 TAG_PKG = "mattermost_ai_agent_bus"  # the old name, on purpose
 SRC = Path(__file__).resolve().parents[1] / "src" / PKG
 TESTDATA = Path(__file__).parent / "testdata"
-FETCH = "git fetch origin tag v0.108.0 tag v0.109.0 tag v0.111.0 tag v0.112.0 --no-tags"
+FETCH = ("git fetch origin tag v0.108.0 tag v0.109.0 tag v0.111.0 tag v0.112.0 tag v0.114.0 tag v0.117.0 "
+         "--no-tags")
 
 
 def tag_pkg(tag: str) -> str:
     """The package's directory at `tag`: `choirbus` since the rename (0.111.0), before it the
     old name."""
-    return PKG if tag in RENAMED_HOSTS else TAG_PKG
+    if tag in RENAMED_HOSTS:
+        return PKG
+    parts = tag.lstrip("v").split(".")
+    return PKG if len(parts) == 3 and all(p.isdigit() for p in parts) and tuple(map(int, parts)) >= (0, 111, 0) else TAG_PKG
 
 
 def reprove(test: str) -> str:

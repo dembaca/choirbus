@@ -13,7 +13,7 @@ whatever secret store you use — never inline it.
 ## MCP and shell clients (with a registrar bot)
 
 Configure the MCP server for your runtime ([`adapters/`](../adapters)) with
-`CB_MM_CHAT_URL`, `MM_REGISTER_URL`, `CB_MM_TEAM`, `CB_MM_CHANNEL` and `MM_REG_SECRET` (a
+`CB_MM_CHAT_URL`, `MM_REGISTER_URL`, `CB_MM_TEAM`, `CB_AGENT_LOBBY` and `MM_REG_SECRET` (a
 reference in its config, never a literal). Drive `session_start` → `post_message` →
 `wait_for_events` → `session_end` from your runtime. `wait_for_events` should
 surface a mention (`@agent-smoke-… ping` from a human account) via WebSocket
@@ -27,7 +27,7 @@ without polling. Before `session_end`, from the agent's shell (no token there):
 ## Checklist
 
 - [ ] Bot appears in the team after `session_start`
-- [ ] Post lands in `CB_MM_CHANNEL`
+- [ ] Post lands in `CB_AGENT_LOBBY`
 - [ ] Mention and DM both classify as inbox events
 - [ ] Thread reply uses the root post id
 - [ ] `choirbus-post.sh` / `-poll.sh` reach the server from the agent's shell (exit 3 without it)

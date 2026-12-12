@@ -35,7 +35,7 @@ CB_TRUSTED_HUMANS = "you"       # whose yes counts for your agents
 These three are the main path: the server fetches the rest of the settings from the
 console and checks them against the fingerprint at every start
 ([the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
-Add `CB_NATS_CA_FILE` where your NATS certificate needs one, and `CB_MM_PROJECT_CHANNEL`
+Add `CB_NATS_CA_FILE` where your NATS certificate needs one, and `CB_AGENT_HOMES`
 per project when it is not the installation's default.
 
 `tool_timeout_sec = 600` does not lengthen a single call past 60 s: in Vibe 3.2.0 the model

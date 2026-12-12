@@ -570,7 +570,7 @@ def _instructions() -> str:
         + "The cli/ scripts (bus_info.cli) are clients "
         "of this server; your shell holds no token (RT-6.17). "
         + "Posts go to your home; guest channels wake you only by mention or your "
-        "threads, the lobby (CB_MM_CHANNEL, not your home) also by @channel or to all "
+        "threads, the lobby (CB_AGENT_LOBBY, not your home) also by @channel or to all "
         "(RT-6.22). Announce yourself with announce(). "
         "Answer a post from the bus in its thread, never only in your terminal (RT-6.2); "
         "once your result is on the bus, your closing terminal reply is one sentence saying what you posted where. "
@@ -936,13 +936,10 @@ async def _my_id(client: ChatPort) -> str:
 async def _posted(client: ChatPort, post: Post) -> None:
     """The bot's own post is handled (RT-6.2): the read watermark passes it,
     unless the inbox holds (or, unconnected, may have missed) an older message
-    there still to be collected. Mattermost counts it unread for the bot, in a
-    DM as an unread DM; its display is cleaned up as well. Every post of the
-    server's own goes through here, the permission prompts and their verdicts
-    too (RT-6.13)."""
+    there still to be collected. Every post of the server's own goes through
+    here, the permission prompts and their verdicts too (RT-6.13)."""
     if _inbox is not None:
         _inbox.handled(post)
-        await _inbox.view(post.channel_id)
 
 
 
@@ -1523,7 +1520,7 @@ def _off_how(client: BusClient | None = None) -> str:
         return LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
-    return ("list the session's channels in CB_MM_PROJECT_CHANNEL and CB_NATS_HOMES and join a "
+    return ("list the session's channels in CB_AGENT_HOMES and CB_NATS_HOMES and join a "
             "console (/choirbus:join); no Mattermost bot registers since 0.118.0 (ADR-032)")
 
 
@@ -2404,7 +2401,7 @@ async def post_message(
     message: str, channel_id: str = "", root_id: str = "", to: str = "", kind: str = "",
     channel: str = "", props: dict[str, Any] | None = None, files: list[str] | None = None,
 ) -> str:
-    """Create a post, in your home (first CB_MM_PROJECT_CHANNEL entry, else CB_MM_CHANNEL) when channel_id and channel are empty.
+    """Create a post, in your home (first CB_AGENT_HOMES entry, else CB_AGENT_LOBBY) when channel_id and channel are empty.
 
     channel_id: the id, or the ~name of your home, a guest channel or the lobby
 

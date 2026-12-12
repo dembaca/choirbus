@@ -144,8 +144,8 @@ MCP server beyond the quick start:
 | `CB_MM_STATS_CHANNEL` | `off` switches the session's overhead counting off; any other value keeps it on, published on NATS and shown on the console's stats page ([measuring the coordination overhead (RT-6.9)](docs/arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)). Since 0.110.0 no session posts to or reads the channel it names (default `agents-stats`); only the login service's STATS import reads it |
 | `CB_CHANNEL_PUSH` | Claude Code's channel mode: `1` on, `0` off; unset, the server looks for the channel flag on Claude Code's command line ([adapters/claude.md](adapters/claude.md#channel-mode-research-preview)) |
 
-Guest channels and the lobby: the first `CB_MM_PROJECT_CHANNEL` entry is the agent's
-home, further entries are guest channels, and `CB_MM_CHANNEL` is the lobby when it is
+Guest channels and the lobby: the first `CB_AGENT_HOMES` entry is the agent's
+home, further entries are guest channels, and `CB_AGENT_LOBBY` is the lobby when it is
 not the home; an agent talks in all of them but is woken outside its home only when
 addressed ([guest channels (RT-6.22)](docs/arc42/06-runtime-view.md#622-guest-channels)).
 Without a project channel the lobby is the agent's home.

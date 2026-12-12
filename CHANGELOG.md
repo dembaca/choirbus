@@ -69,6 +69,15 @@ For the release entry (`Needs:` lines go there, not here):
 
 ### Changed
 
+- **`CB_AGENT_HOMES` and `CB_AGENT_LOBBY` replace `CB_MM_PROJECT_CHANNEL` and `CB_MM_CHANNEL`** (#815): the
+  names spoke of Mattermost, channels and projects, none of which the core bus has; a session's homes are a
+  list (the first entry is the home, the others are guest homes) and the lobby is one name. The old
+  `CB_MM_` names are read until 0.120.0 with a notice (a grace release, `docs/env-names.md`); the `MM_`
+  spellings stay refused since 0.106.0. A console serves both labels until then, so a host before
+  0.118.0 keeps its home and lobby, and the console's own `CB_CONSOLE_SERVE_MM_CHANNEL` and
+  `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` become `CB_CONSOLE_SERVE_AGENT_LOBBY` and
+  `CB_CONSOLE_SERVE_AGENT_HOMES` (the old ones read until 0.120.0 too). The `_ID` pair
+  (`CB_MM_CHANNEL_ID`, `CB_MM_PROJECT_CHANNEL_ID`) is not renamed.
 - **The hosts write no status, header or emoji call to Mattermost, and read no switch or pinned post** (ADR-032
   point 1, #831, package B2b-2): `lease` shows the status only through the presence the bridge shows
   (`status_mirrored`) and sends the header line only to the bridge (`_to_bridge`); the direct header write

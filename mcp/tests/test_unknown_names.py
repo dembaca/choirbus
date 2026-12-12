@@ -8,7 +8,7 @@ from choirbus import config, hookapi, lease, server
 
 def test_a_wrong_prefix_gets_the_swap():
     assert config.unknown_names({"CB_PROJECT_CHANNEL": "agents"}) == [
-        "unknown setting CB_PROJECT_CHANNEL (did you mean CB_MM_PROJECT_CHANNEL?)"]
+        "unknown setting CB_PROJECT_CHANNEL (did you mean CB_AGENT_HOMES?)"]
 
 
 def test_the_swap_works_the_other_way():
@@ -63,7 +63,7 @@ def test_bus_info_off_the_bus_carries_the_warning(monkeypatch):
     monkeypatch.setattr(server, "_client", None)
     monkeypatch.setenv("CB_PROJECT_CHANNEL", "agents")
     out = json.loads(asyncio.run(server.bus_info()))
-    assert "unknown setting CB_PROJECT_CHANNEL (did you mean CB_MM_PROJECT_CHANNEL?)" in out["warning"]
+    assert "unknown setting CB_PROJECT_CHANNEL (did you mean CB_AGENT_HOMES?)" in out["warning"]
 
 
 def test_a_home_outside_the_nats_homes_says_why(monkeypatch):

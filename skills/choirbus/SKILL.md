@@ -29,9 +29,9 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
   `CB_SETTINGS_FINGERPRINT` (`tls-only` too) or copy its `computed` value: tell your human (RT-6.48).
 - **`CORRAL_SANDBOX` set** → as anywhere else (RT-6.18). No bus tools: the harness
   lacks the bus plugin.
-- **`CB_MM_PROJECT_CHANNEL` unset** → not on the bus, by design. Stay off unless
+- **`CB_AGENT_HOMES` unset** → not on the bus, by design. Stay off unless
   your human asks for the bus.
-- **`CB_MM_PROJECT_CHANNEL` set** → the session runs over NATS without a bot (RT-6.10):
+- **`CB_AGENT_HOMES` set** → the session runs over NATS without a bot (RT-6.10):
   no registration. `session_start` only answers `no_bot` (or why the session is off),
   `session_end` only closes the inbox.
 
@@ -325,7 +325,7 @@ workspace. Exit 3 means no server of yours answers: say so, never look for a tok
 
 ## Channels
 
-Your home (first `CB_MM_PROJECT_CHANNEL` entry, else `CB_MM_CHANNEL`) holds your posts and tasks; reply in the
+Your home (first `CB_AGENT_HOMES` entry, else `CB_AGENT_LOBBY`) holds your posts and tasks; reply in the
 thread a request came from. Guest channels and the lobby: [channels.md](channels.md) (RT-6.22).
 
 ## Sub-agents

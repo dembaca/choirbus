@@ -176,7 +176,7 @@ confirmation, in interactive sessions only. Under corral the channel flag goes a
 `session_start`, `session_end`, `get_me`, `post_message`, `reply_in_thread`,
 `ask_human`, `resolve_ask`, `get_thread`, `get_file`, `list_recent`, `wait_for_events`.
 
-Posts go to the home (the first `CB_MM_PROJECT_CHANNEL` entry, otherwise `CB_MM_CHANNEL`), or to a
+Posts go to the home (the first `CB_AGENT_HOMES` entry, otherwise `CB_AGENT_LOBBY`), or to a
 guest channel or the lobby by name; what wakes the agent where is
 [RT-6.22](../docs/arc42/06-runtime-view.md#622-guest-channels). Reply with `reply_in_thread`.
 

@@ -789,10 +789,10 @@ export const HOST_REFUSED = "No bus in this session: the bus server it reaches a
 // with the reason, so the call never reaches the bus server.
 export const REFUSAL_TOOL = "choirbus_not_in_this_session"
 
-// What the bound session is told when its bot is another than the one it had
+// What the bound session is told when its bus name is another than the one it had
 // (RT-6.20 step 3): the name changed, nothing else carries over.
 export function renamedText(old: string, now: string): string {
-  return `Your bus bot changed for this OpenCode session: @${old} → @${now}. Nothing carries over from @${old} ` +
+  return `Your bus name changed for this OpenCode session: @${old} → @${now}. Nothing carries over from @${old} ` +
     `(threads, asks, trust): say so in your next HELLO (announce) if others knew you as @${old}.`
 }
 
@@ -1199,8 +1199,8 @@ export async function setup(ctx: Plugin.Context) {
     await checkBot(id)
   }
 
-  // The bot of the bound session, once per setup: another than the one it had
-  // before (a new registration after a restart) is said in the session, old →
+  // The name of the bound session, once per setup: another than the one it had
+  // before (a new login after a restart) is said in the session, old →
   // new; no trust carries over (RT-6.20 step 3, #119).
   const checkBot = async (id: string) => {
     if (botChecked) return
@@ -1214,7 +1214,7 @@ export async function setup(ctx: Plugin.Context) {
       if (old && old !== now) {
         const text = renamedText(old, now)
         await inject("other", text)
-        await send(id, text, "context", "Choirbus: your bot changed")
+        await send(id, text, "context", "Choirbus: your name changed")
       }
       bots[id] = { username: now, at: Date.now() }
       for (const [k, v] of Object.entries<any>(bots)) if (Date.now() - Number(v?.at || 0) > 30 * 86400_000) delete bots[k]
