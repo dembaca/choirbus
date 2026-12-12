@@ -173,9 +173,10 @@ async def test_without_a_bot_mattermost_calls_fail_with_the_reason() -> None:
         await adapter.session_start("x")
 
 
-async def test_with_a_bot_the_old_error_is_unchanged() -> None:
+async def test_without_a_token_the_adapter_says_no_bot() -> None:
+    """ADR-032 (#831): an adapter without a token says there is no bot, never to register one."""
     adapter = MattermostAdapter(base_url="https://mm.example")
-    with pytest.raises(RuntimeError, match=r"bot token required \(outside a corral sandbox: session_start or CB_MM_BOT_TOKEN\)"):
+    with pytest.raises(RuntimeError, match=r"no Mattermost bot: a session runs over NATS alone since 0\.118\.0"):
         adapter._auth_headers()
 
 
