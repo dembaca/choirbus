@@ -3,7 +3,7 @@ against a real nats-server (CB_TEST_NATS=1, CB_NATS_SERVER or on PATH; skipped w
 
 Gate 16 of docs/plan-b-piece-14.md asks for the phase 4 and phase 5 rows again with no agent
 holding a Mattermost token. Each test here runs the fully switched session of the gate 9 audit
-(test_planb_gate9_audit.switched: the real MattermostAdapter with every method and wire request
+(test_planb_gate9_audit.switched: a session without any Mattermost client, every wire request
 recorded and refused, every plan B piece in every channel's record): no bot when every channel
 and piece runs over NATS (RT-6.18 step 13), its login, the crown over NATS between sessions
 without a bot and in a mixed home, and its hand-over at a hard stop (RT-6.38), an ask and its
@@ -135,7 +135,6 @@ async def test_no_bot_is_needed_and_session_start_registers_none(flip: Any, rig:
     """RT-6.18 step 13: plan B is the only plan (ADR-032): no bot, and session_start
     registers none, whatever plan B record an older login service still writes."""
     assert nobot.held() and not nobot.has_bot(flip.port)
-    assert flip.chat.token is None
     out = json.loads(await server.session_start("flip"))
     assert out["registered"] is False and "no Mattermost bot" in out["no_bot"]
     await rig.admin.publish("presence.planb.guest.v1", json.dumps(
@@ -154,7 +153,6 @@ async def test_the_login_gives_the_session_its_nats_name_and_no_mattermost_token
     assert bus is not None and bus.connected and bus.name == name
     me = json.loads(await server.get_me())
     assert me["id"] == name and await identity.self_key(flip.client) == name
-    assert flip.chat.token is None and flip.chat.session is None
     assert flip.chat.attempts == [] and not flip.direct
 
 

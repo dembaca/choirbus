@@ -6,7 +6,7 @@ The session of a row is the state after the flip (plan B piece 14c-2c, which del
 `nobot.CROWN_NEEDS_BOT`, so `nobot.hold` is a decision the session may take): a real nats-server
 (CB_TEST_NATS=1, CB_NATS_SERVER or on PATH, as the rig of test_natsbus.py) whose presence
 records carry every piece for the home, the guest channel and the lobby, and a chat side that
-is the real MattermostAdapter - any method that would leave the process records the attempt
+is no Mattermost client at all since ADR-032 - a request that would leave the process records the attempt
 and raises what the token-less adapter raises - behind two wire guards: every httpx request
 to the chat URL and the WebSocket dial are recorded and refused, so a path that bypasses the
 adapter's own methods (adopt_sync, the stale-session reap, a WebSocket) cannot pass unheard.
@@ -26,7 +26,6 @@ import asyncio
 import base64
 import contextlib
 import hashlib
-import inspect
 import json
 import os
 import subprocess
@@ -59,13 +58,11 @@ from choirbus import (
     identity,
     lease,
     mandate,
-    mattermost_ws,
     nobot,
     ownpost,
     server,
     stats,
 )
-from choirbus.client import MattermostAdapter
 from choirbus.model import FileInfo
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import Message, NatsSettings, encode
@@ -106,80 +103,14 @@ def shell_clients() -> list[str]:
 # --- the chat of the audit: the real adapter, every wire call recorded and refused ------------
 
 
-# What the audit leaves as the adapter's own: the local guards of a session without a bot
-# (they raise or short-circuit without a request, exactly as at run time: session_end's
-# nobot text, shutdown and keep without a token), the pure helpers and the reads from
-# configuration. Everything else would leave the process with a token and is wrapped: the
-# attempt is recorded, then the token-less adapter's own error is raised. adopt_sync and
-# reap_stale_sessions stay real (their own httpx clients are caught by the wire guard below,
-# so their session-file reads run as at a real start).
-_LOCAL = frozenset(
-    {
-        "from_env",
-        "close",
-        "session_end",
-        "shutdown_sync",
-        "keep_sync",
-        "adopt_sync",
-        "reap_stale_sessions",
-        "trusted_humans",
-        "with_links",
-        "dm_partner",
-        "attestations_url",
-        "modes_url",
-        "mandates_url",
-        "debug_url",
-        "forget_guests",
-    }
-)
+class AuditChat:
+    """What the audit records of Mattermost: with the adapter gone (ADR-032) a session has no
+    Mattermost client at all, so what is left to record is a request that leaves the process
+    by any other path (a shell client, a stray httpx call): `attempts` names them (the wire
+    guards below). A row fails when its work reaches Mattermost at all."""
 
-
-class AuditChat(MattermostAdapter):
-    """Mattermost as the audit needs it: the real adapter - a session without a bot behaves
-    byte for byte as at run time, the same local guards, the same errors - with every request
-    that would leave the process recorded in `attempts` and refused with the error the
-    token-less adapter raises (client.MattermostAdapter._auth_headers). A row fails when its
-    work reaches Mattermost at all; `attempts` names the methods and wire requests that did."""
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
+    def __init__(self) -> None:
         self.attempts: list[str] = []
-
-    def refused(self, name: str, async_: bool) -> Callable[..., Any]:
-        if async_:
-
-            async def fn(self: AuditChat, *args: Any, **kwargs: Any) -> Any:
-                self.attempts.append(name)
-                raise RuntimeError(
-                    self.no_bot
-                    or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)"
-                )
-        else:
-
-            def fn(self: AuditChat, *args: Any, **kwargs: Any) -> Any:
-                self.attempts.append(name)
-                raise RuntimeError(
-                    self.no_bot
-                    or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)"
-                )
-
-        fn.__name__ = name
-        return fn
-
-
-for _name, _member in list(vars(MattermostAdapter).items()):
-    if (
-        _name.startswith("_")
-        or _name in _LOCAL
-        or isinstance(_member, property)
-        or not callable(_member)
-    ):
-        continue
-    setattr(
-        AuditChat,
-        _name,
-        AuditChat.refused(AuditChat, _name, inspect.iscoroutinefunction(_member)),
-    )
 
 
 @pytest.fixture
@@ -535,15 +466,7 @@ async def switched(
     bridge = Bridge(rig.admin)
     await bridge.start()
 
-    chat = AuditChat(
-        base_url=CHAT,
-        token=None,
-        register_url=f"{CHAT}/register/v1/agents",
-        team_name="agents",
-        channel_name=LOBBY,
-        project_channel_name=HOME,
-        guest_channel_names=(GUEST,),
-    )
+    chat = AuditChat()
     direct: list[str] = []
     rec_server = await asyncio.start_server(
         lambda r, w: _record_chat(direct, r, w), "127.0.0.1", 0
@@ -576,11 +499,6 @@ async def switched(
     monkeypatch.setattr(httpx.Client, "send", send)
     monkeypatch.setattr(httpx.AsyncClient, "send", async_send)
 
-    async def no_ws(*args: Any, **kwargs: Any) -> Any:
-        chat.attempts.append("wire:websocket")
-        raise RuntimeError("the audit refuses the Mattermost WebSocket")
-
-    monkeypatch.setattr(mattermost_ws, "ws_connect", no_ws)
     # A shell client's own process cannot be patched: its chat URL is the recording server.
     monkeypatch.setenv("CB_MM_CHAT_URL", f"http://127.0.0.1:{rec_port}")
 
@@ -806,8 +724,7 @@ async def _(a: Audit) -> None:
     refused = json.loads(out[0])["refused"]
     assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw (a "
                        "post that carries only a file count names no ids: the bridge is older, "
-                       "or its file handler is not wired); a session without a bot reads no "
-                       "Mattermost file")
+                       "or its file handler is not wired); no file is read from Mattermost")
 
 
 @row("attach_to_dm")
