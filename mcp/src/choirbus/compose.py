@@ -303,15 +303,13 @@ async def start_nats(client: object) -> None:
 
 def _keep_state_key(client: object, port: NatsPort) -> None:
     """The bus has the session's NATS name: key the kept state by it and copy the files keyed
-    by the bot id once (RT-6.2, plan B piece 2b), before the first read. Nothing with the
-    switch off. port.start returns once the bus has read plan B's switches (planb.known), or
-    after SWITCH_WAIT_SEC with them counted off, so the switch read here is the records'.
-    Never raises: the state stays keyed by the bot id."""
+    by the bot id once (RT-6.2, plan B piece 2b), before the first read. Never raises: the
+    state stays keyed by the bot id."""
     from . import session_file
 
     try:
         name, home = port.own_name(), port.home_name()
-        if not name or not home or not bool(home):
+        if not name or not home:
             return
         # The copy comes before the key is latched (piece 14c-1): a hook that learns the
         # name appends its counters to a file that holds the bot id's already.

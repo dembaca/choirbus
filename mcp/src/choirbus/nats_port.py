@@ -26,11 +26,11 @@ the id, and raises when none comes.
 
 What goes over NATS, in a NATS home's channel: every post, but the ask for a human
 (kind ask) and a post with files, which are for people and go to Mattermost. With plan B
-piece 6 on in the home (`planb.on(6, home)`, RT-6.11) the ask goes over NATS too, its card,
+piece 6 on in the home (always on (ADR-032), RT-6.11) the ask goes over NATS too, its card,
 alternatives and mentioned username as the flat props `ask_card`, `ask_answers` and `ask_to`
 (ask_wire), and the bridge posts it for people with that one mention; its reminders carry
 `ask_to` alike, and people's answers come back as their events (RT-6.42). With plan B
-piece 7 on in a channel (`planb.on(7, channel)`, RT-6.42 step 13) a reply in a person's
+piece 7 on in a channel (always on (ADR-032), RT-6.42 step 13) a reply in a person's
 Mattermost thread and a reaction on a Mattermost post go over NATS too, naming the post by its
 Mattermost id (`mm_root`, `mm_ref`), only while the bridge's fresh signal names piece 7; the
 bridge checks the post is in that channel and writes the reply or reaction there. The
@@ -94,7 +94,7 @@ this session takes that channel's people from NATS only and drops Mattermost's e
 people there (`skip`: a post or reaction by an account that is no bot, not a webhook or
 system post); without one it reads them on Mattermost as before, and NATS's are dropped.
 When the signal runs out, Mattermost is read from the channel's last people event on
-(`check_people`). With plan B piece 11 on for the channel (`planb.on(11, channel)`, RT-6.42
+(`check_people`). With plan B piece 11 on for the channel (always on (ADR-032), RT-6.42
 step 12) nothing of its people is read on Mattermost, whatever the signal: no catch-up, and
 Mattermost's events of people there are dropped as while switched; without a fresh signal its
 people are not heard until the bridge carries the channel again, and bus_info says so
@@ -667,7 +667,6 @@ def _since_from_read_mark(uid: str, channels: set[str]) -> dict[str, tuple[int, 
 
 
 CHANNEL_RECORD_WAIT_SEC = 20.0  # how long resolve waits for the credential's channel record (piece 1)
-SWITCH_WAIT_SEC = 20.0  # how long the start waits for the bus to have read plan B's switches
 NOTICE_KEY_MAX = 64  # notices remembered as told, per server
 NOTICE_SAME_SEC = 30 * 60.0  # the block: the same kind, id and verdict is one DM
 
@@ -947,12 +946,12 @@ class NatsPort:
         self._up = True  # the caller brings it up
 
     def _dm_on(self) -> bool:
-        """Whether this home runs plan B's agent DMs over NATS (piece 3): `planb.on(3, home)`,
+        """Whether this home runs plan B's agent DMs over NATS (piece 3): always on (ADR-032),
         off while the switch (piece 1) is not there. Stated in every presence this agent
         sends, and read on every send of a DM and every DM event; a switch that cannot be read
         counts as off, so nothing leaves Mattermost by doubt."""
         try:
-            return bool(self._s.home) and bool(bool(self._s.home))
+            return bool(self._s.home) and True
         except Exception as exc:  # noqa: BLE001 — in doubt off: agent DMs stay on Mattermost
             log.info("nats: the DM switch was not read (%s): agent DMs stay on Mattermost",
                      type(exc).__name__)
@@ -984,7 +983,7 @@ class NatsPort:
         while True:
             try:
                 # The channel ids are read after the bus is up (below): plan B's switch for
-                # them (piece 1) is read from the bus's records (planb.known).
+                # them (piece 1) is read from the bus's records (always, ADR-032).
                 if owner is None:
                     owner = await _owner_of(login)
                 # #213: the cursor a killed session left is the read mark's NATS lane — the
@@ -1021,16 +1020,10 @@ class NatsPort:
                 await bus.start()
                 try:  # a start that fails from here stops its bus: the retry starts the only one
                     self._up = True
-                    await self._wait_switch()
-                    if self._piece1():
-                        await self.resolve()  # the channel record of the credential (RT-6.39 step 6)
-                        work = self.work_channel_name.lower()
-                        if not self.home_id and work in self._homes:
-                            self.home_id = (await self.resolve()).get(work, "")
-                    else:  # the switch is read now (or counts as off): Mattermost's ids as before
-                        await self.resolve()
-                        if not self.home_id:
-                            await self._read_home_id()
+                    await self.resolve()  # the channel record of the credential (RT-6.39 step 6)
+                    work = self.work_channel_name.lower()
+                    if not self.home_id and work in self._homes:
+                        self.home_id = (await self.resolve()).get(work, "")
                 except BaseException:
                     await bus.stop()
                     raise
@@ -1078,15 +1071,6 @@ class NatsPort:
     def _card(self) -> natsbus.PresenceCard | None:
         """The card's data for the bus's next presence: card_source's, read now."""
         return self.card_source(self.home_id) if self.card_source is not None else None
-
-    async def _read_home_id(self) -> None:
-        """home_id: the work channel's id, for the last post the presence states (RT-6.37
-        step 6). Never raises: unread, the presence states no last post."""
-        try:
-            self.home_id = await self.work_channel_id()
-        except Exception as exc:  # noqa: BLE001 — a card's field, never a reason not to start
-            log.info("nats: the home's id not read (%s): no last post in the presence",
-                     type(exc).__name__)
 
     async def work_channel_id(self) -> str:
         """The work channel's id: the channel directory's (piece 1, RT-6.39 step 6), no
@@ -1632,25 +1616,6 @@ class NatsPort:
         """Whether any home takes its channel ids from the channel directory (RT-6.39 step 6)."""
         return any(bool(name) for name in self._homes)
 
-    def _switch_known(self) -> bool:
-        """Whether plan B's switches are read (planb.known), or the bus this port uses has
-        read its presence records (a bus that attaches no source counts once it is up)."""
-        if True:
-            return True
-        bus = self._bus
-        return self._up and bus is not None and bool(getattr(bus, "synced", True))
-
-    async def _wait_switch(self) -> None:
-        """After the bus is up: wait up to SWITCH_WAIT_SEC for the switches to be read. One
-        not read by then counts as off (the old path), and resolve keeps no id until it is."""
-        loop = asyncio.get_running_loop()
-        end = loop.time() + SWITCH_WAIT_SEC
-        while not self._switch_known():
-            if loop.time() >= end:
-                log.warning("nats: plan B's switches were not read within %.0f s: off until they are",
-                            SWITCH_WAIT_SEC)
-                return
-            await asyncio.sleep(0.05)
     def _piece2(self) -> bool:
         """Whether any home takes its roster, links and account names from NATS (plan B piece 2,
         RT-6.37 step 6)."""
@@ -1661,7 +1626,7 @@ class NatsPort:
         11): a home, or a guest or the lobby over NATS (piece 12, RT-6.22 step 7), read as a
         home is (#430). Off before the switches are read, as for every piece: Mattermost's reads
         then (none for a guest or the lobby over NATS)."""
-        return channel in self._channels() and self._switch_known() and bool(channel)
+        return channel in self._channels() and bool(channel)
 
     def _note_mm(self, post_id: str, channel: str) -> None:
         """Keep a Mattermost post id's channel (a name, or a DM's id no home has), so its
@@ -1978,17 +1943,13 @@ class NatsPort:
 
     async def resolve(self) -> dict[str, str]:
         """Channel name -> Mattermost id of the NATS homes, read once. With plan B piece 1 on
-        for a home (planb.on(1, home), RT-6.39 step 6) its id is the directory's, from the
+        for a home (always on, ADR-032, RT-6.39 step 6) its id is the directory's, from the
         credential's channel record, and no Mattermost call is made for it. A home the login
         service closed (RT-6.50 step 8) is left out, and the ids are read again once the
         closed homes change (a lift: the home is granted again at the next credential)."""
         shut = self._shut()
         if self._ids is not None and shut == self._ids_shut:
             return self._ids
-        if not self._switch_known():
-            # The switch is not read yet (the bus is not up, or has not read its records):
-            # Mattermost's ids are not kept, since the directory's may be the ones to use.
-            return await self._read_ids(shut)
         async with self._resolving:
             if self._ids is None or shut != self._ids_shut:
                 ids = await self._read_ids(shut)
@@ -2003,7 +1964,7 @@ class NatsPort:
 
     async def _read_ids(self, shut: frozenset[str] = frozenset()) -> dict[str, str]:
         """The homes' ids, then those of the guests and the lobby that run over NATS (plan B
-        piece 12, RT-6.22 step 7: `planb.on(12, channel)`), from the credential's channel record
+        piece 12, RT-6.22 step 7: always on (ADR-032)), from the credential's channel record
         alone. One of those the record names no id for is left out and kept in _closed_read:
         not reachable, and no Mattermost read for it. A closed home (`shut`, RT-6.50 step 8) is
         left out: the credential grants it to no one, so no plan B switch of it comes, and the
@@ -2649,7 +2610,7 @@ class NatsPort:
         the NATS name of the recipient the message went to over the bus's own subject
         `<bus>.dm.<recipient>.<sender>`, and '' when the caller keeps the Mattermost DM.
 
-        Over NATS when this home runs agent DMs over NATS (the switch `planb.on(3, home)`) and
+        Over NATS when this home runs agent DMs over NATS (the switch always on (ADR-032)) and
         the recipient names that too in its presence, or (RT-6.36 step 7) when this sender has
         no Mattermost path of its own - no bot here, or none the recipient's presence names -
         and the recipient says it reads its DM lane. The two are linked either way: the username
@@ -2961,8 +2922,6 @@ class NatsPort:
             self._dispatch(ev, "")
             return
         try:
-            if ev.where not in self._homes and self._ids is None:
-                await self._wait_switch()  # a guest's or the lobby's: by its switch (piece 12)
             ids = await self.resolve()
         except Exception as exc:  # noqa: BLE001
             log.warning("nats: dropped a message of ~%s: its channel is not known (%s)",
@@ -4877,28 +4836,28 @@ class NatsPort:
 
     def _piece6(self, home: str) -> bool:
         """Whether the NATS home `home` runs plan B's asks over NATS (piece 6, RT-6.11):
-        `planb.on(6, home)`. A switch that cannot be read counts as off: the old path."""
+        always on (ADR-032)."""
         try:
-            return bool(home) and home in self._homes and bool(bool(home))
+            return bool(home) and home in self._homes and True
         except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
             log.info("nats: the asks switch was not read (%s): the old path", type(exc).__name__)
             return False
 
     def _piece7(self, channel: str) -> bool:
         """Whether replies to and reactions on people's posts in `channel`, one of this session's
-        NATS channels, go over NATS (plan B piece 7, RT-6.42 step 13): `planb.on(7, channel)`. A
+        NATS channels, go over NATS (plan B piece 7, RT-6.42 step 13): always on (ADR-032). A
         switch that cannot be read counts as off: the old path."""
         try:
-            return bool(channel) and channel in self._channels() and bool(bool(channel))
+            return bool(channel) and channel in self._channels() and True
         except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
             log.info("nats: the replies switch was not read (%s): the old path", type(exc).__name__)
             return False
 
     def _piece11(self, channel: str) -> bool:
         """Whether the channel takes its people from NATS alone (plan B piece 11, RT-6.42 step 12):
-        `planb.on(11, channel)`. A switch that cannot be read counts as off: the old path."""
+        always on (ADR-032)."""
         try:
-            return bool(channel) and bool(bool(channel))
+            return bool(channel) and True
         except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
             log.info("nats: the people switch was not read (%s): the old path", type(exc).__name__)
             return False
@@ -4913,10 +4872,10 @@ class NatsPort:
 
     def _piece4(self) -> bool:
         """Whether this home takes every check of a trusted human and every agent's owner from
-        the login service (plan B piece 4): `planb.on(4, home)`. A switch that cannot be read
+        the login service (plan B piece 4): always on (ADR-032). A switch that cannot be read
         counts as off: the old path, the Mattermost ids and the bots' descriptions."""
         try:
-            return bool(self._s.home) and bool(bool(self._s.home))
+            return bool(self._s.home) and True
         except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
             log.info("nats: the trust switch was not read (%s): the old path", type(exc).__name__)
             return False
@@ -5318,10 +5277,10 @@ class NatsPort:
     # --- plan B piece 10: permission prompts by DM over the bridge (RT-6.13 step 7) -------
     def piece10(self) -> bool:
         """Whether this home relays tool permission prompts over the bridge (plan B piece 10,
-        RT-6.13 step 7): `planb.on(10, home)`. A switch that cannot be read counts as off: the
+        RT-6.13 step 7): always on (ADR-032). A switch that cannot be read counts as off: the
         old path, the Mattermost DM."""
         try:
-            on = bool(self._s.home) and bool(bool(self._s.home))
+            on = bool(self._s.home) and True
         except Exception as exc:  # noqa: BLE001 — in doubt off; permission_undecided says so
             log.info("nats: the permission switch was not read (%s)", type(exc).__name__)
             return False
@@ -5331,12 +5290,12 @@ class NatsPort:
 
     def permission_undecided(self) -> bool:
         """Piece 10 reads off, but the session cannot tell it is off (RT-6.13 step 7): the plan B
-        records are not read yet (planb.known), or the switch read on earlier in this session
+        records are not read yet (always, ADR-032), or the switch read on earlier in this session
         (a record that went stale, or was switched off since), or the bus holds a record for the
         home naming piece 10 that went stale (2 h) before this session read it on. Then a prompt
         stays in the terminal: never the Mattermost DM for want of a reading."""
         try:
-            if self._piece10_seen or not True:
+            if self._piece10_seen:
                 return True
             bus = self._bus
             held = getattr(bus, "planb_held", None) if bus is not None else None
