@@ -20,7 +20,6 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 func ctx(t *testing.T) context.Context {
@@ -71,22 +70,23 @@ type env struct {
 
 func setup(t *testing.T, cfg Config) *env {
 	t.Helper()
-	return setupWith(t, cfg, testrealm.NewChat("alice", "bob", "carol", "mal"), &fakeMM{})
+	return setupWith(t, cfg, testrealm.NewChat("alice", "bob", "carol", "mal"))
 }
 
-func setupWith(t *testing.T, cfg Config, chat *testrealm.Chat, src Source) *env {
+func setupWith(t *testing.T, cfg Config, chat *testrealm.Chat) *env {
 	t.Helper()
 	realm := testrealm.New(t)
-	v := realm.Verifier(chat)
+	v := realm.Verifier()
 	store := newStore(t)
 	cfg.AdminGroup = testrealm.Group
-	h, err := New(cfg, v, store, src)
+	cfg.MemberGroup = testrealm.MemberGroup
+	h, err := New(cfg, v, store)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	other := func(c jwt.MapClaims) { c["groups"] = []string{"other"} }
+	other := func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} }
 	return &env{realm: realm, store: store, srv: srv, admin: realm.Token("alice", nil),
 		bob: realm.Token("bob", other), carol: realm.Token("carol", other)}
 }
@@ -120,10 +120,10 @@ func want(t *testing.T, what string, got, code int, body string) {
 }
 
 func TestNewNeedsAnAdminGroup(t *testing.T) {
-	if _, err := New(Config{}, nil, nil, nil); err == nil {
+	if _, err := New(Config{}, nil, nil); err == nil {
 		t.Fatal("no admin group accepted")
 	}
-	if _, err := New(Config{AdminGroup: "/"}, nil, nil, nil); err == nil {
+	if _, err := New(Config{AdminGroup: "/"}, nil, nil); err == nil {
 		t.Fatal("empty admin group accepted")
 	}
 }
@@ -146,11 +146,8 @@ func TestAuthMatrix(t *testing.T) {
 	}
 	code, body, _ = e.do(t, "PUT", "/v1/directory/channels/town", e.bob, `{"owner":"sub-carol"}`, "If-None-Match", "*")
 	want(t, "non-admin put", code, 403, body)
-	for _, p := range []string{"/v1/directory/pending", "/v1/directory/import"} {
+	for _, p := range []string{"/v1/directory/pending"} {
 		m := "GET"
-		if strings.HasSuffix(p, "import") {
-			m = "POST"
-		}
 		code, body, _ = e.do(t, m, p, e.bob, "")
 		want(t, "non-admin "+p, code, 403, body)
 	}
@@ -295,7 +292,7 @@ func TestPatchDoesNotRevealAPrivateChannel(t *testing.T) {
 	_, _, _ = e.do(t, "PATCH", "/v1/directory/channels/secret/members", e.carol, `{"add":["sub-bob"]}`, "If-Match", tag)
 	_, _, h = e.do(t, "GET", "/v1/directory/channels/secret", e.carol, "")
 	tag = h.Get("ETag")
-	mal := e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other"} })
+	mal := e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} })
 	code, missing, _ := e.do(t, "PATCH", "/v1/directory/channels/nowhere/members", mal, `{"add":["x"]}`, "If-Match", tag)
 	want(t, "missing", code, 404, missing)
 	code, body, _ := e.do(t, "PATCH", "/v1/directory/channels/secret/members", mal, `{"add":["x"]}`, "If-Match", tag)
@@ -361,10 +358,12 @@ func TestTheConfirmRouteWantsTheAdminGroup(t *testing.T) {
 // not that someone: membership and ownership compare the sub.
 func TestOwnershipComparesTheSubNotTheUserName(t *testing.T) {
 	chat := testrealm.NewChat("alice", "carol", "mal")
-	chat.Users["sub-carol"] = token.User{Username: "sub-carol", AuthKnown: true, AuthService: token.OpenIDService, AuthData: "sub-mal"}
-	e := setupWith(t, Config{Burst: 100}, chat, &fakeMM{})
+	e := setupWith(t, Config{Burst: 100}, chat)
 	_, _, h := e.do(t, "PUT", "/v1/directory/channels/secret", e.admin, `{"owner":"sub-carol","public":false,"bindings":{}}`, "If-None-Match", "*")
-	mal := e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other"}; c["preferred_username"] = "sub-carol" })
+	mal := e.realm.Token("mal", func(c jwt.MapClaims) {
+		c["groups"] = []string{"other", testrealm.MemberGroup}
+		c["preferred_username"] = "sub-carol"
+	})
 	code, body, _ := e.do(t, "PATCH", "/v1/directory/channels/secret/members", mal, `{"add":["x"]}`, "If-Match", h.Get("ETag"))
 	if code != 403 && code != 404 {
 		t.Fatalf("patch by a look-alike: HTTP %d: %s", code, body)
@@ -402,7 +401,7 @@ func TestAnIDTokenIsRefusedEverywhere(t *testing.T) {
 	id := e.realm.Token("alice", func(c jwt.MapClaims) { c["typ"] = "ID" })
 	for _, r := range [][2]string{
 		{"GET", "/v1/directory/channels"}, {"GET", "/v1/directory/channels/x"}, {"PUT", "/v1/directory/channels/x"},
-		{"PATCH", "/v1/directory/channels/x/members"}, {"POST", "/v1/directory/import"},
+		{"PATCH", "/v1/directory/channels/x/members"},
 		{"GET", "/v1/directory/pending"}, {"POST", "/v1/directory/pending/x/confirm"},
 	} {
 		code, body, _ := e.do(t, r[0], r[1], id, `{}`, "If-None-Match", "*", "If-Match", `"1"`)
@@ -574,4 +573,39 @@ func seed(t *testing.T, e *env, c directory.Channel) http.Header {
 		t.Fatal(err)
 	}
 	return http.Header{"Etag": []string{etag(rev)}}
+}
+
+// ADR-032 point 1, RT-6.39 step 5: plan B has no switch. A console or authd
+// before 0.118.0 may still send `planb` in a PUT: it is accepted, ignored and
+// never stored or answered.
+func TestAPlanBKeyInAPutIsIgnored(t *testing.T) {
+	e := setup(t, Config{})
+	code, body, _ := e.do(t, "PUT", "/v1/directory/channels/old", e.admin, `{"owner":"","planb":[1,2,99]}`, "If-None-Match", "*")
+	want(t, "create with planb", code, 201, body)
+	if strings.Contains(body, "planb") {
+		t.Errorf("the answer names planb: %s", body)
+	}
+	c, _, ok, err := e.store.Channel(ctx(t), "old")
+	raw, _ := json.Marshal(c)
+	if err != nil || !ok || strings.Contains(string(raw), "planb") {
+		t.Errorf("stored %s, %v", raw, err)
+	}
+}
+
+// ADR-032 point 3: an installation with nothing to import marks its directory
+// with `POST /v1/directory/init` (`authd dir init`), an administrator's, once.
+func TestAnAdminMarksTheDirectoryOnce(t *testing.T) {
+	e := setup(t, Config{Burst: 100})
+	code, body, _ := e.do(t, "POST", "/v1/directory/init", e.bob, "")
+	want(t, "non-admin init", code, 403, body)
+	if ok, err := e.store.Imported(ctx(t)); err != nil || ok {
+		t.Fatalf("marked by a non-admin: %v %v", ok, err)
+	}
+	code, body, _ = e.do(t, "POST", "/v1/directory/init", e.admin, "")
+	want(t, "init", code, 200, body)
+	if ok, err := e.store.Imported(ctx(t)); err != nil || !ok {
+		t.Fatalf("not marked: %v %v", ok, err)
+	}
+	code, body, _ = e.do(t, "POST", "/v1/directory/init", e.admin, "")
+	want(t, "second init", code, 409, body)
 }

@@ -126,9 +126,10 @@ def consumer_specs(agent: str, channels: list[str],
     A copy of test_natsbus.py `_consumer_specs`."""
     since = since or {}
     out: list[tuple[str, str, dict[str, Any]]] = []
-    # every agent's presence: <owner>.<name> (RT-6.37); the people's account records and
-    # the bridge's bot records (RT-6.42, RT-6.44 step 3), as manager.go desired() has them
-    filters = ["presence.*.*", "presence.attest.*.v1", "presence.account.mattermost.*.v1",
+    # every agent's presence: <owner>.<name> (RT-6.37); the login service's record of a person
+    # for the hosts (ADR-032 point 4) and the bridge's bot records (RT-6.44 step 3), as
+    # manager.go desired() has them
+    filters = ["presence.*.*", "presence.attest.*.v1", "presence.anchor.*.v1",
                "presence.bot.*.v1"]
 
     def cfg(name: str, deliver: str, flt: list[str], policy: str = "new") -> dict[str, Any]:
@@ -510,12 +511,31 @@ class Admin:
             await asyncio.sleep(0.1)
         return [n for n in names if n not in self.last_presence]
 
+    async def answer_requests(self) -> None:
+        """Answer every request to the bridge (`req.<kind>.<agent>`, RT-6.36) at once with an
+        error, as a bridge that does not serve that kind would: this rig plays no bridge for
+        requests. Since 0.118.0 every plan B piece is on, so a session asks the bridge (a
+        history read for the ask mode's switch posts, the header line, ...) and would
+        otherwise wait out each request's timeout (up to 35 s for a history read) before it
+        falls back, longer than a tool call may take (#831)."""
+        assert self.nc is not None
+
+        async def answer(msg: Any) -> None:
+            with contextlib.suppress(Exception):
+                req = json.loads(msg.data)
+                agent = msg.subject.rsplit(".", 1)[-1]
+                body = {"v": 1, "request": req["request"], "kind": req["kind"],
+                        "error": "the testrig plays no bridge for requests"}
+                await self.nc.publish(f"deliver.{agent}.req.{req['request']}", json.dumps(body).encode())
+
+        await self.nc.subscribe("req.>", cb=answer)
+
     async def play_bridge(self, agents: list[Identity], home: str = HOME) -> None:
         """What the bridge writes for the roster from NATS (plan B piece 2, RT-6.44 steps 2
         and 3), until cancelled: its signal for `home` with the bot prefix, a bot record per
-        agent (`<prefix><NATS name>`, the agent's stub bot) and the account record that binds
-        the owner's anchor to the bots' owner account, so that `owned_link` links each bot
-        to its NATS name and the roster shows `agent-<name>`. Written again every
+        agent (`<prefix><NATS name>`, the agent's stub bot, owned by a stand-in account) and,
+        as the login service does since 0.118.0, the owner's anchor record (`presence.anchor.*`),
+        so that the roster shows `agent-<name>`. Written again every
         BRIDGE_REFRESH_SEC; a write that fails under a fault is the next one's to make."""
         account = "".join(secrets.choice(_ID_ALPHABET) for _ in range(26))
         while True:
@@ -523,8 +543,8 @@ class Admin:
             records = [(f"presence.bridge.{home}.v1",
                         {"v": 1, "home": home, "people": True, "iat": now, "exp": now + 180,
                          "bot_prefix": BOT_PREFIX}),
-                       (f"presence.account.mattermost.{account}.v1",
-                        {"v": 1, "account": account, "anchor": OWNER, "name": OWNER, "approver": False,
+                       (f"presence.anchor.{OWNER.replace('.', '~')}.v1",
+                        {"v": 1, "anchor": OWNER, "approver": False,
                          "token_iat": now, "iat": now, "exp": now + 900})]
             records += [(f"presence.bot.{a.name}.v1",
                          {"v": 1, "agent": a.name, "bot": a.uid, "username": BOT_PREFIX + a.name,
@@ -707,6 +727,18 @@ async def nats_bus_run(count: int = 10, fault: str | None = None, *, fault_sec: 
         stack.push_async_callback(admin.close)
         await admin.connect()
         await admin.streams()
+        # Since 0.118.0 every plan B piece is on in the sessions (ADR-032): a session takes its
+        # channel ids from the login service's channel record alone (piece 1), which this rig,
+        # with no login service, writes itself, as for `coord-run` (#831).
+        await admin.answer_requests()
+        await admin.write_planb([sender_id, receiver_id])
+        records = asyncio.create_task(admin.play_planb([sender_id, receiver_id]))
+
+        async def stop_records() -> None:
+            records.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await records
+        stack.push_async_callback(stop_records)
         if run.roster_on:
             bridge = asyncio.create_task(admin.play_bridge([sender_id, receiver_id]))
 

@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/nats-io/nkeys"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/theft"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
@@ -56,7 +58,7 @@ type Verifier interface {
 }
 
 // Channels says of which of the given channels a human is a member
-// (mattermost.Client). An error means the answer is unknown, not "no".
+// (directory.Channels). An error means the answer is unknown, not "no".
 type Channels interface {
 	Memberships(ctx context.Context, username string, channels []string) (map[string]bool, error)
 }
@@ -76,13 +78,21 @@ type Anchors interface {
 }
 
 // AccountIndex is an optional part of what SetAnchors is given
-// (directory.Anchors has it): it keeps the chat account index current from a
-// login. The service checks for it by type assertion and calls it only for a
-// login whose chat account is proven to be the token's (token.Identity.
-// ChatProven: OpenID or LDAP), never for a password account; an error refuses
-// the login.
+// (directory.Anchors has it): it keeps the account index (a person's chat
+// name beside their `sub`) current from a login, by the token's
+// `preferred_username`; a name now carried by another `sub` is refused until
+// it is confirmed (ADR-032 point 3). The service checks for it by type
+// assertion and calls it for a login whose token names an owner; an error
+// refuses the login.
 type AccountIndex interface {
 	Account(ctx context.Context, sub, name string) error
+}
+
+// NameHolder is an optional part of what SetAnchors is given: whether a chat
+// name is held in the account index by an identity (directory.Anchors has
+// it). The readable name of an agent is refused while it is (alias.go).
+type NameHolder interface {
+	NameHeld(ctx context.Context, name string) (bool, error)
 }
 
 // Hello is what a host sends as `auth_token` in its CONNECT, as JSON: the
@@ -159,6 +169,15 @@ func (s *Service) anchorOf(ctx context.Context, id token.Identity) (string, erro
 		return anchor, ErrStopped
 	}
 	return anchor, nil
+}
+
+// admitted refuses a token outside the bus's member group (ErrNotMember, ADR-032 point 3), then an
+// identity the emergency brake holds (braked).
+func (s *Service) admitted(ctx context.Context, id token.Identity) error {
+	if !token.InGroup(id.Groups, s.cfg.MemberGroup) {
+		return ErrNotMember
+	}
+	return s.braked(ctx, id)
 }
 
 // braked refuses an identity the emergency brake holds (RT-6.39 step 4): by its `sub` and by the
@@ -307,6 +326,9 @@ func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake 
 	}
 	if v == nil || ch == nil || log == nil {
 		return nil, errors.New("callout: verifier, channels and logger must be set")
+	}
+	if strings.Trim(cfg.MemberGroup, "/ ") == "" {
+		return nil, errors.New("callout: the bus's member group must be set (CB_AUTH_MEMBER_GROUP)")
 	}
 	if cfg.Limit.Off {
 		log.Warn("auth callout", "event", "no limit per source",
@@ -569,8 +591,16 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if err != nil {
 		return "", who, err
 	}
-	// The brake holds the identity (#336), before anything is written.
-	if err := s.braked(ctx, id); err != nil {
+	// Only the bus's members get a credential (CB_AUTH_MEMBER_GROUP) and the brake holds the identity
+	// (#336), both before anything is read or written about it.
+	if err := s.admitted(ctx, id); err != nil {
+		return "", append(who, "owner", id.Owner, "sub", id.Subject), err
+	}
+	// A login is granted a home first (ADR-032 point 3): without one the directory is not written
+	// (no identity, no anchor, no account index) and no name moves. Membership is the identity's
+	// own (its `sub`), a read that needs no anchor.
+	channels, refused, err := s.granted(ctx, id, hello)
+	if err != nil {
 		return "", append(who, "owner", id.Owner, "sub", id.Subject), err
 	}
 	anchor, err := s.anchorOf(ctx, id)
@@ -593,17 +623,12 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if w.session == theft.Copied {
 		return "", append(who, "session", id.SID), ErrCopiedUse
 	}
-	// Only a credential that is issued writes the chat account's record
-	// (RT-6.42): a refused one leaves the directory as it is.
-	if ai, ok := s.anchorHook().(AccountIndex); ok && id.ChatProven {
+	// Only a credential that is issued writes the account index (ADR-032
+	// point 3): a refused one leaves the directory as it is.
+	if ai, ok := s.anchorHook().(AccountIndex); ok && id.Owner != "" {
 		if err := ai.Account(ctx, id.Subject, id.Owner); err != nil {
-			return "", append(who, "owner", id.Owner, "sub", id.Subject),
-				fmt.Errorf("%w: account index: %v", token.ErrDirectory, err)
+			return "", append(who, "owner", id.Owner, "sub", id.Subject), accountIndexError(err)
 		}
-	}
-	channels, refused, err := s.grant(ctx, id.Owner, id.Subject, hello)
-	if err != nil {
-		return "", who, err
 	}
 	who = append(who, "channels", channels)
 	// The hello's home as granted (RT-6.41): the record states the home the credential's crown
@@ -664,18 +689,17 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 				return "", who, fmt.Errorf("%w: trust index: %v", token.ErrDirectory, err)
 			}
 		}
-		// The record of the chat account behind the login (RT-6.42 step 3).
+		// The record of the identity behind the login (RT-6.42 step 3, ADR-032 point 4).
 		guard, _ := s.anchorHook().(TokenGuard)
-		skipped, err := s.accountRecord(ctx, at, guard, id.Subject, id.ChatID, id.Owner, &id.Approver, anchor, id.IssuedAt, now.Unix(), uc.Expires,
-			id.ChatAuthService, id.ChatAuthData)
+		skipped, err := s.identityRecord(ctx, at, guard, id, &id.Approver, anchor, now.Unix(), uc.Expires)
 		if err != nil {
-			return "", who, fmt.Errorf("account record: %w", err)
+			return "", who, fmt.Errorf("identity record: %w", err)
 		}
-		if skipped != "" && id.ChatID != "" {
-			s.log.Info("auth callout", "event", "account record kept", "sub", id.Subject, "reason", skipped)
+		if skipped != "" {
+			s.log.Info("auth callout", "event", "identity record kept", "sub", id.Subject, "reason", skipped)
 		}
 	}
-	// Plan B's switches of the granted channels (RT-6.39 step 5): written
+	// Plan B's record for hosts before 0.118.0 (RT-6.39 step 5): written
 	// beside the credential, never a reason to refuse it.
 	// With the answer's own deadline, handle runs it after the answer is
 	// sent; a direct caller gets it at once.
@@ -685,6 +709,18 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		s.publishPlanB(ctx, agent, channels, now)
 	}
 	return userJWT, who, nil
+}
+
+// ErrNoHome refuses a login that is granted no channel at all (ADR-032 point 3): nothing is
+// written to the directory and no name moves. The lobby and a public home count as granted.
+var ErrNoHome = errors.New("login: no home granted; ask the home's owner to add you, or make one on the console's Homes page")
+
+// granted is grant, refusing a login that gets no channel (ErrNoHome).
+func (s *Service) granted(ctx context.Context, id token.Identity, h Hello) (channels, refused []string, err error) {
+	if channels, refused, err = s.grant(ctx, id.Owner, id.Subject, h); err == nil && len(channels) == 0 {
+		err = ErrNoHome
+	}
+	return channels, refused, err
 }
 
 // grant keeps of the asked-for channels those the human is a member of. The
@@ -803,3 +839,26 @@ func name(owner, hostNkey, session string) string {
 // sessionRE is the session part's form (#163): 26 characters of lower-case
 // base32, the same alphabet and length as the name's digest.
 var sessionRE = regexp.MustCompile(`^[a-z2-7]{26}$`)
+
+// ErrNotMember refuses a token of a person outside the bus's group (CB_AUTH_MEMBER_GROUP).
+var ErrNotMember = errors.New("login: not a member of the bus's group; ask an administrator to add you to it")
+
+// ErrNameHeld refuses a login whose username another identity holds in the
+// account index; an administrator confirms the move (`authd dir account set`).
+var ErrNameHeld = errors.New("the chat name is held by another identity; an administrator must confirm the move")
+
+// ErrBadUsername refuses a login whose `preferred_username` the bus cannot use
+// as a name (RT-6.39: 1 to 64 characters).
+var ErrBadUsername = errors.New("the token's preferred_username is no usable bus name (1 to 64 characters)")
+
+// accountIndexError is the refusal for a failed account index step: a held
+// name and an unusable one say so, anything else is the directory's fault.
+func accountIndexError(err error) error {
+	switch {
+	case errors.Is(err, directory.ErrNameHeld):
+		return ErrNameHeld
+	case errors.Is(err, directory.ErrBadKey):
+		return ErrBadUsername
+	}
+	return fmt.Errorf("%w: account index: %v", token.ErrDirectory, err)
+}

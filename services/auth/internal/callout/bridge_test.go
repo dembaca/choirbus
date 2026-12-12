@@ -34,7 +34,7 @@ func bridgeLab(t *testing.T) (*lab, nkeys.KeyPair) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.svc.channels = directory.Channels{Store: dir, Fallback: l.chat}
+	l.svc.channels = directory.Channels{Store: dir}
 	bound := func(n string) map[string]string { return map[string]string{"mattermost": n} }
 	for _, c := range []directory.Channel{
 		{Name: "dev", Bindings: bound("dev")},
@@ -146,7 +146,7 @@ func TestTheBridgePermissionsArePinned(t *testing.T) {
 			t.Errorf("a wildcard right: %s", r)
 		}
 	}
-	if !slices.Equal(p.Pub.Deny, []string{"bus.ans.>"}) ||
+	if !slices.Equal(p.Pub.Deny, []string{"bus.ans.>", "bus.remark.>"}) ||
 		!slices.Equal(p.Sub.Allow, []string{"_INBOX_bridge.>", "deliver.bridge.>", "req.>"}) {
 		t.Errorf("deny %v, subscribe %v", p.Pub.Deny, p.Sub.Allow)
 	}
@@ -171,7 +171,7 @@ func TestTheBridgePermissionsArePinned(t *testing.T) {
 	for _, r := range p.Pub.Allow {
 		if strings.HasPrefix(r, "$JS.API.CONSUMER.CREATE") && !slices.Contains([]string{
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*",
-			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_accounts.presence.account.mattermost.>",
+			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_identity.presence.identity.*.v1",
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1",
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_members.presence.member.*.*",
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1",

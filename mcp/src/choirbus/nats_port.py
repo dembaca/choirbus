@@ -139,7 +139,7 @@ from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from . import a2a, config, files, identity, lease, links, natsbus, natsfiles, owners, planb, session_file
+from . import a2a, config, files, identity, lease, links, natsbus, natsfiles, owners, planb, session_file, startstage
 from . import requests as bridge_requests
 from .buserror import BusError
 from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
@@ -272,6 +272,16 @@ def _view_holder(standing: Sequence[str], handover: tuple[str, str, float] | Non
     if awaited:
         return awaited  # #618: the named taker, until its take lands or the bound ends
     return standing[0] if standing else ""
+
+
+# #856: how long a thread lookup waits between rounds of "not this channel" answers, while the
+# bridge may not have read this session's membership yet.
+THREAD_RETRY_SEC = (0.5, 1.0, 2.0, 4.0)
+# #856: how long the first thread lookup of a session waits for its own membership and its bot
+# record to be there; with the retries it stays within requests.HISTORY_SEC (35 s).
+THREAD_READY_SEC = 20.0
+# #856: the bridge's code for a transient "not yet" (the owner's binding pending): asked again.
+PENDING_CODE = "pending"
 
 
 class NatsPortError(Exception):
@@ -749,6 +759,7 @@ class NatsPort:
                  bus_options: Mapping[str, Any] | None = None, bridge_bot: str = "",
                  session: str = "", session_pending: bool = False) -> None:
         self.inner = inner
+        self._thread_ready_waited = False  # #856: the first thread lookup waited for the bridge
         # CB_MM_BRIDGE_BOT: the bot the bridge mirrors NATS with (RT-6.36 step 4); "" drops only the
         # copies under the agents' own bots (the bot prefix of the bridge's signal, _bot_prefix).
         self._bridge_bot = bridge_bot.strip().lstrip("@").lower()
@@ -769,6 +780,8 @@ class NatsPort:
         self._bus_options = dict(bus_options or {})
         self._bus: BusLike | None = None
         self._fatal: NatsPortError | None = None
+        self._ungranted_told: Any = None  # the bus whose ungranted channels were told (#825)
+        self._home_refused = ""  # why the credential does not grant the session's own home (#825)
         self._up = False  # the bus is started: once it is synced the switch can be read
         # Plan B piece 14a (RT-6.18 step 13, RT-6.10 step 8): the session may be fully switched and
         # has no bot yet, so the bus starts without one (nobot.deferrable); compose sets it.
@@ -856,6 +869,7 @@ class NatsPort:
         # Mattermost account at the read, by that account's record then (`unapproved`)
         self._approved: OrderedDict[tuple[str, ...], float] = OrderedDict()
         self._watch: asyncio.Task[None] | None = None
+        self._homes_task: asyncio.Task[None] | None = None  # #825: the grant check after the start
         # The HELLO card's data the presence carries (RT-6.37, ADR-015); the MCP server sets
         # it, read at every presence the bus sends. None:
         # no card's data. Called with the home's channel id (home_id), so that the last post
@@ -1001,12 +1015,16 @@ class NatsPort:
                     await self._closed_by_name()  # their Mattermost ids, whose events are dropped
                 self._guests_moved()
                 self._watch = asyncio.create_task(self._watch_people())
+                startstage.clear("nats")
+                self._homes_task = asyncio.create_task(self._check_homes_when_read(bus))
                 return
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 — final, or it may pass: again
                 if _final(exc):
                     self.fail(exc)
+                    startstage.report("nats", f"the bus did not start: {_describe(exc)}",
+                                      "check the bus URL and your network, then restart the session")
                     raise
                 self._bus = None
                 self._up = False
@@ -1113,6 +1131,79 @@ class NatsPort:
             if missing:
                 return f"plan B piece {min(missing)} is off in ~{ch}"
         return ""
+
+    def ungranted(self) -> list[dict[str, Any]]:
+        """The session's channels (home, guests, lobby) listed for NATS that the credential does
+        not grant (#428, #825): {channel, why, own}; `own` is the session's own home. A closed
+        home (RT-6.50 step 8) is left out; [] while the bus is not up and synced or reads no
+        channel record."""
+        bus = self._live()
+        if not self._up or bus is None or not bus.connected or not getattr(bus, "synced", False):
+            return []
+        ids = getattr(bus, "channel_ids", None)
+        granted = ids() if callable(ids) else None
+        if granted is None:
+            return []
+        on_nats = set(getattr(bus, "channels", ()))
+        lobby = self._s.lobby_channel.strip().lstrip("~").lower() if self._s.lobby else ""
+        own = self._s.home.strip().lstrip("~").lower()
+        # the session's channels as its settings name them: the homes, the guests, the lobby
+        names = [*self._homes, *self._s.guests, *([lobby] if lobby else [])]
+        return [{"channel": ch, "why": self._not_granted(ch, lobby), "own": ch == own}
+                for ch in self._open(list(dict.fromkeys(n.strip().lstrip("~").lower() for n in names if n)))
+                if ch in on_nats and ch not in granted]
+
+    def home_refused(self) -> str:
+        """Why the session's own home is not granted, '' when it is (bus_info's `reason`)."""
+        return self._home_refused
+
+    async def _check_homes_when_read(self, bus: Any) -> None:
+        """#825: once the credential's channel record is read and the bus is synced, tell which
+        channel it does not grant, without waiting for a bus_info call (the own home not granted
+        then keeps the session off). Gives up quietly after about 40 s."""
+        try:
+            await bus.wait_channel_ids(30.0)
+            for _ in range(20):
+                if getattr(bus, "synced", False):
+                    break
+                await asyncio.sleep(0.5)
+            self.check_homes()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+            log.debug("nats: the granted channels were not checked (%s)", type(exc).__name__)
+
+    def check_homes(self) -> None:
+        """Once per synced bus: say to the person which channel of the session the credential
+        did not grant, or clear the stage (#825, RT-6.10 step 8). Does nothing before the bus is
+        up and synced, and no second time for the same bus. Never raises."""
+        bus = self._live()
+        if (not self._up or bus is None or not bus.connected or not getattr(bus, "synced", False)
+                or self._ungranted_told is bus):
+            return
+        ids = getattr(bus, "channel_ids", None)
+        if not callable(ids) or ids() is None:
+            return  # the credential's channel record is not read yet
+        try:
+            self._tell_ungranted(bus)
+        except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+            log.debug("nats: the granted channels were not checked (%s)", type(exc).__name__)
+
+    def _tell_ungranted(self, bus: Any) -> None:
+        self._ungranted_told = bus
+        missing = self.ungranted()
+        own = [m for m in missing if m["own"]]
+        if own:
+            startstage.report("home", own[0]["why"], "make or join it on the console's Homes page, "
+                              "or take it out of CB_MM_PROJECT_CHANNEL")
+            self._home_refused = own[0]["why"]  # final: the session stays off the bus (RT-6.10 step 8)
+            self.fail(NatsPortError(self._home_refused))
+        elif missing:
+            startstage.report("home", missing[0]["why"], "the session keeps running on the channels "
+                              "granted; make or join it on the console's Homes page, or take it out "
+                              "of CB_MM_PROJECT_CHANNEL")
+        else:
+            startstage.clear("home")
 
     def _open(self, chans: list[str]) -> list[str]:
         """The session's channels but its closed homes (RT-6.50 step 8): the login service grants
@@ -1310,7 +1401,8 @@ class NatsPort:
         if self._bus is not None:
             lease.use_nats_link(None)  # a stopped bus links nothing any more
         bus, self._bus = self._bus, None
-        for t in [*self._catching_up, *([self._watch] if self._watch is not None else [])]:
+        for t in [*self._catching_up, *([self._watch] if self._watch is not None else []),
+                  *([self._homes_task] if self._homes_task is not None else [])]:
             t.cancel()
         self._watch = None
         self._tell(None)
@@ -1601,11 +1693,13 @@ class NatsPort:
 
     def owned_link(self, name: str, home: str) -> natsbus.BotRecord | None:
         """The bridge's bot record of the NATS name `name` when it is the name's link: fresh,
-        its username the bridge's prefix of `home` plus the name, and its `owner_account` the one
-        account whose fresh record binds the anchor of the name's presence subject (RT-6.44
-        step 2: the same rule the bridge made the bot by). The presence's own `bot` field and
-        the `⇄` tag take no part: each side can write only its own field, and the bridge's
-        record is the only one that names a bot of the bridge. No Mattermost call."""
+        its username the bridge's prefix of `home` plus the name (or its readable name), and the
+        name's presence subject naming an owner. Since ADR-032 point 4 the bridge alone binds a
+        Mattermost account to a person and alone writes `<presence>.bot.*`, so its record's
+        `owner_account` is taken on its word (before, the login service's account record had to
+        bind the same account to the owner; it writes none since 0.118.0). The presence's own
+        `bot` field and the `⇄` tag take no part: each side can write only its own field, and the
+        bridge's record is the only one that names a bot of the bridge. No Mattermost call."""
         bus = self._live()
         if bus is None:
             return None
@@ -1620,7 +1714,7 @@ class NatsPort:
             alias = self.alias_of(name)
             if not alias or rec.username != prefix + alias:
                 return None
-        return rec if bus.accounts_of(anchor) == [rec.owner_account] else None
+        return rec if rec.owner_account else None
 
     def own_alias(self) -> str:
         """This session's readable name as its own fresh record states it (#523's
@@ -1861,8 +1955,8 @@ class NatsPort:
         NatsPortError while no record came or the directory holds no id for the channel; for a
         home the login service closed it names the halt or the retirement (RT-6.50 step 8), so a
         post there without a channel id is refused for that cause."""
-        bus = self._live()
-        got = await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC) if bus is not None else None
+        bus = self._require()  # a bus not up yet or failed names that cause, not the record
+        got = await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC)
         if got is None:
             raise NatsPortError(f"the channel record of the login service for ~{name} has not come")
         if not got.get(name):
@@ -3363,8 +3457,15 @@ class NatsPort:
         ch: str | None = None
         try:
             ch = next((n for n, i in (await self._people_map()).items() if i == cid), None)
-            if ch is None or uid in await self.inner.bot_accounts({uid}):
+            if uid in await self.inner.bot_accounts({uid}):
                 return False
+            if ch is None:
+                # Piece 11 is always on (ADR-032): with the NATS side gone before the channel
+                # record was read, no channel can be told apart, so a person's event is
+                # dropped (fail closed). With the bus live, a channel id the record does not
+                # name (or not yet: it is read again after BRIDGE_TTL_SEC) is kept, as one
+                # outside the bus; this path ends with the Mattermost inbox (#831).
+                return bus is None
         except Exception as exc:  # noqa: BLE001 — not known: kept, unless piece 11 is on
             if ch is not None and self._piece11(ch):
                 # Plan B piece 11: no person from Mattermost there, also in doubt (fail closed)
@@ -3742,6 +3843,10 @@ class NatsPort:
         if bus is None:
             return set()
         people = {p[1].lower() for a in bus.bound_accounts() if (p := bus.account_person(a))}
+        # ADR-032 point 4: no account record names a person any more; the people this session
+        # trusts, as its own fresh attestation names them, are people
+        att = self._own_attestation()
+        people |= {n.lower() for _, n in (att.trusted if att is not None else ()) if n}
         return {n for n in names if n.lower() in people}
 
     async def may_approve(self, user_id: str) -> bool | None:
@@ -4276,6 +4381,27 @@ class NatsPort:
         return ("the thread is not in ~" in text or "not a channel of that agent" in text
                 or "the agent's bot is not in " in text)
 
+    async def _own_membership_seen(self, channels: Sequence[str]) -> None:
+        """#856: wait up to THREAD_READY_SEC until this session's own membership of each of
+        `channels` came back on the presence stream (the bridge reads the same stream) and the
+        bridge's record of this session's own bot is there (the bridge reads history only with
+        that bot, which it makes after the session's first presence); returns at once when both
+        are, or without a bus; waits at most once per session. Never raises."""
+        bus = self._live()
+        if bus is None or not bus.name or self._thread_ready_waited:
+            return
+        self._thread_ready_waited = True  # once per session: a bridge that never makes the bot costs one wait
+        name = bus.name
+
+        def ready() -> bool:
+            rec = bus.bot_record(name)
+            return rec is not None and bool(rec.bot) and all(bus.is_member(ch, name) for ch in channels)
+
+        loop = asyncio.get_running_loop()
+        end = loop.time() + THREAD_READY_SEC
+        while not ready() and loop.time() < end:
+            await asyncio.sleep(0.1)
+
     async def _history_thread_any(self, post_id: str) -> Thread | None:
         """The thread of a post id the session never read, from the piece-5 channel it belongs to:
         each such channel is asked (the bridge's request needs one). Only an answer coded
@@ -4291,13 +4417,23 @@ class NatsPort:
             return None
         try:
             async with asyncio.timeout(bridge_requests.HISTORY_SEC):
-                for home in channels:
-                    try:
-                        return await self._history_thread_at(home, post_id)
-                    except bridge_requests.RequestError as exc:
-                        if self._thread_not_in(exc):
-                            continue
-                        raise
+                # #856: the bridge answers a history read only for a member it has read; a
+                # session that just started has announced its membership, but the bridge may
+                # not have read it yet. Wait for the own announcement to come back on the
+                # presence stream, then ask again a few times before "no home has it".
+                await self._own_membership_seen(channels)
+                for delay in (*THREAD_RETRY_SEC, None):
+                    for home in channels:
+                        try:
+                            return await self._history_thread_at(home, post_id)
+                        except bridge_requests.RequestError as exc:
+                            # `pending`: the bridge is not ready for this agent yet (its owner's
+                            # binding, #856), asked again like "not this channel"
+                            if self._thread_not_in(exc) or getattr(exc, "code", "") == PENDING_CODE:
+                                continue
+                            raise
+                    if delay is not None:
+                        await asyncio.sleep(delay)
                 return None
         except TimeoutError:
             log.warning("nats: the bridge did not answer the thread lookup within %.0f s",
@@ -4362,7 +4498,12 @@ class NatsPort:
             # session without a bot has no Mattermost at all, so it reads an empty thread there
             # (RT-6.18 step 13; #431's review).
             if identity.bot_less(self):
-                return Thread(post_id)
+                # #856: never an empty thread without a word: no home of this session has the
+                # post, or the bridge does not count this session as a member yet
+                raise NatsPortRefusal(
+                    "no home of this session has that post, or the bridge does not count this "
+                    "session as a member there yet: ask again in a moment, or pass a post id this "
+                    "session read")
             found = await self.inner.thread(post_id)
             if self._closed12 and any([await self._closed_channel(p.channel_id) for p in found.posts]):
                 return Thread(post_id)  # a closed channel's thread reads empty (piece 12)
@@ -5369,9 +5510,11 @@ class NatsPort:
         `here` (fresh and a member of that home), else `elsewhere`; None when the channel
         is no NATS home of this port or the bus cannot tell (not attached, failed, not
         connected, not synced)."""
-        home = await self.nats_name(channel_id)
         bus = self._bus
-        if home is None or bus is None or self._fatal is not None or not bus.connected or not bus.synced:
+        if bus is None or self._fatal is not None or not bus.connected or not bus.synced:
+            return None  # before the name: without a bus the channel record cannot be read
+        home = await self.nats_name(channel_id)
+        if home is None:
             return None
         if bus.presence_of(name) == "offline":
             return "gone"

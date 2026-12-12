@@ -109,8 +109,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, nobot, ownpost, release,
-    session_file, stall, stats, tasks, turnend, unanswered, unread, usage,
+    a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, ownpost, release,
+    session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import guest_ids, watched_channel_ids
 from .ids import NATS_POST, InvalidId, mm_id, mm_name, post_id_arg
@@ -580,9 +580,8 @@ class HookAPI:
             # with the 503, so a session without a bot (plan B) does not lose the
             # approval (review of #230).
             answer: dict[str, Any] = {"error": "no bus session"}
-            if client is not None and nobot.held():
-                # Plan B piece 14c-2b: decided without a bot and the NATS bus not up (no name
-                # yet); the host process's open or failed decision went with plan B piece 14d.
+            if client is not None:
+                # Every session runs without a bot (ADR-032): the NATS bus is not up (no name yet).
                 answer["no_bot"] = NO_NAME
             if route is turn_end:
                 if line := login_line():
@@ -899,6 +898,10 @@ def _no_edits() -> list[unread.Pending]:
 # read watermark, which unread.channels reads from.
 edits: Callable[[], list[unread.Pending]] = _no_edits
 
+# Set by server.py: what waits in the inbox's queue per channel (WebSocketInbox.queued), the
+# count of a session without a bot (#812).
+queued: Callable[[], list[unread.Pending]] = _no_edits
+
 # Set by server.py: opens the inbox's WebSocket if it is not open, so a post
 # rings a waiting long poll (ADR-009 phase 2, RT-6.17 step 7). Called before a
 # check of a long poll, never raises into it.
@@ -923,6 +926,17 @@ async def counted(client: ChatPort) -> list[unread.Pending]:
     """What waits for the agent (RT-6.2 step 1): in a guest channel only a
     mention or a reply in its own thread there (RT-6.22); and the queued edits
     that made a post name it (RT-6.12 step 3), each post once."""
+    if identity.bot_less(client):
+        # A session over NATS has no chat counters to read (#812): what waits is what the inbox
+        # queued, the events wait_for_events hands over, each post once with the edits.
+        await _uid(client)  # a name that went mid-route is a 503, never a count (RT-6.17)
+        rows = list(queued())
+        have = {p.id for row in rows for p in row.posts}
+        for row in edits():
+            posts = [p for p in row.posts if p.id not in have]
+            if posts:
+                rows.append(unread.Pending(row.channel, len(posts), posts))
+        return rows
     guests = await guest_ids(client)
     if not guests:
         rows = await unread.channels(client, await watched(client))
@@ -1546,7 +1560,8 @@ def start_notes() -> list[str]:
     from . import config, hostsettings, lease
 
     return [*config.unknown_names(), *([n] if (n := lease.left_out_note()) else []),
-            *([n] if (n := hostsettings.note()) else []), *hostsettings.notices()]
+            *([n] if (n := hostsettings.note()) else []), *hostsettings.notices(),
+            *([n] if (n := startstage.note()) else [])]
 
 
 async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1557,6 +1572,10 @@ async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[s
 
     running = login_mod.current()
     line = running.pending_line() if running is not None else None
+    from . import compose
+
+    if (port := compose.nats_port_of(client)) is not None:
+        port.check_homes()  # #825: a channel the credential did not grant is told once
     notes = start_notes()
     # The theft warning (RT-6.34): `start=1` (a session start) every live one, else the new ones.
     extra = {**({"notes": notes} if notes else {}), **theft_fields(start=query.get("start") == "1")}
@@ -1622,7 +1641,8 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     `state` "none" without a login. Never a token."""
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
-    return 200, _for_the_person(server.login_info())
+    start = startstage.current()
+    return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {})}
 
 
 async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1633,6 +1653,7 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
     from . import login as login_mod
     from . import server
 
+    startstage.reset_stops()  # #825: asked again, so a stopped start tries again (at the next start)
     running = login_mod.current()
     if running is None:
         return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info())}

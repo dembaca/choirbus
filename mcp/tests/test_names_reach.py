@@ -18,7 +18,7 @@ from fakes import WORK
 from test_natsbus import T0, FakeMsg, _presence_reply
 from test_planb_piece2 import AGENT_A, AGENT_B, _bot_body, _world
 
-from choirbus import departed, identity, lease, nats_port, natsbus, unread
+from choirbus import departed, identity, lease, natsbus, unread
 from choirbus.model import ChannelUser, Post
 from choirbus.natsbus import NatsBus, encode_presence
 from choirbus.websocket_inbox import classify_post
@@ -71,15 +71,16 @@ async def test_a_mention_of_the_nats_name_or_the_bridges_bot_wakes_only_its_own_
     assert kind(f"TASK for @bb-{AGENT_A}") is None and kind(f"TASK for @{AGENT_A}") is None
 
 
-async def test_a_forged_name_or_a_record_for_another_owner_is_no_own_name(
+async def test_a_forged_name_or_a_gone_bots_record_is_no_own_name(
         monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
     me = bus.name
     await _msg(bus, f"presence.alice.{me}", encode_presence("online"))
     # a presence claiming this session's bridge bot as its own bot name changes nothing here
     await _msg(bus, f"presence.alice.{AGENT_B}", encode_presence("online", OWN_BOT, "bb-" + me))
-    # the bridge's record of this name, but for an account that binds no anchor of its owner
-    await _msg(bus, f"presence.bot.{me}.v1", _bot_body(me, bot="b" * 26, username="bb-" + me, owner_account=OTHER))
+    # the bridge's record of this name, for a bot that is gone (ADR-032 point 4: an owner
+    # account is taken on the bridge's word, so only a gone bot links none)
+    await _msg(bus, f"presence.bot.{me}.v1", _bot_body(me, bot=None, username=None, owner_account=None))
     assert identity.own_names(port) == {me}
     post = Post(id="p" * 26, channel_id=WORK, user_id=AGENT_B, message=f"@bb-{me} look")
     assert classify_post(post, bot_user_id=me, bot_username=me, channel_type="O",
@@ -97,21 +98,17 @@ async def test_a_dm_resolves_the_nats_name_and_the_bridges_bot_without_a_matterm
     assert await port._dm_linked(bus, "bb-" + AGENT_B) == ""  # no record of the bridge for it
     assert inner.reads == []
     assert await port._dm_linked(bus, "z" * 25) == ""  # no presence: Mattermost's bots decide, as before
-    # over NATS when the recipient states DMs over NATS and this home runs the switch
-    # (RT-6.36 step 7): neither statement alone takes it, and with no Mattermost path of its
-    # own the DM lane's word (#460) does - all of it without one Mattermost read.
+    # over NATS when the recipient states DMs over NATS (RT-6.36 step 7), or the DM lane's
+    # word (#460) - all of it without one Mattermost read.
     await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", dm=True))
-    assert await port._dm_recipient(bus, AGENT_A) == ""  # the switch is off here
-    monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: piece == 3)
     assert await port._dm_recipient(bus, AGENT_A) == AGENT_A
-    monkeypatch.setattr(nats_port.planb, "on", lambda piece, channel: False)
     await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", dm_lane=True))
     assert await port._dm_recipient(bus, AGENT_A) == AGENT_A  # no bot of its own, a lane
 
 
 async def test_a_dm_that_stays_on_mattermost_goes_to_the_own_bot_never_to_the_bridges(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    port, bus, inner = await _world(monkeypatch)
+    port, bus, inner = await _world(monkeypatch, attested=True)
     with pytest.raises(ValueError, match="no Mattermost bot of its own"):
         await port.direct_channel_with_bot("bb-" + AGENT_A)
     with pytest.raises(ValueError, match="bridge's bot of the NATS name .*no agent by that name"):
@@ -201,10 +198,10 @@ async def test_a_mention_by_any_name_is_checked_and_an_unknown_one_gets_a_hint(
                        f"did you mean @{AGENT_B}?)"]
 
 
-async def test_a_mention_of_another_owners_bridge_record_name_is_no_row(
+async def test_a_mention_of_a_gone_bots_record_name_is_no_row(
         monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
-    await _msg(bus, f"presence.bot.{AGENT_B}.v1", _bot_body(AGENT_B, owner_account=OTHER))
+    await _msg(bus, f"presence.bot.{AGENT_B}.v1", _bot_body(AGENT_B, bot=None, username=None, owner_account=None))
     members = await departed._members(inner, WORK)  # type: ignore[arg-type]
     assert "bb-" + AGENT_B not in members and AGENT_B in members
 
@@ -244,31 +241,6 @@ async def test_a_bot_less_session_refuses_every_dm_on_mattermost_before_a_read(
     assert await port._dm_linked(bus, "agent-own") == ""
     assert await port.bot_rows([AGENT_A]) == []
     assert inner.reads == [] and inner.dms == set()
-
-
-async def test_with_piece_2_off_a_linked_bot_row_is_known_by_the_nats_names(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """Plan B piece 2 off: the roster is Mattermost's bots; a bot whose link to agent-a the one
-    test of a link bound to the owner proves is also agent-a's NATS name and the bridge's bot of
-    it, so neither is told as unknown."""
-    port, bus, inner = await _world(monkeypatch, piece="")
-    _own_bot(inner)
-    inner.members = [inner.bots["agent-own"]]
-    await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", OWN_BOT, "agent-own"))
-    members = await departed._members(inner, WORK)  # type: ignore[arg-type]
-    assert members[AGENT_A]["id"] == OWN_BOT and members["bb-" + AGENT_A]["id"] == OWN_BOT
-    _, unknown = await departed.unreachable(inner, f"TASK for @{AGENT_A} and @bb-{AGENT_A}",  # type: ignore[arg-type]
-                                            "agent-me", WORK)
-    assert unknown == []
-    inner.native_owners[OWN_BOT] = "mallory"  # bound to the owner: another owner's bot links none
-    assert AGENT_A not in await departed._members(inner, WORK)  # type: ignore[arg-type]
-
-
-async def test_with_piece_2_off_the_bridges_bot_of_a_bot_less_member_is_present(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    port, bus, inner = await _world(monkeypatch, piece="")
-    await _msg(bus, f"presence.bot.{AGENT_B}.v1", _bot_body(AGENT_B, bot="c" * 26, username="bb-" + AGENT_B))
-    assert await departed._present(port, WORK, [AGENT_B, "bb-" + AGENT_B]) == [AGENT_B, "bb-" + AGENT_B]  # type: ignore[arg-type]
 
 
 async def test_a_dm_with_files_to_a_nats_name_is_refused_in_neutral_words(

@@ -3,8 +3,8 @@
 # by approve.py: the directory's admin API (RT-6.40) in one command.
 #
 #   ./dir.sh ls
-#   ./dir.sh import
-#   ./dir.sh planb web-app 1,2,3,4,5,6,7,8,9,10,11,12,13,15
+#   ./dir.sh create web-app --public --bridge mattermost
+#   ./dir.sh show web-app
 #
 # It builds authd from this checkout into secrets/.bin once (needs Go), and
 # rebuilds with DIR_REBUILD=1. alice is in the admin group (approvers, see

@@ -177,15 +177,8 @@ func (r *rig) serveAPI(w http.ResponseWriter, req *http.Request) {
 		_, _ = io.WriteString(w, chJSON)
 	case strings.HasPrefix(p, "/v1/homes/") && ((req.Method == "POST" && strings.HasSuffix(p, "/accept")) || (req.Method == "DELETE" && strings.HasSuffix(p, "/offer"))):
 		_, _ = io.WriteString(w, chJSON)
-	case p == "/v1/directory/import":
-		_, _ = io.WriteString(w, `{"channels_created":["a","b"],"channels_updated":[],"channels_skipped":[{"name":"x","reason":"bad name"}],`+
-			`"identities":3,"members_added":4,"pending_added":1,"accounts_skipped":[{"username":"bob","reason":"password account"}],"next":"set CB_AUTH_DIRECTORY_IMPORTED=true and restart"}`)
-	case p == "/v1/stats/import": // RT-6.45
-		all := ""
-		if req.URL.Query().Get("all") == "true" {
-			all = `"all":true,`
-		}
-		_, _ = io.WriteString(w, `{`+all+`"read":9,"published":3,"published_without_sid":1,"confirmed":3,"truncated":"lines","not_stats":1,"skipped_in_stats":1,"skipped_imported":1,"known_before":"2026-11-27T06:00:00Z","skipped_invalid":1,"skipped_too_big":1,"skipped_name":1,"skipped_recent":2,"skipped_over_cap":4,"skipped_room":2,"oldest":"2026-09-01T12:00:00Z","newest":"2026-11-20T08:00:00Z"}`)
+	case p == "/v1/directory/init":
+		_, _ = io.WriteString(w, `{"marked":true}`)
 	case p == "/v1/directory/pending":
 		_, _ = io.WriteString(w, r.pend)
 	case req.Method == "DELETE" && strings.HasPrefix(p, "/v1/directory/pending/"):
@@ -356,6 +349,7 @@ func TestCommands(t *testing.T) {
 	}{
 		{"show", []string{"show", "dev team"}, "GET", "/v1/directory/channels/dev%20team", "", "", ""},
 		{"create", []string{"create", "a/b", "--owner", "u9", "--public"}, "PUT", "/v1/directory/channels/a%2Fb", "", "*", `{"owner":"u9","public":true,"bindings":null,"chat_ids":null}`},
+		{"create bridge", []string{"create", "a/b", "--public", "--bridge", "mattermost"}, "PUT", "/v1/directory/channels/a%2Fb", "", "*", `{"owner":"","public":true,"bindings":{"mattermost":"a/b"},"chat_ids":null}`},
 		{"offer", []string{"offer", "dev team", "bob"}, "POST", "/v1/admin/homes/dev%20team/offer", "", "", `{"to":"bob"}`},
 		{"halt", []string{"halt", "dev team"}, "POST", "/v1/admin/homes/dev%20team/halt", "", "", ""},
 		{"halt why", []string{"halt", "dev team", "--why", "spam run"}, "POST", "/v1/admin/homes/dev%20team/halt", "", "", `{"why":"spam run"}`},
@@ -369,9 +363,6 @@ func TestCommands(t *testing.T) {
 		{"accept", []string{"accept", "dev team"}, "POST", "/v1/homes/dev%20team/accept", "", "", ""},
 		{"decline", []string{"decline", "dev team"}, "DELETE", "/v1/homes/dev%20team/offer", "", "", ""},
 		{"public", []string{"public", "dev team", "on"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":true,"bindings":{"mattermost":"dev"},"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
-		// plan B's switches (RT-6.39 step 5): the list sorted, "-" all off
-		{"planb", []string{"planb", "dev team", "6, 1,15"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[1,6,15],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
-		{"planb off", []string{"planb", "dev team", "-"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"planb":[],"chat_ids":{"mattermost":"cccccccccccccccccccccccccc"}}`},
 		// RT-6.40 step 5: words are usernames, resolved by the service; after --sub Keycloak ids
 		{"members add", []string{"members", "add", "dev team", "bob", "carol.x"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":[],"add_names":["bob","carol.x"]}`},
 		{"members add a uuid-shaped name", []string{"members", "add", "dev team", "0b5e0f3c-1d2e-4f5a-8b9c-0d1e2f3a4b5c"}, "PATCH", "/v1/directory/channels/dev%20team/members", `"5"`, "", `{"add":[],"remove":[],"add_names":["0b5e0f3c-1d2e-4f5a-8b9c-0d1e2f3a4b5c"]}`},
@@ -382,8 +373,7 @@ func TestCommands(t *testing.T) {
 		{"chat-id", []string{"chat-id", "dev team", "mattermost", "abcdefghijklmnopqrstuvwxyz"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"chat_ids":{"mattermost":"abcdefghijklmnopqrstuvwxyz"}}`},
 		// removing the last chat id sends an empty map, which clears them; leaving the key out would keep them
 		{"chat-id remove", []string{"chat-id", "dev team", "mattermost", "-"}, "PUT", "/v1/directory/channels/dev%20team", `"5"`, "", `{"owner":"u1","public":false,"bindings":{"mattermost":"dev"},"chat_ids":{}}`},
-		{"import", []string{"import"}, "POST", "/v1/directory/import", "", "", ""},
-		{"stats-import", []string{"stats-import"}, "POST", "/v1/stats/import", "", "", ""},
+		{"init", []string{"init"}, "POST", "/v1/directory/init", "", "", ""},
 		{"pending", []string{"pending"}, "GET", "/v1/directory/pending", "", "", ""},
 		{"confirm", []string{"confirm", "alice"}, "POST", "/v1/directory/pending/alice/confirm", `"7"`, "", ""},
 	}
@@ -398,20 +388,6 @@ func TestCommands(t *testing.T) {
 			want := rec{tc.method, tc.path, "Bearer " + secretToken, tc.ifm, tc.ifnm, tc.body}
 			if got != want {
 				t.Fatalf("got  %+v\nwant %+v", got, want)
-			}
-			if tc.name == "import" {
-				for _, s := range []string{"created 2", "skipped channel x: bad name", "skipped account bob: password account", "next: set CB_AUTH_DIRECTORY_IMPORTED=true"} {
-					if !strings.Contains(out, s) {
-						t.Fatalf("report lacks %q: %q", s, out)
-					}
-				}
-			}
-			if tc.name == "stats-import" {
-				for _, s := range []string{"posts read 9, lines published 3 (1 of them from before 0.91.0, without sid; 3 found in STATS after the run), posts without a STATS line 1", "older lines were not published", "already in STATS from an agent 1, already imported 1, not a valid line 1, too big 1, no agent name 1, too recent 2, over the cap per name 4, no room left when publishing 2", "up to 2026-11-27T06:00:00Z were gone through", "from 2026-09-01T12:00:00Z to 2026-11-20T08:00:00Z"} {
-					if !strings.Contains(out, s) {
-						t.Fatalf("report lacks %q: %q", s, out)
-					}
-				}
 			}
 			if tc.name == "pending" && !strings.Contains(out, "alice\tdev\tconfirmed=false\trevision 7") {
 				t.Fatalf("pending: %q", out)
@@ -506,7 +482,7 @@ func TestUsageErrors(t *testing.T) {
 		{"members", "add", "x", "Bob"}, {"members", "add", "x", "bo b"}, {"members", "add", "x", ""}, {"members", "rm", "x", "bo\x01b"},
 		{"members", "add", "x", "\u0430lice"}, {"members", "add", "x", "--sub"}, {"members", "add", "x", "bob", "--sub"},
 		{"members", "add", "x", "--sub", "a", "--sub", "b"}, {"members", "add", "--sub", "a"}, {"members", "add", "x", "--sub", ""},
-		{"show", "x", "--sub"}, {"ls", "--public"}, {"--bogus", "ls"}, {"stats-import", "x"}} {
+		{"show", "x", "--sub"}, {"ls", "--public"}, {"ls", "--bridge", "mattermost"}, {"--bogus", "ls"}, {"import"}, {"stats-import"}, {"stats-import", "--all"}} {
 		if code, _, _ := r.do(args...); code != 2 {
 			t.Fatalf("%v: exit %d", args, code)
 		}
@@ -515,7 +491,7 @@ func TestUsageErrors(t *testing.T) {
 	if _, _, errs := r.do("members", "add", "x", "Bob"); !strings.Contains(errs, `"Bob" is no bus username: lower case a-z`) || !strings.Contains(errs, "after --sub") {
 		t.Fatalf("upper case: %q", errs)
 	}
-	if code, out, _ := r.do("-h"); code != 0 || !strings.Contains(out, "usage: authd dir") || !strings.Contains(out, "stats-import ") {
+	if code, out, _ := r.do("-h"); code != 0 || !strings.Contains(out, "usage: authd dir") || strings.Contains(out, "stats-import") || strings.Contains(out, "planb") {
 		t.Fatalf("-h: exit %d %q", code, out)
 	}
 	var out, errb bytes.Buffer
@@ -721,26 +697,22 @@ func jsonOf(t *testing.T, v any) string {
 
 func TestServerTextIsCleaned(t *testing.T) {
 	ch := map[string]any{"name": dirt, "owner": dirt, "public": true, "members": []string{dirt, "m2"}}
-	imp := map[string]any{"channels_created": []string{dirt}, "channels_updated": []string{},
-		"channels_skipped": []map[string]string{{"name": dirt, "reason": dirt}},
-		"accounts_skipped": []map[string]string{{"username": dirt, "reason": dirt}}, "next": dirt}
 	pend := []map[string]any{{"name": dirt, "channels": []string{dirt}, "confirmed": false, "revision": 1}}
 	r := newRig(t)
 	r.etag = "\"5\u202e\""
 	r.body = map[string]string{
 		"/v1/directory/channels":           "[" + jsonOf(t, ch) + "]",
 		"/v1/directory/channels/dev":       jsonOf(t, ch),
-		"/v1/directory/import":             jsonOf(t, imp),
 		"/v1/directory/pending":            jsonOf(t, pend),
 		"/v1/directory/pending/ev%1B%5B2J": "{}",
 	}
-	for _, args := range [][]string{{"ls"}, {"show", "dev"}, {"import"}, {"pending"}} {
+	for _, args := range [][]string{{"ls"}, {"show", "dev"}, {"pending"}} {
 		code, out, errs := r.do(args...)
 		if code != 0 {
 			t.Fatalf("%v: exit %d %s", args, code, errs)
 		}
 		noDirt(t, args[0], out)
-		if !strings.Contains(out, "ev[2Jilx") && args[0] != "import" || args[0] == "import" && !strings.Contains(out, "next: ev[2Jilx") {
+		if !strings.Contains(out, "ev[2Jilx") {
 			t.Fatalf("%v: cleaned text missing: %q", args, out)
 		}
 	}
@@ -1081,29 +1053,24 @@ func TestOldNamesRefuse(t *testing.T) {
 	}
 }
 
-// stats-import --all (RT-6.45) asks the API for the whole channel
-// (?all=true); without it nothing is asked; --all belongs to stats-import
-// alone, and the usage text names it.
-func TestStatsImportAll(t *testing.T) {
+// ADR-032: the imports are gone. `import` and `stats-import` are usage errors
+// that say why, and no request is made.
+func TestTheImportsAreRemoved(t *testing.T) {
 	r := newRig(t)
-	if code, out, errs := r.do("stats-import", "--all"); code != 0 || r.query != "all=true" || r.last().Path != "/v1/stats/import" ||
-		!strings.Contains(out, "lines published") {
-		t.Fatalf("exit %d, query %q, %s %s", code, r.query, out, errs)
-	}
-	// A cut-short --all run says to run it again with --all, one without says
-	// no such thing (the fixture's report is truncated by lines).
-	if !strings.Contains(out0(r, "stats-import", "--all"), "run it again with --all to take them") ||
-		strings.Contains(out0(r, "stats-import"), "with --all") {
-		t.Fatal("the truncation line does not follow --all")
-	}
-	if code, _, _ := r.do("stats-import"); code != 0 || r.query != "" {
-		t.Fatalf("without --all: exit %d, query %q", code, r.query)
+	for _, cmd := range []string{"import", "stats-import"} {
+		code, _, errs := r.do(cmd)
+		if code != exitUsage || !strings.Contains(errs, cmd+" is removed in 0.118.0 (ADR-032)") {
+			t.Errorf("%s: exit %d %q", cmd, code, errs)
+		}
 	}
 	if code, _, _ := r.do("ls", "--all"); code != exitUsage {
-		t.Fatalf("ls --all: exit %d", code)
+		t.Errorf("--all is no flag any more: exit %d", code)
 	}
-	if _, out, _ := r.do("-h"); !strings.Contains(out, "stats-import [--all]") {
-		t.Fatal("the usage text lacks --all")
+	r.mu.Lock()
+	calls := len(r.calls)
+	r.mu.Unlock()
+	if calls != 0 {
+		t.Errorf("%d requests were made", calls)
 	}
 }
 

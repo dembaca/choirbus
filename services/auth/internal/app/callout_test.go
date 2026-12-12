@@ -17,7 +17,6 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/callout"
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
-	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 func env(over map[string]string) *envname.Env { return envname.New(envname.Map(envMap(over)), nil) }
@@ -27,8 +26,7 @@ func envMap(over map[string]string) map[string]string {
 		"CB_AUTH_NATS_URL": "tls://nats.example:4222", "CB_AUTH_NATS_SEED_FILE": "/run/secrets/nats",
 		"CB_AUTH_ISSUER_SEED_FILE": "/run/secrets/issuer", "CB_AUTH_JS_SEED_FILE": "/run/secrets/js", "CB_AUTH_XKEY_SEED_FILE": "/run/secrets/xkey", "CB_AUTH_ACCOUNT": "BUS",
 		"CB_AUTH_KEYCLOAK_ISSUER": "https://kc.example/realms/x", "CB_AUTH_KEYCLOAK_JWKS_URL": "https://kc.example/certs",
-		"CB_AUTH_KEYCLOAK_CLIENT_ID": "agent-bus", "CB_AUTH_MM_URL": "https://chat.example",
-		"CB_AUTH_MM_TEAM": "team", "CB_AUTH_MM_TOKEN_FILE": "/run/secrets/mm",
+		"CB_AUTH_KEYCLOAK_CLIENT_ID": "agent-bus", "CB_AUTH_MEMBER_GROUP": "bus-members",
 	}
 	for k, v := range over {
 		base[k] = v
@@ -89,20 +87,21 @@ func TestRealmSettings(t *testing.T) {
 // value refusing the start with its variable's name.
 func TestHomesSettings(t *testing.T) {
 	s, _, err := LoadSettings(env(nil))
-	if err != nil || s.HomesPerPerson != 3 || s.HomesRetiredTerm != 720*time.Hour || s.HomesPlanB != nil || s.HomesBridges != nil {
+	if err != nil || s.HomesPerPerson != 3 || s.HomesRetiredTerm != 720*time.Hour || s.HomesBridges != nil {
 		t.Fatalf("default: %+v, %v", s, err)
 	}
 	s, _, err = LoadSettings(env(map[string]string{"CB_AUTH_HOMES_PER_PERSON": "0", "CB_AUTH_HOMES_RETIRED_TERM": "1h30m",
-		"CB_AUTH_HOMES_PLANB": "3, 1", "CB_AUTH_HOMES_BRIDGES": "mattermost"}))
+		"CB_AUTH_HOMES_BRIDGES": "mattermost"}))
 	if err != nil || s.HomesPerPerson != 0 || s.HomesRetiredTerm != 90*time.Minute ||
-		!slices.Equal(s.HomesPlanB, []int{1, 3}) || !slices.Equal(s.HomesBridges, []string{"mattermost"}) {
+		!slices.Equal(s.HomesBridges, []string{"mattermost"}) {
 		t.Fatalf("read: %+v, %v", s, err)
 	}
 	for name, over := range map[string]map[string]string{
 		"CB_AUTH_HOMES_PER_PERSON":   {"CB_AUTH_HOMES_PER_PERSON": "-1"},
 		"CB_AUTH_HOMES_RETIRED_TERM": {"CB_AUTH_HOMES_RETIRED_TERM": "-1h"},
-		"CB_AUTH_HOMES_PLANB":        {"CB_AUTH_HOMES_PLANB": "99"},
-		"CB_AUTH_HOMES_BRIDGES":      {"CB_AUTH_HOMES_BRIDGES": "slack"},
+		// removed in 0.118.0 (ADR-032 point 1): set, with any value, it refuses the start
+		"CB_AUTH_HOMES_PLANB":   {"CB_AUTH_HOMES_PLANB": "3,1"},
+		"CB_AUTH_HOMES_BRIDGES": {"CB_AUTH_HOMES_BRIDGES": "slack"},
 	} {
 		if _, _, err := LoadSettings(env(over)); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: %v", name, err)
@@ -110,7 +109,7 @@ func TestHomesSettings(t *testing.T) {
 	}
 	for _, over := range []map[string]string{
 		{"CB_AUTH_HOMES_PER_PERSON": "many"}, {"CB_AUTH_HOMES_RETIRED_TERM": "soon"},
-		{"CB_AUTH_HOMES_PLANB": "a"}, {"CB_AUTH_HOMES_BRIDGES": "mattermost,mattermost"},
+		{"CB_AUTH_HOMES_PLANB": "a"}, {"CB_AUTH_HOMES_PLANB": "99"}, {"CB_AUTH_HOMES_BRIDGES": "mattermost,mattermost"},
 	} {
 		if _, _, err := LoadSettings(env(over)); !errors.Is(err, ErrConfig) {
 			t.Errorf("%v: %v", over, err)
@@ -118,19 +117,42 @@ func TestHomesSettings(t *testing.T) {
 	}
 }
 
+// The bus's member group (ADR-032 point 3): required, with or without a leading "/", and it
+// reaches the agents' callout and the admin API's person rule.
+func TestTheMemberGroupIsRequired(t *testing.T) {
+	m := envMap(nil)
+	delete(m, "CB_AUTH_MEMBER_GROUP")
+	for _, v := range []string{"", " ", "/"} {
+		m["CB_AUTH_MEMBER_GROUP"] = v
+		if _, _, err := LoadSettings(envname.New(envname.Map(m), nil)); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "CB_AUTH_MEMBER_GROUP") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	delete(m, "CB_AUTH_MEMBER_GROUP")
+	if _, _, err := LoadSettings(envname.New(envname.Map(m), nil)); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "CB_AUTH_MEMBER_GROUP") {
+		t.Errorf("unset: %v", err)
+	}
+	for _, v := range []string{"bus-members", "/bus-members"} {
+		s, _, err := LoadSettings(env(map[string]string{"CB_AUTH_MEMBER_GROUP": v}))
+		if err != nil || s.MemberGroup != v || s.Callout.MemberGroup != v {
+			t.Errorf("%q: %+v, %v", v, s.Callout, err)
+		}
+	}
+}
+
 func TestSettings(t *testing.T) {
-	s, on, err := LoadSettings(env(map[string]string{"CB_AUTH_REQUEST_TIMEOUT": "1s", "CB_AUTH_NAME_BINDING": "openid-only"}))
+	s, on, err := LoadSettings(env(map[string]string{"CB_AUTH_REQUEST_TIMEOUT": "1s"}))
 	if !on || err != nil {
 		t.Fatalf("%v, %v", on, err)
 	}
 	if s.Callout.Timeout != time.Second || s.Callout.Subjects.Prefix != "bus" || s.Callout.Subjects.Presence != "presence" || s.Callout.NamePrefix != "" {
 		t.Fatalf("%+v", s.Callout)
 	}
-	if _, ok := s.Token.Binding.(token.OpenIDOnly); !ok {
-		t.Fatalf("binding %T", s.Token.Binding)
-	}
-	if s, _, _ := LoadSettings(env(nil)); s.Token.Binding != (token.Open{}) {
-		t.Fatalf("default binding %T", s.Token.Binding)
+	// removed in 0.118.0 (ADR-032): each of these set refuses the start with its name
+	for _, name := range []string{"CB_AUTH_NAME_BINDING", "CB_AUTH_MM_URL", "CB_AUTH_MM_TEAM", "CB_AUTH_MM_TOKEN_FILE"} {
+		if _, _, err := LoadSettings(env(map[string]string{name: "x"})); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 	if s, _, err := LoadSettings(env(map[string]string{"CB_AUTH_DIRECTORY_IMPORTED": "true"})); err != nil || !s.DirectoryImported {
 		t.Fatalf("directory imported: %v %v", s.DirectoryImported, err)
@@ -161,9 +183,7 @@ func TestSettings(t *testing.T) {
 		"no account":                  {"CB_AUTH_ACCOUNT": ""},
 		"no issuer seed":              {"CB_AUTH_ISSUER_SEED_FILE": ""},
 		"no JetStream seed":           {"CB_AUTH_JS_SEED_FILE": ""},
-		"no chat token":               {"CB_AUTH_MM_TOKEN_FILE": ""},
 		"bad timeout":                 {"CB_AUTH_REQUEST_TIMEOUT": "soon"},
-		"bad binding":                 {"CB_AUTH_NAME_BINDING": "first-login"},
 		"no xkey":                     {"CB_AUTH_XKEY_SEED_FILE": ""},
 		"xkey and plain":              {"CB_AUTH_PLAIN_REQUESTS": "allow"},
 		"plain, wrongly":              {"CB_AUTH_XKEY_SEED_FILE": "", "CB_AUTH_PLAIN_REQUESTS": "yes"},
@@ -377,15 +397,22 @@ func TestTheNATSCAFileSetting(t *testing.T) {
 func TestOldNamesRefuseTheCallout(t *testing.T) {
 	old := map[string]string{}
 	for k, v := range envMap(nil) {
+		if k == "CB_AUTH_MEMBER_GROUP" {
+			continue // new with 0.118.0: no old spelling
+		}
 		k = strings.TrimPrefix(k, "CB_")
 		k = strings.Replace(k, "AUTH_MM_", "AUTH_MATTERMOST_", 1)
 		old[k] = v
 	}
+	old["CB_AUTH_MEMBER_GROUP"] = "bus-members"
 	_, _, err := LoadSettings(envname.New(envname.Map(old), nil))
 	if !errors.Is(err, ErrConfig) {
 		t.Fatalf("old names alone: %v", err)
 	}
 	for k := range old {
+		if k == "CB_AUTH_MEMBER_GROUP" {
+			continue
+		}
 		n := "CB_" + strings.Replace(k, "AUTH_MATTERMOST_", "AUTH_MM_", 1)
 		if !strings.Contains(err.Error(), k+" is no longer read since 0.106.0; set "+n+" instead") {
 			t.Errorf("no refusal of %s: %v", k, err)

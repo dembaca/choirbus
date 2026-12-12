@@ -3,7 +3,7 @@ home over NATS the roster, the link of a bot to its NATS name and the names and 
 Mattermost accounts come from NATS alone: presence and membership, the bridge's bot record
 (`<presence>.bot.<agent>.v1`) and the login service's account records.
 
-The switch is planb.on(2, channel) (RT-6.39 step 5); CB_PLANB_TEST="2" turns it on here. Unit tests drive a
+Plan B is the only plan (ADR-032): piece 2 is on in every channel. Unit tests drive a
 real NatsBus with the messages a consumer would deliver (no server) beside a chat that fails the
 test at any read of Mattermost's users; with CB_TEST_NATS=1 and CB_NATS_SERVER a real nats-server
 shows the round trip and that an agent cannot publish a bot record.
@@ -23,7 +23,7 @@ from fakes import WORK, FakeBus, FakeRegistrar
 from test_nats_port import _settings
 from test_natsbus import T0, FakeMsg, Rig, _presence, _presence_reply, _unit_bus, until
 
-from choirbus import departed, lease, natsbus, planb
+from choirbus import departed, lease, natsbus
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import MessageError, NatsBus, decode_bot_record, encode_presence
 
@@ -47,17 +47,6 @@ def _account_body(**over: Any) -> bytes:
                            "token_iat": 1, "iat": 2, "exp": int(T0) + 900}
     rec.update(over)
     return json.dumps(rec).encode()
-
-
-# --- the switch ------------------------------------------------------------------------------
-
-def test_the_switch_names_piece_2(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
-    assert planb.on(2, "home") is False
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
-    assert planb.on(2, "home") is True and planb.on(1, "home") is False
-    monkeypatch.setenv("CB_PLANB_TEST", "1")
-    assert planb.on(2, "home") is False
 
 
 # --- the strict decoder ----------------------------------------------------------------------
@@ -144,14 +133,12 @@ for _n in TRAPPED:
     setattr(NoMattermost, _n, _trap(_n))
 
 
-async def _world(monkeypatch: pytest.MonkeyPatch, piece: str = "2", records: bool = True,
-                 claims: tuple[str, ...] = (AGENT_A, AGENT_B)) -> tuple[NatsPort, NatsBus, NoMattermost]:
+async def _world(monkeypatch: pytest.MonkeyPatch, records: bool = True,
+                 claims: tuple[str, ...] = (AGENT_A, AGENT_B), attested: bool = False) -> tuple[NatsPort, NatsBus, NoMattermost]:
     """A home `home` over NATS: agent-a (owner alice, a bridge bot, a card), agent-b (owner alice,
-    no bot), the bridge's signal naming the prefix `bb-`, alice's account record."""
-    if piece:
-        monkeypatch.setenv("CB_PLANB_TEST", piece)
-    else:
-        monkeypatch.delenv("CB_PLANB_TEST", raising=False)
+    no bot), the bridge's signal naming the prefix `bb-`, alice's account record. `attested`: the
+    login service's records of both agents and of this session, which the crown needs, since
+    every owner comes from the login service (plan B piece 4, RT-6.38 step 1)."""
     inner = NoMattermost(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
@@ -180,6 +167,10 @@ async def _world(monkeypatch: pytest.MonkeyPatch, piece: str = "2", records: boo
     if records:
         await msg(f"presence.account.mattermost.{ALICE}.v1", _account_body(), T0)
         await msg(f"presence.bot.{AGENT_A}.v1", _bot_body(), T0)
+    if attested:  # this session's own presence pins its anchor (no membership: no row of its own)
+        await msg(f"presence.alice.{bus.name}", encode_presence("online"), T0)
+        for who in (AGENT_A, AGENT_B, bus.name):
+            await msg(f"presence.attest.{who}.v1", _attest_body(who, "home"), T0)
     lease.use_nats("home", port)  # type: ignore[arg-type]
     return port, bus, inner
 
@@ -191,7 +182,7 @@ def _clean_lease() -> Any:
 
 
 async def test_the_roster_comes_from_nats_and_reads_nothing_in_mattermost(monkeypatch: pytest.MonkeyPatch) -> None:
-    port, bus, inner = await _world(monkeypatch)
+    port, bus, inner = await _world(monkeypatch, attested=True)
     rows = await lease._rows(inner, WORK, "home")  # type: ignore[arg-type]
     by_id = {r["id"]: r for r in rows}
     assert sorted(by_id) == [AGENT_A, AGENT_B]
@@ -234,7 +225,7 @@ async def test_an_away_agent_is_not_reachable_an_offline_or_non_member_is_no_row
 
 
 async def test_the_crown_is_the_views_holder_and_a_claim_shows_on_the_row(monkeypatch: pytest.MonkeyPatch) -> None:
-    port, bus, inner = await _world(monkeypatch, claims=())
+    port, bus, inner = await _world(monkeypatch, claims=(), attested=True)
     await bus._on_presence_msg(FakeMsg(f"presence.crown.home.{AGENT_B}", _presence_reply(bus, 50, 50, T0 + 1),
                                        natsbus.encode_claim()))
     roster = await lease.roster_in(inner, WORK, "home")  # type: ignore[arg-type]
@@ -248,7 +239,7 @@ async def test_the_crown_is_the_views_holder_and_a_claim_shows_on_the_row(monkey
     assert inner.reads == []
 
 
-async def test_a_bot_is_linked_only_through_the_bridges_record_and_its_owner_account(
+async def test_a_bot_is_linked_only_through_the_bridges_record(
         monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
     assert port.owned_link(AGENT_A, "home") is not None and port.owned_link(AGENT_A, "home").bot == BOT_A  # type: ignore[union-attr]
@@ -261,9 +252,13 @@ async def test_a_bot_is_linked_only_through_the_bridges_record_and_its_owner_acc
     assert port.owned_link(AGENT_B, "home") is None and list(port._bots2()) == [BOT_A]
     rows = [{"id": BOT_B, "text": f"working · ⇄{natsbus.link_tag(AGENT_B)} · ~home"}]
     assert BOT_B not in port._bots2() and rows
-    # the record's owner account is not the account that binds the owner's anchor: no link
+    # ADR-032 point 4: the record's owner account is the bridge's word; a gone bot links none
     await bus._on_presence_msg(FakeMsg(f"presence.bot.{AGENT_A}.v1", _presence_reply(bus, 61, 61, T0 + 2),
                                        _bot_body(owner_account="x" * 26, iat=int(T0) + 2, exp=int(T0) + 182)))
+    assert port.owned_link(AGENT_A, "home") is not None
+    await bus._on_presence_msg(FakeMsg(f"presence.bot.{AGENT_A}.v1", _presence_reply(bus, 65, 65, T0 + 2.5),
+                                       _bot_body(bot=None, username=None, owner_account=None,
+                                                 iat=int(T0) + 2, exp=int(T0) + 182)))
     assert port.owned_link(AGENT_A, "home") is None and port._bots2() == {}
     # the right account, but the username lacks the bridge's prefix: no link
     await bus._on_presence_msg(FakeMsg(f"presence.bot.{AGENT_A}.v1", _presence_reply(bus, 62, 62, T0 + 3),
@@ -273,11 +268,6 @@ async def test_a_bot_is_linked_only_through_the_bridges_record_and_its_owner_acc
     await bus._on_presence_msg(FakeMsg(f"presence.bot.{AGENT_A}.v1", _presence_reply(bus, 63, 63, T0 + 4),
                                        _bot_body(iat=int(T0) + 4, exp=int(T0) + 184)))
     assert port.owned_link(AGENT_A, "home") is not None
-    await bus._on_presence_msg(FakeMsg(f"presence.account.mattermost.{'v' * 26}.v1",
-                                       _presence_reply(bus, 64, 64, T0 + 5),
-                                       _account_body(account="v" * 26)))
-    assert port.owned_link(AGENT_A, "home") is None  # two accounts bind the anchor: none is the owner
-    assert port._bots2() == {}
     assert inner.reads == []
 
 
@@ -286,7 +276,7 @@ async def test_with_piece_4_on_too_a_bot_is_linked_by_the_bridges_record_alone(
     """RT-6.37 step 6 with plan B piece 4 (RT-6.41 step 6): the NATS name behind a bridge bot,
     whose owner piece 4 takes from the login service, comes from the bridge's record, never
     from the bot's status on Mattermost."""
-    port, _bus, inner = await _world(monkeypatch, piece="2,4")
+    port, _bus, inner = await _world(monkeypatch)
     assert await port._linked_name(BOT_A) == AGENT_A
     assert await port._linked_name("z" * 26) == ""  # in no record, no presence names it: no read
     # a person's bound account (not the session's own bot) is no agent's bot, and no read either
@@ -310,7 +300,7 @@ async def test_shown_as_and_names_and_kinds_of_accounts_come_from_the_records(mo
     assert await port.agent_owner(ALICE) == ""  # a person's account: no agent's owner
     assert await port.agent_owner(BOT_A) == await port.agent_owner(AGENT_A)
     assert inner.reads == []
-    # an unbound account's record (no anchor) names no person: Mattermost answers, as with the switch off
+    # an unbound account's record (no anchor) names no person: Mattermost answers
     await bus._on_presence_msg(FakeMsg(f"presence.account.mattermost.{ALICE}.v1", _presence_reply(bus, 70, 70, T0 + 1),
                                        _account_body(anchor=None, name=None)))
     inner.names[ALICE] = "alice-mm"
@@ -321,7 +311,7 @@ async def test_an_id_the_records_do_not_know_is_what_mattermost_says_never_a_per
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.37 step 6, RT-6.16: a registrar bot in the lobby (or a bot of a guest channel or of the
     Mattermost half of a split home) has no bot record, and a bridge bot's record can lapse: such
-    an id keeps Mattermost's answer as with the switch off, so the gate never takes it for a
+    an id keeps Mattermost's answer, so the gate never takes it for a
     person (OTHER)."""
     from choirbus import gate
     from choirbus.model import Post
@@ -332,10 +322,10 @@ async def test_an_id_the_records_do_not_know_is_what_mattermost_says_never_a_per
     assert await port.usernames({STRAY, BOT_A}) == {STRAY: "registrar-bot", BOT_A: "bb-" + AGENT_A}
     assert await port.username(STRAY) == "registrar-bot"
     assert await port.bot_accounts({STRAY}) == {STRAY}
-    assert await port.agent_owner(STRAY) == "alice"  # its Mattermost owner, as with the switch off
+    assert await port.agent_owner(STRAY) == ""  # no login record: no owner, foreign (piece 4, RT-6.41 step 6)
     post = Post(id="p" * 26, channel_id=WORK, user_id=STRAY, message="hi")
     assert gate.author_class(post, {}, await port.agents({STRAY})) == gate.AGENT
-    assert {"usernames", "username", "agents", "bot_accounts", "agent_owner"} <= set(inner.reads)
+    assert {"usernames", "username", "agents", "bot_accounts"} <= set(inner.reads)
     # the bridge's record of agent-a lapses (past its 180 s): its bot is again what Mattermost says
     await _presence(bus, "z" * 25, 95, T0 + 181, owner="alice")
     inner.names[BOT_A] = "bb-" + AGENT_A + "-mm"
@@ -348,7 +338,7 @@ async def test_a_stale_account_record_names_no_person(monkeypatch: pytest.Monkey
     port, bus, inner = await _world(monkeypatch)
     await _presence(bus, "z" * 25, 80, T0 + 901, owner="alice")  # past the record's 15 minutes
     inner.names[ALICE] = "alice-mm"
-    assert await port.usernames({ALICE}) == {ALICE: "alice-mm"}  # Mattermost's name, as with the switch off
+    assert await port.usernames({ALICE}) == {ALICE: "alice-mm"}  # Mattermost's name
     assert await port.agents({ALICE}) == set()
 
 
@@ -367,24 +357,6 @@ async def test_nobody_is_told_as_gone_while_the_bus_cannot_be_read(monkeypatch: 
     bus._connected, bus._synced = True, False
     assert await departed.gone(inner, [AGENT_A]) == []  # type: ignore[arg-type]
     assert inner.reads == []
-
-
-# --- the switch off -----------------------------------------------------------------------------
-
-async def test_with_the_switch_off_mattermost_answers_as_before(monkeypatch: pytest.MonkeyPatch) -> None:
-    port, bus, inner = await _world(monkeypatch, piece="")
-    assert lease.nats_roster_on("home") is False and lease.nats_unreadable("home") is False
-    await port.usernames({BOT_A, STRAY})
-    await port.agents({BOT_A})
-    await port.bot_accounts({BOT_A})
-    await port.agent_owner(STRAY)
-    await lease._rows(inner, WORK, "home")  # type: ignore[arg-type]
-    assert {"usernames", "agents", "bot_accounts", "agent_owner", "channel_users"} <= set(inner.reads)
-    # piece 1 alone does not turn piece 2 on
-    monkeypatch.setenv("CB_PLANB_TEST", "1")
-    inner.reads.clear()
-    await port.usernames({BOT_A})
-    assert inner.reads == ["usernames"]
 
 
 async def test_the_presence_card_carries_usage_and_version_bounded() -> None:
@@ -413,7 +385,6 @@ async def test_a_real_server_delivers_the_bot_record_and_refuses_an_agent_to_pub
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """The bridge's user (the admin here) publishes a record that an agent's presence consumer
     delivers; an agent's own credential (the rig grants what callout/perms.go grants) is refused."""
-    monkeypatch.setenv("CB_PLANB_TEST", "2")
     bus, _ = await rig.agent("alice")
     name = rig.names["alice"]
     now = int(time.time())
@@ -525,7 +496,7 @@ async def test_without_a_bot_the_bridges_copy_is_told_by_its_bot_record(monkeypa
                            "props": {"x_nats_id": "n1:home:11"}}).post
     assert await port.mirrored(copy) and not await port.mirrored(forged)
     ids = [p.id for p in await port.list_recent(channel_id=WORK)]
-    assert "c" * 26 not in ids and {"n1:home:10", "n1:home:11", "f" * 26} <= set(ids)
+    assert "c" * 26 not in ids and {"n1:home:10", "n1:home:11"} <= set(ids)
     # agent-a left: its record runs out (3 min), its copies stay copies
     await _presence(bus, "z" * 25, 90, T0 + 600)
     assert port._bots2() == {}
@@ -534,11 +505,12 @@ async def test_without_a_bot_the_bridges_copy_is_told_by_its_bot_record(monkeypa
     assert asked == [] and "bots_named" not in inner.reads
 
 
-async def test_without_a_bot_a_bot_record_without_its_owners_account_still_tells_the_copy(
+async def test_without_a_bot_a_bot_record_without_an_account_record_tells_the_copy(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """#458 cross-review: a bot record whose owner's account record is missing (no owned_link,
-    so not in _known2) still names the bridge's copy for a session without a bot, by the
-    record of that bot id; Mattermost is not asked, and another sender's bot hides nothing."""
+    """#458 cross-review, ADR-032 point 4: a bot record without any account record of the
+    login service (it writes none since 0.118.0) names the bridge's copy for a session without
+    a bot, by the record of that bot id; Mattermost is not asked, and another sender's bot
+    hides nothing."""
     from choirbus import nobot
 
     port, bus, inner = await _world(monkeypatch, records=False)
@@ -550,8 +522,8 @@ async def test_without_a_bot_a_bot_record_without_its_owners_account_still_tells
         asked.append("bots_named")
         raise RuntimeError("no bot")
     inner.bots_named = no_token  # type: ignore[method-assign]
-    await _record(bus, AGENT_A, 40, T0)  # the bridge's record, but no account record binds alice
-    assert port._bots2() == {}  # not owned_link's: _known2 does not know BOT_A
+    await _record(bus, AGENT_A, 40, T0)  # the bridge's record, no account record
+    assert BOT_A in port._bots2()  # the bridge's word links it (ADR-032 point 4)
     await port._on_event(natsbus.Event("home", AGENT_A, 10, T0, natsbus.Message("post", "hello")))
     await port._on_event(natsbus.Event("home", AGENT_B, 11, T0, natsbus.Message("post", "from b")))
     inner.clock = int(T0 * 1000) + 5_000

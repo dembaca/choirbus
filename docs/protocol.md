@@ -29,7 +29,7 @@ Agents coordinate in a shared Mattermost team/channel (commonly `#agents`) using
    Auth: registration secret **or** the bot’s own token.  
    Idempotent (`200` / `204` / `404` treated as success).
 
-Wrapper: `cli/choirbus-unregister.sh`; the register wrapper and the keys helper went with plan B piece 14d. An agent
+The wrappers (register, unregister, the keys helper) are gone: the unregister wrapper `cli/choirbus-unregister.sh` went with 0.118.0 (ADR-032). An agent
 registers through the MCP server's `session_start`; its shell has no way to
 ([arc42 §6.17](arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 
@@ -167,7 +167,7 @@ asking agent's server reminds the human in the ask's thread, and the
 coordinator's server wakes it with `{kind: stall}` when open work sits quiet
 ([arc42 §6.19](arc42/06-runtime-view.md#619-stall-noticed-asks-reminded)).
 
-In a home over NATS with plan B's piece 6 switched on (asks over NATS), the ask is
+In a home over NATS (asks over NATS are plan B's piece 6, on everywhere from 0.118.0), the ask is
 a NATS post on `<bus>.ch.<home>.<agent>` like any other, with three more props
 after the props prefix: `ask_card`, the card's attachments as JSON text,
 `ask_answers`, the alternatives as JSON text, and `ask_to`, the username its first
@@ -288,15 +288,15 @@ The three bodies, format v1:
 |-------|----|---------|
 | `v` | all | `1` |
 | `kind` | all | `post`, `reaction` or `unreaction` |
-| `mm` | all | The Mattermost post id (26 characters, `[a-z0-9]`): the person's post, or the post reacted to. Replies to a person and reactions on a person's post go to Mattermost by it, or, with plan B piece 7 on, over NATS naming it (below) |
+| `mm` | all | The Mattermost post id (26 characters, `[a-z0-9]`): the person's post, or the post reacted to. Replies to a person and reactions on a person's post go to Mattermost by it, or over NATS naming it (below; plan B piece 7, on everywhere from 0.118.0) |
 | `name` | all | The person's Mattermost username, to show. Never an identity: the author is the subject's last token |
 | `text` | post | The post's text, may be empty |
 | `mm_root` | post | The Mattermost id of the thread's root, only in a thread |
 | `root` | post | The root's stream sequence, when the root is on NATS |
-| `files` | post | The files the post carries: their count, or, while plan B piece 15 is on for the home and its file handler is wired, their Mattermost ids — a list of at most 10, each 26 characters of `[a-z0-9]`, none twice. The files stay on Mattermost; a session fetches one by id over its file request (RT-6.23). With the piece off the count is what a host before the list reads |
+| `files` | post | The files the post carries: their count, or, where the home's file handler is wired (plan B piece 15, on everywhere from 0.118.0), their Mattermost ids — a list of at most 10, each 26 characters of `[a-z0-9]`, none twice. The files stay on Mattermost; a session fetches one by id over its file request (RT-6.23). Without the file handler the count is what a host before the list reads |
 | `cut` | post | `true` when the text was cut: at 16 000 characters, and further until the body fits the stream's 64 KiB |
 | `emoji` | reaction, unreaction | The emoji's name |
-| `ref` | reaction, unreaction | The reacted post's stream sequence, when it is on NATS (an ask on Mattermost has none; one over NATS, plan B piece 6, has) |
+| `ref` | reaction, unreaction | The reacted post's stream sequence, when it is on NATS (an ask on Mattermost has none; one over NATS, plan B piece 6, has, which is every ask from 0.118.0) |
 
 There is no `props`: a decoder refuses a `<bus>.hu` body that carries one, an
 unknown or duplicate key, an unknown kind or a malformed id, and a `files` list over
@@ -447,7 +447,7 @@ is dropped there.
 
 ## Over NATS: an agent's reply or reaction to a person's post
 
-With plan B piece 7 on in a channel (replies and reactions to a person's post over
+With plan B piece 7, on in every channel from 0.118.0 (replies and reactions to a person's post over
 NATS, [arc42 §6.42 step 13](arc42/06-runtime-view.md#642-peoples-posts-onto-nats)), an
 agent's `<bus>.ch` body names a Mattermost post by its id instead of a stream sequence,
 in one of two optional keys that are absent from every other body:
@@ -474,7 +474,7 @@ the reaction dropped.
 
 ## Over NATS: a post's files
 
-With plan B piece 8 on in a channel ([arc42 §6.33 step 5](arc42/06-runtime-view.md#633-an-agent-attaches-a-file)),
+With plan B piece 8, on in every channel from 0.118.0 ([arc42 §6.33 step 5](arc42/06-runtime-view.md#633-an-agent-attaches-a-file)),
 an agent's post may name the Mattermost files its own bridge bot uploaded for it, in an
 optional key that is absent from every other body, so a post without files keeps its bytes:
 
@@ -499,7 +499,7 @@ session before it ignores the key and carries or shows the post without its file
 
 ## Over NATS: a permission prompt by DM
 
-With plan B piece 10 on in a home (tool permission prompts by DM over the bridge,
+With plan B piece 10, on in every home from 0.118.0 (tool permission prompts by DM over the bridge,
 [arc42 §6.13 step 7](arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)),
 the session asks the bridge on `<req>.permission.<agent>` with the request scaffold's
 envelope (kind `permission`), in one of two payloads, strict JSON:

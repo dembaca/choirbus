@@ -162,6 +162,10 @@ var (
 	ErrPersonPath  = errors.New("the console's path is not set up")
 	ErrNotOperator = errors.New("not in the operators' group")
 	ErrUnbound     = errors.New("no anchor in the directory for this identity")
+	// ErrNoOfflineAccess refuses a console token without the realm role the
+	// agents' device flow needs: the console's path writes the directory as an
+	// agent's login does (#856), so it admits no one the agents' path would not.
+	ErrNoOfflineAccess = errors.New("the realm role offline_access is missing from the token (the console's client needs Keycloak's roles scope)")
 )
 
 // SetPersons wires the console's path: the console's token check and the
@@ -198,6 +202,13 @@ func loginOf(key string) string { return strings.ToLower(key) }
 // sender is the last token, the person's anchor, as on <bus>.hu.
 const AnswerToken = "ans"
 
+// RemarkToken is the second token of a person's remark in an ask's thread,
+// <bus>.remark.<home>.<anchor> (#770, ADR-031 point 2): a subject of its own beside
+// the answer's, so nothing on it is ever decoded as an answer, and on the same
+// credential, for the same homes and within the same window. The sender is the
+// last token, the person's anchor.
+const RemarkToken = "remark"
+
 // RelayToken is the second token of the DM relay's replies,
 // <prefix>.relay.dm.<agent>.<user id> (#460, RT-6.47): the bridge's credential
 // publishes them, and every agent's credential denies them.
@@ -209,6 +220,13 @@ const RelayToken = "relay"
 // service checks itself. NATS holds one payload limit per connection, so it
 // is the larger of the two, the smallest that covers both.
 const MaxAnswer = 1024
+
+// MaxPersonPayload is a person's payload limit since a remark (#770, ADR-031 point 2): a
+// remark's body is at most 8 KiB, and NATS holds one payload limit per connection, so the
+// answer's decoders keep MaxAnswer while a captured console can store answer and
+// confirmation bodies of up to this size on the BUS stream (RISK-12, RISK-14). It is the
+// limit that signed approvals plan for the answer's format v2 (ADR-022 point 4).
+const MaxPersonPayload = 8 * 1024
 
 // The answer right's window (RT-6.43 step 2, #628, the addition to ADR-015):
 // a person's credential carries an answer subject only while the Keycloak
@@ -254,6 +272,12 @@ func AnswerSubject(bus, home, tok string) string {
 	return bus + "." + AnswerToken + "." + home + "." + tok
 }
 
+// RemarkSubject is the subject a person with the anchor token tok writes a remark on
+// in home (#770): the answer's homes and window, its own token.
+func RemarkSubject(bus, home, tok string) string {
+	return bus + "." + RemarkToken + "." + home + "." + tok
+}
+
 // personPermissions: publish only the login's own confirmation subject
 // (RT-6.34) and an answer under the person's own anchor in each of homes
 // (issue 285; channel tokens, no wildcard); an allow list, so every other
@@ -264,7 +288,7 @@ func personPermissions(bus, tok, login string, homes []string) jwt.Permissions {
 	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
 	for _, h := range homes {
 		if checkToken(h) == nil {
-			p.Pub.Allow.Add(AnswerSubject(bus, h, tok))
+			p.Pub.Allow.Add(AnswerSubject(bus, h, tok), RemarkSubject(bus, h, tok))
 		}
 	}
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
@@ -373,6 +397,55 @@ func (s *Service) personAnchor(ctx context.Context, dir Persons, id token.Identi
 	return anchor, tok, nil
 }
 
+// enrolPerson is the person's anchor, written as an agent's login writes it
+// (#856, RT-6.43 step 1): since ADR-032 no import makes a person known, so an
+// operator who never logged an agent in is known from their first console
+// login. The same checks as the agents' path: the realm role offline_access, a
+// usable username, the brake by `sub` and then by the anchor, a pending claim
+// redeemed by Anchors.Anchor, and the account index's held-name rule. Without a directory that writes
+// (anchorHook nil, unit tests) it only reads, as before.
+func (s *Service) enrolPerson(ctx context.Context, dir Persons, id token.Identity) (anchor, tok string, err error) {
+	if s.anchorHook() == nil {
+		return s.personAnchor(ctx, dir, id)
+	}
+	if !id.OfflineAccess {
+		return "", "", ErrNoOfflineAccess
+	}
+	if id.Owner == "" {
+		return "", "", ErrBadUsername
+	}
+	if err := s.braked(ctx, id); err != nil {
+		return "", "", err
+	}
+	if anchor, err = s.anchorOf(ctx, id); err != nil {
+		return anchor, "", err
+	}
+	if tok = ownerToken(anchor); tok == "-" {
+		return anchor, "", ErrUnbound
+	}
+	// As on the agents' path, the account index from the token's
+	// `preferred_username` (ADR-032 point 3): a name another identity holds
+	// refuses the login until an administrator confirms the move.
+	if ai, ok := s.anchorHook().(AccountIndex); ok {
+		if err := ai.Account(ctx, id.Subject, id.Owner); err != nil {
+			return anchor, "", accountIndexError(err)
+		}
+	}
+	return anchor, tok, nil
+}
+
+// personAllowed: the operator group names the console's operators (ErrNotOperator), and an
+// operator is first one of the bus's members (CB_AUTH_MEMBER_GROUP, ErrNotMember, ADR-032 point 3).
+func (s *Service) personAllowed(id token.Identity) error {
+	if !slices.Contains(id.Groups, s.cfg.Console.OperatorGroup) {
+		return ErrNotOperator
+	}
+	if !token.InGroup(id.Groups, s.cfg.MemberGroup) {
+		return ErrNotMember
+	}
+	return nil
+}
+
 // authorizePerson issues an operator's credential.
 func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationRequestClaims, raw string, now time.Time) (string, []any, error) {
 	opts := req.ConnectOptions
@@ -393,10 +466,10 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		return "", who, err
 	}
 	who = append(who, "sub", id.Subject, "jti", id.ID)
-	if !slices.Contains(id.Groups, s.cfg.Console.OperatorGroup) {
-		return "", who, ErrNotOperator
+	if err := s.personAllowed(id); err != nil {
+		return "", who, err
 	}
-	anchor, tok, err := s.personAnchor(ctx, h.dir, id)
+	anchor, tok, err := s.enrolPerson(ctx, h.dir, id)
 	if err != nil {
 		return "", append(who, "anchor", anchor), err
 	}
@@ -425,16 +498,17 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Expires = exp
 	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, homes)
 	uc.Limits.Subs = maxPersonSubs
-	// It publishes a confirmation of at most notices.MaxRequest bytes or an
-	// answer of at most MaxAnswer, so MaxAnswer is its payload limit: the
-	// server closes a login that publishes more. A captured console server
-	// sends the login service small confirmations, which the notices service
-	// rate-limits, and small answers, which no one rate-limits: each reaches
-	// every agent whose people consumer reads that channel, guests included,
-	// and is stored in BUS, as an agent's own posts may be (RISK-12,
-	// RISK-14). NATS checks this limit on what the client publishes only,
-	// never on what is delivered to it.
-	uc.Limits.Payload = MaxAnswer
+	// It publishes a confirmation of at most notices.MaxRequest bytes, an
+	// answer of at most MaxAnswer or a remark of at most MaxPersonPayload
+	// (#770), so MaxPersonPayload is its payload limit: the server closes a
+	// login that publishes more. A captured console server sends the login
+	// service small confirmations, which the notices service rate-limits,
+	// answers and remarks, which only the console bounds (and the bridge's
+	// copy of a remark): each reaches every agent whose people consumer reads
+	// that channel, guests included, and is stored in BUS, as an agent's own
+	// posts may be (RISK-12, RISK-14). NATS checks this limit on what the
+	// client publishes only, never on what is delivered to it.
+	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
 	if err := s.personConsumers(ctx, uc, person, consumers.Identity{Anchor: anchor, Sub: id.Subject}, login,
@@ -457,23 +531,21 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		if err := at.Publish(ctx, consumers.PersonRecordSubject(s.cfg.Subjects.Presence, login), body); err != nil {
 			return "", who, fmt.Errorf("the login's record: %w", err)
 		}
-		// A console login proves the binding of the person's Mattermost
-		// account as an agent's login does (RT-6.42 step 3, issue 266): the
-		// account record, its proof and the binding, under the same guard. A
-		// console token that says nothing about the approvers' group (no
-		// group set, no group claim) keeps the stored record's flag.
+		// A console login writes the identity record as an agent's login does
+		// (RT-6.42 step 3, ADR-032 point 4), under the same guard. A console
+		// token that says nothing about the approvers' group (no group set, no
+		// group claim) keeps the flag of the newest token's record.
 		guard, _ := s.anchorHook().(TokenGuard)
 		var approver *bool
 		if id.ApproverKnown {
 			approver = &id.Approver
 		}
-		skipped, err := s.accountRecord(ctx, at, guard, id.Subject, id.ChatID, id.Owner, approver, anchor,
-			id.IssuedAt, now.Unix(), uc.Expires, id.ChatAuthService, id.ChatAuthData)
+		skipped, err := s.identityRecord(ctx, at, guard, id, approver, anchor, now.Unix(), uc.Expires)
 		if err != nil {
-			return "", who, fmt.Errorf("account record: %w", err)
+			return "", who, fmt.Errorf("identity record: %w", err)
 		}
-		if skipped != "" && id.ChatID != "" {
-			s.log.Info("auth callout", "event", "account record kept", "sub", id.Subject, "reason", skipped)
+		if skipped != "" {
+			s.log.Info("auth callout", "event", "identity record kept", "sub", id.Subject, "reason", skipped)
 		}
 	}
 	return userJWT, who, nil

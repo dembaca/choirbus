@@ -355,10 +355,11 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 	var out []spec
 	// every agent: owner token and name; everyone's attestation (the login
 	// service's vouching for an agent's owner and trust list)
-	// and the account records of the people (RT-6.42: who a Mattermost
-	// account is, and whether it approves)
+	// and the anchor records of the people (RT-6.42, ADR-032 point 4: whether
+	// an anchor's person approves; the identity records, with `sub` and LDAP
+	// id, are the bridge's alone)
 	filters := []string{m.cfg.Presence + ".*.*", m.cfg.Presence + ".attest.*.v1",
-		m.cfg.Presence + ".account.mattermost.*.v1",
+		m.cfg.Presence + ".anchor.*.v1",
 		// the bridge's record of the bot it made for each agent (RT-6.44 step 3)
 		m.cfg.Presence + ".bot.*.v1",
 		// The login service's notices about this owner's sessions and host keys
@@ -380,7 +381,8 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 			// them apart by the subject.
 			spec{stream: BusStream, name: agent + "_hu_" + ch, hu: true,
 				deliver: DeliverPrefix + "." + agent + ".hu." + ch,
-				filters: []string{m.cfg.Bus + ".hu." + ch + ".*", m.cfg.Bus + ".ans." + ch + ".*"}})
+				filters: []string{m.cfg.Bus + ".hu." + ch + ".*", m.cfg.Bus + ".ans." + ch + ".*",
+					m.cfg.Bus + ".remark." + ch + ".*"}}) // a person's remark in an ask's thread (#770, ADR-031 point 3)
 		filters = append(filters, m.cfg.Presence+".crown."+ch+".*", m.cfg.Presence+".member."+ch+".*",
 			m.cfg.Presence+".bridge."+ch+".v1", // whether the bridge carries the channel's people
 			m.cfg.Presence+".planb."+ch+".v1")  // the plan B pieces switched on there (RT-6.39 step 5)
@@ -1190,6 +1192,7 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 		m.cfg.Bus + ".ch." + channel + ".*":     true,
 		m.cfg.Bus + ".hu." + channel + ".*":     true,
 		m.cfg.Bus + ".ans." + channel + ".*":    true,
+		m.cfg.Bus + ".remark." + channel + ".*": true,
 		m.cfg.Goals + "." + channel + ".v1":     true,
 		m.cfg.AskCards + "." + channel + ".*.*": true,
 	}

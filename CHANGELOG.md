@@ -3,6 +3,169 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Breaking
+
+- **The core runs on NATS without Mattermost** (ADR-032, #828, package E #834 for the docs,
+  site, test and dev): plan B is the only plan. No switch is read or written, no host holds a
+  Mattermost bot or token or calls Mattermost, and the login service asks Mattermost nothing:
+  identity comes from Keycloak and membership from the directory, so an offboarding happens in
+  Keycloak (the site's Security Q&A and the operator guide's steps for 0.118.0 say so). The
+  bridge alone binds a Mattermost account to a person. Removed names refuse the start (the
+  list is in `docs/env-names.md`). Lab steps after the release: retire the homes `nats-pilot`,
+  `agents-stats` and `agent-playground`, remove the Mattermost settings of the login service
+  and the hosts. The packages A to D add their lines here.
+
+- **The login service grants a person's remark in an ask's thread** (ADR-031, #770, part one): the
+  person credential publishes `<bus>.remark.<home>.<anchor>` for the homes and within the window
+  of its answers, its payload limit grows from 1024 bytes to 8 KiB, agents' and the bridge's
+  credentials deny `<bus>.remark.>`, and each agent's people consumer and the bridge's home
+  consumer gain the `<bus>.remark.<channel>.*` filter (added in place to the consumers there).
+  Nothing publishes a remark yet: the agent's side, the bridge's copy and the console's endpoint
+  follow.
+- **Plan B is the only plan in the login service** (ADR-032 point 1, package A of #828, part one):
+  the directory's `planb` list is no longer read or written, `authd dir planb` is gone and
+  `CB_AUTH_HOMES_PLANB` set refuses the start (see `docs/env-names.md`); a `planb` key in a `PUT`
+  from an older console is ignored. For each granted home the login service writes the record on
+  `<presence>.planb.<home>.v1` with pieces 1 to 13 and 15 on, so hosts before 0.118.0 keep
+  running without a bot, until 0.120.0.
+- **The login service asks Mattermost nothing** (ADR-032 points 3 and 4, package A of #828, part two,
+  **Breaking**): who may log in is the Keycloak token and the directory's membership alone, so a person
+  deactivated, made a guest or unbound in Mattermost is no longer refused by the bus (offboard in
+  Keycloak or remove the person from the homes, Section 11). The login service holds no Mattermost
+  address, team or token: `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM`, `CB_AUTH_MM_TOKEN_FILE` and
+  `CB_AUTH_NAME_BINDING` set refuse its start; `authd dir import` and `authd dir stats-import` are
+  gone (stats from before 0.110.0 are no longer imported); the account index follows the token's
+  `preferred_username` at every login; the bridge's alias check reads that index. It publishes
+  two records per person instead of the account record and its proof on
+  `<presence>.account.mattermost.*`: the bridge's **identity record** on `<presence>.identity.<anchor>.v1`
+  (`{"v":1,"sub","anchor","ldap_id","approver","token_iat","iat","exp"}`, no agent reads it) and
+  the hosts' **anchor record** on `<presence>.anchor.<anchor>.v1`
+  (`{"v":1,"anchor","approver","token_iat","iat","exp"}`); a login whose username another identity
+  holds in the account index is refused until an administrator confirms the move
+  (`authd dir account set`); an installation with nothing to import marks its directory with the new
+  `authd dir init`; the login service writes no `binding.mattermost.*` and
+  keeps no hourly sweep (old keys stay unread and can be deleted by hand). Hosts and the bridge read
+  the new record in their own packages; the login service goes first, between the two people's posts
+  have no binding for a few minutes. The bridge's consumer is now `bridge_identity`. `identity` and `anchor` are reserved agent names (the login service's, the MCP server's and the bridge's lists).
+
+For the release entry (`Needs:` lines go there, not here):
+
+- `Needs: CB_AUTH_MEMBER_GROUP on the login service.`
+- `Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE set on the bridge, or every person goes out unbound.` (#840, #850: the
+  proof of the account binding is always required and the bridge lists the users with that token;
+  without it every person's post is carried under `-`.)
+- `Needs: the login service at 0.118.0 before the bridge.` (#850: the login service writes the identity
+  records and grants `bridge_identity`; without them the consumer is refused, logs every second and no
+  home carries.)
+- `Needs: the hosts at 0.118.0 together with the login service, older hosts lose the approver flag.`
+- `Needs: the bridge at 0.118.0 before the console.` (ADR-031: the bridge's copy before the
+  console's endpoint ships.)
+
+### Changed
+
+- **A session start that fails says so, with the next step** (#825): a new `startstage.py` records
+  each failed stage (a removed name, the console's served settings, the login, the bus, a home the
+  credential does not grant) and shows it in the session start's line, as the first key `for_person` of
+  `bus_info` and in `/choirbus:join`, which also reads the last refusal from this session's `start-stage-…json` in the
+  state directory when no server answers (exit 3). The fingerprint lookup is tried three times (at most
+  about 12 s) and its failure says "restart the session", never "set the fingerprint"; every case in
+  which no login runs is logged; a guest home that is not granted is named and left out, the
+  session's own home not granted keeps it off with its reason; the same refusal three times in five
+  minutes stops the next start from logging in (a success, a changed setting, `/choirbus:join again` or
+  five minutes end it); the grant is checked at the start itself.
+- **The login service takes only the bus's members** (ADR-032 point 3, #832 follow-up, decided by dembaca,
+  ask n1:ai-agent-bus-dev:15646): the new required setting `CB_AUTH_MEMBER_GROUP` names the Keycloak group
+  (as the group mapper writes it, with or without a leading `/`) whose members may use the bus. Unset,
+  the login service does not start. An agent's token without the group gets no credential (`login: not a
+  member of the bus's group`), and a console person without it is outside the login rule (403 on every
+  route that takes a console token). Offboarding is now also: take the person out of that group. The console's
+  operators need it too (their credential, RT-6.43 step 2). An agent's login that is granted no home at
+  all is refused (`login: no home granted; …`) before anything is written: no identity, no anchor, no
+  account index entry, no name moved; a person at the console needs only the group.
+- **The bridge proves the binding of a Mattermost account to a person itself** (ADR-032, #833, part
+  two): it reads the identity record `<presence>.identity.<token>.v1` through its own consumer
+  `bridge_identity` instead of the account records and proofs (`bridge_accounts` is gone), proves
+  an account by the same two proofs (OpenID `auth_data` = `sub`, LDAP `auth_data` = `ldap_id`; a
+  name alone proves nothing) and finds the accounts with a sweep of the users through the admin
+  token (at the start, at a change of the identities, every 15 minutes). The bridge's right for
+  `bridge_identity` on `presence.identity.*.v1` comes with the login service's identity records.
+- **The bridge's mention guard leaves code alone** (#827): `mirror.DefuseMentions` put a zero-width
+  space after every `@`, also in fenced blocks and code spans, so a command copied from Mattermost
+  (a jsonpath `[?(@.name=="x")]`, `user@host`, `@choirbus/pi`) failed with `unrecognized character
+  U+200B`. It now defuses only an `@` outside code that Mattermost reads as a mention (no letter or
+  digit before it, a letter or digit after), as the MCP server reads one (RT-6.11 step 1); the cases
+  are shared in `tests/vectors/mentions.json`.
+- **Every plan B piece is on in the MCP server, and every session decides for no bot at once**
+  (ADR-032 point 1, #831, part one of package B): `planb.on` is true for every piece and named
+  channel, and the host no longer reads `<presence>.planb.<channel>.v1`; `nobot.decide` holds "no
+  bot" without waiting for any record (no `DECIDE_SEC`), so `bus_info` never says "a bot is needed
+  (piece N is off …)". `CB_PLANB_TEST` is still a known name but read no more. A bot handed in
+  (`CB_MM_BOT_TOKEN`) keeps its bot until a later part removes it; a mandate is
+  only the signed record in every session, also without a NATS port (no pinned post counts). Two fail-closed fixes in `NatsPort`
+  that the always-on path made reachable: a send while the bus is not up names that cause rather
+  than the missing channel record, and with the NATS side gone before the channel record was read a
+  person's event from Mattermost is dropped, not kept.
+- **The hosts read the login service's anchor record, and take the bridge's bot record on its word**
+  (ADR-032 point 4, #831, part 2a of package B, after #842): `<presence>.anchor.<token>.v1` is
+  decoded strictly (the newest token wins, at most 15 min from its write) and carries the approver
+  flag; a bot is a NATS name's link by the bridge's fresh record alone (username rule kept), since
+  no account record binds its owner account any more; the people an agent's @mention may ping are
+  the people of the session's own attestation. Without this, every link read as unproven and every
+  mention of a person went out plain.
+- **The kept state is keyed by the NATS name without asking a switch** (ADR-032, #832, part of package C):
+  `session_file` no longer reads plan B piece 2, and the hook API's 503 for a session without a name
+  yet always says `no_bot` (every session is without a bot). The tests of a switch that is off are gone.
+- **The bridge runs every plan B piece in every home** (ADR-032, #833, part one): it keeps no
+  switch, no longer reads `presence.planb.<channel>.v1` and has no consumer `bridge_planb`; no home
+  waits for a first replay of switches. Its signal names pieces 6 and 7 always, 8 while its file
+  handler is wired and 10 while its permission handler is wired. A person's post binds only by the
+  proof of the account's binding (the admin token), as in a home with piece 4 on until now; without
+  `CB_BRIDGE_MM_ADMIN_TOKEN_FILE` every person goes out under `-`.
+- **`GET /v1/pending` counts the NATS inbox in a session without a bot** (#812, ADR-032, part of
+  package C): the count is what `wait_for_events` would hand over now (a DM from the DM lane, a
+  mention, a reply in an own thread, a reaction on an open ask; no gated post), not a chat's unread
+  counters, which a session over NATS never had. A Cursor, Codex, Vibe, OpenCode or pi listener
+  without hooks now wakes.
+- **`choirbus-sweep.sh` removes files only; `cli/choirbus-unregister.sh` is gone** (ADR-032, #832, part of
+  package C): the sweep unregisters no bot and calls no Mattermost API; a session file of an older
+  release (and the token in it) is removed once its session is over, with its host state. The orphan
+  scan by registrar prefix (`MM_REG_SECRET`) goes, with the fd-token helpers of `choirbus-lib.sh`.
+- **`cli/choirbus-status.sh` only asks the session's MCP server** (ADR-032, #832, part of package C):
+  the path that wrote a Mattermost status itself with a bot token on fd 3 (the old corral host
+  hooks, gone since 0.106.0) is removed; by hand the script is the hook API's client as before.
+- **`cli/choirbus-unread.sh` is gone** (ADR-032, #832, part of package C): its only job was to mark a
+  fresh bot's channels read, which no host does since 0.106.0, and it called Mattermost's API
+  with a bot token. Nothing called it.
+- **The bus skill's crown text split between members and the holder** (#806, text only, no
+  behaviour changed): the election (the oldest peer, the lowest claim in a NATS home), the
+  👑 status, the receipt timings and `for_crown` moved from `SKILL.md` to `coordinator.md`,
+  which the holder reads; members keep the short crown block (who holds it, never claim it,
+  the 👀/⏳ receipts, a move told and never acted on, stay quiet while the 👑 answers).
+  `SKILL.md` has 330 characters more room under its budget (RT-6.9).
+
+### Fixed
+
+- **Three release blockers from the first smoke run of 0.118.0** (#856):
+  - **An admin-created home with an owner has the owner as its member.** `PUT
+    /v1/directory/channels/<name>` with `If-None-Match: *` and an `owner` (`authd dir create
+    --owner`) stored no member, and every grant reads the members, so a private home was granted
+    to nobody and nobody could hold its crown. An update keeps the members as before.
+  - **An operator who never logged an agent in reads the bus at the console.** Since the import
+    went (#842) only an agent's login wrote a person's directory entry. The console's login now
+    writes it the same way (anchor, then the account index from `preferred_username`, a name held
+    by another identity refused) and, like the agents' path, needs the realm role
+    `offline_access` in the console's token (Keycloak's `roles` scope on the console's client).
+  - **A thread read right after a session's start finds a person's post.** The bridge reads
+    history only for a member it has read: the MCP server now waits for its own membership to
+    come back, asks again after a short backoff, and refuses with the reason instead of
+    returning an empty thread. The `get_file` refusals no longer name plan B pieces.
+  - **A new person's bot reads at once** (the bridge): a person's first identity record asks for the
+    sweep of the Mattermost users at once instead of after the one-minute debounce, and until it
+    ends the agent's bot answers the coded transient `pending` (the MCP server asks again) instead
+    of "no account record binds the agent's owner"; a refusal after that sweep says "binding".
+
 ## 0.117.1
 
 **A fix release: agents stay on the bus after a restart, and the join needs no `choirbus` on the PATH.**

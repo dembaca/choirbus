@@ -55,7 +55,7 @@ func setupHomes(t *testing.T, cfg Config) *homesEnv {
 	pc.ClientID, pc.OtherClients = consoleClient, []string{testrealm.Client}
 	ctx2, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	pv, err := token.New(ctx2, pc, chat)
+	pv, err := token.New(ctx2, pc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,13 +71,14 @@ func setupHomes(t *testing.T, cfg Config) *homesEnv {
 	if err := store.MarkImported(ctx(t), now); err != nil { // homes come after the import
 		t.Fatal(err)
 	}
-	h, err := New(cfg, realm.Verifier(chat), store, &fakeMM{})
+	cfg.MemberGroup = testrealm.MemberGroup
+	h, err := New(cfg, realm.Verifier(), store)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	other := func(c jwt.MapClaims) { c["groups"] = []string{"other"} }
+	other := func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} }
 	e.env = &env{realm: realm, store: store, srv: srv, admin: realm.Token("alice", nil),
 		bob: realm.Token("bob", other), carol: realm.Token("carol", other)}
 	for _, n := range []string{"alice", "bob", "carol", "dave"} {
@@ -91,8 +92,9 @@ func (e *homesEnv) console(owner string, admin bool) string {
 	return e.realm.Token(owner, func(c jwt.MapClaims) {
 		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
 		c["realm_access"] = map[string]any{"roles": []string{"offline_access", "default-roles-bus"}}
-		if !admin {
-			c["groups"] = []string{"other"}
+		c["groups"] = []string{"other", testrealm.MemberGroup}
+		if admin {
+			c["groups"] = []string{testrealm.Group, testrealm.MemberGroup}
 		}
 	})
 }
@@ -119,7 +121,7 @@ func (e *homesEnv) create(t *testing.T, tok, name string) {
 }
 
 func TestHomeCreateRecord(t *testing.T) {
-	e := setupHomes(t, Config{HomesPerPerson: 3, HomesRetiredTerm: time.Hour, HomesPlanB: []int{3, 1}, HomesBridges: []string{"mattermost"}})
+	e := setupHomes(t, Config{HomesPerPerson: 3, HomesRetiredTerm: time.Hour, HomesBridges: []string{"mattermost"}})
 	code, body, hdr := e.do(t, "POST", "/v1/homes", e.carol, `{"name":"mine","bridges":["mattermost"]}`)
 	want(t, "create", code, 201, body)
 	if hdr.Get("ETag") == "" {
@@ -127,7 +129,7 @@ func TestHomeCreateRecord(t *testing.T) {
 	}
 	c := e.home(t, "mine")
 	if c.Owner != "sub-carol" || len(c.Members) != 1 || c.Members[0] != "sub-carol" || c.Public ||
-		len(c.PlanB) != 2 || c.PlanB[0] != 1 || c.Bindings["mattermost"] != "mine" || len(c.ChatIDs) != 0 {
+		c.Bindings["mattermost"] != "mine" || len(c.ChatIDs) != 0 {
 		t.Fatalf("record %+v", c)
 	}
 	// The owner is the token's, never the body's.
@@ -328,7 +330,7 @@ func TestHomeHandoverAccept(t *testing.T) {
 	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", e.carol, "", 200)), &list); err != nil || len(list.Owned) != 1 || len(list.Offered) != 0 {
 		t.Fatalf("carol's list %+v %v", list, err)
 	}
-	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other"} })
+	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} })
 	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", dave, "", 200)), &list); err != nil || len(list.Offered) != 1 {
 		t.Fatalf("dave's list %+v %v", list, err)
 	}
@@ -406,8 +408,8 @@ func TestHomeOwnerRoutesRefuseOthers(t *testing.T) {
 		{"POST", "/retire", ""}, {"POST", "/handover", `{"to":"dave"}`}, {"DELETE", "/handover", ""},
 		{"POST", "/accept", ""}, {"DELETE", "/offer", ""},
 	} {
-		e.send(t, r[0], "/v1/homes/mine"+r[1], e.bob, r[2], 403)                                                                            // a member sees it, owns it not
-		e.send(t, r[0], "/v1/homes/mine"+r[1], e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other"} }), r[2], 404) // sees nothing
+		e.send(t, r[0], "/v1/homes/mine"+r[1], e.bob, r[2], 403)                                                                                                   // a member sees it, owns it not
+		e.send(t, r[0], "/v1/homes/mine"+r[1], e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} }), r[2], 404) // sees nothing
 	}
 }
 
@@ -419,7 +421,7 @@ func TestHomeConsoleTokenOnPersonRoutesOnly(t *testing.T) {
 	e.send(t, "GET", "/v1/directory/channels/mine", e.console("carol", false), "", 200)
 	adm := e.console("alice", true)
 	for _, r := range [][2]string{
-		{"PUT", "/v1/directory/channels/x"}, {"POST", "/v1/directory/import"}, {"POST", "/v1/stats/import"},
+		{"PUT", "/v1/directory/channels/x"},
 		{"GET", "/v1/directory/pending"}, {"POST", "/v1/directory/pending/x/confirm"}, {"DELETE", "/v1/directory/pending/x"},
 		{"GET", "/v1/directory/accounts/mattermost/x"}, {"PUT", "/v1/directory/accounts/mattermost/x"},
 		{"DELETE", "/v1/directory/accounts/mattermost/x"}, {"POST", "/v1/admin/homes/mine/halt"},
@@ -484,19 +486,6 @@ func TestAnOwnerlessHomeIsOfferedWithoutARealm(t *testing.T) {
 	}
 }
 
-// Before the import membership is Mattermost's: no home is made in the
-// directory, by a person or by an administrator's offer.
-func TestNoHomeBeforeTheImport(t *testing.T) {
-	e := setup(t, Config{HomesPerPerson: 3})
-	code, body, _ := e.do(t, "POST", "/v1/homes", e.carol, `{"name":"early"}`)
-	want(t, "create before the import", code, 409, body)
-	code, body, _ = e.do(t, "POST", "/v1/admin/homes/early/offer", e.admin, `{"to":"carol"}`)
-	want(t, "offer before the import", code, 409, body)
-	if _, _, ok, _ := e.store.Channel(ctx(t), "early"); ok {
-		t.Fatal("a home was written before the import")
-	}
-}
-
 // No one becomes a home's owner without their own step (ADR-023 point 5): an
 // administrator's create names no other owner; their own name or none is fine.
 func TestAnAdministratorCreatesNoHomeForAnotherPerson(t *testing.T) {
@@ -509,9 +498,37 @@ func TestAnAdministratorCreatesNoHomeForAnotherPerson(t *testing.T) {
 	want(t, "create for oneself", code, 201, body)
 }
 
+// #856: a home created with an owner (`authd dir create --owner`) has the owner
+// as its member, as a home made on the Homes page does: every grant reads the
+// members, so a private home would otherwise be granted to nobody. An update
+// leaves the members as they are.
+func TestACreatedHomesOwnerIsItsMember(t *testing.T) {
+	e := setupHomes(t, Config{})
+	code, body, _ := e.do(t, "PUT", "/v1/directory/channels/private", e.admin, `{"owner":"sub-alice"}`, "If-None-Match", "*")
+	want(t, "create", code, 201, body)
+	if c := e.home(t, "private"); c.Public || !slices.Equal(c.Members, []string{"sub-alice"}) {
+		t.Fatalf("%+v", c)
+	}
+	got, err := e.store.Memberships(ctx(t), "sub-alice", []string{"private"})
+	if err != nil || !got["private"] {
+		t.Fatalf("granted %v %v", got, err)
+	}
+	code, body, _ = e.do(t, "PUT", "/v1/directory/channels/nobodys", e.admin, `{}`, "If-None-Match", "*")
+	want(t, "create without owner", code, 201, body)
+	if c := e.home(t, "nobodys"); len(c.Members) != 0 {
+		t.Fatalf("%+v", c)
+	}
+	_, _, h := e.do(t, "GET", "/v1/directory/channels/private", e.admin, "")
+	code, body, _ = e.do(t, "PUT", "/v1/directory/channels/private", e.admin, `{"owner":"sub-alice","public":true}`, "If-Match", h.Get("ETag"))
+	want(t, "update", code, 200, body)
+	if c := e.home(t, "private"); !c.Public || !slices.Equal(c.Members, []string{"sub-alice"}) {
+		t.Fatalf("%+v", c)
+	}
+}
+
 func TestOrphanOffer(t *testing.T) {
 	realm := &fakeRealm{gone: map[string]bool{"sub-carol": true}, err: map[string]error{}}
-	e := setupHomes(t, Config{Realm: realm, HomesPlanB: []int{2}})
+	e := setupHomes(t, Config{Realm: realm})
 	e.create(t, e.carol, "mine")
 	e.create(t, e.bob, "his")
 	var list struct{ Orphaned []directory.Channel }
@@ -533,10 +550,10 @@ func TestOrphanOffer(t *testing.T) {
 	// A home that does not exist yet is created with the offer.
 	e.send(t, "POST", "/v1/admin/homes/fresh/offer", e.admin, `{"to":"dave"}`, 201)
 	c := e.home(t, "fresh")
-	if c.Owner != "" || len(c.Members) != 0 || c.Public || len(c.PlanB) != 1 || c.Offer == nil || c.Offer.To != "sub-dave" {
+	if c.Owner != "" || len(c.Members) != 0 || c.Public || c.Offer == nil || c.Offer.To != "sub-dave" {
 		t.Fatalf("fresh %+v", c)
 	}
-	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other"} })
+	dave := e.realm.Token("dave", func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} })
 	e.send(t, "POST", "/v1/homes/fresh/accept", dave, "", 200)
 	if c := e.home(t, "fresh"); c.Owner != "sub-dave" {
 		t.Fatalf("%+v", c)
@@ -763,6 +780,31 @@ func TestHomeConsoleTokenOutsideTheLoginRule(t *testing.T) {
 			}
 		}
 	}
+	// a person outside the bus's group (CB_AUTH_MEMBER_GROUP, ADR-032 point 3) is outside it first
+	nonMember := e.realm.Token("mal", func(c jwt.MapClaims) {
+		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
+		c["realm_access"] = map[string]any{"roles": []string{"offline_access"}}
+		c["groups"] = []string{"other"}
+	})
+	for _, r := range routes {
+		out := e.send(t, r[0], r[1], nonMember, r[2], 403)
+		if !strings.Contains(out, "not under the bus's login rule: you are not a member of the bus's group") {
+			t.Fatalf("%v: %s", r, out)
+		}
+	}
+	// the group is read whatever the token names: no username and no group is outside it first
+	noName := e.realm.Token("mal", func(c jwt.MapClaims) {
+		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
+		c["realm_access"] = map[string]any{"roles": []string{"offline_access"}}
+		c["groups"] = []string{"other"}
+		delete(c, "preferred_username")
+	})
+	for _, r := range routes {
+		out := e.send(t, r[0], r[1], noName, r[2], 403)
+		if !strings.Contains(out, "you are not a member of the bus's group") {
+			t.Fatalf("%v: %s", r, out)
+		}
+	}
 	// a chat account the directory has never seen log in
 	check("the directory does not know you yet")
 	// the other routes that take a console token hold the same rule
@@ -782,7 +824,7 @@ func TestHomeConsoleTokenOutsideTheLoginRule(t *testing.T) {
 		t.Fatal("a home was made outside the rule")
 	}
 	// the bus client's token keeps its own rule (the chat check at Verify)
-	e.send(t, "GET", "/v1/homes", e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other"} }), "", 200)
+	e.send(t, "GET", "/v1/homes", e.realm.Token("mal", func(c jwt.MapClaims) { c["groups"] = []string{"other", testrealm.MemberGroup} }), "", 200)
 	// inside the rule, the console's token passes
 	e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200)
 }
@@ -809,73 +851,13 @@ func TestHomeListNamesThePeople(t *testing.T) {
 	}
 }
 
-// The agents' live check of the chat account holds on the console's path
-// too (the build's review): a person whose chat account was deactivated,
-// made a guest, or bound to another identity is out, though the directory
-// still holds their name; a chat that cannot be asked is a 503.
-func TestHomeConsoleTokenTakesTheAgentsChatCheck(t *testing.T) {
-	e := setupHomes(t, Config{})
-	e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200)
-	for what, change := range map[string]func(u *token.User){
-		"chat account is not an active human":     func(u *token.User) { u.Deactivated = true },
-		"chat account is a guest":                 func(u *token.User) { u.Guest = true },
-		"chat account belongs to another subject": func(u *token.User) { u.AuthData = "sub-someone-else" },
-	} {
-		u := e.chat.Users["carol"]
-		was := u
-		change(&u)
-		e.chat.Users["carol"] = u
-		out := e.send(t, "POST", "/v1/homes", e.console("carol", false), `{"name":"mine"}`, 403)
-		if !strings.Contains(out, "not under the bus's login rule: your chat account: "+what) {
-			t.Fatalf("%s: %s", what, out)
-		}
-		e.chat.Users["carol"] = was
-	}
-	// a chat that cannot say how the account logs in: 503, as on the agents' path
-	u := e.chat.Users["carol"]
-	was := u
-	u.AuthKnown = false
-	e.chat.Users["carol"] = u
-	e.send(t, "POST", "/v1/homes", e.console("carol", false), `{"name":"mine"}`, 503)
-	e.chat.Users["carol"] = was
-	if _, _, ok, _ := e.store.Channel(ctx(t), "mine"); ok {
-		t.Fatal("a home was made by a refused person")
-	}
-	e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200)
-}
-
-// Before the directory import a console token is told so, not that its name
-// is unbound.
-func TestHomeConsoleTokenBeforeTheImport(t *testing.T) {
-	e := setupHomes(t, Config{})
-	store := newStore(t)
-	for _, n := range []string{"carol"} {
-		if _, err := store.Login(ctx(t), "sub-"+n, n, ""); err != nil {
-			t.Fatal(err)
-		}
-	}
-	e.store = store
-	h, err := New(Config{AdminGroup: testrealm.Group, Person: e.personVerifier(t), PersonClient: consoleClient,
-		HomesPerPerson: 2, HomesRetiredTerm: time.Hour}, e.realm.Verifier(e.chat), store, &fakeMM{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	e.srv = srv
-	out := e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 403)
-	if !strings.Contains(out, "the directory is not imported yet") {
-		t.Fatal(out)
-	}
-}
-
 func (e *homesEnv) personVerifier(t *testing.T) PersonVerifier {
 	t.Helper()
 	pc := e.realm.Config()
 	pc.ClientID, pc.OtherClients = consoleClient, []string{testrealm.Client}
 	c, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	pv, err := token.New(c, pc, e.chat)
+	pv, err := token.New(c, pc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -896,7 +878,7 @@ func TestHomeConsoleTokenNeedsOfflineAccess(t *testing.T) {
 	} {
 		tok := e.realm.Token("carol", func(c jwt.MapClaims) {
 			c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
-			c["groups"] = []string{"other"}
+			c["groups"] = []string{"other", testrealm.MemberGroup}
 			if roles == nil {
 				delete(c, "realm_access")
 			} else {

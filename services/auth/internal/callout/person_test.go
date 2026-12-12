@@ -24,6 +24,7 @@ import (
 	"github.com/nats-io/nkeys"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
@@ -126,7 +127,7 @@ func (c *cl) personPath() *fakePersons {
 	cfg.ClientID, cfg.ApproverGroup, cfg.OtherClients = consoleClient, "", []string{testrealm.Client}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	pv, err := token.New(ctx, cfg, c.chat)
+	pv, err := token.New(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +142,7 @@ func (c *cl) personPath() *fakePersons {
 // delete it.
 func (c *cl) consoleToken(owner string, edit func(jwt.MapClaims)) string {
 	return c.realm.Token(owner, func(m jwt.MapClaims) {
-		m["azp"], m["aud"], m["groups"] = consoleClient, []string{consoleClient}, []string{operators}
+		m["azp"], m["aud"], m["groups"] = consoleClient, []string{consoleClient}, []string{operators, testrealm.MemberGroup}
 		m["auth_time"] = time.Now().Unix()
 		if edit != nil {
 			edit(m)
@@ -253,9 +254,9 @@ func TestAnOperatorsCredentialReadsOnlyAndLivesFifteenMinutes(t *testing.T) {
 		!slices.Equal(p.Sub.Allow, natsjwt.StringList{"deliver.person." + login + ".>"}) || len(p.Sub.Deny) != 0 || p.Resp != nil {
 		t.Fatalf("permissions %+v", p)
 	}
-	// RISK-12: it publishes confirmations and answers (issue 285), so the
-	// larger of the two is all it may send
-	if uc.Limits.Payload != MaxAnswer || uc.Limits.Subs != maxPersonSubs {
+	// RISK-12: it publishes confirmations, answers (issue 285) and remarks (#770), so the
+	// largest of them is all it may send
+	if uc.Limits.Payload != MaxPersonPayload || uc.Limits.Subs != maxPersonSubs {
 		t.Fatalf("limits %+v", uc.Limits)
 	}
 	// A person's login stays on the standard listener; only agents' credentials allow the
@@ -284,10 +285,10 @@ func TestAnOperatorsCredentialIsRefusedOnTheWebsocketListener(t *testing.T) {
 }
 
 // RISK-12, the review of #386: through the real server, a person's login
-// publishes at most MaxAnswer bytes (an answer, issue 285; a confirmation is
-// held to notices.MaxRequest by the service itself) — more closes the login
-// before the service sees it — while what is delivered to it may be larger:
-// the limit is on its publishes only.
+// publishes at most MaxPersonPayload bytes (a remark, #770; an answer is held to
+// MaxAnswer by its decoders, a confirmation to notices.MaxRequest by the service
+// itself) — more closes the login before the service sees it — while what is
+// delivered to it is not bound by it: the limit is on its publishes only.
 func TestAnOperatorPublishesOnlySmallConfirmations(t *testing.T) {
 	c, _ := personLab(t)
 	key := newHost()
@@ -305,7 +306,7 @@ func TestAnOperatorPublishesOnlySmallConfirmations(t *testing.T) {
 	login := loginToken(key)
 	// the server tells the login its limit in the INFO it sends after the
 	// first PONG, which may come in after Connect returned
-	waitFor(t, "the server's payload limit told to the login", func() bool { return nc.MaxPayload() == MaxAnswer })
+	waitFor(t, "the server's payload limit told to the login", func() bool { return nc.MaxPayload() == MaxPersonPayload })
 	got := c.listen(a, "deliver.person."+login+".presence")
 	big := []byte(`{"v":1,"pad":"` + strings.Repeat("x", 3072) + `"}`) // within PRESENCE's 4096
 	if err := c.nc.Publish("presence.alice.agent-x", big); err != nil {
@@ -317,10 +318,10 @@ func TestAnOperatorPublishesOnlySmallConfirmations(t *testing.T) {
 		case m := <-got:
 			delivered = m.Subject == "presence.alice.agent-x" && len(m.Data) == len(big)
 		case <-deadline:
-			t.Fatal("a presence larger than the publish limit was not delivered")
+			t.Fatal("a presence was not delivered")
 		}
 	}
-	over := []byte(`{"v":1,"key":"` + strings.Repeat("z", MaxAnswer) + `"}`)
+	over := []byte(`{"v":1,"key":"` + strings.Repeat("z", MaxPersonPayload) + `"}`)
 	subject := notices.ConfirmSubject("ann~k", login)
 	if err := nc.Publish(subject, over); !errors.Is(err, nats.ErrMaxPayload) {
 		t.Fatalf("the client sent %d bytes: %v", len(over), err)
@@ -499,6 +500,54 @@ func TestRenewalsAndSecondLoginsOfAnOperator(t *testing.T) {
 	}
 }
 
+// #856 (RT-6.43 step 1): since ADR-032 no import makes a person known, so a
+// console login writes the person's directory entry as an agent's login does:
+// the anchor, then the account index from preferred_username. The same checks:
+// the realm role offline_access, and a name another identity holds refused.
+func TestAConsoleLoginMakesTheOperatorKnown(t *testing.T) {
+	c, _ := personLab(t)
+	js, err := jetstream.New(c.nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := directory.Open(ctx5(t), js, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.svc.SetAnchors(directory.Anchors{Store: dir})
+	offline := func(m jwt.MapClaims) { m["realm_access"] = map[string]any{"roles": []any{"offline_access"}} }
+
+	seen := len(c.logs.String())
+	if _, err := c.operator(c.consoleToken("bob", nil), newHost()); err == nil {
+		t.Fatal("connected without offline_access")
+	}
+	if !strings.Contains(c.logs.String()[seen:], ErrNoOfflineAccess.Error()) {
+		t.Fatal("no offline_access refusal in the log")
+	}
+	if _, _, ok, _ := dir.Identity(ctx5(t), "sub-bob"); ok {
+		t.Fatal("a refused login wrote the identity")
+	}
+
+	if _, err := c.operator(c.consoleToken("bob", offline), newHost()); err != nil {
+		t.Fatalf("bob, never an agent's login: %v", err)
+	}
+	if id, _, ok, err := dir.Identity(ctx5(t), "sub-bob"); err != nil || !ok || id.Anchor != "bob" {
+		t.Fatalf("bob's identity %+v %v %v", id, ok, err)
+	}
+	if sub, state, err := dir.ResolveName(ctx5(t), "mattermost", "bob"); err != nil || state != directory.NameHeld || sub != "sub-bob" {
+		t.Fatalf("bob's name %q %v %v", sub, state, err)
+	}
+
+	seen = len(c.logs.String())
+	other := func(m jwt.MapClaims) { offline(m); m["sub"] = "sub-other" }
+	if _, err := c.operator(c.consoleToken("bob", other), newHost()); err == nil {
+		t.Fatal("another identity took bob's name")
+	}
+	if !strings.Contains(c.logs.String()[seen:], ErrNameHeld.Error()) {
+		t.Fatal("no held-name refusal in the log")
+	}
+}
+
 func TestOperatorsRefused(t *testing.T) {
 	c, _ := personLab(t)
 	for name, tc := range map[string]struct {
@@ -511,9 +560,11 @@ func TestOperatorsRefused(t *testing.T) {
 			token.ErrAudience.Error()},
 		"not an operator": {c.consoleToken("ann", func(m jwt.MapClaims) { m["groups"] = []string{testrealm.Group} }), ErrNotOperator.Error()},
 		"no group claim":  {c.consoleToken("ann", func(m jwt.MapClaims) { delete(m, "groups") }), ErrNotOperator.Error()},
-		"unbound sub":     {c.consoleToken("bob", nil), ErrUnbound.Error()},
-		"expired":         {c.consoleToken("ann", func(m jwt.MapClaims) { m["exp"] = time.Now().Add(-time.Hour).Unix() }), token.ErrExpired.Error()},
-		"other issuer":    {c.consoleToken("ann", func(m jwt.MapClaims) { m["iss"] = "https://evil.example/realms/test" }), token.ErrIssuer.Error()},
+		// ADR-032 point 3: an operator is first one of the bus's members
+		"an operator outside the bus's group": {c.consoleToken("ann", func(m jwt.MapClaims) { m["groups"] = []string{operators} }), ErrNotMember.Error()},
+		"unbound sub":                         {c.consoleToken("bob", nil), ErrUnbound.Error()},
+		"expired":                             {c.consoleToken("ann", func(m jwt.MapClaims) { m["exp"] = time.Now().Add(-time.Hour).Unix() }), token.ErrExpired.Error()},
+		"other issuer":                        {c.consoleToken("ann", func(m jwt.MapClaims) { m["iss"] = "https://evil.example/realms/test" }), token.ErrIssuer.Error()},
 		"in an agent hello": {func() string {
 			raw, _ := jsonMarshal(Hello{Token: c.consoleToken("ann", nil), Home: "home"})
 			return string(raw)
