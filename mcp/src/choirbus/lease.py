@@ -1437,8 +1437,7 @@ async def own_bots(client: ChatPort, names: AbstractSet[str]) -> dict[str, str]:
     name's tag, the name's presence names that bot, the bot's owner is the name's), the link
     tested on every call (#66, #402); the bots come through the adapter's caches (bot_rows):
     a bot by its name for PEER_TTL_SEC, a bot id's username with no TTL, so a renamed bot shows
-    no own bot until the restart (it fails closed: the bridge's record stands), and an id
-    Mattermost lacks is not asked again for NO_BOT_TTL_SEC. Plan B piece 2 prefers it to the
+    no own bot until the restart (it fails closed: the bridge's record stands). Plan B piece 2 prefers it to the
     bridge's bot record for the roster's username and shown_as: the name the agent itself
     answers to. Only a session that
     holds a bot reads it (one read of the named bots, cached by the adapter, and their owners): a
