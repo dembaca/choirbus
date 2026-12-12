@@ -92,20 +92,6 @@ def _bot_less(record: BotRecord | None = None) -> NatsPort:
 
 # --- the helpers ------------------------------------------------------------------------------
 
-async def test_with_a_bot_every_value_is_the_bot_id() -> None:
-    """RT-6.6 step 13: with a bot nothing changes, also when the decision were held."""
-    port, inner = _port(bot=True)
-    for client in (inner, port, compose.Remembered(port)):  # type: ignore[arg-type]
-        assert await identity.self_key(client) == BOT
-        assert identity.key_now(client) == BOT
-        assert await identity.self_me(client) is inner.me
-        assert await identity.self_name(client) == inner.me.username
-        assert await lease._user_id(client) == BOT
-    nobot.hold(port)  # a bot is there: held or not, the bot's id
-    assert await identity.self_key(port) == BOT and identity.key_now(port) == BOT
-    assert stats.bot_id() == ""  # no key set for a session with a bot
-
-
 async def test_with_a_bot_the_env_id_still_comes_first(monkeypatch: pytest.MonkeyPatch) -> None:
     """A session that has not decided to run without a bot keeps the old order: the env id."""
     port, _ = _port(bot=False)
@@ -215,15 +201,15 @@ async def test_an_own_post_is_remembered_without_a_bot(monkeypatch: pytest.Monke
         seen.append(key)
 
     monkeypatch.setattr(compose, "_remember", remember)
-    for port, want in ((_bot_less(), NAME), (_port(bot=True)[0], BOT)):
-        post = Post(id="p", channel_id=WORK, user_id=want, message="hi")
+    port = _bot_less()
+    post = Post(id="p", channel_id=WORK, user_id=NAME, message="hi")
 
-        async def send(*a: Any, _p: Post = post, **k: Any) -> Post:
-            return _p
+    async def send(*a: Any, **k: Any) -> Post:
+        return post
 
-        port.post = send  # type: ignore[method-assign]
-        await compose.Remembered(port).post("hi")  # type: ignore[arg-type]
-    assert seen == [NAME, BOT]
+    port.post = send  # type: ignore[method-assign]
+    await compose.Remembered(port).post("hi")  # type: ignore[arg-type]
+    assert seen == [NAME]
 
 
 async def test_the_home_id_without_a_bot_is_the_directorys() -> None:
@@ -246,9 +232,6 @@ async def test_the_own_owner_check_compares_with_the_key(monkeypatch: pytest.Mon
     monkeypatch.setattr(port, "_circle4", no_circle)
     assert await port._owner4(NAME) is None  # its own: in doubt the split stays on
     assert await port._owner4("z" * 26) == ""
-    port2, _ = _port(bot=True)
-    monkeypatch.setattr(port2, "_circle4", no_circle)
-    assert await port2._owner4(BOT) is None and await port2._owner4(NAME) == ""
 
 
 async def test_an_unknown_own_key_is_nobodys_own(monkeypatch: pytest.MonkeyPatch) -> None:

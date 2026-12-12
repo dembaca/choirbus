@@ -23,9 +23,9 @@ from test_nats_port import OTHER, FakeNats, make
 from test_planb_piece1 import _record
 from test_natsbus import T0, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _unit_bus, until  # the rig fixture comes from conftest.py
 
-from choirbus import gate, lease, owners, server
+from choirbus import gate, lease, nobot, owners, server
 from choirbus.events import PostEvent, ReactionEvent
-from choirbus.model import ChannelUser, Post, Reaction
+from choirbus.model import Post, Reaction
 from choirbus.nats_port import NatsPort, person_id
 from choirbus.natsbus import UNBOUND, Attestation, BotRecord, NatsSettings
 from choirbus.websocket_inbox import ClassifiedEvent
@@ -61,8 +61,12 @@ def _attest(fake: FakeNats, agent: str, owner: tuple[str, str], trusted: tuple[t
 
 
 def _world(**chat: Any) -> tuple[NatsPort, FakeBus, FakeNats]:
+    """A port that runs without a bot (ADR-032): its key is its NATS name, no registered bot."""
     port, inner, fake = make(**chat)
     assert fake is not None
+    inner.registrar.session = None  # no bot is registered
+    inner.token = None  # and none handed in
+    nobot.hold(port)  # decided without one: identity.bot_less
     fake.server_now = 1_000_000.0
     fake.accounts = {HUMAN: "u1", VISITOR: "u9"}
     _attest(fake, fake.name, ("u1", "alice"), ALICE)
@@ -72,12 +76,14 @@ def _world(**chat: Any) -> tuple[NatsPort, FakeBus, FakeNats]:
 
 def _linked_bot(inner: FakeBus, fake: FakeNats, bot_id: str, username: str, name: str,
                 tag: str | None = None) -> None:
-    """A Mattermost bot whose status names `name`'s link tag (or `tag`) and whose NATS name's
-    fresh presence names the bot back (RT-6.37 step 6)."""
+    """The bridge's fresh bot record of `name` (RT-6.44 step 3; ADR-032 point 4: the hosts take
+    it on its word): the bot, its username the bridge's prefix plus the name, and the owner
+    account it names, beside a fresh presence of the name. `tag` is unused (the Mattermost
+    status's link tag is gone)."""
     inner.names[bot_id] = username
     inner._agents.add(bot_id)
-    shown = name[-26:][:16] if tag is None else tag
-    inner.bots[username] = ChannelUser(bot_id, username, 1, custom_status={"text": f"working · ⇄{shown} · ~home"})
+    fake.prefixes["home"] = "agent-"
+    fake.bot_recs[name] = BotRecord(name, bot_id, "agent-" + name, HUMAN, fake.server_now + 600)
     fake.presence[name] = "online"
     fake.bots[name] = bot_id
 
@@ -336,21 +342,26 @@ async def test_on_a_peer_is_classed_by_its_linked_name_with_no_description_read(
     assert await owners.peer(port, NAME_A) and not await owners.peer(port, NAME_B)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("break_it", ["no-tag", "other-tag", "presence-names-another", "offline",
-                                      "no-attestation", "cut"])
+@pytest.mark.parametrize("break_it", ["no-record", "other-username", "lapsed-record", "no-attestation",
+                                      "cut"])
 async def test_on_a_bot_without_a_proven_link_and_attestation_is_foreign(
         monkeypatch: pytest.MonkeyPatch, break_it: str) -> None:
     """In doubt foreign: a bot whose description says it is alice's is foreign without the
-    two-sided link to a fresh NATS name with a usable attestation, or with a cut one."""
+    bridge's fresh bot record of a fresh NATS name (its username the prefix plus the name)
+    with a usable attestation, or with a cut one. (The two-sided link through the bot's
+    Mattermost status is gone with the bot, ADR-032 point 4: the record is taken on its word,
+    so a presence that names another bot or goes offline no longer breaks it.)"""
     port, inner, fake = _world(descriptions={PEERBOT: "for @alice · trusts @alice"})
     _no_mattermost_trust(monkeypatch, inner)
-    _linked_bot(inner, fake, PEERBOT, "agent-peer", NAME_A,
-                tag="" if break_it == "no-tag" else "b" * 16 if break_it == "other-tag" else None)
+    _linked_bot(inner, fake, PEERBOT, "agent-peer", NAME_A)
     _attest(fake, NAME_A, ("u1", "alice"), ALICE, cut=break_it == "cut")
-    if break_it == "presence-names-another":
-        fake.bots[NAME_A] = FARBOT
-    elif break_it == "offline":
-        fake.presence[NAME_A] = "offline"
+    if break_it == "no-record":
+        del fake.bot_recs[NAME_A]
+    elif break_it == "other-username":
+        fake.bot_recs[NAME_A] = dataclasses.replace(fake.bot_recs[NAME_A], username="agent-" + NAME_B)
+    elif break_it == "lapsed-record":
+        fake.server_now += 700  # the bot record and the attestation lapse; a fresh attestation follows
+        _attest(fake, NAME_A, ("u1", "alice"), ALICE)
     elif break_it == "no-attestation":
         del fake.attestations[NAME_A]
     assert not await owners.peer(port, PEERBOT)  # type: ignore[arg-type]
@@ -392,13 +403,14 @@ async def test_a_record_never_seen_says_no_record(
 async def test_without_a_bot_the_own_bot_link_says_no_bot_link(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """#429 point 3, the second way in: a session without a bot cannot read an agent's own
-    bot's status, so the two-sided link is unknown — the reason says why, not "none"."""
+    bot's status, and the bridge's bot record of this one is missing, so no link is known —
+    the reason says why, not "none"."""
     port, inner, fake = _world()
     _linked_bot(inner, fake, PEERBOT, "agent-peer", NAME_A)
     _attest(fake, NAME_A, ("u1", "alice"), ALICE)
+    del fake.bot_recs[NAME_A]  # no record of the bridge names the bot
     monkeypatch.setattr(inner, "usernames", _boom("usernames"))
     monkeypatch.setattr(inner, "bots_named", _boom("bots_named"))
-    monkeypatch.setattr("choirbus.identity.bot_less", lambda client: True)
     assert await port.agent_owner(PEERBOT) == ""
     assert await owners.no_owner_reason(port, PEERBOT) == "no bot link without a bot"
 
@@ -416,20 +428,20 @@ async def test_on_a_bot_no_fresh_presence_names_costs_no_mattermost_read(
 
 async def test_on_my_own_bot_takes_my_attestation_and_its_absence_keeps_the_split_on(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """The session's own owner and trusted list come from its own attestation; without one my
-    bot's owner is not readable (None), so the owner split stays on in doubt (ADR-016) and no
+    """The session's own owner and trusted list come from its own attestation (its key is its NATS
+    name); without one my own owner is not readable (None), so the owner split stays on in doubt (ADR-016) and no
     agent becomes a peer by the gap."""
     monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice")
     port, inner, fake = _world()
     _no_mattermost_trust(monkeypatch, inner)
     _linked_bot(inner, fake, PEERBOT, "agent-peer", NAME_A)
     _attest(fake, NAME_A, ("u1", "alice"), ALICE)
-    assert await port.agent_owner(BOT) == "alice"
+    assert await port.agent_owner(fake.name) == "alice"
     names, me = await owners.mine(port)  # type: ignore[arg-type]
-    assert names == {"alice"} and me == BOT
+    assert names == {"alice"} and me == fake.name
     del fake.attestations[fake.name]
     owners.reset()
-    assert await port.agent_owner(BOT) is None
+    assert await port.agent_owner(fake.name) is None
     names, _ = await owners.mine(port)  # type: ignore[arg-type]
     assert names is owners.NOBODY  # the split stays on, and not by the configured names
     assert not await owners.peer(port, PEERBOT)  # type: ignore[arg-type]  # no own anchors: foreign
@@ -449,16 +461,16 @@ async def test_on_without_a_fresh_own_attestation_fail_closed_needs_no_host_vari
     _attest(fake, NAME_A, ("u1", "alice"), ALICE)
     assert not await port.trust_closed()
     assert await gate.active(port) and await owners.peer(port, PEERBOT)  # type: ignore[arg-type]
-    assert await owners.names_in_doubt(port) == ({"alice"}, BOT)  # type: ignore[arg-type]
+    assert await owners.names_in_doubt(port) == ({"alice"}, fake.name)  # type: ignore[arg-type]
     att = fake.attestations.pop(fake.name)
     assert await port.trust_closed()
     assert await gate.active(port)
     names, me = await owners.names_in_doubt(port)  # type: ignore[arg-type]
-    assert names is owners.NOBODY and me == BOT
+    assert names is owners.NOBODY and me == fake.name
     assert not await owners.peer(port, PEERBOT)  # type: ignore[arg-type]
     assert PEERBOT in await owners.foreign(port, {PEERBOT})  # type: ignore[arg-type]
     fake.attestations[fake.name] = att
-    assert await owners.names_in_doubt(port) == ({"alice"}, BOT)  # type: ignore[arg-type]
+    assert await owners.names_in_doubt(port) == ({"alice"}, fake.name)  # type: ignore[arg-type]
 
 
 async def test_on_the_crown_compares_by_anchor_before_any_record_was_seen() -> None:
