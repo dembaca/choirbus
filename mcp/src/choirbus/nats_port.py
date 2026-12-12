@@ -1031,6 +1031,7 @@ class NatsPort:
                     startstage.report("nats", f"the bus did not start: {_describe(exc)}",
                                       "check the bus URL and your network, then restart the session")
                     raise
+                _tell_retry(exc)
                 self._bus = None
                 self._up = False
                 log.warning("nats: the home %s did not start (%s), trying again in %.0f s",
@@ -5541,6 +5542,16 @@ class NatsPort:
 
 def _tag_of(bus: BusLike) -> str:
     return natsbus.link_tag(bus.name)
+
+
+def _tell_retry(exc: BaseException) -> None:
+    """A start that is tried again: a late channel record is told to the person (start stage
+    `nats`), since a refused or held login looks the same from here (#880); other retries
+    are the log's alone."""
+    if isinstance(exc, _RecordLate):
+        startstage.report("nats", f"the bus did not start: {_describe(exc)}",
+                          "check the login (bus_info's login) and that the home's owner added "
+                          "you; the session keeps trying")
 
 
 def _final(exc: BaseException) -> bool:
