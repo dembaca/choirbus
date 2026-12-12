@@ -893,9 +893,6 @@ class NatsPort:
         self._lobby_name = str(getattr(inner, "channel_name", "") or "")
         self._project_name = str(getattr(inner, "project_channel_name", "") or "")
         self._guest_names: tuple[str, ...] = tuple(getattr(inner, "guest_channel_names", ()) or ())
-        # The adapter's guest list leaves the lobby out by this port's id of it (piece 12).
-        if hasattr(inner, "lobby_lookup"):
-            inner.lobby_lookup = self.lobby_channel_id
 
     @property
     def work_channel_name(self) -> str:
@@ -1578,11 +1575,16 @@ class NatsPort:
         return await self.inner.get_channel(channel_id)
 
     async def lobby_channel_id(self) -> str:
+        """The lobby's id: the channel record's, by its name (B2b-3); no Mattermost lookup."""
         if self._s.lobby:
             cid = self._named12(self._s.lobby_channel)
             if cid:
                 return cid
-        return await self.inner.lobby_channel_id()
+        known = await self.resolve()
+        cid = known.get(self.channel_name.strip().lstrip("~").lower(), "")
+        if cid:
+            return cid
+        raise BusNotFound("the lobby is no channel of this session over NATS (no id in the channel record)")
 
     async def guest_channel_ids(self) -> set[str]:
         """The guests over NATS (piece 12) by the directory's ids, the lobby and a channel
