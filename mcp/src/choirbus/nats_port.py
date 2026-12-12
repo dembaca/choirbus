@@ -2364,9 +2364,10 @@ class NatsPort:
         return await natsfiles.upload(bus, token, name, data)
 
     async def fetch_file(self, file_id: str) -> files.Fetched | None:
-        """A person's file over the bridge (RT-6.23 steps 2–4) when piece 8 is
-        on for a channel a seen post carried the file in; None keeps today's
-        path (files.fetch), also for a file no seen post names. The channel
+        """A person's file over the bridge (RT-6.23 steps 2–4), for a channel a
+        seen post carried the file in; None when no channel serves it, and then
+        files.fetch refuses the file (no Mattermost read), also for a file no
+        seen post names. The channel
         names itself in the request, and the author fields come from the
         port's own classifier (_file_author), never a Mattermost read."""
         token, bus = self._files_route(files.channel_of(file_id))

@@ -942,10 +942,8 @@ async def _my_id(client: ChatPort) -> str:
 async def _posted(client: ChatPort, post: Post) -> None:
     """The bot's own post is handled (RT-6.2): the read watermark passes it,
     unless the inbox holds (or, unconnected, may have missed) an older message
-    there still to be collected. Mattermost counts it unread for the bot, in a
-    DM as an unread DM. Every post of the
-    server's own goes through here, the permission prompts and their verdicts
-    too (RT-6.13)."""
+    there still to be collected. Every post of the server's own goes through
+    here, the permission prompts and their verdicts too (RT-6.13)."""
     if _inbox is not None:
         _inbox.handled(post)
 
