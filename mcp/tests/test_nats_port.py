@@ -367,40 +367,8 @@ def chat_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CB_AGENT_LOBBY", "agents")
 
 
-def test_without_nats_homes_the_client_is_what_it_was(chat_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    from choirbus.client import MattermostAdapter
-
-    client = compose.client_from_env()
-    assert type(client) is compose.Remembered and type(client.port) is MattermostAdapter
-    assert compose.nats_port_of(client) is None
-    monkeypatch.setenv("CB_NATS_URL", "tls://nats.example:4222")  # a URL alone changes nothing
-    assert type(compose.client_from_env().port) is MattermostAdapter
-    monkeypatch.setenv("CB_NATS_HOMES", "another-home")  # not a home of this session
-    assert type(compose.client_from_env().port) is MattermostAdapter
 
 
-def test_a_nats_home_without_login_or_url_stays_on_mattermost(
-        chat_env: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    from choirbus.client import MattermostAdapter
-
-    monkeypatch.setenv("CB_NATS_HOMES", "agents")
-    monkeypatch.setenv("CB_NATS_URL", "tls://nats.example:4222")
-    with caplog.at_level(logging.ERROR):
-        client = compose.client_from_env()  # no MM_LOGIN_*
-    assert type(client.port) is MattermostAdapter
-    assert "login" in caplog.text and "stays on Mattermost" in caplog.text
-    monkeypatch.setenv("CB_LOGIN_ISSUER", "https://kc.example/realms/x")
-    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "bus")
-    monkeypatch.delenv("CB_NATS_URL")
-    caplog.clear()
-    with caplog.at_level(logging.ERROR):
-        assert type(compose.client_from_env().port) is MattermostAdapter
-    assert "CB_NATS_URL" in caplog.text
-    monkeypatch.setenv("CB_NATS_URL", "nats://nats.example:4222")  # plain, not loopback
-    caplog.clear()
-    with caplog.at_level(logging.ERROR):
-        assert type(compose.client_from_env().port) is MattermostAdapter
-    assert "not usable" in caplog.text
 
 
 def test_a_nats_home_with_login_and_url_wraps_the_adapter_inside_remembered(

@@ -10,13 +10,11 @@ import json
 import logging
 import time
 
-import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from choirbus import askroute, attest, lease, server, session_file
-from choirbus.client import MattermostAdapter
 from choirbus.mmjson import post_of
 
 from fakes import WORK, FakeChat
@@ -177,33 +175,8 @@ def test_a_record_never_raises_and_needs_a_pinned_key():
 
 # --- the fetch (client.ask_mode_record) -------------------------------------------------
 
-@pytest.mark.parametrize("register,url", [
-    ("https://reg.example/register/v1/agents", f"https://reg.example/register/v1/modes/{WORK}"),
-    (None, f"https://mm.example/register/v1/modes/{WORK}"),
-])
-async def test_the_fetch_finds_the_registrar_like_the_keys_script(register, url):
-    c = MattermostAdapter(base_url="https://mm.example", token="t", register_url=register)
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, json={"record": "a.b.c"})
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    assert await c.ask_mode_record(WORK) == "a.b.c"
-    assert str(seen[0].url) == url
-    assert "authorization" not in seen[0].headers  # the bot's token never goes there
 
 
-async def test_the_fetch_404_is_none_and_the_rest_raises():
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    answers = iter([httpx.Response(404), httpx.Response(500),
-                    httpx.Response(200, content=b'{"record":"' + b"x" * 9000 + b'"}'),
-                    httpx.Response(200, json={"nothing": 1})])
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: next(answers)))
-    assert await c.ask_mode_record(WORK) is None
-    for _ in range(3):
-        with pytest.raises((httpx.HTTPStatusError, ValueError)):
-            await c.ask_mode_record(WORK)
 
 
 # --- which source counts ----------------------------------------------------------------

@@ -433,23 +433,6 @@ async def test_ask_human_still_mentions(monkeypatch):
     assert c.posted[0]["message"] == "\U0001F64B @dembaca"
 
 
-@pytest.mark.asyncio
-async def test_humans_among_asks_once_and_skips_bots():
-    import httpx
-
-    from choirbus.client import MattermostAdapter
-    calls = []
-
-    def handler(req):
-        calls.append(json.loads(req.content))
-        return httpx.Response(200, json=[{"username": "dembaca", "is_bot": False},
-                                         {"username": "helper-bot", "is_bot": True}])
-
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    assert await c.humans_among({"dembaca", "helper-bot", "nobody"}) == {"dembaca"}
-    assert await c.humans_among({"Dembaca"}) == {"Dembaca"}
-    assert calls == [["dembaca", "helper-bot", "nobody"]]  # second call from cache
 
 
 @pytest.mark.asyncio

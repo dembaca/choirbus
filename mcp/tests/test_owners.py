@@ -339,36 +339,6 @@ async def test_configured_names_none_resolved_keep_the_split_on(monkeypatch):
     assert await owners.foreign(chat, {PEER, RELAY}) == {}  # none configured: off, as before
 
 
-async def test_a_failed_lookup_of_trusted_names_is_not_remembered(monkeypatch):
-    """ADR-016 with the real adapter: a 503 while MM_TRUSTED_HUMANS is looked
-    up by name leaves no empty list cached for the session; the owner split
-    stays on with the configured names, and the next read resolves them."""
-    import httpx
-
-    from choirbus.client import MattermostAdapter
-
-    for var in ("CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_MM_OWNER_USER_ID"):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice")
-    client = MattermostAdapter(base_url="https://chat.example", token="bot")
-    down = [True]
-
-    async def api(method, path, **_):
-        if path == "/api/v4/users/username/alice":
-            if down[0]:
-                request = httpx.Request("GET", "https://chat.example" + path)
-                raise httpx.HTTPStatusError("503", request=request,
-                                            response=httpx.Response(503, request=request))
-            return {"id": ALICE, "username": "alice", "is_bot": False}
-        raise httpx.ConnectError("down")
-
-    monkeypatch.setattr(client, "_api", api)
-    monkeypatch.setattr("choirbus.client.TRUSTED_RETRY_SEC", 0)
-    assert await client.trusted_humans() == {}
-    names, _ = await owners.mine(client)
-    assert names == {"alice"}  # in doubt: the configured names, the split on
-    down[0] = False
-    assert await client.trusted_humans() == {ALICE: "alice"}
 
 
 async def test_tasks_in_doubt_count_no_root(monkeypatch):

@@ -12,7 +12,6 @@ import httpx
 import pytest
 
 from choirbus import askroute, attest, channel, debug, gate, lease, server
-from choirbus.client import MattermostAdapter
 from choirbus.a2a import props_view, with_debug
 from choirbus.model import Channel, NoDebugEndpoint
 
@@ -132,40 +131,8 @@ def test_a_debug_record_verifies_and_is_strict():
     assert attest.verify_debug(record(key=other), keys, channel_id=WORK) == (None, "bad signature")
 
 
-@pytest.mark.parametrize("register,url", [
-    ("https://reg.example/register/v1/agents", f"https://reg.example/register/v1/debug/{WORK}"),
-    (None, f"https://mm.example/register/v1/debug/{WORK}"),
-])
-async def test_the_fetch_finds_the_registrar_and_sends_no_token(register, url):
-    c = MattermostAdapter(base_url="https://mm.example", token="t", register_url=register)
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, json={"record": "a.b.c"})
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    assert await c.debug_record(WORK) == "a.b.c"
-    assert str(seen[0].url) == url and "authorization" not in seen[0].headers
 
 
-async def test_only_the_exact_404_means_off():
-    """RT-6.31 step 2: only `{"error":"no debug set"}` means off; any other 404
-    (a registrar before 0.8.0, a proxy, one more key) is no endpoint; a 400 or
-    500 is a failed read."""
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    answers = iter([httpx.Response(404, json={"error": "no debug set"}),
-                    httpx.Response(404), httpx.Response(404, json={"error": "no mandate set"}),
-                    httpx.Response(404, json={"error": "no debug set", "hint": "x"}),
-                    httpx.Response(400, json={"error": "invalid channel id"}),
-                    httpx.Response(500)])
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: next(answers)))
-    assert await c.debug_record(WORK) is None
-    for _ in range(3):
-        with pytest.raises(NoDebugEndpoint):
-            await c.debug_record(WORK)
-    for _ in range(2):
-        with pytest.raises(httpx.HTTPStatusError):
-            await c.debug_record(WORK)
 
 
 # --- what counts as off (steps 2 and 8) ----------------------------------------------

@@ -13,7 +13,7 @@ from choirbus.websocket_inbox import WebSocketInbox
 
 
 class _FakeClient:
-    """Minimal stand-in for MattermostAdapter.ensure_identity's needs."""
+    """Minimal stand-in for what the inbox's ensure_identity needs of a client."""
 
     def __init__(self, channel_name="agents", project_channel_name="", missing=()):
         self.channel_name = channel_name
