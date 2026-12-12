@@ -15,7 +15,7 @@ import pytest
 from fakes import BOT, FakeBus, FakeRegistrar, HookClient
 from test_planb_piece14c2a import HOME, NAME, Bus
 
-from choirbus import hookapi, login_notice, nats_port, nobot, session_file, stats
+from choirbus import hookapi, login_notice, nats_port, session_file, stats, identity
 from choirbus.model import Me
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import NatsSettings, Notice
@@ -37,13 +37,13 @@ class TellerBus(Bus):
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
-    nobot.reset()
+    identity.reset()
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", "dana")
     monkeypatch.setattr(stats, "_uid", "")
     monkeypatch.setattr(stats, "record", lambda *a, **k: None)
     yield
-    nobot.reset()
+    identity.reset()
 
 
 def _notice(**over: Any) -> Notice:
@@ -100,8 +100,6 @@ def _port(*, bot: bool, teller: str = NAME) -> tuple[NatsPort, Chat]:
         inner._api = no_api  # type: ignore[attr-defined]
     port = NatsPort(NatsSettings(servers=("nats://127.0.0.1:1",), home=HOME), (HOME,))  # type: ignore[arg-type]
     port.use_bus(TellerBus(teller))  # type: ignore[arg-type]
-    if not bot:
-        nobot.hold(port)
     return port, Chat(port, fail=not bot)
 
 

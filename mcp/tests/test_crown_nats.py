@@ -18,7 +18,7 @@ from fakes import BOT, WORK, FakeBus
 from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's own name, unused here
 from test_nats_port import FakeNats, make
 
-from choirbus import a2a, compose, crownlog, debug, lease, natsbus, nobot, owners, receipt, server, usage
+from choirbus import a2a, compose, crownlog, debug, lease, natsbus, owners, receipt, server, usage
 from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
 from choirbus.nats_port import NatsPort
 
@@ -109,7 +109,6 @@ class World:
         fake.server_now = 1_000_000.0
         self.inner.registrar.session = None  # no bot is registered (ADR-032): the key is the NATS name
         self.inner.token = None
-        nobot.hold(self.port)
         self.inner.channel = HOME
         bot(self.inner, BOT, "agent-me", 1000, tag=TAG[NAME_ME])
         lease.use_nats(HOME, self.port)

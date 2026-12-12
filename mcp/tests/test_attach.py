@@ -13,7 +13,7 @@ import httpx
 import pytest
 from fakes import BOT, WORK, HookClient
 
-from choirbus import attach, hookapi, secret_scan, server
+from choirbus import attach, hookapi, identity, secret_scan, server
 from choirbus.client import MattermostAdapter
 from choirbus.model import Channel, NotFound, Refused
 
@@ -368,8 +368,6 @@ async def test_the_adapter_uploads_multipart_and_posts_the_ids():
 async def test_a_bot_less_session_refuses_attach_to_a_dm(monkeypatch):
     """RT-6.33 step 2, plan B gate 3: a DM is Mattermost's, so a session without a bot
     refuses `attach(to=…)` as the hook API refuses `?to=` (403), with no Mattermost call."""
-    from choirbus import nobot
-
     c = Chat()
     c.token = None
 
@@ -378,12 +376,11 @@ async def test_a_bot_less_session_refuses_attach_to_a_dm(monkeypatch):
 
     monkeypatch.setattr(c, "direct_channel_with_bot", no_dm)
     monkeypatch.setattr(server, "_get_client", lambda: c)
-    nobot.reset()
-    nobot.hold(c)
+    identity.reset()
     try:
         out = json.loads(await server.attach_text(name="note.txt", text="hi", to="peer-bot"))
     finally:
-        nobot.reset()
+        identity.reset()
     assert out["refused"] == f"to: {hookapi.NEEDS_BOT}"
 
 

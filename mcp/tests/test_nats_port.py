@@ -21,7 +21,7 @@ from fakes import BOT, WORK, FakeBus, FakeEvents, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
 from test_planb_piece1 import _record
 
-from choirbus import a2a, compose, files, gate, identity, login, natsbus, nobot, owners, server
+from choirbus import a2a, compose, files, gate, identity, login, natsbus, owners, server
 from choirbus import nats_port
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.ids import _ID, post_id_arg
@@ -885,7 +885,6 @@ async def test_nothing_over_nats_is_from_a_human_or_an_approval() -> None:
     inner.work_channel_name = "home"
     port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
-    nobot.hold(port)  # decided without a bot: identity.bot_less
     client = compose.Remembered(port)  # type: ignore[arg-type]
     text, props = CLAIMS
     await arrive(port, "home", ALICE, 10, Message("post", text, props=props))
@@ -910,7 +909,6 @@ async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
     inner.work_channel_name = "home"
     port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
-    nobot.hold(port)  # decided without a bot: identity.bot_less
     client = compose.Remembered(port)  # type: ignore[arg-type]
     monkeypatch.setattr(server, "_get_client", lambda: client)
     inbox = WebSocketInbox(client=client, watched_channel_ids={WORK}, source=NatsEvents(port))  # type: ignore[arg-type]
@@ -1028,7 +1026,6 @@ async def test_the_synchronous_bye_posts_nothing_for_a_session_without_a_bot() -
 
     port, inner, fake = make()
     assert fake is not None
-    nobot.hold(port)  # decided without a bot: the session's key is its NATS name
     me = fake.name
     hello = await port.post("`HELLO` · hi", props=a2a.props("`HELLO` · hi", kind="hello"))
     assert parse_post_id(hello.id)
@@ -1292,7 +1289,6 @@ def _split_port() -> tuple[NatsPort, FakeBus]:
     inner.work_channel_name = "home"
     port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
-    nobot.hold(port)  # decided without a bot: identity.bot_less
     return port, inner
 
 
@@ -1638,7 +1634,6 @@ async def test_the_sessions_own_post_comes_back_under_its_own_bot_as_a_copy() ->
     assert isinstance(fake, FakeNats)
     inner.registrar.session = None  # no bot is registered (ADR-032)
     inner.token = None
-    nobot.hold(port)
     # the bridge's bot record of this session (RT-6.44): the session holds no bot of its own
     fake.server_now = 1_000_000.0
     fake.accounts = {HUMAN: "u1"}  # the owner account the record names binds the session's owner
@@ -2294,7 +2289,6 @@ def _without_a_bot(port: NatsPort, inner: FakeBus) -> None:
     """The session holds no Mattermost bot (ADR-032): none registered, no token, decided so."""
     inner.registrar.session = None
     inner.token = None
-    nobot.hold(port)
 
 
 async def test_a_relayed_bots_owner_is_only_the_one_the_bridge_checked(
@@ -2635,7 +2629,6 @@ async def test_a_dm_over_nats_clears_the_open_dms_from_that_agent(monkeypatch: p
     assert fake is not None
     _linked_bob(inner, fake)
     monkeypatch.setattr(server, "_get_client", lambda: port)
-    nobot.hold(port)
     me = fake.name  # the key of a session without a bot is its NATS name
     dm = Post(id="n1:@dm:21", channel_id="", root_id="", user_id=NAME_A, create_at=1_700_000_000_000,
               message="please")

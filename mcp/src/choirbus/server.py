@@ -330,7 +330,7 @@ async def _nats_start() -> None:
         # RT-6.18 step 13: the session's key and its open login asks are settled at the server's
         # start, since nobody calls session_start for a corral session; session_start does it when
         # it comes first.
-        if compose.nats_port_of(client) is not None:
+        if compose.all_channels_listed(client):
             identity.settle(client)
     except asyncio.CancelledError:
         raise
@@ -1325,7 +1325,7 @@ async def session_start(
         raise
     # RT-6.10 step 8: settled at the server's start, or here when this comes first; since 0.118.0
     # every session with a NATS side holds no bot.
-    if compose.nats_port_of(client) is not None:
+    if compose.all_channels_listed(client):
         identity.settle(client)
         return _out("session_start", {"registered": False, "no_bot": identity.NO_BOT_STATE})
     return _out("session_start", {"registered": False, "refused": NO_REGISTRATION})
@@ -1607,7 +1607,7 @@ async def bus_info() -> str:
         client = _get_client()
     except RuntimeError as e:
         exc = e
-    if client is not None and compose.nats_port_of(client) is not None:
+    if client is not None and compose.all_channels_listed(client):
         return _out("bus_info", await _no_bot_info(client, identity.NO_BOT_STATE))
     if exc is None:  # a client with no NATS side: it is not on the bus (ADR-032)
         exc = RuntimeError(NO_REGISTRATION)

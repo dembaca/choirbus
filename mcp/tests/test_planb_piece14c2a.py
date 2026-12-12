@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
 
-from choirbus import compose, identity, lease, nobot, session_file, stats, websocket_inbox
+from choirbus import compose, identity, lease, session_file, stats, websocket_inbox
 from choirbus.model import Me, Post
 from choirbus.nats_port import NatsEvents, NatsPort
 from choirbus.natsbus import BotRecord, NatsSettings
@@ -57,13 +57,13 @@ class Bus:
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
-    nobot.reset()
+    identity.reset()
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     monkeypatch.setattr(stats, "_uid", "")
     yield
-    nobot.reset()
+    identity.reset()
 
 
 def _port(*, bot: bool, record: BotRecord | None = None) -> tuple[NatsPort, FakeBus]:
@@ -86,7 +86,6 @@ def _port(*, bot: bool, record: BotRecord | None = None) -> tuple[NatsPort, Fake
 
 def _bot_less(record: BotRecord | None = None) -> NatsPort:
     port, _ = _port(bot=False, record=record)
-    nobot.hold(port)  # decided without a bot (piece 14c flips the decision on)
     return port
 
 
@@ -105,7 +104,6 @@ async def test_a_stale_env_id_does_not_split_a_session_decided_without_a_bot(
     CB_MM_BOT_USER_ID must not give the crown's files one key and the asks another."""
     port, _ = _port(bot=False)
     monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
-    nobot.hold(port)
     assert await identity.self_key(port) == NAME
     assert identity.key_now(port) == NAME
 

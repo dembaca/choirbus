@@ -446,11 +446,8 @@ async def test_without_a_bot_the_bridges_copy_is_told_by_its_bot_record(monkeypa
     and every NATS post came back twice. The bridge's bot record names the bot: its copy is
     dropped, also once the record is stale (the agent left), another sender's bot hides
     nothing, and Mattermost is never asked."""
-    from choirbus import nobot
-
     port, bus, inner = await _world(monkeypatch)
     inner.token, inner.registrar.session = None, None
-    monkeypatch.setattr(nobot, "_held", "no Mattermost bot in this session")
     port._bridge_bot = "bridge-bot"  # CB_MM_BRIDGE_BOT set: without a token it is not read either
 
     asked: list[str] = []
@@ -483,11 +480,8 @@ async def test_without_a_bot_a_bot_record_without_an_account_record_tells_the_co
     login service (it writes none since 0.118.0) names the bridge's copy for a session without
     a bot, by the record of that bot id; Mattermost is not asked, and another sender's bot
     hides nothing."""
-    from choirbus import nobot
-
     port, bus, inner = await _world(monkeypatch, records=False)
     inner.token, inner.registrar.session = None, None
-    monkeypatch.setattr(nobot, "_held", "no Mattermost bot in this session")
     asked: list[str] = []
 
     async def no_token(*a: Any, **kw: Any) -> Any:

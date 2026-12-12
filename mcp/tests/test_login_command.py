@@ -11,7 +11,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from test_login import ISSUER, Note, Script, jwt, mk
 
-from choirbus import hookapi, hostjoin, keystore, login, nobot, server
+from choirbus import compose, hookapi, hostjoin, identity, keystore, login, server
 
 CODE = "BCDF-GHJK"
 LINK = f"{ISSUER}/device"
@@ -628,7 +628,7 @@ def test_off_the_bus_carries_the_login(monkeypatch):
 
 
 def test_while_the_handshake_runs_the_reason_says_so(monkeypatch):
-    nobot.reset()
+    identity.reset()
     monkeypatch.setattr(server, "_client", _NoBotClient())
     monkeypatch.setattr(server, "_nats_phase", "handshake")
     out = json.loads(asyncio.run(server.bus_info()))
@@ -638,9 +638,9 @@ def test_while_the_handshake_runs_the_reason_says_so(monkeypatch):
 def test_a_home_left_out_of_nats_homes_is_named(monkeypatch):
     from choirbus import lease
 
-    nobot.reset()
+    identity.reset()
     monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(nobot, "deferrable", lambda client, environ=None: False)
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: False)
     note = "home ~home is not in CB_NATS_HOMES (other): this session stays on Mattermost"
     monkeypatch.setattr(lease, "_left_out", note)
     out = json.loads(asyncio.run(server.bus_info()))

@@ -27,7 +27,7 @@ from test_natsbus import _api, until
 import test_planb_gate9_audit as gate9
 from test_planb_gate9_audit import HOME, KNOWN, switched
 
-from choirbus import asks, crownlog, identity, lease, natsbus, nobot, server, session_file
+from choirbus import asks, crownlog, identity, lease, natsbus, server, session_file
 from choirbus.nats_port import parse_post_id
 from choirbus.natsbus import NatsBus, NatsSettings
 
@@ -134,13 +134,13 @@ async def _items(timeout: float = 5.0) -> list[dict[str, Any]]:
 async def test_no_bot_is_needed_and_session_start_registers_none(flip: Any, rig: Any) -> None:
     """RT-6.18 step 13: plan B is the only plan (ADR-032): no bot, and session_start
     registers none, whatever plan B record an older login service still writes."""
-    assert nobot.held() and not nobot.has_bot(flip.port)
+    assert identity.nats_name(flip.port)  # the key is the NATS name, no bot
     assert flip.chat.token is None
     out = json.loads(await server.session_start("flip"))
     assert out["registered"] is False and "no Mattermost bot" in out["no_bot"]
     await rig.admin.publish("presence.planb.guest.v1", json.dumps(
         {"v": 1, "channel": "guest", "pieces": list(range(1, 13))}).encode())
-    assert nobot.held()  # a record without piece 13 changes nothing
+    assert identity.nats_name(flip.port)  # a record without piece 13 changes nothing
     assert flip.chat.attempts == [] and not flip.direct
 
 
