@@ -20,12 +20,12 @@ from collections.abc import Mapping
 from typing import Any
 
 import pytest
-from fakes import BOT, WORK, FakeBus, FakeRegistrar
+from fakes import WORK, FakeBus, FakeRegistrar
 from test_nats_port import ME, FakeNats, _settings, make
 from test_people_over_nats import _att, all_on
 from test_planb_piece11 import _events, _person, _queued, _reads, _settle
 
-from choirbus import asks, channel, compose, nats_port, server
+from choirbus import asks, channel, compose, nats_port, server, nobot
 from choirbus.events import PostEvent
 from choirbus.nats_port import NatsEvents, NatsPort, person_id
 from choirbus.natsbus import PersonMessage
@@ -380,6 +380,7 @@ async def _through_server(monkeypatch: pytest.MonkeyPatch, history: History,
     port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     fake = all_on(FakeNats(port))
     port.use_bus(fake)
+    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
     port._history = history  # type: ignore[method-assign]
     port._born_ms = _now() - 3 * HOUR_MS
     fake.attestations[ME] = _att()
@@ -416,10 +417,10 @@ async def test_the_delivered_items_carry_the_live_trust_marks(monkeypatch: pytes
 async def test_a_late_answer_is_expired_and_a_mention_wakes(monkeypatch: pytest.MonkeyPatch) -> None:
     """A replayed answer in an ask's thread more than 24 h after the ask is marked expired by its
     own time, as a live one; a replayed post that names the bot is a mention."""
-    asks.add(BOT, ASK, "dembaca", ASK, title="merge?", at=time.time() - 25 * 3600)
+    asks.add(ME, ASK, "dembaca", ASK, title="merge?", at=time.time() - 25 * 3600)
     t = _now() - 30 * 60_000
     history = History([_raw(MM2, t + 60_000, message="yes", root=ASK),
-                       _raw(MM3, t + 120_000, message="@agent-agent-x stop")])
+                       _raw(MM3, t + 120_000, message=f"@{ME} stop")])
     items = {e.post.id: (e, i) for e, i in await _through_server(monkeypatch, history, {"dembaca"})}
     assert items[MM2][1]["expired"] is True and items[MM2][1]["replayed"] is True
     assert items[MM3][0].kind == "mention" and items[MM3][1]["replayed"] is True

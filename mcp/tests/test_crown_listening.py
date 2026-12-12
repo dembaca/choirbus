@@ -68,15 +68,15 @@ async def _holder(monkeypatch: pytest.MonkeyPatch, *, confirmed: bool = True, pe
     monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)  # the crown log is crown-<key>.log
     await w.port.get_me()
     if confirmed:
-        ok = channel.confirmed_file(BOT)
+        ok = channel.confirmed_file(NAME_ME)
         ok.parent.mkdir(parents=True, exist_ok=True)
         ok.write_text("CODE=x\n")
     await lease.set_status(w.port, "working")  # type: ignore[arg-type]
     await w.tick()
-    assert lease.crown_held(BOT) and crownlog.log_path() is not None
+    assert lease.crown_held(NAME_ME) and crownlog.log_path() is not None
     life.turn(False)
     await lease.set_status(w.port, "idle")  # type: ignore[arg-type] — the Stop hook's idle
-    assert lease._judged(BOT)[0] is confirmed  # 👂 with the channel, 💤 without
+    assert lease._judged(NAME_ME)[0] is confirmed  # 👂 with the channel, 💤 without
     return w
 
 
@@ -90,7 +90,7 @@ async def _run(w: World, clock: list[float], monkeypatch: pytest.MonkeyPatch, se
     seen: list[tuple[float, bool]] = []
 
     async def pause(sec: float) -> None:
-        seen.append((clock[0] - start, lease.crown_held(BOT)))
+        seen.append((clock[0] - start, lease.crown_held(NAME_ME)))
         if clock[0] - start >= seconds:
             raise asyncio.CancelledError
         clock[0] += late(max(sec, 1.0)) if late is not None else max(sec, 1.0)
@@ -165,7 +165,7 @@ async def test_a_listening_holder_keeps_the_crown_while_the_view_is_unknown_for_
     claims = len(w.fake.claimed_homes)
     seen = await _run(w, clock, monkeypatch, 20 * 60, at=lambda t: switch(600 <= t < 700))
     assert _log() == [("gained", "nats")]  # no ("lost", "lapsed"), no second ("gained", "nats")
-    assert all(held for _, held in seen) and lease.crown_held(BOT)
+    assert all(held for _, held in seen) and lease.crown_held(NAME_ME)
     assert len(w.fake.claimed_homes) == claims  # no self-yield
 
 
@@ -186,7 +186,7 @@ async def test_an_unknown_view_longer_than_a_crown_lease_ends_with_one_holder_wh
     unknown_held = [held for t, held in seen if 600 + LEASE + BEAT < t < 900]
     assert unknown_held and not any(unknown_held)  # lapsed within one lease and a beat
     assert ("lost", "lapsed") in _log()
-    assert w.view().holder == NAME_A and not lease.crown_held(BOT)  # type: ignore[union-attr]
+    assert w.view().holder == NAME_A and not lease.crown_held(NAME_ME)  # type: ignore[union-attr]
 
 
 async def test_a_listening_holder_logs_no_lapse_when_each_credential_renewal_hides_the_view_for_one_beat(
@@ -204,7 +204,7 @@ async def test_a_listening_holder_logs_no_lapse_when_each_credential_renewal_hid
                at=lambda t: switch(any(k * renew <= t < k * renew + BEAT - 1 for k in (1, 2))))
     assert ("lost", "lapsed") not in _log()
     assert _log() == [("gained", "nats")]
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
 
 
 async def test_a_listening_holder_whose_heartbeat_wakes_late_does_not_rearm_its_crown_at_each_wake(
@@ -263,7 +263,7 @@ async def test_a_listening_holders_claim_renewal_after_23_hours_still_rotates_th
             w.fake.server_now = 1_000_000.0 + lease.CLAIM_RENEW_SEC + 1
     await _run(w, clock, monkeypatch, 15 * 60, at=age)
     assert len(w.fake.claimed_homes) == claims + 1
-    assert w.view().holder == NAME_A and not lease.crown_held(BOT)  # type: ignore[union-attr]
+    assert w.view().holder == NAME_A and not lease.crown_held(NAME_ME)  # type: ignore[union-attr]
     assert _log() == [("gained", "nats"), ("lost", "nats")]
 
 
@@ -274,7 +274,7 @@ async def test_a_listening_holder_that_takes_up_no_post_still_yields_by_the_miss
     from choirbus.client import post_of
     w = await _holder(monkeypatch)
     await receipt.arrived(w.port, post_of({"id": "p" * 26, "message": "please look", "user_id": HUMAN,  # type: ignore[arg-type]
-                                           "channel_id": WORK, "create_at": 1}), BOT, False)
+                                           "channel_id": WORK, "create_at": 1}), NAME_ME, False)
     claims = len(w.fake.claimed_homes)
     seen = await _run(w, clock, monkeypatch, 5 * 60)
     lost = next(t for t, held in seen if not held)
@@ -290,12 +290,12 @@ async def test_a_yield_by_the_missing_receipt_followed_by_an_unknown_view_keeps_
     w = await _holder(monkeypatch)
     switch = _unknown(w, monkeypatch, "unsynced")
     await receipt.arrived(w.port, post_of({"id": "p" * 26, "message": "please look", "user_id": HUMAN,  # type: ignore[arg-type]
-                                           "channel_id": WORK, "create_at": 1}), BOT, False)
+                                           "channel_id": WORK, "create_at": 1}), NAME_ME, False)
     _unknown_at_claim(monkeypatch, switch)
     seen = await _run(w, clock, monkeypatch, 3 * 60)
     lost = next(t for t, held in seen if not held)
     assert lost <= life.ack_wait_sec() + BEAT + 1  # within the lease the stamp would still cover
-    assert not any(held for t, held in seen if t >= lost) and not lease.crown_held(BOT)
+    assert not any(held for t, held in seen if t >= lost) and not lease.crown_held(NAME_ME)
 
 
 async def test_a_release_followed_by_an_unknown_view_keeps_nothing(
@@ -307,9 +307,9 @@ async def test_a_release_followed_by_an_unknown_view_keeps_nothing(
     _unknown_at_claim(monkeypatch, switch)
     await lease.command(w.port, "release")  # type: ignore[arg-type]
     assert lease.nats_state().view is None  # unknown from the claim on
-    assert not lease.crown_held(BOT)
+    assert not lease.crown_held(NAME_ME)
     await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
-    assert not lease.crown_held(BOT)
+    assert not lease.crown_held(NAME_ME)
 
 
 async def test_a_holder_in_a_turn_keeps_the_rule_of_rt_6_38_through_an_unknown_view(
@@ -320,9 +320,9 @@ async def test_a_holder_in_a_turn_keeps_the_rule_of_rt_6_38_through_an_unknown_v
     w = await _holder(monkeypatch)
     life.turn(True)
     await lease.set_status(w.port, "working")  # type: ignore[arg-type]
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     _unknown(w, monkeypatch, "unsynced")(True)
-    assert not lease.crown_held(BOT)
+    assert not lease.crown_held(NAME_ME)
 
 
 async def test_a_clock_set_back_during_an_unknown_view_keeps_nothing(
@@ -330,11 +330,11 @@ async def test_a_clock_set_back_during_an_unknown_view_keeps_nothing(
     """The crown's read of 6bf1cb90: the bound runs on the wall clock (it must count a sleep); a
     clock set back makes the age negative, which counts as expired, not as young."""
     w = await _holder(monkeypatch)
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     _unknown(w, monkeypatch, "unsynced")(True)
-    assert lease.crown_held(BOT)  # within the lease, kept
+    assert lease.crown_held(NAME_ME)  # within the lease, kept
     clock[0] -= 3600
-    assert not lease.crown_held(BOT)
+    assert not lease.crown_held(NAME_ME)
 
 
 async def test_a_half_open_connection_believes_at_most_one_lease_after_its_own_last_echo(
@@ -345,12 +345,12 @@ async def test_a_half_open_connection_believes_at_most_one_lease_after_its_own_l
     others drop it after PRESENCE_FRESH_SEC."""
     w = await _holder(monkeypatch)
     w.fake.echo_age = 70.0  # the view still known and mine, the echo 70 s old
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     w.fake.echo_age = natsbus.OWN_ECHO_SEC + 5  # now unknown
     clock[0] += 70  # 140 s after the last echo
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     clock[0] += 20  # 160 s after it: past one lease
-    assert not lease.crown_held(BOT)
+    assert not lease.crown_held(NAME_ME)
 
 
 async def test_the_mirror_kept_through_an_unknown_view_never_runs_past_the_bound(
@@ -359,16 +359,16 @@ async def test_the_mirror_kept_through_an_unknown_view_never_runs_past_the_bound
     capped at the bound, so the status and the hooks' coordinator flag (crown_until) end with it."""
     w = await _holder(monkeypatch)
     w.fake.echo_age = 70.0  # half-open: the view still known and mine, the echo 70 s old
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     bound = clock[0] - 70 + LEASE
     w.fake.echo_age = natsbus.OWN_ECHO_SEC + 5  # unknown from here
     for _ in range(4):
         clock[0] += 20
         await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
-        assert lease.crown_until(BOT) <= bound + 1
+        assert lease.crown_until(NAME_ME) <= bound + 1
     clock[0] = bound + 2
     await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
-    assert not lease.crown_held(BOT) and lease.crown_until(BOT) <= bound + 1
+    assert not lease.crown_held(NAME_ME) and lease.crown_until(NAME_ME) <= bound + 1
 
 
 async def test_a_wall_clock_set_back_less_than_the_age_does_not_stretch_the_bound(
@@ -378,15 +378,15 @@ async def test_a_wall_clock_set_back_less_than_the_age_does_not_stretch_the_boun
     mono = [1000.0]
     monkeypatch.setattr(time, "monotonic", lambda: mono[0])
     w = await _holder(monkeypatch)
-    assert lease.crown_held(BOT)  # stamped now (echo age 0)
+    assert lease.crown_held(NAME_ME)  # stamped now (echo age 0)
     _unknown(w, monkeypatch, "unsynced")(True)
     clock[0] += 140
     mono[0] += 140
     clock[0] -= 60  # set back 60 s: the wall age reads 80, the monotonic one 140
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     clock[0] += 20
     mono[0] += 20  # monotonic 160 s: past the lease, whatever the wall clock says
-    assert not lease.crown_held(BOT)
+    assert not lease.crown_held(NAME_ME)
 
 
 async def test_an_echo_age_that_cannot_be_read_keeps_nothing(
@@ -398,9 +398,9 @@ async def test_an_echo_age_that_cannot_be_read_keeps_nothing(
     def broken() -> float:
         raise RuntimeError("no bus")
     monkeypatch.setattr(w.fake, "own_echo_proof_age", broken)
-    assert lease.crown_held(BOT)  # the view, known, still says mine
+    assert lease.crown_held(NAME_ME)  # the view, known, still says mine
     _unknown(w, monkeypatch, "unsynced")(True)
-    assert not lease.crown_held(BOT)
+    assert not lease.crown_held(NAME_ME)
 
 
 @pytest.mark.parametrize(("wall", "why"), [(3600.0, "an hour asleep"), (-5.0, "the wall clock set back")])
@@ -413,9 +413,9 @@ async def test_a_sleep_or_a_clock_set_back_at_the_echo_keeps_nothing(
     w = await _holder(monkeypatch)
     w.fake.echo_age = 10.0  # monotonic: the view is known and mine
     w.fake.echo_wall_age = wall
-    assert lease.crown_held(BOT), why
+    assert lease.crown_held(NAME_ME), why
     _unknown(w, monkeypatch, "unsynced")(True)
-    assert not lease.crown_held(BOT), why
+    assert not lease.crown_held(NAME_ME), why
 
 
 async def test_a_peer_holding_the_crown_between_two_wakes_is_logged_as_a_loss_and_a_gain(
@@ -426,10 +426,10 @@ async def test_a_peer_holding_the_crown_between_two_wakes_is_logged_as_a_loss_an
     clock[0] += LEASE + 10  # a late wake: the mirror ran out
     claimant(w.fake, NAME_A, 1, bot_id=BOT_A, owner="alice")  # agent-a ahead for a while
     await w.tick()  # the tick reads the view, known, naming agent-a
-    assert not lease.crown_held(BOT) and w.view().holder == NAME_A  # type: ignore[union-attr]
+    assert not lease.crown_held(NAME_ME) and w.view().holder == NAME_A  # type: ignore[union-attr]
     del w.fake.claims[HOME][NAME_A]  # agent-a's claim gone: this agent first again
     await w.tick()
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     assert _log() == [("gained", "nats"), ("lost", "nats"), ("gained", "nats")]
 
 
@@ -447,7 +447,7 @@ async def test_a_listening_holder_that_takes_up_no_push_still_drops_the_crown_as
     lost = next(t for t, held in seen if not held)
     assert 300 + life.ack_wait_sec() + LEASE - 1 <= lost <= 300 + BEAT + life.ack_wait_sec() + LEASE + BEAT
     assert ("lost", "silent") in _log()
-    assert not lease.crown_held(BOT) and w.view().holder == NAME_A  # type: ignore[union-attr]
+    assert not lease.crown_held(NAME_ME) and w.view().holder == NAME_A  # type: ignore[union-attr]
 
 
 async def test_a_listening_holder_whose_push_fails_loses_the_confirmation_and_the_crown_after_a_lease(
@@ -457,7 +457,7 @@ async def test_a_listening_holder_whose_push_fails_loses_the_confirmation_and_th
     from choirbus import server
 
     w = await _holder(monkeypatch)
-    monkeypatch.setattr(server, "_confirmed", channel.confirmed_file(BOT))
+    monkeypatch.setattr(server, "_confirmed", channel.confirmed_file(NAME_ME))
     pusher = channel.Pusher(digest_sec=60)
     pusher.on_lost = server._channel_lost
     pusher.confirmed.set()
@@ -471,8 +471,8 @@ async def test_a_listening_holder_whose_push_fails_loses_the_confirmation_and_th
         if 600 <= t < 600 + BEAT:
             asyncio.get_event_loop().create_task(pusher.send({"content": "x"}))
     seen = await _run(w, clock, monkeypatch, 20 * 60, at=at)
-    assert not channel.confirmed_file(BOT).exists() and not pusher.confirmed.is_set()
-    assert not lease.crown_held(BOT)
+    assert not channel.confirmed_file(NAME_ME).exists() and not pusher.confirmed.is_set()
+    assert not lease.crown_held(NAME_ME)
     assert any(t >= 600 and not held for t, held in seen if t <= 600 + LEASE + 2 * BEAT)
 
 

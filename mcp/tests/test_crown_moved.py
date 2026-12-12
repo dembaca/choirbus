@@ -81,7 +81,7 @@ async def test_a_move_by_the_claim_order_posts_one_line_and_tells_the_new_holder
     assert w.view().holder == NAME_A and told == [] and posts == []  # type: ignore[union-attr]
     w.fake.presence[NAME_A] = "offline"
     await w.tick()
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     [line] = _moved(posts)
     assert line["message"] == f"{CROWN} moved from {NAME_A} to {NAME_ME}: lapsed" and "@" not in line["message"]
     assert line["props"]["a2a"] | {"v": 0} == {"v": 0, "kind": "crown_moved", "intent": "fyi",
@@ -128,7 +128,7 @@ async def test_the_old_holder_is_told_after_its_renewal_and_after_its_self_yield
     posts = _posts(monkeypatch, w.port)
     await _two(w, me_first=True)
     await w.tick()
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     w.fake.server_now += lease.CLAIM_RENEW_SEC + 1  # its own claim is 23 h old: renewed, behind
     w.fake.presence[NAME_A] = "online"
     await w.tick()
@@ -168,9 +168,9 @@ async def test_a_mirror_armed_again_or_an_unknown_view_posts_nothing(
     posts = _posts(monkeypatch, w.port)
     await _two(w, me_first=True)
     await w.tick()
-    lease._save_coord(BOT, int(time.time()) - 1, 0, 0)  # the mirror ran out (a late wake)
+    lease._save_coord(NAME_ME, int(time.time()) - 1, 0, 0)  # the mirror ran out (a late wake)
     await w.tick()
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     w.fake.synced = False
     await w.tick()
     await lease.nats_beat(w.port)  # type: ignore[arg-type]
@@ -286,7 +286,7 @@ async def test_a_crown_moved_post_by_another_agent_moves_nothing_and_gives_no_ev
     assert fake.kind == a2a.CROWN_MOVED and a2a.CROWN_MOVED in a2a.QUIET
     await receipt.arrived(w.port, fake, BOT, False)  # type: ignore[arg-type]
     await w.tick()
-    assert not lease.crown_held(BOT) and w.view().holder == NAME_A  # type: ignore[union-attr]
+    assert not lease.crown_held(NAME_ME) and w.view().holder == NAME_A  # type: ignore[union-attr]
     assert told == [] and crownmove.came_from() is None
     inbox = WebSocketInbox(client=StallClient(), source=FakeEvents())
     monkeypatch.setattr(server, "_inbox", inbox)
@@ -389,7 +389,7 @@ async def test_the_agent_handed_back_to_marks_its_take_once(w: World, told: list
     the claims ahead of it step aside. The same from another agent marks nothing."""
     await _two(w, me_first=True)
     await w.tick()
-    lease._save_coord(BOT, int(time.time()) + 600, 0, 0)
+    lease._save_coord(NAME_ME, int(time.time()) + 600, 0, 0)
     w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
     w.fake.presence[NAME_A] = "online"
     await w.tick()
@@ -400,7 +400,7 @@ async def test_the_agent_handed_back_to_marks_its_take_once(w: World, told: list
     await w.tick()
     assert len(w.fake.claim_marks) == marks
     w.fake.handovers[HOME] = (NAME_A, NAME_ME, w.fake.server_now)
-    assert lease._nats_arm_due(BOT)  # the heartbeat ticks at once for it
+    assert lease._nats_arm_due(NAME_ME)  # the heartbeat ticks at once for it
     await w.tick()
     assert w.fake.claim_marks[marks:] == [(True, "")]
     await w.tick()
@@ -608,7 +608,7 @@ async def test_a_hand_back_is_no_move_and_does_not_bounce(
     assert w.view().holder == NAME_ME and w.view().handed_by == NAME_A  # type: ignore[union-attr]
     await w.tick()
     await lease.nats_beat(w.port)  # type: ignore[arg-type]
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     assert _moved(posts) == [] and len(told) == 1 and crownmove.came_from() is None
     out = await lease.command(w.port, "release")  # type: ignore[arg-type]
     assert out == "released" and w.fake.claim_marks[-1] == (False, "")

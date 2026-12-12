@@ -916,6 +916,18 @@ class NatsPort:
         """No Mattermost read: no session has a bot to read it with (#479)."""
         return {}
 
+    # The registration port's few members a server still drives (RT-6.10): no session registers or
+    # holds a bot (ADR-032), so there is nothing to keep, take over or remove at the exit.
+    @property
+    def keeps_bot_on_exit(self) -> bool:
+        return False
+
+    def adopt_sync(self) -> None:
+        return None
+
+    def shutdown_sync(self) -> str:
+        return "no bot: nothing to remove"
+
     async def get_me(self) -> Me:
         """The session's own account: its NATS name is the id, and it is mentioned by the name
         people see it by (identity._shown); no Mattermost user exists for it (ADR-032)."""

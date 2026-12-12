@@ -17,7 +17,7 @@ from test_crown_nats import HOME, NAME_ME
 from test_planb_piece14c2b import HOME_ID, BotLess, forbid
 
 import test_planb_piece14c2b as p14c2b
-from choirbus import asks, identity, login_notice, model, nobot, server, stats
+from choirbus import asks, login_notice, model, nobot, server, stats
 
 # test_planb_piece14c2b's fixtures: the bot-less world, the hook API, the clean state (autouse)
 bl, serve, _clean = p14c2b.bl, p14c2b.serve, p14c2b._clean
@@ -113,8 +113,6 @@ async def test_no_key_or_a_bot_resolves_no_login_ask(monkeypatch: pytest.MonkeyP
     b = BotLess(monkeypatch)
     await b.world.prime()
     forbid(b.inner)
-    nobot.hold(b.port)  # a token and a session still there: not bot-less
-    assert not identity.bot_less(b.port)
     assert sorted(asks.open_asks(other)) == sorted([LOGIN_ASK, OTHER_ASK])
     _two_asks(NAME_ME)
     nobot.reset()

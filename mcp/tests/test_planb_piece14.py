@@ -132,19 +132,9 @@ def test_a_channel_not_listed_in_cb_nats_homes_is_not_deferred(monkeypatch: pyte
     assert not port.bot_deferred and not nobot.deferrable(port)
 
 
-def test_a_session_with_a_bot_is_not_deferred() -> None:
-    inner = _inner()
-    inner.token = "t"
-    port, _, _ = _port(inner=inner)
-    assert not port.bot_deferred
-
-
 async def test_a_deferred_bus_starts_without_the_bots_id() -> None:
     port, inner, _ = _port()
-    assert await port._bot_id() == ""
-    inner.token = "t"
-    port.bot_deferred = False
-    assert await port._bot_id() == inner.registrar.info.user_id  # the old path, as before
+    assert await port._bot_id() == ""  # no session holds a bot (ADR-032): the key is the NATS name
 
 
 # --- the decision ----------------------------------------------------------------------------
