@@ -345,9 +345,6 @@ def event_source(client: ChatPort) -> EventSource:
     port = nats_port_of(client)
     if port is None:
         return chat
-    from .nats_port import MergedEvents, NatsEvents
+    from .nats_port import NatsEvents
 
-    if identity.bot_less(client):
-        return NatsEvents(port)  # no bot, no Mattermost WebSocket: NATS alone (piece 14c-2a)
-
-    return MergedEvents(chat, NatsEvents(port), port)
+    return NatsEvents(port)  # no bot, no Mattermost WebSocket: NATS alone (ADR-032)

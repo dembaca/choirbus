@@ -2493,8 +2493,6 @@ class NatsPort:
         caller's answer repeats the name it gave. Answers '' without a bus or a connected one;
         a refusal raises ValueError in plain words, a bridge that did not answer RequestError:
         nothing falls back to Mattermost."""
-        if not identity.bot_less(self):
-            return ""  # this session has a bot: the Mattermost DM is its own path
         bus = self._bus if self._fatal is None else None
         if bus is None or not bus.connected:
             return ""
@@ -2539,9 +2537,8 @@ class NatsPort:
 
     def _no_mattermost_path(self, bus: BusLike, name: str) -> bool:
         """Whether a DM to the agent `name` has no Mattermost path this session could take
-        (RT-6.36 step 7): this session holds no bot of its own, or the recipient's presence
-        names no bot of its own."""
-        return identity.bot_less(self) or not bus.bot_of(name)
+        (RT-6.36 step 7): no session holds a bot of its own (ADR-032), so always."""
+        return True
 
     async def _dm_linked(self, bus: BusLike, to: str) -> str:
         """The one fresh NATS name `to` names: the NATS name itself or the bridge's bot of it
@@ -2623,8 +2620,6 @@ class NatsPort:
         replying = [ch for ch in self._channels() if ch in (self._ids or {}) and self._piece7(ch)]
         if len(replying) < 2:
             return name
-        if not self._piece7(name) and not identity.bot_less(self):
-            return name  # the Mattermost path, as before
         if self._own_ask(post_id):
             return name  # the reminder of an open ask after a restart (the resolve note names the home)
         seen = self._mm_where.get(post_id, self._mm_post_channel.get(post_id))
@@ -2984,16 +2979,11 @@ class NatsPort:
             # the bridge did not carry in the gap is people's history, piece 5's (RT-6.22 step 7).
             log.info("nats: ~%s is not caught up on Mattermost: it runs over NATS", ch)
             return
-        if identity.bot_less(self):
-            # No Mattermost read without a bot (#599): it would be refused before any request
-            # and retried at every look. What the bridge did not carry stays people's history.
-            if ch not in self._no_catch_up:
-                self._no_catch_up.add(ch)
-                log.info("nats: ~%s is not caught up on Mattermost: this session has no bot", ch)
-            return
-        task = asyncio.create_task(self._catch_up(ch, start))
-        self._catching_up.add(task)
-        task.add_done_callback(self._catching_up.discard)
+        # No Mattermost read (ADR-032, #599): what the bridge did not carry stays people's history.
+        if ch not in self._no_catch_up:
+            self._no_catch_up.add(ch)
+            log.info("nats: ~%s is not caught up on Mattermost: no session has a bot", ch)
+        return
 
     def _person_gap(self, ch: str) -> None:
         """A gap on the person's consumer (RT-6.42 step 9): what was lost is on Mattermost,
@@ -4519,8 +4509,7 @@ class NatsPort:
                 if not name:
                     if not any(bus.bot_of(n) == user_id for n in bus.presence_snapshot()):
                         return "no bot link"
-                    return ("no bot link without a bot" if identity.bot_less(self)
-                            else "no bot link now")
+                    return "no bot link without a bot"
         if bus.attestation_of(name) is not None:
             return ""  # a fresh record: foreign for another reason, never 'unknown'
         return "record expired" if bus.attestation_known(name) else "no record"

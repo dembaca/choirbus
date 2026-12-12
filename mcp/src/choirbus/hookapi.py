@@ -112,7 +112,7 @@ from . import (
     a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, ownpost, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
-from .homes import guest_ids, watched_channel_ids
+from .homes import watched_channel_ids
 from .ids import NATS_POST, InvalidId, mm_name, post_id_arg
 # model.NotAllowed and model.NotFound stay qualified below: attach.NotAllowed,
 # a refused file, is a different one.
@@ -233,11 +233,10 @@ NO_NAME = ("no Mattermost bot in this session and its NATS bus is not up yet, so
 
 
 def served(client: ChatPort) -> bool:
-    """The hook API answers for this client (RT-6.17): it holds a Mattermost token, or it
-    decided to run without a bot (identity.bot_less) and has its NATS name (identity.key_now).
-    Never a wrong key: a session without a bot whose bus is down has no name and gets 503.
-    Authentication is this server's own key either way (_authorized), never the token."""
-    return bool(client.token or (identity.bot_less(client) and identity.key_now(client)))
+    """The hook API answers for this client (RT-6.17) once it has its NATS name (identity.key_now).
+    Never a wrong key: a session whose bus is down has no name and gets 503. Authentication is
+    this server's own key (_authorized)."""
+    return bool(identity.key_now(client))
 
 
 def file_path() -> Path:
@@ -926,23 +925,10 @@ async def counted(client: ChatPort) -> list[unread.Pending]:
     """What waits for the agent (RT-6.2 step 1): in a guest channel only a
     mention or a reply in its own thread there (RT-6.22); and the queued edits
     that made a post name it (RT-6.12 step 3), each post once."""
-    if identity.bot_less(client):
-        # A session over NATS has no chat counters to read (#812): what waits is what the inbox
-        # queued, the events wait_for_events hands over, each post once with the edits.
-        await _uid(client)  # a name that went mid-route is a 503, never a count (RT-6.17)
-        rows = list(queued())
-        have = {p.id for row in rows for p in row.posts}
-        for row in edits():
-            posts = [p for p in row.posts if p.id not in have]
-            if posts:
-                rows.append(unread.Pending(row.channel, len(posts), posts))
-        return rows
-    guests = await guest_ids(client)
-    if not guests:
-        rows = await unread.channels(client, await watched(client))
-    else:
-        rows = await unread.channels(client, await watched(client), guests=guests,
-                                     threads=ownpost.guest_threads(await _uid(client)))
+    # A session over NATS has no chat counters to read (#812): what waits is what the inbox
+    # queued, the events wait_for_events hands over, each post once with the edits.
+    await _uid(client)  # a name that went mid-route is a 503, never a count (RT-6.17)
+    rows = list(queued())
     have = {p.id for row in rows for p in row.posts}
     for row in edits():
         posts = [p for p in row.posts if p.id not in have]
@@ -1326,18 +1312,10 @@ async def files_route(client: ChatPort, query: Mapping[str, str],
     where = {k: query.get(k, "").strip() for k in ("channel", "root", "to")}
     if sum(bool(v) for v in where.values()) > 1:
         raise BadRequest("channel, root, to: one of them")
-    bot_less = identity.bot_less(client)
-    if bot_less and (where["to"] or (where["root"] and not NATS_POST.fullmatch(where["root"]))):
-        # Plan B piece 14c-2b: a DM's channel and a Mattermost post's channel are Mattermost's.
+    if where["to"] or (where["root"] and not NATS_POST.fullmatch(where["root"])):
+        # A DM's channel and a Mattermost post's channel are Mattermost's (ADR-032: no bot).
         raise Forbidden(f"{'to' if where['to'] else 'root'}: {NEEDS_BOT}")
-    if where["to"]:
-        try:
-            cid = await client.direct_channel_with_bot(where["to"])
-        except InvalidId:
-            raise
-        except ValueError as exc:  # a person, or no such user
-            raise BadRequest(str(exc)) from exc
-    elif where["root"]:
+    if where["root"]:
         cid = await client.post_channel_id(post_id_arg(where["root"]))
     elif _UID.fullmatch(where["channel"]):
         cid = where["channel"]

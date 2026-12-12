@@ -31,7 +31,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, gate, identity, lease, session_file, stats
+from . import a2a, gate, lease, session_file, stats
 from .ids import _ID
 from .model import Post
 from .natsbus import NAME_HASH_LEN, is_nats_user
@@ -104,15 +104,9 @@ def _hello_of(post: Post, name: str, authors: dict[str, str]) -> bool:
 
 
 async def _authors(client: ChatPort, posts: list[Post]) -> dict[str, str]:
-    """{user_id: username} of the posts' authors; {} when they cannot be read. A session
-    without a bot (identity.bot_less) reads no Mattermost account: a NATS author is its name."""
-    if identity.bot_less(client):
-        return {p.user_id: p.user_id for p in posts if is_nats_user(p.user_id)}
-    try:
-        return await client.usernames({p.user_id for p in posts})
-    except Exception as exc:  # noqa: BLE001 — the old HELLO text still names them
-        log.debug("departed: authors: %s", exc)
-        return {}
+    """{user_id: username} of the posts' authors. No session reads a Mattermost account
+    (ADR-032): a NATS author is its name."""
+    return {p.user_id: p.user_id for p in posts if is_nats_user(p.user_id)}
 
 
 async def _members(client: ChatPort, channel_id: str) -> dict[str, dict[str, Any]]:
@@ -146,9 +140,9 @@ def did_you_mean(name: str, rows: dict[str, dict[str, Any]], mine: Collection[st
 
 
 async def _bots(client: ChatPort, names: set[str]) -> dict[str, Any]:
-    """client.bots_named, but {} in a session without a bot (identity.bot_less): it reads
-    nothing on Mattermost, a NATS-form name is answered by the NATS side alone (#402)."""
-    return {} if identity.bot_less(client) else await client.bots_named(names)
+    """{}: no session reads a bot on Mattermost (ADR-032), a NATS-form name is answered by the
+    NATS side alone (#402)."""
+    return {}
 
 
 async def gone(client: ChatPort, names: list[str],

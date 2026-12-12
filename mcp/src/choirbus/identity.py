@@ -4,12 +4,9 @@ Every site that decides "is this me, my state, may I act" asks here, not Matterm
 `self_key` is the key of the session's state and of its own posts, `self_name` the name it is
 mentioned by, `self_me` both as a Me.
 
-With a Mattermost bot every answer is the bot's, exactly as before: its user id (the session,
-CB_MM_BOT_USER_ID, else users/me) and its username (users/me). Without one - the session decided
-to register none (nobot.held: every channel and plan B piece runs over NATS, RT-6.18 step 13) -
-the key is the session's own NATS name, the rule NatsPort._uid applies to the own sender, and
-the name is the bridge's bot of that name (NatsPort.owned_link, as roster_rows names it), else
-the NATS name itself. The sites still allowed to read users/me
+No session holds a Mattermost bot (ADR-032): the key is the session's own NATS name, the rule
+NatsPort._uid applies to the own sender, and the name is the bridge's bot of that name
+(NatsPort.owned_link, as roster_rows names it), else the NATS name itself. The sites still allowed to read users/me
 are listed, each with its reason, in mcp/tests/test_planb_piece14c2a.py.
 """
 
@@ -17,15 +14,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import config, session_file
+from . import session_file
 from .model import Me
-
-
-def bot_less(client: Any) -> bool:
-    """The session decided to run without a Mattermost bot (nobot.held) and holds none."""
-    from . import nobot
-
-    return nobot.held() and not nobot.has_bot(client)
 
 
 def nats_name(client: Any) -> str:
@@ -77,44 +67,30 @@ def own_names(client: Any) -> frozenset[str]:
 
 
 def key_now(client: Any) -> str:
-    """self_key without a request, for the synchronous comparisons: the bot id as far as it is
-    known (client.bot_id, as before), else the NATS name of a session without a bot, else ''."""
-    if bot_less(client):  # decided without a bot: a stale CB_MM_BOT_USER_ID names no one
-        return nats_name(client)
-    return str(getattr(client, "bot_id", "") or "")
+    """self_key without a request, for the synchronous comparisons: the session's own NATS name,
+    '' while it has none (its bus is not up)."""
+    return nats_name(client)
 
 
 class NoName(RuntimeError):
-    """A session that decided to run without a bot has no NATS name (its bus is down or going
-    down): it has no identity then, and never a stale or inherited bot id (review of #342)."""
+    """A session has no NATS name (its bus is down or going down): it has no identity then
+    (review of #342)."""
 
 
 async def self_key(client: Any) -> str:
-    """The session's own key: the bot's Mattermost id when there is a bot (its session, then
-    CB_MM_BOT_USER_ID, then users/me, as lease._user_id always read it), else its NATS name;
-    a session decided without a bot that has no name (yet) has no key: NoName."""
-    if bot_less(client):  # before the environment value: a stale CB_MM_BOT_USER_ID must not give
-        if name := nats_name(client):  # a session without a bot another key than its name
-            return name
-        raise NoName("no NATS name yet")
-    session = getattr(client, "session", None)
-    if session:
-        return str(session.user_id)
-    got = config.env("CB_MM_BOT_USER_ID")
-    if got:
-        return got
-    return str((await client.get_me()).id)
+    """The session's own key, its NATS name (no session holds a Mattermost bot, ADR-032); a
+    session that has no name (yet) has no key: NoName."""
+    if name := nats_name(client):
+        return name
+    raise NoName("no NATS name yet")
 
 
 async def self_me(client: Any) -> Me:
-    """The session's own Me: users/me with a bot (unchanged), else id the NATS name and
-    username the name it is mentioned by (_shown)."""
-    if bot_less(client):
-        if not (name := nats_name(client)):
-            raise NoName("no NATS name yet")
-        return Me(id=name, username=_shown(client, name))
-    me: Me = await client.get_me()
-    return me
+    """The session's own Me: the id is the NATS name, the username the name it is mentioned
+    by (_shown)."""
+    if not (name := nats_name(client)):
+        raise NoName("no NATS name yet")
+    return Me(id=name, username=_shown(client, name))
 
 
 async def self_name(client: Any) -> str:
