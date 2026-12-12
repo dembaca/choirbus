@@ -4584,10 +4584,14 @@ The console is the operators' view of the bus itself.
    of open asks (coral when one is the operator's), Stats — the flock
    stream's state, a
    light/dark toggle and the logged-in operator with the logout. The look is
-   the website's brand in the company colours (#547, colour only): Inter only,
-   a navy page in dark, a periwinkle accent in dark and cobalt in light,
-   cobalt buttons, the word colors (coral asks, blue work, green done, amber
-   in check), compact rows, soft shadows, 2 px corners; dark follows the system until the operator
+   the DG-I style (the owner's design of 2026-12-12, style only: no page or
+   feature came with it): a cobalt top bar in light and a navy one in dark,
+   IBM Plex Sans for text, IBM Plex Mono for names and small labels, Titillium
+   Web for the wordmark and page titles, all bundled in the image (no font
+   host is called, the console runs in closed networks), cobalt buttons in
+   light and light blue ones in dark, the word colors (orange asks, blue work,
+   green done, red gone, amber in check), compact rows, 6 px corners (8 px
+   on cards); dark follows the system until the operator
    picks one with the toggle, which this browser keeps. A footer names the
    console's release version and source commit, both from the image build
    (#182). A click on an agent (a row of the list or the graph) opens its

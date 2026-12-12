@@ -65,7 +65,7 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
       <div className="topbar__inner">
         <button type="button" className="topbar__brand" onClick={() => setView(homesOnly ? "homes" : "agents")}
           aria-label={homesOnly ? "Choirbus, the homes" : "Choirbus, the agents"}>
-          <Logo />
+          <Logo size={28} />
           <span>Choirbus</span>
         </button>
         <nav className="topbar__nav" aria-label="Views">
