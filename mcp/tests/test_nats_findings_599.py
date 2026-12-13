@@ -99,12 +99,12 @@ async def test_a_session_without_a_bot_skips_the_catch_up(
 # --- RT-6.36 step 6: what over_nats says ---------------------------------------------------------
 
 def test_over_nats_says_where_asks_and_dms_go(monkeypatch: pytest.MonkeyPatch) -> None:
-    lease.use_nats("home", types.SimpleNamespace())  # type: ignore[arg-type]
+    lease.use_nats("home", types.SimpleNamespace(bridge_bot="bridge-bot"))  # type: ignore[arg-type]
     try:
         on = lease.nats_visibility()
         assert "ask_human, which goes over NATS, and the bridge posts it for people" in on
         assert "DMs between agents go over NATS to an agent whose presence says it reads them there" in on
-        assert "where the central bridge runs it mirrors them into Mattermost" in on and "@" not in on.split("; reach")[0]
+        assert "@bridge-bot mirrors them into Mattermost" in on
     finally:
         lease.use_nats("", None)
 

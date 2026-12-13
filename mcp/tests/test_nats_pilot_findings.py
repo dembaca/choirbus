@@ -56,12 +56,12 @@ async def test_bus_info_says_a_home_over_nats_is_not_seen_in_mattermost(chat, na
 
 
 async def test_bus_info_says_people_see_a_home_over_nats_through_the_bridge(chat, nats_home, monkeypatch):  # noqa: F811
-    """RT-6.36 step 6: where the central bridge runs it mirrors the home into Mattermost; no host
-    names the bridge's bot (CB_MM_BRIDGE_BOT is ignored since 0.118.0)."""
+    """RT-6.36 step 6: with MM_BRIDGE_BOT the bridge mirrors the home into Mattermost."""
     monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    lease._nats_source.bridge_bot = "bridge-bot"  # type: ignore[union-attr,misc]
     over = json.loads(await server.bus_info())["over_nats"]
-    assert "where the central bridge runs it mirrors them into Mattermost, so people see them" in over
-    assert "@bridge" not in over and "ask_human" in over
+    assert "@bridge-bot mirrors them into Mattermost, so people see them" in over
+    assert "do not see" not in over and "ask_human" in over
 
 
 async def test_bus_info_says_nothing_of_nats_for_a_home_on_mattermost(chat):  # noqa: F811
