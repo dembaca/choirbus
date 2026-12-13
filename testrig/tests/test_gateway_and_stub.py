@@ -249,7 +249,7 @@ async def test_the_stub_carries_the_custom_status_as_mattermost_does():
     reader (`client._custom_status`) looks in `props` for a string, so it saw
     nothing, `lease.live` was False, and no crown existed — while a test of the
     stub's own shape stayed green. The reader itself lives in `mcp/`, which this
-    package deliberately does not depend on; `scripts/probe_status_shape.py` runs
+    package deliberately does not depend on; the removed `probe_status_shape.py` ran
     the real `channel_user_of` over this answer instead (review of #60).
     """
     async with MattermostStub() as stub:
@@ -329,7 +329,7 @@ def test_the_id_patterns_accept_an_id_and_nothing_else():
 
 
 async def test_the_stub_answers_the_challenge_then_sends_its_frames():
-    """What the bus sends (probe_bus_frames) and what it must read, on the wire."""
+    """What the bus sends (measured by a probe since removed) and what it must read, on the wire."""
     post = {"id": "p" * 26, "user_id": "h" * 26, "channel_id": CHANNEL,
             "root_id": "", "message": "hello", "create_at": 1000}
     frames = [posted_frame(post), posted_frame(post | {"message": "object"}, as_object=True),

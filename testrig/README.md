@@ -125,21 +125,11 @@ Two numbers a `bus-run` reports need a word of their own:
   `--after 1` lets the handshake through and measures loss on the delivered
   frames.
 
-The stub and the HTTP-passing proxy are exercised end to end by two scripts that
-run the **bus's own code** over the stub, both in CI (from the repository root,
-because `--directory mcp` also changes the working directory):
-
-```
-uv run --directory mcp --with httpx python ../testrig/scripts/stub_roundtrip.py
-uv run --directory mcp --with httpx python ../testrig/scripts/probe_status_shape.py
-```
-
-`stub_roundtrip.py` runs the real `MattermostAdapter` against
-`stub.MattermostStub` over TCP. `probe_status_shape.py` runs `lease._rows` and
-`coordinator_of` over the stub's status answer: a test of the stub's own JSON
-cannot tell a shape it invents from the one the bus parses, and that cost a
-review round (the custom status is a JSON *string* in `props.customStatus`, not
-a top-level object). Both exit non-zero on a gap.
+The stub and the HTTP-passing proxy are exercised by the testrig's own tests. The scripts that ran
+the bus's Mattermost adapter against the stub (`stub_roundtrip.py`, `probe_status_shape.py`,
+`probe_bus_calls.py`, `probe_bus_frames.py`) are gone with that adapter (0.118.0, ADR-032): no host
+talks to Mattermost any more, so the stub only answers the calls a NATS-home session's
+tooling may still make.
 
 The bus's own calls, as measured from the running server, are the stub's
 `KNOWN` table plus three the first `bus-run` found and added: the heartbeat's
@@ -374,8 +364,6 @@ testrig/
     natsserver.py       the shim a NATS-home session runs (a stand-in login)
     coord.py            hard stops of the coordinator and the take-over
   scripts/ci_fault_check.py  the CI check that a fault changes the numbers
-  scripts/stub_roundtrip.py  the real adapter against the stub, over TCP
-  scripts/probe_status_shape.py  the bus's status reader over the stub's answer
   tests/              against the real websockets library, a real killed process
                       and, in test_bus_process.py, the real MCP server
 ```
