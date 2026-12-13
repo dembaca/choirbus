@@ -276,10 +276,14 @@ async def test_the_homes_list_is_the_persons_own_with_add_agents(secure: Console
     authd.answers[("GET", "/v1/homes")] = (200, {
         "owned": [{"name": "dev", "owner": "sub-pat", "members": ["sub-pat"]},
                   {"name": "old", "owner": "sub-pat", "retired": {"by": "sub-pat"}}],
-        "offered": [], "names": {"sub-pat": "pat"}}, {})
+        "offered": [], "member": [{"name": "team", "owner": "sub-eve", "state": "active"}],
+        "names": {"sub-pat": "pat", "sub-eve": "eve"}}, {})
     status, _h, body = await get(secure, "/v1/homes", cookie=cookie)
     doc = json.loads(body)
-    assert status == 200 and doc["names"] == {"sub-pat": "pat"}
+    assert status == 200 and doc["names"] == {"sub-pat": "pat", "sub-eve": "eve"}
+    # #927: the homes she belongs to pass as the login service answers, and get no join (not hers)
+    assert doc["member"] == [{"name": "team", "owner": "sub-eve", "state": "active"}]
+    assert "team" not in doc["join"]
     assert doc["join"]["dev"]["url"] == "https://console.example/bus/join/dev?owner=pat"
     assert doc["join"]["dev"]["record"] == "_choirbus.console.example"
     assert "old" not in doc["join"]                       # a retired home adds no agents

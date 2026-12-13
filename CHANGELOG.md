@@ -14,6 +14,10 @@ directory membership alone.
 
 ### Added
 
+- **A member sees the homes she belongs to** (#927, the first part): `GET /v1/homes` has a `member` list (name, owner's
+  `sub` and state of each home she is a member of and neither owns nor is offered; read-only, nothing else of the record,
+  the owner's name alone in `names`), and the console's Homes page shows it under "Homes you belong to". The
+  Administration tab is shown to the operators only (it has no action). Her own agents follow once the source is decided.
 - **Trusted people by invitation, slice 1 of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the signed
   objects' encoding and the checks of their signatures (`signedobj.py`: canonical bytes, a strict reader of the eight
   kinds, a passkey's assertion, the code key and the owner-key's MAC) with the shared vectors in
