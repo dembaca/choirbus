@@ -481,31 +481,31 @@ export async function verifyOwnerKeyMac(code: string, message: Bytes, mac: Bytes
 const FLAG_UP = 0x01
 const FLAG_UV = 0x04
 
+const derBad = (): never => { throw new SignedObjectError("signature", "not a DER ECDSA signature") }
+
+/** One DER INTEGER at `at` (short-form length, not negative) as at most 32 bytes without its
+ * leading zeros, and where the next item starts. */
+function derInt(der: Bytes, at: number): [Bytes, number] {
+  const len = der[at + 1]
+  const ok = der[at] === 0x02 && len !== undefined && len > 0 && len <= 0x7f && at + 2 + len <= der.length
+  if (!ok) return derBad()
+  let v = der.slice(at + 2, at + 2 + len)
+  if (v[0] & 0x80) derBad()
+  while (v.length > 1 && v[0] === 0) v = v.slice(1)
+  if (v.length > 32) derBad()
+  return [v, at + 2 + len]
+}
+
 /** A DER ECDSA signature (SEQUENCE of two INTEGERs) as the raw r||s WebCrypto verifies. A raw
  * r||s of the same length is no DER and fails here, as WebAuthn's form is DER only. */
 function derToRaw(der: Bytes): Bytes {
-  const bad_ = (): never => { throw new SignedObjectError("signature", "not a DER ECDSA signature") }
-  let i = 0
-  if (der[i++] !== 0x30) bad_()
-  let len = der[i++]
-  if (len === undefined || len > 0x7f) bad_()
-  if (len !== der.length - 2) bad_()
-  const ints: Bytes[] = []
-  for (let n = 0; n < 2; n++) {
-    if (der[i++] !== 0x02) bad_()
-    len = der[i++]
-    if (len === undefined || len === 0 || len > 0x7f || i + len > der.length) bad_()
-    let v = der.slice(i, i + len)
-    i += len
-    if (v[0] & 0x80) bad_()
-    while (v.length > 1 && v[0] === 0) v = v.slice(1)
-    if (v.length > 32) bad_()
-    ints.push(v)
-  }
-  if (i !== der.length) bad_()
+  if (der[0] !== 0x30 || der[1] === undefined || der[1] > 0x7f || der[1] !== der.length - 2) derBad()
+  const [r, next] = derInt(der, 2)
+  const [s, end] = derInt(der, next)
+  if (end !== der.length) derBad()
   const raw = new Uint8Array(64)
-  raw.set(ints[0], 32 - ints[0].length)
-  raw.set(ints[1], 64 - ints[1].length)
+  raw.set(r, 32 - r.length)
+  raw.set(s, 64 - s.length)
   return raw
 }
 
@@ -536,49 +536,71 @@ export type Assertion = {
   origin: string
 }
 
-/** A WebAuthn assertion over `challengeBytes` (the canonical bytes of an object), against the key
- * a host pinned (ADR-022 point 5, step 5). `alg` is the pin's, never the assertion's. */
-export async function verifyAssertion(a: Assertion): Promise<void> {
-  const key = await importPublic(a.public, a.alg)
+function clientDataOf(json: Bytes): Record<string, unknown> {
   let client: unknown
   try {
-    client = new Reader(new TextDecoder("utf-8", { fatal: true }).decode(a.clientDataJSON)).value()
+    client = new Reader(new TextDecoder("utf-8", { fatal: true }).decode(json)).value()
   } catch {
     throw new SignedObjectError("client-data", "clientDataJSON does not decode")
   }
   if (typeof client !== "object" || client === null || Array.isArray(client)) {
     throw new SignedObjectError("client-data", "clientDataJSON is no object")
   }
-  const c = client as Record<string, unknown>
+  return client as Record<string, unknown>
+}
+
+async function sha256(data: Bytes): Promise<Bytes> {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", data))
+}
+
+/** What clientDataJSON must say: the type, no cross-origin, the pinned origin and the challenge
+ * of SHA-256 of the bytes that were to be signed. */
+async function checkClientData(a: Assertion): Promise<void> {
+  const c = clientDataOf(a.clientDataJSON)
   if (c.type !== "webauthn.get") throw new SignedObjectError("client-type", "the type is not webauthn.get")
   if (c.crossOrigin !== undefined && c.crossOrigin !== null && c.crossOrigin !== false) {
     throw new SignedObjectError("cross-origin", "signed in a cross-origin frame")
   }
   if (c.origin !== a.origin) throw new SignedObjectError("origin", "not the pinned origin")
-  const want = b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", a.challengeBytes)))
-  if (c.challenge !== want) throw new SignedObjectError("challenge", "another wording was signed")
-  const ad = a.authenticatorData
+  if (c.challenge !== b64u(await sha256(a.challengeBytes))) {
+    throw new SignedObjectError("challenge", "another wording was signed")
+  }
+}
+
+/** What the authenticator data must say: the pinned relying party's hash, presence and user
+ * verification (always). */
+async function checkAuthData(ad: Bytes, rpId: string): Promise<void> {
   if (ad.length < 37) throw new SignedObjectError("auth-data", "the authenticator data is too short")
-  const rp = new Uint8Array(await crypto.subtle.digest("SHA-256", bytesOf(a.rpId)))
+  const rp = await sha256(bytesOf(rpId))
   if (rp.some((b, i) => b !== ad[i])) throw new SignedObjectError("rp-id", "signed for another relying party")
   if (!(ad[32] & FLAG_UP)) throw new SignedObjectError("presence", "no presence of the person")
   if (!(ad[32] & FLAG_UV)) throw new SignedObjectError("user-verification", "no user verification")
-  const cdHash = new Uint8Array(await crypto.subtle.digest("SHA-256", a.clientDataJSON))
-  const signed = new Uint8Array(ad.length + cdHash.length)
-  signed.set(ad)
-  signed.set(cdHash, ad.length)
-  let ok = false
+}
+
+async function signatureHolds(a: Assertion, key: CryptoKey, signed: Bytes): Promise<boolean> {
   try {
     if (a.alg === "ES256") {
-      ok = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, derToRaw(a.signature), signed)
-    } else if (a.alg === "EdDSA") {
-      ok = await crypto.subtle.verify({ name: "Ed25519" }, key, a.signature, signed)
-    } else {
-      ok = await crypto.subtle.verify({ name: "RSASSA-PKCS1-v1_5" }, key, a.signature, signed)
+      return await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, derToRaw(a.signature), signed)
     }
+    const algo = a.alg === "EdDSA" ? { name: "Ed25519" } : { name: "RSASSA-PKCS1-v1_5" }
+    return await crypto.subtle.verify(algo, key, a.signature, signed)
   } catch (e) {
     if (e instanceof SignedObjectError) throw e
-    ok = false
+    return false
   }
-  if (!ok) throw new SignedObjectError("signature", "the passkey's signature does not verify")
+}
+
+/** A WebAuthn assertion over `challengeBytes` (the canonical bytes of an object), against the key
+ * a host pinned (ADR-022 point 5, step 5). `alg` is the pin's, never the assertion's. */
+export async function verifyAssertion(a: Assertion): Promise<void> {
+  const key = await importPublic(a.public, a.alg)
+  await checkClientData(a)
+  await checkAuthData(a.authenticatorData, a.rpId)
+  const cdHash = await sha256(a.clientDataJSON)
+  const signed = new Uint8Array(a.authenticatorData.length + cdHash.length)
+  signed.set(a.authenticatorData)
+  signed.set(cdHash, a.authenticatorData.length)
+  if (!(await signatureHolds(a, key, signed))) {
+    throw new SignedObjectError("signature", "the passkey's signature does not verify")
+  }
 }
