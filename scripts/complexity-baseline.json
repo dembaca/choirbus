@@ -137,7 +137,6 @@
   "services/auth/internal/app/callout.go::LoadSettings": [31],
   "services/auth/internal/app/callout.go::RunCallout": [31],
   "services/auth/internal/callout/config.go::check": [23],
-  "services/auth/internal/callout/person.go::authorizePerson": [18],
   "services/auth/internal/callout/service.go::authorize": [32],
   "services/auth/internal/callout/service.go::grant": [17],
   "services/auth/internal/callout/theft.go::publishNotices": [16],
