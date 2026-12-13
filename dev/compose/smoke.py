@@ -336,7 +336,14 @@ async def row1() -> None:
         info = await a.on_bus()
         check(row, info.get("on_bus") is True, "bus_info: on_bus", info)
         check(row, info.get("home") == HOME_CH, f"bus_info: home is {HOME_CH}", info.get("home"))
-        check(row, not info.get("warning"), "bus_info: no warning", info.get("warning"))
+        # A fresh session first has no signal of the bridge for its people (bus_info says "people in
+        # ~x are not heard now", RT-6.42 step 12): the warning is gone once the bridge's signal is read.
+        for _ in range(30):
+            if not info.get("warning"):
+                break
+            await asyncio.sleep(1)
+            info = await a.on_bus()
+        check(row, not info.get("warning"), "bus_info: no warning once the bridge is heard", info.get("warning"))
         check(row, info.get("bot") in (None, ""), "bus_info: no bot (all pieces over NATS)", info.get("bot"))
         check(row, '"event":"issued"' in authd_log(since), "the login service logged \"event\":\"issued\"")
     finally:

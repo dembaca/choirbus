@@ -743,6 +743,7 @@ class NatsPort:
         self._ungranted_told: Any = None  # the bus whose ungranted channels were told (#825)
         self._home_refused = ""  # why the credential does not grant the session's own home (#825)
         self._up = False  # the bus is started: once it is synced the switch can be read
+        self._started = False  # start() went through: the channel record came, the session is on the bus
         self._ids: dict[str, str] | None = None  # channel name -> Mattermost id
         self._ids_shut: frozenset[str] = frozenset()  # the closed homes left out of _ids (RT-6.50 step 8)
         # Plan B piece 12 (RT-6.22 step 7): the guests and the lobby switched to NATS whose id the
@@ -1033,6 +1034,7 @@ class NatsPort:
                 self._guests_moved()
                 self._watch = asyncio.create_task(self._watch_people())
                 startstage.clear("nats")
+                self._started = True
                 self._homes_task = asyncio.create_task(self._check_homes_when_read(bus))
                 return
             except asyncio.CancelledError:
@@ -1046,6 +1048,7 @@ class NatsPort:
                 _tell_retry(exc)
                 self._bus = None
                 self._up = False
+                self._started = False
                 log.warning("nats: the home %s did not start (%s), trying again in %.0f s",
                             ", ".join(self._homes), _describe(exc), delay)
                 await asyncio.sleep(delay)
@@ -1098,6 +1101,13 @@ class NatsPort:
         """The session's channels by name, lower case: the home, the guests, the lobby."""
         names = (self.work_channel_name, *self.guest_channel_names, self.channel_name)
         return list(dict.fromkeys(n.strip().lstrip("~").lower() for n in names if n and n.strip()))
+
+    @property
+    def started(self) -> bool:
+        """The start went through: the bus is up and the credential's channel record came. Before
+        that (a refused or held login connects, then waits for the record and tries again) the
+        session is not on the bus, whatever name its bus has (bus_info, RT-6.48 step 20)."""
+        return self._started and self._up
 
     def ungranted(self) -> list[dict[str, Any]]:
         """The session's channels (home, guests, lobby) listed for NATS that the credential does
@@ -1312,6 +1322,7 @@ class NatsPort:
 
     async def stop(self) -> None:
         bus, self._bus = self._bus, None
+        self._started = False
         for t in [*self._catching_up, *([self._watch] if self._watch is not None else []),
                   *([self._homes_task] if self._homes_task is not None else [])]:
             t.cancel()

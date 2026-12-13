@@ -1370,6 +1370,14 @@ def _own_home_reason(client: BusClient | None) -> dict[str, Any]:
     return {"on_bus": False, "reason": why} if (why := port.home_refused()) else {}
 
 
+def _on_the_bus(client: BusClient) -> bool:
+    """The session has its NATS name and its start went through (the credential's channel record
+    came): while a refused or held login waits for it, the bus has a name but the session is not
+    on the bus, and `for_person` says why once the start gave up the first time (RT-6.48 step 20)."""
+    port = compose.nats_port_of(client)
+    return bool(identity.key_now(client)) and (port is None or port.started)
+
+
 async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     """bus_info of a session on NATS (RT-6.18 step 13): the NATS name the session is known by, why its
     state is not keyed by that name (session_file.latch_refused) and why its heartbeat does not
@@ -1379,7 +1387,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
     # decision or a token alone is not enough (#527 row 9). The served settings' gate
     # (hostsettings.gate, RT-6.48 step 11) comes first: closed, compose.client_from_env makes no
     # client, so this branch is never reached and bus_info goes off the bus with its literal.
-    up = bool(identity.key_now(client))
+    up = _on_the_bus(client)
     state = login_info(for_model=True)
     why = f" ({state['reason']})" if state["state"] not in ("token", "none") else ""
     out: dict[str, Any] = {

@@ -142,6 +142,9 @@ async def test_session_start_registers_no_bot_when_all_is_on(
     assert info["login"] == {"state": "none", "reason": "no NATS login runs in this session"}
     bus.name = "a" * 25  # type: ignore[attr-defined]  # the NATS name the credential gave
     info = json.loads(await server.bus_info())
+    assert info["on_bus"] is False  # the bus has its name, but its start did not go through yet (RT-6.48 step 20)
+    port._up = port._started = True  # the start went through: the channel record came
+    info = json.loads(await server.bus_info())
     assert info["on_bus"] is True and info["bot"] is None and info["home"] == "home"
     assert "reason" not in info
     # #429 point 6: the runbook's "Crown election" row reads bus_info.crown, also without a bot.

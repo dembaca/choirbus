@@ -438,3 +438,57 @@ def test_secrets_never_reach_the_file_or_the_line(secret: str, text: str) -> Non
     for needle in needles:
         assert needle not in body
     assert startstage.sanitise("see https://x/y?code=1#f now") == "see https://x/y now"
+
+
+async def test_a_refused_login_leaves_the_nats_report_and_the_session_off_the_bus(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.48 step 20, #880: a login the service refuses (the person is no member of the bus's
+    group) still connects, but the channel record never comes. While the record is awaited the
+    bus has its name yet the session is not on the bus (a reader that stops at the first
+    `on_bus: true`, the smoke's row 5, must not stop there); then the start says so in
+    `for_person` and tries again."""
+    import asyncio
+
+    from choirbus import compose, identity, nats_port, server
+    from test_nats_port import FakeLogin
+
+    release = asyncio.Event()
+
+    class NoRecord:
+        def __init__(self, *a: Any, **kw: Any) -> None:
+            self.name, self.connected, self.synced = ME, True, True
+            self.channels: tuple[str, ...] = ()
+
+        def link_bot(self, bot_id: str, username: str = "") -> None: ...
+
+        async def start(self) -> None: ...
+
+        async def stop(self) -> None: ...
+
+        async def wait_channel_ids(self, timeout: float) -> None:
+            await release.wait()
+            return None  # the record does not come
+
+    monkeypatch.setattr(nats_port, "NatsBus", NoRecord)
+    monkeypatch.setattr(nats_port, "START_RETRY_SEC", 5.0)
+    port, _, _ = make(bus=False)
+    monkeypatch.setenv("CB_NATS_HOMES", "home")
+    client = compose.Remembered(port)  # type: ignore[arg-type]
+    task = asyncio.create_task(port.start(FakeLogin(), owner="alice"))
+    try:
+        for _ in range(200):  # the record is awaited: the bus has its name
+            if identity.key_now(client):
+                break
+            await asyncio.sleep(0.01)
+        assert identity.key_now(client) and not port.started
+        assert not server._on_the_bus(client)  # type: ignore[arg-type]
+        release.set()
+        for _ in range(200):
+            if any(r["stage"] == "nats" for r in startstage.current()):
+                break
+            await asyncio.sleep(0.01)
+        assert not server._on_the_bus(client)  # type: ignore[arg-type]
+        assert "did not start" in startstage.line() and "did not start" in server._person_line()["for_person"]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
