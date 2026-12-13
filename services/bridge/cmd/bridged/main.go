@@ -594,10 +594,14 @@ func homeSet(cfg config.Config, client *mm.Client) *homes.Set {
 	byName := func(ctx context.Context, name string) (string, error) {
 		return client.ChannelIDByName(ctx, cfg.MMTeam, name)
 	}
-	if len(cfg.Homes) == 0 {
-		return homes.Directory(byName)
+	info := func(ctx context.Context, name string) (homes.ChannelInfo, error) {
+		id, open, err := client.ChannelByName(ctx, cfg.MMTeam, name)
+		return homes.ChannelInfo{ID: id, Open: open}, err
 	}
-	return homes.Pinned(cfg.Homes, byName)
+	if len(cfg.Homes) == 0 {
+		return homes.Directory(byName).WithInfo(info)
+	}
+	return homes.Pinned(cfg.Homes, byName).WithInfo(info)
 }
 
 // homeKeeper carries out the directory's homes in Mattermost: with the admin

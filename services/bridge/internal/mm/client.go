@@ -121,17 +121,25 @@ func (c *Client) ServerTime(ctx context.Context) (int64, error) {
 
 // ChannelIDByName resolves a channel in a team by its name.
 func (c *Client) ChannelIDByName(ctx context.Context, team, name string) (string, error) {
+	id, _, err := c.ChannelByName(ctx, team, name)
+	return id, err
+}
+
+// ChannelByName resolves a channel in a team by its name: its id and whether it is open, Mattermost's
+// type O (ADR-016 decision 4 compares that with the home's privacy).
+func (c *Client) ChannelByName(ctx context.Context, team, name string) (string, bool, error) {
 	var ch struct {
-		ID string `json:"id"`
+		ID   string `json:"id"`
+		Type string `json:"type"`
 	}
 	path := "/api/v4/teams/name/" + url.PathEscape(team) + "/channels/name/" + url.PathEscape(name)
 	if err := c.do(ctx, "GET", path, nil, &ch); err != nil {
-		return "", fmt.Errorf("mattermost: channel %q in team %q: %w", name, team, err)
+		return "", false, fmt.Errorf("mattermost: channel %q in team %q: %w", name, team, err)
 	}
 	if ch.ID == "" {
-		return "", fmt.Errorf("mattermost: no channel %q in team %q", name, team)
+		return "", false, fmt.Errorf("mattermost: no channel %q in team %q", name, team)
 	}
-	return ch.ID, nil
+	return ch.ID, ch.Type == "O", nil
 }
 
 // User is one of a home's members, as the roster needs it.

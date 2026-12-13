@@ -148,15 +148,41 @@ type Set struct {
 	// home's channel where the directory holds none, and in both modes the
 	// check of an id the directory holds (verifyID)
 	lookup func(ctx context.Context, name string) (string, error)
+	// info is lookup with whether the channel is open (Mattermost's type O, joinable by the team),
+	// for ADR-016 decision 4 (guardOpen); nil in tests that do not need it
+	info func(ctx context.Context, name string) (ChannelInfo, error)
 
 	mu       sync.RWMutex
 	recs     map[string]Record
 	staging  map[string]Record
 	caught   bool
-	found    map[string]string // pinned mode: the ids found by name
-	verified map[string]string // home -> the directory's id, checked against its channel's name
-	reserved map[string]bool   // reserved names already logged
+	found    map[string]string    // pinned mode: the ids found by name
+	verified map[string]string    // home -> the directory's id, checked against its channel's name
+	opened   map[string]openCheck // home -> what guardOpen read of its channel's type
+	reserved map[string]bool      // reserved names already logged
 	watch    []chan struct{}
+}
+
+// ChannelInfo is a team channel as the guard of ADR-016 decision 4 needs it: its id and whether it is
+// open, Mattermost's type O (a private channel, type P, is not).
+type ChannelInfo struct {
+	ID   string
+	Open bool
+}
+
+// openCheck is one reading of a home's channel type, kept for the record it was read for: a changed
+// record (a new issue time) or a changed binding is read again, and so is every restart.
+type openCheck struct {
+	iat  int64
+	chat string
+	open bool
+}
+
+// WithInfo gives the set the lookup that also tells whether the channel is open, which turns on the
+// guard of ADR-016 decision 4: a home that is not public is not carried into an open channel.
+func (s *Set) WithInfo(info func(ctx context.Context, name string) (ChannelInfo, error)) *Set {
+	s.info = info
+	return s
 }
 
 // Directory is the set the login service's records decide; lookup (nil in
@@ -292,6 +318,58 @@ func (s *Set) ChatName(home string) string {
 // ChannelID is the carried home's Mattermost channel id: the directory's, or
 // in pinned mode, where the directory holds none, the channel of that name.
 func (s *Set) ChannelID(ctx context.Context, name string) (string, error) {
+	id, err := s.channelID(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	if err := s.guardOpen(ctx, name); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// guardOpen is ADR-016 decision 4 (RT-6.42 step 15): a bridge refuses a binding to a chat channel that is more open
+// than the bus channel. Compared is public/private: a home whose record is not public is not
+// carried into an open channel (type O), whoever bound it (the directory's id, an import, a
+// mistake); a private channel (P) for a public home is less open and allowed. The channel's type
+// is read once per record (its issue time) and binding, so a change of the record and every
+// restart check again; a read that fails is the error, so the caller tries again. A pinned home
+// without a record has no privacy to compare: unchanged.
+func (s *Set) guardOpen(ctx context.Context, name string) error {
+	if s == nil || s.info == nil {
+		return nil
+	}
+	s.mu.RLock()
+	rec, hasRec := s.recs[name]
+	seen, read := s.opened[name]
+	s.mu.RUnlock()
+	if !hasRec || rec.Public {
+		return nil
+	}
+	chat := rec.ChatName()
+	if chat == "" {
+		chat = name
+	}
+	if !read || seen.iat != rec.IAT || seen.chat != chat {
+		got, err := s.info(ctx, chat)
+		if err != nil {
+			return fmt.Errorf("the type of the channel %q of the home %q is not found to check it is not open: %w", chat, name, err)
+		}
+		seen = openCheck{iat: rec.IAT, chat: chat, open: got.Open}
+		s.mu.Lock()
+		if s.opened == nil {
+			s.opened = map[string]openCheck{}
+		}
+		s.opened[name] = seen
+		s.mu.Unlock()
+	}
+	if seen.open {
+		return fmt.Errorf("the home %q is not public but its channel %q is open: not bridged (ADR-016 decision 4)", name, chat)
+	}
+	return nil
+}
+
+func (s *Set) channelID(ctx context.Context, name string) (string, error) {
 	if s == nil {
 		return "", fmt.Errorf("the bridge carries no home %q", name)
 	}

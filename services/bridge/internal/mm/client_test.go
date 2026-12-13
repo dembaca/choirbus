@@ -1026,3 +1026,24 @@ func TestListUsers(t *testing.T) {
 		t.Fatalf("%+v %v", p1, err)
 	}
 }
+
+// ADR-016 decision 4, RT-6.42 step 15: the channel's type tells whether the bus channel's bridge is more open than it
+// should be: O is open, P is private, anything else is not open.
+func TestChannelByNameTellsWhetherTheChannelIsOpen(t *testing.T) {
+	for typ, open := range map[string]bool{"O": true, "P": false, "D": false, "G": false} {
+		c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v4/teams/name/team/channels/name/home" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"abcdefghij0123456789abcdef","type":"` + typ + `"}`))
+		})
+		id, got, err := c.ChannelByName(context.Background(), "team", "home")
+		if err != nil || id != "abcdefghij0123456789abcdef" || got != open {
+			t.Errorf("type %s: id %q open %v err %v", typ, id, got, err)
+		}
+		if id, err := c.ChannelIDByName(context.Background(), "team", "home"); err != nil || id == "" {
+			t.Errorf("ChannelIDByName: %q %v", id, err)
+		}
+	}
+}

@@ -86,6 +86,13 @@ directory membership alone.
 
 ### Fixed
 
+- **A home that is not public is no longer carried into an open Mattermost channel (security, ADR-016 decision 4, RT-6.42 step 15).**
+  The decision says a bridge refuses a binding to a chat channel more open than the bus channel, compared as public or private;
+  the bridge never checked it. A non-public home that was bound to an open channel (the directory's id, an import, a mistake)
+  mirrored its posts into it. The bridge now reads the channel's type and refuses an open channel (type O) for a home whose record
+  is not `public`: the home is not carried, as for a wrong id (`ChannelID` is an error, so are its agent settings). A private
+  channel for a public home stays allowed. It checks once per record and binding, so every restart and every changed record
+  read it again; a channel made open later in Mattermost is seen at the next of these. A pinned home without a record is unchanged.
 - A crown holder busy in a long turn no longer yields the crown over its own ⏳ (#845): a person's post that came during the
   turn got the holder's ⏳, but its server read the receipt back through the bridge's history, which shows no bot's
   reaction, so after `CB_ACK_WAIT_SEC` and one crown beat the holder claimed again behind the others and the crown moved by
