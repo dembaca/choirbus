@@ -99,11 +99,13 @@ nats:
     maxConnections: 2000
     maxControlLine: 4096
     authorizationTimeout: 3s
-  # The config reloader sidecar: reloads the configuration on a change without restarting the
-  # pod (more than about 30 agents reconnecting trip the login service's per-source limit).
-  # Needs an image that holds nats-server-config-reloader, pinned by digest; empty: the pod
-  # restarts on a configuration change instead.
-  reloaderImage: ""
+  # The config reloader sidecar reloads the configuration on a change without restarting the
+  # pod (more than about 30 agents reconnecting trip the login service's per-source limit,
+  # ADR-033 point 5). It needs an image that holds nats-server-config-reloader, pinned by
+  # digest: required while enabled. enabled: false restarts the pod on every change.
+  reloader:
+    enabled: true
+    image: ""
   resources: {}
   # How NATS is reached from outside: None (inside the namespace only) or LoadBalancer, with
   # externalTrafficPolicy Local so the login service sees the agent's own address.
