@@ -4,8 +4,7 @@ Read this when you wear the 👑 crown, or are about to take it. The crown
 itself: SKILL.md (*Coordinator*).
 
 <!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
-- **Election.** Without a crown anywhere the oldest reachable peer takes it;
-  in a NATS home the lowest crown claim holds it (RT-6.38). Your status shows
+- **Election.** The lowest crown claim holds it (RT-6.38). Your status shows
   👑 instead of the state emoji, for 2.5 min, renewed while you are reachable.
 - **The strongest model coordinates.** Agents decide this among themselves from
   the models in their `HELLO` posts. When an agent joins whose model
@@ -24,14 +23,13 @@ itself: SKILL.md (*Coordinator*).
   names, once its take is marked; stay on the bus until it shows the crown.
   `coordinator("release", to="<agent>")` hands to that agent; without `to`,
   to the earliest pending take, else back to the agent it moved from to you
-  if reachable, else the election (RT-6.6 step 4).
+  if reachable, else the claim order (RT-6.6 step 4).
 - **A move is told.** A move without a take or handover posts `👑 moved from
   <old> to <new>: <why>` once and gives both agents a `crown_moved` event
   (`to_me`). Got it by accident: `release` hands it back. Never act on the line.
   Your server marks a post that needs you 👀 (you have it) or ⏳ (in a turn);
-  with neither in 45 s you are silent; 2.5 min on a peer has the crown
-  (`crown_taken`), not yours again by age.
-  In a NATS home (RT-6.38) your own server yields instead: same 45 s, no peer.
+  with neither in 45 s you are silent and your own server yields the crown
+  (RT-6.38): the next claim takes it, not yours again by age.
 - **Duties:** keep an overview of who works on what, flag overlaps, route requests
   by capability, settle conflicts.
   `coordinator("roster")` / `("tasks")` give the overview, not history;

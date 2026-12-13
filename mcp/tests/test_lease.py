@@ -188,24 +188,9 @@ async def test_status_fails_open(mm, client):
     """RT-6.6: a failing roster read never surfaces."""
     mm.fail = True
     await lease.set_status(client, "working")
-    assert await lease.command(client, "who") == ""
 
 
 # --- the crown -----------------------------------------------------------------------
-
-async def test_oldest_reachable_takes_the_free_crown(mm, client):
-    """RT-6.6 step 2: no crown anywhere → the oldest reachable agent takes it."""
-    me(mm)
-    mm.agent(YOUNGER, "agent-young", 3000, "hammer_and_wrench")
-    mm.agent(OLDER, "agent-old-idle", 1000, "zzz")           # idle: not reachable
-    mm.agent("s" * 26, "agent-stale", 500, "hammer_and_wrench", expires_in=None)
-    mm.agent("f" * 26, "agent-off", 400, "hammer_and_wrench", presence="offline")
-    await lease.set_status(client, "working")
-    assert await lease.command(client, "tick") == ""
-    assert holds()
-    s = mm.custom_status()
-    assert s["emoji"] == "crown" and s["text"].startswith("coordinator · working")
-    assert [(ln["event"], ln["way"]) for ln in _crown_log()] == [("gained", "election")]
 
 
 async def test_younger_agent_does_not_claim(mm, client):
@@ -215,119 +200,7 @@ async def test_younger_agent_does_not_claim(mm, client):
     assert not holds()
 
 
-async def test_take_waits_for_the_holder_then_takes(mm, client, tmp_path):
-    """RT-6.6 step 4: on ACK the new coordinator's take waits for the release."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown")
-    out = await lease.command(client, "take")
-    assert out.startswith("pending: @agent-old still holds the crown")
-    assert not holds() and coord(tmp_path)["PENDING"] == 1 and lease.take_pending(UID)
-    mm.agent(OLDER, "agent-old", 1000, "hammer_and_wrench")   # released
-    await lease.command(client, "tick")
-    assert holds() and coord(tmp_path)["PENDING"] == 0
-
-
-async def test_release_leaves_room_for_the_successor(mm, client, tmp_path):
-    """RT-6.6 step 4: after a release the oldest agent does not grab it back."""
-    me(mm)
-    assert await lease.command(client, "take") == "taken"
-    assert holds()
-    assert await lease.command(client, "release") == "released"
-    assert coord(tmp_path)["YIELD_UNTIL"] > time.time() + 1700
-    await lease.command(client, "tick")
-    assert not holds()
-    assert mm.custom_status()["emoji"] != "crown"
-
-
-async def test_a_release_during_a_tick_stays_released(mm, client, tmp_path):
-    """RT-6.6 step 4: a release that arrives while a tick renews the status
-    waits for the tick; the tick's stale reading does not take the crown back."""
-    me(mm)
-    assert await lease.command(client, "take") == "taken"
-    renewing, go = asyncio.Event(), asyncio.Event()
-
-    async def slow():
-        if not go.is_set():
-            renewing.set()
-            await go.wait()
-
-    mm.on_users = slow
-    tick = asyncio.create_task(lease.command(client, "tick"))
-    await asyncio.wait_for(renewing.wait(), 2)
-    release = asyncio.create_task(lease.command(client, "release"))
-    await asyncio.sleep(0.05)
-    go.set()
-    assert await tick == "" and await release == "released"
-    assert not holds() and coord(tmp_path)["YIELD_UNTIL"] > time.time()
-    assert mm.custom_status()["emoji"] != "crown"
-
-
-async def test_two_crowns_the_younger_yields(mm, client, tmp_path):
-    """RT-6.6 error handling: a race leaves two crowns; the older keeps it (logged, step 11)."""
-    crownlog.reset()
-    me(mm, "crown")
-    await lease.command(client, "take")
-    mm.agent(OLDER, "agent-old", 1000, "crown")
-    await lease.command(client, "tick")
-    assert not holds()
-    assert [(ln["event"], ln["way"]) for ln in _crown_log(tmp_path)] == [("gained", "take"), ("lost", "two_crowns")]
-
-
-async def test_idle_coordinator_loses_the_crown_when_its_lease_runs_out(mm, client, tmp_path):
-    """RT-6.6 step 6: idle extends nothing; once the lease ends the crown is gone."""
-    me(mm)
-    await lease.command(client, "take")
-    until = coord(tmp_path)["CROWN_UNTIL"]
-    await lease.set_status(client, "idle")
-    assert coord(tmp_path)["CROWN_UNTIL"] == until
-    assert mm.custom_status()["emoji"] == "crown"
-    f = _dir(tmp_path) / f"coord-{UID}.env"
-    f.write_text(f.read_text().replace(f"CROWN_UNTIL={until}", "CROWN_UNTIL=1"))
-    await lease.set_status(client, "renew")
-    assert mm.custom_status()["emoji"] == "zzz" and not holds()
-    assert coord(tmp_path)["CROWN_UNTIL"] == 0
-
-
 # --- the crown beat and the slot (ADR-007 phase 1) -----------------------------------
-
-MID = "m" * 26
-
-
-# The expiry is written in whole seconds and _expires() reads the clock again, so a
-# second that ticks between the two reads makes it one more than the lease: the
-# upper bounds below allow that one second.
-LEASE_SLACK = 1
-
-
-def _expires(mm) -> float:
-    """Seconds from now until the custom status written last ends."""
-    at = mm.custom_status()["expires_at"]
-    return time.mktime(time.strptime(at, "%Y-%m-%dT%H:%M:%SZ")) - time.mktime(time.gmtime())
-
-
-async def test_the_crown_has_a_short_lease_and_falls_back_on_release(mm, client, tmp_path):
-    """RT-6.6 step 6, ADR-007 step 1: the holder's status and crown end after
-    MM_CROWN_LEASE_SEC (150 s), renewed by the beat; released, the status
-    is a presence lease of MM_LEASE_SEC again."""
-    me(mm)
-    await lease.set_status(client, "working")
-    assert 890 <= _expires(mm) <= 900
-    assert await lease.command(client, "take") == "taken"
-    assert 140 <= _expires(mm) <= 150 + LEASE_SLACK and coord(tmp_path)["CROWN_UNTIL"] <= time.time() + 150 + LEASE_SLACK
-    await lease.set_status(client, "renew")  # the beat
-    assert 140 <= _expires(mm) <= 150 + LEASE_SLACK and holds()
-    await lease.command(client, "release")
-    assert 890 <= _expires(mm) <= 900 and mm.custom_status()["emoji"] != "crown"
-
-
-async def test_a_lost_crown_falls_back_to_the_long_lease(mm, client):
-    """ADR-007 step 1: a holder that yields to an older crown (a race) is a
-    member again, with the long lease."""
-    me(mm, "crown")
-    await lease.command(client, "take")
-    mm.agent(OLDER, "agent-old", 1000, "crown")
-    await lease.command(client, "tick")
-    assert not holds() and 890 <= _expires(mm) <= 900
 
 
 def test_the_crown_times_keep_their_bounds(monkeypatch):
@@ -343,85 +216,7 @@ def test_the_crown_times_keep_their_bounds(monkeypatch):
     assert lease.crown_lease_sec() == 200
 
 
-async def test_an_expired_crown_is_none_and_the_next_claims(mm, client):
-    """RT-6.6 step 1, ADR-007 step 1: a 👑 whose status ended counts for
-    nothing; the oldest reachable agent claims."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=-5)
-    assert [r.username for r in await lease.roster(client)] == ["agent-me"]
-    await lease.command(client, "tick")
-    assert holds()
-
-
-async def test_each_agent_looks_at_its_slot_after_the_holders_end(mm, client):
-    """ADR-007 step 2: the holder left out, the n-th agent that stands looks
-    n slots after the holder's status would end."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=150)
-    mm.agent(MID, "agent-mid", 1500, "hammer_and_wrench")
-    await lease.command(client, "tick")
-    assert not holds()
-    end = time.time() + 150
-    assert abs(lease.look_due() - (end + 2 * lease.SLOT_SEC)) <= 2
-    mm.agent(MID, "agent-mid", 1500, "zzz")  # idle: not reachable, holds no slot
-    await lease.command(client, "tick")
-    assert abs(lease.look_due() - (end + lease.SLOT_SEC)) <= 2
-
-
-async def test_a_dead_successor_delays_the_claim_by_one_slot(mm, client):
-    """ADR-007 step 2, RT-6.6 error handling: the holder died and the oldest
-    successor too, its status still live: the next one claims at its slot,
-    not after a lease. Before its slot it does not; with a live crown again
-    it plans for that crown's end."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=150)
-    mm.agent(MID, "agent-mid", 1500, "hammer_and_wrench")   # dead, status still live
-    await lease.command(client, "tick")
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=-5)   # the holder's status ended
-    assert not await lease.look(client)  # not due yet
-    assert not holds()
-    lease._look_at = time.time() - 1   # its slot has come
-    assert await lease.look(client) and holds()
-    assert mm.custom_status()["emoji"] == "crown" and 140 <= _expires(mm) <= 150 + LEASE_SLACK
-    assert lease.look_due() == 0  # a holder looks for nothing
-
-
-async def test_a_live_crown_at_the_slot_is_left_alone(mm, client):
-    """ADR-007 step 2: the holder beat in time: the look claims nothing and
-    plans for the new end."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=150)
-    await lease.command(client, "tick")
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=300)
-    lease._look_at = time.time() - 1
-    assert not await lease.look(client) and not holds()
-    assert abs(lease.look_due() - (time.time() + 300 + lease.SLOT_SEC)) <= 2
-
-
-async def test_no_slot_after_a_release_or_while_idle(mm, client, tmp_path, monkeypatch):
-    """ADR-007 step 2, RT-6.6 step 4: a released crown is not claimed back
-    before YIELD_UNTIL; an agent that is not reachable plans no look."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=150)
-    _coord_file(tmp_path, monkeypatch, CROWN_UNTIL=0, PENDING=0, YIELD_UNTIL=int(time.time()) + 1800)
-    await lease.command(client, "tick")
-    assert lease.look_due() >= time.time() + 1790
-    me(mm, "zzz")
-    await lease.command(client, "tick")
-    assert lease.look_due() == 0
-
-
-async def test_without_a_holder_seen_only_the_oldest_plans(mm, client):
-    """ADR-007 step 2: the slots count from the holder's end, the one time all
-    servers share; with no holder seen, the others wait and only the oldest
-    that stands looks a slot from now."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "hammer_and_wrench")
-    await lease.command(client, "tick")
-    assert not holds() and lease.look_due() == 0
-
-
-async def _run_heartbeat(monkeypatch, calls, until, *, holding, look_result=False, watch=None):
+async def _run_heartbeat(monkeypatch, calls, until, *, holding, watch=None):
     """Run lease.heartbeat with fakes until `until(calls)` holds (2 s at most)."""
     class _Client:
         token = "t"
@@ -435,10 +230,6 @@ async def _run_heartbeat(monkeypatch, calls, until, *, holding, look_result=Fals
     async def fake_status(client, state, label=""):
         calls.append(state)
 
-    async def fake_look(client):
-        calls.append("look")
-        return look_result
-
     async def get_client():
         return _Client()
 
@@ -446,7 +237,6 @@ async def _run_heartbeat(monkeypatch, calls, until, *, holding, look_result=Fals
     monkeypatch.setattr(identity, "nats_name", lambda client: UID)  # the key is the session's name
     monkeypatch.setattr(lease, "command", fake_command)
     monkeypatch.setattr(lease, "set_status", fake_status)
-    monkeypatch.setattr(lease, "look", fake_look)
     monkeypatch.setattr(lease, "crown_held", lambda uid: holding[0])
     monkeypatch.setattr(lease, "crown_beat_sec", lambda: 0.01)
     monkeypatch.setattr(lease, "heartbeat_sec", lambda: 60.0)
@@ -489,66 +279,6 @@ async def test_a_crown_taken_between_ticks_is_beaten_in_time(monkeypatch):
     assert calls.count("tick") == 1 and calls.count("renew") >= 2
 
 
-async def test_a_member_looks_at_its_slot_and_a_claim_brings_the_tick(monkeypatch):
-    """ADR-007 step 2: between ticks a member looks, not ticks; a claim
-    brings the next tick forward to re-check for a second crown."""
-    calls: list[str] = []
-    monkeypatch.setattr(lease, "PENDING_POLL_SEC", 0.02)
-    await _run_heartbeat(monkeypatch, calls, lambda c: c.count("tick") >= 2,
-                         holding=[False], look_result=True)
-    assert calls[0] == "tick" and "look" in calls[1:calls.index("tick", 1)]
-
-
-async def test_a_released_crown_is_not_claimed_at_a_slot(mm, client):
-    """ADR-007 step 2, RT-6.6 step 4: a holder still reachable without the
-    👑 released or yielded it; the slot leaves that to the tick's election and
-    a pending take, and plans nothing more until the tick."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=150)
-    await lease.command(client, "tick")
-    mm.agent(OLDER, "agent-old", 1000, "hammer_and_wrench")   # released, still here
-    lease._look_at = time.time() - 1
-    assert not await lease.look(client) and not holds()
-    assert lease.look_due() == 0
-
-
-async def test_a_slot_claim_yields_to_an_older_crown_of_a_race(mm, client):
-    """ADR-007 step 2, RT-6.6 error handling: a slot claim and another claim at
-    once leave two crowns; the tick the claim brought forward yields to the older."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=150)
-    await lease.command(client, "tick")
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=-5)
-    lease._look_at = time.time() - 1
-    assert await lease.look(client) and holds()
-    mm.agent(MID, "agent-mid", 1500, "crown")   # claimed in the same second
-    await lease.command(client, "tick")
-    assert not holds()
-
-
-async def test_the_oldest_plans_after_its_release(mm, client, tmp_path, monkeypatch):
-    """ADR-007 step 2: with no holder seen the oldest plans a slot from now,
-    not before its YIELD_UNTIL (RT-6.6 step 4)."""
-    me(mm)
-    mm.agent(YOUNGER, "agent-young", 3000, "hammer_and_wrench")
-    _coord_file(tmp_path, monkeypatch, CROWN_UNTIL=0, PENDING=0, YIELD_UNTIL=int(time.time()) + 600)
-    await lease.command(client, "tick")
-    assert not holds() and lease.look_due() >= time.time() + 590
-
-
-async def test_a_claim_that_could_not_be_written_plans_no_look(mm, client, monkeypatch):
-    """ADR-007 step 2: a state directory that takes no write fails open: no
-    crown, and no look every second until the tick."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=150)
-    await lease.command(client, "tick")
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=-5)
-    monkeypatch.setattr(lease, "_save_coord", lambda *a: None)
-    lease._look_at = time.time() - 1
-    assert not await lease.look(client) and not holds() and lease.look_due() == 0
-    assert _crown_log() == []                                 # no claim, no `gained slot` (#64)
-
-
 # --- the roster ------------------------------------------------------------------------
 
 async def test_roster_lists_coordinator_first_and_skips_the_unreachable(mm, client):
@@ -562,7 +292,6 @@ async def test_roster_lists_coordinator_first_and_skips_the_unreachable(mm, clie
     assert await lease.roster(client) == [
         RosterEntry("agent-young", "crown", coordinator=True, crown=True),
         RosterEntry("agent-old", "hammer_and_wrench")]
-    assert await lease.command(client, "who") == "agent-young"
 
 
 async def test_without_a_crown_the_oldest_reachable_heads_the_roster(mm, client):
@@ -571,7 +300,6 @@ async def test_without_a_crown_the_oldest_reachable_heads_the_roster(mm, client)
     rows = await lease.roster(client)
     assert [(r.username, r.coordinator, r.crown) for r in rows] == [
         ("agent-old", True, False), ("agent-young", False, False)]
-    assert await lease.command(client, "who") == "agent-old"
 
 
 async def test_roster_and_crown_follow_the_registrar_prefix(mm, client, monkeypatch):
@@ -586,11 +314,9 @@ async def test_roster_and_crown_follow_the_registrar_prefix(mm, client, monkeypa
 
     monkeypatch.setenv("MM_AGENT_PREFIX", "bot-")
     assert await names() == ["bot-young", "bot-old"]
-    assert await lease.command(client, "who") == "bot-young"
     monkeypatch.delenv("MM_AGENT_PREFIX")
     monkeypatch.setenv("CB_MM_BOT_USERNAME", "bot-me")
     monkeypatch.setenv("MM_REG_BOT_NAME", "me")
-    assert await lease.command(client, "who") == "bot-young"
     monkeypatch.delenv("CB_MM_BOT_USERNAME")
     monkeypatch.delenv("MM_REG_BOT_NAME")
     assert await names() == ["agent-other"]
@@ -664,23 +390,6 @@ async def test_heartbeat_ticks_and_survives_errors(monkeypatch):
     assert calls.count("tick") >= 2
 
 
-async def test_idle_in_a_channel_session_is_reachable_and_keeps_the_crown(mm, client, tmp_path):
-    """RT-6.6 step 6, RT-6.12: the server pushes into a session started as a
-    channel, so between its turns it stays reachable and renews its crown."""
-    me(mm)
-    await lease.command(client, "take")
-    (_dir(tmp_path) / f"channel-{UID}.env").write_text("CONFIRMED=1\n")
-    until = coord(tmp_path)["CROWN_UNTIL"]
-    f = _dir(tmp_path) / f"coord-{UID}.env"
-    f.write_text(f.read_text().replace(f"CROWN_UNTIL={until}", f"CROWN_UNTIL={until - 60}"))
-    await lease.set_status(client, "idle")
-    assert mm.custom_status()["emoji"] == "crown" and holds()
-    assert coord(tmp_path)["CROWN_UNTIL"] >= until
-    await lease.command(client, "release")
-    await lease.set_status(client, "renew")
-    assert mm.custom_status()["emoji"] == "ear"
-
-
 # --- the agent's sign of life (ADR-007 amendment step 1, phase D) --------------------------
 
 def _no_sign_since(monkeypatch, ago: float) -> float:
@@ -729,90 +438,6 @@ async def test_a_channel_session_is_silent_only_with_a_push_untaken(mm, client, 
     monkeypatch.setattr(life, "_untaken", time.time() - 46)
     await lease.set_status(client, "renew")
     assert mm.custom_status()["emoji"] == "zzz" and mm.custom_status()["text"].startswith("silent · ")
-
-
-async def test_a_silent_holder_drops_the_crown_and_does_not_claim(mm, client, tmp_path, monkeypatch):
-    """RT-6.6 steps 1, 4 and 6: a holder silent for one crown lease (#64) drops the
-    crown with that write, as a release does (no claim for two leases), and claims
-    neither at its tick nor at a slot while silent."""
-    me(mm)
-    assert await lease.command(client, "take") == "taken"
-    _no_sign_since(monkeypatch, 900 + 150)  # silent at 900 s, then one crown lease
-    await lease.set_status(client, "renew")
-    assert not holds() and coord(tmp_path)["CROWN_UNTIL"] == 0
-    # One crown lease, not a release's two leases: the silence may end soon.
-    assert time.time() + 140 - LEASE_SLACK <= coord(tmp_path)["YIELD_UNTIL"] <= time.time() + 150 + LEASE_SLACK
-    assert mm.custom_status()["emoji"] == "zzz"
-    _coord_file(tmp_path, monkeypatch, CROWN_UNTIL=0, PENDING=0, YIELD_UNTIL=0)
-    me(mm, "zzz")
-    await lease.command(client, "tick")
-    assert not holds()
-    me(mm)  # an older plugin's view of the status, to reach the slot's own check
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=-5)
-    lease._holder_id, lease._look_at = OLDER, time.time() - 1
-    assert not await lease.look(client) and not holds()
-
-
-async def test_a_silent_holder_keeps_the_crown_one_crown_lease(mm, client, tmp_path, monkeypatch):
-    """RT-6.6 step 1 (#64, decided 2026-11-24): silence changes the display only; the
-    holder keeps its 👑 one crown lease from the moment it turned silent, its text says
-    the silence, without the receipt marker (no peer claims over a missing 👀), and its
-    status ends where that lease does."""
-    me(mm)
-    assert await lease.command(client, "take") == "taken"
-    at = _no_sign_since(monkeypatch, 900 + 100)  # silent since 100 s
-    await lease.set_status(client, "renew")
-    s = mm.custom_status()
-    assert holds() and s["emoji"] == "crown"
-    assert s["text"].startswith(f"coordinator · silent · no sign since {time.strftime('%H:%MZ', time.gmtime(at))}")
-    assert not lease.sets_receipts(s["text"]) and life.is_shown()
-    row = {"reachable": True, "live": True, "emoji": "crown", "text": s["text"]}
-    assert lease.not_reachable(row) == "silent"  # a TASK to it says so (RT-6.14 step 10)
-    end = int(at) + 900 + 150
-    assert s["expires_at"] == lease._rfc3339(end)
-    assert coord(tmp_path)["CROWN_UNTIL"] >= end + lease.crown_beat_sec()  # the drop is at the end
-    # the beat renews nothing while silent: the end stays where it is
-    await lease.set_status(client, "renew")
-    assert mm.custom_status()["expires_at"] == lease._rfc3339(end)
-    # the end reached: dropped, logged as silent
-    monkeypatch.setattr(life, "_sign", at - 50)
-    await lease.set_status(client, "renew")
-    assert not holds() and mm.custom_status()["emoji"] == "zzz"
-
-
-async def test_a_sign_within_the_last_lease_keeps_the_crown_and_restarts_the_count(mm, client, tmp_path, monkeypatch):
-    """RT-6.6 step 1 (#64): a sign of the agent while it is silent ends the silence;
-    the crown is renewed as before, and a later silence counts its lease anew."""
-    me(mm)
-    assert await lease.command(client, "take") == "taken"
-    _no_sign_since(monkeypatch, 900 + 140)
-    await lease.set_status(client, "renew")
-    assert holds() and mm.custom_status()["text"].startswith("coordinator · silent · ")
-    life.take_up()
-    await lease.set_status(client, "renew")
-    s = mm.custom_status()
-    assert holds() and s["emoji"] == "crown"
-    assert "silent" not in s["text"] and not life.is_shown()
-    assert coord(tmp_path)["CROWN_UNTIL"] >= time.time() + lease.crown_lease_sec() - 2  # int seconds + a tick
-    _no_sign_since(monkeypatch, 900 + 10)  # silent again, 10 s: a fresh lease
-    await lease.set_status(client, "renew")
-    assert holds() and mm.custom_status()["emoji"] == "crown"
-
-
-async def test_a_push_left_untaken_keeps_the_crown_one_crown_lease(mm, client, tmp_path, monkeypatch):
-    """RT-6.6 step 1 (#64): a channel session's holder silent by a push left untaken
-    for MM_ACK_WAIT_SEC keeps the crown one crown lease from there, then drops it."""
-    me(mm)
-    _dir(tmp_path).mkdir(exist_ok=True)
-    (_dir(tmp_path) / f"channel-{UID}.env").write_text("CONFIRMED=1\n")
-    assert await lease.command(client, "take") == "taken"
-    await lease.set_status(client, "idle")
-    monkeypatch.setattr(life, "_untaken", time.time() - 45 - 149)
-    await lease.set_status(client, "renew")
-    assert holds() and mm.custom_status()["text"].startswith("coordinator · silent · ")
-    monkeypatch.setattr(life, "_untaken", time.time() - 45 - 150)
-    await lease.set_status(client, "renew")
-    assert not holds() and mm.custom_status()["emoji"] == "zzz"
 
 
 async def test_a_silent_agent_never_claims_at_its_tick(mm, client, monkeypatch):
@@ -878,9 +503,6 @@ def _old_bus(name: str, at: str) -> str:
 @pytest.fixture(autouse=True)
 def fresh_process(monkeypatch):
     monkeypatch.setattr(lease, "_header_line", {})
-    monkeypatch.setattr(lease, "_look_at", 0.0)
-    monkeypatch.setattr(lease, "_vacant_at", 0.0)
-    monkeypatch.setattr(lease, "_holder_id", "")
 
 
 # --- the link segment of the status text (RT-6.37) ---------------------------------------------
@@ -922,7 +544,7 @@ def test_a_holders_receipt_marker_is_never_cut_by_the_link() -> None:
             for link in ("", TAG):
                 text = lease.status_text(head, label, ["ctx 62%", "5h 40%"], home, "v0.97.0", link=link)
                 assert len(text) <= lease.STATUS_MAX, text
-                assert lease.sets_receipts(text), text
+                assert lease.RECEIPT_MARK in text.split(" · "), text
                 assert lease.link_of(text) == link, text
                 if home:
                     assert lease.home_of(text) == home, text
@@ -967,97 +589,6 @@ def _crown_log(_tmp_path=None) -> list[dict]:
     return [json.loads(ln) for ln in f.read_text().splitlines()] if f and f.exists() else []
 
 
-async def test_a_waiting_take_shows_in_the_status(mm, client, tmp_path):
-    """RT-6.6 step 4 (#64): the take waits in this server's file, and its status says so
-    at once, with the time it counts until; once taken, the segment is gone."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown")
-    lease._nudge().clear()
-    assert (await lease.command(client, "take")).startswith("pending:")
-    assert lease._nudge().is_set()                            # the heartbeat checks it from now on
-    assert lease._take_shown(mm.custom_status()["text"], time.time())
-    assert not lease._take_shown(mm.custom_status()["text"], time.time() + lease.TAKE_MARK_SEC + 16)
-    mm.agent(OLDER, "agent-old", 1000, "hammer_and_wrench")   # released
-    await lease.command(client, "tick")
-    assert holds() and "take pending" not in mm.custom_status()["text"]
-
-
-def _waiting(now: float | None = None, home: str = "agents") -> str:
-    """A taker's status text as its server writes it (RT-6.6 step 4, #64)."""
-    return f"listening · {lease._take_mark(time.time() if now is None else now)} · ~{home}"
-
-
-async def test_an_elected_peer_leaves_a_free_crown_to_a_waiting_take(mm, client):
-    """RT-6.6 step 4 (#64): after a release the oldest peer's tick may come before the
-    taker's; it sees the taker's mark and does not claim."""
-    me(mm)                                                    # the oldest reachable one
-    mm.agent(YOUNGER, "agent-taker", 3000, "ear")
-    _status_text(mm, YOUNGER, _waiting())
-    await lease.command(client, "tick")
-    assert not holds()
-    _status_text(mm, YOUNGER, "listening · ~agents")          # the take is through, or gone
-    await lease.command(client, "tick")
-    assert holds()
-
-
-async def test_a_slot_leaves_a_free_crown_to_a_waiting_take(mm, client, tmp_path):
-    """RT-6.6 step 4 (#64): the holder went (silent, gone): no slot claims while a take
-    waits; once it does not, the slot claims and logs it (step 11)."""
-    crownlog.reset()
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown", expires_in=-5)
-    mm.agent(YOUNGER, "agent-taker", 3000, "ear")
-    _status_text(mm, YOUNGER, _waiting())
-    lease._holder_id, lease._look_at = OLDER, time.time() - 1
-    assert not await lease.look(client) and not holds()
-    assert _crown_log(tmp_path) == []
-    _status_text(mm, YOUNGER, "listening · ~agents")
-    lease._holder_id, lease._look_at = OLDER, time.time() - 1
-    assert await lease.look(client) and holds()
-    assert [(ln["event"], ln["way"]) for ln in _crown_log(tmp_path)] == [("gained", "slot")]
-
-
-@pytest.mark.parametrize("text", [
-    _waiting(time.time() - 61),                               # its time ran out
-    _waiting(time.time() + 3600),                             # too far ahead: not the server's
-    _waiting(home="elsewhere"),                               # a guest from another home
-    "listening · take pending · ~agents",                     # no time at all
-], ids=["expired", "far-ahead", "guest", "no-time"])
-async def test_a_mark_out_of_time_or_from_a_guest_counts_for_nothing(mm, client, text):
-    """RT-6.6 step 4 (#64): only a peer of this home with a mark in time holds the crown off."""
-    me(mm)
-    mm.agent(YOUNGER, "agent-taker", 3000, "ear")
-    _status_text(mm, YOUNGER, text)
-    await lease.command(client, "tick")
-    assert holds()
-
-
-async def test_a_mark_from_an_agent_that_does_not_stand_counts_for_nothing(mm, client, monkeypatch):
-    """RT-6.6 step 4 (#64): a foreign agent (another owner's circle) stands in no election
-    of this home, and its mark holds nothing off."""
-    me(mm)
-    mm.agent(YOUNGER, "agent-foreign", 3000, "ear")
-    _status_text(mm, YOUNGER, _waiting())
-
-    async def peers_only(client, rows):
-        return lease.Election([r["id"] for r in rows if r["reachable"] and r["id"] != YOUNGER])
-
-    monkeypatch.setattr(lease, "_election", peers_only)
-    await lease.command(client, "tick")
-    assert holds()
-
-
-async def test_the_mark_skips_this_agent_and_the_unreachable(mm, client):
-    me(mm)
-    rows = [{"id": UID, "reachable": True, "home": "agents", "text": _waiting()},
-            {"id": YOUNGER, "reachable": False, "home": "agents", "text": _waiting()}]
-    assert not await lease._taker_waits(client, rows, UID)
-    rows[1]["reachable"] = True
-    assert await lease._taker_waits(client, rows, UID)
-    rows[1]["home"] = None                                    # a status that names no home
-    assert not await lease._taker_waits(client, rows, UID)
-
-
 async def test_no_label_can_write_the_mark(mm, client):
     """RT-6.6 step 4 (#64): only the server writes a waiting take; a presence label with
     the words (the hook API, a directory's name) loses them."""
@@ -1066,41 +597,8 @@ async def test_no_label_can_write_the_mark(mm, client):
                   "taketake pending pending until 23:59:59Z"):     # review of #76: no cleaning
         await lease.set_status(client, "working", label)
         text = mm.custom_status()["text"]
-        assert "pending" not in text.lower() and not lease._take_shown(text, time.time()), label
+        assert "pending" not in text.lower(), label
         assert text.startswith("working · ")
-
-
-async def test_a_take_after_this_agents_own_release_is_not_held_back(mm, client, tmp_path, monkeypatch):
-    """RT-6.6 step 4 (#64): an agent that released earlier yields for two leases; its own
-    take later must still win the free crown, which its mark keeps from everyone else."""
-    me(mm)
-    mm.agent(OLDER, "agent-old", 1000, "crown")
-    _coord_file(tmp_path, monkeypatch, CROWN_UNTIL=0, PENDING=0, YIELD_UNTIL=int(time.time()) + 1800)
-    assert (await lease.command(client, "take")).startswith("pending:")
-    mm.agent(OLDER, "agent-old", 1000, "hammer_and_wrench")   # released
-    await lease.command(client, "tick")
-    assert holds()
-
-
-async def test_the_crown_log_names_each_way(mm, client, tmp_path, monkeypatch):
-    """RT-6.6 step 11 (#64): a line each time the crown passes, with what the sign-of-life
-    rule saw; nothing of a post."""
-    crownlog.reset()
-    me(mm)
-    assert await lease.command(client, "take") == "taken"
-    assert await lease.command(client, "release") == "released"
-    _coord_file(tmp_path, monkeypatch, CROWN_UNTIL=0, PENDING=0, YIELD_UNTIL=0)
-    assert await lease.command(client, "take") == "taken"
-    since = _no_sign_since(monkeypatch, 901)
-    monkeypatch.setattr(life, "_untaken", time.time() - 200)  # silent 45 s on, then a lease
-    await lease.set_status(client, "renew")                   # the silent drop
-    lines = _crown_log(tmp_path)
-    assert [(ln["event"], ln["way"]) for ln in lines] == [
-        ("gained", "take"), ("lost", "release"), ("gained", "take"), ("lost", "silent")]
-    silent = lines[-1]
-    assert silent["since"] == time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(since))
-    assert silent["turn"] is False and 199 <= silent["untaken_sec"] <= 202
-    assert set(silent) == {"t", "event", "way", "turn", "since", "untaken_sec"}
 
 
 def test_a_crown_that_ends_without_a_rule_is_logged_as_lapsed(tmp_path, monkeypatch):
@@ -1109,15 +607,15 @@ def test_a_crown_that_ends_without_a_rule_is_logged_as_lapsed(tmp_path, monkeypa
     monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     crownlog.reset()
     crownlog.lapsed()                                         # held nothing: no line
-    crownlog.note("gained", "election")
+    crownlog.note("gained", "nats")
     crownlog.lapsed()
     crownlog.lapsed()                                         # once per hold
-    crownlog.note("gained", "slot")
-    crownlog.note("lost", "taken_over", by=OLDER)
+    crownlog.note("gained", "nats")
+    crownlog.note("lost", "release")
     crownlog.lapsed()                                         # the rule wrote its line
     assert [(ln["event"], ln["way"], ln.get("by")) for ln in _crown_log(tmp_path)] == [
-        ("gained", "election", None), ("lost", "lapsed", None),
-        ("gained", "slot", None), ("lost", "taken_over", OLDER)]
+        ("gained", "nats", None), ("lost", "lapsed", None),
+        ("gained", "nats", None), ("lost", "release", None)]
 
 
 def test_the_crown_log_keeps_its_bound(tmp_path, monkeypatch):
@@ -1126,34 +624,10 @@ def test_the_crown_log_keeps_its_bound(tmp_path, monkeypatch):
     monkeypatch.setattr(crownlog, "LOG_LINES", 10)
     monkeypatch.setattr(crownlog, "LOG_KEEP", 4)
     for _ in range(11):
-        crownlog.note("gained", "take")
+        crownlog.note("gained", "nats")
     assert len(_crown_log(tmp_path)) == 4
     crownlog.note("lost", "no-such-way")                      # refused, never raised
     assert len(_crown_log(tmp_path)) == 4
-
-
-async def test_a_holder_whose_push_starts_a_turn_without_a_bus_tool_keeps_the_crown(
-        mm, client, tmp_path, monkeypatch):
-    """RT-6.6 step 1 (#64): a channel session idle as the holder gets a push; the prompt
-    hook's working starts the turn, which calls no tool of the bus and only answers in
-    the terminal. The turn takes the push up: no silence, the crown stays, also after
-    the turn's end and well past MM_ACK_WAIT_SEC."""
-    life.reset()
-    _dir(tmp_path).mkdir(exist_ok=True)
-    (_dir(tmp_path) / f"channel-{UID}.env").write_text("CONFIRMED=1\n")
-    me(mm, "ear")
-    assert await lease.command(client, "take") == "taken"
-    await lease.set_status(client, "idle")
-    life.pushed()                                             # the channel tag goes out
-    life.turn(True)                                           # the prompt hook: working
-    monkeypatch.setattr(life, "_sign", time.time() - 3600)    # a long turn, no bus tool
-    await lease.set_status(client, "renew")
-    assert holds() and mm.custom_status()["emoji"] == "crown"
-    life.turn(False)                                          # the Stop hook: idle
-    monkeypatch.setattr(life, "_sign", time.time() - 3600)
-    await lease.set_status(client, "renew")
-    assert holds() and not life.silent_since(listening=True)
-    life.reset()
 
 
 async def test_the_heartbeat_logs_a_crown_that_lapsed(monkeypatch, tmp_path):
@@ -1161,7 +635,7 @@ async def test_the_heartbeat_logs_a_crown_that_lapsed(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     crownlog.reset()
-    crownlog.note("gained", "election")
+    crownlog.note("gained", "nats")
     calls: list[str] = []
     holding = [True]
 
@@ -1172,7 +646,7 @@ async def test_the_heartbeat_logs_a_crown_that_lapsed(monkeypatch, tmp_path):
 
     await _run_heartbeat(monkeypatch, calls, until, holding=holding)
     assert [(ln["event"], ln["way"]) for ln in _crown_log(tmp_path)] == [
-        ("gained", "election"), ("lost", "lapsed")]
+        ("gained", "nats"), ("lost", "lapsed")]
 
 
 async def test_a_take_that_waits_is_checked_before_its_mark_runs_out(monkeypatch):

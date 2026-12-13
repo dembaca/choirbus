@@ -5,7 +5,7 @@ import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
 import { VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
 import { AdminLater, ADMIN_TEXT, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
-  HomeActions, HomeRow, Inbox, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
+  HomeActions, HomeRow, Inbox, MemberHomes, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
 import { mockApi } from "../api/mock"
 
 type Props = { children?: ReactNode; [k: string]: unknown }
@@ -163,6 +163,43 @@ describe("the Homes page", () => {
     expect([count("alpha"), count("beta"), count("gamma"), count("~beta")]).toEqual([2, 1, 0, 1])
     expect(agentCounts(undefined)).toBeUndefined()
     expect([agentsText(0), agentsText(1), agentsText(4), agentsText(undefined)]).toEqual(["no agent yet", "1 agent", "4 agents", null])
+  })
+
+  it("lists the homes she belongs to, read-only, with the owner's name and a closed state (#927)", () => {
+    const html = renderToStaticMarkup(<MemberHomes names={{ "sub-carol": "carol" }}
+      member={[{ name: "mine", owner: "sub-carol", state: "active" }, { name: "old", owner: "sub-x", state: "halted" }]} />)
+    expect(html).toContain("Homes you belong to")
+    expect(html).toContain("mine")
+    expect(html).toContain("owner carol")
+    expect(html).toContain("owner unknown")
+    expect(html).toContain(">halted<")
+    expect(html).not.toContain("<button")
+    expect(renderToStaticMarkup(<MemberHomes names={{}} member={[]} />)).toBe("")
+  })
+
+  it("lists her own agents signed in now, saying an empty list is not none (#927)", () => {
+    const now = Date.UTC(2026, 11, 13, 12, 0, 0)
+    const html = renderToStaticMarkup(<MyAgents now={now} agents={[
+      { name: "agent-a", home: "dev", last_login: now / 1000 - 180 }, { name: "agent-b", home: "", last_login: 0 }]} />)
+    expect(html).toContain("signed in now")
+    expect(html).toContain("agent-a")
+    expect(html).toContain("home dev")
+    expect(html).toContain("last credential 3 min ago")
+    expect(html).toContain("no home")
+    expect(html).toContain("last credential unknown")
+    expect(html).not.toContain("<button")
+    expect(renderToStaticMarkup(<MyAgents agents={[]} />)).toContain("None of your agents is signed in now.")
+    expect(renderToStaticMarkup(<MyAgents agents={null} />)).toContain("Loading…")
+    expect([ago(5_000), ago(90_000), ago(2 * 3600_000)]).toEqual(["5 s ago", "2 min ago", "2 h ago"])
+  })
+
+  it("shows the Administration tab to an operator only, and a member the Yours page alone (#927)", () => {
+    const me = (operator: boolean) => ({ username: "ann", displayName: "ann", groups: [], operator,
+      build: { version: null, revision: null } })
+    expect(renderToStaticMarkup(<Homes api={mockApi()} me={me(true)} />)).toContain("Administration")
+    const member = renderToStaticMarkup(<Homes api={mockApi()} me={me(false)} />)
+    expect(member).not.toContain("Administration")
+    expect(member).not.toContain('role="tablist"')
   })
 
   it("has the Yours and Administration tabs, Administration saying it comes later", () => {

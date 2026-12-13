@@ -60,7 +60,7 @@ HOW = ("ask your operator for the TXT record at _choirbus.<the console's host>, 
        "(two, comma-separated, during a rotation) and restart; never the computed value. An "
        "agent proposes no such change: it tells its human")
 # CB_SETTINGS_URL's notice at every start, its last release (ADR-028 point 1)
-OLD_URL_NOTE = (f"{URL_ENV} is read only until 0.115.0, which removes it: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) "
+OLD_URL_NOTE = (f"{URL_ENV} is still read and a later release removes it: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) "
                 "in your own shell, or set CB_JOIN_URL (ADR-028)")
 # the start notice under tls-only, at every start (ADR-028 point 2)
 TLS_ONLY_NOTE = ("the settings from {console} are not checked against a fingerprint, by the "
@@ -75,7 +75,8 @@ class State:
     console: str = ""             # the URL fetched (served.settings_url)
     computed: str = ""
     given: tuple[str, ...] = ()
-    differs: tuple[str, ...] | None = None   # None: no confirmed set yet
+    differs: tuple[str, ...] | None = None   # the six a hand-set value overrides, with where it is set (#867); None: nothing compared
+    moved: tuple[str, ...] | None = None     # the six that moved since the last confirmed set (the refusal's text only)
     changed: tuple[str, ...] = ()
     pin: dict[str, Any] = field(default_factory=dict)
     cached_at: int = 0
@@ -207,13 +208,36 @@ def _canon(name: str, value: str) -> str:
     return served.canonical_keys(value) if name == served.KEYS else value
 
 
-def _differs(values: Mapping[str, str], confirmed: Mapping[str, Any]) -> tuple[str, ...] | None:
-    """Which of the six differ from the last confirmed set; None without one."""
+def _moved(values: Mapping[str, str], confirmed: Mapping[str, Any]) -> tuple[str, ...] | None:
+    """Which of the six differ from the last confirmed set; None without one. Only the text of a
+    refusal names them (`_mismatch`): a console that moved one is not an override."""
     kept = confirmed.get("settings")
     if not isinstance(kept, dict):
         return None
     return tuple(n for n in served.FINGERPRINTED
                  if _canon(n, values.get(n, "")) != _canon(n, str(kept.get(n, ""))))
+
+
+def _overrides(values: Mapping[str, str], env: Mapping[str, str]) -> tuple[str, ...]:
+    """The six a value set in the environment replaces (#867, RT-6.48 step 13): the host's
+    setting is not empty, the console serves a value for it and the two differ; each as the host's
+    name with where it is set. A console that serves none is no override, and neither is a
+    setting that agrees. Read before `_apply`, which leaves such a value as it is."""
+    out = []
+    for name in served.FINGERPRINTED:
+        host = served.HOST_NAME.get(name, name)
+        try:
+            hand = config.env(host, environ=env)
+        except config.EnvConflict:  # an old name set alone: the settings' own start refuses it, not this look
+            continue
+        console = values.get(name, "")
+        try:
+            moved = bool(hand and console and _canon(name, hand) != _canon(name, console))
+        except served.Refused:  # a control character in the hand-set keys: its use refuses it, not this look
+            continue
+        if moved:
+            out.append(f"{host} (set in the environment)")
+    return tuple(out)
 
 
 def _pin(answer: served.Answer, env: Mapping[str, str]) -> dict[str, Any]:
@@ -250,8 +274,8 @@ def _mismatch(state: State, why_none: str = "") -> str:
         none = f"none is set by hand ({FINGERPRINT_ENV})" + (f" and {why_none}" if why_none else "")
         head = (f"no fingerprint is given: {none}, so nothing {console} serves is "
                 f"used: computed {state.computed}, given none")
-    if state.differs:
-        head += f"; differs from the last confirmed set: {', '.join(state.differs)}"
+    if state.moved:
+        head += f"; differs from the last confirmed set: {', '.join(state.moved)}"
     return f"{head}. {WHERE}"
 
 
@@ -317,7 +341,8 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     state.computed = served.fingerprint(values)
     state.pin = _pin(got.answer, env)
     confirmed = _load_json(store, CONFIRMED_ENTRY) or {}
-    state.differs = _differs(values, confirmed)
+    state.moved = _moved(values, confirmed)
+    state.differs = _overrides(values, env)
     if state.fingerprint_source != "tls-only" and state.computed not in state.given:
         raise served.Refused(_mismatch(state, why_none))
     _apply(values, env)
@@ -488,6 +513,9 @@ def _follow(state: State, env: MutableMapping[str, str], store: keystore.HostFil
     if state.fingerprint_source == "tls-only":  # at every start, also one that stays off
         where = "your own setting" if state.tls_from == "hand" else (state.dns or {}).get("name", "DNS")
         state.notices += (TLS_ONLY_NOTE.format(console=served.shown(state.console), where=where),)
+        if state.moved:  # nothing is compared here, and the set confirmed now replaces the old one (#867)
+            state.notices += (f"{', '.join(state.moved)} of the console's settings changed since the last "
+                              "confirmed set, and tls-only compares nothing",)
     return state
 
 
@@ -548,7 +576,7 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
 
 def info() -> dict[str, Any]:
     """bus_info's `settings` (RT-6.48 step 12): where the values came from, the console,
-    the computed and given fingerprints, which of the six differ from the confirmed set,
+    the computed and given fingerprints, which of the six a value set in the environment overrides (each with where it is set),
     which of the five others changed since the last start, the pin, and the reason."""
     s = _state
     join = {"join": hostjoin.info()}  # RT-6.51
@@ -559,6 +587,8 @@ def info() -> dict[str, Any]:
                            "computed": s.computed or None, "given": list(s.given),
                            "differs": None if s.differs is None else list(s.differs),
                            "changed": list(s.changed), "pin": s.pin or None}
+    if s.fingerprint_source == "tls-only" and s.moved:  # names only; with a fingerprint a matching change is the operator's
+        out["changed_since_confirmed"] = list(s.moved)
     if s.dns is not None:
         out["dns"] = s.dns
     if s.notices:

@@ -49,6 +49,8 @@ _CHOICE_NAMES = ("one", "two", "three", "four")
 _DONE = "white_check_mark"
 # The receipts of the 👑's server as reactions (ADR-007 step 3, amendment step 2).
 _RECEIPTS: dict[Mark, str] = {Mark.SEEN: "eyes", Mark.WAITS: "hourglass_flowing_sand"}
+# The mark on a post whose named agent is gone or not here (#893, RT-6.21): no agent to receipt it.
+_NOBODY = "ghost"
 
 # The custom status emoji (a shortcode) of each state.
 _STATUS: dict[StatusMark, str] = {
@@ -174,6 +176,12 @@ def is_done(emoji: str) -> bool:
 def receipt_reaction(mark: Mark) -> str:
     """The reaction (a shortcode) of a receipt: Mark.SEEN or Mark.WAITS."""
     return _RECEIPTS[mark]
+
+
+def nobody_reaction() -> str:
+    """The reaction (a shortcode) on a post that names an agent that is gone or not here (#893):
+    no receipt is coming for it."""
+    return _NOBODY
 
 
 def receipt_of(emoji: str) -> Mark | None:

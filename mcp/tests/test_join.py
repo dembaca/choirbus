@@ -165,6 +165,25 @@ def test_a_hand_set_home_wins_over_the_urls(tmp_path):
     assert env["CB_AGENT_HOMES"] == "mine" and hostjoin.info()["home_used"] is False
 
 
+def test_the_urls_home_is_only_a_default_a_project_names_its_own(tmp_path):
+    """RT-6.51 step 6 (#814): a project's CB_AGENT_HOMES wins over the URL's home; the join's
+    console, owner and fingerprint are not the project's to change, and the gate stays open."""
+    joined()
+    env = {"CB_AGENT_HOMES": "proj", "CB_NATS_HOMES": "lobby"}
+    assert boot(env, tmp_path).reason == "" and env["CB_AGENT_HOMES"] == "proj"
+    assert hostjoin.info()["home_used"] is False and hostjoin.state().owner == "alice"
+    assert "payments-dev" not in env["CB_NATS_HOMES"] and "proj" in env["CB_NATS_HOMES"]
+    assert hostjoin.info()["home"] == "payments-dev"   # recorded as the default only
+
+
+def test_a_url_without_a_home_stays_valid_and_sets_no_default(tmp_path):
+    """RT-6.51 step 6 (#814): no home in the URL, no default; the project's home runs."""
+    joined("https://console.example.org/join?owner=alice")
+    env = {"CB_AGENT_HOMES": "proj", "CB_NATS_HOMES": "lobby"}
+    assert boot(env, tmp_path).reason == "" and env["CB_AGENT_HOMES"] == "proj"
+    assert hostjoin.info()["home_used"] is False
+
+
 def serving(**extra: str) -> httpx.MockTransport:
     """The console's answer with more served values (not fingerprinted: CB_NATS_HOMES)."""
     def handle(request: httpx.Request) -> httpx.Response:
@@ -566,11 +585,14 @@ def test_the_command_logs_in_and_writes_the_approver_as_the_owner_on_yes():
     code, shown, out = command(["join", URL], "yes\n", w=world(realm, opened=opened))
     assert code == 0, out
     assert "Console:     https://console.example.org" in shown and "Home:        payments-dev" in shown
+    # RT-6.51 step 6 (#814): the URL's home is a default, not a grant, and says so
+    assert "payments-dev (only a default for checkouts that name none" in shown
+    assert "a project's own CB_AGENT_HOMES wins" in shown
     assert "TXT record _choirbus.console.example.org" in shown
     # the plain link and the code at the terminal; the browser gets the plain link only
     assert f"open {ISSUER}/device" in shown and "type the code WXYZ-ABCD" in shown
     assert opened == [f"{ISSUER}/device"] and "user_code=" not in shown
-    assert "Logged in as alice · console https://console.example.org · home payments-dev" in shown
+    assert "Logged in as alice · console https://console.example.org · home payments-dev (only a default" in shown
     assert f"Join URL: {URL}" in shown and "Owner, your login" not in shown
     data = json.loads(joinfile.file_path().read_text())
     assert data["url"] == URL and data["owner"] == "alice" and "fingerprint" not in data
@@ -851,11 +873,11 @@ def test_cb_host_is_still_known_so_it_is_refused_not_warned_as_a_typo(monkeypatc
         config.check()
 
 
-def test_cb_settings_url_alone_is_read_one_more_release_with_a_notice(tmp_path):
+def test_cb_settings_url_alone_is_still_read_with_a_notice(tmp_path):
     seen: list[str] = []
     state = boot({"CB_SETTINGS_URL": "https://console.example.org"}, tmp_path, transport=answering(seen))
     assert state.reason == "" and seen == ["https://console.example.org/settings/v1"]
-    line = ("CB_SETTINGS_URL is read only until 0.115.0, which removes it: run the join line "
+    line = ("CB_SETTINGS_URL is still read and a later release removes it: run the join line "
             "`/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) in your own shell, or set CB_JOIN_URL (ADR-028)")
     assert line in hookapi.start_notes()
     assert not [n for n in hookapi.start_notes() if "no join URL" in n]

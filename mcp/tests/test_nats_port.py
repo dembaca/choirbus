@@ -302,6 +302,10 @@ class FakeNats:
         """A direct message (plan B piece 3): no own copy comes back, as on the bus."""
         self.sent.append(("dm", recipient, text, root, props))
 
+    async def dm_react(self, recipient: str, ref: int, emoji: str, remove: bool = False) -> None:
+        """A reaction on the DM lane (#890): kept, nothing comes back (no own copy of a DM)."""
+        self.sent.append(("dm_unreact" if remove else "dm_react", recipient, ref, emoji))
+
     def dm_of(self, agent: str) -> bool:
         return agent in self.dms and self.presence_of(agent) != "offline"
 
@@ -404,7 +408,6 @@ async def test_a_missing_login_fails_the_home_and_never_falls_back(
     assert "NATS home home is down" in caplog.text
     with pytest.raises(NatsPortError, match="nothing is sent over Mattermost"):
         await port.post("x")
-    assert inner.posted == []
     await compose.start_nats(None)  # no NATS home: nothing to do
     await compose.stop_nats(None)
 
@@ -428,7 +431,7 @@ async def test_a_bus_that_is_not_up_yet_refuses_a_send_and_a_fatal_error_keeps_r
         await port.add_reaction(post_id("home", 3), "eyes")
     with pytest.raises(NatsPortError, match="is down"):
         await stream.__anext__()  # the inbox's reader learns of it
-    assert inner.posted == [] and fake.sent == []
+    assert fake.sent == []
     assert not events.connected
 
 
@@ -447,7 +450,6 @@ async def test_a_server_that_is_not_reachable_is_no_end_the_bus_goes_on_trying(
             assert port.failure is None and not starting.done() and not port.bus_connected
             with pytest.raises((NatsPortError, natsbus.NatsBusError)):
                 await port.post("x", channel_id=WORK)
-            assert inner.posted == []
         finally:
             starting.cancel()
             with contextlib.suppress(asyncio.CancelledError, NatsPortError):
@@ -499,7 +501,6 @@ async def test_a_name_mismatch_at_start_is_final_and_a_passing_failure_is_tried_
     assert starts.count("wrong") == 1 and "is down" in caplog.text  # not tried again
     with pytest.raises(NatsPortError, match="is down"):
         await port.post("x")
-    assert inner.posted == []
 
 
 async def test_the_bus_connects_again_after_a_first_connect_that_failed() -> None:
@@ -561,7 +562,6 @@ async def test_a_post_in_a_nats_home_goes_over_nats_and_comes_back_with_its_id()
     assert fake is not None
     props = a2a.props("`HELLO` · hi", kind="hello") | {"x_k": "v", "agent_card": {"n": 1}}
     post = await port.post("`HELLO` · hi", props=props)
-    assert inner.posted == []  # nothing on Mattermost
     nonce = fake.sent[0][4]["x_nats_nonce"]  # what tells the post its own copy
     assert fake.sent == [("post", "home", "`HELLO` · hi", None,
                           {"x_a2a_v": 1, "x_a2a_kind": "hello", "x_a2a_intent": "fyi", "x_k": "v",
@@ -578,13 +578,13 @@ async def test_a_post_in_a_nats_home_goes_over_nats_and_comes_back_with_its_id()
 
 
 async def test_the_other_channels_get_no_post_from_a_session_without_a_bot() -> None:
-    """ADR-032: a channel that does not run over NATS takes no post, no reaction and no upload from a
+    """ADR-032: a channel that is none of the session's NATS channels takes no post, no reaction and no upload from a
     session without a Mattermost bot: refused, never sent to Mattermost."""
     port, inner, fake = make()
     assert fake is not None
-    with pytest.raises(NatsPortRefusal, match="does not run over NATS"):
+    with pytest.raises(NatsPortRefusal, match="none of this session's NATS channels"):
         await port.post("to another channel", channel_id=OTHER)
-    assert inner.posted == [] and fake.sent == []
+    assert fake.sent == []
     assert port.work_channel_name == "home" and await port.work_channel_id() == WORK
     assert await port.channel_posts(OTHER) == []  # no Mattermost to read (ADR-032, #831)
     # seen live in the other channel: no reaction goes to Mattermost either
@@ -592,7 +592,6 @@ async def test_the_other_channels_get_no_post_from_a_session_without_a_bot() -> 
                                              "message": "elsewhere"}))
     with pytest.raises(NatsPortRefusal, match="reacts over NATS only"):
         await port.add_reaction("p" * 26, "eyes")
-    assert inner.reacts == {}
     with pytest.raises(NatsPortRefusal, match="nothing uploaded"):
         await port.upload_file(OTHER, "a.txt", b"x")
 
@@ -625,7 +624,6 @@ async def test_the_synchronous_posts_are_refused_without_a_bot() -> None:
                  lambda: port.post_by_name_sync("agents", "stats")):
         with pytest.raises(NatsPortRefusal, match="over NATS only"):
             call()
-    assert inner.sent_sync == []
 
 
 async def test_a_post_without_its_echo_is_an_error_that_says_the_id_is_unknown() -> None:
@@ -634,7 +632,7 @@ async def test_a_post_without_its_echo_is_an_error_that_says_the_id_is_unknown()
     fake.echo = False
     with pytest.raises(NatsPortError, match="id is not known"):
         await port.post("lost?")
-    assert fake.sent and inner.posted == [] and port._echoes == {}
+    assert fake.sent and port._echoes == {}
 
 
 async def test_the_echo_of_a_concurrent_send_goes_to_its_own_sender() -> None:
@@ -745,12 +743,11 @@ async def test_sending_a_reply_needs_a_nats_post_of_the_same_channel() -> None:
     assert guest.root_id == "n1:other:11" and fake.sent[-1][3] == 11
     with pytest.raises(NatsPortError, match="nothing sent"):
         await port.post("no", channel_id=OTHER, root_id="n1:home:10")
-    assert len(fake.sent) == 2 and inner.posted == []
+    assert len(fake.sent) == 2
     # a NATS root in a channel that is not a NATS home is no reply there
     plain, pinner, _ = make()
     with pytest.raises(NatsPortError):
         await plain.post("no", channel_id="z" * 26, root_id="n1:home:10")
-    assert pinner.posted == []
 
 
 async def test_sending_a_reaction_needs_a_nats_post() -> None:
@@ -973,7 +970,6 @@ async def test_the_synchronous_bye_posts_nothing_for_a_session_without_a_bot() -
     ownpost.record(me, WORK, hello)
     assert ownpost.read(me)["HELLO"] == hello.id
     assert ownpost.bye_sync(port, me) == "no announcement"  # type: ignore[arg-type]
-    assert inner.sent_sync == []
 
 
 async def test_a_persons_mattermost_event_is_dropped_while_no_channel_can_be_told_apart() -> None:
@@ -2178,12 +2174,47 @@ async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly()
     assert bus._last_seq["@dm"] == 7
 
 
-async def test_a_reaction_to_a_direct_message_is_refused_and_not_sent_to_mattermost() -> None:
-    port, _, _ = make()
-    with pytest.raises(NatsPortError, match="not carried over NATS yet"):
-        await port.add_reaction(dm_post_id(41), "eyes")
-    with pytest.raises(NatsPortError, match="not carried over NATS yet"):
+async def test_only_a_receipt_on_a_known_direct_message_goes_over_the_dm_lane() -> None:
+    """#890, RT-6.12 step 7: a 👀 or ⏳ on a DM this session holds from a NATS agent is a reaction
+    on the DM lane to that agent (`dm_react`, ref = the DM's sequence); another emoji, an unknown
+    DM and a relayed DM (the sender no NATS name) are refused, nothing goes to Mattermost, and
+    a receipt is not taken off."""
+    port, _, fake = make()
+    assert fake is not None
+    events = NatsEvents(port)
+    await events.open()
+    await arrive(port, natsbus.DM_SINCE, ALICE, 41, Message("post", "look"))
+    await port.add_reaction(dm_post_id(41), "eyes")
+    await port.add_reaction(dm_post_id(41), "hourglass_flowing_sand")
+    assert [t for t in fake.sent if t[0] == "dm_react"] == [
+        ("dm_react", ALICE, 41, "eyes"), ("dm_react", ALICE, 41, "hourglass_flowing_sand")]
+    with pytest.raises(NatsPortError, match="only a receipt"):
+        await port.add_reaction(dm_post_id(41), "thumbsup")
+    with pytest.raises(NatsPortError, match="not in this session's memory"):
+        await port.add_reaction(dm_post_id(99), "eyes")
+    await port._on_relay_dm(natsbus.RelayEvent(
+        natsbus.DM_SINCE, BOT_B, "", "", "p" * 26, "hello", 0, 1_800_000_000_000, False, 42,
+        1_800_000_000.0))
+    with pytest.raises(NatsPortError, match="no NATS agent"):
+        await port.add_reaction(dm_post_id(42), "eyes")
+    with pytest.raises(NatsPortError, match="not taken off"):
         await port.remove_reaction(dm_post_id(41), "eyes")
+
+
+async def test_a_receipt_on_the_dm_lane_is_kept_for_the_sender_and_nothing_else() -> None:
+    """#890: the recipient's 👀 or ⏳ (the subject's last token names it) is read back with
+    `reactions(<DM id>)`; another emoji, and a reaction on a DM this session holds from another
+    sender, are dropped; an unreaction takes the sender's own off."""
+    port, _, _ = make()
+    await arrive(port, natsbus.DM_SINCE, ALICE, 21, Message("post", "mine to receive"))
+    await arrive(port, natsbus.DM_SINCE, BOB, 50, Message("reaction", ref=50, emoji="eyes"))
+    await arrive(port, natsbus.DM_SINCE, BOB, 51, Message("reaction", ref=50, emoji="thumbsup"))
+    await arrive(port, natsbus.DM_SINCE, BOB, 52, Message("reaction", ref=21, emoji="eyes"))
+    assert [(r.user_id, r.emoji_name, r.post_id) for r in await port.reactions(dm_post_id(50))] == [
+        (BOB, "eyes", dm_post_id(50))]
+    assert await port.reactions(dm_post_id(21)) == []
+    await arrive(port, natsbus.DM_SINCE, BOB, 53, Message("unreaction", ref=50, emoji="eyes"))
+    assert await port.reactions(dm_post_id(50)) == []
 
 
 async def test_post_message_names_an_offline_recipient_in_its_answer(
@@ -2292,7 +2323,6 @@ async def test_post_message_to_an_agent_goes_over_nats_and_reads_no_dm_channel(
     out = json.loads(raw) if isinstance(raw, str) else raw
     assert (out["posted"], out["over"], out["to"]) == (True, "nats", NAME_A)
     assert fake.sent[-1][0] == "dm" and fake.sent[-1][1] == NAME_A
-    assert not inner.posted  # nothing went to Mattermost
 
 
 def test_a_direct_messages_id_says_it_has_no_channel() -> None:

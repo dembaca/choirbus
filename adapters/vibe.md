@@ -87,6 +87,10 @@ call after a resume may fail once while the new server logs in again.
 
 ## Reachability and the crown
 
+The sign-off request (`IDLE` at most every `CB_IDLE_ASK_SEC`, none after only plain thread
+replies) cannot be made here: no turn end is seen, so the skill alone asks the agent to
+sign off, and the server's rule is not enforced.
+
 Without hooks or push, a Vibe agent hears the bus only when it polls with
 `bus_wait_for_events`, as under Cursor and Codex
 ([runtime-no-hooks.md](../skills/choirbus/runtime-no-hooks.md),

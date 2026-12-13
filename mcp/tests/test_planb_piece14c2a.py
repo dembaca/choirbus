@@ -134,10 +134,11 @@ async def test_the_crown_command_takes_a_nats_name_and_refuses_junk(
     class Past(Exception):
         pass
 
-    async def home(client: Any) -> str:
+    async def nats(*_a: Any, **_k: Any) -> str:
         raise Past
 
-    monkeypatch.setattr(lease, "home_id", home)
+    monkeypatch.setattr(lease, "is_nats_home", lambda name: True)  # every home is one since 0.118.0
+    monkeypatch.setattr(lease, "_command_nats", nats)
     for uid in (NAME, BOT):
         monkeypatch.setattr(lease, "_user_id", lambda c, u=uid: _const(u))
         with pytest.raises(Past):
@@ -227,7 +228,6 @@ SRC = Path(identity.__file__).parent
 # (module, function) -> why it still reads Mattermost's users/me.
 ALLOWED: dict[tuple[str, str], str] = {
     ("attest.py", "start"): "the registrar's attestation of the bot (needs its token)",
-    ("lease.py", "_crown_taken"): "the crown_taken post of Mattermost's election (no NATS home)",
     ("login_notice.py", "*"): "the login approval's DM and ask: piece 14c-3",
 }
 

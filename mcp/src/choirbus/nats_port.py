@@ -148,6 +148,7 @@ from . import (
     records,
     session_file,
     startstage,
+    trust,
 )
 from . import requests as bridge_requests
 from .buserror import BusError, BusRuntimeError
@@ -173,6 +174,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_MEMORY = 2000  # posts kept per channel
 MAX_REACTIONS = 64  # distinct (emoji, sender) per post
+MAX_DM_RECEIPTS = 256  # direct messages whose receipts the sender keeps (_dm_reacts), the oldest forgotten
 MAX_QUEUE = 10_000  # events a subscriber or a merged stream holds
 MAX_UNHEARD_PEOPLE = 200  # a person's events kept while no inbox listens (#450)
 UNHEARD_PEOPLE_MS = 24 * 3600 * 1000  # and handed over at most a day after them
@@ -353,6 +355,8 @@ class BusLike(Protocol):
     async def dm(self, recipient: str, text: str, root: int | None = None,
                  props: dict[str, natsbus.Prop] | None = None) -> None: ...
 
+    async def dm_react(self, recipient: str, ref: int, emoji: str, remove: bool = False) -> None: ...
+
     def dm_of(self, agent: str) -> bool: ...
 
     def dm_lane_of(self, agent: str) -> bool: ...
@@ -400,7 +404,6 @@ class BusLike(Protocol):
 
     def bound_accounts(self) -> dict[str, str]: ...
 
-    def link_bot(self, bot_id: str, username: str = "") -> None: ...
 
     def bot_of(self, agent: str) -> str: ...
 
@@ -757,6 +760,10 @@ class NatsPort:
         self._posts: dict[str, OrderedDict[int, Post]] = {}  # channel -> seq -> post
         self._where: dict[int, str] = {}  # seq -> channel (stream sequences are global)
         self._reacts: dict[int, dict[tuple[str, str], int]] = {}  # seq -> (emoji, sender) -> ms
+        # The receipts (👀, ⏳) of the DMs this session sent, as their recipients put them (#890):
+        # DM sequence -> (emoji, recipient) -> ms. The sender does not learn its DM's sequence, so
+        # nothing here is checked against a sent DM: it is the recipient's word, a bounded memory.
+        self._dm_reacts: OrderedDict[int, dict[tuple[str, str], int]] = OrderedDict()
         # RT-6.11 step 8: each person's last answer to an open ask and how it came (CONSOLE or
         # CHAT), by (ask id, its time) -> anchor; at most MAX_ANSWERED_ASKS asks, held in memory
         # for the session's life. The ask's time keeps a new ask under a reused number apart.
@@ -954,14 +961,8 @@ class NatsPort:
     def _dm_on(self) -> bool:
         """Whether this home runs plan B's agent DMs over NATS (piece 3): always on (ADR-032),
         off while the switch (piece 1) is not there. Stated in every presence this agent
-        sends, and read on every send of a DM and every DM event; a switch that cannot be read
-        counts as off, so nothing leaves Mattermost by doubt."""
-        try:
-            return bool(self._s.home)
-        except Exception as exc:  # noqa: BLE001 — in doubt off: agent DMs stay on Mattermost
-            log.info("nats: the DM switch was not read (%s): agent DMs stay on Mattermost",
-                     type(exc).__name__)
-            return False
+        sends, and read on every send of a DM and every DM event."""
+        return bool(self._s.home)
 
     def settle_session(self, keep: bool, wait: float = 0.0) -> None:
         """Take the session's own part of the name, once (#163, RT-6.2 step 9): the kept one
@@ -1217,17 +1218,6 @@ class NatsPort:
         return [{"channel": f"~{h.channel}", "state": h.state, "by": h.by, "why": clean_why(h.why),
                  "since": (datetime.fromtimestamp(h.at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                            if h.at > 0 else None)} for h in self._closed(bus)]
-
-    def link_bot(self, bot_id: str, username: str = "") -> None:
-        """A bot registered after the bus started (plan B piece 14a): its presence names it from
-        the next one on (RT-6.37)."""
-        bus = self._bus
-        if bus is None:
-            return
-        bus.link_bot(bot_id, username)
-        soon = getattr(bus, "presence_soon", None)
-        if soon is not None:
-            soon()
 
     async def _bot_name(self) -> str:
         """The bot's username, for the presence (the name the operator console shows,
@@ -1504,8 +1494,10 @@ class NatsPort:
             self._closed_ids.add(lobby_id)
 
     async def _closed_channel(self, channel_id: str | None) -> bool:
-        """Whether this Mattermost channel id is a guest or the lobby switched on to NATS but
-        not reachable (piece 12): its reads are empty, Mattermost is not asked (fail closed)."""
+        """Whether this Mattermost channel id is the lobby's, switched on to NATS but not
+        reachable (piece 12): its reads are empty, Mattermost is not asked (fail closed). Only the
+        lobby has such an id (`CB_MM_CHANNEL_ID`): no session holds a bot, so a guest's Mattermost
+        id is known to none, and a post naming it is refused as none of the session's channels."""
         if not channel_id or not self._closed12:
             return False
         await self._closed_by_name()
@@ -1752,7 +1744,7 @@ class NatsPort:
                          "home": home if at_home else "", "guest": not at_home, "live": True, "until_ms": 0, "reachable": reachable,
                          "crown": reachable and bool(holder) and holder == name, "nats": True,
                          "background": _background_words(card),
-                         "stated": _stated(card)})
+                         "stated": _stated(card), **_silence(card)})
         return rows
 
     def home_named(self, channel_id: str) -> str:
@@ -2232,8 +2224,9 @@ class NatsPort:
             if root_id and parse_post_id(root_id):
                 raise NatsPortRefusal("a reply to a NATS post goes into its own NATS home, "
                                     "not into another channel: nothing sent")
-            raise NatsPortRefusal("this channel does not run over NATS, and a session without a Mattermost "
-                                  "bot posts nowhere else: nothing sent")
+            raise NatsPortRefusal("this is none of this session's NATS channels (a guest or the lobby is "
+                                  "named by its ~name, a Mattermost channel id reaches none of them), and a "
+                                  "session without a Mattermost bot posts nowhere else: nothing sent")
         kind = a2a.kind_of({"props": props or {}, "message": message})
         if file_ids and bool(name):
             # Plan B piece 8 (RT-6.33 step 5, #411): the files were uploaded by the agent's bridge
@@ -2523,9 +2516,9 @@ class NatsPort:
     async def add_reaction(self, post_id: str, emoji: str) -> None:
         got = parse_post_id(post_id)
         if got is None:
-            if parse_dm_id(post_id) is not None:
-                raise NatsPortRefusal("a reaction to a direct message is not carried over NATS yet: "
-                                    "answer the agent with a DM (post_message to=); nothing sent")
+            if (dm := parse_dm_id(post_id)) is not None:
+                await self._react_dm(dm, emoji)
+                return
             ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
                 # Plan B piece 7 (RT-6.42 step 13): over NATS naming the Mattermost post; the
@@ -2538,6 +2531,23 @@ class NatsPort:
         channel, seq = got
         self._home(channel)
         await self._require().react(channel, seq, emoji)
+
+    async def _react_dm(self, seq: int, emoji: str) -> None:
+        """A receipt (👀 or ⏳, #890, RT-6.12 step 7) on a direct message an agent sent this session:
+        a reaction on the DM lane to that agent, `<bus>.dm.<sender>.<this name>`. Only a receipt, only
+        for a DM this session holds from a NATS agent: a relayed DM's sender is a Mattermost bot, no
+        NATS name; any other reaction on a DM stays refused."""
+        held = self._posts.get(DM_SINCE)
+        post = held.get(seq) if held else None
+        if post is None:
+            raise NatsPortRefusal("that direct message is not in this session's memory: nothing sent")
+        if a2a.receipt_of(emoji) is None:
+            raise NatsPortRefusal("only a receipt (eyes or hourglass_flowing_sand) is carried on a direct message over NATS: "
+                                  "answer the agent with a DM (post_message to=); nothing sent")
+        if not is_nats_user(post.user_id):
+            raise NatsPortRefusal("the sender of that direct message is no NATS agent (a relayed one): "
+                                  "nothing sent")
+        await self._require().dm_react(post.user_id, seq, emoji)
 
     async def _mm_react_channel(self, post_id: str) -> str:
         """The NATS channel a reaction on the Mattermost post `post_id` names (#470): the reply's
@@ -2632,7 +2642,7 @@ class NatsPort:
         got = parse_post_id(post_id)
         if got is None:
             if parse_dm_id(post_id) is not None:
-                raise NatsPortRefusal("a reaction to a direct message is not carried over NATS yet: "
+                raise NatsPortRefusal("a receipt on a direct message is not taken off over NATS: "
                                     "there is none to take off; nothing sent")
             ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
@@ -2789,14 +2799,12 @@ class NatsPort:
             self._on_mm_reaction(ev, channel_id)
             return
         assert m.ref is not None and m.emoji is not None
+        if ch == DM_SINCE:
+            self._on_dm_reaction(ev)
+            return
         at = self._where.get(m.ref)
         if at is None:
             log.info("nats: a reaction to post %d in ~%s is ignored: the post is not known", m.ref, ch)
-            return
-        if at == DM_SINCE:
-            # A reaction to a DM is not carried yet (the transport's dm_react is unused): any name
-            # could react to another sender's DM on the one shared lane, so it is dropped.
-            log.debug("nats: a reaction to a direct message is dropped: not carried")
             return
         if at != ch:
             log.warning("nats: dropped a reaction of %s in ~%s: its post is in ~%s", ev.sender, ch, at)
@@ -2817,6 +2825,29 @@ class NatsPort:
         self._tell(ReactionEvent(
             Reaction(user_id=self._uid(ev.sender), post_id=post_id(ch, m.ref),
                      emoji_name=m.emoji, create_at=ms), channel_id))
+
+    def _on_dm_reaction(self, ev: Event) -> None:
+        """A receipt (👀 or ⏳, #890) the recipient of a DM this session sent put on it, delivered on
+        this session's DM lane as `<bus>.dm.<this name>.<recipient>`: the recipient is the subject's
+        last token, never the body's. Never another reaction (the lane has no channel, so any name
+        could otherwise react to any sequence), and never one on a DM this session holds from
+        another sender (that one is received here, not sent): dropped. Kept, bounded, for the
+        reads of that DM's id; not told as an event, nothing waits for it."""
+        m = ev.message
+        assert m.ref is not None and m.emoji is not None
+        if a2a.receipt_of(m.emoji) is None or m.ref in self._posts.get(DM_SINCE, {}):
+            log.debug("nats: a reaction to a direct message is dropped: no receipt for a DM sent here")
+            return
+        key = (m.emoji, ev.sender)
+        if m.kind == "unreaction":
+            self._dm_reacts.get(m.ref, {}).pop(key, None)
+            return
+        bucket = self._dm_reacts.setdefault(m.ref, {})
+        self._dm_reacts.move_to_end(m.ref)
+        while len(self._dm_reacts) > MAX_DM_RECEIPTS:
+            self._dm_reacts.popitem(last=False)
+        if key in bucket or len(bucket) < MAX_REACTIONS:
+            bucket[key] = int(ev.time * 1000)
 
     def _on_mm_reaction(self, ev: Event, channel_id: str) -> None:
         """Plan B piece 7 (RT-6.42 step 13): an agent's reaction on a Mattermost post (a
@@ -4283,6 +4314,9 @@ class NatsPort:
 
     async def reactions(self, post_id: str) -> list[Reaction]:
         got = parse_post_id(post_id)
+        if got is None and (dm := parse_dm_id(post_id)) is not None:
+            return [Reaction(user_id=sender, post_id=post_id, emoji_name=emoji, create_at=ms)
+                    for (emoji, sender), ms in sorted(self._dm_reacts.get(dm, {}).items(), key=lambda kv: kv[1])]
         if got is None:
             channel = self._mm_post_channel.get(post_id)
             if channel is not None:
@@ -4492,7 +4526,7 @@ class NatsPort:
 
     def _own_anchors(self) -> frozenset[str] | None:
         bus = self._bus if self._fatal is None else None
-        att = bus.attestation_of(bus.name) if bus is not None else None
+        att = self._pinned(bus.attestation_of(bus.name) if bus is not None else None)
         return frozenset(a for a, _ in att.trusted) if att is not None else None
 
     async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
@@ -4515,30 +4549,17 @@ class NatsPort:
     def _piece6(self, home: str) -> bool:
         """Whether the NATS home `home` runs plan B's asks over NATS (piece 6, RT-6.11):
         always on (ADR-032)."""
-        try:
-            return bool(home) and home in self._homes
-        except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
-            log.info("nats: the asks switch was not read (%s): the old path", type(exc).__name__)
-            return False
+        return bool(home) and home in self._homes
 
     def _piece7(self, channel: str) -> bool:
         """Whether replies to and reactions on people's posts in `channel`, one of this session's
-        NATS channels, go over NATS (plan B piece 7, RT-6.42 step 13): always on (ADR-032). A
-        switch that cannot be read counts as off: the old path."""
-        try:
-            return bool(channel) and channel in self._channels()
-        except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
-            log.info("nats: the replies switch was not read (%s): the old path", type(exc).__name__)
-            return False
+        NATS channels, go over NATS (plan B piece 7, RT-6.42 step 13): always on (ADR-032)."""
+        return bool(channel) and channel in self._channels()
 
     def _piece11(self, channel: str) -> bool:
         """Whether the channel takes its people from NATS alone (plan B piece 11, RT-6.42 step 12):
         always on (ADR-032)."""
-        try:
-            return bool(channel)
-        except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
-            log.info("nats: the people switch was not read (%s): the old path", type(exc).__name__)
-            return False
+        return bool(channel)
 
     def people_unheard(self) -> list[str]:
         """The bus's channels whose people this session does not hear now (plan B piece 11,
@@ -4562,17 +4583,27 @@ class NatsPort:
             return "the login service's attestation of this session (plan B piece 4)"
         return "none yet: no fresh attestation of this session from the login service (plan B piece 4)"
 
+    @staticmethod
+    def _pinned(att: Attestation | None) -> Attestation | None:
+        """The attestation as a pinned host reads it (ADR-024 point 1, RT-6.52): the pins alone
+        say who is trusted, so its `trusted` is the live pins, never the login service's list,
+        and nobody when the pin file cannot be read. An unpinned host: as attested."""
+        if att is None or not (state := trust.load()).pinned:
+            return att
+        return dataclasses.replace(att, trusted=tuple(sorted(state.trusted().items())))
+
     def own_attestation(self) -> Attestation | None:
         """This session's own fresh attestation by the login service (RT-6.41), None without
-        one or a bus; logs nothing (bus_info's `attestation` without a bot, #599)."""
+        one or a bus; logs nothing (bus_info's `attestation` without a bot, #599). On a pinned
+        host its trusted list is the pins' (`_pinned`)."""
         bus = self._live()
-        return bus.attestation_of(bus.name) if bus is not None and bus.name else None
+        return self._pinned(bus.attestation_of(bus.name) if bus is not None and bus.name else None)
 
     def _own_attestation(self) -> Attestation | None:
         """This session's own fresh attestation (RT-6.41), None without one; with piece 4 on,
         its absence is logged once, and its return."""
         bus = self._live()
-        att = bus.attestation_of(bus.name) if bus is not None else None
+        att = self._pinned(bus.attestation_of(bus.name) if bus is not None else None)
         if att is None and not self._own_missing:
             self._own_missing = True
             log.warning("plan B piece 4: no fresh attestation of this session from the login service: "
@@ -4932,13 +4963,8 @@ class NatsPort:
     # --- plan B piece 10: permission prompts by DM over the bridge (RT-6.13 step 7) -------
     def piece10(self) -> bool:
         """Whether this home relays tool permission prompts over the bridge (plan B piece 10,
-        RT-6.13 step 7): always on (ADR-032). A switch that cannot be read counts as off: the
-        old path, the Mattermost DM."""
-        try:
-            on = bool(self._s.home)
-        except Exception as exc:  # noqa: BLE001 — in doubt off; permission_undecided says so
-            log.info("nats: the permission switch was not read (%s)", type(exc).__name__)
-            return False
+        RT-6.13 step 7): always on (ADR-032)."""
+        on = bool(self._s.home)
         if on:
             self._piece10_seen = True
         return on
@@ -4989,6 +5015,8 @@ class NatsPort:
         anchors who approves by RT-6.42 step 9's rule (_person_approves: piece 4's attestation,
         else a fresh approver record). The caller also checks it is the very person the prompt
         went to. Never for UNBOUND, nobody without a bus or a fresh own attestation."""
+        if trust.pinned():
+            return False  # an unsigned verdict approves nothing on a pinned host (ADR-022 point 5)
         att = self._own_attestation()
         if att is None or anchor == natsbus.UNBOUND or not any(a == anchor for a, _ in att.trusted):
             return False
@@ -5185,6 +5213,11 @@ def _describe(exc: BaseException) -> str:
     if isinstance(exc, NatsBusError | LoginError | NatsPortError | ValueError):
         return f"{type(exc).__name__}: {exc}"
     return type(exc).__name__
+
+
+def _silence(card: natsbus.PresenceCard) -> dict[str, int]:
+    """The row's `silent` (#848): since when the agent shows no sign, 0 while it is alive."""
+    return {"silent": card.silent or 0}
 
 
 def _stated(card: natsbus.PresenceCard) -> dict[str, str]:

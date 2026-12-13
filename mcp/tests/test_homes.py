@@ -85,51 +85,6 @@ def test_a_status_without_a_home_names_none():
 
 # --- a crown per home (RT-6.6 steps 2-5) ---------------------------------------------------
 
-async def test_one_channel_elects_as_before(home):
-    """Parity: everyone's home is this channel; the older agent keeps the crown."""
-    home.agent(OLDER, "agent-old", 1000, "crown", "coordinator · working · y · ~agents")
-    assert await lease.command(home, "take") == (
-        "pending: @agent-old still holds the crown; it passes to you once released or expired")
-    await lease.command(home, "tick")
-    assert not lease.crown_held(BOT)
-    assert [r.username for r in await lease.roster(home)] == ["agent-old", "agent-me"]
-
-
-async def test_an_old_format_status_counts_everywhere(home):
-    """Parity (RISK-04): a status that names no home counts in this home's
-    election: its crown blocks a claim, and two crowns still yield to the older."""
-    home.agent(OLDER, "agent-old", 1000, "crown", "coordinator · working · y")
-    await lease.command(home, "tick")
-    assert not lease.crown_held(BOT)
-    _crown(home)
-    await lease.command(home, "tick")
-    assert not lease.crown_held(BOT)
-    assert (await lease.roster(home))[0] == RosterEntry("agent-old", "working",
-                                                        coordinator=True, crown=True)
-
-
-async def test_two_homes_keep_two_crowns(home):
-    """The older agent here holds the crown of its own home: no conflict, the
-    younger takes this home's crown and puts the bus part into its header
-    (RT-6.6 step 7)."""
-    home.agent(OLDER, "agent-b", 1000, "crown", "coordinator · working · y · ~team-b")
-    await lease.command(home, "tick")
-    assert lease.crown_held(BOT)
-    assert await lease.command(home, "who") == "agent-me"
-    assert home.header == lease.bus_line()
-
-
-async def test_a_member_whose_home_is_elsewhere_never_claims_the_crown(home):
-    """The oldest reachable member lives in another home: it counts neither
-    for this home's election nor as its coordinator; the oldest of this home
-    takes the free crown."""
-    home.agent(OLDER, "agent-b", 1000, "hammer_and_wrench", "working · y · ~team-b")
-    await lease.set_status(home, "working")
-    await lease.command(home, "tick")
-    assert lease.crown_held(BOT)
-    rows = await lease.roster(home)
-    assert [(r.username, r.coordinator) for r in rows] == [("agent-me", True)]
-
 
 async def test_an_ambassador_is_listed_with_its_homes_crown(home):
     """ADR-002: a guest holding its own home's crown is listed as "👑 of ~B",
@@ -241,16 +196,6 @@ async def _ticks(home) -> bool:
     return lease.crown_held(BOT)
 
 
-async def test_a_foreign_circle_in_the_home_blocks_every_automatic_claim(owned):
-    """RT-6.6 step 2: a reachable agent of another owner's circle: nobody is
-    crowned on its own, until it is gone."""
-    owned.agent(FAR, "agent-far", 500)
-    owned.descriptions[FAR] = CAROL
-    assert not await _ticks(owned)
-    owned.agent(FAR, "agent-far", 500, "zzz")  # idle: not reachable
-    assert await _ticks(owned)
-
-
 @pytest.mark.parametrize("why", ["unreadable", "no-account"])
 async def test_trusted_humans_not_resolved_keep_a_foreign_older_agent_from_standing(
         owned, monkeypatch, why):
@@ -308,48 +253,12 @@ async def test_a_short_outage_keeps_a_peer_standing(owned, monkeypatch):
     assert (await lease._election(owned, rows)).ids == []
 
 
-async def test_an_unbound_agent_is_skipped_for_a_bound_server(owned):
-    """RT-6.6 step 2: the unbound oldest agent (case 3 of ADR-007) is foreign;
-    the bound younger one claims."""
-    owned.agent(OLDER, "agent-unbound", 1000)
-    owned.descriptions[OLDER] = UNBOUND
-    assert await _ticks(owned)
-
-
 async def test_an_unbound_server_does_not_claim_beside_a_bound_agent(home):
     """RT-6.6 step 2: an unbound bot never claims while an agent with an owner is reachable."""
     home.trusted = {"h" * 26: "dembaca"}
     home.descriptions = {BOT: UNBOUND, YOUNGER: MINE}
     home.agent(YOUNGER, "agent-young", 3000)
     assert not await _ticks(home)
-
-
-async def test_an_unbound_server_claims_where_no_agent_has_an_owner(home):
-    """RT-6.6 step 2, parity: no reachable agent has an owner: everyone is a
-    peer, the oldest reachable claims as before, a younger one does not."""
-    home.trusted = {"h" * 26: "dembaca"}
-    home.descriptions = {BOT: UNBOUND, YOUNGER: UNBOUND}
-    home.agent(YOUNGER, "agent-young", 3000)
-    assert await _ticks(home)
-    lease._save_coord(BOT, 0, 0, 0)
-    home.agent(FAR, "agent-first", 100)
-    home.descriptions[FAR] = UNBOUND
-    assert not await _ticks(home)
-
-
-async def test_without_trusted_humans_the_oldest_claims_as_before(home):
-    """RT-6.6 step 2, parity (non-corral): no trusted humans, no owner split:
-    no peer can be told, so the election is unchanged, bound agents or not."""
-    home.descriptions = {BOT: MINE, OLDER: CAROL}
-    home.agent(YOUNGER, "agent-young", 3000)
-    assert await _ticks(home)
-    lease._save_coord(BOT, 0, 0, 0)
-    home.agent(OLDER, "agent-old", 1000)
-    assert not await _ticks(home)  # the oldest reachable claims, not this one
-
-
-async def test_a_bound_agent_alone_in_its_home_claims(owned):
-    assert await _ticks(owned)
 
 
 async def test_a_description_that_cannot_be_read_blocks_the_election(home):
@@ -360,23 +269,6 @@ async def test_a_description_that_cannot_be_read_blocks_the_election(home):
     home.descriptions = {BOT: UNBOUND}  # YOUNGER's description is missing: not readable
     home.agent(YOUNGER, "agent-young", 3000)
     assert not await _ticks(home)
-
-
-async def test_an_own_description_that_cannot_be_read_blocks_like_any_other(home):
-    """RT-6.6 step 2: with trusted humans the server's own description
-    unreadable (a rate limit for one tick) is no "unbound": an unbound oldest
-    bot must not claim beside a bound agent then (case 3); one tick missed is
-    all it costs. Without trusted humans: as before."""
-    home.trusted = {"h" * 26: "dembaca"}
-    home.descriptions = {YOUNGER: MINE}  # my own is missing: not readable
-    home.agent(YOUNGER, "agent-young", 3000)
-    assert not await _ticks(home)
-    home.descriptions[BOT] = UNBOUND  # readable again, and unbound: still no claim
-    assert not await _ticks(home)
-    home.trusted = {}  # none resolved now: in doubt the names last read hold (ADR-016)
-    assert not await _ticks(home)
-    owners.reset()  # none configured from the start (a session's list does not vanish)
-    assert await _ticks(home)
 
 
 async def test_a_bound_server_that_is_no_peer_of_a_reachable_bound_agent_does_not_claim(owned):
@@ -393,26 +285,6 @@ async def test_a_live_foreign_crown_alone_keeps_anyone_from_claiming_a_second(ho
     home.descriptions = {BOT: UNBOUND, FAR: UNBOUND}
     home.agent(FAR, "agent-far", 3000, "crown", "coordinator · working · x · ~agents")
     assert not await _ticks(home)
-
-
-async def test_an_explicit_take_is_allowed_beside_a_foreign_agent(owned):
-    """RT-6.6 step 4: `take` stays."""
-    owned.agent(FAR, "agent-far", 500)
-    owned.descriptions[FAR] = CAROL
-    assert await lease.command(owned, "take") == "taken"
-    assert lease.crown_held(BOT)
-
-
-async def test_two_crowns_an_unbound_holder_yields_to_a_bound_one(home):
-    """RT-6.6 step 2: the older keeps it only among peers; an unbound holder,
-    older or not, gives way to a bound holder."""
-    home.trusted = {"h" * 26: "dembaca"}
-    home.descriptions = {BOT: UNBOUND, OLDER: MINE}
-    home.agent(BOT, "agent-me", 500)  # older than the bound holder
-    home.agent(OLDER, "agent-bound", 1000, "crown", "coordinator · working · x · ~agents")
-    _crown(home)
-    await lease.command(home, "tick")
-    assert not lease.crown_held(BOT)
 
 
 async def test_two_crowns_a_bound_holder_keeps_it_against_an_unbound_one(home):

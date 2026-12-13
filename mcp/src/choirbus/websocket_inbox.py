@@ -19,6 +19,7 @@ from typing import Any
 
 from . import (a2a, askroute, asks, compose, departed, gate, identity, lease, mandate, ownpost, receipt,
                stats, unread, watermark)
+from .channel import broadcast
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
 from .homes import guest_ids, lobby_ids, watched_channel_ids
@@ -608,16 +609,19 @@ class WebSocketInbox:
                                  lobby=cid in self.lobby_channel_ids, replayed=event.replayed)
         await self._gate(queued, channel_type)
         await self._departed(queued)
-        if not edited:
-            # ADR-007 step 3, amendment step 2: the 👑's receipt owed, or a watch
-            # for the holder's (RT-6.12 step 7); a crown_taken naming this agent.
-            await self._receipt(queued, kind, channel_type)
+        # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
+        # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
+        # like a new post (#892).
+        await self._receipt(queued, kind, channel_type)
         await self._put(queued)
 
     async def _receipt(self, queued: ClassifiedEvent, kind: str, channel_type: str | None) -> None:
         """The receipt this agent owes for a live post, or the watch of the holder's (#813)."""
-        await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated),
-                              await self._in_own_thread(queued.post, kind), kind,
+        mine = await self._in_own_thread(queued.post, kind)
+        if kind not in ("mention", "dm") and not queued.guest and (
+                broadcast(queued.post.message) or queued.post.to == a2a.ALL):
+            kind = receipt.BROADCAST  # wakes every agent of the home and the lobby (RT-6.2 step 4), #893
+        await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated), mine, kind,
                               (channel_type or "").upper() in ("D", "G"))
 
     async def _in_own_thread(self, post: Post, kind: str) -> bool:
@@ -635,7 +639,6 @@ class WebSocketInbox:
                     and post.create_at > time.time() * 1000 - unread.DAY_MS)
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
-        receipt.heard(event.reaction)  # the holder's 👀 or ⏳ on a watched post
         await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via,
                                    answer_seq=event.answer_seq)
 
@@ -777,6 +780,15 @@ class WebSocketInbox:
         if event.kind != "reaction":  # a reaction is no post: it moves no mark
             self.handled(event.post)
 
+    async def _receipted_here(self, event: ClassifiedEvent) -> bool:
+        """This server owes the post a receipt anyway (#893): it names this agent, is a broadcast of
+        the home, or replies in a thread this agent posted in; then no 👻 says nobody will."""
+        post = event.post
+        home = not (event.guest or event.lobby)  # a broadcast is receipted in the home only (#893)
+        if event.kind == "mention" or (home and (broadcast(post.message) or post.to == a2a.ALL)):
+            return True
+        return await self._in_own_thread(post, event.kind)
+
     async def _departed(self, event: ClassifiedEvent) -> None:
         """RT-6.21: a mention of an agent that is gone or not in the channel.
         The one server that answers (the coordinator's) marks the event, which
@@ -795,8 +807,12 @@ class WebSocketInbox:
         event.not_here = departed.not_here(found)
         with contextlib.suppress(OSError):
             gate.mark_absent(me, post.id)  # the listener wakes for it (RT-6.2 step 4)
-        if tell:
-            task = asyncio.create_task(departed.tell(self.client, post, me, tell))
+        coros = [departed.tell(self.client, post, me, tell)] if tell else []
+        if not event.gated and not await self._receipted_here(event) and not await departed.names_present(
+                self.client, post, self._bot_username, identity.own_names(self.client)):
+            coros.append(departed.mark(self.client, post))  # #893: nobody receipts it
+        for coro in coros:
+            task = asyncio.create_task(coro)
             self._gate_tasks.add(task)
             task.add_done_callback(self._gate_tasks.discard)
 

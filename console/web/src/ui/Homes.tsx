@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
-import type { AgentCard, AgentsBy, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, Operator } from "../api/types"
+import type { AgentCard, AgentsBy, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import "./Homes.css"
 
@@ -483,6 +483,61 @@ export function agentCounts(cards: AgentCard[] | undefined): ((home: string) => 
   return (home) => by.get(bare(home)) ?? 0
 }
 
+/** The homes she belongs to without owning them (#927): name, owner and state, read-only. */
+export function MemberHomes({ member, names }: { member: MemberHome[]; names: Record<string, string> }) {
+  if (member.length === 0) return null
+  return (
+    <section className="homes-card" aria-label="Homes you belong to">
+      <div className="homes-card__head">
+        <div className="homes-card__title"><h2>Homes you belong to</h2></div>
+      </div>
+      <ul className="homes-list">
+        {member.map((m) => (
+          <li key={m.name} className="homes-row">
+            <span className="homes-row__name">{m.name}</span>
+            <span className="homes-note">owner {names[m.owner] ?? "unknown"}</span>
+            {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/** Her own agents that hold a credential now (#927): name, home and the time of the last credential,
+ * read-only. An empty list says "none signed in now", never "you have none". */
+export function MyAgents({ agents, now = Date.now() }: { agents: MyAgent[] | null; now?: number }) {
+  return (
+    <section className="homes-card" aria-label="Your agents">
+      <div className="homes-card__head">
+        <div className="homes-card__title">
+          <h2>Your agents</h2>
+          <span className="homes-card__sub">signed in now</span>
+        </div>
+      </div>
+      {agents === null ? <p className="homes-note homes-card__body">Loading…</p> : agents.length === 0
+        ? <p className="homes-note homes-card__body">None of your agents is signed in now.</p>
+        : <ul className="homes-list">
+          {agents.map((a) => (
+            <li key={a.name} className="homes-row">
+              <span className="homes-row__name">{a.name}</span>
+              <span className="homes-note">{a.home === "" ? "no home" : `home ${a.home}`}</span>
+              <span className="homes-note">{a.last_login > 0 ? `last credential ${ago(now - a.last_login * 1000)}` : "last credential unknown"}</span>
+            </li>
+          ))}
+        </ul>}
+    </section>
+  )
+}
+
+/** "3 min ago" for a span in milliseconds; seconds below a minute. */
+export function ago(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s} s ago`
+  const m = Math.round(s / 60)
+  return m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`
+}
+
 /** The "Your homes" card: the count line, "New home" (gone while creating is off, held back at
  * the limit), the create form behind it, and the rows. No hooks. */
 export function YourHomes({ data, newOpen, onNew, form, children }: {
@@ -527,7 +582,11 @@ function HomesPage({ api, me, cards, onAddAgent }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void
 }) {
   const on = me.homes !== false
+  // Administration has no action for anyone but the operators (#927): no tab for the others
+  const operator = me.operator !== false
   const [data, setData] = useState<HomesAnswer | null>(null)
+  const [mine, setMine] = useState<MyAgent[] | null>(null)
+  const [mineGone, setMineGone] = useState(false) // the login service has no such list yet
   const [error, setError] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [agentsDrafts, setAgentsDrafts] = useState<Record<string, AgentsDraft>>({})
@@ -546,6 +605,13 @@ function HomesPage({ api, me, cards, onAddAgent }: {
     }
   }, [api])
   useEffect(() => { if (on) void load() }, [on, load])
+  // her own agents: the operators read the Agents page; a person outside the group reads this list
+  useEffect(() => {
+    if (!on || operator) return
+    api.myAgents().then((list) => { if (list === null) setMineGone(true); else setMine(list) }).catch((e: unknown) => {
+      if (!(e instanceof SignedOutError)) setError(e instanceof Error ? e.message : String(e))
+    })
+  }, [on, operator, api])
 
   const act = useCallback((body: HomeAct) => {
     setError(null)
@@ -572,15 +638,15 @@ function HomesPage({ api, me, cards, onAddAgent }: {
         <div className="page-head__title">
           <h1>Homes</h1>
           <span className="page-head__sub">
-            {tab === "yours" ? "your homes, the offers to you, and how to add agents" : "what an administrator may do, and nothing more"}
+            {tab === "yours" ? "your homes, the homes you belong to, the offers to you, and how to add agents" : "what an administrator may do, and nothing more"}
           </span>
         </div>
-        {on && <Tabs tab={tab} onTab={setTab} />}
+        {on && operator && <Tabs tab={tab} onTab={setTab} />}
         {on && onAddAgent && (
           <button type="button" className="homes-primary" aria-label="Add agent" onClick={() => { onAddAgent("") }}>Add agent</button>
         )}
       </div>
-      {!on ? <p className="homes-note">{OFF_TEXT}</p> : tab === "administration" ? <div className="homes"><AdminLater /></div> : (
+      {!on ? <p className="homes-note">{OFF_TEXT}</p> : tab === "administration" && operator ? <div className="homes"><AdminLater /></div> : (
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
@@ -600,6 +666,8 @@ function HomesPage({ api, me, cards, onAddAgent }: {
               </HomeRow>
             ))}
           </YourHomes>
+          {data?.member && <MemberHomes member={data.member} names={data.names} />}
+          {!operator && !mineGone && <MyAgents agents={mine} />}
           <p className="homes-note">{ROOM_TEXT}</p>
         </div>
       )}

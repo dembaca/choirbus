@@ -60,7 +60,7 @@ def test_signoff_requested_once_per_turn(mm, run):
     and a line each for done, open, next."""
     mm.own_post("HELLO working on x")
     r = run(STOP)
-    assert r.blocked and "a headline `IDLE · <gist>`, then a line each for `**done:**`" in r.reason
+    assert r.blocked and "a headline `IDLE · <gist>` and a line each for `**done:**`" in r.reason and len(r.reason) < 800
     assert run(STOP).passed
 
 
@@ -113,12 +113,12 @@ def test_turn_woken_by_the_channel_needs_no_signoff(mm, run):
     assert run(STOP, **IN_PROJECT).passed
     assert run(PROMPT, stdin=json.dumps({"prompt": "fix the tests"})).code == 0
     r = run(STOP, **IN_PROJECT)
-    assert r.blocked and "still reach you through the channel" in r.reason
+    assert r.blocked and "Status due on the bus" in r.reason
     # Without a confirmed channel the tag proves nothing: sign off as usual.
     (run.state_dir / f"channel-{ME}.env").unlink()
     assert run(PROMPT, stdin=BUS_PROMPT).code == 0
     r = run(STOP, **IN_PROJECT)
-    assert r.blocked and "cannot reach you" in r.reason
+    assert r.blocked and "Status due on the bus" in r.reason
 
 
 def test_a_channel_tag_counts_only_under_the_plugin_s_name(mm, run):
@@ -139,7 +139,7 @@ def test_a_channel_tag_counts_only_under_the_plugin_s_name(mm, run):
     other = json.dumps({"prompt": '<channel source="plugin:my-agent-bus:x" kind="dm">hi</channel>'})
     assert run(PROMPT, stdin=other).code == 0
     r = run(STOP, **IN_PROJECT)
-    assert r.blocked and "still reach you through the channel" in r.reason
+    assert r.blocked and "Status due on the bus" in r.reason
 
 
 def test_the_turn_is_reported_before_anything_else(run):
@@ -397,6 +397,17 @@ def test_listener_wakes_on_a_dm(mm, run):
     r = run(LISTEN, "--until", str(until), CB_LISTEN_POLL_SEC="1", **IN_PROJECT)
     assert r.code == 0 and "wait_for_events(timeout_sec=1)" in r.stdout
     assert window(run)["ENDED"] == "event" and window(run)["UNTIL"] == str(until)
+
+
+def test_listener_exits_at_once_when_the_channel_is_confirmed(mm, run):
+    """RT-6.12 step 1: the channel was confirmed after the Stop hook asked for a listener (the race
+    with channel_ok): a listener that starts then has nothing to do and opens no window."""
+    mm.unread_dm(1)
+    run.state_dir.mkdir(parents=True, exist_ok=True)
+    (run.state_dir / f"channel-{ME}.env").write_text("CONFIRMED=1\n")
+    r = run(LISTEN, "--until", str(int(time.time()) + 30), CB_LISTEN_POLL_SEC="1", **IN_PROJECT)
+    assert r.code == 0 and "confirmed" in r.stdout and "wait_for_events" not in r.stdout
+    assert window(run) == {}
 
 
 OTHER = "z" * 26
@@ -860,13 +871,38 @@ def test_no_signoff_while_nothing_changed_since_the_idle(mm, run):
     f = run.state_dir / f"last-{ME}.env"
     f.write_text(f.read_text() + "DELIVERED=1\n")
     r = run(STOP, CB_LISTEN_SEC="0")
-    assert r.blocked and "posted or were sent something on the bus since your last IDLE" in r.reason
+    assert r.blocked and "something new came or went on the bus since your last IDLE" in r.reason
     run.state_dir.joinpath(f"turn-{ME}.env").unlink()
     last_post(run, "ACK · on it")
     assert run(STOP, CB_LISTEN_SEC="0").blocked
     run.state_dir.joinpath(f"turn-{ME}.env").unlink()
     last_post(run, "HELLO @agent-test")
     assert run(STOP, CB_LISTEN_SEC="0").blocked
+
+
+def test_plain_replies_after_an_idle_need_no_new_idle(mm, run):
+    """RT-6.2 step 2 (0.119.0, #869): DIRTY=0 (only plain replies in threads since the
+    last IDLE/BYE) asks for nothing; DIRTY=1 or a delivery after it does."""
+    last_post(run, "fine, merged")
+    f = run.state_dir / f"last-{ME}.env"
+    f.write_text(f.read_text() + "DIRTY=0\n")
+    assert run(STOP, CB_LISTEN_SEC="0").passed
+    f.write_text(f.read_text() + "DELIVERED=1\n")
+    assert run(STOP, CB_LISTEN_SEC="0").blocked
+
+
+def test_an_idle_is_asked_once_per_interval(mm, run):
+    """RT-6.2 step 2 (0.119.0, #869): the block marks IDLE_ASKED (POST /v1/idle-asked), so
+    the next turn end, with news again, asks nothing for CB_IDLE_ASK_SEC; 0 asks every time."""
+    last_post(run, "ACK · on it")
+    r = run(STOP, CB_LISTEN_SEC="0")
+    assert r.blocked
+    f = run.state_dir / f"last-{ME}.env"
+    assert "IDLE_ASKED=" in f.read_text()
+    run.state_dir.joinpath(f"turn-{ME}.env").unlink()
+    assert run(STOP, CB_LISTEN_SEC="0").passed
+    run.state_dir.joinpath(f"turn-{ME}.env").unlink(missing_ok=True)
+    assert run(STOP, CB_LISTEN_SEC="0", CB_IDLE_ASK_SEC="0").blocked
 
 
 # --- RT-6.2 step 2: a bus post without an answer in its thread ---------------
@@ -919,7 +955,7 @@ def test_answer_and_signoff_share_one_block(mm, run):
     unanswered(run, "d" * 26, "d" * 26, "e" * 26, "DM", "dembaca", dm=1)
     r = run(STOP, CB_LISTEN_SEC="0")
     assert r.blocked
-    assert r.reason.index(f"DM post {'d' * 26} by dembaca") < r.reason.index("Then: Before this turn ends")
+    assert r.reason.index(f"DM post {'d' * 26} by dembaca") < r.reason.index("Then: Status due on the bus")
     assert r.banner.splitlines()[0].startswith("\U0001F4AC") and "Signing off" in r.banner.splitlines()[1]
     assert run(STOP, CB_LISTEN_SEC="0").passed
 

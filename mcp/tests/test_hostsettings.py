@@ -120,7 +120,7 @@ def test_a_match_fills_the_names_not_set_by_hand(store):
     state = run(env, store, answering())
     assert state.reason == "" and hostsettings.gate() == "" and state.source == "console"
     assert {n: env[served.HOST_NAME.get(n, n)] for n in ALL} == ALL
-    assert state.differs is None and state.changed == ()  # the first start: nothing confirmed before
+    assert state.differs == () and state.moved is None and state.changed == ()  # nothing overridden; nothing confirmed before
     for name in (hostsettings.ANSWER_ENTRY, hostsettings.CONFIRMED_ENTRY):
         mode = stat.S_IMODE(os.stat(store.directory / name).st_mode)
         assert mode == 0o600, name
@@ -138,9 +138,11 @@ def test_one_of_the_six_changed_keeps_the_session_off_and_names_it(store):
     moved = dict(ALL, CB_NATS_URL="tls://elsewhere.example.org:4222")
     env = given()
     state = run(env, store, answering(body(moved)))
-    assert state.reason and state.differs == ("CB_NATS_URL",)
+    assert state.reason and state.moved == ("CB_NATS_URL",)
+    assert "differs from the last confirmed set: CB_NATS_URL" in state.reason  # the refusal says what moved
+    assert state.differs == ()  # a console that moved one is no override (#867)
     assert "CB_NATS_URL" not in env  # none of the served values is used
-    assert hostsettings.info()["differs"] == ["CB_NATS_URL"]
+    assert hostsettings.info()["differs"] == []
     # the cache is not read on a mismatch either: the console answered
     assert json.loads(store.load(hostsettings.CONFIRMED_ENTRY) or "")["fingerprint"] == FP
 
@@ -329,6 +331,53 @@ def test_the_pin_informs_and_blocks_nothing(store):
     assert state.pin["differs"] is False
     state = run(given(), store, answering(body(pin=None, pin_status="bad signature")))
     assert state.reason == "" and state.pin == {"status": "bad signature", "running": f"v{release.VERSION}"}
+
+
+def test_a_key_the_console_serves_for_the_first_time_is_no_override(store):
+    """#867: the console began to serve the record keys after a set was confirmed without them.
+    The host sets nothing, so `differs` stays empty; it named MM_REGISTRAR_KEYS before."""
+    before = {**ALL, served.KEYS: ""}
+    assert run(given(served.fingerprint(before)), store, answering(body(before))).reason == ""
+    state = run(given(), store, answering())  # now with the keys
+    assert state.reason == "" and state.moved == (served.KEYS,)
+    assert state.differs == () and hostsettings.info()["differs"] == []
+
+
+def test_a_value_set_in_the_environment_that_the_console_serves_otherwise_is_an_override(store):
+    """#867, RT-6.48 step 13: `differs` names the host's setting with where it is set; the hand-set
+    value stays, an empty hand-set value or a console that serves none is no override."""
+    env = given(CB_NATS_URL="tls://mine.example.org:4222", CB_RECORDS_URL=SIX["CB_RECORDS_URL"])
+    state = run(env, store, answering())
+    assert state.reason == "" and state.differs == ("CB_NATS_URL (set in the environment)",)
+    assert env["CB_NATS_URL"] == "tls://mine.example.org:4222"
+    assert hostsettings.info()["differs"] == ["CB_NATS_URL (set in the environment)"]
+    quiet = run(given(CB_NATS_URL="tls://mine.example.org:4222"), store, answering(body({**ALL, "CB_NATS_URL": ""})))
+    assert quiet.differs == ()  # the console serves none for it: nothing is overridden
+
+
+def test_under_tls_only_a_console_that_moved_since_the_confirmed_set_is_shown(store):
+    """#867 review: tls-only compares nothing and the set confirmed now replaces the old one, so
+    what moved shows in bus_info (names only, no values) and in a start notice."""
+    assert run(given("tls-only"), store, answering()).reason == ""
+    moved = dict(ALL, CB_NATS_URL="tls://elsewhere.example.org:4222")
+    state = run(given("tls-only"), store, answering(body(moved)))
+    assert state.reason == "" and state.moved == ("CB_NATS_URL",)
+    info = hostsettings.info()
+    assert info["changed_since_confirmed"] == ["CB_NATS_URL"] and "elsewhere" not in json.dumps(info)
+    assert any("CB_NATS_URL of the console's settings changed" in n for n in state.notices)
+
+
+def test_with_a_fingerprint_a_moved_console_is_not_a_second_signal(store):
+    assert run(given(), store, answering()).reason == ""
+    moved = dict(ALL, CB_NATS_URL="tls://elsewhere.example.org:4222")
+    assert run(given(served.fingerprint(moved)), store, answering(body(moved))).reason == ""
+    assert "changed_since_confirmed" not in hostsettings.info()
+
+
+def test_a_control_character_in_hand_set_keys_leaves_the_mismatch_reason_as_it_is(store):
+    env = given("0" * 64, CB_RECORD_SIGNERS="kid.key\x01")
+    state = run(env, store, answering())
+    assert "do not match the fingerprint" in state.reason and state.differs == ()
 
 
 def test_changed_names_the_five_that_moved_since_the_last_start_and_bus_info_shows_it(store, monkeypatch):

@@ -91,11 +91,11 @@ async def test_turn_end_drains_signs_off_then_goes_idle(api, unread_rows):
     # Stale counters: after MAX_DRAIN rounds the drain lets go.
     got = (await h.get(f"/v1/turn-end?push=1&drains={turnend.MAX_DRAIN}")).json()
     assert got["action"] == "signoff"
-    assert got["reason"].startswith("Before this turn ends: bus messages still wake you")
-    # RT-6.2 step 2: a headline, then a line each.
-    assert "a headline `IDLE · <gist>`, then a line each for `**done:**`" in got["reason"]
-    assert (await h.get("/v1/turn-end?push=0&drains=3")).json()["reason"].startswith(
-        "Before this turn ends: once you are idle")
+    # RT-6.2 step 2 (0.119.0): a few lines, a headline, then a line each, the same with or without push.
+    assert got["reason"].startswith("Status due on the bus, before you finish")
+    assert "a headline `IDLE · <gist>` and a line each for `**done:**`" in got["reason"]
+    assert len(got["reason"]) < 800 and "\n" not in got["reason"]
+    assert (await h.get("/v1/turn-end?push=0&drains=3")).json()["reason"] == got["reason"]
     unread_rows.clear()
     assert (await h.get("/v1/turn-end?push=1&signoff_asked=1")).json() == {"action": "idle"}
     # A turn the bus started needs no sign-off where the plugin wakes the agent.
@@ -107,6 +107,24 @@ async def test_turn_end_drains_signs_off_then_goes_idle(api, unread_rows):
     assert (await h.get("/v1/turn-end?push=1")).json() == {"action": "idle"}
     for bad in ("drains=x", "push=yes", "by_bus=2"):
         assert (await h.get(f"/v1/turn-end?{bad}")).status_code == 400
+
+
+async def test_turn_end_asks_for_an_idle_once_per_interval(api, unread_rows):
+    """RT-6.2 step 2 (0.119.0, #869): the request marks itself; for CB_IDLE_ASK_SEC no other,
+    and POST /v1/idle-asked marks it for the Stop hook, which decides from /v1/last-post."""
+    unread_rows.clear()
+    h = await api(FakeClient(posts=[post("b", "HELLO · agent-me", user=UID, at=2000)]))
+    ownpost.record(UID, "c", post_of({"id": "i" * 26, "message": "HELLO @agent-me", "create_at": 4000}))
+    assert (await h.get("/v1/last-post")).json()["signed_off"] is False
+    assert (await h.get("/v1/turn-end?push=1")).json()["action"] == "signoff"
+    assert (await h.get("/v1/turn-end?push=1")).json() == {"action": "idle"}
+    assert (await h.get("/v1/last-post")).json()["signed_off"] is True
+    rec = ownpost.read(UID)
+    rec["IDLE_ASKED"] = str(int(time.time()) - 1801)  # the interval is over
+    ownpost.path(UID).write_text("".join(f"{k}={v}\n" for k, v in rec.items()))
+    assert (await h.get("/v1/last-post")).json()["signed_off"] is False
+    assert (await h.post("/v1/idle-asked", json={})).json() == {"ok": True}
+    assert (await h.get("/v1/last-post")).json()["signed_off"] is True
 
 
 async def test_wake_says_what_the_listener_would(api, unread_rows, monkeypatch):

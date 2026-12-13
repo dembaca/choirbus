@@ -175,6 +175,7 @@ OTHER = frozenset({
     "CB_TIE", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",
     "CB_AUTO_FILE", "CB_AUTO_LOG", "CB_CREDS_FROM_FD", "CB_CROWN", "CB_CROWN_UNTIL",
     "CB_HOLD_FILE",
+    "CB_IDLE_ASK_SEC",  # #869 (0.119.0): at most one IDLE request per session in this many seconds
     "CB_HOOK_INPUT", "CB_INBOX", "CB_LISTENING",
     "CB_SIGNOFF", "CB_UPDATE",
 })

@@ -18,7 +18,7 @@ import pytest
 from test_crown_nats import (
     BOT, BOT_A, HOME, NAME_A, NAME_B, NAME_ME, PREFIX, TAG, World, _take, _three, _two, bot, claimant,
 )
-from test_lease import OLDER, UID, YOUNGER, _status_text, client, holds, me, mm  # noqa: F401 — fixtures
+from test_lease import OLDER, UID, _status_text, client, me, mm  # noqa: F401 — fixtures
 from test_stall import Client as StallClient
 from test_stall import post as stall_post
 
@@ -92,8 +92,6 @@ async def test_a_move_by_the_claim_order_posts_one_line_and_tells_the_new_holder
     assert len(_moved(posts)) == 1 and len(told) == 1  # once
 
 
-@pytest.mark.xfail(strict=True, reason="#848: over NATS the presence card has no silent state, so "
-                   "a move from a silent holder reads as 'claim order' (the Mattermost status told it)")
 async def test_the_crown_beat_tells_a_move_too(w: World, told: list[dict[str, Any]],
                                               monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 5 (the checks on every crown beat), point 2: the beat that first sees the view
@@ -101,7 +99,11 @@ async def test_the_crown_beat_tells_a_move_too(w: World, told: list[dict[str, An
     posts = _posts(monkeypatch, w.port)
     await _two(w, me_first=False)
     await w.tick()
-    bot(w.inner, BOT_A, "agent-a", 2000, tag=TAG[NAME_A], state="silent · no sign since 10:00Z")
+    bot(w.inner, BOT_A, "agent-a", 2000, tag=TAG[NAME_A])
+    # over NATS the presence card states the silence (#848): no status text does
+    silent = natsbus.PresenceCard(silent=int(time.time()) - 60)
+    monkeypatch.setattr(w.fake, "card_of", lambda n: silent if n == NAME_A else natsbus.PresenceCard(),
+                        raising=False)
     w.fake.claims[HOME][NAME_A] = (50, w.fake.server_now)
     await lease.nats_beat(w.port)  # type: ignore[arg-type]
     assert [p["message"] for p in _moved(posts)] == [f"{CROWN} moved from {NAME_A} to {NAME_ME}: silent"]
@@ -189,88 +191,6 @@ def _row(mm: Any, uid: str, name: str, created: int, emoji: str, text: str, **kw
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(lease, "_header_line", {})
-    monkeypatch.setattr(lease, "_look_at", 0.0)
-    monkeypatch.setattr(lease, "_vacant_at", 0.0)
-    monkeypatch.setattr(lease, "_holder_id", "")
-
-
-@pytest.mark.parametrize("old,why", [
-    (("crown", "coordinator · working · ~agents", -5), "lapsed"),
-    (("zzz", "silent · no sign since 10:00Z · ~agents", 600), "silent"),
-    (("zzz", "idle · until my human resumes · ~agents", 600), "idle"),
-])
-async def test_an_election_after_the_holder_went_posts_one_line_and_tells_the_new_holder(
-        mm: Any, client: Any, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
-        old: tuple[str, str, int], why: str) -> None:
-    """RT-6.6 steps 2 and 11, point 2: the holder's crown ran out (lapsed), it fell silent or 💤
-    idle; this agent's election is a move: one line, its event; the next tick posts nothing."""
-    posts = _posts(monkeypatch, client)
-    me(mm)
-    _status_text(mm, UID, "working · ~agents")
-    _row(mm, OLDER, "agent-old", 1000, "crown", "coordinator · working · ~agents")
-    await lease.command(client, "tick")
-    assert not holds()
-    emoji, text, expires = old
-    _row(mm, OLDER, "agent-old", 1000, emoji, text, expires_in=expires)
-    await lease.command(client, "tick")
-    assert holds()
-    assert [p["message"] for p in _moved(posts)] == [f"{CROWN} moved from agent-old to agent-me: {why}"]
-    assert [(e["to_me"], e["from"], e["why"]) for e in told] == [(True, "agent-old", why)]
-    await lease.command(client, "tick")
-    assert len(_moved(posts)) == 1 and len(told) == 1
-
-
-async def test_the_old_holder_in_a_mattermost_home_is_told_and_posts_nothing(
-        mm: Any, client: Any, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.6 step 11, point 2: this agent's crown ran out and another wears it at the next tick:
-    its event (to_me false); after its own release, none."""
-    posts = _posts(monkeypatch, client)
-    me(mm)
-    assert await lease.command(client, "take") == "taken"
-    await lease.command(client, "tick")
-    lease._save_coord(UID, int(time.time()) - 1, 0, 0)  # its crown ran out
-    _row(mm, OLDER, "agent-old", 1000, "crown", "coordinator · working · ~agents")
-    await lease.command(client, "tick")
-    assert [(e["to_me"], e["from"], e["to"], e["why"]) for e in told] == [(False, "agent-me", "agent-old", "lapsed")]
-    assert _moved(posts) == []
-
-
-async def test_after_its_own_release_the_old_holder_is_not_told(
-        mm: Any, client: Any, told: list[dict[str, Any]]) -> None:
-    me(mm)
-    assert await lease.command(client, "take") == "taken"
-    await lease.command(client, "tick")
-    assert await lease.command(client, "release") == "released"
-    _row(mm, OLDER, "agent-old", 1000, "crown", "coordinator · working · ~agents")
-    await lease.command(client, "tick")
-    assert told == []
-
-
-async def test_a_takeover_with_its_crown_taken_line_posts_no_second_line(
-        mm: Any, client: Any, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.6 step 10, point 2: the claim over a missing receipt is announced by crown_taken; no
-    crown_moved line follows, but this agent gets its event (why silent: no receipt in time)."""
-    posts = _posts(monkeypatch, client)
-    me(mm)
-    _status_text(mm, UID, "working · ~agents")
-    _row(mm, OLDER, "agent-old", 1000, "crown", f"coordinator · working · {lease.RECEIPT_MARK} · ~agents")
-    assert await lease.take_over(client, OLDER, "p" * 26)
-    assert [p["props"]["a2a"]["kind"] for p in posts] == [a2a.CROWN_TAKEN]
-    assert [(e["to_me"], e["from"], e["why"]) for e in told] == [(True, "agent-old", "silent")]
-
-
-async def test_a_slot_over_a_silent_holder_posts_only_its_crown_taken(
-        mm: Any, client: Any, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.6 steps 2 and 10: a slot over a silent holder posts crown_taken, so no crown_moved; a
-    slot over a holder whose status ran out posts crown_moved (why lapsed)."""
-    posts = _posts(monkeypatch, client)
-    me(mm)
-    _status_text(mm, UID, "working · ~agents")
-    _row(mm, OLDER, "agent-old", 1000, "zzz", "silent · no sign since 10:00Z · ~agents")
-    lease._holder_id, lease._look_at = OLDER, time.time() - 1
-    assert await lease.look(client)
-    assert [p["props"]["a2a"]["kind"] for p in posts] == [a2a.CROWN_TAKEN]
-    assert [(e["to_me"], e["why"]) for e in told] == [(True, "silent")]
 
 
 # --- told, never believed (point 2) --------------------------------------------------------------------
@@ -410,113 +330,6 @@ async def test_the_agent_handed_back_to_marks_its_take_once(w: World, told: list
 
 # --- point 3 in a Mattermost home (RT-6.6 step 4) -------------------------------------------------------
 
-def _mark(at: float) -> str:
-    return f"working · take pending until {time.strftime('%H:%M:%SZ', time.gmtime(at))} · ~agents"
-
-
-async def test_release_to_and_release_with_pending_takes_in_a_mattermost_home(mm: Any, client: Any) -> None:
-    """RT-6.6 step 4, point 3: release(to=) names the agent; a `to` that is no reachable member of
-    the home goes to the election; one pending take is named, two are not (a take mark's time is
-    when its server wrote it last, so the later mark may take first: the crown's review of
-    8fef8d30, finding 4), and neither is a `to` beside another pending take."""
-    me(mm)
-    _status_text(mm, UID, "working · ~agents")
-    _row(mm, YOUNGER, "agent-young", 3000, "hammer_and_wrench", "working · ~agents")
-    _row(mm, "t" * 26, "agent-t", 4000, "hammer_and_wrench", "working · ~agents")
-    assert await lease.command(client, "take") == "taken"
-    out = await lease.command(client, "release", "@agent-young")
-    assert out == "released, handed to @agent-young: it holds the crown once it takes it, otherwise the election decides"
-    lease._save_coord(UID, int(time.time()) + 600, 0, 0, lease._home[0])
-    now = time.time()
-    _status_text(mm, "t" * 26, _mark(now + 30))
-    assert await lease.command(client, "release") == ("released, handed to @agent-t: its take is pending, "
-                                                       "so the crown passes to it")
-    lease._save_coord(UID, int(time.time()) + 600, 0, 0, lease._home[0])
-    _status_text(mm, YOUNGER, _mark(now + 50))
-    several = "released" + lease._SEVERAL
-    assert await lease.command(client, "release") == several
-    lease._save_coord(UID, int(time.time()) + 600, 0, 0, lease._home[0])
-    assert await lease.command(client, "release", "agent-t") == several
-    lease._save_coord(UID, int(time.time()) + 600, 0, 0, lease._home[0])
-    assert await lease.command(client, "release", "agent-nobody") == (
-        "released; agent-nobody is no reachable member of this home that stands: the election decides")
-
-
-async def test_release_after_a_move_hands_back_in_a_mattermost_home(
-        mm: Any, client: Any, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Point 3, RT-6.6 step 4: this agent was elected after agent-old went 💤; agent-old is back
-    and reachable: release hands it back, the status shows `handed to agent-old until …`, and a
-    peer leaves the free crown to it meanwhile. 💤 again, it does not fit: the election decides."""
-    _posts(monkeypatch, client)
-    me(mm)
-    _status_text(mm, UID, "working · ~agents")
-    _row(mm, OLDER, "agent-old", 1000, "crown", "coordinator · working · ~agents")
-    await lease.command(client, "tick")
-    _row(mm, OLDER, "agent-old", 1000, "zzz", "idle · until my human resumes · ~agents")
-    await lease.command(client, "tick")
-    assert holds() and crownmove.came_from() == crownmove.Agent(OLDER, "agent-old")
-    _row(mm, OLDER, "agent-old", 1000, "hammer_and_wrench", "working · ~agents")
-    out = await lease.command(client, "release")
-    assert out == "released, handed to @agent-old: it held the crown before it moved to you and takes it back"
-    assert "handed to agent-old until " in mm.custom_status()["text"]
-    rows = lease._at_home(await lease._rows(client, lease._home[0], "agents"), "agents")
-    assert lease._handed_ids([dict(r, text=mm.custom_status()["text"]) if r["id"] == UID else r for r in rows],
-                             YOUNGER, "agents", time.time()) == [OLDER]
-    lease._save_coord(UID, int(time.time()) + 600, 0, 0, lease._home[0])
-    _row(mm, OLDER, "agent-old", 1000, "zzz", "idle · until my human resumes · ~agents")
-    assert await lease.command(client, "release") == "released"
-    assert "handed to" not in mm.custom_status()["text"]
-
-
-async def test_the_agent_handed_back_to_takes_it_in_a_mattermost_home(
-        mm: Any, client: Any, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
-    """Point 3: the crown moved from this agent to agent-old; agent-old's status hands it back to
-    agent-me: the tick takes it (as a take: no line). The same mark from another agent does not."""
-    posts = _posts(monkeypatch, client)
-    me(mm)
-    _status_text(mm, UID, "working · ~agents")
-    _row(mm, OLDER, "agent-old", 1000, "hammer_and_wrench", "working · ~agents")
-    hand = f"handed to agent-me until {time.strftime('%H:%M:%SZ', time.gmtime(time.time() + 300))}"
-    _row(mm, YOUNGER, "agent-young", 3000, "hammer_and_wrench", f"working · {hand} · ~agents")
-    await lease.command(client, "tick")
-    assert not holds()  # agent-young is no agent the crown moved to: nothing; agent-old is older
-    crownmove.saw(crownmove.Agent(UID, "agent-me"))
-    assert crownmove.lost(UID, crownmove.Agent(OLDER, "agent-old"))
-    _status_text(mm, OLDER, f"working · {hand} · ~agents")
-    await lease.command(client, "tick")
-    assert holds() and _moved(posts) == [] and crownmove.went_to() is None
-
-
-def _hand_rows(writer: str, writer_name: str, named: str, *, home: str = "agents") -> list[dict[str, Any]]:
-    until = time.strftime("%H:%M:%SZ", time.gmtime(time.time() + 300))
-    return [{"id": writer, "username": writer_name, "reachable": True, "home": home,
-             "text": f"working · handed to {named} until {until}"},
-            {"id": "n" * 26, "username": named, "reachable": True, "home": "agents", "text": "working"}]
-
-
-@pytest.mark.parametrize(("seen", "home", "why"), [
-    ("o" * 26, "agents", "a peer that never held the crown (the view saw another holder)"),
-    (None, "agents", "this server saw no holder yet"),
-    ("w" * 26, "guests", "a guest: its status names another home"),
-])
-def test_a_hand_mark_from_anyone_but_the_last_seen_holder_is_worth_nothing(
-        seen: str | None, home: str, why: str) -> None:
-    """fcae45's read of 8fef8d30 (point 3, RT-6.6 step 4): any agent can write `handed to <a
-    standing peer>` into its own status; a peer counts the mark only when its writer is the holder
-    its own view saw last, so a forged one keeps no free crown from the election."""
-    crownmove.reset()
-    if seen is not None:
-        crownmove.saw(crownmove.Agent(seen, "x"))
-    rows = _hand_rows("w" * 26, "agent-writer", "agent-named", home=home)
-    assert lease._handed_ids(rows, "u" * 26, "agents", time.time()) == [], why
-
-
-def test_a_hand_mark_from_the_last_seen_holder_counts() -> None:
-    crownmove.reset()
-    crownmove.saw(crownmove.Agent("w" * 26, "agent-writer"))
-    rows = _hand_rows("w" * 26, "agent-writer", "agent-named")
-    assert lease._handed_ids(rows, "u" * 26, "agents", time.time()) == ["n" * 26]
-
 
 def test_a_hand_mark_the_named_agent_does_not_take_ends_after_a_heartbeat_and_a_beat() -> None:
     """fcae45's read of 8fef8d30: the named agent takes at its next tick or not at all (a restart
@@ -527,22 +340,6 @@ def test_a_hand_mark_the_named_agent_does_not_take_ends_after_a_heartbeat_and_a_
     text = f"working · handed to agent-named until {time.strftime('%H:%M:%SZ', time.gmtime(now + span))}"
     assert lease._handed_shown(text, now) == "agent-named"
     assert lease._handed_shown(text, now + span + 1) == ""
-
-
-def test_a_hand_mark_counts_for_peers_only_in_its_first_crown_beat() -> None:
-    """The crown's review of 8fef8d30, finding 5 (point 3, RT-6.6 step 4): a peer leaves a free
-    crown to the agent a mark names only within the mark's first crown beat (from its start,
-    until − _hand_mark_sec); the named agent's server, which ticks every crown beat while it waits
-    for a hand-back, still takes it later in the mark's run."""
-    crownmove.reset()
-    crownmove.saw(crownmove.Agent("w" * 26, "agent-writer"))
-    now = time.time()
-    span = lease._hand_mark_sec()
-    rows = _hand_rows("w" * 26, "agent-writer", "agent-named")
-    old = time.strftime("%H:%M:%SZ", time.gmtime(now + span - lease.crown_beat_sec() - lease._TAKE_SKEW_SEC - 5))
-    rows[0]["text"] = f"working · handed to agent-named until {old}"
-    assert lease._handed_ids(rows, "u" * 26, "agents", now) == []
-    assert lease._handed_shown(rows[0]["text"], now) == "agent-named"  # its own server still takes it
 
 
 async def test_a_server_the_crown_moved_from_ticks_every_beat_for_a_while(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -612,28 +409,6 @@ async def test_a_hand_back_is_no_move_and_does_not_bounce(
     assert _moved(posts) == [] and len(told) == 1 and crownmove.came_from() is None
     out = await lease.command(w.port, "release")  # type: ignore[arg-type]
     assert out == "released" and w.fake.claim_marks[-1] == (False, "")
-
-
-@pytest.mark.parametrize(("standing", "waits"), [
-    (["n" * 26], False),            # the writer showed the crown emoji and was seen, but does not stand
-    (["w" * 26, "n" * 26], True),   # a releasing holder that stands: its hand-back counts
-])
-async def test_a_hand_mark_counts_only_when_its_writer_stands(
-        monkeypatch: pytest.MonkeyPatch, standing: list[str], waits: bool) -> None:
-    """fcae45's read of 0d9aa031: in a Mattermost home any agent showing the crown emoji can be the
-    holder seen last; its `handed to` mark keeps a free crown from the election only when the
-    writer stands for the crown as well as the agent it names (RT-6.6 step 4)."""
-    import types
-
-    crownmove.reset()
-    crownmove.saw(crownmove.Agent("w" * 26, "agent-writer"))
-
-    async def election(client: Any, rows: list[dict[str, Any]]) -> Any:
-        return types.SimpleNamespace(ids=standing)
-    monkeypatch.setattr(lease, "_election", election)
-    client = types.SimpleNamespace(work_channel_name="agents")
-    rows = _hand_rows("w" * 26, "agent-writer", "agent-named")
-    assert await lease._taker_waits(client, rows, "u" * 26) is waits  # type: ignore[arg-type]
 
 
 async def test_a_handover_taker_that_holds_is_the_holder_seen_last(monkeypatch: pytest.MonkeyPatch) -> None:

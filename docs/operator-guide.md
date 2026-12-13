@@ -909,9 +909,25 @@ steps in this order; each says how to check it.
    - The group membership mapper (claim `groups`, [chapter 3](#3-keycloak-everything-the-bus-needs-in-one-place))
      must write it into the access token of **both clients**, the bus's (`agent-bus`) and the
      console's (`choirbus-console`). A client without the mapper gives no group, and its logins
-     are refused after step 2.
+     are refused after step 3.
    - Check: decode a device-login token of a person in the group: `groups` names it.
-2. **The login service** ([its settings](../services/auth/README.md#configuration)):
+2. **The NATS server: the login service's publish rights**
+   ([`services/auth/nats-server.example.conf`](../services/auth/nats-server.example.conf), the only
+   rights change between 0.117.1 and 0.118.0). From 0.118.0 the login service publishes the identity
+   record (`<presence>.identity.<anchor>.v1`) and the anchor record (`<presence>.anchor.<anchor>.v1`).
+   - Add `presence.identity.*.v1` and `presence.anchor.*.v1` to the publish list of the NATS user the
+     login service connects as (`presence` is the example's prefix: use your own), and reload the server.
+     **Keep** the two subjects of 0.117.x, `presence.account.mattermost.*.v1` and
+     `presence.account.mattermost.*.auth.v1` (or `presence.account.mattermost.>`, which covers both; a
+     single `presence.account.mattermost.*` matches neither, since `*` is one token), until the bridge
+     and the hosts run 0.118.0, since a rollback to 0.117.0 needs them; remove them after that.
+   - **Without the rights every agent login is refused** (`identity record: not stored: context deadline
+     exceeded`, and the NATS server logs `Permissions Violation for Publish to "presence.anchor.<anchor>.v1"`).
+     The lab's first rollout of 0.118.0 failed on exactly this and was rolled back (#918).
+   - Check, after the login service's update (step 3): its log has no `not stored` for an identity
+     record, and the NATS server logs no `Permissions Violation for Publish` on `presence.identity` or
+     `presence.anchor`.
+3. **The login service** ([its settings](../services/auth/README.md#configuration)):
    - Set `CB_AUTH_MEMBER_GROUP` to that group, as the mapper writes it (with or without a
      leading `/`, the same rule as for the approvers' group). **Without it the login service
      does not start.**
@@ -926,7 +942,7 @@ steps in this order; each says how to check it.
      console's Homes page or is added to one.
    - Check: its log shows the start without a refusal; a person outside the group is refused
      with `login: not a member of the bus's group`.
-3. **The bridge** (chapter 6):
+4. **The bridge** (chapter 6):
    - Set `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, together with `CB_BRIDGE_MM_BOT_PREFIX` (the bridge
      refuses to start with the one and not the other). The setting is optional for the start, but
      the bridge proves which Mattermost account is which person with the token: **without it the
@@ -937,11 +953,10 @@ steps in this order; each says how to check it.
      `bridge_accounts` consumers are gone and can be deleted by hand.
    - Update it after the login service and before the console.
    - Check: a person's post in a home's channel reaches an agent with the person named, not `-`.
-4. **The record key and the settings' fingerprint** (chapter 10, step 4 to 7). Hosts that take
+5. **The record key and the settings' fingerprint** (chapter 10, step 4 to 7). Hosts that take
    their settings from the console check the bridge's signed records against `CB_RECORD_SIGNERS`,
    which the console serves from `CB_CONSOLE_SERVE_RECORD_SIGNERS`. If your console does not serve
-   the bridge's current key yet (a session's `bus_info.ask_mode.signed` stays `false`, and
-   `bus_info.settings.differs` names `MM_REGISTRAR_KEYS`, the old label of that list):
+   the bridge's current key yet (a session's `bus_info.ask_mode.signed` stays `false`):
    - take the public entry from the bridge's seed (`bridge-keygen`, chapter 6 step 3; the key id
      in the bridge's log is the check) and set it as `CB_CONSOLE_SERVE_RECORD_SIGNERS`;
    - the six values that decide whom a session believes include these keys, so the fingerprint
@@ -950,15 +965,15 @@ steps in this order; each says how to check it.
      remove the old record. At most two `v=cb1` records at a time: a third keeps every host that
      reads the record off the bus. Hosts with a fingerprint set by hand need the old and the new
      one, comma-separated, before the change.
-   - Check: `bus_info.settings.fingerprint_source` says `dns`, `settings.differs` is empty.
-5. **The console** after the bridge (chapter 8). It keeps serving `CB_MM_CHAT_URL`, `CB_MM_TEAM`,
+   - Check: `bus_info.settings.fingerprint_source` says `dns`, `settings.differs` is empty (no value set in the environment overrides a served one).
+6. **The console** after the bridge (chapter 8). It keeps serving `CB_MM_CHAT_URL`, `CB_MM_TEAM`,
    `CB_AGENT_LOBBY` and `CB_MM_BRIDGE_BOT`, so the served settings and the fingerprint
    do not change by this release.
    **It must serve `CB_RECORDS_URL`** (the bridge's address): since 0.118.0 a host reads a home's signed
    records (ask mode, mandate, crown, debug) from the bridge only, and a host without that address reads
    none, so the ask mode stays unsigned and the crown's mandate off. Check: the console's `/settings/v1`
    answer holds `CB_RECORDS_URL`, and a session's `bus_info.ask_mode.signed` is `true`.
-6. **The hosts:** update the plugin or the packages as the harness's adapter says
+7. **The hosts:** update the plugin or the packages as the harness's adapter says
    ([adapters](../adapters/)); restart the sessions. **Hosts at 0.118.0 together with the login
    service:** an older host loses the approver flag and the person binding, since the account
    records are gone. A host before 0.107.0 must not be left: piece 15 (the file ids in a
@@ -973,16 +988,16 @@ steps in this order; each says how to check it.
      registrar's `MM_REG_SECRET` and `MM_REGISTER_URL` are no longer needed (a session
      registers no bot), but are still read until the last Mattermost code of the host goes;
      remove them as well. A host before 0.118.0 keeps its settings and runs on, until 0.120.0
-     (step 2's record). `CB_MM_CHAT_URL` and `CB_MM_TEAM` are **ignored,
+     (step 3's record). `CB_MM_CHAT_URL` and `CB_MM_TEAM` are **ignored,
      not refused**: the console keeps serving them, and a host takes no chat address from them; a host
      set up by hand needs neither. `CB_MM_BRIDGE_BOT` is still read (it names the bot whose copies of the
      home the host drops).
    - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
      next step (`for_person`).
-7. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
+8. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
    on the console's Homes page or with `authd dir retire <home> --yes`. They leave every served
    list, and the bridge archives their channels. Check `authd dir ls`: none left.
-8. **Offboarding changes.** A person deactivated, made a guest or unbound only in Mattermost is
+9. **Offboarding changes.** A person deactivated, made a guest or unbound only in Mattermost is
    no longer refused at the next login. Disable them in Keycloak, or take them out of the member
    group (step 1) or out of the directory's homes; the [emergency
    brake](../services/auth/README.md#auth-callout-internalcallout) holds a person by identity. The

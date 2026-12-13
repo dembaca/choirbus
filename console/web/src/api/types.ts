@@ -121,10 +121,29 @@ export interface HomeRecord {
   purpose?: string
 }
 
+/** A home the person belongs to and neither owns nor is offered (#927): read-only, its owner's
+ * `sub` (the name is in `names`) and its state. */
+export interface MemberHome {
+  name: string
+  owner: string
+  state: "active" | "halted" | "retired"
+}
+
+/** One of her own agents that holds a credential now, `GET /v1/my-agents` (#927): the name
+ * of its credential, its home and when that credential was issued (Unix seconds, 0 when
+ * unknown): the last credential, not activity. */
+export interface MyAgent {
+  name: string
+  home: string
+  last_login: number
+}
+
 /** `GET /v1/homes`. */
 export interface HomesAnswer {
   owned: HomeRecord[]
   offered: HomeRecord[]
+  /** The homes she is a member of, read-only; absent from a login service before 0.119.0. */
+  member?: MemberHome[]
   names: Record<string, string>
   join: Record<string, JoinEntry>
   /** How many homes the person may hold, 0 when creating is off; absent from a login service
@@ -686,6 +705,9 @@ export interface ConsoleApi {
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
   /** `GET /v1/homes`: the person's homes, the offers to them and the join texts. */
   homes(): Promise<HomesAnswer>
+  /** `GET /v1/my-agents` (#927): her own agents that hold a credential now; null when the login
+   * service has no such route yet (an older one: the list is unavailable, no error). */
+  myAgents(): Promise<MyAgent[] | null>
   /** `POST /v1/homes/act`; throws an Error with the server's `error` text when refused. */
   homesAct(body: HomeAct): Promise<void>
 }

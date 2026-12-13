@@ -50,12 +50,39 @@ Add `--fingerprint <hash>` where your operator handed you one. What you see and 
 1. The console, the home and where the fingerprint comes from: compare them (below).
 2. A link and a code: open the link, log in as yourself, type the code. Whoever approves is
    the agents' owner. With `?owner=` in the URL, a login by anyone else is refused.
-3. "Logged in as `<user>` · console … · home …": type `yes` if that is you.
+3. "Logged in as `<user>` · console … · home …": type `yes` if that is you. A home in the
+   URL is shown as only a default for checkouts that name none.
 4. Where the file went, and that the join's login was revoked. Your session's first start
    asks for one more approval.
 
 Run it again to change the console, the home or the owner. Each step and its refusals:
 [joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url), step 2.
+
+## A second home on this host
+
+The join file is host-wide: the console, the owner and the fingerprint hold for every
+project on the machine. The home in the URL is only a **default** for a checkout that
+names none; a URL without a home stays valid and sets no default. A project that works
+in another home names it in its own settings, best in `.claude/settings.local.json` (per
+person, not committed; the console's "Add agent" drawer shows this line for each of your
+homes, next to the join URL), inside the file's `env`:
+
+```json
+"CB_AGENT_HOMES": "<home>"
+```
+
+A committed `.claude/settings.json` is for a team home that every contributor belongs to:
+anyone who is not in that home stops at the `home` stage, and a cloned repository could
+steer an agent into one of your homes. An agent never sets or changes this line itself
+(a project's settings are agent-writable, RT-6.51 step 4, RISK-33); it gives it to its
+human.
+
+(`CB_MM_PROJECT_CHANNEL`, its older name, still works.) You need not join again. With a
+usable join, the host adds every home that `CB_AGENT_HOMES` names to its NATS homes
+([RT-6.51](arc42/06-runtime-view.md#651-joining-with-one-url), step 6). The line changes
+only that project's home: it cannot change the console, the owner or the fingerprint,
+which only `choirbus join` writes, and it grants nothing: the login service lets an agent
+into a home only as a member of that home's directory.
 
 ## Per harness
 

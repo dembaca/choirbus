@@ -2527,6 +2527,17 @@ def test_the_card_carries_the_hello_post_and_the_capabilities_bounded() -> None:
     assert decode_presence(body) == "online"
 
 
+def test_the_card_carries_the_silence_as_the_last_sign() -> None:
+    """#848: `silent` is the epoch second of the last sign of an agent that shows none (the
+    silence rule), left out while it is alive; a bad value is dropped, never repaired."""
+    card = PresenceCard(silent=1_790_000_000)
+    body = encode_presence("online", BOT, card=card)
+    assert json.loads(body)["silent"] == 1_790_000_000 and decode_presence_card(body) == card
+    assert "silent" not in json.loads(encode_presence("online", BOT, card=PresenceCard()))
+    for bad in (True, "10:00Z", 1.5, 7, -1):
+        assert decode_presence_card(json.dumps({"v": 1, "status": "online", "silent": bad}).encode()).silent is None
+
+
 def test_the_presence_carries_the_card_and_older_readers_keep_reading_it() -> None:
     """RT-6.37: harness, model, task, branch and open asks ride the presence; the status,
     bot and name readers (and every older one: they read keys, never reject unknown ones)
@@ -3001,12 +3012,10 @@ async def _planb_rec(bus: NatsBus, ch: str, seq: int, t: float, body: bytes, cse
 
 
 async def test_a_plan_b_record_switches_its_pieces_on_for_a_granted_channel() -> None:
-    """RT-6.39 step 5: the record of a channel the bus has is read; one it has not gives nothing."""
+    """RT-6.39 step 5: the record of a channel the bus has is read."""
     bus, _ = _unit_bus()
     await _planb_rec(bus, "home", 1, T0, _planb_body())
-    await _planb_rec(bus, "elsewhere", 2, T0, _planb_body("elsewhere"))
-    assert bus.planb_pieces("home") == frozenset({1, 3})
-    assert bus.planb_pieces("elsewhere") == frozenset()
+    assert bus.planb_held("home") == frozenset({1, 3})
 
 
 @pytest.mark.parametrize("body", [
@@ -3019,7 +3028,7 @@ async def test_a_plan_b_record_that_does_not_decode_switches_nothing_on(body: by
     bus, _ = _unit_bus()
     await _planb_rec(bus, "home", 1, T0 - 10, _planb_body())
     await _planb_rec(bus, "home", 2, T0, body)
-    assert bus.planb_pieces("home") == frozenset()
+    assert bus.planb_held("home") == frozenset()
 
 
 async def test_an_older_plan_b_record_does_not_override_a_newer_one() -> None:
@@ -3027,26 +3036,26 @@ async def test_an_older_plan_b_record_does_not_override_a_newer_one() -> None:
     bus, _ = _unit_bus()
     await _planb_rec(bus, "home", 5, T0, _planb_body(pieces=(2,)))
     await _planb_rec(bus, "home", 4, T0 - 5, _planb_body(pieces=(7,)))
-    assert bus.planb_pieces("home") == frozenset({2})
+    assert bus.planb_held("home") == frozenset({2})
 
 
 async def test_a_plan_b_record_reads_on_while_the_replay_runs() -> None:
     """RT-6.39 step 5 (#244): after a consumer made anew the old record holds until the replay is complete."""
     bus, _ = _unit_bus()
     await _planb_rec(bus, "home", 5, T0, _planb_body())
-    assert bus.planb_pieces("home") == frozenset({1, 3})
+    assert bus.planb_held("home") == frozenset({1, 3})
 
     def mid_replay(sseq: int, cseq: int, t: float) -> str:  # pending 2: not caught up
         return f"$JS.ACK.PRESENCE.{bus.name}_presence.1.{sseq}.{cseq}.{int(t * 1e9)}.2"
 
     await bus._on_presence_msg(FakeMsg("presence.planb.elsewhere.v1", mid_replay(6, 1, T0 + 1), b"{}"))
-    assert not bus.synced and bus.planb_pieces("home") == frozenset({1, 3})  # before the replay
+    assert not bus.synced and bus.planb_held("home") == frozenset({1, 3})  # before the replay
     await _planb_rec(bus, "home", 5, T0, _planb_body(), cseq=2)  # replay done, with the record
-    assert bus.synced and bus.planb_pieces("home") == frozenset({1, 3})
+    assert bus.synced and bus.planb_held("home") == frozenset({1, 3})
     await bus._on_presence_msg(FakeMsg("presence.planb.elsewhere.v1", mid_replay(6, 1, T0 + 1), b"{}"))  # anew again
-    assert bus.planb_pieces("home") == frozenset({1, 3})
+    assert bus.planb_held("home") == frozenset({1, 3})
     await _planb_rec(bus, "elsewhere", 6, T0 + 1, b"{}", cseq=2)  # replay done, no record of home
-    assert bus.planb_pieces("home") == frozenset()
+    assert bus.planb_held("home") == frozenset()
 
 
 async def test_two_consumers_made_anew_in_a_row_keep_the_old_plan_b_records() -> None:
@@ -3060,7 +3069,7 @@ async def test_two_consumers_made_anew_in_a_row_keep_the_old_plan_b_records() ->
 
     await bus._on_presence_msg(FakeMsg("presence.planb.elsewhere.v1", mid(6, 1), _planb_body("elsewhere")))
     await bus._on_presence_msg(FakeMsg("presence.planb.elsewhere.v1", mid(6, 1), _planb_body("elsewhere")))  # anew again
-    assert bus.planb_pieces("home") == frozenset({1, 3})  # home's record not replayed yet in either
+    assert bus.planb_held("home") == frozenset({1, 3})  # home's record not replayed yet in either
 
 
 async def test_a_consumer_made_anew_forgets_the_plan_b_records() -> None:
@@ -3068,27 +3077,7 @@ async def test_a_consumer_made_anew_forgets_the_plan_b_records() -> None:
     bus, _ = _unit_bus()
     await _planb_rec(bus, "home", 5, T0, _planb_body())
     await _planb_rec(bus, "elsewhere", 6, T0 + 1, b"{}", cseq=1)  # delivery number 1 again
-    assert bus.planb_pieces("home") == frozenset()
-
-
-async def test_a_plan_b_record_older_than_two_republish_periods_counts_as_off() -> None:
-    """RT-6.39 step 5: the bus's server time bounds how long an unrenewed record is read."""
-    bus, _ = _unit_bus()
-    await _planb_rec(bus, "home", 1, T0, _planb_body())
-    await _planb_rec(bus, "elsewhere", 2, T0 + natsbus.PLANB_STALE_SEC - 1, _planb_body("elsewhere"))
-    assert bus.planb_pieces("home") == frozenset({1, 3})
-    await _planb_rec(bus, "elsewhere", 3, T0 + natsbus.PLANB_STALE_SEC, _planb_body("elsewhere"))
-    assert bus.planb_pieces("home") == frozenset()
-
-
-async def test_a_plan_b_record_reads_off_as_time_passes_without_a_message(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.39 step 5: the server time runs on by the monotonic clock between deliveries."""
-    bus, _ = _unit_bus()
-    await _planb_rec(bus, "home", 1, T0, _planb_body())
-    assert bus.planb_pieces("home") == frozenset({1, 3})
-    real = natsbus.time.monotonic()
-    monkeypatch.setattr(natsbus.time, "monotonic", lambda: real + natsbus.PLANB_STALE_SEC)
-    assert bus.planb_pieces("home") == frozenset()
+    assert bus.planb_held("home") == frozenset()
 
 
 def test_decode_planb_is_strict() -> None:

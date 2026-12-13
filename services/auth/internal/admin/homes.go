@@ -37,6 +37,7 @@ type homeStep func(ctx context.Context, c *directory.Channel, exists bool) (*den
 func (h *handler) homeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/homes", h.auth(anyPerson, h.createHome))
 	mux.HandleFunc("GET /v1/homes", h.auth(anyPerson, h.listHomes))
+	mux.HandleFunc("GET /v1/my-agents", h.auth(anyPerson, h.myAgents))
 	mux.HandleFunc("PUT /v1/homes/{name}/bridges", h.auth(anyPerson, h.homeBridges))
 	mux.HandleFunc("PUT /v1/homes/{name}/agents", h.auth(anyPerson, h.homeAgents))
 	mux.HandleFunc("PUT /v1/homes/{name}/purpose", h.auth(anyPerson, h.homePurpose))
@@ -260,22 +261,83 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		return
 	}
 	owned, offered := []directory.Channel{}, []directory.Channel{}
+	member := []memberHome{}
 	for _, c := range chs {
 		switch {
 		case c.Owner == id.Subject:
 			owned = append(owned, c)
 		case c.Offer != nil && c.Offer.To == id.Subject:
 			offered = append(offered, c)
+		case slices.Contains(c.Members, id.Subject):
+			member = append(member, memberHome{Name: c.Name, Owner: c.Owner, State: homeState(c)})
 		}
 	}
-	names, err := h.namesOf(r.Context(), slices.Concat(owned, offered))
+	// A member's row names only the owner (#927): the other members, the halt's and the
+	// retirement's people are not hers to read here, so those records go in no lookup.
+	known := slices.Concat(owned, offered)
+	for _, m := range member {
+		known = append(known, directory.Channel{Owner: m.Owner})
+	}
+	names, err := h.namesOf(r.Context(), known)
 	if err != nil {
 		h.storeError(w, err)
 		return
 	}
 	// limit and held let a page say "3 of 5"; limit 0: creating homes is off
-	reply(w, http.StatusOK, map[string]any{"owned": owned, "offered": offered, "names": names,
+	reply(w, http.StatusOK, map[string]any{"owned": owned, "offered": offered, "member": member, "names": names,
 		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject)})
+}
+
+// myAgentRow is one of the caller's own agents that holds a credential now (#927): the name its
+// credential carries, its home as attested, and when that credential was issued. Nothing of
+// the record's trusted anchors, channels or expiry.
+type myAgentRow struct {
+	Name      string `json:"name"`
+	Home      string `json:"home"`
+	LastLogin int64  `json:"last_login"` // Unix seconds, 0 when the record does not say
+}
+
+// myAgents lists the caller's own agents (#927, RT-6.50 step 4): the unexpired trust-index records whose owner
+// is the anchor of the verified token's `sub`, never another person's and never a parameter.
+// An agent only trusts her is no agent of hers. It lists the credentials held now (at most
+// 15 minutes old), so an empty list says "none signed in now", not "none".
+func (h *handler) myAgents(w http.ResponseWriter, r *http.Request, id token.Identity) {
+	who, _, ok, err := h.store.Identity(r.Context(), id.Subject)
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	rows := []myAgentRow{}
+	if ok && who.Anchor != "" {
+		recs, err := h.store.AgentsOf(r.Context(), who.Anchor, time.Now())
+		if err != nil {
+			h.storeError(w, err)
+			return
+		}
+		for _, a := range recs {
+			rows = append(rows, myAgentRow{Name: a.Agent, Home: a.Home, LastLogin: a.Iat})
+		}
+	}
+	reply(w, http.StatusOK, map[string]any{"agents": rows})
+}
+
+// homeState is "active", "halted" or "retired", as the home's record words it.
+func homeState(c directory.Channel) string {
+	closed, ok := c.Closed()
+	if !ok {
+		return "active"
+	}
+	state, _, _ := closed.Words()
+	return state
+}
+
+// memberHome is a home the caller belongs to and neither owns nor is offered (#927): its name,
+// its owner's sub and its state, read-only; nothing else of the record (no members, bindings,
+// chat ids, halt or offer).
+type memberHome struct {
+	Name  string `json:"name"`
+	Owner string `json:"owner"`
+	State string `json:"state"`
 }
 
 // namesOf maps every `sub` the records name (owner, members, the halt's,

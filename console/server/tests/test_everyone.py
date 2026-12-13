@@ -276,10 +276,14 @@ async def test_the_homes_list_is_the_persons_own_with_add_agents(secure: Console
     authd.answers[("GET", "/v1/homes")] = (200, {
         "owned": [{"name": "dev", "owner": "sub-pat", "members": ["sub-pat"]},
                   {"name": "old", "owner": "sub-pat", "retired": {"by": "sub-pat"}}],
-        "offered": [], "names": {"sub-pat": "pat"}}, {})
+        "offered": [], "member": [{"name": "team", "owner": "sub-eve", "state": "active"}],
+        "names": {"sub-pat": "pat", "sub-eve": "eve"}}, {})
     status, _h, body = await get(secure, "/v1/homes", cookie=cookie)
     doc = json.loads(body)
-    assert status == 200 and doc["names"] == {"sub-pat": "pat"}
+    assert status == 200 and doc["names"] == {"sub-pat": "pat", "sub-eve": "eve"}
+    # #927: the homes she belongs to pass as the login service answers, and get no join (not hers)
+    assert doc["member"] == [{"name": "team", "owner": "sub-eve", "state": "active"}]
+    assert "team" not in doc["join"]
     assert doc["join"]["dev"]["url"] == "https://console.example/bus/join/dev?owner=pat"
     assert doc["join"]["dev"]["record"] == "_choirbus.console.example"
     assert "old" not in doc["join"]                       # a retired home adds no agents
@@ -292,6 +296,39 @@ async def test_the_homes_list_is_the_persons_own_with_add_agents(secure: Console
     assert me["join"]["release"] is None and me["join"]["marketplace"] is None
     assert me["join"]["marketplace_name"] == "choirbus"
     assert "fingerprint" not in json.dumps(me)
+
+
+async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(secure: Console) -> None:
+    """#927 (RT-6.50 step 10): the console passes the login service's list for her token, cut to
+    name, home and last credential; nothing she sent chooses whose agents they are."""
+    cookie, authd = await homes_login(secure)
+    authd.answers[("GET", "/v1/my-agents")] = (200, {"agents": [
+        {"name": "agent-a", "home": "dev", "last_login": 1790000000, "owner": "pat.k", "trusted": ["x.k"]},
+        {"home": "dev"}, "junk"]}, {})
+    status, _h, body = await get(secure, "/v1/my-agents?owner=someone-else", cookie=cookie)
+    assert status == 200
+    assert json.loads(body) == {"agents": [{"name": "agent-a", "home": "dev", "last_login": 1790000000}]}
+    method, path, bearer, _m, _b = authd.calls[-1]
+    assert (method, path) == ("GET", "/v1/my-agents") and bearer.startswith("Bearer ")
+    assert "someone-else" not in repr(authd.calls)  # no query reaches the login service
+    authd.answers[("GET", "/v1/my-agents")] = (403, {"error": "no"}, {})
+    status, _h, body = await get(secure, "/v1/my-agents", cookie=cookie)
+    assert status == 403 and json.loads(body) == {"error": "no"}
+
+
+async def test_an_older_login_service_without_the_route_is_no_outage(secure: Console) -> None:
+    """#927: a login service before 0.119.0 answers the unknown route 404 in plain text; the
+    console passes a 404 on (the page shows no list and no banner), not a 502."""
+    cookie, _authd = await homes_login(secure)
+    secure.directory = homes.Directory(secure.settings, transport=httpx.MockTransport(
+        lambda request: httpx.Response(404, text="404 page not found\n")))
+    status, _h, body = await get(secure, "/v1/my-agents", cookie=cookie)
+    assert status == 404 and json.loads(body) == {"error": "not found"}
+
+
+async def test_my_agents_needs_a_login(secure: Console) -> None:
+    status, _h, _b = await get(secure, "/v1/my-agents")
+    assert status == 401
 
 
 async def test_each_act_goes_to_its_one_route(secure: Console) -> None:
