@@ -2,7 +2,10 @@
 # made-up names, no secret (ADR-033, point 11).
 secretMounts:
   initImage: example.invalid/shell@sha256:0000000000000000000000000000000000000000000000000000000000000000
+imagePullSecrets: []
 auth:
+  image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000001"}
+  bridgeNkey: UBRIDGEBRIDGEBRIDGEBRIDGEBRIDGEBRIDGEBRIDGEBRIDGEBRIDGEBRID
   natsUrl: tls://nats.example.test:4222
   account: BUS
   keycloak:
@@ -23,6 +26,8 @@ nats:
     xkey: XDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD
   tls:
     secretName: choirbus-nats-tls
+  reloader:
+    image: example.invalid/reloader@sha256:0000000000000000000000000000000000000000000000000000000000000002
 bridge:
   natsUrl: tls://nats.example.test:4222
   mattermost:
