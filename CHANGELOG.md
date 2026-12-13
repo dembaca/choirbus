@@ -8,7 +8,7 @@ before 0.5.0 are described in the git history.
 ### Added
 
 - **A host keeps the trust objects the carrier delivers, for `choirbus-trust receive --inbox`** (#817, slice 4b, RT-6.52 step 10b): the MCP server subscribes its home's `TRUST` consumer and keeps each strict envelope as a file in `trust-inbox` of the state directory (at most 256, 8 KiB each); it judges nothing and writes no pin file. `choirbus-trust receive --inbox [DIR]` judges them with the files' rules and removes them. A host before this release never reads the subject. Needs: 0.120.0 on the host that pins.
-- **The carrier for trusted people by invitation, in the login service** (#817, slice 4a, ADR-024, RT-6.52 step 10a): a stream `TRUST` (`CB_AUTH_TRUST_PREFIX`, default `trust`; 90 days, 64 messages per subject, 9 KiB per message, 64 MiB) for a person's signed trust objects on `<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`. A console login may publish there for the homes of its own agents and the homes it is a member of, from a fresh login only; no agent and not the bridge. An agent with a home gets a consumer `<agent>_trust` on it. Nothing publishes there yet: no host pins before the console's pages (slice 5). The example server configuration gains the stream's four JetStream rights; without them the login service starts with the carrier off.
+- **The carrier for trusted people by invitation, in the login service** (#817, slice 4a, ADR-024, RT-6.52 step 10a): a stream `TRUST` (`CB_AUTH_TRUST_PREFIX`, default `trust`; 90 days, 32 messages per subject, 8 KiB per message, 256 MiB) for a person's signed trust objects on `<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`. A console login may publish there for the homes of its own agents and the homes it is a member of, from a fresh login only; no agent and not the bridge. An agent with a home gets a consumer `<agent>_trust` on it. Nothing publishes or reads it yet: no host pins before the host's subscription and the console's pages (slices 4b and 5). The example server configuration gains the stream's four JetStream rights; without them the login service starts with the carrier off.
 
 ## 0.119.0
 
@@ -22,13 +22,6 @@ own home in `CB_AGENT_HOMES` in its settings (`docs/join.md`, "A second home on 
 the console's "Add agent" drawer shows that line for each own home next to the join URL. The join file's console,
 owner and fingerprint stay host-wide and no project setting reaches them; the login service still grants a home by
 directory membership alone.
-
-### Fixed
-
-- **A confirmed channel ends a running listener (RT-6.12 step 1).** A session that confirmed its channel check
-  (`channel_ok`) while a background listener ran kept it until its window ended. `channel_ok` now ends it and closes
-  its window (only a process that runs this plugin's `choirbus-listen.sh --until …` is signalled), a listener that starts after the
-  confirmation exits at once, and the Stop hook's reason says a listener is right exactly when no channel is confirmed.
 
 ### Added
 
@@ -85,6 +78,10 @@ directory membership alone.
   names an agent that is here. Not yet: a human's post with no crown holder to wake, the sender's own read of a DM's
   receipt (no tool returns a sent DM's id) and the bridge's translation of these reactions for a person's DM.
 
+- Timing tests of the login service no longer depend on the machine (#910): the burst's budget is apart from the callout timeout. Tests only.
+
+- Docs only: the upgrade to 0.118.0 names the nats publish rights the login service now needs (#918), and the ADR texts are cleaned of what is no longer true (#839).
+
 - The testrig's `coord-run` fails when any hard stop of the crown holder is not taken over within its deadline, not only when none is (#822, ADR-014 phase 4): 4 take-overs of 5 stops was a green CI step. The 30 s target at p95 stays a reported number.
 
 - Tests after 0.118.0 (#908): the assertions that the fake Mattermost chat was never called (it is no longer given to the port, so they held always) are gone; a case with the code `not_this_channel` and an unrelated text, and one with a forged copy from a bot that is not the record's, pin what they claimed. A post naming a Mattermost channel id that is none of the session's NATS channels (a guest's id is known to no session) is refused with a text that says so instead of "does not run over NATS".
@@ -116,6 +113,11 @@ directory membership alone.
   has vitest 3.2.7 and `tinypool` 2.1.2 by an `overrides` entry (the two critical alerts); `opencode` has `cross-spawn`
   7.1.2, `tar` 8.1.8, `glob` 15.0.3 and `minimatch` 11.0.13 by `overrides` (`npm audit`: 0 alerts, plugin tests and type
   check green). Two moderate alerts on `@vitest/mocker` stay in `console/web` until vitest 5 (a breaking step, #823).
+
+- **A confirmed channel ends a running listener (RT-6.12 step 1, #943).** A session that confirmed its channel check
+  (`channel_ok`) while a background listener ran kept it until its window ended. `channel_ok` now ends it and closes
+  its window (only a process that runs this plugin's `choirbus-listen.sh --until …` is signalled), a listener that starts after the
+  confirmation exits at once, and the Stop hook's reason says a listener is right exactly when no channel is confirmed.
 
 ## 0.118.0
 

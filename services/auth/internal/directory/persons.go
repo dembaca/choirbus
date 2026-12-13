@@ -152,7 +152,7 @@ func (p Persons) memberHomes(ctx context.Context, sub string) ([]string, error) 
 	}
 	var homes []string
 	for _, c := range all {
-		if checkChannel(c.Name) == nil && c.Halt == nil && c.Retired == nil && slices.Contains(c.Members, sub) {
+		if checkChannel(c.Name) == nil && c.Halt == nil && c.Retired == nil && !c.Public && slices.Contains(c.Members, sub) {
 			homes = append(homes, c.Name)
 		}
 	}

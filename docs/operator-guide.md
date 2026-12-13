@@ -77,9 +77,14 @@ public keys and file paths only. A test starts a server from it, so it does not 
    service starts with the ask cards off and makes the stream once a reload grants
    them. `TRUST` (the carrier of a person's signed trust objects to an agent's host,
    ADR-024, RT-6.52; `CB_AUTH_TRUST_PREFIX`, default `trust`) keeps at most 90 days,
-   64 messages per subject (`<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`,
-   so one subject per sender and home, the oldest of that sender discarded first),
-   9 KiB per message and 64 MiB in all; a stream that keeps more or longer is refused.
+   32 messages per subject (`<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`,
+   so one subject per sender and home, the oldest of that subject discarded first),
+   8 KiB per message and 256 MiB in all; a stream that keeps more or longer is refused.
+   **Watch its size** (`nats stream info TRUST`, above about 75 % of 256 MiB look at who
+   publishes): when it is full the oldest message of the whole stream goes, and a member of
+   many homes could push out another owner's removal that an absent host has not read yet;
+   with 32 messages of 8 KiB a sender and home fill 256 KiB, so about a thousand of them
+   would be needed.
    Its four rights in the example (`$JS.API.STREAM.CREATE.TRUST`, `.INFO.TRUST`,
    `$JS.API.CONSUMER.*.TRUST` and `.>`) are the ask cards' kind: without them the
    login service starts with the carrier off, grants no person a right to publish

@@ -41,8 +41,8 @@ func safe(name string) map[string]any {
 		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(64<<20), float64(20480), "file"
 	}
 	if name == TrustStream {
-		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(TrustMaxAge), float64(64), []any{"trust.>"}
-		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(64<<20), float64(9216), "file"
+		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(TrustMaxAge), float64(32), []any{"trust.>"}
+		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(256<<20), float64(8192), "file"
 	}
 	return g
 }
@@ -143,13 +143,13 @@ func TestCheckStream(t *testing.T) {
 		"ASKCARDS acknowledges":     {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["no_ack"] = false }), true},
 		"ASKCARDS allows purges":    {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["deny_purge"] = false }), true},
 		"ASKCARDS discards new":     {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["discard"] = "new" }), true},
-		// The trust objects (ADR-024): 90 days, 64 per subject, pinned as created.
+		// The trust objects (ADR-024): 90 days, 32 per subject, pinned as created.
 		"TRUST safe":             {TrustStream, safe(TrustStream), false},
 		"TRUST max_age 30 days":  {TrustStream, with(TrustStream, func(g map[string]any) { g["max_age"] = float64(30 * 24 * time.Hour) }), false},
 		"TRUST max_age 91 days":  {TrustStream, with(TrustStream, func(g map[string]any) { g["max_age"] = float64(91 * 24 * time.Hour) }), true},
 		"TRUST max_age none":     {TrustStream, with(TrustStream, func(g map[string]any) { g["max_age"] = float64(0) }), true},
 		"TRUST keeps 8":          {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msgs_per_subject"] = float64(8) }), false},
-		"TRUST keeps 65":         {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msgs_per_subject"] = float64(65) }), true},
+		"TRUST keeps 33":         {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msgs_per_subject"] = float64(33) }), true},
 		"TRUST keeps all":        {TrustStream, with(TrustStream, func(g map[string]any) { delete(g, "max_msgs_per_subject") }), true},
 		"TRUST larger messages":  {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msg_size"] = float64(65536) }), true},
 		"TRUST smaller messages": {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msg_size"] = float64(4096) }), true},

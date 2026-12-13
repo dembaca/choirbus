@@ -385,13 +385,13 @@ and a *group mapper* that writes the user's groups into the configured claim.
   (`the ask cards are off: …`) and its failures are the goal records'.
 
   The trust objects' carrier is a stream of its own (`TRUST` on `<trust>.>`,
-  ADR-024, RT-6.52: 90 days, 64 MiB, 9 KiB per message, 64 messages per subject, the
+  ADR-024, RT-6.52: 90 days, 256 MiB, 8 KiB per message, 32 messages per subject, the
   oldest discarded; a stream that keeps more per subject or longer is refused). A
   console login publishes on `<trust>.<home>.<own anchor>` in the homes of its own
   agents (the trust index's owner) and on `<trust>.in.<home>.<own anchor>` in the
   homes whose directory record names it a member (no public channel, no halted or
   retired home), only from the fresh login of the answer right (RT-6.43 step 2), and
-  only while the stream is there. No agent and not the bridge publishes there; an
+  only while the stream is there. The stream's total is the one bound of a member's flood (RT-6.52 step 10a: watch it, `nats stream info TRUST`). No agent and not the bridge publishes there; an
   agent reads its home's two subjects through its own consumer
   (`<agent>_trust`, from the start of the stream). Its four rights, its start, its
   lines (`the trust objects are off: …`) and its failures are the ask cards'.

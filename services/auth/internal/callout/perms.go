@@ -146,3 +146,12 @@ func (s Subjects) permissions(agent, owner, home string, channels []string) jwt.
 func denyGoals(p *jwt.Permissions, agent string) {
 	p.Sub.Deny.Add(DeliverPrefix + "." + agent + ".goals")
 }
+
+// denyTrust denies the subscription on the agent's trust deliver subject (ADR-024, RT-6.52 step
+// 10a) when its login did not make or check its trust consumer for its current home: the TRUST
+// rights lost, no answer, the carrier off, or no home. A trust consumer that login could not
+// remove or update may still carry another home's objects, and the agent's deliver.<agent>.> right
+// would otherwise read them, as for denyGoals.
+func denyTrust(p *jwt.Permissions, agent string) {
+	p.Sub.Deny.Add(DeliverPrefix + "." + agent + ".trust")
+}

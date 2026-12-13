@@ -803,7 +803,11 @@ func (r *reconcile) ensureOthers(ctx context.Context) (bool, error) {
 			}
 			if w.trust { // a missing right on TRUST does not fail the login (ADR-024)
 				return m.trustSoft(ctx, r.agent, func(ctx context.Context) error {
-					return m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
+					err := m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
+					if v := verifiedOf(ctx); v != nil {
+						v.Trust = err == nil
+					}
+					return err
 				})
 			}
 			return m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
@@ -943,6 +947,13 @@ func (m *Manager) updateFilters(ctx context.Context, w spec, agent string, ci *c
 	return false
 }
 
+// startsOver says whether a new session of the agent's name makes this consumer anew: the presence
+// one and those that read last per subject or from the stream's start again (the goals, the trust
+// objects).
+func (w spec) startsOver(freshSession bool) bool {
+	return (w.presence || w.goals || w.trust) && freshSession
+}
+
 func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owner owned, chans []string, starts map[string]uint64,
 	stamp string, freshSession bool) error {
 	if err := ctx.Err(); err != nil {
@@ -956,8 +967,9 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	seq, restart := starts[key]
 	restart = restart && key != ""
 	// A new session of the same name starts over both: the presence replay and the
-	// home's goal record, which is kept last per subject too (RT-6.46 step 4).
-	fresh := (w.presence || w.goals) && freshSession
+	// home's goal record, which is kept last per subject too (RT-6.46 step 4), and the home's
+	// trust objects, read from the stream's start again (ADR-024).
+	fresh := w.startsOver(freshSession)
 	ci, err := m.info(ctx, w.stream, w.name)
 	if err != nil {
 		return err

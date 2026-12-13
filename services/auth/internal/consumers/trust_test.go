@@ -13,7 +13,7 @@ import (
 )
 
 // The TRUST stream's creation request says what ADR-024 says: its own subjects,
-// file storage, 90 days, 64 per subject, 9216 bytes a message, 64 MiB with the
+// file storage, 90 days, 32 per subject, 8192 bytes a message, 256 MiB with the
 // oldest discarded.
 func TestTheTrustStreamDefinition(t *testing.T) {
 	var got map[string]any
@@ -22,8 +22,8 @@ func TestTheTrustStreamDefinition(t *testing.T) {
 	}
 	for k, want := range map[string]any{
 		"name": "TRUST", "storage": "file", "retention": "limits", "discard": "old", "no_ack": true,
-		"max_age": float64(90 * 24 * time.Hour), "max_bytes": float64(64 << 20), "max_msg_size": float64(9216),
-		"max_msgs_per_subject": float64(64), "num_replicas": float64(1), "deny_delete": true, "deny_purge": true,
+		"max_age": float64(90 * 24 * time.Hour), "max_bytes": float64(256 << 20), "max_msg_size": float64(8192),
+		"max_msgs_per_subject": float64(32), "num_replicas": float64(1), "deny_delete": true, "deny_purge": true,
 	} {
 		if got[k] != want {
 			t.Errorf("%s = %v, want %v", k, got[k], want)
@@ -108,7 +108,7 @@ func TestTheTrustStreamIsMadeAndAnUnsafeOneRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := info.Config
-	if c.MaxAge != TrustMaxAge || c.MaxMsgsPerSubject != 64 || c.MaxMsgSize != 9216 || c.MaxBytes != 64<<20 ||
+	if c.MaxAge != TrustMaxAge || c.MaxMsgsPerSubject != 32 || c.MaxMsgSize != 8192 || c.MaxBytes != 256<<20 ||
 		c.Storage != nats.FileStorage || !slices.Equal(c.Subjects, []string{"trust.>"}) {
 		t.Errorf("TRUST made with %+v", c)
 	}
