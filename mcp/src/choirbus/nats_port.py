@@ -1752,8 +1752,7 @@ class NatsPort:
                          "home": home if at_home else "", "guest": not at_home, "live": True, "until_ms": 0, "reachable": reachable,
                          "crown": reachable and bool(holder) and holder == name, "nats": True,
                          "background": _background_words(card),
-                         "silent": card.silent or 0,  # #848: since when it shows no sign, 0 alive
-                         "stated": _stated(card)})
+                         "stated": _stated(card), **_silence(card)})
         return rows
 
     def home_named(self, channel_id: str) -> str:
@@ -5186,6 +5185,11 @@ def _describe(exc: BaseException) -> str:
     if isinstance(exc, NatsBusError | LoginError | NatsPortError | ValueError):
         return f"{type(exc).__name__}: {exc}"
     return type(exc).__name__
+
+
+def _silence(card: natsbus.PresenceCard) -> dict[str, int]:
+    """The row's `silent` (#848): since when the agent shows no sign, 0 while it is alive."""
+    return {"silent": card.silent or 0}
 
 
 def _stated(card: natsbus.PresenceCard) -> dict[str, str]:
