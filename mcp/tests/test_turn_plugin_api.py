@@ -8,7 +8,7 @@ import time
 import httpx
 import pytest
 
-from choirbus import hookapi, lease, ownpost, release, session_file, stall, turnend, unread
+from choirbus import hookapi, identity, lease, ownpost, release, session_file, stall, turnend, unread
 from choirbus.client import post_of
 from choirbus.model import UnreadChannel
 
@@ -52,18 +52,25 @@ async def api():
         await a.close()
 
 
+@pytest.fixture(autouse=True)
+def _the_session_has_its_name(monkeypatch):
+    """The key of a session is its NATS name (ADR-032): this file's fake client has one, UID."""
+    monkeypatch.setattr(identity, "nats_name", lambda client: UID)
+
+
 @pytest.fixture
 def unread_rows(monkeypatch):
     rows = []
 
-    async def channels(client, watched):
+    def queued():
+        # what waits in the inbox's queue (hookapi.queued, #812): the count of a session over NATS
         return [unread.Pending(UnreadChannel(cid), n, []) for cid, n in rows]
 
     async def detail(client, got):
         return [{"id": r.channel.channel_id, "type": "O", "pending": r.waiting,
                  "fyi": 1 if r.channel.channel_id == "chan" else 0} for r in got]
 
-    monkeypatch.setattr(unread, "channels", channels)
+    monkeypatch.setattr(hookapi, "queued", queued)
     monkeypatch.setattr(unread, "detail", detail)
     return rows
 
@@ -138,7 +145,7 @@ async def test_wake_says_what_the_listener_would(api, unread_rows, monkeypatch):
     assert got["reason"] == "digest" and "1 post(s) in the work channel since" in got["text"]
     monkeypatch.setenv("CB_LISTEN_DIGEST_SEC", "1800")
     # Named, or for all agents: at once; gated: never at once.
-    client.posts = [post("n", "@agent-me. please look", at=now - 1000), mine]
+    client.posts = [post("n", f"@{UID}. please look", at=now - 1000), mine]
     assert (await h.get(f"/v1/wake?since={since}&until={until}")).json()["reason"] == "addressed"
     (d / f"gate-{UID}.env").write_text(f"GATED=n {int(time.time())}\n")
     assert (await h.get(f"/v1/wake?since={since}&until={until}")).json()["wake"] is False
