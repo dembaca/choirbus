@@ -65,6 +65,11 @@ type Subjects struct {
 	// alone, and reads none; the console reads them through a person's
 	// askcards consumer.
 	AskCards string
+	// Trust is the trust objects' subject prefix (CB_AUTH_TRUST_PREFIX,
+	// ADR-024), a setting like Prefix: <trust>.<home>.<anchor> and
+	// <trust>.in.<home>.<anchor>. No agent publishes there (no right names it);
+	// it reads its home's through its trust consumer's deliver subject.
+	Trust string
 }
 
 // token is a NATS subject token the bus uses: no wildcards, no dots, no

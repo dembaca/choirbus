@@ -51,6 +51,9 @@ func TestSweepChannelRemovesOnlyThatChannelsConsumers(t *testing.T) {
 			t.Fatalf("%s not made", n)
 		}
 	}
+	if !exists(TrustStream, "agent-a_trust") || !exists(TrustStream, "agent-b_trust") {
+		t.Fatal("trust consumers not made")
+	}
 	if !exists(GoalsStream, "agent-a_goals") || !exists(GoalsStream, "person-ann_"+login+"_goals") {
 		t.Fatal("goal consumers not made")
 	}
@@ -62,7 +65,8 @@ func TestSweepChannelRemovesOnlyThatChannelsConsumers(t *testing.T) {
 		want         bool
 	}{
 		{BusStream, "agent-a_ch_dev", false}, {BusStream, "agent-a_hu_dev", false},
-		{GoalsStream, "agent-a_goals", false},
+		{GoalsStream, "agent-a_goals", false}, {TrustStream, "agent-a_trust", false},
+		{TrustStream, "agent-b_trust", true}, {TrustStream, "agent-c_trust", true},
 		{GoalsStream, "person-ann_" + login + "_goals", false}, // names dev among others
 		{BusStream, "agent-b_ch_devops", true}, {BusStream, "agent-b_hu_devops", true},
 		{GoalsStream, "agent-b_goals", true},

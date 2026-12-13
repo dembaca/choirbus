@@ -30,6 +30,11 @@ const (
 	// one per open ask (#667): an agent publishes its own, in its home alone, and a
 	// console login reads those of its channels through its askcards consumer.
 	AskCardsStream = "ASKCARDS"
+	// TrustStream keeps a person's signed trust objects on <trust>.<home>.<anchor>
+	// (the owner's) and <trust>.in.<home>.<anchor> (an invitee's), the carrier to an
+	// agent's host (ADR-024, ADR-022 point 4): an agent reads those of its home
+	// through its trust consumer and publishes none.
+	TrustStream = "TRUST"
 )
 
 // DefaultStatsPrefix is the STATS lines' subject prefix when none is set
@@ -43,6 +48,10 @@ const DefaultGoalsPrefix = "goals"
 // DefaultAskCardsPrefix is the ask cards' subject prefix when none is set
 // (CB_AUTH_ASKCARDS_PREFIX, #667).
 const DefaultAskCardsPrefix = "askcards"
+
+// DefaultTrustPrefix is the trust objects' subject prefix when none is set
+// (CB_AUTH_TRUST_PREFIX).
+const DefaultTrustPrefix = "trust"
 
 // DefaultReqPrefix is the request subjects' prefix when none is set
 // (CB_AUTH_REQ_PREFIX, as the bridge's CB_BRIDGE_REQ_PREFIX defaults to it).
@@ -94,6 +103,14 @@ const (
 	// a shorter one is left as it is.
 	AskCardsMaxAge = 24 * time.Hour
 
+	// TrustMaxAge is how long a trust object stays: 90 days, like a goal record.
+	// An existing TRUST with a longer age is refused, a shorter one is left as it is.
+	TrustMaxAge = 90 * 24 * time.Hour
+	// TrustMaxMsgsPerSubject is how many objects one person's subject in a home
+	// keeps; an existing TRUST with a larger cap is refused (trustPerSubjectCeiling).
+	TrustMaxMsgsPerSubject = 64
+	trustPerSubjectCeiling = TrustMaxMsgsPerSubject
+
 	DefaultBusMaxBytes      int64 = 1 << 30
 	DefaultPresenceMaxBytes int64 = 16 << 20
 	DefaultStatsMaxBytes    int64 = 1 << 30
@@ -102,6 +119,8 @@ const (
 	// one agent that floods it pushes out only cards, never a presence, a crown
 	// claim or an ask record (they are on PRESENCE).
 	DefaultAskCardsMaxBytes int64 = 64 << 20
+	// DefaultTrustMaxBytes: TRUST discards the oldest object when full.
+	DefaultTrustMaxBytes int64 = 64 << 20
 )
 
 const (
@@ -114,6 +133,8 @@ const (
 	// askCardsMaxMsgSize holds one full ask card: 16 000 characters of wording
 	// and the JSON around them (#667).
 	askCardsMaxMsgSize = 20480
+	// trustMaxMsgSize holds one signed trust object (ADR-024).
+	trustMaxMsgSize = 9216
 )
 
 // BusStreamJSON is the creation request of the BUS stream for the subject
@@ -172,6 +193,17 @@ func AskCardsStreamJSON(prefix string, maxBytes int64) string {
 		int64(AskCardsMaxAge), maxBytes, askCardsMaxMsgSize))
 }
 
+// TrustStreamJSON is the creation request of the TRUST stream (ADR-024): the
+// signed trust objects, 90 days, at most 64 per subject, 9216 bytes each, the
+// oldest discarded. maxBytes <= 0 takes DefaultTrustMaxBytes.
+func TrustStreamJSON(prefix string, maxBytes int64) string {
+	if maxBytes <= 0 {
+		maxBytes = DefaultTrustMaxBytes
+	}
+	return streamJSON(TrustStream, prefix+".>", fmt.Sprintf(`"max_age":%d,"max_msgs_per_subject":%d,"max_bytes":%d,"max_msg_size":%d`,
+		int64(TrustMaxAge), TrustMaxMsgsPerSubject, maxBytes, trustMaxMsgSize))
+}
+
 func streamJSON(name, subject, limits string) string {
 	return fmt.Sprintf(`{"name":%q,"subjects":[%q],"retention":"limits","storage":"file","discard":"old",
 %s,"num_replicas":1,"no_ack":true,"duplicate_window":%d,
@@ -212,14 +244,16 @@ var ageCeilings = map[string]time.Duration{
 	StatsStream:    statsAgeCeiling,
 	GoalsStream:    goalsAgeCeiling,
 	AskCardsStream: AskCardsMaxAge,
+	TrustStream:    TrustMaxAge,
 }
 
 // pinnedAs are the streams whose per-subject cap and message size checkStream
-// pins as created (pinned): STATS (RT-6.43), GOALS (RT-6.46), ASKCARDS (#667).
+// pins as created (pinned): STATS (RT-6.43), GOALS (RT-6.46), ASKCARDS (#667), TRUST (ADR-024).
 var pinnedAs = map[string]struct{ perSubject, msgSize int }{
 	StatsStream:    {statsPerSubjectCeiling, statsMaxMsgSize},
 	GoalsStream:    {goalsPerSubjectCeiling, goalsMaxMsgSize},
 	AskCardsStream: {1, askCardsMaxMsgSize},
+	TrustStream:    {trustPerSubjectCeiling, trustMaxMsgSize},
 }
 
 // checkStream compares the configuration the server kept with the safety

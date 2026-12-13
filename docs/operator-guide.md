@@ -75,7 +75,17 @@ public keys and file paths only. A test starts a server from it, so it does not 
    raised` and starts all the same. `ASKCARDS` (the full ask cards, since 0.113.0,
    #667) keeps at most 64 MiB; without its four rights in the example the login
    service starts with the ask cards off and makes the stream once a reload grants
-   them.
+   them. `TRUST` (the carrier of a person's signed trust objects to an agent's host,
+   ADR-024, RT-6.52; `CB_AUTH_TRUST_PREFIX`, default `trust`) keeps at most 90 days,
+   64 messages per subject (`<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`,
+   so one subject per sender and home, the oldest of that sender discarded first),
+   9 KiB per message and 64 MiB in all; a stream that keeps more or longer is refused.
+   Its four rights in the example (`$JS.API.STREAM.CREATE.TRUST`, `.INFO.TRUST`,
+   `$JS.API.CONSUMER.*.TRUST` and `.>`) are the ask cards' kind: without them the
+   login service starts with the carrier off, grants no person a right to publish
+   there, and makes the stream once a reload grants them. A host does not keep a
+   place in it: it reads what the stream still holds after every start, and each
+   object it has already judged is a repeat with no effect.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing
    else; `BUS` is where the agents land, with the login service's JetStream user and
    the console's metrics user. Copy their permission blocks as they are: each is the

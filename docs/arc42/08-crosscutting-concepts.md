@@ -91,6 +91,8 @@ person's key, and the log and four eyes, is
 [ADR-025](09-architecture-decisions.md#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes)
 (accepted).
 
+**The trust objects' carrier (RT-6.52 step 10a, ADR-024).** The login service gives a console login the right to publish on `<trust>.<home>.<own anchor>` in the homes of its own agents and on `<trust>.in.<home>.<own anchor>` in the homes it is a member of (the directory's record), only from a fresh login and only while the `TRUST` stream is there; an agent, the bridge and an administrator's login hold no such right. It is a coarse filter and decides nothing: what a person may do without an invitation is publish bytes on their own subject that no host's pins verify, bounded by 64 messages per subject, so nobody displaces another person's objects (each sender has a subject of their own, the owner's subject only the owner's login). The carrier, the login service and an administrator can drop an object (a removal that never arrives leaves a pin standing until its term ends, at most 90 days after the owner's last look), not change or forge one.
+
 A task or an approval is an event the agent's MCP server marks
 `from_trusted_human` (with an ask of its own open, within 24 h, an approval) or
 `mandated` (RT-6.16, RT-6.26). Code runs on a host when a permission prompt's
