@@ -593,10 +593,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	who = append(who, "sub", id.Subject, "jti", id.ID)
 	if err := s.personAllowed(id); err != nil {
-		if errors.Is(err, ErrNotOperator) {
-			return s.authorizeSender(ctx, req, id, now, who, h.dir)
-		}
-		return "", who, err
+		return s.otherThanOperator(ctx, req, id, now, who, h.dir, err)
 	}
 	anchor, tok, err := s.enrolPerson(ctx, h.dir, id)
 	if err != nil {
@@ -696,6 +693,16 @@ func (s *Service) writePersonRecords(ctx context.Context, id token.Identity, per
 		s.log.Info("auth callout", "event", "identity record kept", "sub", id.Subject, "reason", skipped)
 	}
 	return nil
+}
+
+// otherThanOperator is the answer for a login personAllowed refused: a login outside the
+// operators' group may still get the send-only credential; every other refusal stands.
+func (s *Service) otherThanOperator(ctx context.Context, req *jwt.AuthorizationRequestClaims, id token.Identity,
+	now time.Time, who []any, dir Persons, refused error) (string, []any, error) {
+	if !errors.Is(refused, ErrNotOperator) {
+		return "", who, refused
+	}
+	return s.authorizeSender(ctx, req, id, now, who, dir)
 }
 
 // authorizeSender is the credential of a login that is not an operator: a member of the bus
