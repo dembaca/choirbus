@@ -6,11 +6,12 @@ from __future__ import annotations
 import io
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from test_pinning import (ANN, ANN_PC, ANN_PHONE, BOB, BOB_PC, DAY, NOW, OWN, OWNER, _acceptance,
                           _inv, _key_added, _pin, _removal, _renewal, _signed, _state, _times)
-from test_trust import _Tty
+from test_trust import _Tty as _BaseTty
 
 from choirbus import joinfile, pinning, signedobj, trust, trustcmd, trustops, trustwrite
 
@@ -34,8 +35,22 @@ def _env(c: pinning.Checked, d: Path, name: str) -> str:
     return str(path)
 
 
-def _run(argv: list[str], typed: str = "") -> tuple[int, str, str]:
-    tty = _Tty(typed)
+class _Tty(_BaseTty):
+    """A terminal that does something while the person is still reading the prompt."""
+
+    def __init__(self, typed: str, meanwhile: Any = None) -> None:
+        super().__init__(typed)
+        self.meanwhile = meanwhile
+
+    def readline(self, size: int = -1, /) -> str:
+        if self.meanwhile is not None:
+            todo, self.meanwhile = self.meanwhile, None
+            todo()
+        return super().readline(size)
+
+
+def _run(argv: list[str], typed: str = "", meanwhile: Any = None) -> tuple[int, str, str]:
+    tty = _Tty(typed, meanwhile)
     out = io.StringIO()
     code = trustcmd.run(argv, tty, out)
     return code, out.getvalue(), tty.shown
@@ -126,7 +141,8 @@ def test_a_pending_pin_that_ran_out_is_dropped_at_the_next_look(host: Path, monk
     _receive(host, (inv, "inv"), (_acceptance(inv), "acc"))
     monkeypatch.setattr(time, "time", lambda: float(inv.obj["exp"] + 7 * DAY + 1))
     code, out, _ = _run(["confirm", *HOME], "yes\n")
-    assert "dropped" in out and "ran out" in out and ANN not in _pins() and trustwrite.read_store().items == ()
+    assert "dropped" in out and ANN not in _pins()
+    assert trustwrite.read_store().items == () and trustwrite.read_store().invitations == ()  # both ran out
 
 
 def test_another_device_waits_and_is_pinned_by_the_owners_yes(host: Path) -> None:
@@ -238,3 +254,83 @@ def test_the_server_side_module_holds_no_writer() -> None:
     import choirbus.server as server_module
     assert "trustwrite" not in Path(server_module.__file__).read_text()
     assert "trustwrite" not in Path(trust.__file__).read_text()
+
+
+# --- the lock and the read after the yes (the review of #930) ---------------------------------
+
+def test_a_removal_received_while_the_owner_reads_the_prompt_is_not_written_over(host: Path) -> None:
+    inv = _inv()
+    _receive(host, (inv, "inv"), (_acceptance(inv), "acc"))
+    removal = _env(_removal(person=ANN, iat=NOW + 50), host, "rem")
+    code, out, _ = _run(["confirm", *HOME], "yes\n", meanwhile=lambda: _run(["receive", *HOME, removal]))
+    assert code == 1 and ("refused at the check again" in out or "no longer waits" in out)
+    assert ANN not in _pins() and trust.load().removed[ANN] == NOW + 50  # the removal and its note survive
+
+
+def test_a_removal_of_someone_else_received_during_a_remove_prompt_survives(host: Path) -> None:
+    trustwrite.write_state(_state(_pin(OWNER, OWN, owner=True, until=NOW + 80 * DAY), _pin(ANN, ANN_PC), _pin(BOB, BOB_PC)))
+    removal = _env(_removal(person=ANN, iat=NOW + 50), host, "rem")
+    code, _, _ = _run(["remove", BOB], "yes\n", meanwhile=lambda: _run(["receive", removal]))
+    assert code == 0 and set(_pins()) == {OWNER} and set(trust.load().removed) == {ANN, BOB}
+
+
+def test_a_renewal_of_a_pin_removed_during_the_prompt_is_refused(host: Path) -> None:
+    trustwrite.write_state(_state(_pin(OWNER, OWN, owner=True, until=NOW + 80 * DAY), _pin(ANN, ANN_PC)))
+    removal = _env(_removal(person=ANN, iat=NOW + 50), host, "rem")
+    code, out, _ = _run(["renew", ANN], "yes\n", meanwhile=lambda: _run(["receive", removal]))
+    assert code == 1 and "no such pin" in out and ANN not in _pins()
+
+
+def test_the_lock_is_exclusive_and_released_after_the_work(host: Path) -> None:
+    import fcntl
+    import os
+    with trustwrite.locked():
+        fd = os.open(host / trustwrite.LOCK, os.O_RDWR | os.O_NOFOLLOW)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+    fd = os.open(host / trustwrite.LOCK, os.O_RDWR | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # free again
+    finally:
+        os.close(fd)
+    assert (host / trustwrite.LOCK).stat().st_mode & 0o777 == 0o600
+
+
+def test_no_prompt_is_held_under_the_lock(host: Path) -> None:
+    """The lock is free while the owner reads the prompt: another run can take it then."""
+    import fcntl
+    import os
+    inv = _inv()
+    _receive(host, (inv, "inv"), (_acceptance(inv), "acc"))
+    seen: list[bool] = []
+
+    def try_lock() -> None:
+        fd = os.open(host / trustwrite.LOCK, os.O_RDWR | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            seen.append(True)
+        except BlockingIOError:
+            seen.append(False)
+        finally:
+            os.close(fd)
+    _run(["confirm", *HOME], "no\n", meanwhile=try_lock)
+    assert seen == [True]
+
+
+def test_invitations_that_can_no_longer_be_accepted_leave_the_store() -> None:
+    inv_old = pinning.make_envelope(_inv().obj, _inv().proofs)
+    inv_new = pinning.make_envelope(_inv(iat=NOW + 20 * DAY, exp=NOW + 20 * DAY + 3600).obj,
+                                    _inv(iat=NOW + 20 * DAY, exp=NOW + 20 * DAY + 3600).proofs)
+    store = trustwrite.Store((inv_old, inv_new), ())
+    kept = trustops.prune(store, NOW + 20 * DAY + 60)
+    assert kept.invitations == (inv_new,)
+
+
+def test_a_store_with_a_scalar_where_a_list_belongs_is_refused(host: Path) -> None:
+    (host / trustwrite.STORE).write_bytes(b'{"form":1,"invitations":"abc","items":[]}')
+    (host / trustwrite.STORE).chmod(0o600)
+    with pytest.raises(trustwrite.Refused):
+        trustwrite.read_store()

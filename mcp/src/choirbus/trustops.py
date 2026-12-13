@@ -44,6 +44,20 @@ class Waiting:
     why: str = ""
 
 
+def prune(store: Store, now: int) -> Store:
+    """The store without the invitations that can no longer be accepted (past their `exp` plus the
+    pending pin's week), so a host that was away does not fill up with old ones."""
+    keep = []
+    for raw in store.invitations:
+        try:
+            c = pinning.parse_envelope(raw)
+        except Refused:
+            continue
+        if now <= c.obj["exp"] + pinning.PENDING_GRACE:
+            keep.append(raw)
+    return dataclasses.replace(store, invitations=tuple(keep))
+
+
 def _invitation_of(store: Store, digest: str) -> pinning.Checked | None:
     for raw in store.invitations:
         try:
@@ -124,6 +138,7 @@ def receive(raw: bytes, state: trust.State, store: Store, w: World) -> tuple[tru
     Refused when the object is no good (nothing changes)."""
     if len(raw) > ENVELOPE_MAX:
         raise Refused("size", "an envelope is far smaller than that")
+    store = prune(store, w.now)
     c = pinning.parse_envelope(raw)
     host = w.host(state)
     if c.kind == "owner-key":
@@ -150,6 +165,7 @@ def waiting(store: Store, state: trust.State, w: World) -> tuple[list[Waiting], 
     """What waits for the owner's yes, read again from the envelopes now, and the store without what
     can no longer be pinned (a run-out pending pin, a removed person): those come back with `why`."""
     host = w.host(state)
+    store = prune(store, w.now)
     out: list[Waiting] = []
     keep: list[bytes] = []
     for raw in store.items:

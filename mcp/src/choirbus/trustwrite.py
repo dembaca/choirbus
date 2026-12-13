@@ -9,8 +9,11 @@ from them again at each look, never from a note beside them.
 """
 from __future__ import annotations
 
+import fcntl
 import os
 import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +21,7 @@ from . import joinfile, signedobj, trust
 from .served import Refused
 
 STORE = "trust.pending.json"
+LOCK = "trust.lock"
 STORE_MAX = 1024 * 1024
 MAX_ENTRIES = 256
 ENVELOPE_MAX = 32 * 1024
@@ -57,6 +61,26 @@ def _atomic(folder: Path, name: str, body: bytes) -> None:
         except OSError:
             pass
         raise
+
+
+@contextmanager
+def locked() -> Iterator[None]:
+    """An exclusive lock on the settings folder's `trust.lock` for a read-change-write of the pins
+    or the store, by one `choirbus-trust` run at a time. Never held across a prompt: the person's yes
+    comes first, and under the lock the state is read again (`fresh_state`), so what another run
+    applied meanwhile (a removal, above all) is never written over."""
+    fd = os.open(_folder() / LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
+def fresh_state() -> trust.State:
+    """The pins as they are on disk now, not as an earlier look cached them."""
+    trust._cache = None
+    return trust.load()
 
 
 def write_state(state: trust.State) -> None:
@@ -100,7 +124,8 @@ def read_store() -> Store:
         return Store()
     try:
         data = signedobj.loads(raw, STORE_MAX)
-        if not isinstance(data, dict) or set(data) != {"form", "invitations", "items"} or data["form"] != 1:
+        if not isinstance(data, dict) or set(data) != {"form", "invitations", "items"} or data["form"] != 1 \
+                or not isinstance(data["invitations"], list) or not isinstance(data["items"], list):
             raise signedobj.SignedObjectError("schema", "not a store of form 1")
         lists = [[signedobj.unb64u(x) for x in data[k]] for k in ("invitations", "items")]
     except (signedobj.SignedObjectError, TypeError) as exc:

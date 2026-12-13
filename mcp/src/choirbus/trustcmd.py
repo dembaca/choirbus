@@ -97,7 +97,8 @@ def _reset(tty: TextIO, out: TextIO) -> int:
         out.write("choirbus-trust: not confirmed; nothing changed\n")
         return 1
     try:
-        removed = trust.reset()
+        with trustwrite.locked():
+            removed = trust.reset()
     except OSError as exc:
         out.write(f"choirbus-trust: {exc}; the mark stays, so nobody is trusted until it is removed\n")
         return 1
@@ -123,37 +124,38 @@ def _usable(out: TextIO) -> trust.State | None:
 
 
 def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int:
-    state = _usable(out)
-    if state is None:
-        return 1
     w = _world(args)
-    store = trustwrite.read_store()
     bad = 0
-    for name in files:
-        try:
-            with open(name, "rb") as fh:
-                raw = fh.read(trustwrite.ENVELOPE_MAX + 1)
-            new_state, new_store, line = trustops.receive(raw, state, store, w)
-        except trustops.ConflictError as exc:
-            store = exc.store
-            trustwrite.write_store(store)
-            out.write(f"{name}: {exc}\n")
-            bad += 1
-            continue
-        except (OSError, SignedObjectError, Refused) as exc:
-            out.write(f"{name}: refused: {exc}\n")
-            bad += 1
-            continue
-        if new_state is not state:
-            trustwrite.write_state(new_state)
-        if new_store != store:
-            trustwrite.write_store(new_store)
-        state, store = new_state, new_store
-        out.write(f"{name}: {line}\n")
+    with trustwrite.locked():  # no prompt here: the whole run reads, judges and writes under the lock
+        state = _usable(out)
+        if state is None:
+            return 1
+        store = trustwrite.read_store()
+        for name in files:
+            try:
+                with open(name, "rb") as fh:
+                    raw = fh.read(trustwrite.ENVELOPE_MAX + 1)
+                new_state, new_store, line = trustops.receive(raw, state, store, w)
+            except trustops.ConflictError as exc:
+                store = exc.store
+                trustwrite.write_store(store)
+                out.write(f"{name}: {exc}\n")
+                bad += 1
+                continue
+            except (OSError, SignedObjectError, Refused) as exc:
+                out.write(f"{name}: refused: {exc}\n")
+                bad += 1
+                continue
+            if new_state is not state:
+                trustwrite.write_state(new_state)
+            if new_store != store:
+                trustwrite.write_store(new_store)
+            state, store = new_state, new_store
+            out.write(f"{name}: {line}\n")
     return 1 if bad else 0
 
 
-def _show(item: trustops.Waiting, state: trust.State) -> str:
+def _show(item: trustops.Waiting) -> str:
     p = item.pending
     assert p is not None
     what = "a new key for" if item.kind == "key-added" else "pin"
@@ -163,12 +165,38 @@ def _show(item: trustops.Waiting, state: trust.State) -> str:
             f"{' · from invitation ' + p.invitation[:12] if p.invitation else ''}\n")
 
 
+def _pin_after_yes(raw: bytes, w: trustops.World, out: TextIO) -> int:
+    """After the owner's yes, under the lock, with the state read again: what another run applied
+    while the prompt was open (a removal above all) is seen by `pinning.confirm`, and the write
+    carries it along instead of writing over it."""
+    with trustwrite.locked():
+        state = trustwrite.fresh_state()
+        items, store = trustops.waiting(trustwrite.read_store(), state, w)
+        item = next((i for i in items if i.raw == raw and i.pending is not None), None)
+        if item is None or item.pending is None:
+            trustwrite.write_store(store)
+            out.write("it no longer waits (removed, run out or confirmed elsewhere); nothing pinned\n")
+            return 1
+        try:
+            state, store = trustops.confirmed(item, state, store, w)
+        except (SignedObjectError, Refused) as exc:
+            trustwrite.write_store(store)
+            out.write(f"refused at the check again: {exc}\n")
+            return 1
+        trustwrite.write_state(state)
+        trustwrite.write_store(store)
+        out.write(f"pinned {item.pending.person}\n")
+    return 0
+
+
 def _confirm(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
-    state = _usable(out)
-    if state is None:
-        return 1
     w = _world(args)
-    items, store = trustops.waiting(trustwrite.read_store(), state, w)
+    with trustwrite.locked():
+        state = _usable(out)
+        if state is None:
+            return 1
+        items, store = trustops.waiting(trustwrite.read_store(), state, w)
+        trustwrite.write_store(store)  # what can no longer be pinned leaves the store here
     for item in items:
         if item.pending is None:
             out.write(f"dropped: {item.why}\n")
@@ -176,40 +204,33 @@ def _confirm(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
     for item in items:
         if item.pending is None:
             continue
-        tty.write(_show(item, state))
+        tty.write(_show(item))
         try:
             ok = joincmd._ask(tty, f"Pin this on {joinfile.directory()}? Type {YES}: ") == YES
         except EOFError:
             out.write("choirbus-trust: no answer from the terminal; nothing more changed\n")
-            code = 2
-            break
+            return 2
         if not ok:
             out.write("not confirmed: it stays waiting\n")
             continue
-        try:
-            state, store = trustops.confirmed(item, state, store, w)
-        except (SignedObjectError, Refused) as exc:
-            out.write(f"refused at the check again: {exc}\n")
-            code = 1
-            continue
-        trustwrite.write_state(state)
-        out.write(f"pinned {item.pending.person}\n")
-    trustwrite.write_store(store)
+        code = max(code, _pin_after_yes(item.raw, w, out))
     return code
+
+
+def _preview(args: argparse.Namespace, state: trust.State, now: int) -> tuple[trust.State, str]:
+    if args.command == "renew":
+        return (trustops.renew(state, args.anchor, args.days, now),
+                f"Renew {args.anchor} for {args.days} days from now?")
+    return (trustops.remove(state, args.anchor, args.key, now),
+            f"Remove {args.anchor}{' key ' + args.key if args.key else ''} now?")
 
 
 def _change(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
     state = _usable(out)
     if state is None:
         return 1
-    now = int(time.time())
     try:
-        if args.command == "renew":
-            new = trustops.renew(state, args.anchor, args.days, now)
-            question = f"Renew {args.anchor} for {args.days} days from now?"
-        else:
-            new = trustops.remove(state, args.anchor, args.key, now)
-            question = f"Remove {args.anchor}{' key ' + args.key if args.key else ''} now?"
+        _, question = _preview(args, state, int(time.time()))
         if joincmd._ask(tty, f"{question} Type {YES}: ") != YES:
             out.write("choirbus-trust: not confirmed; nothing changed\n")
             return 1
@@ -219,10 +240,17 @@ def _change(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
     except (SignedObjectError, Refused) as exc:
         out.write(f"choirbus-trust: {exc}; nothing changed\n")
         return 1
-    trustwrite.write_state(new)
-    if args.command == "remove":
-        store = trustwrite.read_store()
-        trustwrite.write_store(trustwrite.Store(store.invitations, trustops.without(store.items, args.anchor)))
+    with trustwrite.locked():  # the same change on the pins as they are now, not as the prompt found them
+        fresh = trustwrite.fresh_state()
+        try:
+            new, _ = _preview(args, fresh, int(time.time()))
+        except (SignedObjectError, Refused) as exc:
+            out.write(f"choirbus-trust: {exc}; nothing changed\n")
+            return 1
+        trustwrite.write_state(new)
+        if args.command == "remove":
+            store = trustwrite.read_store()
+            trustwrite.write_store(trustwrite.Store(store.invitations, trustops.without(store.items, args.anchor)))
     out.write("Done.\n")
     return 0
 
