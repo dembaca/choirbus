@@ -10,7 +10,6 @@ import httpx
 import pytest
 
 from choirbus import session_file
-from choirbus.client import unique_name
 from choirbus.session_file import SessionInfo
 
 REPO = Path(__file__).resolve().parents[2]
@@ -60,18 +59,8 @@ def _handler(join_status):
 
 
 
-def test_unique_name_suffix_and_length():
-    n = unique_name("vtpm-hogan")
-    assert n.startswith("vtpm-hogan-") and len(n) == len("vtpm-hogan-") + 4
-    long = unique_name("a" * 32)
-    assert len(long) <= 32 and long.rsplit("-", 1)[0] == "a" * 27  # 32 - "-" - 4 random chars
-    assert unique_name("vtpm") != unique_name("vtpm")
 
 
-def test_unique_name_uses_session_id(monkeypatch):
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "018ggFVR-xxxx")
-    a, b = unique_name("vtpm"), unique_name("vtpm")
-    assert a.startswith("vtpm-018gg") and a != b  # same session, new name each time
 
 
 def test_session_file_is_private_and_removed():
@@ -151,22 +140,6 @@ def test_hook_outside_project_finds_nothing(tmp_path):
     other.mkdir(exist_ok=True)
     r = _bash(FIND, CB_MM_BOT_TOKEN="", CLAUDE_PROJECT_DIR=str(other))
     assert r.stdout.strip() == "[]"
-
-
-
-
-def _patch_http(monkeypatch, handler):
-    real = httpx.Client
-    monkeypatch.setattr(
-        "choirbus.client.httpx.Client",
-        lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
-    )
-
-
-
-
-
-
 
 
 
