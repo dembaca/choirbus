@@ -9,7 +9,7 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
 
 ### Added
 
-- **A send-only credential for members who are no operators (0.120.0, #817, ADR-024 amendment of 2026-12-13, decided by
+- **A send-only credential for members who are no operators (0.120.0, #817, ADR-024 amendment of 2026-12-13, decided by `GET /v1/homes` also answers the caller's own `anchor` (a subject token, read from the directory identity of the verified token's `sub`, left out while there is none), so the console can name it for a person it holds no login record of.
   dembaca, ask n1:ai-agent-bus-dev:17824, RT-6.52 step 10a):** the login service gives a member of the bus with a right
   to publish trust objects, but outside the operators' group, a console credential that publishes exactly their own trust
   subjects, subscribes to nothing, has no person record or consumers and lasts a minute (or the end of the login window);

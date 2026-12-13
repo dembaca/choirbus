@@ -284,8 +284,31 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		return
 	}
 	// limit and held let a page say "3 of 5"; limit 0: creating homes is off
-	reply(w, http.StatusOK, map[string]any{"owned": owned, "offered": offered, "member": member, "names": names,
-		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject)})
+	out := map[string]any{"owned": owned, "offered": offered, "member": member, "names": names,
+		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject)}
+	anchor, err := h.anchorToken(r.Context(), id.Subject)
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	if anchor != "" {
+		out["anchor"] = anchor
+	}
+	reply(w, http.StatusOK, out)
+}
+
+// anchorToken is the caller's own anchor as one subject token ("." becomes "~", as the callout's
+// owner token and the login's own record have it): what the console names in a trust object's subject
+// for a person it holds no record of (an invited member who is no operator, ADR-024 amendment of
+// 2026-12-13). It is read from the identity of the verified token's `sub` and from nothing else: never
+// a request parameter, never the login name (a held or renamed name differs from it), never another
+// login's. "" when the directory holds no anchor for the caller yet: the field is then left out.
+func (h *handler) anchorToken(ctx context.Context, sub string) (string, error) {
+	id, _, ok, err := h.store.Identity(ctx, sub)
+	if err != nil || !ok || id.Anchor == "" {
+		return "", err
+	}
+	return strings.ReplaceAll(id.Anchor, ".", "~"), nil
 }
 
 // myAgentRow is one of the caller's own agents that holds a credential now (#927): the name its
