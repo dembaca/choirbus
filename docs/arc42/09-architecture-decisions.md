@@ -12966,12 +12966,13 @@ acceptance covers as written; the open points named below are the work packages'
   account and the network rules by pod label (the deployment view, Section 7.1), and the
   images.
 - **Hand steps today.** Besides the manifests, an operator does by hand: makes the static
-  keys (operator guide, chapter 2 step 1) and the bridge's signing key (chapter 6 step 3); creates the bridge's
-  two buckets (`services/bridge/internal/store/bucket.json` and `seen_bucket.json`), its
-  `bridge_presence` consumer on the presence stream and one `bridge_<home>` consumer per
-  home on the bus stream, with a temporary NATS administrator user that chapter 2 says to
-  remove again (chapter 6 step 2); and, on an older installation, the one-time directory
-  import (chapter 7), which ADR-032 removed, leaving the mark `CB_AUTH_DIRECTORY_IMPORTED`.
+  keys (operator guide, chapter 2 step 1) and the bridge's signing key (chapter 6 step 3);
+  until 0.120.0 also creates the bridge's two buckets (`services/bridge/internal/store/bucket.json`
+  and `seen_bucket.json`) and its `bridge_presence` consumer, with a temporary NATS
+  administrator user that chapter 2 says to remove again (chapter 6 step 2), since 0.120.0
+  the login service makes them (point 3); and, on an older installation, the one-time
+  directory import (chapter 7), which ADR-032 removed, leaving the mark
+  `CB_AUTH_DIRECTORY_IMPORTED`.
 - **Constraints a chart must keep:**
   - the login service runs as exactly one instance at any moment (its locks live in the
     process, chapter 12 of the operator guide);
@@ -13023,14 +13024,14 @@ acceptance covers as written; the open points named below are the work packages'
    references hold the bridge's Mattermost token and any client secret. The chart installs
    neither.
 3. **The steps done by hand today (who does them).**
-   - **The bridge's buckets and consumers:** in this version the operator, once, with a
-     script the chart prints in its NOTES (the `nats` command line, the same list as the
-     operator guide), using a temporary administrator the operator removes afterwards, as today.
-     The better answer is that the bridge makes them itself with rights from the login
-     service's callout; that is a code change in the bridge and the callout's rights, a work
-     package of its own (the last one listed), after which the step and the administrator are gone.
-     A Job with an administrator's credential in the chart is not taken: it keeps the one
-     right chapter 2 says to remove.
+   - **The bridge's buckets and consumers:** nobody. From 0.120.0 the login service makes the
+     buckets `KV_BUS_BRIDGE` and `KV_BUS_BRIDGE_SEEN` and the consumer `bridge_presence` at its
+     start when they are missing and leaves what is there (and the `bridge_<home>` consumers,
+     which it makes since 0.114.0). Not the bridge: its credential gets no create right, since a
+     stream's sources would let it read what it must not; and it refuses a pre-made bucket
+     with another shape. So no temporary NATS administrator is needed for the bridge, and the
+     chart must not pre-create these buckets itself. With a NATS of your own the login service's
+     JetStream user needs the create and info rights for those two buckets (the example's list).
    - **The signing key and the static keys:** the operator, before the first install, as
      the login service's README shows; the chart takes them as Secret references and refuses
      to render without them.
@@ -13126,7 +13127,7 @@ acceptance covers as written; the open points named below are the work packages'
      credentials), the callout user and the curve key; the full `auth_users` list and the
      static users with their permission blocks copied exactly; TLS with `handshake_first`;
      `authorization.timeout` above `CB_AUTH_REQUEST_TIMEOUT`; the login service's JetStream
-     user and its rights; the bridge's buckets and consumers (point 3).
+     user and its rights; the login service's rights to make the bridge's two buckets and its presence consumer (the example's list, point 3).
    - **What the chart checks:** a check cannot run before the install, since the login
      service, which answers the callout, does not exist yet. A `pre-install` hook only
      checks that the server answers and that JetStream is on for the account (read-only,
@@ -13222,8 +13223,8 @@ acceptance covers as written; the open points named below are the work packages'
   rendered-name check and the kind smoke test hold them.
 - **One more image to keep:** the init container's image with a shell, pinned by digest,
   updated with the other pins.
-- **The operator still makes the keys and Secrets,** and, until the bridge makes its own
-  buckets, the bridge's buckets and consumers; the chart refuses to start without the keys.
+- **The operator still makes the keys and Secrets;** the chart refuses to start without the
+  keys. The bridge's buckets and consumers are no operator step from 0.120.0 (point 3).
 - **The release workflow grows** by three image builds and the chart; its privilege split
   and the owner's approval stay.
 - **Not decided here:** sizing of the bundled NATS beyond the example's numbers (one server,
@@ -13238,5 +13239,5 @@ acceptance covers as written; the open points named below are the work packages'
   rerun rule and the operator guide's section on it; release and signing, the full way.
 - **Docs and site:** the operator guide's install chapters, Section 7, the quick start.
 - **The lab's switch,** then dg-i's: the operator's.
-- **The bridge makes its own buckets and consumers** (point 3): a later change to the
-  bridge and the callout's rights, not a condition of the chart.
+- **The bridge's buckets and consumers** (point 3): done by the change that lets the login
+  service make them (#957), not a condition of the chart any more.
