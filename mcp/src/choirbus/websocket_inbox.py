@@ -609,10 +609,10 @@ class WebSocketInbox:
                                  lobby=cid in self.lobby_channel_ids, replayed=event.replayed)
         await self._gate(queued, channel_type)
         await self._departed(queued)
-        if not edited:
-            # ADR-007 step 3, amendment step 2: the 👑's receipt owed, or a watch
-            # for the holder's (RT-6.12 step 7); a crown_taken naming this agent.
-            await self._receipt(queued, kind, channel_type)
+        # ADR-007 step 3, amendment step 2: the 👑's receipt owed, or a watch for the holder's
+        # (RT-6.12 step 7); a crown_taken naming this agent. An edit that newly wakes this agent
+        # (it passed `_edit_may_wake`, once per post) is receipted like a new post (#892).
+        await self._receipt(queued, kind, channel_type)
         await self._put(queued)
 
     async def _receipt(self, queued: ClassifiedEvent, kind: str, channel_type: str | None) -> None:
@@ -622,7 +622,7 @@ class WebSocketInbox:
                 broadcast(queued.post.message) or queued.post.to == a2a.ALL):
             kind = receipt.BROADCAST  # wakes every agent of the home and the lobby (RT-6.2 step 4), #893
         await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated), mine, kind,
-                              (channel_type or "").upper() in ("D", "G"))
+                              (channel_type or "").upper() in ("D", "G"), queued.edited)
 
     async def _in_own_thread(self, post: Post, kind: str) -> bool:
         """A reply in a thread this agent posted in (not a mention or DM, which name it): its

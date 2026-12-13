@@ -1180,6 +1180,14 @@ async def reminded(client: ChatPort, query: Mapping[str, str], body: Mapping[str
     return 200, {"ok": True, "marked": unanswered.remind(await _uid(client), ids)}
 
 
+async def idle_asked(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The caller blocked a turn end to ask for an IDLE (RT-6.2 step 2): the next
+    request is due after CB_IDLE_ASK_SEC (ownpost.idle_asked). /v1/turn-end marks
+    it itself; the Stop hook, which decides from /v1/last-post, calls this."""
+    ownpost.idle_asked(await _uid(client))
+    return 200, {"ok": True}
+
+
 async def stat(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """One overhead counter for this session (RT-6.9) into the server's own
     stats file. Names and values only, as cb_stat writes them; a transcript
@@ -1411,7 +1419,8 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
     due = unanswered.due(uid) if ask_answer else []  # marked by the caller once it blocks
     if turnend.needs_signoff(message, asked=asked, by_bus=by_bus, push=push,
                              signed_off=signed_off):
-        sign = turnend.signoff(push=push)
+        sign = turnend.signoff()
+        ownpost.idle_asked(uid)  # the caller blocks with it: no second request for CB_IDLE_ASK_SEC
         return 200, turnend.combine(turnend.answer(due), sign) if due else sign
     if due:
         return 200, turnend.answer(due)
@@ -1523,10 +1532,11 @@ def start_notes() -> list[str]:
     """What a session's start line says besides the login (#261): every unknown `CB_` name
     and why no NATS login starts; that the served settings keep the bus off (RT-6.48).
     Names, never values."""
-    from . import config, hostsettings, lease
+    from . import config, hostsettings, lease, trust
 
     return [*config.unknown_names(), *([n] if (n := lease.left_out_note()) else []),
             *([n] if (n := hostsettings.note()) else []), *hostsettings.notices(),
+            *([n] if (n := trust.note()) else []),
             *([n] if (n := startstage.note()) else [])]
 
 
@@ -1681,6 +1691,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/v1/usage"): usage_route,
     ("POST", "/v1/stat"): stat,
     ("POST", "/v1/reminded"): reminded,
+    ("POST", "/v1/idle-asked"): idle_asked,
     ("POST", "/v1/post"): post_route,
     ("POST", "/v1/reply"): reply_route,
     ("POST", "/v1/files"): files_route,

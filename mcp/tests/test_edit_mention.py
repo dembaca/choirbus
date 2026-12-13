@@ -142,6 +142,21 @@ async def test_the_hooks_count_an_edit_and_leave_the_mark(bus, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_an_edit_that_adds_a_mention_is_receipted_once(bus, monkeypatch):
+    """RT-6.12 step 3 and 7 (#892): the edit the inbox queues as a mention is passed to the
+    receipt once (the new post, then its edit, then a second edit: one call, flagged edited)."""
+    from choirbus import receipt
+    calls = []
+
+    async def arrived(client, post, uid, gated, mine=False, kind="", dm=False, edited=False):
+        calls.append((post.id, kind, edited))
+    monkeypatch.setattr(receipt, "arrived", arrived)
+    await _stream(bus, _posted(P1, "deploy is done"), _edited(P1, "@agent-me deploy is done"),
+                  _edited(P1, "@agent-me deploy is done now"))
+    assert calls == [(P1, "watched_channel", False), (P1, "mention", True)]
+
+
+@pytest.mark.asyncio
 async def test_a_broadcast_is_passed_to_the_receipt_as_one_for_every_agent(bus, monkeypatch):
     """RT-6.12 step 7 (#893): `@channel`, `@all`, `@here` wake every agent of the home, so the
     inbox tells the receipt `broadcast`; a plain post and a mention keep their kinds."""

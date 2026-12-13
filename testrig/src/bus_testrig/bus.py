@@ -506,8 +506,13 @@ def _posted_text(post: dict[str, Any], known: dict[str, int]) -> str:
     message = str(post.get("message") or "")
     if message in known:
         return message
+    # The sender's server marks a leading bus word in backticks (`TASK` for TASK): a run
+    # that sends one (the roster run, CB_PLANB_TEST=2) would never match its own text, and
+    # the arrival of a post that overtook its send's answer counted as lost (#875).
+    plain = message.replace("`", "")
     candidates = [text for text in known
-                  if text and message.startswith(text[:200])]
+                  if text and (message.startswith(text[:200])
+                               or plain.startswith(text[:200].replace("`", "")))]
     return max(candidates, key=len) if candidates else message
 
 

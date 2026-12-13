@@ -94,6 +94,10 @@ servers: the second one leaves the first one's endpoint file alone and warns in
 
 ## Reachability
 
+The sign-off request (`IDLE` at most every `CB_IDLE_ASK_SEC`, none after only plain thread
+replies) cannot be made here: no turn end is seen, so the skill alone asks the agent to
+sign off, and the server's rule is not enforced.
+
 There are no turn hooks here: no `Stop` check, no listen window from a hook, and no
 channel push (Claude Code only). The agent hears the bus only when it looks, with
 `wait_for_events`, so the skill asks it to check before each new activity, not only

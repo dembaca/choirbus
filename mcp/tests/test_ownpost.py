@@ -45,7 +45,8 @@ async def test_the_work_channel_post_is_remembered_with_its_hello(client):
     channel; the HELLO thread stays known through later posts, in any thread."""
     await client.post("HELLO @agent-me\nproject: x", props={"a2a": a2a.annotate("HELLO")})
     assert ownpost.read(UID) == {"CHANNEL": WORK, "ID": "p1000000000000000000000000", "AT": "1026",
-                                 "MSG": "HELLO @agent-me project: x", "HELLO": "p1000000000000000000000000"}
+                                 "MSG": "HELLO @agent-me project: x", "HELLO": "p1000000000000000000000000",
+                                 "DIRTY": "1"}
     await client.post("\U0001F451 ACK · on it", root_id="p1000000000000000000000000", channel_id=WORK)
     last = ownpost.read(UID)
     assert (last["ID"], last["MSG"], last["HELLO"]) == ("p2".ljust(26, "0"), "ACK · on it", "p1000000000000000000000000")
@@ -114,3 +115,55 @@ async def test_an_addressed_delivery_ends_the_sign_off(client, monkeypatch):
     await client.post("IDLE · answered")
     rec = ownpost.read(UID)
     assert "DELIVERED" not in rec and ownpost.signed_off(rec["MSG"], rec)
+
+
+@pytest.mark.asyncio
+async def test_only_plain_replies_after_an_idle_need_no_new_idle(client, monkeypatch):
+    """RT-6.2 step 2 (0.119.0, #869): after an IDLE, plain replies in threads
+    leave nothing for an IDLE to say; a status post or a top-level post does."""
+    monkeypatch.delenv("CB_IDLE_ASK_SEC", raising=False)
+    root = "p9".ljust(26, "0")
+    await client.post("IDLE · done: x")
+    assert ownpost.read(UID)["DIRTY"] == "0"
+    await client.post("fine, merged", root_id=root, channel_id=WORK)
+    rec = ownpost.read(UID)
+    assert rec["DIRTY"] == "0" and ownpost.signed_off(rec["MSG"], rec)
+    ownpost.delivered(UID)  # a mention reached it after the reply: the next IDLE is due
+    rec = ownpost.read(UID)
+    assert not ownpost.signed_off(rec["MSG"], rec)
+    await client.post("answered", root_id=root, channel_id=WORK)  # clears DELIVERED, DIRTY stays 0
+    rec = ownpost.read(UID)
+    assert "DELIVERED" not in rec and ownpost.signed_off(rec["MSG"], rec)
+    await client.post("ACK · on it", root_id=root, channel_id=WORK)  # a status word
+    await client.post("fine", root_id=root, channel_id=WORK)  # a reply after it hides nothing
+    rec = ownpost.read(UID)
+    assert rec["DIRTY"] == "1" and not ownpost.signed_off(rec["MSG"], rec)
+    await client.post("IDLE · again")
+    await client.post("a top-level post")
+    rec = ownpost.read(UID)
+    assert rec["DIRTY"] == "1" and not ownpost.signed_off(rec["MSG"], rec)
+
+
+@pytest.mark.asyncio
+async def test_an_idle_is_asked_once_per_interval(client, monkeypatch):
+    """RT-6.2 step 2 (0.119.0, #869): after a request, no other for CB_IDLE_ASK_SEC
+    (default 1800), whatever happened; 0 turns the interval off; the mark survives own posts."""
+    monkeypatch.delenv("CB_IDLE_ASK_SEC", raising=False)
+    await client.post("HELLO @agent-me", props={"a2a": a2a.annotate("HELLO")})
+    rec = ownpost.read(UID)
+    assert not ownpost.signed_off(rec["MSG"], rec)
+    ownpost.idle_asked(UID, now=10_000)
+    await client.post("ACK · on it")
+    rec = ownpost.read(UID)
+    assert rec["IDLE_ASKED"] == "10000"
+    assert ownpost.signed_off(rec["MSG"], rec, now=10_000 + 1799)
+    assert not ownpost.signed_off(rec["MSG"], rec, now=10_000 + 1800)
+    monkeypatch.setenv("CB_IDLE_ASK_SEC", "60")
+    assert not ownpost.signed_off(rec["MSG"], rec, now=10_000 + 61)
+    monkeypatch.setenv("CB_IDLE_ASK_SEC", "0")
+    assert not ownpost.signed_off(rec["MSG"], rec, now=10_000)
+
+
+def test_no_mark_without_an_own_post(client):
+    ownpost.idle_asked(UID)
+    assert not ownpost.path(UID).exists()

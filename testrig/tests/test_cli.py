@@ -18,7 +18,7 @@ import json
 
 import pytest
 
-from bus_testrig import cli, runner
+from bus_testrig import cli, coord, runner
 
 
 def _run(*, loss: int = 0, closed: str = "", fault: str = "none",
@@ -320,3 +320,35 @@ def test_a_frame_fault_of_the_mattermost_transport_is_refused():
         with pytest.raises(SystemExit) as exc:
             _main(["bus-run", "--fault", fault])
         assert exc.value.code == 2, fault
+
+
+# --- coord-run: every hard stop must be taken over (#822) ------------------------------
+
+
+def _coord_exit(monkeypatch, stops: int, takeovers: list[float]) -> int:
+    run = coord.CoordRun(name="coord-run", target="bus-nats", fault="coordinator-hard-stop")
+    run.stops = [coord.Stop(killed=f"c{i}", killed_at=float(i)) for i in range(stops)]
+    run.takeovers = takeovers
+
+    async def fake(**_kw):
+        return run
+
+    monkeypatch.setattr("bus_testrig.coord.coord_run", fake)
+    return _main(["coord-run", "--stops", str(stops)])
+
+
+def test_coord_run_fails_when_one_hard_stop_is_not_taken_over(monkeypatch, capsys):
+    """#822: 4 take-overs of 5 stops was a green step; now exit 1, naming how many were missed."""
+    assert _coord_exit(monkeypatch, 5, [90.0, 95.0, 100.0, 118.0]) == cli.EXIT_BAD_RUN
+    assert "1 of 5 hard stop(s) were not taken over" in capsys.readouterr().err
+
+
+def test_coord_run_is_green_when_every_stop_is_taken_over_even_slowly(monkeypatch, capsys):
+    """The 30 s target at p95 is a reported number, not an exit code: 150 s per stop passes."""
+    assert _coord_exit(monkeypatch, 3, [150.0, 150.0, 150.0]) == cli.EXIT_OK
+    assert "not taken over" not in capsys.readouterr().err
+
+
+def test_coord_run_still_fails_when_no_stop_is_taken_over(monkeypatch, capsys):
+    assert _coord_exit(monkeypatch, 2, []) == cli.EXIT_BAD_RUN
+    assert "no take-over was measured" in capsys.readouterr().err

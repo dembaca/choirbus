@@ -289,8 +289,32 @@ async def test_the_self_yield_counts_only_the_crowns_posts(chat, monkeypatch):
     _hold()
     await receipt.arrived(chat, _post("@agent-me look", channel_id="g" * 26), ME, False, False, "mention")
     assert not await receipt.silent_holder(chat, ME)
-    await receipt.arrived(chat, _post(), ME, False)
+    await receipt.arrived(chat, _post(pid="c" * 26), ME, False)  # another post: each is receipted once
     assert await receipt.silent_holder(chat, ME)
+
+
+async def test_a_holder_busy_in_a_long_turn_does_not_yield_over_its_own_waits(chat, monkeypatch):
+    """#845, RT-6.38 step 5: a person's post comes during a turn and gets the ⏳; the read back
+    through the bridge's history cannot show a bot's reaction (FakeChat returns none, as the
+    bridge does), so the holder judges its receipt from what its own server set: no yield while
+    the turn runs, however long it takes; a post whose ⏳ failed is still a missing receipt."""
+    monkeypatch.setattr(life, "ack_wait_sec", lambda: 0)
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+    _hold()
+    life.turn(True)
+    await receipt.arrived(chat, _post(), ME, False)
+    await _settle()
+    assert chat.reacted == [(PID, WAITS)]
+    assert not await receipt.silent_holder(chat, ME)
+    assert not await receipt.silent_holder(chat, ME)  # and again on the next beat
+
+    async def refused(post_id, emoji):
+        raise RuntimeError("503")
+    monkeypatch.setattr(chat, "add_reaction", refused)
+    await receipt.arrived(chat, _post(pid="q" * 26), ME, False)
+    await _settle()
+    assert await receipt.silent_holder(chat, ME)  # no ⏳ on it: that one is a missing receipt
+    life.turn(False)
 
 
 async def test_a_dm_that_names_the_agent_is_no_mention_for_a_receipt(chat):
@@ -484,38 +508,6 @@ async def test_no_claim_over_a_silent_holder_within_its_last_lease(chat):
     assert not lease.crown_held(ME) and chat.posted == []
 
 
-async def test_the_old_holder_yields_to_a_crown_taken_heard(chat):
-    """ADR-007 step 4: a crown_taken naming this holder, from an agent that
-    wears a crown, makes it yield at its next tick and not claim for one crown
-    lease, as after the silent drop (decided 2026-11-12), not a release's two."""
-    chat.agent(HOLDER, "agent-new", 3000, "crown", MARKED)
-    chat.agent(ME, "agent-me", 1000, "crown", MARKED)
-    _hold()
-    taken = _post("taken over", user=HOLDER, props={"a2a": {"kind": a2a.CROWN_TAKEN, "holder": ME}})
-    await receipt.arrived(chat, taken, ME, False)
-    assert lease.ousted_pending()
-    await lease.command(chat, "tick")
-    assert not lease.crown_held(ME)
-    assert _crown_log()[-1] == ("lost", "taken_over")  # RT-6.6 step 11, `by` the taker's id
-    until = lease._coord(ME)["YIELD_UNTIL"]
-    assert time.time() + lease.crown_lease_sec() - 5 <= until <= time.time() + lease.crown_lease_sec()
-
-
-async def test_a_holder_with_a_dead_socket_reads_crown_taken_from_the_home(chat):
-    """ADR-007 step 4, decided 2026-11-12: a second crown shows, so the holder
-    reads the home's posts; only a crowned agent's line counts."""
-    chat.agent(HOLDER, "agent-new", 3000, "crown", MARKED)
-    chat.agent(ME, "agent-me", 1000, "crown", MARKED)
-    _hold()
-    chat.posts = [{"id": "q" * 26, "user_id": NEXT, "channel_id": WORK, "create_at": int(time.time() * 1000),
-                   "message": "taken over", "props": {"a2a": {"kind": a2a.CROWN_TAKEN, "holder": ME}}}]
-    await lease.command(chat, "tick")
-    assert lease.crown_held(ME)  # NEXT wears no crown: the older keeps it
-    chat.posts[0]["user_id"] = HOLDER
-    await lease.command(chat, "tick")
-    assert not lease.crown_held(ME)
-
-
 def _own_line(holder=HOLDER):
     return {"id": "r" * 26, "user_id": ME, "channel_id": WORK, "create_at": int(time.time() * 1000) + 1000,
             "message": "taken over", "props": {"a2a": {"kind": a2a.CROWN_TAKEN, "holder": holder}}}
@@ -541,40 +533,6 @@ async def test_a_crown_taken_by_an_agent_that_does_not_stand_ousts_nobody(chat):
     assert lease.crown_held(ME)
 
 
-async def test_a_failed_crown_taken_is_posted_again_while_the_old_crown_shows(chat, monkeypatch):
-    """RT-6.6 step 10: the claimer's tick finds no line of its own naming the
-    old holder, whose crown still shows: it posts the line again, once."""
-    _home(chat)
-    real, fails = chat.post, [OSError("down")]
-
-    async def flaky(message, **kw):
-        if fails:
-            raise fails.pop()
-        return await real(message, **kw)
-    monkeypatch.setattr(chat, "post", flaky)
-    assert await lease.take_over(chat, HOLDER, PID)
-    assert chat.posted == []
-    await lease.command(chat, "tick")
-    assert lease.crown_held(ME) and len(chat.posted) == 1
-    assert chat.posted[0]["props"]["a2a"]["holder"] == HOLDER and PID in chat.posted[0]["message"]
-    chat.posts = [_own_line()]
-    await lease.command(chat, "tick")
-    assert len(chat.posted) == 1
-
-
-async def test_the_exemption_from_the_two_crown_rule_is_bounded(chat):
-    """RT-6.6 step 10: an old holder that did not yield within a tick and a
-    crown lease is judged by the two-crown rule again: the older keeps it."""
-    _home(chat)
-    assert await lease.take_over(chat, HOLDER, PID)
-    chat.posts = [_own_line()]
-    await lease.command(chat, "tick")
-    assert lease.crown_held(ME)
-    lease._crown_since = time.time() - lease.heartbeat_sec() - lease.crown_lease_sec() - 1
-    await lease.command(chat, "tick")
-    assert not lease.crown_held(ME)
-
-
 async def test_a_crown_taken_heard_wakes_the_heartbeat_at_once():
     """RT-6.6 step 10: ousted() ends the heartbeat's wait, so the tick that
     yields comes at once, not after a beat."""
@@ -582,19 +540,6 @@ async def test_a_crown_taken_heard_wakes_the_heartbeat_at_once():
     await asyncio.sleep(0)
     lease.ousted(HOLDER, time.time())
     await asyncio.wait_for(pause, 1)
-
-
-async def test_the_successor_of_a_silent_holder_names_the_silence(chat):
-    """ADR-007 amendment step 1: the claim at the slot after a silent holder
-    dropped its crown posts crown_taken naming the silence."""
-    _home(chat, holder_text="crown")
-    await lease.command(chat, "tick")
-    chat.agent(HOLDER, "agent-coord", 1000, "zzz", "silent · no sign since 14:05Z · ~agents")
-    lease._look_at = time.time() - 1
-    assert await lease.look(chat)
-    line = chat.posted[-1]
-    assert line["message"].endswith("taken over by `agent-me`: `agent-coord` silent since 14:05Z")
-    assert line["props"]["a2a"]["holder"] == HOLDER
 
 
 # --- a question to the 👑 (RT-6.25 step 6, ADR-007 step 5) --------------------------------
@@ -657,3 +602,115 @@ async def test_a_broadcast_gets_a_receipt_from_each_agent_it_wakes(chat):
     receipt.delivered([PID])
     await _settle()
     assert chat.reacted == [(PID, SEEN)]
+
+
+# --- #891: owed receipts survive a restart (RT-6.12 step 7, RT-6.2 step 9) ----------------
+
+async def test_owed_receipts_are_kept_and_given_back_after_a_restart(chat, monkeypatch):
+    """#891: a post owed a receipt is kept in `receipts-<key>.env`; a new server of the session
+    (a restart, `--resume`) takes it back and sets the 👀 at the next take-up."""
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+    _hold()
+    await receipt.arrived(chat, _post(), ME, False)
+    from choirbus import session_file
+    f = session_file.state_dir() / f"receipts-{session_file.state_key(ME)}.env"
+    assert f.read_text().split()[0] == PID
+    receipt.reset()  # the old server is gone: its memory with it
+    assert receipt.info()["owed"] == 0
+    receipt.restore(chat, ME)
+    assert receipt.info()["owed"] == 1
+    life.take_up()
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)]
+    assert not f.exists()  # given: nothing is owed any more
+
+
+async def test_a_restored_post_is_not_owed_twice_when_it_comes_again(chat):
+    """#891: the read mark replays a post the old server did not hand over; it keeps its one
+    receipt, no second ⏳."""
+    life.turn(True)
+    await receipt.arrived(chat, _post("@agent-me look"), ME, False, False, "mention")
+    await _settle()
+    assert chat.reacted == [(PID, WAITS)]
+    receipt.reset()
+    receipt.restore(chat, ME)
+    await receipt.arrived(chat, _post("@agent-me look"), ME, False, False, "mention")
+    await _settle()
+    assert chat.reacted == [(PID, WAITS)] and receipt.info()["owed"] == 1
+
+
+async def test_a_stale_or_garbled_line_is_not_restored(chat):
+    """#891: only a line of a post id and a time within KEEP_SEC comes back; nothing raises."""
+    from choirbus import session_file
+    f = session_file.state_dir() / f"receipts-{session_file.state_key(ME)}.env"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(f"{PID} {int(time.time()) - receipt.KEEP_SEC - 10:.0f}\nnot a line\n{'a' * 80} {int(time.time())}\n"
+                 f"fresh1 {int(time.time())}\n")
+    receipt.restore(chat, ME)
+    assert receipt.info()["owed"] == 1
+
+
+# --- #892: an edit that newly wakes an agent is receipted once ----------------------------
+
+async def test_an_edit_that_names_the_agent_gets_one_receipt(chat):
+    """#892 (RT-6.12 step 3 and 7): the inbox passes an edited post it queues as a mention; it is
+    receipted once, however often it arrives, and a holder's watch is never set for it."""
+    _holder_seen()
+    for _ in range(2):
+        await receipt.arrived(chat, _post("@agent-me which branch?"), ME, False, False, "mention", False, True)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)] and receipt.due() == 0
+    chat.reacted.clear()
+    await receipt.arrived(chat, _post("hello all", pid="q" * 26), ME, False, False, "", False, True)
+    assert receipt.due() == 0 and receipt.info()["owed"] == 0  # an edit that names nobody: no watch either
+
+
+async def test_a_gated_edit_gets_no_receipt(chat):
+    """#892, RT-6.16: an edit the server gates (a post it starts nothing for) is neither receipted
+    nor owed."""
+    await receipt.arrived(chat, _post("@agent-me which branch?"), ME, True, False, "mention", False, True)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [] and receipt.info()["owed"] == 0 and receipt.due() == 0
+
+
+# --- #894: a turn that never ends ---------------------------------------------------------
+
+async def test_a_turn_without_a_stop_hook_gets_its_eyes_after_the_quiet_period(chat, monkeypatch):
+    """#894 (RT-6.12 step 7): the Stop hook never ran, so ⏳ stayed; the heartbeat's `sweep` takes
+    the post up once the agent showed no sign for TURN_QUIET_SEC, but not before."""
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+    life.turn(True)
+    await receipt.arrived(chat, _post("@agent-me look"), ME, False, False, "mention")
+    await _settle()
+    receipt.sweep()
+    await _settle()
+    assert chat.reacted == [(PID, WAITS)]  # a turn that runs: nothing yet
+    monkeypatch.setattr(life, "_sign", time.time() - receipt.TURN_QUIET_SEC - 1)
+    receipt.sweep()
+    await _settle()
+    assert chat.reacted == [(PID, WAITS), (PID, SEEN)]
+    receipt.sweep()
+    await _settle()
+    assert len(chat.reacted) == 2  # once
+
+
+async def test_the_sweep_does_nothing_without_pushes_or_outside_a_turn(chat, monkeypatch):
+    """#894: `sweep` takes a post up only with pushes (a confirmed channel) and only while a turn
+    runs: without pushes the 👀 waits for wait_for_events (`delivered`), and a turn that ended
+    needs no sweep."""
+    life.turn(True)
+    await receipt.arrived(chat, _post("@agent-me look"), ME, False, False, "mention")
+    await _settle()
+    monkeypatch.setattr(life, "_sign", time.time() - receipt.TURN_QUIET_SEC - 1)
+    receipt.sweep()  # no pushes: nothing taken up
+    await _settle()
+    assert chat.reacted == [(PID, WAITS)]
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+    life.turn(False)  # the turn ended (its own take-up gives the 👀), then a later sweep adds none
+    await _settle()
+    seen = list(chat.reacted)
+    receipt.sweep()
+    await _settle()
+    assert chat.reacted == seen

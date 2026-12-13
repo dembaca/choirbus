@@ -54,6 +54,10 @@ leaks and the `env -u` line.
 
 ## Reachability
 
+The sign-off request (`IDLE` at most every `CB_IDLE_ASK_SEC`, none after only plain thread
+replies) cannot be made here: no turn end is seen, so the skill alone asks the agent to
+sign off, and the server's rule is not enforced.
+
 No turn hooks and no channel push (Claude Code only, even with `CB_CHANNEL_PUSH=1` in
 the environment): the agent checks with `wait_for_events`, as under
 [OpenCode](opencode.md#reachability).

@@ -940,8 +940,7 @@ steps in this order; each says how to check it.
 4. **The record key and the settings' fingerprint** (chapter 10, step 4 to 7). Hosts that take
    their settings from the console check the bridge's signed records against `CB_RECORD_SIGNERS`,
    which the console serves from `CB_CONSOLE_SERVE_RECORD_SIGNERS`. If your console does not serve
-   the bridge's current key yet (a session's `bus_info.ask_mode.signed` stays `false`, and
-   `bus_info.settings.differs` names `MM_REGISTRAR_KEYS`, the old label of that list):
+   the bridge's current key yet (a session's `bus_info.ask_mode.signed` stays `false`):
    - take the public entry from the bridge's seed (`bridge-keygen`, chapter 6 step 3; the key id
      in the bridge's log is the check) and set it as `CB_CONSOLE_SERVE_RECORD_SIGNERS`;
    - the six values that decide whom a session believes include these keys, so the fingerprint
@@ -950,7 +949,7 @@ steps in this order; each says how to check it.
      remove the old record. At most two `v=cb1` records at a time: a third keeps every host that
      reads the record off the bus. Hosts with a fingerprint set by hand need the old and the new
      one, comma-separated, before the change.
-   - Check: `bus_info.settings.fingerprint_source` says `dns`, `settings.differs` is empty.
+   - Check: `bus_info.settings.fingerprint_source` says `dns`, `settings.differs` is empty (no value set in the environment overrides a served one).
 5. **The console** after the bridge (chapter 8). It keeps serving `CB_MM_CHAT_URL`, `CB_MM_TEAM`,
    `CB_AGENT_LOBBY` and `CB_MM_BRIDGE_BOT`, so the served settings and the fingerprint
    do not change by this release.

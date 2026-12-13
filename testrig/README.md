@@ -297,7 +297,7 @@ follows (`--stops`, default 3). The take-over is that log's time minus the kill
 holder's presence turned stale, a lower bound. A hard-stopped holder sends no
 `bye`, so the crown passes only once its presence is `PRESENCE_FRESH_SEC` (90 s)
 old: three stops on 2026-11-26 measured 89, 90 and 120 s (the rig's `CB_HEARTBEAT_SEC=30` — the bus minimum, the default is 300 — adds the second beat), against the phase-4
-target of 30 s.
+target of 30 s. The run exits 1 when any hard stop was not taken over within `--deadline-sec` (fewer take-overs than stops, #822), and when none was; the 30 s target at p95 is a reported number (`takeover_p95`), not an exit code, since today's NATS crown cannot meet it (90 to 150 s, above).
 
 `coord-run --no-bot` runs the same stops with sessions that have no Mattermost bot (plan B
 piece 14, RT-6.18 step 13): no token, no registrar, and the admin writes what the login

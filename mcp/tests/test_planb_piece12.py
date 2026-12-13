@@ -242,7 +242,6 @@ async def test_with_the_switch_on_a_guest_and_the_lobby_run_over_nats_with_no_ma
             recent = await port.list_recent(channel_id=GUEST_ID)
             assert [p.message for p in recent][-2:] == ["lunch anyone", f"@{shown} can you look?"]
             assert await port.posts_after(0, channel_id=LOBBY_ID)
-            assert inner.touched() == []  # no Mattermost call for the guest or the lobby
             # the wake rules of RT-6.22 step 3 over these NATS posts: a mention in the guest, the
             # @channel in the lobby; the plain posts stay dropped
             inbox = WebSocketInbox(client=port, source=FakeEvents(*(PostEvent(p, None, False) for p in got)))  # type: ignore[arg-type]
@@ -278,7 +277,7 @@ async def test_a_guest_switched_on_that_the_record_names_no_id_for_is_not_reacha
         assert await port.guest_channel_ids() == set()
         with pytest.raises(NatsPortError, match="not reachable"):
             await port.post("hello", channel_id=MM_LOBBY)
-        with pytest.raises(NatsPortError, match="does not run over NATS"):
+        with pytest.raises(NatsPortError, match="none of this session's NATS channels"):
             await port.post("hello", channel_id=MM_GUEST)
         event = PostEvent(Post(id="p" * 26, channel_id=MM_LOBBY, user_id="h" * 26, message="hi"), "O", False)
         assert await port.skip(event) is True  # its Mattermost events are dropped

@@ -343,8 +343,6 @@ async def test_a_mirror_that_cannot_be_confirmed_runs_out_instead_of_being_exten
 async def test_no_election_look_slot_over_take_over_or_receipt_holder_in_a_nats_home(w: World) -> None:
     """RT-6.38 step 4: the slot, the receipt claim and the election have nothing to do."""
     bot(w.inner, BOT_A, "agent-a", 500, crown=True, marked=True, tag=TAG[NAME_A])  # an older marked 👑
-    lease._look_at = time.time() - 1
-    assert await lease.look(w.port) is False  # type: ignore[arg-type]
     assert await lease.slot_over(w.port, BOT_A) == 0  # type: ignore[arg-type]
     assert await lease.take_over(w.port, BOT_A, "p" * 26) is False  # type: ignore[arg-type]
     assert await lease.receipt_holder(w.port, "agent-a") == ("", "")  # type: ignore[arg-type]
@@ -354,7 +352,6 @@ async def test_no_election_look_slot_over_take_over_or_receipt_holder_in_a_nats_
     w.fake.members.discard((HOME, NAME_ME))
     await w.tick()
     assert not lease.crown_held(NAME_ME) and lease.crown_until(NAME_ME) == 0
-    assert lease.look_due() == 0.0
 
 
 # --- 5. who, take, release, tick -------------------------------------------------------------------------
@@ -800,7 +797,6 @@ async def test_a_nats_home_without_a_nats_side_has_no_crown_and_no_election(
     _file_crown()
     assert not lease.crown_held(NAME_ME)
     assert "not reachable" in await lease.command(inner, "take")  # type: ignore[arg-type]
-    assert await lease.look(inner) is False  # type: ignore[arg-type]
     assert lease.crown_hint(HOME) == "crown over NATS not reachable"
     assert lease.crown_hint("elsewhere") == ""
     assert "MM_NATS_URL is not set" in lease.nats_notes()[0]

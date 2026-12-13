@@ -121,10 +121,20 @@ export interface HomeRecord {
   purpose?: string
 }
 
+/** A home the person belongs to and neither owns nor is offered (#927): read-only, its owner's
+ * `sub` (the name is in `names`) and its state. */
+export interface MemberHome {
+  name: string
+  owner: string
+  state: "active" | "halted" | "retired"
+}
+
 /** `GET /v1/homes`. */
 export interface HomesAnswer {
   owned: HomeRecord[]
   offered: HomeRecord[]
+  /** The homes she is a member of, read-only; absent from a login service before 0.119.0. */
+  member?: MemberHome[]
   names: Record<string, string>
   join: Record<string, JoinEntry>
   /** How many homes the person may hold, 0 when creating is off; absent from a login service

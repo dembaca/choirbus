@@ -99,7 +99,7 @@ def test_old_state_of_a_bot_without_session_is_removed(mm, run):
 
 # #327: the per-bot kinds the sweep missed (threads, unanswered, remind, read, and the rest of
 # session_file.STATE_KINDS), and the locks one sender per bot takes.
-NEW_KINDS = [f"{k}-{{uid}}.env" for k in ("askmode", "channel", "notice", "read", "remind", "stall",
+NEW_KINDS = [f"{k}-{{uid}}.env" for k in ("askmode", "channel", "notice", "read", "receipts", "remind", "stall",
                                           "theft", "threads", "unanswered")] + [
     f"{k}-{{uid}}.lock" for k in ("asks", "remind", "stats")]
 
