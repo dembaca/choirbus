@@ -15,6 +15,7 @@ directory membership alone.
 ### Changed
 
 - A join in a session whose MCP server never started says so and what to check (the harness's MCP list, the plugin enabled, `uv` and `uvx` on the PATH, a cloud session's environment), instead of only that no server answers (#881, RT-6.34 step 10). The shell's explanations of a missing server and its environment warnings start with `choirbus:` instead of `mm-bus:`.
+- `bus_info.settings.differs` names only the settings a value in the environment really overrides, each with where it is set (`CB_NATS_URL (set in the environment)`), and is `[]` when nothing is overridden. It named the record keys (`MM_REGISTRAR_KEYS`) in a fresh session when the console had only begun to serve them since the last confirmed set (#867, RT-6.48 step 13). What a console moved since the last confirmed set stays in the text of a refusal, and under `tls-only` (which compares nothing) shows as `bus_info.settings.changed_since_confirmed` (names only) and in a start notice.
 
 ### Fixed
 
