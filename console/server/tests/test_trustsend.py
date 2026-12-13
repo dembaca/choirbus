@@ -282,6 +282,10 @@ def test_only_the_login_services_anchor_and_homes_are_kept_and_never_a_readers()
                 {"anchor": 1}, {"anchor": "x" * 65}):
         assert kept(bad).sender_anchor is None
     assert kept([]).sender_homes is None
+    # a refusal clears what an earlier 200 listed: the homes are the login service's current word only
+    view = kept({"anchor": "hu-dion", "owned": [{"name": "dev"}]})
+    Console._keep_directory(view, Answer(403, {"error": "no"}))
+    assert view.sender_homes is None and view.sender_anchor == "hu-dion"
     assert kept({"anchor": "hu-dion"}, status=403).sender_anchor is None
     assert kept({"anchor": "hu-dion"}, reader=True).sender_anchor is None
 
@@ -310,6 +314,16 @@ async def test_a_send_for_a_home_not_listed_is_refused_before_any_connection(con
     assert asked == ["access-1"] and len(sender.calls) == 3
     assert await post(console, body(home="other")) == (403, {"state": "refused"})
     assert asked == ["access-1"]                                               # once a minute, not on each try
+    # the login service stops answering (or refuses): the homes it listed are gone, nothing is sent
+    class Down:
+        async def list(self, access: str) -> Answer:
+            from console_server import homes as h
+            raise h.Unreachable("down")
+
+    console.directory = Down()
+    view.directory_read_at = time.monotonic() - 61
+    assert await post(console, body(home="dev", side="owner")) == (403, {"state": "refused"})
+    assert view.sender_homes is None and len(sender.calls) == 3
 
 
 # --- SendOnly: one connection a send -----------------------------------------------------------

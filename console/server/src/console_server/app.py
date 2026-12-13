@@ -607,6 +607,7 @@ class Console:
         try:
             answer = await self.directory.list(access)
         except homes.Unreachable:
+            view.sender_homes = None      # no answer, no homes: a stale list must not outlive the login service's word
             return
         self._keep_directory(view, answer)
 
@@ -623,11 +624,16 @@ class Console:
     @staticmethod
     def _keep_directory(view: View, answer: homes.Answer) -> None:
         """The anchor (a subject token, never `-`) and the owned and member home names of the login
-        service's answer; nothing of a reader's session, nothing of an answer that is not a 200."""
+        service's answer; nothing of a reader's session; an answer that is not a 200 clears the homes."""
         doc = answer.doc
-        if view.reader is not None or answer.status != 200 or not isinstance(doc, dict):
+        if view.reader is not None:
             return
         view.directory_read_at = time.monotonic()
+        if answer.status != 200 or not isinstance(doc, dict):
+            # the login service refused or said something else: the homes it listed before are no longer its word
+            # (a braked or removed person's `/v1/homes` may still answer 200, but not a refusal), so none are kept
+            view.sender_homes = None
+            return
         anchor = doc.get("anchor")
         if isinstance(anchor, str) and notices.TOKEN_RE.fullmatch(anchor) and anchor != NO_OWNER:
             view.sender_anchor = anchor
