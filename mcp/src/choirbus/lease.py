@@ -1084,9 +1084,10 @@ async def _set_status(client: ChatPort, state: str, label: str = "") -> None:
         # says this agent holds the crown; unknown or down, it runs out on its own.
         if reachable and (nats is None or _nats_mine(uid, nats)):
             crown = _renewed_until(now, nats)  # ADR-007 step 1: the beat renews it
-        # The marker (ADR-007 amendment, decided 2026-11-12): this holder's server sets
-        # the receipts, so the others may claim over a post without one (receipt.py). The
-        # mirror of a crown over NATS has none: nobody claims over a missing receipt there.
+        # The marker (ADR-007 amendment, decided 2026-11-12): written only without a NATS view
+        # of the crown; the mirror of a crown over NATS has none. Nothing in this version reads
+        # it (`sets_receipts` is gone), and the cut below keeps it, so a peer that still does
+        # (an older host) finds it.
         emoji, until = a2a.status_emoji(StatusMark.COORDINATOR), crown
         text = f"coordinator · {text}" if nats is not None else f"coordinator · {text} · {RECEIPT_MARK}"
     else:
@@ -1185,11 +1186,6 @@ def link_of(text: str) -> str:
     label) is not the link."""
     found = _LINK_AT_END.findall(str(text))
     return found[-1] if found else ""
-
-
-def sets_receipts(text: str) -> bool:
-    """A holder's status text carries the receipt marker (RT-6.6 step 10)."""
-    return RECEIPT_MARK in (w.strip() for w in str(text).split(" · "))
 
 
 def home_of(text: str) -> str | None:
@@ -2495,11 +2491,10 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
     wake with nothing due reads one file. A crown that lapsed gets its plain
     status at once, and so does an agent that turns silent or shows a sign
     again (ADR-007 amendment step 1): a silent holder drops its crown with
-    that write. It wakes when the agent would turn silent. A member that
-    watches a post for the holder's receipt (receipt.py, ADR-007 step 3) looks
-    when its wait is over, and a holder that heard a crown_taken naming it
-    ticks at once (step 4)."""
-    from . import receipt  # receipt.py claims through this module
+    that write. It wakes when the agent would turn silent. The holder's own
+    check of the receipts it owes (receipt.py, RT-6.38 step 5) runs on the
+    same beat."""
+    from . import receipt  # the sweep and the restore of the owed receipts
 
     next_tick, held, seeded = 0.0, False, False
     counted: bool | None = None  # the crown as the overhead counters last noted it
