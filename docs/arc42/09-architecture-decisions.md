@@ -44,7 +44,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home owner's named leads first; for an agent that is not its peer it is a project lead whose `TASK`s are requests, until the agent's own trusted human mandates it by its owner (questions only where the mandate says so); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Proposed 2026-12-11; nothing built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Proposed 2026-12-11, cross-reviewed (PR #797), accepted 2026-12-11 (ask n1:ai-agent-bus-dev:14889); built in part for 0.118.0: the subject, its rights and the consumer filters | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418), not built; for 0.118.0 | #828 |
-| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Proposed 2026-12-13 (draft; not accepted, not built); for 0.120.0 | — |
+| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13 (publishing: owner, ask n1:ai-agent-bus-dev:17383); not built; for 0.120.0 | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -12942,11 +12942,13 @@ are in point 1.
 
 ## ADR-033: A Helm chart for the central components
 
-**Status:** Proposed 2026-12-13 as a draft, for 0.120.0; revised the same day after the
-Opus review of the first draft; not accepted, not built. The scope (what is in the chart and
-what is not) is the owner's, from the thread of bus post n1:ai-agent-bus-dev:17290. The
-publishing point changes release and signing, so it needs the owner's word before the ADR
-is accepted. Everything else is a proposal for the owner to confirm.
+**Status:** Accepted 2026-12-13 (publishing decision: the owner, ask
+n1:ai-agent-bus-dev:17383); not built; for 0.120.0. The scope (what is in the chart and what
+is not) is the owner's, from the thread of bus post n1:ai-agent-bus-dev:17290; the owner
+accepted the publishing point, which changes release and signing: images and chart built
+from the signed tag in `publish.yml` and pushed by one job behind the `npm-publish`
+approval. The rest was reviewed twice by Opus on 2026-12-13 and is a proposal the owner's
+acceptance covers as written; the open points named below are the work packages'.
 
 **Context:**
 
