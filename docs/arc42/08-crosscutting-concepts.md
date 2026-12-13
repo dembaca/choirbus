@@ -107,7 +107,7 @@ by being trusted: no approver flag is read (`NatsPort._person_approves`,
 switch counts as off does a person over NATS also need a fresh account record
 that says `approver` (the approvers' group, `natsbus.approver`), and a home on
 Mattermost decides by the trusted list of account ids alone
-(`client.MattermostAdapter.may_approve` answers none). Neither the attestation
+(no host reads Mattermost since 0.118.0: `may_approve` answers none). Neither the attestation
 nor a person's event is signed: the attestation is plain JSON on
 `presence.attest.<agent>.v1` (`services/auth/internal/callout/attest.go`,
 `natsbus.decode_attestation`), a person's post or reaction plain JSON on
