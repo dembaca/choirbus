@@ -260,22 +260,50 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		return
 	}
 	owned, offered := []directory.Channel{}, []directory.Channel{}
+	member := []memberHome{}
 	for _, c := range chs {
 		switch {
 		case c.Owner == id.Subject:
 			owned = append(owned, c)
 		case c.Offer != nil && c.Offer.To == id.Subject:
 			offered = append(offered, c)
+		case slices.Contains(c.Members, id.Subject):
+			member = append(member, memberHome{Name: c.Name, Owner: c.Owner, State: homeState(c)})
 		}
 	}
-	names, err := h.namesOf(r.Context(), slices.Concat(owned, offered))
+	// A member's row names only the owner (#927): the other members, the halt's and the
+	// retirement's people are not hers to read here, so those records go in no lookup.
+	known := slices.Concat(owned, offered)
+	for _, m := range member {
+		known = append(known, directory.Channel{Owner: m.Owner})
+	}
+	names, err := h.namesOf(r.Context(), known)
 	if err != nil {
 		h.storeError(w, err)
 		return
 	}
 	// limit and held let a page say "3 of 5"; limit 0: creating homes is off
-	reply(w, http.StatusOK, map[string]any{"owned": owned, "offered": offered, "names": names,
+	reply(w, http.StatusOK, map[string]any{"owned": owned, "offered": offered, "member": member, "names": names,
 		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject)})
+}
+
+// homeState is "active", "halted" or "retired", as the home's record words it.
+func homeState(c directory.Channel) string {
+	closed, ok := c.Closed()
+	if !ok {
+		return "active"
+	}
+	state, _, _ := closed.Words()
+	return state
+}
+
+// memberHome is a home the caller belongs to and neither owns nor is offered (#927): its name,
+// its owner's sub and its state, read-only; nothing else of the record (no members, bindings,
+// chat ids, halt or offer).
+type memberHome struct {
+	Name  string `json:"name"`
+	Owner string `json:"owner"`
+	State string `json:"state"`
 }
 
 // namesOf maps every `sub` the records name (owner, members, the halt's,

@@ -14,6 +14,10 @@ directory membership alone.
 
 ### Added
 
+- **A member sees the homes she belongs to** (#927, the first part): `GET /v1/homes` has a `member` list (name, owner's
+  `sub` and state of each home she is a member of and neither owns nor is offered; read-only, nothing else of the record,
+  the owner's name alone in `names`), and the console's Homes page shows it under "Homes you belong to". The
+  Administration tab is shown to the operators only (it has no action). Her own agents follow once the source is decided.
 - **Trusted people by invitation, slice 1 of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the signed
   objects' encoding and the checks of their signatures (`signedobj.py`: canonical bytes, a strict reader of the eight
   kinds, a passkey's assertion, the code key and the owner-key's MAC) with the shared vectors in
@@ -29,6 +33,11 @@ directory membership alone.
   another device, a lost key, renewal, removal and withdrawal, with the order rule (a removal outdates every grant signed
   no later than it) and the terms of 90 days. Pure functions that nothing calls yet; `trust.json` also holds the pinned
   console's origin and relying party and the notes of removals.
+- **Trusted people by invitation, slice 3b of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the person's
+  commands at the host's terminal: `choirbus-trust receive <file>...` (judges envelopes of signed objects, keeps an
+  invitation, an acceptance and a new key for the owner, applies a renewal, a removal and a withdrawal at once),
+  `confirm` (the owner's yes to what waits, read again from the signed objects), `renew` and `remove`. Nothing brings an
+  envelope to a host before the console's pages (0.120.0), and `init` still refuses, so no host pins.
 
 ### Changed
 
