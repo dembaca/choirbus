@@ -10,10 +10,10 @@ import time
 
 import pytest
 
-from choirbus import a2a, askroute, crownlog, gate, lease, life, receipt
+from choirbus import a2a, crownlog, gate, lease, life, receipt
 from choirbus.mmjson import post_of
 from choirbus.gate import AGENT, OTHER, TRUSTED
-from choirbus.model import ChannelUser, Mark, Reaction
+from choirbus.model import ChannelUser, Mark
 
 from fakes import WORK, FakeChat
 
@@ -71,10 +71,6 @@ async def _settle():
 
 def _hold():
     lease._save_coord(ME, int(time.time()) + 150, 0, 0)
-
-
-def _holder_seen(marked=True):
-    lease._holder_id, lease._holder_name, lease._holder_marked = HOLDER, "agent-coord", marked
 
 
 # --- the holder's side (RT-6.12 step 7) --------------------------------------------------
@@ -145,11 +141,10 @@ async def test_a_failed_receipt_is_tried_once_more(chat, monkeypatch):
 
 async def test_the_addressee_owes_the_eyes_for_a_mention_without_the_crown(chat):
     """Blind spot 1: a post that names this agent is its to receipt, whoever holds the crown."""
-    _holder_seen()
     await receipt.arrived(chat, _post("@agent-me which branch?"), ME, False, False, "mention")
     receipt.delivered([PID])
     await _settle()
-    assert chat.reacted == [(PID, SEEN)] and receipt.due() == 0  # no watch of the holder's either
+    assert chat.reacted == [(PID, SEEN)]
 
 
 async def test_a_mention_in_a_guest_channel_is_receipted_too(chat):
@@ -248,19 +243,6 @@ async def test_the_holder_owes_one_receipt_not_two_in_another_agents_thread(chat
     receipt.delivered([PID])
     await _settle()
     assert chat.reacted == []
-
-
-async def test_a_peer_does_not_take_the_crown_over_another_agents_thread(chat, monkeypatch):
-    """2: the watch of the holder's receipt is the same rule: no 👀 from the holder for a human's
-    reply in another agent's thread is no reason for a claim."""
-    async def theirs(client, root, uid):
-        return True
-    monkeypatch.setattr(gate, "other_agents_thread", theirs)
-    _holder_seen()
-    await receipt.arrived(chat, _post("and the tests?", root_id="r" * 26), ME, False)
-    assert receipt.due() == 0
-    await receipt.arrived(chat, _post("plain"), ME, False)
-    assert receipt.due() > 0
 
 
 async def test_the_taker_keeps_its_window_receipts_when_its_take_lands(chat, monkeypatch):
@@ -373,83 +355,6 @@ def test_a_quiet_line_and_another_channel_wake_nobody():
 
 # --- the others' watch (RT-6.6 step 10) ---------------------------------------------------
 
-async def test_a_member_watches_a_post_for_a_marked_holder_only(chat):
-    """Decided 2026-11-12: a holder without the marker (an older plugin) is
-    judged as before; a post the member gates starts nothing."""
-    _holder_seen(marked=False)
-    await receipt.arrived(chat, _post(), ME, False)
-    assert receipt.due() == 0
-    _holder_seen()
-    await receipt.arrived(chat, _post(), ME, True)
-    assert receipt.due() == 0
-    await receipt.arrived(chat, _post(), ME, False)
-    assert receipt.due() == pytest.approx(time.time() + 45, abs=2)
-
-
-async def test_with_trusted_humans_an_untrusted_post_starts_no_watch(chat):
-    """RT-6.16: its own trust decides whether the post counts as a wake."""
-    chat.trusted = {HUMAN: "dembaca"}
-    _holder_seen()
-    await receipt.arrived(chat, _post(user="v" * 26), ME, False)
-    assert receipt.due() == 0
-    await receipt.arrived(chat, _post(), ME, False)
-    assert receipt.due() > 0
-
-
-async def test_the_holders_reaction_heard_ends_the_watch(chat):
-    """A post answered with a receipt costs the others no read."""
-    _holder_seen()
-    await receipt.arrived(chat, _post(), ME, False)
-    receipt.heard(Reaction(user_id=HUMAN, post_id=PID, emoji_name=SEEN))
-    assert receipt.due() > 0
-    receipt.heard(Reaction(user_id=HOLDER, post_id=PID, emoji_name=WAITS))
-    assert receipt.due() == 0
-
-
-async def test_without_a_receipt_two_looks_then_the_claim_at_the_slot(chat, monkeypatch):
-    """ADR-007 step 3: a look after the wait, one more 10 s later, then the
-    claim at this agent's slot; a receipt found at a look ends it."""
-    claims, slot = [], [2]
-
-    async def take_over(client, holder, pid):
-        claims.append((holder, pid))
-        return True
-
-    async def slot_over(client, holder):
-        return slot[0]
-    monkeypatch.setattr(lease, "take_over", take_over)
-    monkeypatch.setattr(lease, "slot_over", slot_over)
-    _holder_seen()
-    await receipt.arrived(chat, _post(), ME, False)
-    w = receipt._watch[PID]
-    w.due = 0
-    assert not await receipt.check(chat)
-    assert w.step == 1 and w.due == pytest.approx(w.at + 55)
-    w.due = 0
-    assert not await receipt.check(chat)
-    assert w.step == 2 and w.due == pytest.approx(w.at + 45 + 2 * lease.SLOT_SEC)
-    w.due = 0
-    assert await receipt.check(chat)
-    assert claims == [(HOLDER, PID)] and receipt.due() == 0
-    # A late 👀 found at the slot's look ends the watch without a claim.
-    await receipt.arrived(chat, _post(), ME, False)
-    w = receipt._watch[PID]
-    w.step, w.slot, w.due = 2, 2, 0
-    chat.reacts[PID] = [{"user_id": HOLDER, "post_id": PID, "emoji_name": SEEN}]
-    assert not await receipt.check(chat) and len(claims) == 1 and receipt.due() == 0
-
-
-async def test_a_receipt_at_the_first_look_starts_nothing(chat, monkeypatch):
-    async def never(*a):
-        raise AssertionError("no claim")
-    monkeypatch.setattr(lease, "take_over", never)
-    _holder_seen()
-    await receipt.arrived(chat, _post(), ME, False)
-    chat.reacts[PID] = [{"user_id": HOLDER, "post_id": PID, "emoji_name": WAITS}]
-    receipt._watch[PID].due = 0
-    assert not await receipt.check(chat) and receipt.due() == 0
-
-
 # --- the claim, crown_taken and the yield (RT-6.6 step 10) -----------------------------------
 
 def _home(chat, holder_text=MARKED):
@@ -466,132 +371,12 @@ async def test_the_holders_status_is_the_crowns_without_a_marker(chat):
     assert lease.entry({"text": chat.status["text"]}).status == "working"
 
 
-async def test_the_claim_over_a_missing_receipt_posts_crown_taken(chat):
-    """ADR-007 steps 3 and 4: the oldest that stands claims although the
-    holder's crown is live, and posts the fyi line naming the post."""
-    _home(chat)
-    assert await lease.slot_over(chat, HOLDER) == 1
-    assert await lease.take_over(chat, HOLDER, PID)
-    assert lease.crown_held(ME) and chat.status["emoji"] == "crown"
-    assert _crown_log() == [("gained", "receipt")]  # RT-6.6 step 11
-    line = chat.posted[-1]
-    assert line["message"].endswith(f"taken over by `agent-me`: no {lease.RECEIPT_MARK} for `{PID}` within 45 s")
-    assert line["props"]["a2a"]["kind"] == a2a.CROWN_TAKEN and line["props"]["a2a"]["holder"] == HOLDER
-    assert line["props"]["a2a"]["intent"] == a2a.FYI and line["channel_id"] == WORK
-    # The new holder does not yield to the older holder it took the crown from.
-    await lease.command(chat, "tick")
-    assert lease.crown_held(ME)
-
-
-async def test_no_claim_over_an_unmarked_holder_or_beside_a_second_crown(chat):
-    """Decided 2026-11-12: an older plugin's holder is judged as before; and a
-    crown an earlier slot took leaves nothing to claim."""
-    _home(chat, holder_text="coordinator · working · proj · ~agents")
-    assert await lease.slot_over(chat, HOLDER) == 0
-    assert not await lease.take_over(chat, HOLDER, PID)
-    _home(chat)
-    chat.agent(NEXT, "agent-next", 3000, "crown", MARKED)
-    assert not await lease.take_over(chat, HOLDER, PID)
-    assert not lease.crown_held(ME) and chat.posted == []
-
-
-async def test_no_claim_over_a_silent_holder_within_its_last_lease(chat):
-    """RT-6.6 steps 1 and 10 (#64): a silent holder within its last crown lease wears 👑
-    without the receipt marker: the peers see the crown held, nobody claims over a missing
-    👀, and a question to it is judged by its 👀 alone."""
-    _home(chat, holder_text="coordinator · silent · no sign since 14:05Z · ~agents")
-    rows = await lease._rows(chat, WORK)
-    assert next(r for r in rows if r["id"] == HOLDER)["crown"]
-    assert await lease.slot_over(chat, HOLDER) == 0
-    assert not await lease.take_over(chat, HOLDER, PID)
-    assert await lease.receipt_holder(chat, "agent-coord") == (HOLDER, "silent")
-    assert not lease.crown_held(ME) and chat.posted == []
-
-
 def _own_line(holder=HOLDER):
     return {"id": "r" * 26, "user_id": ME, "channel_id": WORK, "create_at": int(time.time() * 1000) + 1000,
             "message": "taken over", "props": {"a2a": {"kind": a2a.CROWN_TAKEN, "holder": holder}}}
 
 
-async def test_a_crown_taken_by_an_agent_that_does_not_stand_ousts_nobody(chat):
-    """ADR-001, RT-6.6 step 10: an unbound bot wearing a crown cannot make a
-    bound holder yield with a crown_taken; two crowns are judged as before."""
-    chat.trusted = {HUMAN: "dembaca"}
-    chat.descriptions = {ME: "for @dembaca · trusts @dembaca · via agent-registrar",
-                         HOLDER: "via agent-registrar"}
-    chat.native_owners = {ME: "dembaca", HOLDER: ""}
-    chat.agent(HOLDER, "agent-new", 3000, "crown", MARKED)
-    chat.agent(ME, "agent-me", 1000, "crown", MARKED)
-    _hold()
-    rows = lease._at_home(await lease._rows(chat, WORK), "agents")
-    assert (await lease._election(chat, rows)).ids == [ME]  # the unbound crown does not stand
-    line = {"id": "q" * 26, "user_id": HOLDER, "channel_id": WORK, "create_at": int(time.time() * 1000),
-            "message": "taken over", "props": {"a2a": {"kind": a2a.CROWN_TAKEN, "holder": ME}}}
-    chat.posts = [line]
-    await receipt.arrived(chat, post_of(line), ME, False)
-    await lease.command(chat, "tick")
-    assert lease.crown_held(ME)
-
-
-async def test_a_crown_taken_heard_wakes_the_heartbeat_at_once():
-    """RT-6.6 step 10: ousted() ends the heartbeat's wait, so the tick that
-    yields comes at once, not after a beat."""
-    pause = asyncio.create_task(lease._pause(60))
-    await asyncio.sleep(0)
-    lease.ousted(HOLDER, time.time())
-    await asyncio.wait_for(pause, 1)
-
-
 # --- a question to the 👑 (RT-6.25 step 6, ADR-007 step 5) --------------------------------
-
-@pytest.mark.parametrize("state, reactions, missing", [
-    ("marked", [], True),
-    ("marked", [WAITS], False),
-    ("marked", [SEEN], False),
-    ("silent", [WAITS], True),   # a silent holder's ⏳ counts no more
-    ("silent", [SEEN], False),
-    ("", [], False),             # an older plugin's holder, or gone: as before
-])
-async def test_a_question_without_a_receipt_is_missing(chat, monkeypatch, state, reactions, missing):
-    async def holder(client, name):
-        return (HOLDER if state else ""), state
-    monkeypatch.setattr(lease, "receipt_holder", holder)
-    chat.reacts[PID] = [{"user_id": HOLDER, "post_id": PID, "emoji_name": e} for e in reactions]
-    chat.reacts[PID].append({"user_id": HUMAN, "post_id": PID, "emoji_name": SEEN})
-    assert await receipt.missing(chat, PID, "agent-coord") is missing
-
-
-async def test_the_question_goes_to_the_human_after_the_ack_wait(chat, monkeypatch):
-    """RT-6.25 step 6: no receipt after MM_ACK_WAIT_SEC, the human now; looked
-    at once, before that the next look is at the wait's end."""
-    called = []
-
-    async def fallback(client, question, human, coord):
-        called.append(question)
-        return "f" * 26
-
-    async def holder(client, name):
-        return HOLDER, "marked"
-    monkeypatch.setattr(askroute, "fallback", fallback)
-    monkeypatch.setattr(lease, "receipt_holder", holder)
-    monkeypatch.setattr(askroute, "_answered", lambda *a: asyncio.sleep(0, result=False))
-    monkeypatch.setattr(askroute.asks, "questions_open", lambda uid: [(PID, 1000.0, "agent-coord", "dembaca")])
-    monkeypatch.setattr(askroute.asks, "open_to", lambda uid, human: False)
-    assert await askroute.tick(chat, ME, 1010) == pytest.approx(35)
-    assert called == []
-    await askroute.tick(chat, ME, 1046)
-    assert called == [PID]
-
-
-async def test_an_unresolved_trusted_list_still_starts_no_watch_for_an_untrusted_post(chat, monkeypatch):
-    """ADR-016, RT-6.16: MM_TRUSTED_HUMANS configured but none resolved (an
-    outage): the post of someone not trusted still starts no watch."""
-    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
-    chat.trusted = {}
-    _holder_seen()
-    await receipt.arrived(chat, _post(user="v" * 26), ME, False)
-    assert receipt.due() == 0
-
 
 # --- #893: a broadcast is receipted by each agent it wakes ---------------------------------
 
@@ -654,25 +439,24 @@ async def test_a_stale_or_garbled_line_is_not_restored(chat):
 
 async def test_an_edit_that_names_the_agent_gets_one_receipt(chat):
     """#892 (RT-6.12 step 3 and 7): the inbox passes an edited post it queues as a mention; it is
-    receipted once, however often it arrives, and a holder's watch is never set for it."""
-    _holder_seen()
+    receipted once, however often it arrives."""
     for _ in range(2):
-        await receipt.arrived(chat, _post("@agent-me which branch?"), ME, False, False, "mention", False, True)
+        await receipt.arrived(chat, _post("@agent-me which branch?"), ME, False, False, "mention", False)
     receipt.delivered([PID])
     await _settle()
-    assert chat.reacted == [(PID, SEEN)] and receipt.due() == 0
+    assert chat.reacted == [(PID, SEEN)]
     chat.reacted.clear()
-    await receipt.arrived(chat, _post("hello all", pid="q" * 26), ME, False, False, "", False, True)
-    assert receipt.due() == 0 and receipt.info()["owed"] == 0  # an edit that names nobody: no watch either
+    await receipt.arrived(chat, _post("hello all", pid="q" * 26), ME, False, False, "", False)
+    assert receipt.info()["owed"] == 0  # an edit that names nobody owes nothing
 
 
 async def test_a_gated_edit_gets_no_receipt(chat):
     """#892, RT-6.16: an edit the server gates (a post it starts nothing for) is neither receipted
     nor owed."""
-    await receipt.arrived(chat, _post("@agent-me which branch?"), ME, True, False, "mention", False, True)
+    await receipt.arrived(chat, _post("@agent-me which branch?"), ME, True, False, "mention", False)
     receipt.delivered([PID])
     await _settle()
-    assert chat.reacted == [] and receipt.info()["owed"] == 0 and receipt.due() == 0
+    assert chat.reacted == [] and receipt.info()["owed"] == 0
 
 
 # --- #894: a turn that never ends ---------------------------------------------------------

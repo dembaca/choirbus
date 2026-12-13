@@ -229,13 +229,9 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     debug.reset()  # the debug record read and the events seen (RT-6.31)
     usage.reset()  # the last usage report of the session (ADR-008)
     life.reset()  # the agent's last sign (ADR-007 amendment step 1)
-    # ADR-007 phase E: receipts owed and watched, the holder seen, a takeover.
+    # ADR-007 phase E: the receipts owed.
     receipt.reset()
     monkeypatch.setattr(receipt, "pushes", lambda: False)
-    askroute._receipt_looked.clear()
-    for name, value in (("_holder_id", ""), ("_holder_name", ""), ("_holder_marked", False),
-                        ("_took_from", ""), ("_crown_since", 0.0), ("_ousted", None)):
-        monkeypatch.setattr(lease, name, value)
     owners._noted.clear()
     owners.reset()  # the last owners read, held for OWNER_GRACE_SEC (RT-6.16)
     # The bus line each home's header was last checked for (RT-6.6 step 7), and

@@ -622,7 +622,7 @@ class WebSocketInbox:
                 broadcast(queued.post.message) or queued.post.to == a2a.ALL):
             kind = receipt.BROADCAST  # wakes every agent of the home and the lobby (RT-6.2 step 4), #893
         await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated), mine, kind,
-                              (channel_type or "").upper() in ("D", "G"), queued.edited)
+                              (channel_type or "").upper() in ("D", "G"))
 
     async def _in_own_thread(self, post: Post, kind: str) -> bool:
         """A reply in a thread this agent posted in (not a mention or DM, which name it): its
@@ -639,7 +639,6 @@ class WebSocketInbox:
                     and post.create_at > time.time() * 1000 - unread.DAY_MS)
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
-        receipt.heard(event.reaction)  # the holder's 👀 or ⏳ on a watched post
         await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via,
                                    answer_seq=event.answer_seq)
 

@@ -15,9 +15,7 @@ take is pending, and claims or yields the crown on the way (tick). A session
 that dies stops renewing, so its status, and a crown, run out on their own.
 The crown is short (ADR-007 phase 1, RT-6.6 steps 2 and 6): its holder renews
 it every CB_CROWN_BEAT_SEC (default 60 s) and it ends after CB_CROWN_LEASE_SEC
-(default 150 s); the others look again when it would end, each after its slot
-(SLOT_SEC times its place among those that stand), and the first that finds
-it gone claims it.
+(default 150 s); in a home over NATS the claim order decides who holds it (RT-6.38).
 Everything here fails open: presence is cosmetic and must never disturb a
 session.
 """
@@ -25,7 +23,6 @@ session.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import os
 import re
@@ -50,7 +47,6 @@ log = logging.getLogger(__name__)
 PENDING_POLL_SEC = 30.0
 # ADR-007 step 2: the n-th agent that stands looks for a free crown n slots
 # after the holder's status would end.
-SLOT_SEC = 10.0
 STATES = ("working", "listening", "idle", "bus", "offline")
 # The status text's first word for an agent without a sign (ADR-007 amendment step 1).
 SILENT = "silent"
@@ -1632,12 +1628,6 @@ async def _never() -> bool:
     return False
 
 
-def _no_look() -> None:
-    """No Mattermost election here: no slot is planned, no holder watched."""
-    global _look_at, _vacant_at, _holder_id, _holder_name, _holder_marked
-    _look_at, _vacant_at, _holder_id, _holder_name, _holder_marked = 0.0, 0.0, "", "", False
-
-
 def _nats_hold_track(view: CrownView) -> None:
     """A new hold (the view turned mine) starts clean: no self-yield done, no post still owed
     a receipt from an earlier hold (an old entry would trigger a late yield)."""
@@ -1735,7 +1725,6 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     synced and this agent is a member (and again after CLAIM_RENEW_SEC), arms or drops the
     mirror, and yields once when the holder is not reachable while another linked reachable
     member stands. Nothing is decided while the view is unknown."""
-    _no_look()
     name = client.work_channel_name.lower()
     now = int(time.time())
     if action == "tick":
@@ -1760,10 +1749,8 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
             log.info("%s", crown_view_line(view))
 
     async def arm() -> None:
-        global _crown_since
         before = _coord(uid).get("CROWN_UNTIL", 0)
         _save_coord(uid, now + crown_lease_sec(), 0, 0, cid)
-        _crown_since = now
         await _render(client)
         if before <= now:
             global _nats_other_seen
@@ -1914,10 +1901,6 @@ def _waiting_marks(text: str, reachable: bool, uid: str, now: int) -> str:
     if _hand is not None and _hand[1] > now:
         text = f"{text} · handed to {_hand[0]} until {time.strftime('%H:%M:%SZ', time.gmtime(_hand[1]))}"
     return text
-
-
-def _mm_agent(row: Mapping[str, Any]) -> crownmove.Agent:
-    return crownmove.Agent(str(row["id"]), str(row.get("username") or row["id"]))
 
 
 def _why_mine(uid: str, view: CrownView | None = None) -> str:
@@ -2134,179 +2117,7 @@ async def _nats_hand_back(source: NatsSource, name: str, view: CrownView) -> Non
     log.info("crown: %s hands it back, take marked (ADR-007 amendment 2 point 3)", view.handed_by)
 
 
-# --- the slot (ADR-007 step 2) -----------------------------------------------------------
-
-# When this server looks again for a free crown (epoch s; 0: no look planned);
-# the holder it last saw, and the end of that holder's status: the one time
-# every server of the home shares, so the slots keep their order.
-_look_at = 0.0
-_vacant_at = 0.0
-_holder_id = ""
-# The holder's name and whether its status shows the receipt marker (receipt.py).
-_holder_name = ""
-_holder_marked = False
-# ADR-007 step 4: the holder this agent took the crown over from (no yield to it),
-# since when this agent holds its crown (epoch s; 0 unknown), and the agent a
-# crown_taken naming this one came from, with when (until the next tick judges it).
-_took_from = ""
-_took_why = ""  # the reason its crown_taken gave, for a post again
-_crown_since = 0.0
-_ousted: tuple[str, float] | None = None
-# Wakes the heartbeat when a crown_taken naming this agent is heard (one per loop).
-_NUDGES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event] = weakref.WeakKeyDictionary()
-
-
-def _nudge() -> asyncio.Event:
-    loop = asyncio.get_running_loop()
-    if loop not in _NUDGES:
-        _NUDGES[loop] = asyncio.Event()
-    return _NUDGES[loop]
-
-
-def holder() -> tuple[str, str, bool]:
-    """The home's crown holder this server last saw (id, username, whether it
-    sets receipts); ('', '', False) while it saw none or holds the crown itself."""
-    return (_holder_id, _holder_name, _holder_marked) if _holder_name else ("", "", False)
-
-
-def ousted(by: str, at: float) -> None:
-    """A crown_taken post naming this agent came from `by` (ADR-007 step 4): the
-    next tick yields if `by` wears a live crown in the home and stands. The
-    heartbeat is woken for that tick at once."""
-    global _ousted
-    _ousted = (by, at)
-    with contextlib.suppress(RuntimeError):  # no loop: the next beat ticks
-        _nudge().set()
-
-
-def a2a_holder(props: Mapping[str, Any]) -> str:
-    """props.a2a.holder of a crown_taken post: the holder it was taken from."""
-    note = props.get("a2a") if isinstance(props, Mapping) else None
-    return str(note.get("holder") or "") if isinstance(note, Mapping) else ""
-
-
-def _gain_mm(uid: str, rows: list[dict[str, Any]], way: str, *, posted: bool = False,
-             old_id: str = "") -> None:
-    """This agent gained the crown in a Mattermost home by `way` (point 2): a take is no move;
-    an election or a slot is one, told by a line unless a crown_taken already says it (posted:
-    the slot over a silent holder, the takeover over a missing receipt, whose why is silent)."""
-    old_row = next((r for r in rows if str(r["id"]) == old_id), None) if old_id else None
-    if old_row is not None:
-        crownmove.saw(_mm_agent(old_row))
-    me = next((r for r in rows if is_me(r, uid)), None)
-    if me is None:
-        return
-    old = crownmove.gained(_mm_agent(me), own=way == "take", fresh=True)
-    if old is None:
-        return
-    row = next((r for r in rows if str(r["id"]) == old.key), None)
-    why = "silent" if way == "receipt" else _why_left(row)
-    _to_tell.append((not posted, True, old, _mm_agent(me), why))
-
-
 # --- the claim over a missing receipt (ADR-007 steps 3 and 4) ---------------------------
-
-async def slot_over(client: ChatPort, holder_id: str) -> int:
-    """ADR-007 step 3: this agent's place (1 the oldest) among the reachable
-    agents of the home that stand, the holder left out, for a claim over the
-    holder `holder_id`; 0 when it has none or the holder wears no crown that
-    sets receipts any more. Raises when the roster cannot be read."""
-    if is_nats_home(client.work_channel_name):
-        return 0  # nobody takes a crown over NATS by receipts (RT-6.38)
-    uid = await _user_id(client)
-    cid = await client.work_channel_id()
-    rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
-    held = next((r for r in rows if r["id"] == holder_id), None)
-    if held is None or not held["crown"] or not sets_receipts(held["text"]) or _silent(uid):
-        return 0
-    ids = (await _election(client, [r for r in rows if r["id"] != holder_id])).ids
-    return ids.index(uid) + 1 if uid in ids else 0
-
-
-async def take_over(client: ChatPort, holder_id: str, post_id: str) -> bool:
-    """ADR-007 steps 3 and 4: no receipt of the holder for `post_id` in time, so
-    this agent claims as if the holder's status had ended: when the holder
-    still wears its crown with the marker, no other crown is live in the home
-    (an earlier slot took it), this agent is reachable, not silent, not
-    yielding, and stands. Then the crown is this agent's, it does not yield to
-    that holder (_took_from) and posts crown_taken. A race of two such claims
-    ends at the next tick: the younger yields. Never raises."""
-    global _took_from, _took_why, _crown_since
-    if is_nats_home(client.work_channel_name):
-        return False  # RT-6.38
-    why = f"no {a2a.symbol(Mark.SEEN)} for `{post_id}` within {life.ack_wait_sec()} s"
-    try:
-        async with _lock():
-            uid = await _user_id(client)
-            if not _UID.fullmatch(uid):
-                return False
-            now = int(time.time())
-            state = _coord(uid)
-            cid = await home_id(client)
-            rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
-            held = next((r for r in rows if r["id"] == holder_id), None)
-            if (held is None or not held["crown"] or not sets_receipts(held["text"])
-                    or any(r["crown"] for r in rows if r["id"] != holder_id)
-                    or not any(is_me(r, uid) and r["reachable"] for r in rows) or _silent(uid)
-                    or state.get("CROWN_UNTIL", 0) > now or state.get("YIELD_UNTIL", 0) > now
-                    or uid not in (await _election(client, [r for r in rows if r["id"] != holder_id])).ids):
-                return False
-            _save_coord(uid, now + crown_lease_sec(), 0, 0, cid)
-            await _render(client)
-            if _coord(uid).get("CROWN_UNTIL", 0) <= now:
-                return False
-            _took_from, _took_why, _crown_since = holder_id, why, now
-            log.info("crown taken over from %s: no receipt for %s (ADR-007 step 3)", held["username"], post_id)
-            crownlog.note("gained", "receipt")
-            _gain_mm(uid, rows, "receipt", posted=True, old_id=holder_id)  # crown_taken says it
-            await _header(client, cid, uid)
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001 — fail open, like the tick
-        log.info("crown not taken over: %s", exc)
-        return False
-    await _crown_taken(client, cid, uid, holder_id, why)
-    await _tell_moves(client)
-    await _crown_came()
-    return True
-
-
-async def _crown_taken(client: ChatPort, cid: str, uid: str, holder_id: str, why: str) -> None:
-    """The one line in the home after a takeover (ADR-007 step 4, RT-6.6 step 10):
-    `👑 taken over by <bot>: <why>`, kind crown_taken, intent fyi (it wakes
-    nobody, no digest: a2a.QUIET), props.a2a.holder the holder it came from,
-    which yields when it reads it. Never raises."""
-    try:
-        me = (await client.get_me()).username
-        message = with_crown(f"taken over by `{me}`: {why}", uid, here=crown_held(uid))
-        props = a2a.props(kind=a2a.CROWN_TAKEN) or {}
-        props["a2a"] = {**props.get("a2a", {}), "holder": holder_id}
-        stats.record("post", chars=len(message), w="other")
-        await client.post(message, channel_id=cid, props=props)
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001 — the crown is taken all the same
-        log.info("crown_taken not posted: %s", exc)
-
-
-async def receipt_holder(client: ChatPort, username: str) -> tuple[str, str]:
-    """RT-6.25 step 6 (ADR-007 step 5): the home's agent `username` as a question's
-    👑: (its id, 'marked') when it wears a crown that sets receipts, (its id,
-    'silent') when it turned silent, ('', '') else (an older plugin, gone: judged
-    as before). Raises when the roster cannot be read."""
-    if is_nats_home(client.work_channel_name):
-        return "", ""  # no receipts over NATS: nothing to take over (RT-6.38)
-    cid = await client.work_channel_id()
-    rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
-    row = next((r for r in rows if str(r["username"]).lower() == username.lower()), None)
-    if row is None:
-        return "", ""
-    if row["crown"] and sets_receipts(row["text"]):
-        return str(row["id"]), "marked"
-    if _SILENT_SINCE.match(str(row["text"])):
-        return str(row["id"]), "silent"
-    return "", ""
-
 
 # --- the work channel's header (RT-6.6 step 7) ---------------------------------------
 
@@ -2706,7 +2517,7 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
                         # A server that restarts during a turn (a reconnect,
                         # /reload-plugins) keeps it: the Stop hook ends it.
                         life.turn(True)
-                if (time.time() >= next_tick or (_ousted is not None and crown_held(uid))
+                if (time.time() >= next_tick
                         or _tick_due(uid)
                         # A take that came after this tick was planned: its mark (#64) lasts
                         # TAKE_MARK_SEC, so the checks must come every PENDING_POLL_SEC now.
@@ -2727,16 +2538,12 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
                     await set_status(client, "renew")  # the crown lapsed: the plain lease now
                 elif bool(_silent(uid)) != life.is_shown():
                     await set_status(client, "renew")  # silent, or a sign again
-                elif await receipt.check(client):
-                    next_tick = min(next_tick, time.time() + PENDING_POLL_SEC)
                 if held and not crown_held(uid):
                     crownlog.lapsed()  # a line unless the rule that took it wrote one
                 held = crown_held(uid)
                 counted = _count_crown(uid, held, counted)
                 now = time.time()
                 delay = next_tick - now
-                if (watched := receipt.due()) and not held:
-                    delay = min(delay, max(1.0, watched - now))
                 counts, listening = _judged(uid)
                 if counts and (silent_at := life.due(listening=listening)):
                     delay = min(delay, max(1.0, silent_at - now))
@@ -2790,8 +2597,5 @@ def _nats_arm_due(uid: str) -> bool:
 
 
 async def _pause(sec: float) -> None:
-    """The heartbeat's wait; a crown_taken heard (ousted) ends it at once."""
-    nudge = _nudge()
-    with contextlib.suppress(asyncio.TimeoutError):
-        await asyncio.wait_for(nudge.wait(), sec)
-    nudge.clear()
+    """The heartbeat's wait."""
+    await asyncio.sleep(sec)
