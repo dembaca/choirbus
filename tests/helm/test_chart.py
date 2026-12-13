@@ -168,3 +168,22 @@ def test_admin_api_needs_its_certificate():
     env = auth_env(docs)
     assert env["CB_AUTH_ADMIN_LISTEN_ADDR"] == ":8443"
     assert env["CB_AUTH_ADMIN_TLS_CERT_FILE"].endswith("admin-tls.crt")
+
+
+def test_the_init_image_must_be_pinned_by_digest():
+    err = fails("--set", "secretMounts.initImage=busybox:latest")
+    assert "secretMounts.initImage" in err and "pinned by digest" in err
+
+
+def test_a_digest_that_is_not_sha256_hex_stops_the_render():
+    for bad in ("", "latest", "sha256:abc", "sha256:" + "G" * 64):
+        err = fails("--set", f"auth.image.digest={bad}")
+        assert "auth.image" in err and "pinned by digest" in err
+
+
+def test_extra_env_names_must_be_plain_names():
+    # a trailing space would render unquoted after the chart's own entry and win; a newline
+    # would inject YAML
+    for bad in ("CB_AUTH_NATS_URL ", "A\nB", "1X", "a-b"):
+        err = fails("--set-json", 'auth.extraEnv={"%s":"x"}' % bad.replace("\n", "\\n"))
+        assert "not an environment variable name" in err
