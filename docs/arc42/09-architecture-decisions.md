@@ -12908,6 +12908,12 @@ their rule holds on the NATS side and deleted where they pinned a Mattermost acc
 attestation); each deletion is named in its commit. The testrig lost its four scripts that
 ran the adapter against its stub.
 
+**Release 0.118.0 (2026-12-13):** work package B is complete: stage 4 took `nobot.py` and the bot path out of the
+host (a session is on the bus once its credential's channel record came, `NatsPort.started`), the cleanup removed
+the leftovers (`bus_info` without `bot` and `no_bot`, no `MM_REG_SECRET` in pi, no Mattermost REST helpers in the shell
+lib), and Section 6 was passed once more for what 0.118.0 removed. `CB_MM_BRIDGE_BOT` is still read by the host
+(it drops the bridge's copies); the crown's dead election path (`lease.py`) is issue #902 for 0.119.0.
+
 **Decided with the acceptance:** the STATS stay, on NATS without the `agents-stats`
 channel (the console's import reads the stream instead), and the moved security property
 is accepted (the realm is the place to offboard). Piece 15 and the record for older hosts

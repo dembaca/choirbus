@@ -558,7 +558,6 @@ results, file names, the release check's state and the emoji constants of
 request renamed them by the same rule, without a fallback (each was the same
 name with `MM_` for `CB_`):
 
-- under `CB_MM_…`: `CB_MM_API_BODY`, `CB_MM_API_STATUS`;
 - under `CB_…`: `CB_ANSWER`, `CB_AUTO_FILE`, `CB_AUTO_LOG`, `CB_BUS_BODY`,
   `CB_BUS_CHANNEL`, `CB_BUS_FROM`, `CB_BUS_PROJECT`, `CB_BUS_STATUS`,
   `CB_CREDS_FROM_FD`, `CB_CROWN`, `CB_CROWN_UNTIL`, `CB_HOLD_FILE`,
