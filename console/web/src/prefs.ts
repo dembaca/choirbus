@@ -73,38 +73,47 @@ const keyOf = (person: string): string => `choirbus.console.${person}`
 /** A stored grouping of goals or asks, else home: an unknown word is dropped (#800). */
 const goalBy = (v: unknown): GoalBy => (typeof v === "string" && GOAL_BYS.includes(v) ? v as GoalBy : "home")
 
+/** A stored word that is one of `words`, else `dflt`: an unknown word is dropped. */
+const wordOf = <T extends string>(v: unknown, words: readonly string[], dflt: T): T =>
+  (typeof v === "string" && words.includes(v) ? v as T : dflt)
+
+/** A stored map of folded or unfolded flags: only booleans, at most MAX_FOLDED of them. */
+function flagsOf(value: unknown): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  if (typeof value === "object" && value !== null) {
+    for (const [k, v] of Object.entries(value).slice(0, MAX_FOLDED)) {
+      if (typeof v === "boolean") out[k] = v
+    }
+  }
+  return out
+}
+
+/** The stored record as the prefs read it, field by field, each with its default. */
+function prefsOf(r: Record<string, unknown>): Prefs {
+  return {
+    panel: r.panel === "open" || r.panel === "folded" ? r.panel : null,
+    by: wordOf<GroupBy>(r.by, BYS, DEFAULT_PREFS.by),
+    scope: wordOf<Scope>(r.scope, SCOPES, DEFAULT_PREFS.scope),
+    folded: flagsOf(r.folded),
+    range: wordOf<RangeKey>(r.range, RANGE_KEYS, DEFAULT_PREFS.range),
+    graph: r.graph === "open" ? "open" : "folded",
+    graphHeight: graphHeightOf(r.graphHeight),
+    goalsBy: goalBy(r.goalsBy),
+    goalsFolded: flagsOf(r.goalsFolded),
+    goalSections: flagsOf(r.goalSections),
+    asksBy: goalBy(r.asksBy),
+    asksFolded: flagsOf(r.asksFolded),
+    asksState: wordOf<AskState>(r.asksState, ["answered", "all"], "open"),
+  }
+}
+
 /** The remembered choices of `person`, or the defaults. */
 export function loadPrefs(person: string | null): Prefs {
   if (!person) return DEFAULT_PREFS
   try {
     const raw: unknown = JSON.parse(window.localStorage.getItem(keyOf(person)) ?? "null")
     if (typeof raw !== "object" || raw === null) return DEFAULT_PREFS
-    const r = raw as Record<string, unknown>
-    const flags = (value: unknown): Record<string, boolean> => {
-      const out: Record<string, boolean> = {}
-      if (typeof value === "object" && value !== null) {
-        for (const [k, v] of Object.entries(value).slice(0, MAX_FOLDED)) {
-          if (typeof v === "boolean") out[k] = v
-        }
-      }
-      return out
-    }
-    const folded = flags(r.folded)
-    return {
-      panel: r.panel === "open" || r.panel === "folded" ? r.panel : null,
-      by: typeof r.by === "string" && BYS.includes(r.by) ? r.by as GroupBy : DEFAULT_PREFS.by,
-      scope: typeof r.scope === "string" && SCOPES.includes(r.scope) ? r.scope as Scope : DEFAULT_PREFS.scope,
-      folded,
-      range: typeof r.range === "string" && RANGE_KEYS.includes(r.range) ? r.range as RangeKey : DEFAULT_PREFS.range,
-      graph: r.graph === "open" ? "open" : "folded",
-      graphHeight: graphHeightOf(r.graphHeight),
-      goalsBy: goalBy(r.goalsBy),
-      goalsFolded: flags(r.goalsFolded),
-      goalSections: flags(r.goalSections),
-      asksBy: goalBy(r.asksBy),
-      asksFolded: flags(r.asksFolded),
-      asksState: r.asksState === "answered" || r.asksState === "all" ? r.asksState : "open",
-    }
+    return prefsOf(raw as Record<string, unknown>)
   } catch {
     return DEFAULT_PREFS
   }
