@@ -3,6 +3,14 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.120.0
+
+### Changed
+
+- **The console's Asks page has a filter (0.120.0).** **Show** open (the default), answered or all, remembered per
+  person like Group by; the count in the head and in the tab stays the open ones, and an ask a link points at is shown
+  whatever the filter says. Until now the page showed an ask until its agent ended it, answered ones among the open.
+
 ## 0.119.0
 
 Needs: an install that skipped 0.118.0 needs the nats publish rights of the login service, see the operator guide.

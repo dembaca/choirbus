@@ -305,3 +305,35 @@ type chatIDsChannels struct{ Channels }
 func (chatIDsChannels) ChatIDs(_ context.Context, _ string, _ []string) (map[string]string, error) {
 	return map[string]string{}, nil
 }
+
+// ADR-016, the owner's decision 7 (the presence token) and point 1 (display only): what is shown
+// of a person is the current `preferred_username`, which the login takes into the directory at
+// every login; the anchor, which names the agent and its owner token, never follows it.
+// RT-6.39 step 2. A rename in Keycloak therefore changes the display at the next login and
+// nothing else.
+func TestTheDisplayFollowsTheNewNameAtTheNextLogin(t *testing.T) {
+	l, dir := directoryLab(t)
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
+		t.Fatalf("alice's first login: %v", err)
+	}
+	id, _, ok, err := dir.Identity(ctx5(t), "sub-alice")
+	if err != nil || !ok || id.Anchor != "alice" || id.Display != "alice" {
+		t.Fatalf("before the rename: %+v %v %v", id, ok, err)
+	}
+	l.chat.Channels["alice2"] = []string{"home"}
+	// the same `sub`, a new username; the agent's name hashes the anchor, so it connects as before
+	if _, err := l.connect("alice", l.realm.Token("alice2", func(c gojwt.MapClaims) { c["sub"] = "sub-alice" }),
+		Hello{Home: "home"}, nil); err != nil {
+		t.Fatalf("the login after the rename: %v", err)
+	}
+	id, _, ok, err = dir.Identity(ctx5(t), "sub-alice")
+	if err != nil || !ok {
+		t.Fatalf("after the rename: %+v %v %v", id, ok, err)
+	}
+	if id.Display != "alice2" {
+		t.Errorf("the display did not follow the new name: %q", id.Display)
+	}
+	if id.Anchor != "alice" {
+		t.Errorf("the anchor followed the rename: %q", id.Anchor)
+	}
+}
