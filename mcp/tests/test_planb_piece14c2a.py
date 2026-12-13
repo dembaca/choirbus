@@ -134,10 +134,11 @@ async def test_the_crown_command_takes_a_nats_name_and_refuses_junk(
     class Past(Exception):
         pass
 
-    async def home(client: Any) -> str:
+    async def nats(*_a: Any, **_k: Any) -> str:
         raise Past
 
-    monkeypatch.setattr(lease, "home_id", home)
+    monkeypatch.setattr(lease, "is_nats_home", lambda name: True)  # every home is one since 0.118.0
+    monkeypatch.setattr(lease, "_command_nats", nats)
     for uid in (NAME, BOT):
         monkeypatch.setattr(lease, "_user_id", lambda c, u=uid: _const(u))
         with pytest.raises(Past):

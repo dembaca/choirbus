@@ -170,7 +170,6 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     from choirbus import crownlog as _crownlog
 
     monkeypatch.setattr(_crownlog, "_explained", True)  # no crown held in the log at a test's start
-    monkeypatch.setattr(_crownlog, "_last_lost", "")
     # ADR-007 amendment 2 points 2 and 3 (#539): the moves this server saw and has to tell.
     from choirbus import crownmove as _crownmove
 

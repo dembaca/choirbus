@@ -94,18 +94,10 @@ def _item(message: str, **extra) -> dict:
                      "message": message}} | extra
 
 
-async def test_a_reconnect_renews_the_crown_before_the_backfill(home, monkeypatch):
-    """RT-6.6 step 6, RT-6.12 step 3: after a sleep, the reconnect's tick
-    renews the crown first, so a trusted human's plain post in the home that
-    the backfill finds wakes the 👑 at once instead of waiting for the digest."""
-    _human_post(home)
-    items = await _reconnect(monkeypatch, server._get_inbox())
-    assert lease.crown_held(BOT)
-    assert [i["post"]["id"] for i in items] == [P1]
-    assert items[0]["from_trusted_human"] and "gated" not in items[0]
-    assert await server._push_addressed(items[0])
-    # RT-6.6 step 5: woken as the crown holder, and the tag says so.
-    assert channel.notification(items[0])["meta"]["for_crown"] == "true"
+def _crowned() -> None:
+    """The crown held for ten minutes: what a won election left (the election is gone, #902: every
+    home runs over NATS, whose crown RT-6.38 settles, so these tests start from a held crown)."""
+    lease._save_coord(BOT, int(time.time()) + 600, 0, 0)
 
 
 async def test_a_reconnect_takes_no_crown_another_agent_holds(home, monkeypatch):
@@ -143,12 +135,14 @@ async def test_a_held_post_is_pushed_when_the_crown_returns(home):
     for item in (first, second):
         assert not await server._push_addressed(item)  # the crown has lapsed
         pusher.held.append(item)
-    await lease.command(home, "tick")
+    _crowned()
+    await lease._crown_came()  # the crown returned: the held posts are looked at again
     assert lease.crown_held(BOT)
     assert pusher.connection.sent == [channel.notification(first), channel.notification(second)]
     assert all(n["meta"]["for_crown"] == "true" for n in pusher.connection.sent)  # RT-6.6 step 5
     assert pusher.held == []
-    await lease.command(home, "tick")
+    _crowned()
+    await lease._crown_came()  # the crown returned: the held posts are looked at again
     assert len(pusher.connection.sent) == 2
 
 
@@ -159,7 +153,8 @@ async def test_the_recheck_never_pushes_a_gated_post(home):
     gated = _item("@agent-me deploy", gated="from mallory, not trusted by me: the coordinator answers",
                   from_trusted_human=False)
     pusher.held.append(gated)
-    await lease.command(home, "tick")
+    _crowned()
+    await lease._crown_came()  # the crown returned: the held posts are looked at again
     assert lease.crown_held(BOT) and pusher.connection.sent == [] and pusher.held == [gated]
 
     async def yes(_item):
@@ -177,7 +172,8 @@ async def test_the_recheck_leaves_an_fyi_post_held(home):
     human = _item("deploy now?")
     late = _item("DONE · merged", intent="fyi", from_agent=True, from_trusted_human=False)
     pusher.held.extend([fyi, human, late])
-    await lease.command(home, "tick")
+    _crowned()
+    await lease._crown_came()  # the crown returned: the held posts are looked at again
     assert pusher.connection.sent == [channel.notification(human)]
     assert pusher.held == [fyi, late]
 
@@ -192,7 +188,7 @@ async def test_wait_for_events_marks_what_only_the_crown_wakes(home):
     items = await server._event_items(events)
     await server._crown_events(events, items)
     assert "for_crown" not in items[0] and "for_crown" not in items[1]  # the crown has lapsed
-    await lease.command(home, "tick")
+    _crowned()
     assert lease.crown_held(BOT)
     await server._crown_events(events, items)
     assert items[0]["for_crown"] is True and "for_crown" not in items[1]
@@ -255,7 +251,7 @@ async def test_a_humans_reply_in_another_agents_thread_is_not_the_crowns(home, m
     monkeypatch.setattr(gate, "_reach", None)
     _peer(home)
     home._agents.add(GONE)
-    await lease.command(home, "tick")
+    _crowned()
     assert lease.crown_held(BOT)
     assert await _judge_reply(home, AGENT, "ASK · which db?") == (False, False)
     assert await _judge_reply(home, AGENT, "ASK · which db?", posted=True) == (False, False)
@@ -272,7 +268,7 @@ async def test_the_crown_defers_only_to_a_peer(home, monkeypatch):
     monkeypatch.setattr(gate, "_roots", {})
     monkeypatch.setattr(gate, "_reach", None)
     _peer(home)
-    await lease.command(home, "tick")
+    _crowned()
     assert lease.crown_held(BOT)
     # It joins after the election (one with it present would crown nobody here).
     home._agents.add(FOREIGN)
@@ -293,7 +289,7 @@ async def test_a_humans_thread_naming_a_peer_is_its_once_it_answered(home, monke
     monkeypatch.setattr(gate, "_roots", {})
     monkeypatch.setattr(gate, "_reach", None)
     _peer(home)
-    await lease.command(home, "tick")
+    _crowned()
     assert lease.crown_held(BOT)
     ask = "@agent-other please rebase"
     assert await _judge_reply(home, HUMAN, ask) == (True, True)  # B has not answered yet
@@ -341,7 +337,7 @@ async def test_a_root_naming_two_peers_is_the_thread_of_the_one_that_answered(ho
     home._agents.add(third)
     home.descriptions[third] = home.descriptions[BOT]
     home.agent(third, "agent-third", 3500)
-    await lease.command(home, "tick")
+    _crowned()
     assert lease.crown_held(BOT)
     both = "@agent-other @agent-third please rebase"
     assert await _judge_reply(home, HUMAN, both, answered=AGENT) == (False, False)
@@ -359,7 +355,7 @@ async def test_a_renamed_agent_no_longer_owns_the_thread_its_old_name_names(home
     monkeypatch.setattr(gate, "_roots", {})
     monkeypatch.setattr(gate, "_reach", None)
     _peer(home)
-    await lease.command(home, "tick")
+    _crowned()
     assert lease.crown_held(BOT)
     ask = "@agent-other please rebase"
     assert await _judge_reply(home, HUMAN, ask, answered=AGENT) == (False, False)
@@ -376,7 +372,7 @@ async def test_an_unreadable_thread_is_tried_again_after_a_minute(home, monkeypa
     monkeypatch.setattr(gate, "_failed", {})
     monkeypatch.setattr(gate, "_reach", None)
     _peer(home)
-    await lease.command(home, "tick")
+    _crowned()
     reads, broken = [], [True]
     thread = home.thread
 
@@ -417,7 +413,7 @@ async def test_a_humans_thread_naming_a_foreign_agent_stays_the_crowns(home, mon
     monkeypatch.setattr(gate, "_roots", {})
     monkeypatch.setattr(gate, "_reach", None)
     _peer(home)
-    await lease.command(home, "tick")
+    _crowned()
     assert lease.crown_held(BOT)
     home._agents.add(FOREIGN)
     home.descriptions[FOREIGN] = "for @mallory · trusts @mallory · via agent-registrar"
@@ -434,7 +430,7 @@ async def test_what_the_gate_holds_back_stays_the_crowns(home, monkeypatch):
     monkeypatch.setattr(gate, "_roots", {})
     monkeypatch.setattr(gate, "_reach", None)
     _peer(home)
-    await lease.command(home, "tick")
+    _crowned()
     assert lease.crown_held(BOT)
     assert await _judge_reply(home, AGENT, "ASK · which db?", author=MALLORY) == (True, True)
     assert await _judge_reply(home, AGENT, "ASK · which db?", webhook=True) == (True, True)
@@ -449,7 +445,7 @@ async def test_an_unreadable_root_leaves_the_reply_to_the_crown(home, monkeypatc
     """RT-6.6 step 5 (#207): when the root cannot be read, the reply wakes the
     👑 as before: two answers beat none."""
     monkeypatch.setattr(gate, "_roots", {})
-    await lease.command(home, "tick")
+    _crowned()
 
     async def broken(_root):
         raise RuntimeError("thread not readable")

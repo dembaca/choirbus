@@ -401,7 +401,6 @@ class BusLike(Protocol):
 
     def bound_accounts(self) -> dict[str, str]: ...
 
-    def link_bot(self, bot_id: str, username: str = "") -> None: ...
 
     def bot_of(self, agent: str) -> str: ...
 
@@ -955,14 +954,8 @@ class NatsPort:
     def _dm_on(self) -> bool:
         """Whether this home runs plan B's agent DMs over NATS (piece 3): always on (ADR-032),
         off while the switch (piece 1) is not there. Stated in every presence this agent
-        sends, and read on every send of a DM and every DM event; a switch that cannot be read
-        counts as off, so nothing leaves Mattermost by doubt."""
-        try:
-            return bool(self._s.home)
-        except Exception as exc:  # noqa: BLE001 — in doubt off: agent DMs stay on Mattermost
-            log.info("nats: the DM switch was not read (%s): agent DMs stay on Mattermost",
-                     type(exc).__name__)
-            return False
+        sends, and read on every send of a DM and every DM event."""
+        return bool(self._s.home)
 
     def settle_session(self, keep: bool, wait: float = 0.0) -> None:
         """Take the session's own part of the name, once (#163, RT-6.2 step 9): the kept one
@@ -1218,17 +1211,6 @@ class NatsPort:
         return [{"channel": f"~{h.channel}", "state": h.state, "by": h.by, "why": clean_why(h.why),
                  "since": (datetime.fromtimestamp(h.at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                            if h.at > 0 else None)} for h in self._closed(bus)]
-
-    def link_bot(self, bot_id: str, username: str = "") -> None:
-        """A bot registered after the bus started (plan B piece 14a): its presence names it from
-        the next one on (RT-6.37)."""
-        bus = self._bus
-        if bus is None:
-            return
-        bus.link_bot(bot_id, username)
-        soon = getattr(bus, "presence_soon", None)
-        if soon is not None:
-            soon()
 
     async def _bot_name(self) -> str:
         """The bot's username, for the presence (the name the operator console shows,
@@ -4519,30 +4501,17 @@ class NatsPort:
     def _piece6(self, home: str) -> bool:
         """Whether the NATS home `home` runs plan B's asks over NATS (piece 6, RT-6.11):
         always on (ADR-032)."""
-        try:
-            return bool(home) and home in self._homes
-        except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
-            log.info("nats: the asks switch was not read (%s): the old path", type(exc).__name__)
-            return False
+        return bool(home) and home in self._homes
 
     def _piece7(self, channel: str) -> bool:
         """Whether replies to and reactions on people's posts in `channel`, one of this session's
-        NATS channels, go over NATS (plan B piece 7, RT-6.42 step 13): always on (ADR-032). A
-        switch that cannot be read counts as off: the old path."""
-        try:
-            return bool(channel) and channel in self._channels()
-        except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
-            log.info("nats: the replies switch was not read (%s): the old path", type(exc).__name__)
-            return False
+        NATS channels, go over NATS (plan B piece 7, RT-6.42 step 13): always on (ADR-032)."""
+        return bool(channel) and channel in self._channels()
 
     def _piece11(self, channel: str) -> bool:
         """Whether the channel takes its people from NATS alone (plan B piece 11, RT-6.42 step 12):
         always on (ADR-032)."""
-        try:
-            return bool(channel)
-        except Exception as exc:  # noqa: BLE001 — in doubt off: the old path
-            log.info("nats: the people switch was not read (%s): the old path", type(exc).__name__)
-            return False
+        return bool(channel)
 
     def people_unheard(self) -> list[str]:
         """The bus's channels whose people this session does not hear now (plan B piece 11,
@@ -4946,13 +4915,8 @@ class NatsPort:
     # --- plan B piece 10: permission prompts by DM over the bridge (RT-6.13 step 7) -------
     def piece10(self) -> bool:
         """Whether this home relays tool permission prompts over the bridge (plan B piece 10,
-        RT-6.13 step 7): always on (ADR-032). A switch that cannot be read counts as off: the
-        old path, the Mattermost DM."""
-        try:
-            on = bool(self._s.home)
-        except Exception as exc:  # noqa: BLE001 — in doubt off; permission_undecided says so
-            log.info("nats: the permission switch was not read (%s)", type(exc).__name__)
-            return False
+        RT-6.13 step 7): always on (ADR-032)."""
+        on = bool(self._s.home)
         if on:
             self._piece10_seen = True
         return on
