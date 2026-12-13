@@ -14,10 +14,16 @@ directory membership alone.
 
 ### Added
 
+- **A person sees her own agents** (#927, the second part): `GET /v1/my-agents` on the login service's admin API lists the
+  agents of the token's person that hold a credential now, each as name, home and the time of its last credential (the
+  unexpired trust-index records she owns; nothing else of them, never another person's, no parameter), and the console's
+  Homes page shows it as "Your agents · signed in now" to a person outside the operators group. No NATS change. The trust
+  index record gets the credential's issue time (`iat`); an older record shows "last credential unknown". The page's
+  homes list no longer drops `member` between the console and the browser.
 - **A member sees the homes she belongs to** (#927, the first part): `GET /v1/homes` has a `member` list (name, owner's
   `sub` and state of each home she is a member of and neither owns nor is offered; read-only, nothing else of the record,
   the owner's name alone in `names`), and the console's Homes page shows it under "Homes you belong to". The
-  Administration tab is shown to the operators only (it has no action). Her own agents follow once the source is decided.
+  Administration tab is shown to the operators only (it has no action).
 - **Trusted people by invitation, slice 1 of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the signed
   objects' encoding and the checks of their signatures (`signedobj.py`: canonical bytes, a strict reader of the eight
   kinds, a passkey's assertion, the code key and the owner-key's MAC) with the shared vectors in

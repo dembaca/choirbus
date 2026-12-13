@@ -298,6 +298,29 @@ async def test_the_homes_list_is_the_persons_own_with_add_agents(secure: Console
     assert "fingerprint" not in json.dumps(me)
 
 
+async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(secure: Console) -> None:
+    """#927 (RT-6.50 step 12): the console passes the login service's list for her token, cut to
+    name, home and last credential; nothing she sent chooses whose agents they are."""
+    cookie, authd = await homes_login(secure)
+    authd.answers[("GET", "/v1/my-agents")] = (200, {"agents": [
+        {"name": "agent-a", "home": "dev", "last_login": 1790000000, "owner": "pat.k", "trusted": ["x.k"]},
+        {"home": "dev"}, "junk"]}, {})
+    status, _h, body = await get(secure, "/v1/my-agents?owner=someone-else", cookie=cookie)
+    assert status == 200
+    assert json.loads(body) == {"agents": [{"name": "agent-a", "home": "dev", "last_login": 1790000000}]}
+    method, path, bearer, _m, _b = authd.calls[-1]
+    assert (method, path) == ("GET", "/v1/my-agents") and bearer.startswith("Bearer ")
+    assert "someone-else" not in repr(authd.calls)  # no query reaches the login service
+    authd.answers[("GET", "/v1/my-agents")] = (403, {"error": "no"}, {})
+    status, _h, body = await get(secure, "/v1/my-agents", cookie=cookie)
+    assert status == 403 and json.loads(body) == {"error": "no"}
+
+
+async def test_my_agents_needs_a_login(secure: Console) -> None:
+    status, _h, _b = await get(secure, "/v1/my-agents")
+    assert status == 401
+
+
 async def test_each_act_goes_to_its_one_route(secure: Console) -> None:
     cookie, authd = await homes_login(secure)
     site = "https://console.example"

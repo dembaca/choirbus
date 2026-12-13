@@ -274,6 +274,12 @@ class Directory:
             answer, _etag = await self._call(client, "GET", "/v1/homes", token)
             return answer
 
+    async def my_agents(self, token: str) -> Answer:
+        """``GET /v1/my-agents`` (#927): the person's own agents that hold a credential now."""
+        async with self._client() as client:
+            answer, _etag = await self._call(client, "GET", "/v1/my-agents", token)
+            return answer
+
     async def act(self, token: str, req: Request) -> Answer:
         """One act of ``ACTS`` as the person; a members change over the home's revision."""
         act = ACTS[req.act]

@@ -16,7 +16,7 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, HomesAnswer, JoinInfo, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, HomeAct, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent,
 } from "./types"
 import { AnswerRefused } from "./types"
@@ -346,7 +346,17 @@ export function httpApi(base: string): ConsoleApi {
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
       const body = await res.json() as Partial<HomesAnswer>
-      return { owned: body.owned ?? [], offered: body.offered ?? [], names: body.names ?? {}, join: body.join ?? {} }
+      return {
+        owned: body.owned ?? [], offered: body.offered ?? [], names: body.names ?? {}, join: body.join ?? {},
+        ...(body.member ? { member: body.member } : {}),
+      }
+    },
+    async myAgents(): Promise<MyAgent[]> {
+      const path = "/v1/my-agents"
+      const res = await call(`${strip}${path}`, { credentials: "same-origin" })
+      if (res.status === 503) throw new Unavailable(path)
+      if (!res.ok) throw new Error(await errorText(res, path))
+      return ((await res.json()) as { agents?: MyAgent[] }).agents ?? []
     },
     async homesAct(body: HomeAct): Promise<void> {
       const path = "/v1/homes/act"
