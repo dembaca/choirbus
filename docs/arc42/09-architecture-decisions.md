@@ -9438,12 +9438,21 @@ built.
        never at a harness's permission prompt, by a bus answer or from the
        console.
    - **The checker.** The MCP server reads the file at start and on change.
-     - Under corral that server runs in the sandbox. The file, the mark, the
-       server's code and the settings it starts with then lie on the host's
-       side, mounted read-only in the sandbox, and `choirbus-trust` runs on the
-       host's side, never in it.
-     - Where the server's code is writable from the sandbox, RISK-37's case
-       applies: the host itself, which ADR-020 point 5 leaves out of scope.
+     - Under corral that server runs in the sandbox. The file, the mark and
+       the settings it starts with lie on the host's side, in
+       `~/.config/choirbus`, mounted read-only in the sandbox (one
+       `providers.paths.ro` grant), and `choirbus-trust` runs on the host's
+       side, never in it.
+     - **The server's code is not on that side** (amended 2026-12-13, slice 6
+       of #817). The text first said it would be mounted read-only too; with corral 0.26.0 that cannot be
+       done: Claude Code's plugin tree lies in the sandbox's private home,
+       corral never replaces a real directory there, and no mount runs the
+       host's read-only copy in its place. The code is writable from the
+       sandbox, so RISK-37's case applies: the host itself, which ADR-020
+       point 5 leaves out of scope. Closing it takes a corral feature (a
+       read-only mount of the host's plugin tree); until then the pins stop
+       the bus from making someone trusted, and not a sandbox from
+       changing its own server.
    - **Without a sandbox** the agent runs as the person and could write the file
      or run the command. Only the harness's permission prompt stands in between:
      - on a pinned host, a verdict for that is of class `host`, so it approves
@@ -9713,8 +9722,8 @@ built.
   - `choirbus-trust` (`init`, `list`, `confirm`, `renew`, `remove`, `reset`)
     on the host's side, `trust.json` and its mark, and the MCP server's read of
     them, which fails closed;
-  - under corral, the read-only mounts of the file, the mark and the server's
-    code and settings;
+  - under corral, the read-only mount of the file, the mark and the settings
+    (the code's mount is not possible, point 2);
   - the console's pages to invite, accept, add a key, renew and remove;
   - the carrier: one subject per host that only a person's console login
     publishes on, kept long enough for a host that was away;

@@ -101,7 +101,8 @@ providers:
       - SSL_CERT_FILE            # only where the console's certificate comes from a private CA
   paths:
     ro:
-      - ~/.config/choirbus       # the join file and its mark (choirbus join, RT-6.51), and
+      - ~/.config/choirbus       # the join file and its mark (choirbus join, RT-6.51), the pins
+                                 # trust.json and trust.pinned (choirbus-trust, RT-6.52), and
                                  # the files CB_NATS_CA_FILE and SSL_CERT_FILE name beside them
 ```
 
@@ -138,6 +139,18 @@ Grant by grant:
   the session says the file cannot be read, and with a `tls-only` record in DNS it stays
   off the bus, since the mark beside the file cannot be ruled out
   ([RT-6.48 step 19](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+- **The pins** (release 0.120.0, [RT-6.52](../docs/arc42/06-runtime-view.md#652-trusted-people-by-invitation-the-signed-objects)) lie in the same directory: `trust.json` and
+  the mark `trust.pinned`. That one read-only grant is what keeps them out of the agent's
+  hands: `choirbus-trust`, which writes them and takes your yes at your own terminal, runs
+  on the host's side, never in the sandbox. Without the grant the server cannot see whether
+  the host pinned (`bus_info` says `hidden`) and counts it as unpinned, as before; with the
+  directory writable (`rw`, or a writable parent) `bus_info` says the process can write the
+  file and the pins protect against nobody it runs as. What the grant does **not** close:
+  the server's code. Claude Code's plugin tree lies in the sandbox's private home, which an
+  agent can write, and corral 0.26.0 cannot run the host's read-only copy in its place, so
+  an agent can change code its own session and its neighbours' start from (RISK-37, out of
+  scope by ADR-020 point 5). The pins stop the bus from making someone trusted; they do not
+  make a sandbox that can write its own server trustworthy.
 - **The settings** come in by name from the environment `corral run` starts in
   (`passthrough`), only when set there. The sandbox gets a copy and cannot change the
   host's value. Without a console, pass the values your operator hands you through instead
