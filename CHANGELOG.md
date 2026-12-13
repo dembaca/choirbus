@@ -17,6 +17,10 @@ directory membership alone.
 - The MCP server's lock (`mcp/uv.lock`) takes certifi 2026.11.20 (the CA bundle without the emSign roots whose
   intermediate keys were compromised, GHSA-6q48-6c7w-9gw2) and opentelemetry-api 1.46.1 (the `tracestate` parsing
   fixes, GHSA-xcq7-p3pf-p88h, GHSA-mf5v-w3w3-f6cg); `console/server/uv.lock` already held both newer (#823).
+- The development-only npm trees take the fixed versions (never shipped; they run in `npm ci` and the tests): `console/web`
+  has vitest 3.2.7 and `tinypool` 2.1.2 by an `overrides` entry (the two critical alerts); `opencode` has `cross-spawn`
+  7.1.2, `tar` 8.1.8, `glob` 15.0.3 and `minimatch` 11.0.13 by `overrides` (`npm audit`: 0 alerts, plugin tests and type
+  check green). Two moderate alerts on `@vitest/mocker` stay in `console/web` until vitest 5 (a breaking step, #823).
 
 ## 0.118.0
 
