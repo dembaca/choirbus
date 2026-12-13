@@ -37,8 +37,41 @@
 .graph-strip__toggle:hover,
 .graph-strip--folded .graph-strip__toggle:focus-visible { background: var(--surface-2); color: var(--ink); opacity: 1; }
 
-/* a narrow window stacks the page: the strip goes under the list, full width */
+/* Unfolded, the strip fills the window down to its bottom and stays in view while the list
+   scrolls (no measuring in script): the window's height less the bar's real height (TopBar
+   measures it, `--topbar-now`), the stage's 18 px of padding above and 14 px of air below.
+   The graph takes what the head and the hint leave. A height the operator dragged to
+   (`--sized`, kept per person) replaces the fill. */
+.graph-strip:not(.graph-strip--folded) {
+  position: sticky;
+  top: calc(var(--topbar-now, var(--topbar-h)) + 14px);
+  height: calc(100dvh - var(--topbar-now, var(--topbar-h)) - 18px - 14px);
+  min-height: 360px;
+}
+.graph-strip--sized:not(.graph-strip--folded) { height: auto; min-height: 0; }
+.graph-strip__body { flex: 1 1 0; min-height: 240px; display: flex; flex-direction: column; }
+.graph-strip--sized .graph-strip__body { flex: none; }
+/* the canvas follows the body (GraphView.css gives it a height of its own otherwise) */
+.graph-strip__body .graph__canvas { height: 100%; min-height: 0; }
+
+/* the handle under the graph: drag it, or press the arrow keys; Home or a double click go back to filling the window */
+.graph-strip__grip {
+  align-self: center;
+  width: 56px;
+  height: 10px;
+  margin-top: -2px;
+  border-radius: var(--radius-sm);
+  background: var(--line);
+  cursor: row-resize;
+  touch-action: none;
+}
+.graph-strip__grip:hover, .graph-strip__grip:focus-visible { background: var(--muted); }
+
+/* a narrow window stacks the page: the strip goes under the list, full width, as tall as
+   the graph was before (70 vh, at most 640 px) unless the operator dragged it */
 @media (width < 900px) {
   .graph-strip { width: auto; }
+  .graph-strip:not(.graph-strip--folded) { position: static; height: auto; min-height: 0; }
+  .graph-strip__body { flex: none; height: min(70vh, 640px); }
   .graph-strip--folded { width: auto; align-items: flex-end; }
 }

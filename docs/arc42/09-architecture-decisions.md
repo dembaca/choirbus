@@ -6110,7 +6110,10 @@ agent opens the same detail drawer as the list, which lies over the graph.
 The drawing libraries (React Flow and dagre, point 14) are a chunk of their
 own, imported the first time the strip unfolds, never at the page's load;
 whether the strip is open is remembered per person in the browser, like the
-panel "At a glance". **The server filters by the scope**:
+panel "At a glance". **Amended for 0.120.0 (the owner's wish of 2026-12-13):**
+unfolded, the strip fills the window down to its bottom (in CSS, a sticky box), and
+a handle under the graph changes its height, kept per person like the open state;
+RT-6.43 step 12. **The server filters by the scope**:
 `GET /v1/graph?scope=mine|trusting|everyone` ("mine" without it, another
 value a 400) takes the scope by the same rule as `GET /v1/groups` (one
 function for both, from the login's own record's anchor) and answers only

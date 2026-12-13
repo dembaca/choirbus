@@ -13,7 +13,7 @@ import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
-import { GraphStrip, graphPatch, listedMark } from "./ui/GraphStrip"
+import { GraphStrip, graphHeightPatch, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
 import { Progress } from "./ui/Progress"
 import { Homes } from "./ui/Homes"
@@ -440,6 +440,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 {/* #353: the graph of the list's scope and search, folded at
                     start; its libraries load when it unfolds */}
                 <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
+                  height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
                   selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />

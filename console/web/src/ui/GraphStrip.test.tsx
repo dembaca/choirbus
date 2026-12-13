@@ -6,7 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import { DEFAULT_PREFS, loadPrefs, savePrefs } from "../prefs"
-import { GraphStrip, graphPatch, listedMark } from "./GraphStrip"
+import { GraphStrip, GRAPH_STEP, clampGraphHeight, graphHeightPatch, graphPatch, listedMark } from "./GraphStrip"
+import { GRAPH_HEIGHT } from "../prefs"
 
 // The graph's module stands in here: the counter says whether it was imported.
 const graphModule = vi.hoisted(() => ({ imports: 0 }))
@@ -98,5 +99,34 @@ describe("the strip's open state, remembered per person (#353)", () => {
     expect(loadPrefs("carol").graph).toBe("folded")
     savePrefs("dion", { ...back, ...graphPatch(false) })
     expect(loadPrefs("dion").graph).toBe("folded")
+  })
+})
+
+
+describe("the graph's height (the operator's drag, remembered per person)", () => {
+  it("is held within the bounds the prefs keep, and patched as null to fill the window again", () => {
+    expect(clampGraphHeight(10)).toBe(GRAPH_HEIGHT.min)
+    expect(clampGraphHeight(99999)).toBe(GRAPH_HEIGHT.max)
+    expect(clampGraphHeight(500.4)).toBe(500)
+    expect(graphHeightPatch(500)).toEqual({ graphHeight: 500 })
+    expect(graphHeightPatch(null)).toEqual({ graphHeight: null })
+    expect(graphHeightPatch(5)).toEqual({ graphHeight: null })   // out of the bounds: never stored
+    expect(GRAPH_STEP.shift).toBeGreaterThan(GRAPH_STEP.key)
+  })
+
+  it("fills the window until a height is set, then sits at that height with a handle", () => {
+    const filled = renderToStaticMarkup(<GraphStrip open={true} onToggle={() => {}} {...props} />)
+    expect(filled).not.toContain("graph-strip--sized")
+    expect(filled).not.toContain('role="separator"')     // no handler given: no handle
+    const withHandle = renderToStaticMarkup(
+      <GraphStrip open={true} onToggle={() => {}} onHeight={() => {}} {...props} />)
+    expect(withHandle).toContain('role="separator"')
+    expect(withHandle).toContain('aria-label="Graph height"')
+    expect(withHandle).not.toContain("graph-strip--sized")
+    const sized = renderToStaticMarkup(
+      <GraphStrip open={true} onToggle={() => {}} height={512} onHeight={() => {}} {...props} />)
+    expect(sized).toContain("graph-strip--sized")
+    expect(sized).toMatch(/<div class="graph-strip__body" style="height:512px"/)
+    expect(sized).toContain('aria-valuenow="512"')
   })
 })
