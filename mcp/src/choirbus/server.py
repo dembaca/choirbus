@@ -3457,6 +3457,16 @@ def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> 
     return asks.approval_open(uid, root, thread=kind != "reaction")
 
 
+def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any]) -> None:
+    """RT-6.52: on a pinned host a trusted human's answer that is not signed approves nothing
+    (ADR-022 point 5): marked `not_approver` and `unsigned`, the ask stays waiting as for any
+    not_approver (RT-6.42 step 9)."""
+    if uid and root and cls == gate.TRUSTED and not item.get("not_approver") \
+            and _unsigned_approval(uid, root, kind, item):
+        item["not_approver"] = True
+        item["unsigned"] = True
+
+
 def _human_task(event: Any, item: dict[str, Any]) -> bool:
     """A human's plain post: no agent's, not gated (RT-6.16), no fyi (RT-6.14),
     no system or webhook post, mentioning no agent and not everyone."""
@@ -3739,12 +3749,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         if uid and root and cls == gate.TRUSTED and asks.expired(
                 uid, root, e.post.create_at / 1000, thread=e.kind != "reaction"):
             item["expired"] = True
-        if uid and root and cls == gate.TRUSTED and not item.get("not_approver") and _unsigned_approval(
-                uid, root, e.kind, item):
-            # RT-6.52: on a pinned host an answer that is not signed approves nothing (ADR-022
-            # point 5): the ask stays waiting, as for a not_approver (RT-6.42 step 9).
-            item["not_approver"] = True
-            item["unsigned"] = True
+        _mark_unsigned(uid, root, cls, e.kind, item)
         # RT-6.9: the first answer by a trusted human ends the ask's wait. A
         # remark emoji answers nothing; the file remembers, so a second
         # reaction or a restarted server counts nothing again.
@@ -4103,6 +4108,13 @@ async def _permission_line(port: Any, rid: str, text: str) -> None:
         log.info("permission prompt %s: no line under it: %s", rid, type(exc).__name__)
 
 
+def _refused_approver() -> str:
+    """Why a verdict's sender may not approve: on a host that pins keys no unsigned verdict does
+    (ADR-022 point 5, RT-6.52), else the sender is no trusted approver (RT-6.42 step 9)."""
+    return ("an unsigned verdict approves nothing on a host that pins keys (RT-6.52)" if trust.pinned()
+            else "not a trusted approver")
+
+
 async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> None:
     """A person's direct message the bridge carried (plan B piece 10, RT-6.13 step 7): a verdict
     only from the very person the prompt went to, one of this session's attested trusted
@@ -4144,9 +4156,7 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> Non
         permission.note("verdict refused", rid, pending.tool, "not under the prompt")
         return
     if not port.permission_approves(anchor):
-        permission.note("verdict refused", rid, pending.tool,
-                        "an unsigned verdict approves nothing on a host that pins keys (RT-6.52)"
-                        if trust.pinned() else "not a trusted approver")
+        permission.note("verdict refused", rid, pending.tool, _refused_approver())
         return
     if _relay.take(rid) is None:  # expired since the check above
         return
