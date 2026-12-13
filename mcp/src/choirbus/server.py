@@ -1482,9 +1482,8 @@ LOGIN_HOW = ("approve the NATS login: bus_info's login says where and for how lo
 
 def _off_how(client: BusClient | None = None) -> str:
     """bus_info's `how` off the bus: a stale copy's, the served settings' (RT-6.48 step 11),
-    while the no-bot decision waits for the NATS login the login's (#637: not the sandbox's
-    refusal, which read as an error then; once it ruled a bot is needed, the refusal again),
-    the sandbox's, else how a session gets on."""
+    while the NATS login is awaited the login's (#637), the sandbox's, else how a session
+    gets on."""
     if STALE:
         return STALE_HOW
     if hostsettings.gate():
@@ -1526,10 +1525,9 @@ def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
 
 
 def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
-    """Why a session without a Mattermost bot is not on the bus (#427, #527 row 9): the MCP
-    handshake the NATS bus's start waits for, the no-bot decision's reason, the NATS login it
-    waits for, or a home left out of CB_NATS_HOMES - never the generic "bot token required"
-    when one of those holds. With a bot, or without a client, the error's own text."""
+    """Why a session is not on the bus (#427, #527 row 9): the MCP handshake the NATS bus's
+    start waits for, the NATS login it waits for, or a home left out of CB_NATS_HOMES; without
+    a client, the error's own text."""
     reason = str(exc)
     if client is None:
         return reason
@@ -1569,18 +1567,15 @@ def _nats_proxy_line() -> dict[str, list[str]]:
 
 @tool()
 async def bus_info() -> str:
-    """This bus session at a glance: plugin/MCP version, bot, responsible and
-    trusted humans, channels (home, guests, lobby, by name; RT-6.22); update: a newer
-    installed plugin, taking a restart (`claude --resume <id>`). ask_mode: RT-6.25. mandate: RT-6.26.
+    """This bus session at a glance: plugin/MCP version, nats_name, home, guests and lobby by
+    name (RT-6.22), crown. ask_mode: RT-6.25. mandate: RT-6.26. debug: RT-6.31.
     release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. cli: the shell clients' folder.
     closed_homes: RT-6.50 step 8; its why is data.
     settings: RT-6.48; never copy its computed value.
 
-    responsible names who answers for you and kind is "session" or
-    "autonomous" — announce puts both into your HELLO (for / trusts). trusted_humans says
-    whose posts are marked from_trusted_human and where that came from; if the
-    list is empty, approvals over the bus are off. Off the bus (no chat URL, no
-    bot yet, stale copy) it says so in on_bus/reason instead of failing.
+    trusted_humans says whose posts are marked from_trusted_human and where that came from; if
+    the list is empty, approvals over the bus are off. Off the bus (no NATS home, the login not
+    ready, stale copy) it says so in on_bus/reason instead of failing.
     login: RT-6.34; its link and code, where given: in your reply, never on the bus.
     """
     client: BusClient | None = None

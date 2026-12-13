@@ -720,7 +720,6 @@ class NatsPort:
                  bus_options: Mapping[str, Any] | None = None, bridge_bot: str = "",
                  session: str = "", session_pending: bool = False,
                  names: ChannelNames | None = None) -> None:
-        self.no_bot = ""  # why this session holds no bot (nobot.hold sets it; get_me says it)
         self._records = records.Reader()  # a home's signed records over HTTP from the bridge (CB_RECORDS_URL)
         self._thread_ready_waited = False  # #856: the first thread lookup waited for the bridge
         # CB_MM_BRIDGE_BOT: the bot the bridge mirrors NATS with (RT-6.36 step 4); "" drops only the
@@ -922,8 +921,6 @@ class NatsPort:
         """users/me: there is none, no session holds a Mattermost bot (ADR-032). It raises as the
         adapter did without a token (a RuntimeError, so that `bus_info` and the other callers take
         their off-bus branch); the session's own identity is `identity.self_me`, its NATS name."""
-        if self.no_bot:
-            raise RuntimeError(self.no_bot)
         raise BusRuntimeError("no Mattermost bot: a session runs over NATS alone since 0.118.0 (ADR-032)")
 
     async def channel_users(self, channel_id: str) -> list[ChannelUser]:
@@ -4297,8 +4294,7 @@ class NatsPort:
         """The adapter's, a NATS home marked `nats` with its newest remembered
         NATS post as `nats_last_post_at` (Mattermost does not know it): its NATS
         posts have a read watermark of their own (watermark.lane), and the unread
-        count and the inbox's backfill compare each lane's newest with its mark. Without a
-        Mattermost bot (identity.bot_less, plan B piece 14c-2b) no Mattermost read: the NATS
+        count and the inbox's backfill compare each lane's newest with its mark. No Mattermost read (since 0.118.0): the NATS
         homes, guests and lobby are the rows, each with its NATS lane and its Mattermost lane
         dated by the newest person's post delivered over NATS (#450)."""
         rows: list[UnreadChannel] = []  # no Mattermost membership is read: no session has a bot
