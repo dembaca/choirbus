@@ -188,9 +188,19 @@ def stop_listener(user_id: str) -> None:
     f.unlink(missing_ok=True)
 
 
+def _listener_script() -> str:
+    """This plugin's listener, the path the Stop hook names (its `cli/`, beside this package's)."""
+    return os.path.realpath(Path(__file__).resolve().parents[3] / "cli" / "choirbus-listen.sh")
+
+
 def _is_listener(pid: int) -> bool:
+    """The process runs this plugin's `choirbus-listen.sh --until <epoch>`: the script is argv[0] or,
+    after an interpreter, argv[1]. A process that only has the name somewhere in its arguments
+    (an editor on the file) is no listener and is not signalled."""
     try:
-        return any(os.path.basename(a) == "choirbus-listen.sh" for a in _argv(pid))
+        argv = _argv(pid)
+        script = _listener_script()
+        return any(os.path.realpath(a) == script for a in argv[:2]) and "--until" in argv
     except Exception:  # noqa: BLE001 — unreadable: not signalled
         return False
 

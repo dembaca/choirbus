@@ -18,7 +18,8 @@ def test_stop_listener_ends_a_listener_and_closes_the_window(monkeypatch, tmp_pa
     script = tmp_path / "choirbus-listen.sh"
     script.write_text("#!/bin/sh\ntrap 'exit 1' TERM\nsleep 30 & wait\n")
     script.chmod(0o755)
-    proc = subprocess.Popen([str(script)])
+    monkeypatch.setattr(channel, "_listener_script", lambda: str(script.resolve()))
+    proc = subprocess.Popen([str(script), "--until", "1"])
     f = _file(tmp_path, proc.pid)
     try:
         channel.stop_listener(UID)
@@ -48,3 +49,21 @@ def test_stop_listener_drops_a_file_whose_process_is_gone(monkeypatch, tmp_path)
     f = _file(tmp_path, gone.pid)
     channel.stop_listener(UID)
     assert not f.exists()
+
+
+def test_stop_listener_wants_the_plugin_s_script_and_its_arguments(monkeypatch, tmp_path):
+    """An editor on the file, or the name inside another command's arguments, is no listener."""
+    monkeypatch.setattr(session_file, "state_dir", lambda: tmp_path)
+    script = tmp_path / "choirbus-listen.sh"
+    script.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(channel, "_listener_script", lambda: str(script.resolve()))
+    for argv in (["sleep", "30", str(script)],  # the path, but not as the script, no --until
+                 ["sh", "-c", "sleep 30", "choirbus-listen.sh", "--until", "1"],  # the name only
+                 ["sh", "-c", "sleep 30", str(script), "--until", "1"]):  # path in a later argument
+        other = subprocess.Popen(argv)
+        _file(tmp_path, other.pid)
+        try:
+            channel.stop_listener(UID)
+            assert other.poll() is None, argv
+        finally:
+            other.kill()

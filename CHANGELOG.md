@@ -20,7 +20,7 @@ directory membership alone.
 
 - **A confirmed channel ends a running listener (RT-6.12 step 1).** A session that confirmed its channel check
   (`channel_ok`) while a background listener ran kept it until its window ended. `channel_ok` now ends it and closes
-  its window (only a process that runs `choirbus-listen.sh` is signalled), a listener that starts after the
+  its window (only a process that runs this plugin's `choirbus-listen.sh --until …` is signalled), a listener that starts after the
   confirmation exits at once, and the Stop hook's reason says a listener is right exactly when no channel is confirmed.
 
 ### Added
