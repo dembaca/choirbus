@@ -111,6 +111,16 @@ export function withdrawalEnvelope(i: WithdrawIn): Promise<Bytes> {
   return signed("withdrawal", owner(i), i.rp, i.signerKey)
 }
 
+/** What an invitation text says, read from its own bytes: shown to the person before any gesture. */
+export type Described = { signer: string; person: string; homes: string[]; agents: string[]; classes: string[]; iat: number; exp: number; until: number }
+export function describeInvitation(invitation: string): Described {
+  const env = loads(new TextEncoder().encode(invitation)) as { object?: string }
+  const [kind, inv] = parse(unb64u(env.object))
+  if (kind !== "invitation") throw new SignedObjectError("kind", "that text is no invitation")
+  return { signer: inv.signer as string, person: inv.person as string, homes: inv.homes as string[], agents: inv.agents as string[],
+    classes: inv.classes as string[], iat: inv.iat as number, exp: inv.exp as number, until: inv.until as number }
+}
+
 export type AcceptIn = { invitation: string; code: string; person: string; key: PinKey; now: number; rp: string }
 
 /** An `acceptance` (point 4): the person's new key signs its own acceptance of an invitation, and

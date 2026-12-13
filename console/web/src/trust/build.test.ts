@@ -4,7 +4,7 @@ vi.mock("./passkey", () => ({
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
 }))
 
-import { acceptEnvelope, envelope, inviteEnvelope, ownerKeyEnvelope, randomCode, removalEnvelope, renewalEnvelope, spaced, text, withdrawalEnvelope } from "./build"
+import { acceptEnvelope, describeInvitation, envelope, inviteEnvelope, ownerKeyEnvelope, randomCode, removalEnvelope, renewalEnvelope, spaced, text, withdrawalEnvelope } from "./build"
 import { deriveCodeKey, digest, loads, parse, unb64u, verifyEd25519, verifyOwnerKeyMac, type Bytes, type Json } from "./signedobj"
 
 const KEY = { cred: "Y3JlZA", pub: "cHVi", alg: "ES256" as const, label: "laptop" }
@@ -87,5 +87,12 @@ describe("RT-6.52 the page's objects", () => {
     await expect(acceptEnvelope({ ...base, person: "eve" })).rejects.toThrow(/another person/)
     await expect(acceptEnvelope({ ...base, now: NOW + 8 * 86400 })).rejects.toThrow(/not live/)
     await expect(acceptEnvelope({ ...base, invitation: "{}" })).rejects.toThrow()
+  })
+
+  it("describes an invitation from its own bytes before any gesture, and refuses what is none", async () => {
+    const made = await inviteEnvelope({ signer: "ann", signerKey: "Y3JlZA", person: "bob", agents: [], homes: ["web"],
+      classes: ["host"], days: 30, now: NOW, rp: "c" })
+    expect(describeInvitation(text(made.raw))).toMatchObject({ signer: "ann", person: "bob", homes: ["web"], classes: ["host"], exp: NOW + 7 * 86400 })
+    expect(() => describeInvitation("{}")).toThrow()
   })
 })

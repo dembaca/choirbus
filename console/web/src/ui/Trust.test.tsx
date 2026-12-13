@@ -34,7 +34,14 @@ describe("RT-6.52 the Manage page's trust actions", () => {
       expect(on).toContain(t)
     }
     expect(INIT_TEXT).toContain("0.120.0")
-    expect(on).toContain("<strong>ann</strong>")
+    expect(on).toContain("Your anchor")
+    expect(on).toContain("value=\"ann\"")
+  })
+
+  it("offers acceptance and leaving to a member who owns no home and has no agent on a new host", () => {
+    const html = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[]} homes={[]} member={["web"]} />)
+    expect(html).toContain("Accept an invitation")
+    expect(html).not.toContain("Your key at a host")
   })
 
   it("waits for the login's anchor and never falls back to the login name", () => {

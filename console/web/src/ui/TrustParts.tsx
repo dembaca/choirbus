@@ -52,6 +52,9 @@ export function loadMember(home: string, anchor: string): MemberRecord | null {
 export const saveMember = (home: string, r: MemberRecord): void => {
   try { localStorage.setItem(MEMBER_KEY(home, r.anchor), JSON.stringify(r)) } catch { /* private mode */ }
 }
+export const clearMember = (home: string, anchor: string): void => {
+  try { localStorage.removeItem(MEMBER_KEY(home, anchor)) } catch { /* private mode */ }
+}
 export const nowSec = (): number => Math.floor(Date.now() / 1000)
 
 /** The clock in milliseconds, renewed every `every` ms so a notice that depends on it updates by itself. */
