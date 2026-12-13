@@ -25,7 +25,6 @@ from fakes import WORK, FakeBus, FakeRegistrar
 from test_natsbus import Rig, _login_service
 
 from choirbus import a2a
-from choirbus.mmjson import post_of
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.model import ChannelUser, Post, Reaction
 from choirbus.nats_port import NatsPort
@@ -170,6 +169,34 @@ async def _setup(rig: Rig, monkeypatch: pytest.MonkeyPatch, *,
                     bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 15)
     return port, inner
+
+
+async def _own_bot(rig: Rig, port: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bridge's bot of this session (RT-6.44 step 3): the bridge's record
+    `<presence>.bot.<agent>.v1` names BOT under the prefix of the bridge's signal (RT-6.36 step
+    4), and the bridge copies the session's NATS posts under it. No session holds a bot of its own
+    or reads one on Mattermost (ADR-032): this record is how a copy is told."""
+    name = rig.names["alice"]
+    now = _now()
+    await rig.admin.publish(f"presence.bot.{name}.v1", json.dumps(
+        {"v": 1, "agent": name, "bot": BOT, "username": "bb-" + name, "owner_account": ALICE,
+         "iat": now, "exp": now + 600}).encode())
+    await rig.admin.flush()
+    monkeypatch.setattr(port, "_bot_prefix", lambda _home: "bb-")
+    loop = asyncio.get_running_loop()
+    end = loop.time() + 10
+    while port._bus is None or port._bus.recorded_agent(BOT) is None:
+        assert loop.time() < end, "the bridge's bot record did not arrive"
+        await asyncio.sleep(0.05)
+
+
+def _no_wait(port: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The walk of an unknown post id without its waits: no bridge in the rig makes the bot
+    record #856 waits for, and one short retry."""
+    from choirbus import nats_port
+
+    port._thread_ready_waited = True
+    monkeypatch.setattr(nats_port, "THREAD_RETRY_SEC", (0.01,))
 
 
 async def test_with_the_switch_on_the_reads_come_from_the_bridge_and_no_mattermost(
@@ -488,10 +515,12 @@ async def test_a_cursor_older_than_the_bridge_bound_is_clamped(
 
 async def test_a_forged_copy_is_no_copy_and_a_copys_reactions_count(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.42 step 11: a copy must be the bridge's (`bot` and the live author check), so a
-    member's forged `<prefix>nats_id` re-roots no approver's reply onto the NATS post it names.
-    The checked copy's reactions are the NATS post's, as the live path maps them."""
-    port, inner = await _setup(rig, monkeypatch, bridge_bot="bridgebot")
+    """RT-6.42 step 11: a copy must be the bridge's (`bot` and the live author check: the
+    bridge's bot of this session, by its record), so a member's forged `<prefix>nats_id` re-roots
+    no approver's reply onto the NATS post it names. The checked copy's reactions are the NATS
+    post's, as the live path maps them."""
+    port, inner = await _setup(rig, monkeypatch)
+    await _own_bot(rig, port, monkeypatch)
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
     mine = await port.post("an agent's post", channel_id=WORK)
@@ -544,8 +573,9 @@ async def test_copies_through_reads_the_history_with_the_switch_on(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: the unread watermark's copy pass reads the switched channel's posts
     through the bridge, never Mattermost, and passes a copy it can see there instead of asking
-    the same old mark forever."""
-    port, inner = await _setup(rig, monkeypatch, bridge_bot="bridgebot")
+    the same old mark forever. The copy is the bridge's bot of this session, told by its record."""
+    port, inner = await _setup(rig, monkeypatch)
+    await _own_bot(rig, port, monkeypatch)
     now = _now() * 1000
     mine = await port.post("an agent's post", channel_id=WORK)
     prefix = port._s.props_prefix
@@ -715,58 +745,31 @@ async def test_an_unknown_post_id_asks_the_bridge_before_mattermost(
             await port.stop()
 
 
-async def test_an_unknown_post_id_falls_back_only_on_the_not_in_answer(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.42 step 11: only the bridge's explicit "the thread is not in ~<channel>" sends an
-    unknown id to Mattermost, once every piece-5 home has said so."""
-    port, inner = await _setup(rig, monkeypatch)
-    unknown = "x" * 26
-    base = _now() * 1000
-    mine = post_of({"id": unknown, "channel_id": WORK, "user_id": UNBOUND,
-                    "message": "on Mattermost", "create_at": base - 1000})
-    inner.posts = [mine]
-    inner.reacts = {unknown: [Reaction(user_id=UNBOUND, post_id=unknown, emoji_name="+1")]}
-
-    def bridge(_payload: dict[str, Any]) -> Any:
-        return "the thread is not in ~home"
-
-    async with Bridge(rig, bridge):
-        try:
-            thread = await port.thread(unknown)
-            assert [p.id for p in thread.posts] == [unknown]
-            reactions = await port.reactions(unknown)
-            assert [r.emoji_name for r in reactions] == ["+1"]
-            assert "thread" in inner.log and "reactions" in inner.log
-        finally:
-            await port.stop()
-
-
-@pytest.mark.parametrize("answer", ["not a channel of that agent",
+@pytest.mark.parametrize("answer", ["the thread is not in ~home",
+                                    "not a channel of that agent",
                                     "the agent's bot is not in home"])
-async def test_an_unknown_post_id_falls_back_on_a_channel_the_bridge_cannot_serve(
+async def test_an_unknown_post_id_is_in_no_home_on_an_old_bridges_words(
         rig: Rig, monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
-    """#431's review (e0c07f's medium): with guests and the lobby in the walk, a channel the
-    agent announced no membership of (`errNotChannel`) or one its bot is not in yet
-    (`agentbots.NotInChannel`) answers like "the thread is not in ~<channel>": the walk goes on
-    and returns None, never raising, so Mattermost is read for the id as before."""
-    port, inner = await _setup(rig, monkeypatch)
+    """#437's review, #431's review (e0c07f's medium): a bridge before the code sends none, so
+    its three texts (the thread lies elsewhere, `errNotChannel`, `agentbots.NotInChannel`) still
+    mean "not this channel": the walk goes on and ends in None, never raising the bridge's words.
+    With no Mattermost to fall back to (ADR-032) the thread read refuses in words (#856) and the
+    reaction read answers empty."""
+    from choirbus import nats_port
+
+    port, _inner = await _setup(rig, monkeypatch)
+    _no_wait(port, monkeypatch)
     unknown = "y" * 26
-    base = _now() * 1000
-    mine = post_of({"id": unknown, "channel_id": WORK, "user_id": UNBOUND,
-                    "message": "on Mattermost", "create_at": base - 1000})
-    inner.posts = [mine]
-    inner.reacts = {unknown: [Reaction(user_id=UNBOUND, post_id=unknown, emoji_name="+1")]}
 
     def bridge(_payload: dict[str, Any]) -> Any:
         return answer
 
-    async with Bridge(rig, bridge):
+    async with Bridge(rig, bridge) as fake:
         try:
-            thread = await port.thread(unknown)
-            assert [p.id for p in thread.posts] == [unknown]
-            reactions = await port.reactions(unknown)
-            assert [r.emoji_name for r in reactions] == ["+1"]
-            assert "thread" in inner.log and "reactions" in inner.log
+            with pytest.raises(nats_port.NatsPortRefusal, match="no home of this session has that post"):
+                await port.thread(unknown)
+            assert await port.reactions(unknown) == []
+            assert fake.asked and all(p["thread"] == unknown for p in fake.asked)
         finally:
             await port.stop()
 
@@ -853,15 +856,13 @@ async def test_a_thread_drops_replies_of_another_root(
 async def test_after_a_restart_the_sessions_own_bot_copy_of_an_open_ask_counts(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: after a restart the memory may lack the copy's NATS sender; a post by
-    this session's own bot naming an open ask's sequence is still a copy, any other unknown
-    sequence is not."""
-    port, inner = await _setup(rig, monkeypatch)
+    the bridge's bot of this session (told by its record, no Mattermost read) naming an open
+    ask's sequence is still a copy, any other unknown sequence is not."""
+    port, _inner = await _setup(rig, monkeypatch)
+    await _own_bot(rig, port, monkeypatch)
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
-    name = rig.names["alice"]
     prefix = port._s.props_prefix
-    monkeypatch.setattr(port, "_bot_prefix", lambda _home: "bb")
-    inner.bots["bb" + name] = ChannelUser(id=BOT, username="bb" + name)
     port.ask_source = lambda: [OpenAsk(mm="n1:home:7", kind="ask", human="-", title="t", asked=1)]
     own = _post("k" * 26, message="an ask", bot=True, create_at=base - 3000,
                 props={f"{prefix}nats_id": "n1:home:7"})
@@ -886,13 +887,13 @@ async def test_after_a_restart_the_sessions_own_bot_copy_of_an_open_ask_counts(
 
 async def test_a_dm_post_known_from_mattermost_skips_the_bridge(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.42 step 11: a post the session saw on Mattermost outside a piece-5 home (a DM
-    answer, a permission prompt) is read there; a known id does not ask the bridge first."""
-    port, inner = await _setup(rig, monkeypatch)
-    dm_channel = "d" * 26
-    dm = Post(id="v" * 26, channel_id=dm_channel, user_id=UNBOUND, message="a DM")
-    inner.posts = [dm]
-    inner.reacts = {dm.id: [Reaction(user_id=UNBOUND, post_id=dm.id, emoji_name="+1")]}
+    """RT-6.42 step 11: a post the session saw outside a piece-5 home (a DM answer, a permission
+    prompt) is known there, so its id does not ask the bridge; with no Mattermost to read
+    (ADR-032) its thread is refused in words and it has no reactions."""
+    from choirbus import nats_port
+
+    port, _inner = await _setup(rig, monkeypatch)
+    dm = Post(id="v" * 26, channel_id="d" * 26, user_id=UNBOUND, message="a DM")
 
     def bridge(_payload: dict[str, Any]) -> Any:
         return "the thread is not in ~home"  # it must not be asked
@@ -900,11 +901,10 @@ async def test_a_dm_post_known_from_mattermost_skips_the_bridge(
     async with Bridge(rig, bridge) as fake:
         try:
             assert await port.skip(PostEvent(dm, "D", False)) is False
-            thread = await port.thread(dm.id)
-            assert [p.id for p in thread.posts] == [dm.id]
-            assert [r.emoji_name for r in await port.reactions(dm.id)] == ["+1"]
+            with pytest.raises(nats_port.NatsPortRefusal, match="no home of this session has that post"):
+                await port.thread(dm.id)
+            assert await port.reactions(dm.id) == []
             assert fake.asked == []  # the known DM channel skipped the bridge
-            assert "thread" in inner.log and "reactions" in inner.log
         finally:
             await port.stop()
 
@@ -944,48 +944,27 @@ async def test_a_reaction_without_a_channel_does_not_mark_a_home_post(
     "not a channel of that agent",
     "the agent's bot is not in home",
 ])
-async def test_an_unknown_post_id_falls_back_only_on_the_not_this_channel_code(
+async def test_an_unknown_post_id_is_in_no_home_only_on_the_not_this_channel_code(
         rig: Rig, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
-    """RT-6.42 step 11: only the bridge's answer coded `not_this_channel` sends an unknown id
-    to Mattermost, once every piece-5 home has said so - whichever of its three cases the
-    answer is, and by the code, never by the words."""
-    port, inner = await _setup(rig, monkeypatch)
+    """RT-6.42 step 11: the bridge's answer coded `not_this_channel` means "not this one" -
+    whichever of its three cases the answer is, and by the code, never by the words: once every
+    piece-5 home has said so the walk ends in None, so the thread read refuses in words (#856)
+    and the reaction read answers empty, never the bridge's error (no Mattermost, ADR-032)."""
+    from choirbus import nats_port
+
+    port, _inner = await _setup(rig, monkeypatch)
+    _no_wait(port, monkeypatch)
     unknown = "x" * 26
-    base = _now() * 1000
-    mine = post_of({"id": unknown, "channel_id": WORK, "user_id": UNBOUND,
-                    "message": "on Mattermost", "create_at": base - 1000})
-    inner.posts = [mine]
-    inner.reacts = {unknown: [Reaction(user_id=UNBOUND, post_id=unknown, emoji_name="+1")]}
 
     def bridge(_payload: dict[str, Any]) -> Any:
         return Refused(text, code="not_this_channel")
 
-    async with Bridge(rig, bridge):
+    async with Bridge(rig, bridge) as fake:
         try:
-            thread = await port.thread(unknown)
-            assert [p.id for p in thread.posts] == [unknown]
-            reactions = await port.reactions(unknown)
-            assert [r.emoji_name for r in reactions] == ["+1"]
-            assert "thread" in inner.log and "reactions" in inner.log
-        finally:
-            await port.stop()
-
-
-async def test_an_unknown_post_id_falls_back_on_an_old_bridges_words(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#437's review: a bridge before this release sends no code, so its three texts still
-    answer - one release of compatibility, then the code alone."""
-    port, inner = await _setup(rig, monkeypatch)
-    unknown = "y" * 26
-
-    def bridge(_payload: dict[str, Any]) -> Any:
-        return "the thread is not in ~home"
-
-    async with Bridge(rig, bridge):
-        try:
-            thread = await port.thread(unknown)
-            assert thread.posts == ()  # Mattermost's, as before (the fake holds no post)
-            assert "thread" in inner.log  # it fell back, it did not raise
+            with pytest.raises(nats_port.NatsPortRefusal, match="no home of this session has that post"):
+                await port.thread(unknown)
+            assert await port.reactions(unknown) == []
+            assert fake.asked
         finally:
             await port.stop()
 

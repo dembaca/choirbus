@@ -23,16 +23,17 @@ from test_planb_piece5b import Bridge, Refused
 from test_natsbus import (BUS_STREAM, PRESENCE_STREAM, FakeLogin, Rig, _api, _free_port,
                           _login_service, _server_binary, live_nats)
 
-from choirbus import compose, homes, natsbus
+from choirbus import compose, homes, identity, natsbus
 from choirbus.events import MembershipEvent, PostEvent
-from choirbus.model import Post, Reaction, UnreadChannel
-from choirbus.nats_port import NatsPort, NatsPortError
+from choirbus.model import BusNotFound, Post, UnreadChannel
+from choirbus.nats_port import NatsPort, NatsPortError, NatsPortRefusal
 from choirbus.natsbus import NatsSettings, agent_name
 from choirbus.websocket_inbox import WebSocketInbox
 
 GUEST_ID = "g" * 26  # what the directory binds ~guest to
 LOBBY_ID = "l" * 26  # ... and the lobby
 MM_GUEST = "m" * 26  # a guest that stays on Mattermost (the bot's membership there)
+MM_LOBBY = "k" * 26  # the lobby's Mattermost id (CB_MM_CHANNEL_ID)
 CHANNELS = ("home", "guest", "lobby")
 
 
@@ -208,18 +209,21 @@ async def test_with_the_switch_on_a_guest_and_the_lobby_run_over_nats_with_no_ma
     async with Bridge(rig, _history):
         try:
             assert await port.resolve() == {"home": WORK, "guest": GUEST_ID, "lobby": LOBBY_ID}
+            # the session's identity is its NATS name and the name it is mentioned by (ADR-032)
+            shown = (await identity.self_me(port)).username
             # the inbox is told to read its channel lists again (RT-6.22 step 1)
-            assert any(isinstance(e, MembershipEvent) and e.user_ids == (inner.bot_id,)
+            assert any(isinstance(e, MembershipEvent) and e.user_ids == (me,)
                        for e in list(q._queue))  # type: ignore[attr-defined]
             assert await port.get_channel_id("guest") == GUEST_ID
             assert await port.join_channel("~Guest") == GUEST_ID  # nothing joined in Mattermost
             assert await port.lobby_channel_id() == LOBBY_ID
             assert (await port.get_channel(GUEST_ID)).name == "guest"
-            assert await homes.guest_ids(port) == {GUEST_ID, MM_GUEST}  # type: ignore[arg-type]
+            # no Mattermost membership is read (ADR-032): ~mmonly, not over NATS, is none of them
+            assert await homes.guest_ids(port) == {GUEST_ID}  # type: ignore[arg-type]
             assert await homes.lobby_ids(port) == {LOBBY_ID}  # type: ignore[arg-type]
             assert {GUEST_ID, LOBBY_ID} <= await homes.watched_channel_ids(port)  # type: ignore[arg-type]
             rows = {r.channel_id: r for r in await port.member_channels()}
-            assert rows[GUEST_ID].nats and rows[LOBBY_ID].nats and not rows[MM_GUEST].nats
+            assert rows[GUEST_ID].nats and rows[LOBBY_ID].nats and MM_GUEST not in rows
             # the membership is announced where it runs over NATS
             await _until(lambda: bob.is_member("guest", me) and bob.is_member("lobby", me))
             # a post goes over NATS; bob gets it
@@ -228,40 +232,42 @@ async def test_with_the_switch_on_a_guest_and_the_lobby_run_over_nats_with_no_ma
             await _until(lambda: any(e.where == "guest" and e.sender == me for e in bob_events))
             # what bob posts there comes over NATS, under the directory's id
             await bob.post("guest", "lunch anyone")
-            await bob.post("guest", f"@{inner.me.username} can you look?")
+            await bob.post("guest", f"@{shown} can you look?")
             await bob.post("lobby", "a plain lobby post")
             await bob.post("lobby", "@channel deploy at 5")
             await _until(lambda: len([p for p in list(q._queue) if isinstance(p, PostEvent)  # type: ignore[attr-defined]
-                                      and p.post.user_id != inner.bot_id]) >= 4)
-            got = [p for p in _posts(q) if p.user_id != inner.bot_id]
+                                      and p.post.user_id != me]) >= 4)
+            got = [p for p in _posts(q) if p.user_id != me]
             assert {p.channel_id for p in got} == {GUEST_ID, LOBBY_ID}
             recent = await port.list_recent(channel_id=GUEST_ID)
-            assert [p.message for p in recent][-2:] == ["lunch anyone", f"@{inner.me.username} can you look?"]
+            assert [p.message for p in recent][-2:] == ["lunch anyone", f"@{shown} can you look?"]
             assert await port.posts_after(0, channel_id=LOBBY_ID)
             assert inner.touched() == []  # no Mattermost call for the guest or the lobby
             # the wake rules of RT-6.22 step 3 over these NATS posts: a mention in the guest, the
             # @channel in the lobby; the plain posts stay dropped
             inbox = WebSocketInbox(client=port, source=FakeEvents(*(PostEvent(p, None, False) for p in got)))  # type: ignore[arg-type]
-            inbox._bot_user_id, inbox._bot_username = inner.bot_id, inner.me.username
+            inbox._bot_user_id, inbox._bot_username = me, shown
             await inbox.refresh_channels()
             await inbox._read_loop()
             woke = [inbox._queue.get_nowait() for _ in range(inbox._queue.qsize())]
-            assert sorted((e.post.message, e.guest, e.lobby) for e in woke) == [
-                (f"@{inner.me.username} can you look?", True, False), ("@channel deploy at 5", False, True)]
-            # a guest that stays on Mattermost is read there as before
-            assert await port.get_channel_id("mmonly") == MM_GUEST
-            assert any("'mmonly'" in c for c in inner.log)
+            assert sorted((e.post.message, e.guest, e.lobby) for e in woke) == sorted([
+                (f"@{shown} can you look?", True, False), ("@channel deploy at 5", False, True)])
+            # a guest not over NATS is no channel of this session: no bot to look it up (ADR-032)
+            with pytest.raises(BusNotFound):
+                await port.get_channel_id("mmonly")
         finally:
             await port.stop()
 
 
 async def test_a_guest_switched_on_that_the_record_names_no_id_for_is_not_reachable(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail closed: switched on, but the directory binds no Mattermost id; never Mattermost instead."""
+    """Fail closed: switched on, but the directory binds no Mattermost id; never Mattermost instead.
+    The lobby's Mattermost id (CB_MM_CHANNEL_ID) is its closed id: a post there says why it is not
+    reachable, its events are dropped. A guest's Mattermost id is known to no session since no
+    session holds a bot (ADR-032): a post naming it is refused as no channel of this session."""
     monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 2.0)
+    monkeypatch.setenv("CB_MM_CHANNEL_ID", MM_LOBBY)
     port, inner, bob, _ = await _setup(rig, {"home": WORK, "guest": "", "lobby": ""})
-    inner.channels = [UnreadChannel(MM_GUEST, "O", name="guest")]  # the bot is still a member there
-    inner.guests = {MM_GUEST}
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 15)
     try:
         assert await port.resolve() == {"home": WORK}
@@ -269,12 +275,13 @@ async def test_a_guest_switched_on_that_the_record_names_no_id_for_is_not_reacha
             await port.get_channel_id("guest")
         with pytest.raises(NatsPortError, match="not reachable"):
             await port.join_channel("guest")
-        assert await port.guest_channel_ids() == set()  # its Mattermost membership is left out
+        assert await port.guest_channel_ids() == set()
         with pytest.raises(NatsPortError, match="not reachable"):
+            await port.post("hello", channel_id=MM_LOBBY)
+        with pytest.raises(NatsPortError, match="does not run over NATS"):
             await port.post("hello", channel_id=MM_GUEST)
-        event = PostEvent(Post(id="p" * 26, channel_id=MM_GUEST, user_id="h" * 26, message="hi"), "O", False)
+        event = PostEvent(Post(id="p" * 26, channel_id=MM_LOBBY, user_id="h" * 26, message="hi"), "O", False)
         assert await port.skip(event) is True  # its Mattermost events are dropped
-        assert not any("join_channel" in c or "get_channel_id ('guest'" in c or "post " in c for c in inner.log)
         await bob.post("guest", "over NATS")
         await asyncio.sleep(0.5)
         assert port._posts.get("guest") is None  # its NATS posts too
@@ -284,34 +291,31 @@ async def test_a_guest_switched_on_that_the_record_names_no_id_for_is_not_reacha
 
 async def test_the_reads_of_a_channel_switched_on_but_not_reachable_are_empty(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail closed (RT-6.22 step 7): the five reads of a closed channel return what a channel
-    without posts returns, and no Mattermost read is made for it; another channel is read as before."""
+    """Fail closed (RT-6.22 step 7): the reads of a closed channel (the lobby, by its
+    CB_MM_CHANNEL_ID) return what a channel without posts returns and ask no bridge; a post id the
+    session never read is in no home, said in words (#856), with no reactions; a home is read
+    through the bridge as before."""
     monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 2.0)
     monkeypatch.setattr("choirbus.nats_port.THREAD_RETRY_SEC", (0.05,))  # the bridge's "not this channel" walk
-    port, inner, _bob, _ = await _setup(rig, {"home": WORK, "guest": "", "lobby": ""})
-    inner.channels = [UnreadChannel(MM_GUEST, "O", name="guest")]  # the bot is still a member there
-    inner.guests = {MM_GUEST}
-    mine = Post(id="c" * 26, channel_id=MM_GUEST, user_id="h" * 26, message="closed", create_at=5)
-    other = Post(id="d" * 26, channel_id="o" * 26, user_id="h" * 26, message="open", create_at=6)
-    inner.posts = [mine, other]
-    inner.reacts = {mine.id: [Reaction(user_id="h" * 26, post_id=mine.id, emoji_name="+1")],
-                    other.id: [Reaction(user_id="h" * 26, post_id=other.id, emoji_name="+1")]}
+    monkeypatch.setenv("CB_MM_CHANNEL_ID", MM_LOBBY)
+    port, _inner, _bob, _ = await _setup(rig, {"home": WORK, "guest": "", "lobby": ""})
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 15)
-    async with Bridge(rig, _history):
+    port._thread_ready_waited = True  # no bridge in the rig makes the bot record #856 waits for
+    unread = "c" * 26
+    async with Bridge(rig, _history) as fake:
         try:
-            before = len(inner.log)
-            assert await port.channel_posts(MM_GUEST) == []
-            assert await port.list_recent(channel_id=MM_GUEST) == []
-            assert await port.posts_after(0, channel_id=MM_GUEST) == []
-            thread = await port.thread(mine.id)
-            assert thread.posts == () and thread.order == ()
-            assert await port.reactions(mine.id) == []
-            calls = inner.log[before:]
-            assert not any(c.startswith(("channel_posts", "list_recent", "posts_after")) for c in calls)
-            # a channel that is not closed is read as before
-            assert await port.channel_posts("o" * 26)
-            assert await port.list_recent(channel_id="o" * 26)
-            assert (await port.thread(other.id)).posts
-            assert await port.reactions(other.id)
+            assert await port._closed_channel(MM_LOBBY)
+            assert await port.channel_posts(MM_LOBBY) == []
+            assert await port.list_recent(channel_id=MM_LOBBY) == []
+            assert await port.posts_after(0, channel_id=MM_LOBBY) == []
+            assert fake.asked == []  # the closed channel asks no bridge
+            with pytest.raises(NatsPortRefusal, match="no home of this session has that post"):
+                await port.thread(unread)
+            assert await port.reactions(unread) == []
+            assert {p["channel"] for p in fake.asked} == {"home"}  # only the home was asked
+            # a home is read through the bridge as before
+            asked = len(fake.asked)
+            assert await port.channel_posts(WORK) == []
+            assert len(fake.asked) > asked
         finally:
             await port.stop()
