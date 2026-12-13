@@ -22,6 +22,13 @@ the console's "Add agent" drawer shows that line for each own home next to the j
 owner and fingerprint stay host-wide and no project setting reaches them; the login service still grants a home by
 directory membership alone.
 
+### Fixed
+
+- **A confirmed channel ends a running listener (RT-6.12 step 1).** A session that confirmed its channel check
+  (`channel_ok`) while a background listener ran kept it until its window ended. `channel_ok` now ends it and closes
+  its window (only a process that runs this plugin's `choirbus-listen.sh --until …` is signalled), a listener that starts after the
+  confirmation exits at once, and the Stop hook's reason says a listener is right exactly when no channel is confirmed.
+
 ### Added
 
 - **A person sees her own agents** (#927, the second part): `GET /v1/my-agents` on the login service's admin API lists the
@@ -60,6 +67,7 @@ directory membership alone.
 - The start notice for `CB_SETTINGS_URL` no longer says it is read "only until 0.115.0": it is still read, and a later release removes it. Text only (ADR-028 point 1).
 
 - The crown's Mattermost election is removed (#902): since 0.118.0 every home runs over NATS and no session has a bot, so the election, the slot look, the hand-back, the take and release of a Mattermost home and their crown-log words (`election`, `slot`, `take`, `taken_over`, `two_crowns`) are gone from `lease.py` and `crownlog.py` (the NATS home's claim order, RT-6.38, is untouched; `receipt.py`'s Mattermost half and the dead handlers in `nats_port.py` follow). `coordinator.md` loses its Mattermost lines.
+- The rest of the crown's Mattermost election is removed (#902, part 2): the members' watch of the holder's receipt and the claim over a missing one (`receipt.check`, `slot_over`, `take_over`, `receipt_holder`, the `crown_taken` post and its yield), the ask routing's earlier look for a missing receipt (`receipt.missing`, `askroute._no_receipt`; it never fired over NATS, so the 15-minute rule of RT-6.25 step 6 is what ran and still runs), and the globals they kept. The log word `receipt` goes with them.
 - **Receipts: an edit that newly names an agent, a receipt across a restart and a turn that never ends** (#892,
   #891, #894, RT-6.12 step 7): an edited post the inbox queues as a mention gets its 👀 once, like a new post
   (no peer watches the 👑's receipt for it); the posts a server owes a receipt for are kept in

@@ -666,7 +666,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #831 (B2b-4 stage 2 follow-up): get_me says raw (users/me) is refused (no session has a bot).
 # #817 (slice 2, RT-6.52): the instructions and SKILL.md name `unsigned` beside not_approver.
 # #902: coordinator.md drops the Mattermost election (the NATS claim order stays word for word).
-_MODEL_TEXT_SHA256 = "2433a1b92c2864076ce70af8a48ce2305e1b519f1921c080bbbc1d1231d681db"
+# #943: the Stop hook's listener reason says when a listener is right; the listener's stop text is neutral.
+_MODEL_TEXT_SHA256 = "188cc9416e39236a048287bfa2f03be35a63ad424f871459290dbd41b2d13429"
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
