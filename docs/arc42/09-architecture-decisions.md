@@ -5981,19 +5981,7 @@ gives the anchor of its subject; any other is dropped and counted as a refusal.
 The row names the agent, what was used (session or host key), the verdict, its
 age and its end, never the session id or the network.
 
-*While it lives, then expired, dismissed per browser* (replaced by the addition
-of 2026-11-29 below). The Asks view showed each notice as an entry "Your login
-key was copied" (or "moved") with what only the owner can do, for the record's
-24 hours, and after its `exp` as "expired, unconfirmed" for as long again; that
-state lived only in the memory of a console server that saw the notice, so a
-login on another server, or after a restart, might see nothing of it. "Dismiss"
-hid it in that browser only (`localStorage`); it confirmed nothing to the bus.
-
-*Follow-up:* a confirmation record from the login service, so that the owner's
-"Seen" is a true confirmation every console sees, rather than a per-browser
-dismiss: built by the addition of 2026-11-29 below (#373).
-
-**Addition, 2026-11-29: a theft notice stays until its owner confirms it**
+**Changed on 2026-11-29: a theft notice stays until its owner confirms it**
 (issue #373; the owner's go of 2026-11-29 on the design, ask
 `n1:ai-agent-bus-dev:2198`; built). A blocker for the flip of plan B (piece
 14c-2c, #244): after it a session without a bot tells nobody by DM, so an
@@ -6003,6 +5991,15 @@ that the risk of a captured console server asks for (RISK-12); an unconfirmed no
 hours without a confirmation, only a copied one stays until confirmed; one
 button, "Seen"; the per-browser hide goes entirely; the agents' terminal line
 is left untouched.
+
+*What it replaced, and why* (the first text of this addition, kept as the reason for the change). The Asks
+view showed each notice as an entry "Your login key was copied" (or "moved") with what only the owner can do,
+for the record's 24 hours, and after its `exp` as "expired, unconfirmed" for as long again; that state lived
+only in the memory of a console server that saw the notice, so a login on another server, or after a restart,
+might see nothing of it. "Dismiss" hid it in that browser only (`localStorage`); it confirmed nothing to the
+bus. That text named this change as its follow-up: a confirmation record from the login service, so that the
+owner's "Seen" is a true confirmation every console sees, rather than a per-browser dismiss; it is built here
+(#373).
 
 *The login service is the only writer.* Beside the PRESENCE record the agents
 read, it keeps each notice in a key-value bucket of its own, `BUS_NOTICES`
