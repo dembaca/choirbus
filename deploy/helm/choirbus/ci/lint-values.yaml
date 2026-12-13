@@ -29,6 +29,7 @@ nats:
   reloader:
     image: example.invalid/reloader@sha256:0000000000000000000000000000000000000000000000000000000000000002
 bridge:
+  image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000003"}
   natsUrl: tls://nats.example.test:4222
   mattermost:
     url: https://chat.example.test

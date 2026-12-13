@@ -377,3 +377,23 @@ def test_bridge_has_no_nats_static_user_in_the_conf():
     assert "bridge" not in " ".join(
         ln for ln in nats_conf().splitlines() if "nkey:" in ln
     )
+
+
+def test_bridge_has_no_liveness_probe_a_stuck_home_must_not_restart_it():
+    c = of_kind(render(), "Deployment", "bridge")["spec"]["template"]["spec"]["containers"][0]
+    assert "livenessProbe" not in c and c["readinessProbe"]["httpGet"]["path"] == "/healthz"
+
+
+def test_bridge_extra_env_cannot_set_an_unrendered_chart_name():
+    err = fails("--set", "bridge.extraEnv.CB_BRIDGE_CONSOLE_URL=https://x.example.test")
+    assert "CB_BRIDGE_CONSOLE_URL" in err
+
+
+def test_bridge_digest_marker_and_pull_secrets():
+    assert "marker" in fails("--set", "bridge.image.digest=sha256:@@digest-of-bridge@@")
+    spec = of_kind(render("--set", "imagePullSecrets[0].name=ghcr"), "Deployment", "bridge")["spec"]["template"]["spec"]
+    assert spec["imagePullSecrets"] == [{"name": "ghcr"}]
+
+
+def test_bridge_uses_the_bundled_nats_by_default():
+    assert env_of(render("--set", "bridge.natsUrl="), "bridge")["CB_BRIDGE_NATS_URL"] == "tls://t-nats:4222"
