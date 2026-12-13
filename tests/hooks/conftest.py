@@ -36,6 +36,7 @@ if os.path.realpath(tempfile.gettempdir()).lower().startswith("/private/tmp/corr
     os.environ.setdefault("PYTEST_DEBUG_TEMPROOT", str(ROOT / ".pytest-tmp"))
     (ROOT / ".pytest-tmp").mkdir(exist_ok=True)
 sys.path.insert(0, str(ROOT / "mcp" / "src"))
+sys.path.insert(0, str(ROOT / "mcp" / "tests"))
 # A corral sandbox's markers would make the in-process server refuse
 # self-registration (RT-6.18), read when it is imported below.
 for _name in ("CORRAL_SANDBOX", "MM_BUS_MCP_ENDPOINT", "MM_BUS_ENDPOINT", "MM_BUS_KEY",
@@ -50,6 +51,9 @@ for _olds in _config.RENAMED.values():
         os.environ.pop(_name, None)
 
 from choirbus import compose, gate, hookapi, release, server  # noqa: E402,F401
+from fakes import FakeChat  # noqa: E402
+from choirbus.mmjson import post_of  # noqa: E402
+from choirbus.model import ChannelUser, Thread, UnreadChannel  # noqa: E402
 
 # Scripts that ask the hook API instead of Mattermost: no token in their environment.
 API_USERS = ("hooks/", "cli/choirbus-listen.sh", "cli/choirbus-post.sh", "cli/choirbus-poll.sh",
@@ -273,12 +277,85 @@ def _handler(fake: FakeMattermost):
 @pytest.fixture
 def mm():
     fake = FakeMattermost()
+    ACTIVE.append(fake)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _handler(fake))
     fake.url = f"http://127.0.0.1:{srv.server_address[1]}"
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     yield fake
     srv.shutdown()
+    ACTIVE.remove(fake)
+
+
+ACTIVE: list[FakeMattermost] = []  # the test's fake, for the client the hook API holds
+
+
+class MmChat(FakeChat):
+    """The chat port over a FakeMattermost's data: what the hook API reads in a session
+    (its posts, the DMs, the unread channels, the roster, the reactions). Nothing speaks
+    HTTP any more (no host talks to Mattermost since 0.118.0, ADR-032)."""
+
+    permalink_base = ""
+    work_channel_name = "agents"
+
+    def __init__(self, fake: FakeMattermost) -> None:
+        super().__init__(uid=ME, username="agent-test", channel="agents")
+        self.fake = fake
+
+    @property
+    def posts(self) -> list:  # type: ignore[override]
+        return self.fake.posts
+
+    @posts.setter
+    def posts(self, _value: object) -> None:
+        pass
+
+    async def work_channel_id(self) -> str:
+        return CHANNEL
+
+    async def close(self) -> None:
+        return None
+
+    async def channel_posts(self, channel_id: str, *, per_page: int | None = None,
+                            since_ms: int | None = None) -> list:
+        src = self.fake.dm_posts if channel_id == "d" * 26 else self.fake.posts
+        posts = [post_of({"channel_id": channel_id, **p}) for p in src]
+        if since_ms is not None:
+            return [p for p in posts if p.create_at >= since_ms or p.edit_at >= since_ms]
+        return posts[:per_page]
+
+    async def thread(self, post_id: str) -> Thread:
+        every = [post_of({"channel_id": CHANNEL, **p}) for p in self.fake.posts + self.fake.older]
+        return Thread(post_id, posts=tuple(p for p in every if post_id in (p.id, p.root_id)))
+
+    async def member_channels(self) -> list[UnreadChannel]:
+        counts = {m["channel_id"]: m for m in self.fake.members}
+        return [UnreadChannel(c["id"], c.get("type", "O"), last_post_at=c.get("last_post_at", 0),
+                              pending=counts.get(c["id"], {}).get("mention_count", 0),
+                              unread=counts.get(c["id"], {}).get("msg_count", 0))
+                for c in self.fake.channels]
+
+    async def channel_users(self, channel_id: str) -> list[ChannelUser]:
+        return [ChannelUser(id=u["id"], username=u["username"], create_at=u["create_at"],
+                            deleted=bool(u.get("delete_at")),
+                            custom_status=json.loads(u["props"]["customStatus"]) if u.get("props") else {})
+                for u in self.fake.users]
+
+    async def presences(self, user_ids: list[str]) -> dict[str, str]:
+        return {i: self.fake.presence.get(i, "offline") for i in user_ids}
+
+    async def post(self, message, *, channel_id=None, root_id=None, props=None, file_ids=()):
+        body = {"channel_id": channel_id or CHANNEL, "message": message, "root_id": root_id or ""}
+        if props:
+            body["props"] = props
+        if file_ids:
+            body["file_ids"] = list(file_ids)
+        self.fake.writes.append(("POST", "/api/v4/posts", body))
+        return post_of({"id": "n" * 26, "user_id": ME, "create_at": 5000, **body})
+
+    async def reactions(self, post_id: str) -> list:
+        return await super().reactions(post_id) or [
+            r for r in self.fake.reactions.get(post_id, []) if False]
 
 
 @contextlib.contextmanager
@@ -299,7 +376,7 @@ def hook_api(env: dict[str, str], *, write_file: bool = False):
     try:
         # As the server builds it (#255): the wrapper keeps the bus's own-post
         # record, which the harness reads back after a CLI post.
-        client = compose.client_from_env()
+        client = compose.Remembered(MmChat(ACTIVE[-1])) if ACTIVE else None  # type: ignore[arg-type]
     except RuntimeError:
         client = None
 
