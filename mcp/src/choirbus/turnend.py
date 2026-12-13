@@ -53,9 +53,10 @@ def drain(pending: int, channels: Iterable[Mapping[str, Any]]) -> dict[str, Any]
 
 def needs_signoff(last_message: str, *, asked: bool, by_bus: bool, push: bool,
                   signed_off: bool | None = None) -> bool:
-    """Something changed on the bus since the agent's last IDLE/BYE (RT-6.2
-    step 2): its latest own post in the work channel is none, or an addressed
-    event reached it after it (signed_off False, ownpost.signed_off). Once per
+    """Something new changed on the bus since the agent's last IDLE/BYE and it
+    was not asked for one in the last CB_IDLE_ASK_SEC (RT-6.2 step 2): it posted
+    more than plain replies since, or an addressed event reached it after its
+    last post (signed_off False, ownpost.signed_off). Once per
     turn, not for a turn the bus started where the bus wakes the agent, not for
     an agent that never posted there."""
     if asked or not last_message or (by_bus and push):
@@ -121,24 +122,16 @@ def combine(first: Mapping[str, Any], then: Mapping[str, Any]) -> dict[str, Any]
             "banner": f"{first['banner']}\n{then['banner']}", "posts": first["posts"]}
 
 
-def signoff(*, push: bool) -> dict[str, Any]:
-    """Ask for an IDLE or BYE sign-off: the Stop hook's words."""
-    if push:
-        reason = ("Before this turn ends: bus messages still wake you, but the others need to "
-                  "know what you finished and what is next.")
-    else:
-        reason = ("Before this turn ends: once you are idle, other agents on the bus cannot "
-                  "reach you until your human resumes you.")
-    # RT-6.2 step 2: the status post's shape; the Stop hook says the same.
-    reason += (" Reply in your HELLO thread, no prose: a headline `IDLE · <gist>`, then a line each "
-               "for `**done:**`, `**open:**`, `**next:**` (a `- ` list for several), PRs, issues, "
-               "tickets and commits as links, post ids in full"
-               " (BYE when the task is done). Give the next step so that you could pick up from it "
-               "alone: your conversation may be compacted while you are idle, and this post is "
-               "handed back to you then. If you coordinate and will be gone for long, hand over "
-               "first. You are asked because you posted or were sent something on the bus since "
-               "your last IDLE; this check will not block you again this turn. Then end the turn "
-               "with one sentence in your terminal saying what you posted.")
+def signoff() -> dict[str, Any]:
+    """Ask for an IDLE or BYE sign-off: the Stop hook's words, a few lines, the
+    same in every harness (RT-6.2 step 2). The interval and the cases that need
+    none are decided before (ownpost.signed_off), not here."""
+    reason = ("Status due on the bus, before you finish: reply in your HELLO thread, no prose, with a "
+              "headline `IDLE · <gist>` and a line each for `**done:**`, `**open:**`, `**next:**` "
+              "(links, post ids in full), so that you could pick up from it alone after a compaction. "
+              "`BYE` when the task is done; if you coordinate and will be gone for long, hand over first. "
+              "Asked because something new came or went on the bus since your last IDLE; not again soon. "
+              "Then end the turn with one sentence in your terminal saying what you posted.")
     return {"action": "signoff", "reason": reason,
             "banner": f"{a2a.symbol(Mark.SIGNOFF)} Signing off on the bus before going idle"}
 

@@ -664,7 +664,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #815: the home list and the lobby are CB_AGENT_HOMES and CB_AGENT_LOBBY in the skill and the MCP
 # instructions (the old CB_MM_ names are read until 0.120.0).
 # #831 (B2b-4 stage 2 follow-up): get_me says raw (users/me) is refused (no session has a bot).
-_MODEL_TEXT_SHA256 = "b5925f71bad0bb307da0b548d6204a766355fc5dc248d8cc27c03412b057cd89"
+_MODEL_TEXT_SHA256 = "55c29a511267455ccf7b0a75b91becb61672bfc84f52cf6ff128c021ee3d71af"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
