@@ -1505,8 +1505,10 @@ class NatsPort:
             self._closed_ids.add(lobby_id)
 
     async def _closed_channel(self, channel_id: str | None) -> bool:
-        """Whether this Mattermost channel id is a guest or the lobby switched on to NATS but
-        not reachable (piece 12): its reads are empty, Mattermost is not asked (fail closed)."""
+        """Whether this Mattermost channel id is the lobby's, switched on to NATS but not
+        reachable (piece 12): its reads are empty, Mattermost is not asked (fail closed). Only the
+        lobby has such an id (`CB_MM_CHANNEL_ID`): no session holds a bot, so a guest's Mattermost
+        id is known to none, and a post naming it is refused as none of the session's channels."""
         if not channel_id or not self._closed12:
             return False
         await self._closed_by_name()
@@ -2233,8 +2235,9 @@ class NatsPort:
             if root_id and parse_post_id(root_id):
                 raise NatsPortRefusal("a reply to a NATS post goes into its own NATS home, "
                                     "not into another channel: nothing sent")
-            raise NatsPortRefusal("this channel does not run over NATS, and a session without a Mattermost "
-                                  "bot posts nowhere else: nothing sent")
+            raise NatsPortRefusal("this is none of this session's NATS channels (a guest or the lobby is "
+                                  "named by its ~name, a Mattermost channel id reaches none of them), and a "
+                                  "session without a Mattermost bot posts nowhere else: nothing sent")
         kind = a2a.kind_of({"props": props or {}, "message": message})
         if file_ids and bool(name):
             # Plan B piece 8 (RT-6.33 step 5, #411): the files were uploaded by the agent's bridge

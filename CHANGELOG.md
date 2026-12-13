@@ -32,6 +32,8 @@ directory membership alone.
 
 ### Changed
 
+- Tests after 0.118.0 (#908): the assertions that the fake Mattermost chat was never called (it is no longer given to the port, so they held always) are gone; a case with the code `not_this_channel` and an unrelated text, and one with a forged copy from a bot that is not the record's, pin what they claimed. A post naming a Mattermost channel id that is none of the session's NATS channels (a guest's id is known to no session) is refused with a text that says so instead of "does not run over NATS".
+
 - A full ask card in non-ASCII text no longer loses all four of its texts when the record is too big: the newest ask drops its largest text as encoded, one at a time, until the record fits, and is marked `cut` as before (#308, RT-6.11 step 8).
 
 - A join in a session whose MCP server never started says so and what to check (the harness's MCP list, the plugin enabled, `uv` and `uvx` on the PATH, a cloud session's environment), instead of only that no server answers (#881, RT-6.34 step 10). The shell's explanations of a missing server and its environment warnings start with `choirbus:` instead of `mm-bus:`.
