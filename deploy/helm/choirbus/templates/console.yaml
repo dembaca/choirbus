@@ -98,7 +98,7 @@ spec:
       {{- if $files }}
       initContainers:
         - name: seeds
-          image: {{ required "secretMounts.initImage: an image with a shell, pinned by digest" .Values.secretMounts.initImage | quote }}
+          image: {{ include "choirbus.pinned" (dict "ref" (required "secretMounts.initImage: an image with a shell, pinned by digest" .Values.secretMounts.initImage) "path" "secretMounts.initImage") | quote }}
           command: ["/bin/sh", "-c"]
           args:
             - |
