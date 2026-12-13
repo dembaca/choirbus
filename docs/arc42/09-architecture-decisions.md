@@ -13012,16 +13012,29 @@ n1:ai-agent-bus-dev:17290; everything else below is a proposal for the owner to 
 4. **Where it lives:** `deploy/helm/choirbus` in this repository, with `Chart.yaml` where
    `version` and `appVersion` are the release's version, written by the version bump like
    the other version files (CLAUDE.md, "Version bump"), and checked by doc-check.
-5. **Publishing.** The chart is packed and pushed as an OCI artifact to
-   `ghcr.io/dembaca/charts/choirbus` by `publish.yml`, in the same run and after the same
-   checks as the npm packages: only for the owner's signed tag, verified by
+5. **Images and publishing: built from the signed tag.** Today the three images are built
+   only on a push to `main` (the login service and the bridge only when their own paths
+   change), tagged with the commit and `:main`, with the version `ci-<short sha>` in two of
+   them; a release's commit has no image of its own for certain. So `publish.yml`, after the
+   same checks as for the npm packages (only the owner's signed tag, verified by
    `scripts/verify-release-tag.sh` against `RELEASE_SIGNERS`, packing exactly the tag's
-   commit, behind the owner's approval of the publishing environment, with GitHub's build
-   provenance attestation. Helm's own `.prov` signature needs a PGP key, which the project
-   does not use; no new key comes in. An installation pins the chart by its digest, as it
-   pins the images, and the chart pins the images by digest too (a value per image, set in
-   each release's `values.yaml`). The tag signature remains the only signed statement of a
-   release; an agent never publishes the chart.
+   commit), builds the login service, the bridge and the console **from the tag** with the
+   release version in each (`VERSION`, `REVISION`), pushes them to `ghcr.io/dembaca/choirbus-*`
+   tagged `:<version>`, and packs the chart with those three digests written in
+   (`values.yaml` in the repository holds no digest, a marker the pack step replaces and
+   a check fails on if it is still there). It pushes the chart as an OCI artifact to
+   `ghcr.io/dembaca/charts/choirbus`, all behind the owner's approval of the publishing
+   environment and with GitHub's build provenance attestation for each image and the chart.
+   Helm's own `.prov` signature needs a PGP key, which the project does not use; no new key
+   comes in. The tag signature remains the only signed statement of a release; an agent
+   never builds, publishes or approves any of it. An installation pins the chart and the
+   images by digest. The builds on `main` stay for the lab's pre-release trials.
+   - **Option not taken:** the version bump writes the digests of the newest `main` builds
+     into the chart and doc-check checks they exist. Less work, but the image's version
+     stays `ci-<sha>`, no digest is bound to the tag's commit, and a release whose
+     services did not change points at an older build.
+   - **This is a change to release and signing**, so it is the owner's to decide
+     (CLAUDE.md, "Small changes"): the ADR is not accepted without his word on this point.
 6. **Values and the `CB_*` settings.** The values are named for what they mean
    (`auth.keycloak.clientId`), not for the variable, and one template maps a value to a
    `CB_*` name. Every `CB_*` name the chart renders is in `docs/env-names.md`; doc-check
@@ -13070,6 +13083,6 @@ n1:ai-agent-bus-dev:17290; everything else below is a proposal for the owner to 
 
 - **A, the chart:** templates, values, the NATS bundle, the pre-install check.
 - **B, CI and doc-check:** lint, template, the name check, the kind smoke test, the doc map.
-- **C, publishing:** the OCI push in `publish.yml` and the operator guide's section on it.
+- **C, publishing:** the image builds from the tag, the digest step and the OCI push in `publish.yml`, and the operator guide's section on it (release and signing: the full way).
 - **D, docs and site:** the operator guide's install chapters, Section 7, the quick start.
 - **E, the lab's switch,** then dg-i's: the operator's.
