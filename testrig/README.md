@@ -5,18 +5,21 @@ of phase 4 can compare against **today's** bus rather than memory.
 
 **What it measures:** the bus itself. `bus-run` starts two real
 `choirbus` MCP servers — one posts with `post_message`, one
-receives with `wait_for_events` — in front of the Mattermost stand-in
-(`stub.MattermostStub`, on `gateway.Gateway`) and, when a fault is asked for,
-the proxy (`proxy.GatewayProxy`). Every number it prints is about that path:
-frames the sender handed to the server, frames the receiver's tool returned,
-the time between, and what the stub and the relay saw. It is the same
+receives with `wait_for_events` — with their home over NATS, against a real
+nats-server behind a byte proxy (ADR-014 phase 1), and `coord-run` hard-stops
+the coordinator and measures the take-over. Every number it prints is about that
+path: frames the sender handed to the server, frames the receiver's tool
+returned, the time between, and what the stub and the relay saw. It is the same
 bookkeeping (`runner.Run`) and the same formulas the echo run uses, so the two
-runs' numbers compare directly.
+runs' numbers compare directly. See [The NATS transport](#the-nats-transport)
+below.
 
-**Over NATS too** (ADR-014 phase 1): `bus-run --transport nats` runs the same two
-servers with their home over NATS, against a real nats-server, and `coord-run`
-hard-stops the coordinator and measures the take-over. See
-[The NATS transport](#the-nats-transport) below.
+**NATS only.** Since 0.118.0 the server has no Mattermost path (ADR-032): a session
+without `CB_NATS_HOMES` refuses every tool. The rig's Mattermost transport, which ran
+the servers against the Mattermost stand-in (`stub.MattermostStub`) through the frame
+proxy (`proxy.GatewayProxy`), went with it: `--transport` takes `nats` alone, the
+default, and `--transport mattermost` exits 2. The stand-in still answers the HTTP
+calls a NATS-home session's tooling may make.
 
 **What it does not measure:** the 100 human posts under fault of the coordinator
 row, and whether an event was handled twice or not at all across a take-over:
@@ -40,7 +43,8 @@ Two kinds of fault, deliberately in two different places:
 |---|---|---|
 | Server killed (`SIGKILL`) | the operating system, on a process the harness started (`proc.kill_child`) | a fake kill leaves the victim running; the point is that the process is **gone** |
 | Network cut | the proxy aborts the transport with no close frame (`--fault cut`) | a socket the harness merely stops reading still accepts writes, and a clean close is not a cut; the peer must see the connection drop |
-| Frame dropped, duplicated, reordered, stalled, blackholed, half-open, cut | a WebSocket proxy in front of the endpoint (`proxy.FrameProxy`, `proxy.GatewayProxy`) | a real Mattermost cannot be made to duplicate or reorder a frame on demand. The proxy relays **the server's own bytes** and only decides whether, when and how often the client sees them: the message stays real, its delivery does not |
+| Frame dropped, duplicated, reordered, stalled, blackholed, half-open, cut (`echo-run`) | a WebSocket proxy in front of the endpoint (`proxy.FrameProxy`; `proxy.GatewayProxy` only in the rig's own tests since the Mattermost transport is gone) | a real endpoint cannot be made to duplicate or reorder a frame on demand. The proxy relays **the server's own bytes** and only decides whether, when and how often the client sees them: the message stays real, its delivery does not |
+| NATS line cut, blackholed, stalled, half-open; server restarted or hung; client killed (`bus-run`) | a byte proxy in front of nats-server (`proxy.ByteProxy`), the operating system for the rest | NATS has no frames to count, so each fault is a window in time; see [The NATS transport](#the-nats-transport) |
 
 `stall` delays **application** frames. Control frames (ping/pong) are handled
 inside each `websockets` connection and are not delayed, so a heartbeat does not
@@ -57,11 +61,11 @@ line is not a close: nothing gets an error, the client only notices when its
 own heartbeat gives up. Accepted by a test that dials through the proxy with
 `ping_interval=0.5, ping_timeout=0.5` and sees the connection fail.
 
-The proxy is why "duplicated" and "reordered" are measurable at all. The bus
-derives REST and WebSocket from one base URL, so it is pointed at
-`proxy.GatewayProxy`: every HTTP request is forwarded unchanged to the stub, and
-only `/api/v4/websocket` is proxied frame by frame. `FrameProxy` remains for a
-bare WebSocket endpoint (the echo run uses it). Both proxies share one
+The proxy is why "duplicated" and "reordered" are measurable at all. Until
+0.118.0 the bus was pointed at `proxy.GatewayProxy`, which forwarded every HTTP
+request unchanged to the stub and proxied only `/api/v4/websocket` frame by
+frame; with the Mattermost transport gone, the frame faults run in `echo-run`
+alone. `FrameProxy` serves that bare WebSocket endpoint. Both proxies share one
 implementation of the faults (`proxy.FaultRelay`).
 
 Invariant: a frame goes out **at most once** unless the fault is `duplicate`.
@@ -98,32 +102,15 @@ uv run --directory testrig bus-testrig echo-run --fault reorder --after 1
 uv run --directory testrig bus-testrig echo-run --fault stall --stall-sec 0.2
 uv run --directory testrig bus-testrig echo-run --fault halfopen
 
-uv run --directory testrig bus-testrig bus-run
-uv run --directory testrig bus-testrig bus-run --fault drop --after 1 --every 3 --expect-loss
-uv run --directory testrig bus-testrig bus-run --fault duplicate --after 1
-uv run --directory testrig bus-testrig bus-run --fault stall --stall-sec 0.2
-uv run --directory testrig bus-testrig bus-run --count 20 --send-interval 0.01
+uv run --directory testrig bus-testrig bus-run --count 10
+uv run --directory testrig bus-testrig bus-run --fault cut --summary
 ```
 
 `echo-run` needs no Lab, no test channel and no test bots: it starts a loopback
 echo endpoint, puts the proxy in front of it and measures the harness's own
-round trip. `bus-run` needs `uv sync --directory mcp`: it runs the real server
-as a subprocess, found by asking each candidate interpreter whether it imports
-the package (this project's own venv does not, by design).
-
-Two numbers a `bus-run` reports need a word of their own:
-
-- `--fault duplicate` shows **0 duplicates at the tool boundary** while the
-  relay forwarded twice as many frames as it received. The bus's inbox hands a
-  post over once by id (`websocket_inbox._seen_ids`), so the wire duplication is
-  absorbed before the agent sees it. Both numbers are in the report — the wire's
-  in `relay`, the bus's in `measured` — and the run says so in `notes`.
-- `--fault drop` with the default `--after 0` eats the socket's handshake
-  frame, so the inbox never opens and every frame is lost. That is a real
-  measurement (loss equals frames sent), not a crash: `connection_closed` says
-  the inbox never opened, and `stderr_tail` carries the server's own message.
-  `--after 1` lets the handshake through and measures loss on the delivered
-  frames.
+round trip. `bus-run` needs `uv sync --directory mcp` and a nats-server: it runs
+the real server as a subprocess, found by asking each candidate interpreter
+whether it imports the package (this project's own venv does not, by design).
 
 The stub and the HTTP-passing proxy are exercised by the testrig's own tests. The scripts that ran
 the bus's Mattermost adapter against the stub (`stub_roundtrip.py`, `probe_status_shape.py`,
@@ -131,18 +118,9 @@ the bus's Mattermost adapter against the stub (`stub_roundtrip.py`, `probe_statu
 talks to Mattermost any more, so the stub only answers the calls a NATS-home session's
 tooling may still make.
 
-The bus's own calls, as measured from the running server, are the stub's
-`KNOWN` table plus three the first `bus-run` found and added: the heartbeat's
-status write, the roster read (`GET /api/v4/users`), and the exit path's
-unregister (`DELETE /register/v1/agents/<name>`). A run reports any *other*
-unknown call in `notes`, and `bus-run` exits 1 on it (a new gap is a broken
-rig, not a delivery number).
-
-Three answers are computed from the posts the stub holds rather than fixed: a
-channel's posts (with `since`, `per_page` and `page`), the bot's channels (with
-`last_post_at`, which is what the bus's backfill tests before reading), and its
-memberships. A fixed empty post list made `cut` measure the stub: after the
-reconnect the bus's catch-up read found nothing, so 10 of 10 read as lost.
+The stub's `KNOWN` table lists the calls it answers. A run reports any *other*
+call that reached it in `notes`, and `bus-run` exits 1 on it (a new gap is a
+broken rig, not a delivery number).
 
 `bus-run`'s exit code says whether its numbers can be compared: 0 for a run
 whose baseline lost nothing and whose stand-in answered every call, 1 when the
@@ -151,10 +129,15 @@ sent no frame at all, when a baseline lost a frame, when a fault run whose
 session must come back never did (a send after the window under `restart`,
 `hang`, `cut` and `blackhole`; a post after the resume under `kill-client`: the
 run measured a session that stayed down, not the fault), or when **frames were
-sent and none arrived** and no fault explains it: `stall`, `reorder` and `duplicate`
-pass every frame on, so silence under them is the path, and so is silence under
-`none` — a path that carried nothing is not a measurement of the fault (issue
-#47); 2 when no interpreter could start the bus at all.
+sent and none arrived** and no fault explains it: `stall` passes every frame on,
+so silence under it is the path, and so is silence under `none` — a path that
+carried nothing is not a measurement of the fault (issue #47); 2 when no
+interpreter or no nats-server could start the bus at all, or an option the rig
+does not take (`--transport mattermost`, a frame fault such as `--fault drop`).
+
+The rules below were written for the frame faults of the Mattermost transport
+(`drop`, `duplicate`, `reorder` came only from there) and stay in `runner.silence`
+for the faults `bus-run` still takes.
 
 A fault that discards what it sees — `drop` and `blackhole`, which are the same
 discard — makes such a run a measurement only when the relay saw **every** posted
@@ -185,7 +168,8 @@ is read.
 the rest") part of that check: a run that lost nothing exits 1, and so does one
 that lost *everything* — a dead receiver reads the same as a fault that drops
 every frame, so it cannot prove that a fault works. That is why CI asks it of
-a `--every 3` step rather than `--after 1` alone.
+a `--every 3` drop run rather than `--after 1` alone, while the Mattermost transport
+existed.
 
 `cut` and `halfopen` are not plain delivery measurements, and the report's
 `notes` says which: after a cut the inbox reconnects and backfills, so the loss
@@ -314,8 +298,6 @@ holder's presence turned stale, a lower bound. A hard-stopped holder sends no
 `bye`, so the crown passes only once its presence is `PRESENCE_FRESH_SEC` (90 s)
 old: three stops on 2026-11-26 measured 89, 90 and 120 s (the rig's `CB_HEARTBEAT_SEC=30` — the bus minimum, the default is 300 — adds the second beat), against the phase-4
 target of 30 s.
-`--transport mattermost` is accepted, but the stand-in does not carry the
-Mattermost election to a crown, so that take-over is not yet measured.
 
 `coord-run --no-bot` runs the same stops with sessions that have no Mattermost bot (plan B
 piece 14, RT-6.18 step 13): no token, no registrar, and the admin writes what the login
@@ -355,7 +337,7 @@ testrig/
     cli.py              bus-testrig measurands | echo-run | bus-run | coord-run
     gateway.py          one port speaking HTTP and the WebSocket upgrade
     stub.py             MattermostStub: the measured REST answers and a scripted socket
-    bus.py              the MCP server as a subprocess, and the run that measures it
+    bus.py              the MCP server as a subprocess
     measurands.py       reads measurands.toml; a run cannot report an undeclared name
     proxy.py            the proxies (WebSocket-only, HTTP-passing, bytes for NATS) and the faults
     proc.py             the operating-system faults, and where they cannot be produced

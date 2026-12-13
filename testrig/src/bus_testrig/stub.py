@@ -82,7 +82,7 @@ KNOWN: "OrderedDict[str, object]" = OrderedDict([
     (r"POST /api/v4/reactions$", {}),
     (r"GET /api/v4/posts/[^/]+$", {"id": POST, "channel_id": CHANNEL, "message": "hi",
                                   "user_id": M, "create_at": 2}),
-    # Measured by driving the real server (`bus.bus_run`): the heartbeat writes
+    # Measured by driving the real server (the removed `bus.bus_run`): the heartbeat writes
     # a status and the roster reads the channel's accounts. Both used to be
     # gaps; a 404 here is not a delivery fault, and reporting it as one buried
     # the numbers the run exists for.

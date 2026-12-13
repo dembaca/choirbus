@@ -1,6 +1,6 @@
 """The bus over NATS (ADR-014 phase 1): a local nats-server, the login service's part, the run.
 
-`bus-run --transport nats` measures the same path `bus.bus_run` measures — one
+`bus-run` (over NATS, its only transport since 0.118.0, ADR-032) measures one path — one
 real MCP server posts with `post_message`, another receives with
 `wait_for_events` — for sessions whose home runs over NATS (`CB_NATS_HOMES`,
 RT-6.36). What stands in for what:
@@ -698,11 +698,11 @@ async def _roster_shows(sender: BusProcess, live: set[str], run: Run) -> bool:
 async def nats_bus_run(count: int = 10, fault: str | None = None, *, fault_sec: float = 2.0,
                        stall_sec: float = 0.5, send_interval: float = 0.05,
                        settle_sec: float | None = None, planb: str = "") -> Run:
-    """`bus.bus_run` for a home over NATS: `count` posts from one session to another,
+    """`bus-run` for a home over NATS: `count` posts from one session to another,
     with `fault` (one of NATS_FAULTS, or None for the baseline) opened half way
     through the sends for `fault_sec`.
 
-    A send that fails is not counted as sent (as in `bus.bus_run`), but the run
+    A send that fails is not counted as sent, but the run
     goes on: under a fault the next send may well pass, and stopping at the first
     failure would measure the fault's start, not the bus. The failed sends are in
     `notes`. The reader ends once sending is done and nothing arrived for
@@ -812,7 +812,7 @@ async def nats_bus_run(count: int = 10, fault: str | None = None, *, fault_sec: 
                 return run
 
             async def receive() -> None:
-                """`bus.bus_run`'s reader, waiting while the receiver is replaced."""
+                """The reader, waiting while the receiver is replaced."""
                 nonlocal last_arrival
                 failures = 0
                 while True:
