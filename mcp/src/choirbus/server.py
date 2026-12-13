@@ -470,7 +470,8 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
                                 since=_bus_since,
                                 background=_background_pair(),
                                 hello=hello_post,
-                                capabilities=hello.get("capabilities") or None)
+                                capabilities=hello.get("capabilities") or None,
+                                silent=lease.silent_sign(me) if me else None)
 
 
 def _background_pair() -> tuple[int, int] | None:

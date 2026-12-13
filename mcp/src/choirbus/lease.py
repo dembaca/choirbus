@@ -2129,8 +2129,8 @@ def _why_left(row: Mapping[str, Any] | None, view: CrownView | None = None, key:
     no live status → lapsed, silent → silent, 💤 → idle, reachable without the crown → yielded."""
     if (view is not None and key not in view.candidates) or (view is None and (row is None or not row["live"])):
         return "lapsed"
-    if row is not None and _SILENT_SINCE.match(str(row["text"])):
-        return "silent"
+    if row is not None and (_SILENT_SINCE.match(str(row["text"])) or row.get("silent")):
+        return "silent"  # over NATS the presence card states it (#848), no status text does
     if row is not None and not row["reachable"]:
         return "idle"
     return "claim order" if view is not None else "yielded"
@@ -2941,6 +2941,13 @@ async def usage_crossed(client: ChatPort) -> None:
         raise
     except Exception as exc:  # noqa: BLE001
         log.debug("usage band: %s", exc)
+
+
+def silent_sign(uid: str) -> int | None:
+    """The last sign of this agent while it is silent (epoch s), None while it is alive: what the
+    NATS presence card states of the silence rule (`silent`, RT-6.6 step 1, #848)."""
+    since = _silent(uid) if uid else 0.0
+    return int(since) or None
 
 
 def state_word(uid: str) -> str | None:
