@@ -6,12 +6,10 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 
-import httpx
 import pytest
 
 from fakes import WORK, FakeChat, FakeEvents
 from choirbus import channel, departed, gate, server, session_file
-from choirbus.client import MattermostAdapter
 from choirbus.mmjson import post_of
 from choirbus.model import ChannelUser
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox, classify_post
@@ -20,6 +18,8 @@ ME, OLD, IDLE, WORKER, HUMAN = "m" * 26, "o" * 26, "i" * 26, "w" * 26, "h" * 26
 FAR, BOB = "x" * 26, "y" * 26
 PROJ, HELLO, BYE, LAST = "p" * 26, "e" * 26, "b" * 26, "l" * 26
 BASE = "https://chat.example/team/pl/"
+MEMBERS = "member:"  # a membership read of one account
+NAMED = "named"  # the lookup of bots by name
 
 
 def _status(emoji, minutes, text=""):
@@ -28,17 +28,60 @@ def _status(emoji, minutes, text=""):
                                         "expires_at": at.isoformat()})}
 
 
+class _Chat(FakeChat):
+    """The chat of these tests: the roster of the home (users: members; others: accounts outside
+    the channel, bots or a person) as the port gives it. calls: each by-name read and each
+    membership read, the costs RT-6.21 counts."""
+
+    permalink_base = BASE
+    work_channel_name = "proj"
+    project_channel_name = "proj"
+
+    def __init__(self, users: dict[str, dict], others: dict[str, dict]) -> None:
+        super().__init__(uid=ME, username="agent-me",
+                         names={ME: "agent-me", OLD: "agent-old", IDLE: "agent-idle", WORKER: "agent-w"})
+        self.users, self.others = users, others
+        self.reads: list[str] = []
+        self.fail = False
+
+    @staticmethod
+    def _user(u: dict) -> ChannelUser:
+        status = json.loads(u["props"].get("customStatus") or "{}") if u.get("props") else {}
+        return ChannelUser(id=u["id"], username=u["username"], create_at=u["create_at"], custom_status=status)
+
+    async def work_channel_id(self) -> str:
+        return PROJ
+
+    async def channel_users(self, channel_id: str) -> list[ChannelUser]:
+        return [self._user(u) for u in self.users.values()]
+
+    async def presences(self, user_ids: list[str]) -> dict[str, str]:
+        return {i: "online" for i in user_ids}
+
+    async def bots_named(self, usernames: set[str]) -> dict[str, ChannelUser]:
+        self.reads.append(NAMED)
+        every = [*self.users.values(), *self.others.values()]
+        return {u["username"]: self._user(u) for u in every
+                if u["username"] in usernames and u.get("is_bot", u["id"] != BOB)}
+
+    async def is_member(self, channel_id: str, user_id: str) -> bool:
+        self.reads.append(MEMBERS + user_id)
+        return user_id in self.users
+
+    async def post(self, message, *, channel_id=None, root_id=None, props=None, file_ids=()):
+        if self.fail:
+            raise RuntimeError("down")
+        return await super().post(message, channel_id=channel_id, root_id=root_id, props=props,
+                                  file_ids=file_ids)
+
+
 class Bus:
-    """The inbox of agent-me against a fake Mattermost: agent-old said BYE
+    """The inbox of agent-me against a fake chat: agent-old said BYE
     and has no status left,
     agent-idle is 💤 on a live lease, agent-w works. Not in the channel:
     agent-far, live with its home ~team-b, and agent-bob, a person."""
 
     def __init__(self, monkeypatch):
-        self.client = MattermostAdapter(base_url="https://chat.example", token="bot", team_name="team",
-                                       project_channel_name="proj")
-        self.posted = []
-        self.fail = False
         self.users = {
             ME: {"id": ME, "username": "agent-me", "create_at": 3, "props": _status("crown", 10)},
             OLD: {"id": OLD, "username": "agent-old", "create_at": 1, "props": {}},
@@ -50,54 +93,35 @@ class Bus:
                   "props": _status("hammer_and_wrench", 10, "on #12 · ~team-b")},
             BOB: {"id": BOB, "username": "agent-bob", "create_at": 6, "props": {}},
         }
-        self.calls = []
+        self.client = _Chat(self.users, self.others)
         now = int(time.time() * 1000)
-        self.posts = [  # newest first
-            {"id": LAST, "user_id": IDLE, "root_id": "", "message": "IDLE · waiting", "create_at": now - 5000},
-            {"id": BYE, "user_id": OLD, "root_id": HELLO, "message": "BYE · done, PR #9 open", "create_at": now - 60_000},
-            {"id": HELLO, "user_id": OLD, "root_id": "", "message": "HELLO @agent-old\ntask: x", "create_at": now - 600_000},
+        self.client.posts = [  # newest first
+            {"id": LAST, "user_id": IDLE, "root_id": "", "channel_id": PROJ, "message": "IDLE · waiting", "create_at": now - 5000},
+            {"id": BYE, "user_id": OLD, "root_id": HELLO, "channel_id": PROJ, "message": "BYE · done, PR #9 open", "create_at": now - 60_000},
+            {"id": HELLO, "user_id": OLD, "root_id": "", "channel_id": PROJ, "message": "HELLO @agent-old\ntask: x", "create_at": now - 600_000},
         ]
-
-        async def api(method, path, json=None, params=None, **_):
-            self.calls.append(path)
-            if path == "/api/v4/users/usernames":  # members or not; is_bot as Mattermost has it
-                every = list(self.users.values()) + list(self.others.values())
-                return [dict(u, is_bot=u.get("is_bot", u["id"] != BOB), delete_at=0)
-                        for u in every if u["username"] in json]
-            if path.startswith(f"/api/v4/channels/{PROJ}/members/"):
-                if path.rsplit("/", 1)[1] in self.users:
-                    return {"channel_id": PROJ, "user_id": path.rsplit("/", 1)[1]}
-                request = httpx.Request(method, "https://chat.example" + path)
-                raise httpx.HTTPStatusError("404", request=request,
-                                            response=httpx.Response(404, request=request))
-            if path == "/api/v4/users":
-                return [dict(u, delete_at=0) for u in self.users.values()]
-            if path == "/api/v4/channels/direct":
-                return {"id": "d" * 26, "type": "D"}
-            if path == "/api/v4/users/status/ids":
-                return [{"user_id": i, "status": "online"} for i in json]
-            if path == "/api/v4/users/ids":  # accounts outlive their channel membership
-                names = {ME: "agent-me", OLD: "agent-old", IDLE: "agent-idle", WORKER: "agent-w"}
-                return [{"id": i, "username": names[i]} for i in json if i in names]
-            if path == f"/api/v4/channels/{PROJ}":  # the home's id checked by its name (#258)
-                return {"id": PROJ, "name": "proj", "type": "O"}
-            if path == f"/api/v4/channels/{PROJ}/posts":
-                return {"order": [p["id"] for p in self.posts], "posts": {p["id"]: p for p in self.posts}}
-            if path.startswith("/api/v4/posts/"):
-                return {"id": path.rsplit("/", 1)[1], "channel_id": PROJ}
-            if path == "/api/v4/posts":
-                if self.fail:
-                    raise RuntimeError("down")
-                self.posted.append(json)
-                return {"id": "n" * 26, "user_id": ME, **json}
-            raise AssertionError(f"unexpected {method} {path}")
-
-        monkeypatch.setattr(self.client, "_api", api)
+        self.posts = self.client.posts
         monkeypatch.setattr(gate, "_coord", None)
         self.events = FakeEvents(connected=False)
         self.inbox = WebSocketInbox(client=self.client, watched_channel_ids={PROJ},
                                     source=self.events)
         self.inbox._bot_user_id, self.inbox._bot_username = ME, "agent-me"
+
+    @property
+    def posted(self):
+        return self.client.posted
+
+    @property
+    def calls(self):
+        return self.client.reads
+
+    @property
+    def fail(self):
+        return self.client.fail
+
+    @fail.setter
+    def fail(self, value):
+        self.client.fail = value
 
     async def arrive(self, pid, message, *, user=HUMAN, root="", props=None):
         post = post_of({"id": pid, "user_id": user, "channel_id": PROJ, "root_id": root,
@@ -256,10 +280,6 @@ async def test_a_failed_answer_is_tried_again(bus):
 
 # --- not here: a live agent that is no member of the channel ----------------------------
 
-MEMBERS = f"/api/v4/channels/{PROJ}/members/"
-NAMED = "/api/v4/users/usernames"
-
-
 @pytest.mark.asyncio
 async def test_a_live_agent_not_in_the_channel_is_told_with_its_home(bus):
     """RT-6.21 steps 3–5: a live agent that is no member of the channel gets
@@ -283,13 +303,12 @@ async def test_a_live_agent_not_in_the_channel_is_told_with_its_home(bus):
 
 @pytest.mark.asyncio
 async def test_not_here_is_told_once_per_thread(bus):
-    """RT-6.21 step 4: once per thread and agent, the record departed uses;
-    mentioned again within a minute, the adapter reads nothing again."""
+    """RT-6.21 step 4: once per thread and agent, the record departed uses.
+    (The adapter's read cache of a minute is gone with the adapter, 0.118.0.)"""
     _crown()
     await bus.arrive("q" * 26, "@agent-far?")
     e = await bus.arrive("r" * 26, "@agent-far again?", root="q" * 26)
     assert e.not_here and len(bus.posted) == 1
-    assert bus.calls.count(NAMED) == 1 and bus.calls.count(MEMBERS + FAR) == 1
     await bus.arrive("s" * 26, "@agent-far?")
     assert len(bus.posted) == 2
 
@@ -419,24 +438,8 @@ async def test_unreadable_agents_give_no_warning(bus):
 
 
 @pytest.fixture
-def posting(bus, monkeypatch):
-    """The bus, with what a tool's post reads besides the roster: the bot, its team and channels."""
-    inner = bus.client._api
-
-    async def api(method, path, json=None, params=None, **kw):
-        if path == "/api/v4/users/me":
-            return {"id": ME, "username": "agent-me", "is_bot": True}
-        if path == "/api/v4/teams/name/team":
-            return {"id": "t" * 26, "name": "team"}
-        if path == "/api/v4/users/me/channels" or path.endswith("/channels"):
-            return []
-        if path == "/api/v4/channels/" + "d" * 26:
-            return {"id": "d" * 26, "type": "D"}
-        if "/channels/name/" in path:
-            return {"id": PROJ, "name": "proj", "type": "O"}
-        return await inner(method, path, json=json, params=params, **kw)
-
-    monkeypatch.setattr(bus.client, "_api", api)
+def posting(bus):
+    """The bus, as a tool's post reads it besides the roster."""
     return bus
 
 
