@@ -549,6 +549,29 @@ func TestTheMemberGroupMatchesWithOrWithoutASlash(t *testing.T) {
 	}
 }
 
+// ADR-016's addition of 2026-11-24 (decision 5: a human who is only in the chat channel gets nothing
+// on NATS) and ADR-032 point 3 (the login rule asks Mattermost nothing): a person the chat knows,
+// a member of the home's channel there, gets no credential without a Keycloak token of the bus's
+// member group. The chat's membership is no right on the bus.
+func TestAPersonKnownOnlyToTheChatGetsNoCredential(t *testing.T) {
+	l := newLab(t)
+	l.chat.Channels["dave"] = []string{"home"} // the chat has dave in the home's channel
+	for name, tok := range map[string]string{
+		"a Keycloak token outside the member group": l.realm.Token("dave", func(c gojwt.MapClaims) { c["groups"] = []string{"other"} }),
+		"a token with no group at all":              l.realm.Token("dave", func(c gojwt.MapClaims) { delete(c, "groups") }),
+		"no token":                                  "",
+		"a token that is none":                      "not-a-jwt",
+	} {
+		if _, err := l.connect("dave", tok, Hello{Home: "home"}, nil); err == nil {
+			t.Errorf("%s: dave got a credential from his chat membership", name)
+		}
+	}
+	// the same name with the member group connects: the group is what counts, not the name
+	if _, err := l.connect("dave", l.realm.Token("dave", nil), Hello{Home: "home"}, nil); err != nil {
+		t.Fatalf("dave with the member group: %v", err)
+	}
+}
+
 // #163, RT-6.36: the session part is 26 characters of lower-case base32; a present one
 // that does not fit refuses the login (fail closed), never gets ignored.
 func TestAHelloWithABadSessionIsRefused(t *testing.T) {

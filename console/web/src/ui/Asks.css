@@ -207,3 +207,6 @@
 .asks__group-name { font-weight: 600; color: var(--ink); }
 .asks__chev { display: inline-block; width: 10px; color: var(--muted); font-weight: 600; transition: transform .12s; }
 .asks__chev--open { transform: rotate(90deg); }
+
+/* the Show and Group by controls side by side, wrapping on a narrow page */
+.asks__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }

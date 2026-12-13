@@ -399,6 +399,17 @@ def test_listener_wakes_on_a_dm(mm, run):
     assert window(run)["ENDED"] == "event" and window(run)["UNTIL"] == str(until)
 
 
+def test_listener_exits_at_once_when_the_channel_is_confirmed(mm, run):
+    """RT-6.12 step 1: the channel was confirmed after the Stop hook asked for a listener (the race
+    with channel_ok): a listener that starts then has nothing to do and opens no window."""
+    mm.unread_dm(1)
+    run.state_dir.mkdir(parents=True, exist_ok=True)
+    (run.state_dir / f"channel-{ME}.env").write_text("CONFIRMED=1\n")
+    r = run(LISTEN, "--until", str(int(time.time()) + 30), CB_LISTEN_POLL_SEC="1", **IN_PROJECT)
+    assert r.code == 0 and "confirmed" in r.stdout and "wait_for_events" not in r.stdout
+    assert window(run) == {}
+
+
 OTHER = "z" * 26
 
 

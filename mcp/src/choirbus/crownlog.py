@@ -27,13 +27,12 @@ LOG_KEEP = 400
 
 # The ways a crown passes (RT-6.6 step 11). Lost: its holder fell silent (ADR-007 amendment
 # step 1), a release, a crown claimed for another home or another holder over NATS, and a lease
-# that ran out without any of these (the beat did not renew it). Gained: a takeover over a
-# missing receipt (ADR-007 step 3, until receipt.py's Mattermost half goes too, #902) and the
-# claim order of a home over NATS (RT-6.38). The words of the Mattermost election (`election`,
-# `slot`, `take`, `taken_over`, `two_crowns`) went in 0.119.0 (#902): the log is written and never
+# that ran out without any of these (the beat did not renew it). Gained: the claim order of a
+# home over NATS (RT-6.38). The words of the Mattermost election (`election`, `slot`, `take`,
+# `receipt`, `taken_over`, `two_crowns`) went in 0.119.0 (#902): the log is written and never
 # parsed, so an old line that holds one stays what it was, a line of text.
 LOST = frozenset({"silent", "release", "home", "nats", "lapsed"})
-GAINED = frozenset({"receipt", "nats"})
+GAINED = frozenset({"nats"})
 
 _explained = True  # the last loss has its line; a gain arms the next one
 
