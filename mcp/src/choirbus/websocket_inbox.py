@@ -618,7 +618,7 @@ class WebSocketInbox:
         """The receipt this agent owes for a live post, or the watch of the holder's (#813)."""
         await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated),
                               await self._in_own_thread(queued.post, kind), kind,
-                              (channel_type or "").upper() in ("D", "G"), queued.edited)
+                              (channel_type or "").upper() in ("D", "G"))
 
     async def _in_own_thread(self, post: Post, kind: str) -> bool:
         """A reply in a thread this agent posted in (not a mention or DM, which name it): its
@@ -635,7 +635,6 @@ class WebSocketInbox:
                     and post.create_at > time.time() * 1000 - unread.DAY_MS)
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
-        receipt.heard(event.reaction)  # the holder's 👀 or ⏳ on a watched post
         await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via,
                                    answer_seq=event.answer_seq)
 

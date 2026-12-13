@@ -503,9 +503,6 @@ def _old_bus(name: str, at: str) -> str:
 @pytest.fixture(autouse=True)
 def fresh_process(monkeypatch):
     monkeypatch.setattr(lease, "_header_line", {})
-    monkeypatch.setattr(lease, "_look_at", 0.0)
-    monkeypatch.setattr(lease, "_vacant_at", 0.0)
-    monkeypatch.setattr(lease, "_holder_id", "")
 
 
 # --- the link segment of the status text (RT-6.37) ---------------------------------------------

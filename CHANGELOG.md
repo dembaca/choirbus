@@ -42,6 +42,7 @@ directory membership alone.
 ### Changed
 
 - The crown's Mattermost election is removed (#902): since 0.118.0 every home runs over NATS and no session has a bot, so the election, the slot look, the hand-back, the take and release of a Mattermost home and their crown-log words (`election`, `slot`, `take`, `taken_over`, `two_crowns`) are gone from `lease.py` and `crownlog.py` (the NATS home's claim order, RT-6.38, is untouched; `receipt.py`'s Mattermost half and the dead handlers in `nats_port.py` follow). `coordinator.md` loses its Mattermost lines.
+- The rest of the crown's Mattermost election is removed (#902, part 2): the members' watch of the holder's receipt and the claim over a missing one (`receipt.check`, `slot_over`, `take_over`, `receipt_holder`, the `crown_taken` post and its yield), the ask routing's earlier look for a missing receipt (`receipt.missing`, `askroute._no_receipt`; it never fired over NATS, so the 15-minute rule of RT-6.25 step 6 is what ran and still runs), and the globals they kept. The log word `receipt` goes with them.
 - **Receipts: an edit that newly names an agent, a receipt across a restart and a turn that never ends** (#892,
   #891, #894, RT-6.12 step 7): an edited post the inbox queues as a mention gets its 👀 once, like a new post
   (no peer watches the 👑's receipt for it); the posts a server owes a receipt for are kept in

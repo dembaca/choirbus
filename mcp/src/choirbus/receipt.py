@@ -13,19 +13,13 @@ server, no model turn:
   only a push): the server has it, the agent gets it with the next turn; the
   👀 follows at the take-up.
 
-Every other server of the home that would count the post as such a wake (its
-own trust: a post it would gate starts nothing, RT-6.16) watches it, but only
-when the holder's status shows the receipt marker (lease.RECEIPT_MARK; decided
-2026-11-12: an older plugin's holder is judged as before). It hears the
-holder's reaction on its WebSocket; without one it reads the reactions after
-CB_ACK_WAIT_SEC and once more SECOND_LOOK_SEC later. Still neither 👀 nor ⏳:
-the holder's server or its WebSocket is gone, or its session takes nothing up,
-and this agent claims at its slot after the wait (lease.take_over), the oldest
-that stands first, then posts crown_taken.
+(The members' watch of the holder's receipt and the claim over a missing one, ADR-007 steps 3 and
+4, were the Mattermost election's and are gone, #902: in a home over NATS the holder's own server
+yields a crown it cannot receipt for, `silent_holder`, RT-6.38 step 5.)
 
 The posts a server owes a receipt for are kept in `receipts-<key>.env` in the state
 directory (#891, RT-6.12 step 7), so a restart or a `--resume` gives them back (`restore`);
-what it watches of the holder's is in memory, a new server watches nothing. A turn whose
+A turn whose
 Stop hook never ran (an interrupt, a failed hook) is ended for the receipts after
 TURN_QUIET_SEC without a sign of the agent (`sweep`, #894).
 """
@@ -38,11 +32,10 @@ import re
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Iterable
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from . import a2a, channel, gate, identity, lease, life, session_file, tasks, unread
-from .model import Mark, Post, Reaction
+from .model import Mark, Post
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -50,7 +43,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # ADR-007 step 3: the one more look after the wait.
-SECOND_LOOK_SEC = 10.0
 # A receipt owed longer than this is forgotten (the agent never took it up).
 KEEP_SEC = 3600.0
 # A turn that shows no sign of the agent (a tool call, a hook, the listener's read) for this
@@ -82,18 +74,6 @@ _ever: OrderedDict[str, None] = OrderedDict()
 _uid = ""  # whose state file keeps the owed posts (#891); "" none yet
 
 
-@dataclass
-class _Watch:
-    at: float      # when this server saw the post
-    holder: str    # the holder's id then
-    due: float     # the next look
-    step: int = 0  # 0 the look after the wait, 1 the second look, 2 the claim at the slot
-    slot: int = 0
-
-
-_watch: dict[str, _Watch] = {}
-
-
 def reset() -> None:
     """A new process's state (tests)."""
     global _client, _last_failure, _uid
@@ -103,7 +83,6 @@ def reset() -> None:
     _crown_owed.clear()
     _ever.clear()
     _set_by_me.clear()
-    _watch.clear()
     _counts.update(set=0, failed=0)
     _last_failure = ""
 
@@ -182,7 +161,7 @@ def wakes_holder(post: Post, cls: str, holder_id: str, holder_name: str, home: s
 
 
 async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: bool = False,
-                  kind: str = "", dm: bool = False, edited: bool = False) -> None:
+                  kind: str = "", dm: bool = False) -> None:
     """A live post the inbox queued (websocket_inbox._on_post), after its gate.
     A crown_taken naming this agent goes to the lease (it yields at its tick).
     The receipt is owed by whom the post wakes, as `channel.wake_reason` pushes
@@ -192,19 +171,14 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: boo
     awaited taker (#618), for a post that wakes only the crown (`crown_owes`), and
     neither for a human's reply in another agent's thread. A DM is none (`dm`, also
     one that names this agent: its reaction is refused over NATS). An owed receipt is a ⏳ now while a turn runs
-    and a 👀 at the take-up. Else, with a marked holder, a post that wakes the
-    holder is watched (the same `crown_owes`). An edited post that now wakes this agent
-    (`edited`, RT-6.12 step 3) is receipted once like a new one, and never watched (#892).
+    and a 👀 at the take-up. An edited post that now wakes this agent
+    (RT-6.12 step 3) is receipted once like a new one (#892).
     Never raises."""
     global _client, _uid
     _client = client
     if uid and not _uid:
         restore(client, uid)  # the first post of a process that has not yet run the heartbeat's restore
     try:
-        if post.kind == a2a.CROWN_TAKEN:
-            if lease.a2a_holder(post.props) == uid and post.user_id != uid:
-                lease.ousted(post.user_id, post.create_at / 1000)
-            return
         if gated:
             return  # RT-6.16: a post this server gates starts nothing
         me = await identity.self_name(client)
@@ -213,8 +187,6 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: boo
         if owes:
             held = await _held_here(client, post, cls, uid, me)
             _owe(client, post, held)
-        elif not edited:
-            await _watch_holder(client, post, uid, cls)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — a receipt is never worth a lost post
@@ -248,22 +220,6 @@ def _owe(client: ChatPort, post: Post, held: bool) -> None:
     _save()
     if busy:
         _spawn(_react(client, [post.id], Mark.WAITS))
-
-
-async def _watch_holder(client: ChatPort, post: Post, uid: str, cls: str) -> None:
-    """A member's side: with a marked holder, a post that wakes the holder is watched for its
-    receipt (ADR-007 step 3), by the same `crown_owes`."""
-    holder, name, marked = lease.holder()
-    if lease.crown_held(uid) or not (holder and marked):
-        return  # holding: nothing to watch; no holder seen, or an older plugin's: judged as before
-    home = await lease.home_id(client)
-    if post.channel_id != home or post.user_id == holder:
-        return
-    if cls in (gate.OTHER, gate.FOREIGN) and await gate.active(client):
-        return  # its own trust (RT-6.16): it would not count the post as a wake
-    if await crown_owes(client, post, cls, holder, name, home):
-        now = time.time()
-        _watch[post.id] = _Watch(at=now, holder=holder, due=now + life.ack_wait_sec())
 
 
 async def crown_owes(client: ChatPort, post: Post, cls: str, holder_id: str, holder_name: str,
@@ -377,59 +333,9 @@ async def _react(client: ChatPort, ids: list[str], mark: Mark) -> None:
                     log.warning("receipt %s not set on %s: %s", mark.value, pid, exc)
 
 
-def heard(reaction: Reaction) -> None:
-    """A reaction on the WebSocket: the watched holder's 👀 or ⏳ ends the watch,
-    so an answered post costs nothing."""
-    w = _watch.get(reaction.post_id)
-    if w is not None and reaction.user_id == w.holder and a2a.receipt_of(reaction.emoji_name):
-        del _watch[reaction.post_id]
-
-
-def due() -> float:
-    """When the next watched post is due for a look (epoch s); 0 none."""
-    return min((w.due for w in _watch.values()), default=0.0)
-
-
 async def _receipted(client: ChatPort, pid: str, holder: str) -> bool:
     return any(r.user_id == holder and a2a.receipt_of(r.emoji_name)
                for r in await client.reactions(pid))
-
-
-async def check(client: ChatPort) -> bool:
-    """The watched posts whose look is due (ADR-007 step 3): a receipt ends the
-    watch; none after the wait, one more look SECOND_LOOK_SEC later; none then,
-    this agent's slot (lease.slot_over) after the wait, and a claim there
-    (lease.take_over) when nobody took it before. True when it claimed."""
-    now, wait = time.time(), life.ack_wait_sec()
-    for pid, w in list(_watch.items()):
-        if w.due > now:
-            continue
-        try:
-            if w.step < 2 or w.slot > 1:
-                if await _receipted(client, pid, w.holder):
-                    del _watch[pid]
-                    continue
-            if w.step == 0:
-                w.step, w.due = 1, w.at + wait + SECOND_LOOK_SEC
-                continue
-            if w.step == 1:
-                w.slot = await lease.slot_over(client, w.holder)
-                if not w.slot:
-                    del _watch[pid]
-                    continue
-                w.step, w.due = 2, w.at + wait + lease.SLOT_SEC * w.slot
-                if w.due > now:
-                    continue
-            del _watch[pid]
-            if await lease.take_over(client, w.holder, pid):
-                _watch.clear()  # this agent holds the crown now
-                return True
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 — unsure: no claim
-            log.info("receipt watch of %s ended: %s", pid, exc)
-            _watch.pop(pid, None)
-    return False
 
 
 async def silent_holder(client: ChatPort, uid: str) -> bool:
@@ -471,17 +377,3 @@ def _forget_crown_owed() -> None:
 
 lease.hold_began = _forget_crown_owed
 
-
-async def missing(client: ChatPort, pid: str, holder_name: str) -> bool:
-    """RT-6.25 step 6 (ADR-007 step 5): the question `pid` to the 👑 `holder_name`
-    has neither its 👀 nor its ⏳ after the wait, from a holder that sets
-    receipts, or no 👀 from one that turned silent (its ⏳ counts no more): the
-    human is asked now. A holder without the marker is judged as before (False).
-    Raises when Mattermost cannot be read."""
-    holder, state = await lease.receipt_holder(client, holder_name)
-    if not holder:
-        return False
-    found = [a2a.receipt_of(r.emoji_name) for r in await client.reactions(pid) if r.user_id == holder]
-    if state == "silent":
-        return Mark.SEEN not in found
-    return not found
