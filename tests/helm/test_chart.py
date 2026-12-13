@@ -43,7 +43,7 @@ def of_kind(docs: list[dict], kind: str, component: str = "auth") -> dict:
     """The one object of a kind that belongs to a component (its label)."""
     (one,) = [d for d in docs if d["kind"] == kind
               and d["metadata"]["labels"]["app.kubernetes.io/name"] == f"choirbus-{component}"
-              and not d["metadata"]["name"].endswith(("-external", "-release-signers"))]
+              and not d["metadata"]["name"].endswith(("-external", "-release-signers", "-headless"))]
     return one
 
 
@@ -96,7 +96,7 @@ def test_rendered_names_are_listed_in_env_names():
 def test_no_seed_or_token_value_in_the_output():
     docs = render()
     text = yaml.safe_dump(docs)
-    assert not re.search(r"\bS[UAXN][A-Z2-7]{50,}\b", text)  # an nkey seed
+    assert not re.search(r"\bS[UAXN][A-Z2-7]{50,}\b", text)  # an nkey seed (the lint values hold none)
     assert "kind: Secret\n" not in text
 
 
@@ -113,6 +113,53 @@ def test_extra_env_cannot_set_a_name_the_chart_owns():
 def test_extra_env_sets_another_name():
     env = auth_env(render("--set", "auth.extraEnv.CB_AUTH_CALLOUT_BURST=50"))
     assert env["CB_AUTH_CALLOUT_BURST"] == "50"
+
+
+def test_extra_env_cannot_set_a_chart_name_even_when_not_rendered():
+    # CB_AUTH_LOBBY is the chart's, though it renders only with auth.lobby set
+    err = fails("--set", "auth.extraEnv.CB_AUTH_LOBBY=agents")
+    assert "CB_AUTH_LOBBY" in err
+
+
+def test_the_bridge_key_is_required():
+    err = fails("--set", "auth.bridgeNkey=")
+    assert "auth.bridgeNkey" in err
+
+
+def test_the_admin_api_needs_the_administrators_group():
+    err = fails("--set", "auth.admin.enabled=true",
+                "--set", "auth.admin.tlsCert.name=c", "--set", "auth.admin.tlsCert.key=a",
+                "--set", "auth.admin.tlsKey.name=c", "--set", "auth.admin.tlsKey.key=b")
+    assert "auth.directoryAdminGroup" in err
+
+
+def test_a_digest_marker_stops_the_render():
+    err = fails("--set", "auth.image.digest=sha256:@@digest-of-auth@@")
+    assert "marker" in err
+
+
+def test_image_pull_secrets_reach_the_pods():
+    docs = render("--set", "imagePullSecrets[0].name=ghcr")
+    spec = of_kind(docs, "Deployment")["spec"]["template"]["spec"]
+    assert spec["imagePullSecrets"] == [{"name": "ghcr"}]
+
+
+def test_every_container_is_locked_down():
+    for doc in render():
+        if doc["kind"] not in ("Deployment", "StatefulSet"):
+            continue
+        spec = doc["spec"]["template"]["spec"]
+        assert spec["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}
+        for c in spec.get("initContainers", []) + spec["containers"]:
+            sc = c["securityContext"]
+            assert sc["allowPrivilegeEscalation"] is False, c["name"]
+            assert sc["readOnlyRootFilesystem"] is True, c["name"]
+            assert sc["capabilities"] == {"drop": ["ALL"]}, c["name"]
+
+
+def test_helm_lint_passes_with_the_lint_values():
+    r = subprocess.run(["helm", "lint", str(CHART), "-f", str(LINT_VALUES)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout
 
 
 def test_the_digest_marker_is_in_the_repository_values():
@@ -171,7 +218,8 @@ def test_nats_is_a_statefulset_with_a_claim_and_no_root():
 
 def test_no_nats_when_not_bundled():
     docs = render("--set", "nats.bundled=false")
-    assert not [d for d in docs if d["kind"] in ("StatefulSet", "ConfigMap")]
+    assert not [d for d in docs
+                if d["metadata"]["labels"]["app.kubernetes.io/name"] == "choirbus-nats"]
 
 
 def test_login_service_restarts_after_a_changed_nats_config():
@@ -181,12 +229,51 @@ def test_login_service_restarts_after_a_changed_nats_config():
     assert hash_of() != hash_of("--set", "nats.limits.maxConnections=10")
 
 
-def test_reloader_replaces_the_restart():
-    docs = render("--set", "nats.reloaderImage=example.invalid/r@sha256:" + "0" * 64)
-    s = of_kind(docs, "StatefulSet", "nats")["spec"]["template"]
+def test_reloader_is_the_default_and_replaces_the_restart():
+    s = of_kind(render(), "StatefulSet", "nats")["spec"]["template"]
     assert s["spec"]["shareProcessNamespace"] is True
     assert [c["name"] for c in s["spec"]["containers"]] == ["nats", "reloader"]
     assert "annotations" not in s["metadata"]
+
+
+def test_without_a_reloader_image_the_render_stops():
+    err = fails("--set", "nats.reloader.image=")
+    assert "nats.reloader.image" in err
+
+
+def test_a_disabled_reloader_restarts_the_pod_on_a_change():
+    def sum_of(*extra):
+        docs = render("--set", "nats.reloader.enabled=false", *extra)
+        return of_kind(docs, "StatefulSet", "nats")["spec"]["template"]["metadata"]["annotations"]["checksum/config"]
+    assert sum_of() != sum_of("--set", "nats.limits.maxConnections=10")
+
+
+def test_the_config_and_the_certificate_are_in_separate_directories():
+    c = of_kind(render(), "StatefulSet", "nats")["spec"]["template"]["spec"]["containers"][0]
+    mounts = {m["name"]: m["mountPath"] for m in c["volumeMounts"]}
+    assert mounts["config"] == "/etc/nats-config" and mounts["tls"] == "/etc/nats/tls"
+    assert c["args"] == ["-c", "/etc/nats-config/nats-server.conf"]
+
+
+def test_the_statefulset_has_a_headless_service():
+    docs = render()
+    s = of_kind(docs, "StatefulSet", "nats")
+    svc = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == s["spec"]["serviceName"]]
+    assert svc and svc[0]["spec"]["clusterIP"] == "None"
+
+
+def test_the_bundled_nats_is_the_default_nats_url():
+    err = fails("--set", "auth.natsUrl=", "--set", "nats.bundled=false")
+    assert "natsUrl" in err
+    env = auth_env(render("--set", "auth.natsUrl="))
+    assert env["CB_AUTH_NATS_URL"] == "tls://t-nats:4222"
+
+
+def test_the_bundled_nats_has_the_account_bus_only():
+    err = fails("--set", "auth.account=OTHER")
+    assert "BUS" in err
+    assert not [d for d in render("--set", "auth.account=OTHER", "--set", "nats.bundled=false")
+                if d["kind"] == "StatefulSet"]
 
 
 def test_external_service_keeps_the_client_address():
@@ -304,6 +391,12 @@ CONSOLE = [
 ]
 
 
+METRICS = ["--set", "console.metrics.seed.name=m", "--set", "console.metrics.seed.key=seed",
+           "--set", "console.metrics.token.name=m", "--set", "console.metrics.token.key=token",
+           "--set", "nats.keys.metricsUser=U" + "M" * 55]
+PROXIES = ["--set", "console.trustedProxies=10.0.0.0/8", "--set", "bridge.trustedProxies=10.0.0.0/8"]
+
+
 def test_console_is_off_by_default():
     assert not [d for d in render() if d["metadata"]["labels"]["app.kubernetes.io/name"] == "choirbus-console"]
 
@@ -318,10 +411,12 @@ def test_console_names_are_listed_in_env_names():
                         "--set", "console.serve.agentLobby=agents",
                         "--set", "console.pin.tag=v0.120.0",
                         "--set", "console.pin.commit=" + "a" * 40,
+                        "--set", "console.pin.tagObject=object x",
                         "--set", "console.pin.releaseSigners=ssh-ed25519 AAAA"), "console")
     for name in env:
         assert f"`{name}`" in listed, name
     assert env["CB_CONSOLE_RELEASE_SIGNERS_FILE"] == "/etc/choirbus/release-signers"
+    assert env["CB_CONSOLE_PIN_TAG_FILE"] == "/etc/choirbus/pin-tag"
 
 
 def test_console_names_what_is_missing():
@@ -330,9 +425,7 @@ def test_console_names_what_is_missing():
 
 
 def test_metrics_page_copies_both_files_into_the_private_directory():
-    docs = render(*CONSOLE,
-                  "--set", "console.metrics.seed.name=m", "--set", "console.metrics.seed.key=seed",
-                  "--set", "console.metrics.token.name=m", "--set", "console.metrics.token.key=token")
+    docs = render(*CONSOLE, *METRICS)
     env = env_of(docs, "console")
     assert env["CB_CONSOLE_METRICS_NKEY_SEED_FILE"] == "/run/choirbus/metrics.seed"
     assert env["CB_CONSOLE_METRICS_TOKEN_FILE"] == "/run/choirbus/metrics.token"
@@ -341,9 +434,72 @@ def test_metrics_page_copies_both_files_into_the_private_directory():
 
 
 def test_ingress_sends_register_paths_to_the_bridge():
-    docs = render(*CONSOLE, "--set", "console.ingress.enabled=true",
+    docs = render(*CONSOLE, *PROXIES, "--set", "console.ingress.enabled=true",
                   "--set", "console.ingress.host=c.example.test")
     ing = of_kind(docs, "Ingress", "console")
     paths = {p["path"]: p["backend"]["service"] for p in ing["spec"]["rules"][0]["http"]["paths"]}
     assert paths["/register/v1/"]["name"].endswith("-bridge") and paths["/register/v1/"]["port"]["number"] == 8095
     assert paths["/"]["name"].endswith("-console")
+
+def test_bridge_has_no_liveness_probe_a_stuck_home_must_not_restart_it():
+    c = of_kind(render(), "Deployment", "bridge")["spec"]["template"]["spec"]["containers"][0]
+    assert "livenessProbe" not in c and c["readinessProbe"]["httpGet"]["path"] == "/healthz"
+
+
+def test_bridge_extra_env_cannot_set_an_unrendered_chart_name():
+    err = fails("--set", "bridge.extraEnv.CB_BRIDGE_CONSOLE_URL=https://x.example.test")
+    assert "CB_BRIDGE_CONSOLE_URL" in err
+
+
+def test_bridge_digest_marker_and_pull_secrets():
+    assert "marker" in fails("--set", "bridge.image.digest=sha256:@@digest-of-bridge@@")
+    spec = of_kind(render("--set", "imagePullSecrets[0].name=ghcr"), "Deployment", "bridge")["spec"]["template"]["spec"]
+    assert spec["imagePullSecrets"] == [{"name": "ghcr"}]
+
+
+def test_bridge_uses_the_bundled_nats_by_default():
+    assert env_of(render("--set", "bridge.natsUrl="), "bridge")["CB_BRIDGE_NATS_URL"] == "tls://t-nats:4222"
+
+
+def test_console_liveness_is_livez_and_readiness_healthz():
+    c = of_kind(render(*CONSOLE), "Deployment", "console")["spec"]["template"]["spec"]["containers"][0]
+    assert c["livenessProbe"]["httpGet"]["path"] == "/livez"
+    assert c["readinessProbe"]["httpGet"]["path"] == "/healthz"
+
+
+def test_a_partial_pin_stops_the_render():
+    err = fails(*CONSOLE, "--set", "console.pin.tag=v0.120.0")
+    assert "tagObject" in err
+
+
+def test_metrics_turns_the_login_service_on_and_opens_the_port():
+    docs = render(*CONSOLE, *METRICS)
+    assert auth_env(docs)["CB_AUTH_CONSOLE_METRICS"] == "true"
+    spec = of_kind(docs, "Deployment", "console")["spec"]["template"]["spec"]["containers"][0]
+    assert {"name": "metrics", "containerPort": 8748} in spec["ports"]
+    svc = of_kind(docs, "Service", "console")["spec"]["ports"]
+    assert {"name": "metrics", "port": 8748, "targetPort": "metrics"} in svc
+    assert "CB_AUTH_CONSOLE_METRICS" not in auth_env(render(*CONSOLE))
+
+
+def test_metrics_without_the_metrics_user_stops_the_render():
+    err = fails(*CONSOLE, "--set", "console.metrics.seed.name=m", "--set", "console.metrics.seed.key=s",
+                "--set", "console.metrics.token.name=m", "--set", "console.metrics.token.key=t")
+    assert "metricsUser" in err
+
+
+def test_an_ingress_needs_the_proxies():
+    err = fails(*CONSOLE, "--set", "console.ingress.enabled=true", "--set", "console.ingress.host=c.example.test")
+    assert "trustedProxies" in err
+
+
+def test_the_bridge_links_the_console_by_default():
+    env = env_of(render(*CONSOLE), "bridge")
+    assert env["CB_BRIDGE_CONSOLE_URL"] == "https://c.example.test"
+
+
+def test_console_extra_env_digest_marker_and_default_nats():
+    assert "CB_CONSOLE_PIN_TAG_FILE" in fails(*CONSOLE, "--set", "console.extraEnv.CB_CONSOLE_PIN_TAG_FILE=x")
+    assert "marker" in fails(*CONSOLE, "--set", "console.image.digest=sha256:@@digest-of-console@@")
+    env = env_of(render(*CONSOLE, "--set", "console.natsUrl="), "console")
+    assert env["CB_CONSOLE_NATS_URL"] == "tls://t-nats:4222"

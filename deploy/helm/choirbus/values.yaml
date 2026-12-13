@@ -7,6 +7,9 @@ secretMounts:
   initImage: ""
   uid: 65532
 
+# Pull secrets for the images (a new GHCR package starts private): [{name: ...}].
+imagePullSecrets: []
+
 # --- the login service (services/auth) ---------------------------------------------------
 # One replica, never a value: its locks live in the process (ADR-033, point 5).
 auth:
@@ -18,9 +21,10 @@ auth:
   resources: {}
   logLevel: info
 
-  # CB_AUTH_NATS_URL and CB_AUTH_ACCOUNT (required): the NATS server and the tenant account.
+  # CB_AUTH_NATS_URL (required) and CB_AUTH_ACCOUNT: the NATS server and the tenant account.
+  # The bundled NATS's account is BUS (its configuration is the example's).
   natsUrl: ""
-  account: ""
+  account: "BUS"
   # An existing Secret holds a CA the server's certificate needs, if any: {name, key}.
   natsCa: {}
 
@@ -33,7 +37,8 @@ auth:
   approverGroup: ""
   directoryAdminGroup: ""
   lobby: ""
-  # The bridge's public user nkey (CB_AUTH_BRIDGE_NKEY): a public key, not a secret.
+  # The bridge's public user nkey (CB_AUTH_BRIDGE_NKEY), required: a public key, not a secret.
+  # The bridge logs in only through the callout with it (since 0.115.0).
   bridgeNkey: ""
   # CB_AUTH_DIRECTORY_IMPORTED: false on a first install; the operator guide says when
   # to switch it on (ADR-033, point 3).
@@ -94,11 +99,13 @@ nats:
     maxConnections: 2000
     maxControlLine: 4096
     authorizationTimeout: 3s
-  # The config reloader sidecar: reloads the configuration on a change without restarting the
-  # pod (more than about 30 agents reconnecting trip the login service's per-source limit).
-  # Needs an image that holds nats-server-config-reloader, pinned by digest; empty: the pod
-  # restarts on a configuration change instead.
-  reloaderImage: ""
+  # The config reloader sidecar reloads the configuration on a change without restarting the
+  # pod (more than about 30 agents reconnecting trip the login service's per-source limit,
+  # ADR-033 point 5). It needs an image that holds nats-server-config-reloader, pinned by
+  # digest: required while enabled. enabled: false restarts the pod on every change.
+  reloader:
+    enabled: true
+    image: ""
   resources: {}
   # How NATS is reached from outside: None (inside the namespace only) or LoadBalancer, with
   # externalTrafficPolicy Local so the login service sees the agent's own address.
@@ -182,9 +189,12 @@ console:
     mmTeam: ""
     mmBridgeBot: ""
   # The version pin and the release keys (public, in authorized_keys form: a ConfigMap).
+  # The pin verifies only with all three: the tag, its commit and the tag object's bytes
+  # (git cat-file tag v<x.y.z>); without the object the console serves no pin (RT-6.48 step 5).
   pin:
     tag: ""
     commit: ""
+    tagObject: ""
     releaseSigners: ""
   extraEnv: {}
   # The route: one host name for the console and the bridge's /register/v1/ paths.
