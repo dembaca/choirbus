@@ -62,7 +62,7 @@ import hmac
 from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER, connect_reason, parse_ack
 
-from . import answers, askcards, config, goals, groups, notices
+from . import answers, askcards, config, goals, groups, notices, trustsend
 from .auth import Refused, Tokens
 from .fleet import ASK_EXPIRED_SEC, Fleet
 from .stats_view import StatsBook
@@ -410,6 +410,11 @@ class View:
             return "confirmed"
         finally:
             self.wakes.discard(wake)
+
+    async def trust_send(self, req: trustsend.Request) -> str:
+        """Hand a signed object to this login's reader (`PersonReader.trust_send`): `sent`,
+        `refused` or `unavailable`; `unavailable` without a reader."""
+        return "unavailable" if self.reader is None else await self.reader.trust_send(req)
 
     def agent_stats(self) -> list[dict[str, Any]]:
         """`/v1/agent-stats`: the per-agent rows of this session's STATS lines, only of
@@ -899,6 +904,36 @@ class PersonReader:
                 break
         await nc.flush(timeout=2)
         return nc.pending_data_size > 0
+
+    async def trust_send(self, req: trustsend.Request) -> str:
+        """Publish a signed object on the trust carrier (RT-6.52 step 6) under the person's own
+        credential: ``<trust>.<home>.<anchor>`` (side owner) or ``<trust>.in.<home>.<anchor>``
+        (side in), the anchor from the login's own record, never from the browser. Answers as
+        ``answer`` does: ``sent``; ``refused`` when NATS refused the publish (no right in that
+        home, or the 10 minutes after the login are over); ``unavailable`` with no live
+        connection or no record, a failed publish or flush, or a refusal that cannot be told
+        apart. There is no ack: whether the host takes the object is its own word."""
+        nc = self._nc
+        anchor = self.anchor or ""
+        if (nc is None or nc.is_closed or anchor == NO_OWNER
+                or not notices.TOKEN_RE.fullmatch(anchor)):
+            return "unavailable"
+        subject = trustsend.subject(self.settings.trust_subject, req, anchor)
+        async with self._answering:
+            mark = self._denial_seq
+            try:
+                await nc.publish(subject, req.envelope)
+                left = await self._flush_out(nc)
+            except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
+                log.warning("console: login %.10s…: the trust object was not sent (%s)",
+                            self.login, connect_reason(exc))
+                return "unavailable"
+            said = "unclear" if left else self._refusal(mark, subject)
+        if said:
+            log.warning("console: login %.10s…: NATS refused the trust object on %s (%s)",
+                        self.login, subject, said)
+            return "refused" if said == "refused" else "unavailable"
+        return "sent"
 
     async def answer(self, req: answers.Request, name: str) -> str:
         """Publish the operator's answer (RT-6.43 step 14, RT-6.11 step 8) on
