@@ -121,25 +121,34 @@ func (c *Client) ServerTime(ctx context.Context) (int64, error) {
 
 // ChannelIDByName resolves a channel in a team by its name.
 func (c *Client) ChannelIDByName(ctx context.Context, team, name string) (string, error) {
-	id, _, err := c.ChannelByName(ctx, team, name)
-	return id, err
+	var ch struct {
+		ID string `json:"id"`
+	}
+	path := "/api/v4/teams/name/" + url.PathEscape(team) + "/channels/name/" + url.PathEscape(name)
+	if err := c.do(ctx, "GET", path, nil, &ch); err != nil {
+		return "", fmt.Errorf("mattermost: channel %q in team %q: %w", name, team, err)
+	}
+	if ch.ID == "" {
+		return "", fmt.Errorf("mattermost: no channel %q in team %q", name, team)
+	}
+	return ch.ID, nil
 }
 
-// ChannelByName resolves a channel in a team by its name: its id and whether it is open, Mattermost's
-// type O (ADR-016 decision 4 compares that with the home's privacy).
-func (c *Client) ChannelByName(ctx context.Context, team, name string) (string, bool, error) {
+// ChannelOpen says whether the channel with this id is open to the team: anything but a private
+// channel (type P) counts as open, an unknown type too, so a surprise fails closed (ADR-016 decision
+// 4, RT-6.42 step 15).
+func (c *Client) ChannelOpen(ctx context.Context, id string) (bool, error) {
 	var ch struct {
 		ID   string `json:"id"`
 		Type string `json:"type"`
 	}
-	path := "/api/v4/teams/name/" + url.PathEscape(team) + "/channels/name/" + url.PathEscape(name)
-	if err := c.do(ctx, "GET", path, nil, &ch); err != nil {
-		return "", false, fmt.Errorf("mattermost: channel %q in team %q: %w", name, team, err)
+	if err := c.do(ctx, "GET", "/api/v4/channels/"+url.PathEscape(id), nil, &ch); err != nil {
+		return false, fmt.Errorf("mattermost: channel %s: %w", id, err)
 	}
 	if ch.ID == "" {
-		return "", false, fmt.Errorf("mattermost: no channel %q in team %q", name, team)
+		return false, fmt.Errorf("mattermost: no channel %s", id)
 	}
-	return ch.ID, ch.Type == "O", nil
+	return ch.Type != "P", nil
 }
 
 // User is one of a home's members, as the roster needs it.
