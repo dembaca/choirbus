@@ -304,14 +304,32 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     expect(one("**half `tick [label](")).toBe("**half `tick [label](")
   })
 
-  it("stays fast on long hostile input", () => {
-    const hostile = "[".repeat(20_000) + "](" + "`".repeat(5_000) + "*".repeat(20_001) + "- ".repeat(20_000)
-    const nested = Array.from({ length: 2_000 }, (_, i) => " ".repeat(i * 2) + "- x").join("\n")
-    const t0 = performance.now()
-    md(hostile)
-    md(nested)
-    one(hostile)
-    expect(performance.now() - t0).toBeLessThan(2_000)
+  // The work is compared with itself, not with the clock (#910): a loaded runner
+  // took 2.09 s against a fixed 2 s. The cost per character of a long hostile
+  // input is compared with that of a short one of the same shape: linear work
+  // keeps it level, a quadratic parser multiplies it by the growth in length.
+  // The best of three runs per size drops a scheduler's pause.
+  const perChar = (text: string) => {
+    let best = Infinity
+    for (let run = 0; run < 3; run++) {
+      const t0 = performance.now()
+      md(text)
+      one(text)
+      best = Math.min(best, performance.now() - t0)
+    }
+    return Math.max(best, 0.5) / text.length // 0.5 ms floor: a fast run is not a ratio of noise
+  }
+  const hostile = (n: number) => "[".repeat(n) + "](" + "`".repeat(n / 4) + "*".repeat(n + 1) + "- ".repeat(n)
+  const nested = (items: number) => Array.from({ length: items }, (_, i) => " ".repeat(i * 2) + "- x").join("\n")
+
+  it.each([
+    ["marks", hostile, 10_000, 80_000],
+    ["nested items", nested, 250, 2_000],
+  ])("stays linear on long hostile input: %s", (_name, make, small, large) => {
+    perChar(make(small)) // warm-up: the first run compiles
+    const ratio = perChar(make(large)) / perChar(make(small))
+    expect(make(large).length / make(small).length).toBeGreaterThan(7) // the growth a quadratic one would show
+    expect(ratio).toBeLessThan(3)
   })
 })
 
