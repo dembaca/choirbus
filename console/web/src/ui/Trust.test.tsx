@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { mockApi } from "../api/mock"
 import { TrustRefused, type AgentCard, type Operator } from "../api/types"
-import { failureText, trustHomes, TrustPanel, versionAtLeast, TRUST_FROM } from "./Trust"
+import { failureText, trustHomes, TrustPanel, TrustSection, versionAtLeast, TRUST_FROM } from "./Trust"
 
 const card = (home: string, version: string) => ({ home, version }) as AgentCard
 const me = { username: "ann", displayName: "Ann", groups: [], build: { version: null, commit: null } } as unknown as Operator
@@ -25,8 +25,16 @@ describe("RT-6.52 the Manage page's trust actions", () => {
     expect(old).not.toContain("Your key at a host")
     const on = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("a", "0.120.0")]} homes={["a", "b"]} />)
     expect(on).toContain("Your key at a host")
-    expect(on).toContain("Invite a person")
+    expect(on).toContain("invite a person")
     expect(on).toContain("Not offered for b")
+  })
+
+  it("shows the section in the Yours view to an operator with homes, and to nobody else", () => {
+    const data = { owned: [{ name: "a" }], offered: [], names: {}, join: {} } as never
+    const cards = [card("a", "0.120.0")]
+    expect(renderToStaticMarkup(<TrustSection api={mockApi()} me={me} cards={cards} data={data} />)).toContain("People your agents trust")
+    expect(renderToStaticMarkup(<TrustSection api={mockApi()} me={{ ...me, operator: false }} cards={cards} data={data} />)).toBe("")
+    expect(renderToStaticMarkup(<TrustSection api={mockApi()} me={me} cards={cards} data={null} />)).toBe("")
   })
 
   it("asks for a fresh login when the window is over", () => {

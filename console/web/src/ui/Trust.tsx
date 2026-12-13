@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { TrustRefused, type AgentCard, type ConsoleApi, type Operator } from "../api/types"
+import { TrustRefused, type AgentCard, type ConsoleApi, type HomesAnswer, type Operator } from "../api/types"
 import { inviteEnvelope, ownerKeyEnvelope, spaced, text } from "../trust/build"
 import { createKey, PasskeyError } from "../trust/passkey"
 import { CLASSES, SignedObjectError } from "../trust/signedobj"
@@ -115,7 +115,7 @@ function InviteStep({ api, homes }: { api: ConsoleApi; homes: string[] }) {
     } catch (e: unknown) { setState(failureText(e)) }
   }
   return (
-    <Step title="Invite a person">
+    <Step title="People your agents trust: invite a person">
       <div className="homes-create">
         <Field label="Home"><select value={home} onChange={(e) => { setHome(e.target.value); setCode(null) }}>{homes.map((h) => <option key={h}>{h}</option>)}</select></Field>
         <Field label="Person's anchor"><input type="text" value={person} onChange={(e) => { setPerson(e.target.value) }} /></Field>
@@ -154,4 +154,13 @@ export function TrustPanel({ api, me, cards, homes }: {
       {ready.length > 0 && old.length > 0 && <p className="homes-note">Not offered for {old.join(", ")}: no agent there runs {TRUST_FROM} or later.</p>}
     </>
   )
+}
+
+/** "People your agents trust" in the Yours view (the canvas): an operator's own homes; the route
+ * is for operators (RT-6.52 step 10b), so nobody else is shown an action it would refuse. */
+export function TrustSection({ api, me, cards, data }: {
+  api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null
+}) {
+  if (me.operator === false || data === null) return null
+  return <TrustPanel api={api} me={me} cards={cards} homes={data.owned.map((h) => h.name)} />
 }
