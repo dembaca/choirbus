@@ -25,7 +25,7 @@ from choirbus import a2a, compose, files, gate, login, natsbus, owners, server
 from choirbus import nats_port
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.ids import _ID, post_id_arg
-from choirbus.model import ChannelUser, NotFound, Post, Reaction
+from choirbus.model import NotFound, Post, Reaction
 from choirbus.nats_port import (
 
     NatsEvents,
@@ -1563,7 +1563,7 @@ async def _empty_history(rig: Rig) -> Any:
 
 
 async def test_two_agents_in_a_nats_home_post_reply_react_and_unreact(rig: Rig) -> None:
-    (alice, a_inner), (bob, _) = await _agent(rig, "alice"), await _agent(rig, "bob")
+    (alice, _), (bob, _) = await _agent(rig, "alice"), await _agent(rig, "bob")
     history = await _empty_history(rig)
     a_events, b_events = NatsEvents(alice), NatsEvents(bob)
     await a_events.open()
@@ -1572,14 +1572,15 @@ async def test_two_agents_in_a_nats_home_post_reply_react_and_unreact(rig: Rig) 
     try:
         # a post, with the bus's note and an agent's own prop
         root = await alice.post("`TASK` · build it", props=a2a.props("`TASK` · build it", kind="task") | {"x_k": "v"})
-        assert parse_post_id(root.id) is not None and root.user_id == a_inner.bot_id
+        # its author is the session's own NATS name: no session holds a bot (ADR-032)
+        assert parse_post_id(root.id) is not None and root.user_id == rig.names["alice"]
         assert root.kind == "TASK"
         got = await asyncio.wait_for(b_stream.__anext__(), 5)  # bob's inbox side gets it
         assert isinstance(got, PostEvent)
         assert (got.post.id, got.post.user_id, got.post.message) == (root.id, rig.names["alice"], "`TASK` · build it")
         assert got.post.kind == "TASK" and got.post.props["x_k"] == "v"
-        own = await asyncio.wait_for(a_stream.__anext__(), 5)  # alice's own copy: her bot's id, nobody's wake-up
-        assert isinstance(own, PostEvent) and own.post.user_id == a_inner.bot_id
+        own = await asyncio.wait_for(a_stream.__anext__(), 5)  # alice's own copy: her NATS name, nobody's wake-up
+        assert isinstance(own, PostEvent) and own.post.user_id == rig.names["alice"]
         # a reply in the thread
         reply = await bob.post("`ACK` · on it", root_id=root.id)
         assert reply.root_id == root.id
@@ -1629,12 +1630,13 @@ async def test_two_agents_in_a_nats_home_post_reply_react_and_unreact(rig: Rig) 
 
 async def test_a_direct_message_goes_between_two_agents_over_nats(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.36 step 7 (plan B piece 3): alice DMs bob's bot, and the DM travels on
+    """RT-6.36 step 7 (plan B piece 3): alice DMs bob by his NATS name (no session holds a bot,
+    ADR-032; `named`, #402), and the DM travels on
     `<bus>.dm.<bob>.<alice>` and reaches bob as a DM event with no channel. carol, the third
     agent of the home, is not the recipient: her consumer carries only her own
     `deliver.<carol>.dm`, so nothing of that DM reaches her."""
-    alice, a_inner = await _agent(rig, "alice")
-    bob, b_inner = await _agent(rig, "bob")
+    alice, _ = await _agent(rig, "alice")
+    bob, _ = await _agent(rig, "bob")
     carol, _ = await _agent(rig, "carol")
     a_events, b_events, c_events = NatsEvents(alice), NatsEvents(bob), NatsEvents(carol)
     for events in (a_events, b_events, c_events):
@@ -1642,14 +1644,9 @@ async def test_a_direct_message_goes_between_two_agents_over_nats(
     b_stream, c_stream = b_events.events(), c_events.events()
     try:
         bob_name, alice_name = rig.names["bob"], rig.names["alice"]
-        bob_bot = bob._bus.bot_of(bob_name) if bob._bus is not None else ""
-        assert bob_bot, "bob's presence names his bot, which the link needs"
-        a_inner.bots["bob-bot"] = ChannelUser(  # bob's bot, its status naming the name's tag
-            id=bob_bot, username="bob-bot",
-            custom_status={"text": f"working · ⇄{natsbus.link_tag(bob_name)} · ~home"})
         await until(lambda: alice._bus is not None and alice._bus.dm_of(bob_name),
                     what="bob's presence says his home runs agent DMs over NATS")
-        assert await alice.dm("bob-bot", "`PING` · hello") == bob_name
+        assert await alice.dm(bob_name, "`PING` · hello") == bob_name
         got = await asyncio.wait_for(b_stream.__anext__(), 5)
         assert isinstance(got, PostEvent)
         assert got.channel_type == "D" and got.post.channel_id == ""
@@ -1658,8 +1655,6 @@ async def test_a_direct_message_goes_between_two_agents_over_nats(
         # the refused third agent: carol's own DM consumer never carries alice's DM to bob
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(c_stream.__anext__(), 1)
-        # and nothing of it went to Mattermost: the fake would have kept a post
-        assert not [p for p in a_inner.posted if "`PING` · hello" in str(p.get("message"))]
     finally:
         await alice.stop()
         await bob.stop()
