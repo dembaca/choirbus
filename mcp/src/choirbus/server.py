@@ -30,7 +30,7 @@ from . import (
     hookapi,
     hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead,
     owners, ownpost, permission,
-    identity, natsbus, nobot, profile, receipt, release, remind, session_file, slim, stall, startstage, stats, tasks, unanswered, unread, usage,
+    identity, natsbus, receipt, release, remind, session_file, slim, stall, startstage, stats, tasks, unanswered, unread, usage,
     workspace_project,
 )
 from .a2a import attachment_props, props_view, with_debug
@@ -326,15 +326,11 @@ async def _nats_start() -> None:
         if _deferred_login is not None:
             await _deferred_login  # the login a ?owner= join waits with, before NATS asks for it
         await compose.start_nats(client)
-        # Plan B piece 14d (RT-6.18 step 13): the server decides at its start, since nobody calls
-        # session_start for a corral session; session_start still decides when it comes first.
-        # decide never raises and fails safe: what it cannot read keeps the bot path.
-        if not nobot.held() and nobot.deferrable(client):
-            why = await nobot.decide(client)
-            if why:
-                # Warning, not info: Claude Code's MCP log keeps warnings and errors, and this is
-                # the line that says why a session runs with a bot after the cutover (#427).
-                log.warning("no-bot decision at the server's start: a bot is needed (%s)", why)
+        # RT-6.18 step 13: the session's key and its open login asks are settled at the server's
+        # start, since nobody calls session_start for a corral session; session_start does it when
+        # it comes first.
+        if compose.all_channels_listed(client):
+            identity.settle(client)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the session never waits for or dies of NATS
@@ -397,7 +393,7 @@ async def _bye_on_nats(timeout: float = ownpost.BYE_TIMEOUT_SEC) -> None:
     says bye in the presence, which the bridge shows as offline (piece 9). Once per process,
     from the lifespan's end or a signal's exit work (_nats_bye_sync). Never raises."""
     global _nats_bye_tried
-    if _client is None or _exit_handled or _nats_bye_tried or not identity.bot_less(_client):
+    if _client is None or _exit_handled or _nats_bye_tried:
         return
     _nats_bye_tried = True
     try:
@@ -1326,14 +1322,11 @@ async def session_start(
         if marker:  # no bus configured in the sandbox: the refusal says more
             return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker)})
         raise
-    # Plan B piece 14a (RT-6.10 step 8): decided at the server's start, or here when this comes
-    # first; since 0.118.0 every session with a NATS side holds no bot.
-    if not nobot.held() and nobot.deferrable(client):
-        why = await nobot.decide(client)
-        if why:
-            log.info("session_start: no bot and no NATS side (%s)", why)
-    if nobot.held():
-        return _out("session_start", {"registered": False, "no_bot": nobot.STATE})
+    # RT-6.10 step 8: settled at the server's start, or here when this comes first; since 0.118.0
+    # every session with a NATS side holds no bot.
+    if compose.all_channels_listed(client):
+        identity.settle(client)
+        return _out("session_start", {"registered": False, "no_bot": identity.NO_BOT_STATE})
     return _out("session_start", {"registered": False, "refused": NO_REGISTRATION})
 
 
@@ -1395,8 +1388,7 @@ def _own_home_reason(client: BusClient | None) -> dict[str, Any]:
 
 
 async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
-    """bus_info without a Mattermost bot (RT-6.18 step 13): why (nobot.status); decided so
-    (identity.bot_less, plan B piece 14c-2b) also the NATS name the session is known by, why its
+    """bus_info of a session on NATS (RT-6.18 step 13): the NATS name the session is known by, why its
     state is not keyed by that name (session_file.latch_refused) and why its heartbeat does not
     run (lease.beat_off), each when there is one."""
     # On the bus as the hook API's gate reads it (hookapi.served): decided without a bot and
@@ -1426,26 +1418,25 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
-        **_joined_warning(sandbox.old_host_warning(), attest.keys_warning(), lease.closed_home_note()),
+        **_joined_warning(sandbox.old_host_warning(), attest.keys_warning(), *lease.nats_notes()),  # incl. the closed homes
     }
     out.update(_own_home_reason(client))
-    if identity.bot_less(client):
-        name = identity.nats_name(client) or None  # None: the NATS bus is not up yet
-        out["nats_name"] = name
-        if refused := session_file.latch_refused():
-            out["state_key_refused"] = refused
-        if off := lease.beat_off():
-            out["heartbeat_off"] = off
-        # #429 point 6: the runbook's "Crown election" row reads bus_info.crown, and a
-        # session without a bot holds its crown under its NATS name (RT-6.38 step 10).
-        held = False
-        if name:
-            try:
-                held = await lease.crown_here(client, name)
-            except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
-                log.info("bus_info: the crown was not read (%s)", exc)
-        out |= {"crown": f"~{client.work_channel_name}" if held else False}
-        out |= await _home_records(client, name or "")
+    name = identity.nats_name(client) or None  # None: the NATS bus is not up yet
+    out["nats_name"] = name
+    if refused := session_file.latch_refused():
+        out["state_key_refused"] = refused
+    if off := lease.beat_off():
+        out["heartbeat_off"] = off
+    # #429 point 6: the runbook's "Crown election" row reads bus_info.crown, and a
+    # session without a bot holds its crown under its NATS name (RT-6.38 step 10).
+    held = False
+    if name:
+        try:
+            held = await lease.crown_here(client, name)
+        except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+            log.info("bus_info: the crown was not read (%s)", exc)
+    out |= {"crown": f"~{client.work_channel_name}" if held else False}
+    out |= await _home_records(client, name or "")
     return out
 
 
@@ -1515,7 +1506,7 @@ def _off_how(client: BusClient | None = None) -> str:
         return STALE_HOW
     if hostsettings.gate():
         return hostsettings.HOW
-    if client is not None and not nobot.needed() and nobot.deferrable(client):
+    if client is not None and compose.all_channels_listed(client):
         return LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
@@ -1557,15 +1548,12 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     waits for, or a home left out of CB_NATS_HOMES - never the generic "bot token required"
     when one of those holds. With a bot, or without a client, the error's own text."""
     reason = str(exc)
-    if client is None or nobot.has_bot(client):
+    if client is None:
         return reason
     if _nats_phase == "handshake":
         return HANDSHAKE_REASON
-    if needed := nobot.needed():
-        return f"a bot is needed ({needed})"
-    if nobot.deferrable(client):
-        return ("waiting for the NATS login (the no-bot decision is open: the bus and the "
-                "plan B records are still being read)")
+    if compose.all_channels_listed(client):
+        return "waiting for the NATS login (the bus and its records are still being read)"
     if left_out := lease.left_out_note():
         return left_out  # the home is not in CB_NATS_HOMES: no NATS login starts (#261)
     return reason
@@ -1613,106 +1601,29 @@ async def bus_info() -> str:
     login: RT-6.34; its link and code, where given: in your reply, never on the bus.
     """
     client: BusClient | None = None
+    exc: RuntimeError | None = None
     try:
         client = _get_client()
-        if identity.bot_less(client):  # no users/me without a bot (plan B piece 14c-2b)
-            return _out("bus_info", await _no_bot_info(client, nobot.state()))
-        me = await client.get_me()
-    except RuntimeError as exc:
-        # Plan B piece 14a: on the bus over NATS alone (RT-6.18 step 13), decided so (nobot.status).
-        if client is not None and (no_bot := nobot.state()):
-            return _out("bus_info", await _no_bot_info(client, no_bot))
-        return _out("bus_info", {
-            **_person_line(),
-            "version": VERSION,
-            "on_bus": False,
-            "reason": _off_bus_reason(client, exc),
-            "login": login_info(for_model=True),
-            "how": _off_how(client),
-            **_nats_proxy_line(),  # RT-6.36 step 1, #658
-            **_cli_line(),  # #673: the shell clients' folder
-            "release": release.info(VERSION),
-            "settings": hostsettings.info(),  # RT-6.48 step 12: why off, when the settings say so
-            **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
-            **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
-                              sandbox.old_host_warning(), attest.keys_warning()),
-            **_own_home_reason(client),
-        })
-    trusted = await client.trusted_humans()
-    humans: list[dict[str, str | None]] = []
-    name: str | None
-    for uid, name in trusted.items():
-        if not name:
-            try:
-                name = await client.username(uid)
-            except Exception:  # noqa: BLE001 — diagnostic only
-                name = None
-        humans.append({"id": uid, "username": name})
-    # My own attestation (RT-6.24 step 2): a valid one replaces the profile
-    # read-back; else my bot registered with the shared secret has no owner
-    # split (RT-6.16 step 1).
-    own = attest.check_own(os.environ.get(attest.ENV, ""), bot_id=me.id, username=me.username)
-    unbound = (profile.unbound_warning(me.username) if own.status != attest.VALID
-               and profile.unbound(await client.bot_description(me.id)) else "")
-    # RT-6.18 step 15: the old corral host hooks still set their variables here.
-    warnings = [w for w in (unbound, *own.warnings, attest.keys_warning(), _hook_warning().get("warning", ""),
-                            sandbox.old_host_warning(), *lease.nats_notes(), *config.unknown_names()) if w]
+    except RuntimeError as e:
+        exc = e
+    if client is not None and compose.all_channels_listed(client):
+        return _out("bus_info", await _no_bot_info(client, identity.NO_BOT_STATE))
+    if exc is None:  # a client with no NATS side: it is not on the bus (ADR-032)
+        exc = RuntimeError(NO_REGISTRATION)
     return _out("bus_info", {
         **_person_line(),
         "version": VERSION,
-        "on_bus": True,
+        "on_bus": False,
+        "reason": _off_bus_reason(client, exc),
         "login": login_info(for_model=True),
-        "bot": {"username": me.username, "id": me.id},
-        "pid": os.getpid(),
-        **({"client_session": sid} if (sid := os.environ.get("OPENCODE_SESSION_ID", "")) else {}),
-        "responsible": (config.env("CB_RESPONSIBLE_HUMAN").strip().lstrip("@")
-                        or next((h["username"] for h in humans if h["username"]), None)),
-        "kind": "autonomous" if config.env("CB_AGENT_KIND") == "autonomous" else "session",
-        "trusted_humans": {"humans": humans, "source": client.trusted_source},
-        "attestation": own.label,
-        "work_channel": client.work_channel_name,
-        # RT-6.22: where the agent lives, where it is a guest, the lobby.
-        "home": client.work_channel_name,
-        "guests": await _guest_names(client),
-        "lobby": client.channel_name,
-        # RT-6.36, #66: a home over NATS is not seen by people in Mattermost.
-        **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
-        **_closed_line(),  # RT-6.50 step 8: halted or retired homes
+        "how": _off_how(client),
         **_nats_proxy_line(),  # RT-6.36 step 1, #658
         **_cli_line(),  # #673: the shell clients' folder
-        **await _alias_line(client),
-        "channels": await _own_channels(client),
-        **await _outbox_line(client),
-        **({"guests_not_joined": failed}
-           if (failed := client.guest_join_failures) else {}),
-        # RT-6.6, ADR-002: the home whose crown this agent holds (`~name`, true
-        # to a reader that only tests it), else false; never another channel's.
-        "crown": f"~{client.work_channel_name}" if await lease.crown_here(client, me.id) else False,
-        # ADR-008 step 3: the last report, and why it does or does not reach the roster.
-        "usage": usage.info(),
-        # RT-6.12 step 7 (#813): the receipts owed now, set and failed since the start.
-        "receipts": receipt.info(),
-        "announced": _announced(me.id),  # #665: the HELLO stated, so the roster knows the project
-        # RT-6.25: direct or coordinator, from CB_ASK_ROUTE ("env"), the switching post,
-        # or the registrar's signed record ("registrar", with set_by; step 8).
-        "ask_mode": await askroute.info(client, me.id),
-        # RT-6.26 step 6: the home's mandate for a role, or why none holds.
-        "mandate": await mandate.info(client),
-        # RT-6.31 step 8: the home's debug categories, until and by whom, or why off.
-        "debug": await debug.info(client),
-        # RT-6.26 step 9: the guest channels this coordinator watches under a mandate.
-        **({"mandate_holds": holds} if (holds := await mandate.holds(client, me.id)) else {}),
-        "permission_relay": RELAY,
-        # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
-        **({"key_store": ks} if (ks := keystore.info()) else {}),
-        **({"update": {"installed": newer, "how": _restart_how()}}
-           if (newer := _newer_installed()) else {}),
-        # RT-6.30: this version and its source, and the newest release the
-        # bridge's signed record names (CB_RECORDS_URL).
         "release": release.info(VERSION),
-        # RT-6.48 step 12: where the settings came from, what differs or changed, the pin.
-        "settings": hostsettings.info(),
-        **({"warning": "; ".join(warnings)} if warnings else {}),
+        "settings": hostsettings.info(),  # RT-6.48 step 12: why off, when the settings say so
+        **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
+        **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
+                          sandbox.old_host_warning(), attest.keys_warning()),
         **_own_home_reason(client),
     })
 
@@ -2820,9 +2731,7 @@ async def attach_text(name: str = "", text: str = "", path: str = "", channel: s
         return _refused("attach", bad)
     try:
         if to.strip():
-            if identity.bot_less(client):  # a DM is Mattermost's (plan B gate 3), as hook_files
-                raise hookapi.Forbidden(f"to: {hookapi.NEEDS_BOT}")
-            cid = await client.direct_channel_with_bot(to)  # refuses a person, as post_message does
+            raise hookapi.Forbidden(f"to: {hookapi.NEEDS_BOT}")  # a DM is Mattermost's (ADR-032), as hook_files
         cid = await hookapi.upload_channel(client, cid or await client.work_channel_id())
         out = await attach.upload(client, name, data, cid)
         if resolved:  # #474: the outbox the file left, for the next copy
@@ -4379,9 +4288,8 @@ def _nats_bye_sync(timeout: float = NATS_BYE_SEC) -> None:
     SIGTERM before plan B piece 14d). Nothing when the lifespan's end did it or the loop is
     gone; never raises."""
     loop = _loop
-    bot_less = _client is not None and identity.bot_less(_client)
     if (loop is None or loop.is_closed() or not loop.is_running() or _nats_bye_tried
-            or _client is None or not (bot_less or stats.nats_publish is not None)):
+            or _client is None):
         return
     try:
         if asyncio.get_running_loop() is loop:
@@ -4391,9 +4299,8 @@ def _nats_bye_sync(timeout: float = NATS_BYE_SEC) -> None:
 
     async def go() -> None:
         await _final_stats_on_nats(NATS_STATS_SEC)
-        if bot_less:
-            await _bye_on_nats(NATS_BYE_POST_SEC)
-            await compose.stop_nats(_client)
+        await _bye_on_nats(NATS_BYE_POST_SEC)
+        await compose.stop_nats(_client)
 
     try:
         asyncio.run_coroutine_threadsafe(go(), loop).result(timeout)

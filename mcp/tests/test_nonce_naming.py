@@ -74,7 +74,6 @@ async def _bus_start(monkeypatch: pytest.MonkeyPatch, client: str) -> str:
     monkeypatch.setattr(server, "_bus_client", bus_client)
     monkeypatch.setattr(server, "wire_nats", lambda _p: None)
     monkeypatch.setattr(server.compose, "start_nats", start)
-    monkeypatch.setattr(server.nobot, "held", lambda: True)
     task = asyncio.create_task(server._nats_start())
     await asyncio.sleep(0.2)
     assert started == []  # the bus waits for the handshake

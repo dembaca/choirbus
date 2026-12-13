@@ -25,7 +25,7 @@ from test_nats_port import ME, FakeNats, _settings, make
 from test_people_over_nats import _att, all_on
 from test_planb_piece11 import _events, _person, _queued, _reads, _settle
 
-from choirbus import asks, channel, compose, nats_port, server, nobot
+from choirbus import asks, channel, compose, nats_port, server
 from choirbus.events import PostEvent
 from choirbus.nats_port import NatsEvents, NatsPort, person_id
 from choirbus.natsbus import PersonMessage
@@ -380,7 +380,6 @@ async def _through_server(monkeypatch: pytest.MonkeyPatch, history: History,
     port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     fake = all_on(FakeNats(port))
     port.use_bus(fake)
-    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
     port._history = history  # type: ignore[method-assign]
     port._born_ms = _now() - 3 * HOUR_MS
     fake.attestations[ME] = _att()

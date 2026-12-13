@@ -25,7 +25,7 @@ from test_natsbus import Rig, _api, _consumer_specs, _unit_bus, until
 from test_people_over_nats import all_on
 from test_planb_piece1 import _record
 
-from choirbus import asks, channel, compose, natsbus, nobot, server, stats
+from choirbus import asks, channel, compose, natsbus, server, stats
 from choirbus.events import ReactionEvent
 from choirbus.nats_port import REPEAT, NatsEvents, NatsPort, console_emoji, person_id
 from choirbus.natsbus import (
@@ -300,7 +300,6 @@ class World:
         self.port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
         self.fake = all_on(FakeNats(self.port))
         self.port.use_bus(self.fake)
-        nobot.hold(self.port)  # no session holds a bot (ADR-032): its key is its NATS name
         self.fake.attestations[ME] = _att()
         self.fake.switched.add("home")
         monkeypatch.setattr(stats, "bot_id", lambda: ME)

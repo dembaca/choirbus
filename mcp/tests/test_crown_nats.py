@@ -18,7 +18,7 @@ from fakes import BOT, WORK, FakeBus
 from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's own name, unused here
 from test_nats_port import FakeNats, make
 
-from choirbus import a2a, compose, crownlog, debug, lease, natsbus, nobot, owners, receipt, server, usage, identity
+from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, usage
 from choirbus.buserror import BusRuntimeError
 from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
 from choirbus.nats_port import NatsPort
@@ -110,7 +110,6 @@ class World:
         fake.server_now = 1_000_000.0
         self.inner.registrar.session = None  # no bot is registered (ADR-032): the key is the NATS name
         self.inner.token = None
-        nobot.hold(self.port)
         self.inner.channel = HOME
         bot(self.inner, BOT, "agent-me", 1000, tag=TAG[NAME_ME])
         lease.use_nats(HOME, self.port)
@@ -845,6 +844,7 @@ async def test_compose_registers_a_home_it_could_not_build_a_port_for(
 
 async def test_bus_info_says_so_when_the_crown_is_not_reachable(
         monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)  # on the bus (ADR-032)
     inner = make(bus=False)[1]
     lease.use_nats(HOME, None, "no login")
 

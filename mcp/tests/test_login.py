@@ -16,7 +16,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fakes import FakeChat
 
-from choirbus import keystore, login, login_notice
+from choirbus import identity, keystore, login, login_notice
 
 ISSUER = "https://kc.example.test/realms/bus"
 SECRETS = ("access-secret", "refresh-secret")
@@ -763,10 +763,8 @@ def _check_current():
 async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeypatch, tmp_path):
     """RT-6.34, piece 14c-3: the DM and the ask stay while a bot is there (main's tests
     above); a session that decided to hold no bot has neither, the machine only."""
-    from choirbus import nobot
     _login_env(monkeypatch, tmp_path)
-    nobot.reset()
-    nobot.hold(FakeChat())
+    identity.reset()
     try:
         lg = login.start(lambda: asyncio.sleep(0, None))
         assert isinstance(lg, asyncio.Task)
@@ -775,7 +773,7 @@ async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeyp
         assert isinstance(current._notifier, login_notice.Shown)
     finally:
         login.stop()
-        nobot.reset()
+        identity.reset()
 
 
 class _NoBotChat(FakeChat):
