@@ -39,19 +39,18 @@ export const INIT_TEXT = "Usable once choirbus-trust init exists on the host (re
 function OwnerKeyStep({ api, homes, anchor }: { api: ConsoleApi; homes: string[]; anchor: string }) {
   const [home, setHome] = useState(homes[0] ?? "")
   const [host, setHost] = useState("")
-  const [named, setNamed] = useState(anchor)
   const [code, setCode] = useState("")
   const [label, setLabel] = useState("this browser")
   const [again, setAgain] = useState(true)
   const [state, setState] = useState<string | null>(null)
   const have = loadKey(anchor)
   const reuse = have !== null && again
-  const ok = HOME_NAME.test(home) && host.trim() !== "" && named.trim() !== "" && code.replace(/[\s-]/g, "").length === 16
+  const ok = HOME_NAME.test(home) && host.trim() !== "" && code.replace(/[\s-]/g, "").length === 16
   const go = async (): Promise<void> => {
     setState("Waiting for your passkey…")
     try {
       const key: StoredKey = reuse && have ? have : await createKey(location.hostname, anchor, label.trim() || "this browser")
-      const raw = await ownerKeyEnvelope({ anchor: named.trim(), host: host.trim(), key, code, rp: location.hostname,
+      const raw = await ownerKeyEnvelope({ anchor, host: host.trim(), key, code, rp: location.hostname,
         origin: location.origin, now: nowSec() })
       await api.trustSend({ home, side: "owner", envelope: text(raw) })
       if (!reuse) saveKey(anchor, key) // only after the send went out
@@ -61,10 +60,10 @@ function OwnerKeyStep({ api, homes, anchor }: { api: ConsoleApi; homes: string[]
   }
   return (
     <Step title="Your key at a host">
-      <p className="homes-note">{INIT_TEXT} Your anchor, from your login, is prefilled: it must equal what the host printed (a held or renamed name differs from the login name).</p>
+      <p className="homes-note">{INIT_TEXT} Your anchor comes from your login and cannot be edited; start the host's init with `--anchor` and this name if the host printed another.</p>
       <div className="homes-create">
         <Field label="Home"><select value={home} onChange={(e) => { setHome(e.target.value) }}>{homes.map((h) => <option key={h}>{h}</option>)}</select></Field>
-        <Field label="Your anchor"><input type="text" value={named} onChange={(e) => { setNamed(e.target.value) }} /></Field>
+        <Field label="Your anchor"><input type="text" value={anchor} readOnly /></Field>
         <Field label="Host name"><input type="text" value={host} onChange={(e) => { setHost(e.target.value) }} /></Field>
         <Field label="Code from the host"><input type="text" autoComplete="off" value={code} onChange={(e) => { setCode(e.target.value) }} /></Field>
         {!reuse && <Field label="Device label"><input type="text" value={label} onChange={(e) => { setLabel(e.target.value) }} /></Field>}
@@ -151,7 +150,7 @@ export function TrustPanel({ api, me, cards, homes, member = [] }: {
       {anchor !== "" && ready.length === 0
         ? <p className="homes-note">No agent of yours runs {TRUST_FROM} or later yet: only hosts of that release read an owner's key or an invitation.</p>
         : anchor !== "" && <><OwnerKeyStep api={api} homes={ready} anchor={anchor} /><InviteStep api={api} homes={ready} anchor={anchor} /><TrustPeople api={api} homes={ready} anchor={anchor} /></>}
-      {anchor !== "" && <><KeysStep api={api} owned={ready} member={member} anchor={anchor} /><AcceptStep api={api} anchor={anchor} /><LeaveStep api={api} homes={member} anchor={anchor} /></>}
+      {anchor !== "" && <><KeysStep api={api} owned={ready} member={member.filter((h) => !homes.includes(h))} anchor={anchor} /><AcceptStep api={api} anchor={anchor} /><LeaveStep api={api} homes={member} anchor={anchor} /></>}
       {ready.length > 0 && old.length > 0 && <p className="homes-note">Not offered for {old.join(", ")}: no agent of yours there runs {TRUST_FROM} or later.</p>}
     </>
   )

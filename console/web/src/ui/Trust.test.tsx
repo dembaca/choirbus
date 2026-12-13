@@ -44,6 +44,18 @@ describe("RT-6.52 the Manage page's trust actions", () => {
     expect(html).not.toContain("Your key at a host")
   })
 
+  it("shows the owner-key's anchor read-only, from the login", () => {
+    const on = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("a", "0.120.0")]} homes={["a"]} />)
+    expect(on).toMatch(/<input[^>]*value="ann"[^>]*readonly=""|<input[^>]*readonly=""[^>]*value="ann"/)
+  })
+
+  it("offers a home the person owns on the owner side only, not again as a member home", () => {
+    const html = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("a", "0.120.0")]} homes={["a"]} member={["a", "m"]} />)
+    const keys = html.slice(html.indexOf("Add another key"), html.indexOf("Accept an invitation"))
+    expect(keys.match(/<option[^>]*>a<\/option>/g)).toHaveLength(1)
+    expect(keys).toContain(">m</option>")
+  })
+
   it("offers another key to a member too, for their own home", () => {
     const html = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[]} homes={[]} member={["web"]} />)
     expect(html).toContain("Add another key")
