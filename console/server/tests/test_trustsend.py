@@ -177,8 +177,10 @@ async def test_a_refusal_by_nats_is_refused_or_login_stale_and_no_connection_503
     assert await post(console, body()) == (403, {"state": "refused"})
     # the window ran out between the check and the refusal: a fresh login settles it
     calls = iter([True, False])
-    monkeypatch.setattr(answers, "login_fresh", lambda auth_time, now=None: next(calls, False))
-    assert await post(console, body()) == (403, {"state": "login_stale", "login": "/login?fresh=1"})
+    with monkeypatch.context() as ctx:
+        ctx.setattr(answers, "login_fresh", lambda auth_time, now=None: next(calls, False))
+        assert await post(console, body()) == (
+            403, {"state": "login_stale", "login": "/login?fresh=1"})
     reader.out = "unavailable"
     assert await post(console, body()) == (503, {"state": "unavailable"})
     assert reader.sent == []
