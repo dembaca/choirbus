@@ -35,6 +35,7 @@ import logging
 import os
 import re
 import secrets
+import signal
 import time
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from pathlib import Path
@@ -167,6 +168,33 @@ def confirmed_file(user_id: str) -> Path:
     """Exists while this bot's session confirmed the channel (the hooks read it), under the
     session's state key (RT-6.2 step 9: the NATS name with plan B piece 2 on)."""
     return session_file.state_dir() / f"channel-{session_file.state_key(user_id)}.env"
+
+
+# The session is a channel session (server.PUSH; off again for a client that is not Claude Code).
+active = False
+_started = time.time()
+# How long an unanswered channel check keeps the hooks from asking for a listener (RT-6.12 step 1):
+# a session that never opted in must not stay deaf.
+PENDING_GRACE_SEC = 120.0
+
+
+def pending(user_id: str) -> bool:
+    """A channel session whose check has not been answered yet, within the grace: the
+    hooks neither know it has no channel nor that it has one, so they ask for no listener."""
+    return active and time.time() - _started < PENDING_GRACE_SEC and not confirmed(user_id)
+
+
+def stop_listener(user_id: str) -> None:
+    """The channel is confirmed: a background listener still waiting is of no use (RT-6.12 step 1).
+    Ends it and closes its window, as the prompt hook does when the human is back."""
+    f = session_file.state_dir() / f"listen-{session_file.state_key(user_id)}.env"
+    try:
+        pid = next((int(ln[4:]) for ln in f.read_text().splitlines() if ln.startswith("PID=") and ln[4:].isdigit()), 0)
+        if pid > 1:
+            os.kill(pid, signal.SIGTERM)
+        f.unlink()
+    except (OSError, ProcessLookupError):
+        pass
 
 
 def confirmed(user_id: str) -> bool:

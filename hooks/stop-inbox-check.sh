@@ -445,7 +445,7 @@ fi
 # BYE ends the session's part in the coordination, so it skips the window.
 # Started as a channel (RT-6.12) and confirmed by the agent,
 # the MCP server pushes messages into the session itself: nothing to listen for.
-if [[ -n "$LF" && "$LISTEN_SEC" -gt 0 && "$have_post" -eq 1 ]] && ! cb_channel_push &&
+if [[ -n "$LF" && "$LISTEN_SEC" -gt 0 && "$have_post" -eq 1 ]] && ! cb_channel_push && ! cb_channel_unsure &&
   [[ "$CB_BUS_PROJECT" == 1 ]] &&
   ! [[ "$LAST_HEAD" =~ ^BYE([^A-Za-z]|$) ]]; then
   now="$(date +%s)"
@@ -483,6 +483,7 @@ if [[ -n "$LF" && "$LISTEN_SEC" -gt 0 && "$have_post" -eq 1 ]] && ! cb_channel_p
     reason+=" as a background command (Bash with run_in_background and timeout ${bg_ms}), then finish your turn without another word."
     reason+=" It waits without using the model and wakes you when a message arrives; its output says what to do."
     reason+=" If you cannot run background commands, just finish; this check will not ask again."
+    reason+=" This is right exactly when no bus channel is confirmed for this session (channel_ok), whatever a general rule against background listeners says."
     banner="$CB_LISTENING Listening on the bus until $(cb_epoch_hhmm "$LISTEN_UNTIL") in the background ($(( (remaining + 59) / 60 )) min) · your next prompt ends it"
     if note="$(update_note)"; then banner+=$'\n'"$note"; fi
     block "$reason" "$banner" listen

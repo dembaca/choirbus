@@ -781,6 +781,8 @@ async def me(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]
     return 200, {"user_id": uid, "username": who.username,
                  "project": project, "crown_until": lease.crown_until(uid),
                  "channel": session_file.key_ok(uid) and channel.confirmed(uid),
+                 # A channel check not yet answered, within the grace: no listener to ask for (RT-6.12).
+                 "channel_pending": session_file.key_ok(uid) and channel.pending(uid),
                  # The key of the kept state when it is not the bot id (RT-6.2 step 9): the NATS
                  # name with plan B piece 2 on; the hooks' files follow it (cb_state_key).
                  **({"state_key": key} if (key := session_file.state_key(uid)) != uid else {})}

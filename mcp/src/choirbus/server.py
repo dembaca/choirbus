@@ -540,7 +540,7 @@ HOST_MANAGED = bool(config.env("CB_MM_BOT_TOKEN"))
 SANDBOX = corral_sandbox()
 # The human started Claude Code with this server as a channel (RT-6.12): bus
 # events are pushed into the session instead of waited for.
-PUSH = channel.enabled()
+PUSH = channel.active = channel.enabled()
 # Its tool permission prompts go by DM to the responsible human as well, who
 # may answer there instead of in the terminal (RT-6.13).
 RELAY = PUSH and permission.relayed()
@@ -3798,6 +3798,7 @@ async def channel_ok(code: str) -> str:
     if uid:
         _confirmed = channel.confirmed_file(uid)
         session_file.write_private(_confirmed, f"CONFIRMED={int(time.time())}\n")
+        channel.stop_listener(uid)  # the push replaces it (RT-6.12 step 1)
     return _out("channel_ok", {"ok": True, **_announce_reminder(uid)})
 
 
@@ -4261,7 +4262,7 @@ def _leave_channel_mode(client: str) -> None:
         return
     log.warning("client %s is not Claude Code: CB_CHANNEL_PUSH ignored, no channel push",
                 client or "(unnamed)")
-    PUSH = RELAY = False
+    PUSH = RELAY = channel.active = False
     mcp._lowlevel_server.instructions = _instructions()
     try:
         mcp.remove_tool("channel_ok")
