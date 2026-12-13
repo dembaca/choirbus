@@ -68,6 +68,9 @@ class _Chat(FakeChat):
         self.reads.append(MEMBERS + user_id)
         return user_id in self.users
 
+    async def whereabouts(self, channel_id: str, name: str) -> str | None:
+        return getattr(self, "where", {}).get(name)
+
     async def post(self, message, *, channel_id=None, root_id=None, props=None, file_ids=()):
         if self.fail:
             raise RuntimeError("down")
@@ -412,3 +415,41 @@ async def test_a_client_without_whereabouts_leaves_a_nats_name_alone():
 
     assert await departed._present(Plain({}), WORK, [name]) == []
     assert await departed.elsewhere(Plain({}), WORK, [name]) == []
+
+
+NATS_FAR = "agent-" + "b" * 25  # a NATS name (no Mattermost account), fresh in another home
+
+
+@pytest.mark.asyncio
+async def test_a_nats_agent_elsewhere_is_told_once_per_thread(bus):
+    """RT-6.21 step 4 on the NATS side: a NATS name that is fresh but no member of this home is
+    told once per thread, with the event's `not_here`; a later mention in the thread adds no
+    second answer, a new thread does."""
+    _crown()
+    bus.client.where = {NATS_FAR: "elsewhere"}
+    e = await bus.arrive("q" * 26, f"@{NATS_FAR} wäre das")
+    assert e.not_here.startswith(NATS_FAR) and not e.departed
+    [reply] = bus.posted
+    assert reply["root_id"] == "q" * 26 and f"{NATS_FAR} is not in ~proj" in reply["message"]
+    e = await bus.arrive("r" * 26, f"@{NATS_FAR} again?", root="q" * 26)
+    assert e.not_here and len(bus.posted) == 1
+    await bus.arrive("s" * 26, f"@{NATS_FAR}?")
+    assert len(bus.posted) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gated", ["", "untrusted"])
+async def test_the_answering_crown_types_in_the_thread_for_a_nats_agent(bus, monkeypatch, gated):
+    """RT-6.21 step 5, RT-6.5: the post is now the coordinator's task, so it shows typing in that
+    thread; a gated post is no task."""
+    _crown()
+    bus.client.where = {NATS_FAR: "elsewhere"}
+    bus.events.connected = True
+    monkeypatch.setattr(server, "_get_inbox", lambda: bus.inbox)
+    e = await bus.arrive("r" * 26, f"@{NATS_FAR} wäre das", root="q" * 26)
+    e.gated = gated
+    await server._typing_for_task([e], await server._event_items([e]))
+    await asyncio.sleep(0)
+    bus.inbox.stop_typing()
+    assert bus.events.typed[:2] == ([] if gated else [{"channel_id": PROJ, "parent_id": "q" * 26},
+                                                      {"channel_id": PROJ, "parent_id": ""}])
