@@ -42,21 +42,35 @@ cp /in/{{ .file }} /out/{{ .file }} && chmod 0400 /out/{{ .file }}
 {{- define "choirbus.env" -}}
 {{- if . }}
 {{- range $name, $value := . }}
-- name: {{ $name }}
+- name: {{ $name | quote }}
   value: {{ $value | toString | quote }}
 {{- end }}
 {{- end }}
 {{- end -}}
 
 {{/*
+An image reference the chart renders: pinned by digest, `...@sha256:` and 64 hex digits,
+for every image the chart puts into a pod (the services, the init container, NATS and its
+reloader, the test pods), so a tag that is pushed again cannot change what runs next to the
+seeds. Takes {ref, path}; stops the render naming the value.
+*/}}
+{{- define "choirbus.pinned" -}}
+{{- if not (regexMatch "@sha256:[0-9a-f]{64}$" (toString .ref)) -}}
+{{- fail (printf "%s: an image must be pinned by digest, ending in @sha256: and 64 hex digits; got %q" .path (toString .ref)) -}}
+{{- end -}}
+{{- .ref -}}
+{{- end -}}
+
+{{/*
 The image of a component: repository@digest. A digest that is still the marker of the
-pack step (publish.yml writes the real one, ADR-033 point 9) stops the render.
+pack step (publish.yml writes the real one, ADR-033 point 9) stops the render; any other
+digest must be sha256 with 64 hex digits (choirbus.pinned).
 */}}
 {{- define "choirbus.image" -}}
 {{- if contains "@@" .digest -}}
 {{- fail (printf "%s: the image digest is still a marker; set it (--set %s.image.digest=sha256:...) or install the published chart" .path .path) -}}
 {{- end -}}
-{{- printf "%s@%s" .repository .digest -}}
+{{- include "choirbus.pinned" (dict "ref" (printf "%s@%s" .repository .digest) "path" (printf "%s.image" .path)) -}}
 {{- end -}}
 
 {{/*
@@ -67,6 +81,7 @@ extraEnv cannot set a name the chart owns, whether or not this run renders it: t
 {{- $owned := .owned -}}
 {{- $path := .path -}}
 {{- range $k, $_ := .extra }}
+{{- if not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" $k) }}{{ fail (printf "%s.extraEnv: %q is not an environment variable name" $path $k) }}{{ end }}
 {{- if has $k $owned }}{{ fail (printf "%s.extraEnv: %s is set by the chart" $path $k) }}{{ end }}
 {{- end }}
 {{- end -}}
