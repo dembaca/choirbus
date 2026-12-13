@@ -296,11 +296,61 @@ class MmChat(FakeChat):
     HTTP any more (no host talks to Mattermost since 0.118.0, ADR-032)."""
 
     permalink_base = ""
-    work_channel_name = "agents"
 
     def __init__(self, fake: FakeMattermost) -> None:
-        super().__init__(uid=ME, username="agent-test", channel="agents")
+        super().__init__(uid=ME, username="agent-test", channel="agents",
+                         people={OWNER: "dembaca", "k" * 26: "kollegin"})
         self.fake = fake
+
+    @property
+    def work_channel_name(self) -> str:  # type: ignore[override]
+        """The first of the session's homes, as the port names its work channel."""
+        return (os.environ.get("CB_AGENT_HOMES", "").split(",")[0].strip() or "agents")
+
+    @property
+    def channel(self) -> str:  # type: ignore[override]
+        return self.work_channel_name
+
+    @channel.setter
+    def channel(self, _value: str) -> None:
+        pass
+
+    @property
+    def bot_id(self) -> str:
+        return ME
+
+    async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
+        """The other agents of the fake are owned by its person account (the first non-bot user);
+        my own bot's owner is not readable (the owner split then stays on, ADR-016)."""
+        if user_id == ME:
+            return None
+        return next((u["username"] for u in self.fake.users if u.get("is_bot") is False), None)
+
+    async def trusted_humans(self) -> dict[str, str]:
+        """The run's CB_MM_TRUSTED_HUMAN_USER_IDS, by the names the fake knows."""
+        ids = [i.strip() for i in os.environ.get("CB_MM_TRUSTED_HUMAN_USER_IDS", "").split(",") if i.strip()]
+        return {i: (self._account(i) or {}).get("username") or self.people.get(i, i) for i in ids}
+
+    def _account(self, uid: str) -> dict | None:
+        return next((u for u in self.fake.users if u["id"] == uid), None)
+
+    async def agents(self, user_ids: set[str]) -> set[str]:
+        """The accounts the fake knows as bots (a roster agent has no is_bot key: a bot)."""
+        return {i for i in user_ids if (u := self._account(i)) is not None and u.get("is_bot", True)}
+
+    async def usernames(self, user_ids: set[str]) -> dict[str, str]:
+        return {i: u["username"] for i in user_ids if (u := self._account(i)) is not None}
+
+    async def reactions(self, post_id: str) -> list:
+        from choirbus.mmjson import reaction_of
+        return [r if not isinstance(r, dict) else reaction_of(r) for r in self.fake.reactions.get(post_id, [])]
+
+    async def upload_file(self, channel_id: str, name: str, data: bytes):
+        from choirbus.model import FileInfo
+        info = {"id": f"{len(self.fake.uploads):0>26}", "name": name, "channel_id": channel_id,
+                "size": len(data)}
+        self.fake.uploads.append(info | {"body": data})
+        return FileInfo(id=info["id"], name=name, extension=name.rpartition(".")[2], size=len(data))
 
     @property
     def posts(self) -> list:  # type: ignore[override]
@@ -311,10 +361,34 @@ class MmChat(FakeChat):
         pass
 
     async def work_channel_id(self) -> str:
-        return CHANNEL
+        """The home: the project channel when the run names one (CB_MM_PROJECT_CHANNEL_ID), else the lobby."""
+        return os.environ.get("CB_MM_PROJECT_CHANNEL_ID") or CHANNEL
 
     async def close(self) -> None:
         return None
+
+    async def get_channel_id(self, channel_name: str | None = None,
+                             team_name: str | None = None) -> str:
+        """As the fake Mattermost answered by name: missing names are NotFound, guest-* is the guest
+        channel, proj* the project channel, any other the work channel."""
+        from choirbus.model import NotFound
+
+        name = channel_name or ""
+        if name in self.fake.missing:
+            raise NotFound(f"no channel {name}")
+        if name == self.work_channel_name:
+            return CHANNEL
+        if name.startswith("guest"):
+            return GUEST
+        return PROJECT if name.startswith("proj") else CHANNEL
+
+    async def join_channel(self, channel_name: str) -> str:
+        return await self.get_channel_id(channel_name)
+
+    async def guest_channel_ids(self) -> set[str]:
+        """The bot's other channels (RT-6.22): those it is a member of beyond the home and the lobby."""
+        return {c["id"] for c in self.fake.channels
+                if c["id"] not in (CHANNEL, PROJECT) and c.get("type", "O") in ("O", "P")}
 
     async def channel_posts(self, channel_id: str, *, per_page: int | None = None,
                             since_ms: int | None = None) -> list:
@@ -329,14 +403,26 @@ class MmChat(FakeChat):
         return Thread(post_id, posts=tuple(p for p in every if post_id in (p.id, p.root_id)))
 
     async def member_channels(self) -> list[UnreadChannel]:
-        counts = {m["channel_id"]: m for m in self.fake.members}
-        return [UnreadChannel(c["id"], c.get("type", "O"), last_post_at=c.get("last_post_at", 0),
-                              pending=counts.get(c["id"], {}).get("mention_count", 0),
-                              unread=counts.get(c["id"], {}).get("msg_count", 0))
-                for c in self.fake.channels]
+        """As the old adapter counted them: a DM or group counts unread messages (total minus
+        the member's msg_count), elsewhere mentions."""
+        by_id = {c["id"]: c for c in self.fake.channels}
+        out: list[UnreadChannel] = []
+        for member in self.fake.members:
+            cid = member.get("channel_id")
+            if not cid:
+                continue
+            channel = by_id.get(cid) or {}
+            ctype = channel.get("type") or "O"
+            unread = (channel.get("total_msg_count") or 0) - (member.get("msg_count") or 0)
+            pending = unread if ctype in ("D", "G") else member.get("mention_count") or 0
+            out.append(UnreadChannel(channel_id=cid, channel_type=ctype,
+                                     last_post_at=int(channel.get("last_post_at") or 0),
+                                     pending=max(pending, 0), unread=max(unread, 0),
+                                     name=channel.get("name") or ""))
+        return out
 
     async def channel_users(self, channel_id: str) -> list[ChannelUser]:
-        return [ChannelUser(id=u["id"], username=u["username"], create_at=u["create_at"],
+        return [ChannelUser(id=u["id"], username=u["username"], create_at=u.get("create_at", 0),
                             deleted=bool(u.get("delete_at")),
                             custom_status=json.loads(u["props"]["customStatus"]) if u.get("props") else {})
                 for u in self.fake.users]
@@ -352,10 +438,6 @@ class MmChat(FakeChat):
             body["file_ids"] = list(file_ids)
         self.fake.writes.append(("POST", "/api/v4/posts", body))
         return post_of({"id": "n" * 26, "user_id": ME, "create_at": 5000, **body})
-
-    async def reactions(self, post_id: str) -> list:
-        return await super().reactions(post_id) or [
-            r for r in self.fake.reactions.get(post_id, []) if False]
 
 
 @contextlib.contextmanager
@@ -376,7 +458,10 @@ def hook_api(env: dict[str, str], *, write_file: bool = False):
     try:
         # As the server builds it (#255): the wrapper keeps the bus's own-post
         # record, which the harness reads back after a CLI post.
-        client = compose.Remembered(MmChat(ACTIVE[-1])) if ACTIVE else None  # type: ignore[arg-type]
+        # no token or no chat URL in the run's environment: a session without a bus (RT-6.4)
+        up = (ACTIVE and os.environ.get("CB_MM_BOT_TOKEN")
+              and os.environ.get("CB_MM_CHAT_URL") == ACTIVE[-1].url)  # a dead URL: the bus is out
+        client = compose.Remembered(MmChat(ACTIVE[-1])) if up else None  # type: ignore[arg-type]
     except RuntimeError:
         client = None
 
