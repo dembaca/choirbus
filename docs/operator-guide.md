@@ -917,8 +917,10 @@ steps in this order; each says how to check it.
    record (`<presence>.identity.<anchor>.v1`) and the anchor record (`<presence>.anchor.<anchor>.v1`).
    - Add `presence.identity.*.v1` and `presence.anchor.*.v1` to the publish list of the NATS user the
      login service connects as (`presence` is the example's prefix: use your own), and reload the server.
-     **Keep** `presence.account.mattermost.*` until the bridge and the hosts run 0.118.0, since a rollback
-     to 0.117.0 needs them; remove them after that.
+     **Keep** the two subjects of 0.117.x, `presence.account.mattermost.*.v1` and
+     `presence.account.mattermost.*.auth.v1` (or `presence.account.mattermost.>`, which covers both; a
+     single `presence.account.mattermost.*` matches neither, since `*` is one token), until the bridge
+     and the hosts run 0.118.0, since a rollback to 0.117.0 needs them; remove them after that.
    - **Without the rights every agent login is refused** (`identity record: not stored: context deadline
      exceeded`, and the NATS server logs `Permissions Violation for Publish to "presence.anchor.<anchor>.v1"`).
      The lab's first rollout of 0.118.0 failed on exactly this and was rolled back (#918).
