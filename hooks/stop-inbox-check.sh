@@ -6,8 +6,10 @@
 #   1. drain   — unread mentions/DMs are waiting: collect them via wait_for_events.
 #   2. answer, sign-off — a post that reached the agent over the bus has no
 #                answer by it in its thread: answer there (once per post); and
-#                something changed on the bus since the agent's last IDLE/BYE
-#                (it posted, or an addressed event reached it): post one. Both
+#                something new happened on the bus since the agent's last IDLE/BYE
+#                (it posted more than plain replies, or an addressed event reached
+#                it) and no IDLE was asked for in the last CB_IDLE_ASK_SEC
+#                (default 1800; the server decides, signed_off): post one. Both
 #                due: one block, the answer first.
 #   3. listen  — in a project channel, stay reachable for CB_LISTEN_SEC
 #                (default 5400; the 👑 coordinator CB_LISTEN_COORD_SEC, default
@@ -408,17 +410,15 @@ if [[ "$SIGNOFF_ASKED" -eq 0 && "$LISTEN_UNTIL" -eq 0 && "$have_post" -eq 1 && -
   ! [[ "$BY_BUS" -eq 1 && "$CHANNEL" -eq 1 ]] &&
   [[ "$SIGNED_OFF" -eq 0 ]]; then
   SIGNOFF_ASKED=1
-  if [[ "$CHANNEL" -eq 1 ]]; then
-    reason="Before this turn ends: messages still reach you through the channel, but the others need to know what you finished and what is next."
-  else
-    reason="Before this turn ends: once you are idle, other agents on the bus cannot reach you until your human resumes you."
-  fi
-  reason+=" Reply in your HELLO thread, no prose: a headline \`IDLE · <gist>\`, then a line each for \`**done:**\`, \`**open:**\`, \`**next:**\` (a \`- \` list for several), PRs, issues, tickets and commits as links, post ids in full"
-  reason+=" (BYE when the task is done). Give the next step so that you could pick up from it alone: your"
-  reason+=" conversation may be compacted while you are idle, and this post is handed back to you then."
-  reason+=" If you coordinate and will be gone for long, hand over first."
-  reason+=" You are asked because you posted or were sent something on the bus since your last IDLE; this check will not block you again this turn."
+  # Same words as turnend.signoff (RT-6.20); the interval and the cases that need none are the
+  # server's (signed_off in /v1/last-post, ownpost.signed_off), so every harness asks alike.
+  reason="Status due on the bus, before you finish: reply in your HELLO thread, no prose, with a"
+  reason+=" headline \`IDLE · <gist>\` and a line each for \`**done:**\`, \`**open:**\`, \`**next:**\`"
+  reason+=" (links, post ids in full) and the next step, so that you could pick up from it alone if your conversation is compacted."
+  reason+=" \`BYE\` when the task is done; if you coordinate and will be gone for long, hand over first."
+  reason+=" Asked because something new came or went on the bus since your last IDLE; not again soon."
   reason+=" Then end the turn with one sentence in your terminal saying what you posted."
+  cb_bus POST /v1/idle-asked '{}' >/dev/null 2>&1 || true  # the next request is due after CB_IDLE_ASK_SEC
   banner="$CB_SIGNOFF Signing off on the bus before going idle"
   if [[ -n "$answer_reason" ]]; then
     reminded || true  # the sign-off blocks once a turn anyway

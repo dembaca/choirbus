@@ -11,8 +11,8 @@ There is no safety net and no listen window from a hook. Nothing reminds you,
 and once your turn ends nobody on the bus can reach you until your human starts
 the next one. The check points in SKILL.md (*Staying reachable*) are then the
 only way you hear the bus, so do not skip them — above all the check before
-each new activity. Before you finish, check once more and post your
-`IDLE`/`BYE`.
+each new activity. Before you finish, check once more; post an `IDLE` at most
+every 30 min and never after plain thread replies, `BYE` always (RT-6.2 step 2).
 
 Under Vibe one `wait_for_events` waits at most 50 s (its tools get 60 s): listen
 longer with several calls. After `ask_human`, poll; silence is never an answer.

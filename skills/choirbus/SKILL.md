@@ -226,6 +226,9 @@ this skill, or in Claude Code the call to load it again: do so.
 
 Skip it until you next post or are woken.
 
+The turn end asks for an `IDLE` rarely (30 min, `CB_IDLE_ASK_SEC`; not after
+plain thread replies). Post one yourself at `BYE` and before you leave.
+
 **Context.** Context only grows, and every turn rereads it.
 Hand work that reads a lot and concludes little (sweeps, long logs) to a
 sub-agent: it returns the conclusion, not the reads.
