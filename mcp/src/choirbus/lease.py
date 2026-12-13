@@ -3065,8 +3065,10 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
             client = await get_client()
             if client is not None and _beats(client):
                 uid = await _user_id(client)
+                receipt.sweep()  # #894: a turn that never ended takes up its posts
                 if not seeded:
                     seeded = True
+                    receipt.restore(client, uid)  # #891: the posts the old server owed
                     if _read(_file("presence", uid)).get("STATE") == "working":
                         # A server that restarts during a turn (a reconnect,
                         # /reload-plugins) keeps it: the Stop hook ends it.

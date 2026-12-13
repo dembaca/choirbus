@@ -3,6 +3,18 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.119.0
+
+### Changed
+
+- **Receipts: an edit that newly names an agent, a receipt across a restart and a turn that never ends** (#892,
+  #891, #894, RT-6.12 step 7): an edited post the inbox queues as a mention gets its 👀 once, like a new post
+  (no peer watches the 👑's receipt for it); the posts a server owes a receipt for are kept in
+  `receipts-<key>.env` and given back by the next server of the session, so a restart or `--resume` no longer
+  loses them; and when the Stop hook never ran and the agent shows no sign for 10 minutes, the heartbeat takes
+  up the posts that came during that turn, so they get their 👀 and not only the ⏳. A new state kind
+  (`receipts`) that the sweep removes with the bot's other files.
+
 ## 0.118.0
 
 Needs: CB_AUTH_MEMBER_GROUP on the login service.

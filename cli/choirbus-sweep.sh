@@ -112,7 +112,7 @@ is_live() {
 # sender per bot takes (session_file.lock_key: the reminders, the ask queue, the
 # stats part). A counter move a kill interrupted leaves its claim on the source
 # side, stats-<uid>.jsonl.moving-<pid> (RT-6.2 step 9): the bot's file too.
-STATE_RE='^(askmode|asks|channel|coord|gate|last|listen|nonce|notice|presence|read|remind|stall|theft|threads|turn|unanswered|update)-[a-z0-9]{26}\.env$|^(asks|remind|stats)-[a-z0-9]{26}\.lock$|^stats-[a-z0-9]{26}\.jsonl(\.moving-[0-9]+)?$|^(permission|crown)-[a-z0-9]{26}\.log$'
+STATE_RE='^(askmode|asks|channel|coord|gate|last|listen|nonce|notice|presence|read|receipts|remind|stall|theft|threads|turn|unanswered|update)-[a-z0-9]{26}\.env$|^(asks|remind|stats)-[a-z0-9]{26}\.lock$|^stats-[a-z0-9]{26}\.jsonl(\.moving-[0-9]+)?$|^(permission|crown)-[a-z0-9]{26}\.log$'
 # The MCP server's hook API endpoint (RT-6.17, endpoint-[sid-]<key>.env): no
 # session and no token. A server removes its own at exit; one left by a crash
 # names a port nobody listens on, and the hooks stay quiet. Section 3 removes
