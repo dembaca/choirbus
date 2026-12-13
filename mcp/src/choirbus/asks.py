@@ -448,6 +448,16 @@ def expired(uid: str, post_id: str, at: float = 0, *, thread: bool = False) -> b
     return bool(hits) and all(when - t >= APPROVAL_SEC for t in hits)
 
 
+def approval_open(uid: str, post_id: str, *, thread: bool = False) -> bool:
+    """Whether `post_id` is an open ask of this bot that asks for an approval (not a question,
+    RT-6.25), or, with thread, whether the thread with that root holds one: the asks an
+    unsigned answer approves nothing of on a pinned host (ADR-022 point 5, RT-6.52)."""
+    asks, _, whom = _read_all(uid)
+    ks = kinds(uid)
+    return any(ks.get(pid) != "question" for pid in asks
+               if pid in whom and (pid == post_id or (thread and whom[pid].split(" ")[1:] == [post_id])))
+
+
 def answered(uid: str, post_id: str, at: float = 0, *, thread: bool = False,
              chosen: str = "") -> tuple[str, int] | None:
     """A trusted human's answer at `at` (default now) to an ask_human ask: with

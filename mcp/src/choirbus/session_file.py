@@ -359,7 +359,7 @@ _nats_name: tuple[str, str] | None = None
 # process's channel confirmation, moved by latch), nonce- (an input of the name itself, so it
 # stays keyed by the bot id) and the files of one turn the hooks keep (listen-, update-, turn-).
 STATE_KINDS = ("last", "threads", "unanswered", "asks", "read", "remind", "gate", "stall", "notice", "theft",
-               "askmode", "presence", "coord", "stats.jsonl", "crown.log", "permission.log")
+               "askmode", "presence", "coord", "receipts", "stats.jsonl", "crown.log", "permission.log")
 # Moved, not copied: the counters, so no part publishes them twice (RT-6.9 step 2).
 MOVED_KINDS = frozenset({"stats.jsonl"})
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
-import type { AgentCard, AgentsBy, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, Operator } from "../api/types"
+import type { AgentCard, AgentsBy, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import "./Homes.css"
 
@@ -483,6 +483,27 @@ export function agentCounts(cards: AgentCard[] | undefined): ((home: string) => 
   return (home) => by.get(bare(home)) ?? 0
 }
 
+/** The homes she belongs to without owning them (#927): name, owner and state, read-only. */
+export function MemberHomes({ member, names }: { member: MemberHome[]; names: Record<string, string> }) {
+  if (member.length === 0) return null
+  return (
+    <section className="homes-card" aria-label="Homes you belong to">
+      <div className="homes-card__head">
+        <div className="homes-card__title"><h2>Homes you belong to</h2></div>
+      </div>
+      <ul className="homes-list">
+        {member.map((m) => (
+          <li key={m.name} className="homes-row">
+            <span className="homes-row__name">{m.name}</span>
+            <span className="homes-note">owner {names[m.owner] ?? "unknown"}</span>
+            {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 /** The "Your homes" card: the count line, "New home" (gone while creating is off, held back at
  * the limit), the create form behind it, and the rows. No hooks. */
 export function YourHomes({ data, newOpen, onNew, form, children }: {
@@ -527,6 +548,8 @@ function HomesPage({ api, me, cards, onAddAgent }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void
 }) {
   const on = me.homes !== false
+  // Administration has no action for anyone but the operators (#927): no tab for the others
+  const operator = me.operator !== false
   const [data, setData] = useState<HomesAnswer | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
@@ -572,15 +595,15 @@ function HomesPage({ api, me, cards, onAddAgent }: {
         <div className="page-head__title">
           <h1>Homes</h1>
           <span className="page-head__sub">
-            {tab === "yours" ? "your homes, the offers to you, and how to add agents" : "what an administrator may do, and nothing more"}
+            {tab === "yours" ? "your homes, the homes you belong to, the offers to you, and how to add agents" : "what an administrator may do, and nothing more"}
           </span>
         </div>
-        {on && <Tabs tab={tab} onTab={setTab} />}
+        {on && operator && <Tabs tab={tab} onTab={setTab} />}
         {on && onAddAgent && (
           <button type="button" className="homes-primary" aria-label="Add agent" onClick={() => { onAddAgent("") }}>Add agent</button>
         )}
       </div>
-      {!on ? <p className="homes-note">{OFF_TEXT}</p> : tab === "administration" ? <div className="homes"><AdminLater /></div> : (
+      {!on ? <p className="homes-note">{OFF_TEXT}</p> : tab === "administration" && operator ? <div className="homes"><AdminLater /></div> : (
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
@@ -600,6 +623,7 @@ function HomesPage({ api, me, cards, onAddAgent }: {
               </HomeRow>
             ))}
           </YourHomes>
+          {data?.member && <MemberHomes member={data.member} names={data.names} />}
           <p className="homes-note">{ROOM_TEXT}</p>
         </div>
       )}

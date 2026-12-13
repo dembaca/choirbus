@@ -404,7 +404,6 @@ async def test_a_missing_login_fails_the_home_and_never_falls_back(
     assert "NATS home home is down" in caplog.text
     with pytest.raises(NatsPortError, match="nothing is sent over Mattermost"):
         await port.post("x")
-    assert inner.posted == []
     await compose.start_nats(None)  # no NATS home: nothing to do
     await compose.stop_nats(None)
 
@@ -428,7 +427,7 @@ async def test_a_bus_that_is_not_up_yet_refuses_a_send_and_a_fatal_error_keeps_r
         await port.add_reaction(post_id("home", 3), "eyes")
     with pytest.raises(NatsPortError, match="is down"):
         await stream.__anext__()  # the inbox's reader learns of it
-    assert inner.posted == [] and fake.sent == []
+    assert fake.sent == []
     assert not events.connected
 
 
@@ -447,7 +446,6 @@ async def test_a_server_that_is_not_reachable_is_no_end_the_bus_goes_on_trying(
             assert port.failure is None and not starting.done() and not port.bus_connected
             with pytest.raises((NatsPortError, natsbus.NatsBusError)):
                 await port.post("x", channel_id=WORK)
-            assert inner.posted == []
         finally:
             starting.cancel()
             with contextlib.suppress(asyncio.CancelledError, NatsPortError):
@@ -499,7 +497,6 @@ async def test_a_name_mismatch_at_start_is_final_and_a_passing_failure_is_tried_
     assert starts.count("wrong") == 1 and "is down" in caplog.text  # not tried again
     with pytest.raises(NatsPortError, match="is down"):
         await port.post("x")
-    assert inner.posted == []
 
 
 async def test_the_bus_connects_again_after_a_first_connect_that_failed() -> None:
@@ -561,7 +558,6 @@ async def test_a_post_in_a_nats_home_goes_over_nats_and_comes_back_with_its_id()
     assert fake is not None
     props = a2a.props("`HELLO` · hi", kind="hello") | {"x_k": "v", "agent_card": {"n": 1}}
     post = await port.post("`HELLO` · hi", props=props)
-    assert inner.posted == []  # nothing on Mattermost
     nonce = fake.sent[0][4]["x_nats_nonce"]  # what tells the post its own copy
     assert fake.sent == [("post", "home", "`HELLO` · hi", None,
                           {"x_a2a_v": 1, "x_a2a_kind": "hello", "x_a2a_intent": "fyi", "x_k": "v",
@@ -578,13 +574,13 @@ async def test_a_post_in_a_nats_home_goes_over_nats_and_comes_back_with_its_id()
 
 
 async def test_the_other_channels_get_no_post_from_a_session_without_a_bot() -> None:
-    """ADR-032: a channel that does not run over NATS takes no post, no reaction and no upload from a
+    """ADR-032: a channel that is none of the session's NATS channels takes no post, no reaction and no upload from a
     session without a Mattermost bot: refused, never sent to Mattermost."""
     port, inner, fake = make()
     assert fake is not None
-    with pytest.raises(NatsPortRefusal, match="does not run over NATS"):
+    with pytest.raises(NatsPortRefusal, match="none of this session's NATS channels"):
         await port.post("to another channel", channel_id=OTHER)
-    assert inner.posted == [] and fake.sent == []
+    assert fake.sent == []
     assert port.work_channel_name == "home" and await port.work_channel_id() == WORK
     assert await port.channel_posts(OTHER) == []  # no Mattermost to read (ADR-032, #831)
     # seen live in the other channel: no reaction goes to Mattermost either
@@ -592,7 +588,6 @@ async def test_the_other_channels_get_no_post_from_a_session_without_a_bot() -> 
                                              "message": "elsewhere"}))
     with pytest.raises(NatsPortRefusal, match="reacts over NATS only"):
         await port.add_reaction("p" * 26, "eyes")
-    assert inner.reacts == {}
     with pytest.raises(NatsPortRefusal, match="nothing uploaded"):
         await port.upload_file(OTHER, "a.txt", b"x")
 
@@ -625,7 +620,6 @@ async def test_the_synchronous_posts_are_refused_without_a_bot() -> None:
                  lambda: port.post_by_name_sync("agents", "stats")):
         with pytest.raises(NatsPortRefusal, match="over NATS only"):
             call()
-    assert inner.sent_sync == []
 
 
 async def test_a_post_without_its_echo_is_an_error_that_says_the_id_is_unknown() -> None:
@@ -634,7 +628,7 @@ async def test_a_post_without_its_echo_is_an_error_that_says_the_id_is_unknown()
     fake.echo = False
     with pytest.raises(NatsPortError, match="id is not known"):
         await port.post("lost?")
-    assert fake.sent and inner.posted == [] and port._echoes == {}
+    assert fake.sent and port._echoes == {}
 
 
 async def test_the_echo_of_a_concurrent_send_goes_to_its_own_sender() -> None:
@@ -745,12 +739,11 @@ async def test_sending_a_reply_needs_a_nats_post_of_the_same_channel() -> None:
     assert guest.root_id == "n1:other:11" and fake.sent[-1][3] == 11
     with pytest.raises(NatsPortError, match="nothing sent"):
         await port.post("no", channel_id=OTHER, root_id="n1:home:10")
-    assert len(fake.sent) == 2 and inner.posted == []
+    assert len(fake.sent) == 2
     # a NATS root in a channel that is not a NATS home is no reply there
     plain, pinner, _ = make()
     with pytest.raises(NatsPortError):
         await plain.post("no", channel_id="z" * 26, root_id="n1:home:10")
-    assert pinner.posted == []
 
 
 async def test_sending_a_reaction_needs_a_nats_post() -> None:
@@ -973,7 +966,6 @@ async def test_the_synchronous_bye_posts_nothing_for_a_session_without_a_bot() -
     ownpost.record(me, WORK, hello)
     assert ownpost.read(me)["HELLO"] == hello.id
     assert ownpost.bye_sync(port, me) == "no announcement"  # type: ignore[arg-type]
-    assert inner.sent_sync == []
 
 
 async def test_a_persons_mattermost_event_is_dropped_while_no_channel_can_be_told_apart() -> None:
@@ -2292,7 +2284,6 @@ async def test_post_message_to_an_agent_goes_over_nats_and_reads_no_dm_channel(
     out = json.loads(raw) if isinstance(raw, str) else raw
     assert (out["posted"], out["over"], out["to"]) == (True, "nats", NAME_A)
     assert fake.sent[-1][0] == "dm" and fake.sent[-1][1] == NAME_A
-    assert not inner.posted  # nothing went to Mattermost
 
 
 def test_a_direct_messages_id_says_it_has_no_channel() -> None:

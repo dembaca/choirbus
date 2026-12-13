@@ -81,6 +81,11 @@ def turn(running: bool) -> None:
     _tell(True)
 
 
+def last_sign() -> float:
+    """The last sign of the agent (epoch s): a tool call, a hook, the listener's read (#894)."""
+    return _sign
+
+
 def in_turn() -> bool:
     """A turn runs: from the prompt hook's working to the Stop hook's end."""
     return _turn

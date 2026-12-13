@@ -1798,3 +1798,34 @@ func TestAPersonWhoArrivesMidSweepStaysPending(t *testing.T) {
 		t.Fatal("bob is still pending after his own sweep")
 	}
 }
+
+// #810: a home that stays without a channel warns once per text of the error, not every minute
+// (the home keeper's rule, #766); a new text warns again, and a home that carried in between
+// starts over with its error line.
+func TestAHomeThatStaysStoppedWarnsOncePerErrorText(t *testing.T) {
+	var buf syncBuf
+	clock := time.Now()
+	b := &Bridge{Log: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})),
+		Now: func() time.Time { return clock }}
+	h := &home{name: "agent-playground", stopped: true} // as a home that never carried starts
+	count := func(msg string) int { return strings.Count(buf.String(), msg) }
+	const still = "a home still does not carry people"
+	missing, other := errors.New("channel agent-playground: not found"), errors.New("mattermost 503")
+
+	for i := 0; i < 5; i++ { // five minutes of retries, the same text
+		b.guard(h, missing)
+		clock = clock.Add(time.Minute)
+	}
+	if n := count(still); n != 1 {
+		t.Fatalf("%d warnings for one error text over five minutes, want 1:\n%s", n, buf.String())
+	}
+	b.guard(h, other)
+	if n := count(still); n != 2 {
+		t.Fatalf("%d warnings after a new text, want 2:\n%s", n, buf.String())
+	}
+	h.stopped, h.loggedErr = false, "" // it carried again (catchUp's reset)
+	b.guard(h, missing)
+	if n := count("a home stopped carrying people"); n != 1 {
+		t.Fatalf("%d error lines for a home that carried and stopped, want 1:\n%s", n, buf.String())
+	}
+}

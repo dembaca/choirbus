@@ -45,7 +45,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AbstractSet, Any, Protocol
+from typing import AbstractSet, Any, Protocol, cast
 
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
@@ -523,6 +523,10 @@ class PresenceCard:
     # The capabilities the last announce named (names only, the HELLO's `can:`), bounded as
     # text (#352): the agent's own word, like `task`.
     capabilities: str | None = None
+    # Since when the agent shows no sign of life (the silence rule, RT-6.6 step 1), epoch seconds
+    # of its last sign; None while it is alive and for an older server (#848). Over NATS no
+    # status text carries the 💤 `silent`, so a peer reads it here, for the reason of a move.
+    silent: int | None = None
 
 
 CARD_USAGE_MAX = 80
@@ -647,11 +651,12 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         release=card_text(card.release, CARD_RELEASE_MAX) or None,
                         state=card_state(card.state), background=card_background(card.background),
                         hello=card_hello(card.hello),
-                        capabilities=card_text(card.capabilities, CARD_CAPABILITIES_MAX) or None)
+                        capabilities=card_text(card.capabilities, CARD_CAPABILITIES_MAX) or None,
+                        silent=card_epoch(card.silent) or None)
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
-              "state", "project", "since", "background", "hello", "capabilities")
+              "state", "project", "since", "background", "hello", "capabilities", "silent")
 # What the encoder makes at most, as ASK_BODY_MAX: the stream's 4096 with a margin for headers a
 # client library may add. Past it the card's text fields go, least needed first (#352); the
 # status, the names, the switches, the counts and the times always stay.
@@ -1014,7 +1019,8 @@ ASK_RENEW_SEC = 600.0  # renewed this often, an empty record too: it states the 
 ASK_KINDS = ("approval", "question")
 # The ask's card, each part optional and sent only when the ask has it (protocol.md).
 # Bounded so that one ask with a full card fits a record (about 3.5 KB in ASCII); a record
-# that would not fit drops the newest cards first, then the newest asks (encode_ask_record).
+# that would not fit drops the newest ask's largest text, one at a time, then its answers, then
+# the newest asks (encode_ask_record).
 ASK_CONTEXT_MAX = 900  # characters, line breaks kept
 ASK_RECOMMENDATION_MAX = 900  # characters, line breaks kept
 ASK_DECISION_MAX = 400  # characters, line breaks kept: what a yes approves
@@ -1099,12 +1105,16 @@ def _clean_answers(answers: Iterable[str], chosen: str) -> tuple[tuple[str, ...]
 
 
 def _shed_card(kept: list[OpenAsk]) -> bool:
-    """One step of making a record fit: the newest ask's texts go, else the newest ask's
-    answers; False when no ask carries a card any more."""
+    """One step of making a record fit: the newest ask with a text loses its largest one as it
+    is encoded (non-ASCII escapes to up to six bytes a character, so the biggest in characters
+    is not always the biggest on the wire), marked `cut`; else the newest ask's answers go.
+    False when no ask carries a card any more (#308: one text at a time, not all four)."""
     for i in reversed(range(len(kept))):
         a = kept[i]
-        if a.context or a.recommendation or a.decision or a.where:
-            kept[i] = replace(a, context="", recommendation="", decision="", where="", cut=True)
+        texts = {k: v for k in ("context", "recommendation", "decision", "where") if (v := getattr(a, k))}
+        if texts:
+            biggest = max(texts, key=lambda k: len(_dumps(texts[k])))
+            kept[i] = replace(a, cut=True, **cast(Any, {biggest: ""}))
             return True
     for i in reversed(range(len(kept))):
         if kept[i].answers:
@@ -1262,8 +1272,9 @@ def encode_ask_record(asks: Iterable[OpenAsk], iat: int, more: int = 0, *,
     newest that do not fit are counted in `more`, as is an ask with a malformed id (neither a
     Mattermost id nor a NATS post id of `home`, ask_id_ok) or a repeated one. A `human` off HUMAN_TOKEN_RE goes as NO_OWNER, an unknown kind as approval.
     The card is cut to its bounds (ASK_TEXTS, ASK_WHERE_MAX, _clean_answers); when the record
-    would be too big, the newest asks' texts go first, then their answers, and only then the
-    newest asks themselves: every ask keeps its title before any keeps its card."""
+    would be too big, the newest ask loses its largest text as encoded, then the next, until it
+    fits (each marked `cut`), then answers, and only then the newest asks themselves: every ask
+    keeps its title before any keeps its card."""
     seen: set[str] = set()
     clean: list[OpenAsk] = []
     for a in asks:

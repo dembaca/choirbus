@@ -2129,8 +2129,8 @@ def _why_left(row: Mapping[str, Any] | None, view: CrownView | None = None, key:
     no live status → lapsed, silent → silent, 💤 → idle, reachable without the crown → yielded."""
     if (view is not None and key not in view.candidates) or (view is None and (row is None or not row["live"])):
         return "lapsed"
-    if row is not None and _SILENT_SINCE.match(str(row["text"])):
-        return "silent"
+    if row is not None and (_SILENT_SINCE.match(str(row["text"])) or row.get("silent")):
+        return "silent"  # over NATS the presence card states it (#848), no status text does
     if row is not None and not row["reachable"]:
         return "idle"
     return "claim order" if view is not None else "yielded"
@@ -2943,6 +2943,13 @@ async def usage_crossed(client: ChatPort) -> None:
         log.debug("usage band: %s", exc)
 
 
+def silent_sign(uid: str) -> int | None:
+    """The last sign of this agent while it is silent (epoch s), None while it is alive: what the
+    NATS presence card states of the silence rule (`silent`, RT-6.6 step 1, #848)."""
+    since = _silent(uid) if uid else 0.0
+    return int(since) or None
+
+
 def state_word(uid: str) -> str | None:
     """The state word of this session's status, from the presence file (a listen window that
     ran out counts as idle, as at a renewal); None before any status. What the NATS presence
@@ -3065,8 +3072,10 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
             client = await get_client()
             if client is not None and _beats(client):
                 uid = await _user_id(client)
+                receipt.sweep()  # #894: a turn that never ended takes up its posts
                 if not seeded:
                     seeded = True
+                    receipt.restore(client, uid)  # #891: the posts the old server owed
                     if _read(_file("presence", uid)).get("STATE") == "working":
                         # A server that restarts during a turn (a reconnect,
                         # /reload-plugins) keeps it: the Stop hook ends it.

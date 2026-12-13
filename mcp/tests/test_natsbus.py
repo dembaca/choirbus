@@ -2527,6 +2527,17 @@ def test_the_card_carries_the_hello_post_and_the_capabilities_bounded() -> None:
     assert decode_presence(body) == "online"
 
 
+def test_the_card_carries_the_silence_as_the_last_sign() -> None:
+    """#848: `silent` is the epoch second of the last sign of an agent that shows none (the
+    silence rule), left out while it is alive; a bad value is dropped, never repaired."""
+    card = PresenceCard(silent=1_790_000_000)
+    body = encode_presence("online", BOT, card=card)
+    assert json.loads(body)["silent"] == 1_790_000_000 and decode_presence_card(body) == card
+    assert "silent" not in json.loads(encode_presence("online", BOT, card=PresenceCard()))
+    for bad in (True, "10:00Z", 1.5, 7, -1):
+        assert decode_presence_card(json.dumps({"v": 1, "status": "online", "silent": bad}).encode()).silent is None
+
+
 def test_the_presence_carries_the_card_and_older_readers_keep_reading_it() -> None:
     """RT-6.37: harness, model, task, branch and open asks ride the presence; the status,
     bot and name readers (and every older one: they read keys, never reject unknown ones)
