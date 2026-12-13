@@ -1,8 +1,8 @@
 """The smallest server that answers the bus's real contract.
 
-Every HTTP answer here was measured, not invented: `scripts/probe_bus_calls.py`
-runs the real `MattermostAdapter` against a recording stub and prints the 16
-endpoints it calls. `KNOWN` is that table, so this stub answers what the bus
+Every HTTP answer here was measured, not invented: a probe (since removed with the
+Mattermost adapter, 0.118.0) ran the real adapter against a recording stub and
+printed the 16 endpoints it called. `KNOWN` is that table, so this stub answers what the bus
 asked for rather than what a reader of the source guessed it would ask.
 
 The three rows beyond that probe were found by running the real server
@@ -54,7 +54,7 @@ USER = "u" * 26
 # declared stuck (review point 6: under `halfopen` a write never drains).
 PUSH_SEC = 5.0
 
-# From the measured probe (probe_bus_calls.py): (method, path) regex -> body.
+# From the measured probe (its script is gone with the adapter): (method, path) regex -> body.
 # Copied rather than imported because that file is a script with side effects,
 # and because a change here must be a deliberate claim about the bus.
 KNOWN: "OrderedDict[str, object]" = OrderedDict([
@@ -584,7 +584,7 @@ class MattermostStub:
                 continue
             self.received.append(message)
             action = message.get("action")
-            # The two actions the bus sends (probe_bus_frames): answered or
+            # The two actions the bus sends (measured by a probe since removed): answered or
             # let pass. Everything else is a gap in this stand-in, not a frame
             # to drop silently.
             if action is not None and action not in WS_ACTIONS:

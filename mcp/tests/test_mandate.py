@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from choirbus import askroute, asks, attest, channel, gate, lease, mandate, server
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import Channel, ChannelUser
 from choirbus.websocket_inbox import ClassifiedEvent
 

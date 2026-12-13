@@ -413,26 +413,26 @@ each component's pull request renames its own reads.
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `MM_ACK_WAIT_SEC` | `CB_ACK_WAIT_SEC` | no | `askroute.py`, `lease.py`, `life.py`, `receipt.py` | |
-| `MM_AGENT_KIND` | `CB_AGENT_KIND` | no | `attest.py`, `client.py`, `server.py`, `stats.py` | session or autonomous |
+| `MM_AGENT_KIND` | `CB_AGENT_KIND` | no | `attest.py`, `server.py`, `stats.py` | session or autonomous |
 | `MM_ASK_REMIND_SEC` | `CB_ASK_REMIND_SEC` | no | `remind.py` | |
 | `MM_ASK_ROUTE` | `CB_ASK_ROUTE` | no | `askroute.py`, `server.py` | |
 | `MM_ASK_ROUTE_WAIT_MIN` | `CB_ASK_ROUTE_WAIT_MIN` | no | `askroute.py` | |
-| `MM_BOT_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `compose.py`, `registration.py`, `sandbox.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `cli/choirbus-sweep.sh`, `testrig/src/bus_testrig/bus.py` |  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
-| `MATTERMOST_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `client.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `cli/choirbus-sweep.sh` | alias of `MM_BOT_TOKEN` today; dropped with the fallbacks  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
-| `MM_BOT_USER_ID` | `CB_MM_BOT_USER_ID` | yes | `client.py`, `hookapi.py`, `lease.py`, `nats_port.py`, `owners.py`, `server.py`, `session_file.py`, `stats.py`; `cli/choirbus-lib.sh`, `cli/choirbus-listen.sh`, `cli/choirbus-status.sh`, `cli/choirbus-statusline.sh`, `cli/choirbus-sweep.sh` |  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
-| `MM_BOT_USERNAME` | `CB_MM_BOT_USERNAME` | yes | `client.py`, `nats_port.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-listen.sh`, `cli/choirbus-statusline.sh`, `cli/choirbus-sweep.sh` |  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
+| `MM_BOT_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `compose.py`, `sandbox.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `cli/choirbus-sweep.sh`, `testrig/src/bus_testrig/bus.py` |  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
+| `MATTERMOST_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `cli/choirbus-sweep.sh` | alias of `MM_BOT_TOKEN` today; dropped with the fallbacks  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
+| `MM_BOT_USER_ID` | `CB_MM_BOT_USER_ID` | yes | `hookapi.py`, `lease.py`, `nats_port.py`, `owners.py`, `server.py`, `session_file.py`, `stats.py`; `cli/choirbus-lib.sh`, `cli/choirbus-listen.sh`, `cli/choirbus-status.sh`, `cli/choirbus-statusline.sh`, `cli/choirbus-sweep.sh` |  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
+| `MM_BOT_USERNAME` | `CB_MM_BOT_USERNAME` | yes | `nats_port.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-listen.sh`, `cli/choirbus-statusline.sh`, `cli/choirbus-sweep.sh` |  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
 | `MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` | yes | `compose.py`, `lease.py`, `nats_port.py` | the bridge's Mattermost bot account |
 | `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | `hookapi.py`, `sandbox.py`; `cli/choirbus-lib.sh` | internal: the hook API, set by the host hook |
 | `MM_BUS_KEPT_SID` | `CB_BUS_KEPT_SID` | no |  | internal |
 | `MM_BUS_KEY` | `CB_BUS_KEY` | no | `hookapi.py`; `cli/choirbus-lib.sh` | internal |
 | `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | `sandbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-statusline.sh` | internal |
 | `MM_BUS_UNAVAILABLE` | `CB_BUS_UNAVAILABLE` | no | `sandbox.py` (the guard, RT-6.18 step 15); | internal |
-| `MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `client.py`, `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name; renamed in 0.118.0 (#815): `CB_MM_CHANNEL` is read until 0.120.0 with a notice ([Renamed with a grace release](#renamed-with-a-grace-release)), `MM_CHANNEL` stays refused since 0.106.0; a console serves it under both labels until then |
+| `MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name; renamed in 0.118.0 (#815): `CB_MM_CHANNEL` is read until 0.120.0 with a notice ([Renamed with a grace release](#renamed-with-a-grace-release)), `MM_CHANNEL` stays refused since 0.106.0; a console serves it under both labels until then |
 | `CB_MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the lobby: read until 0.120.0 with a notice, then refused; the same setting as the row above |
-| `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | `client.py`, `homes.py`; `cli/choirbus-lib.sh` | |
+| `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | `homes.py`; `cli/choirbus-lib.sh` | |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `cli/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
-| `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `compose.py`, `release.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `testrig/src/bus_testrig/bus.py` | |
-| `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `client.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
+| `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `compose.py`, `release.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `testrig/src/bus_testrig/bus.py` | |
+| `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
 | `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-37), #597) |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |
 | `MM_HEARTBEAT_SEC` | `CB_HEARTBEAT_SEC` | no | `lease.py` | |
@@ -447,21 +447,21 @@ each component's pull request renames its own reads.
 | `MM_NATS_HOMES` | `CB_NATS_HOMES` | no | `compose.py`, `lease.py`, `nats_port.py`, `server.py` | The channels over NATS: homes, and the guests and the lobby the hello asks for (plan B piece 12, RT-6.22 step 7) |
 | `MM_NATS_MEMORY` | `CB_NATS_MEMORY` | no | `compose.py` | |
 | `MM_NATS_URL` | `CB_NATS_URL` | no | `compose.py` | |
-| `MM_OWNER` | `CB_OWNER` | no | `attest.py`, `client.py`, `compose.py`, `owners.py`, `permission.py`; `cli/choirbus-lib.sh` | human names; the NATS side reads them too |
-| `MM_OWNER_USER_ID` | `CB_MM_OWNER_USER_ID` | yes | `client.py`, `owners.py`, `permission.py` | a Mattermost user id |
-| `MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `client.py`, `config.py`, `port.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh` | the session's homes, a list: the first entry is the home, the others are guest homes; renamed in 0.118.0 (#815): `CB_MM_PROJECT_CHANNEL` is read until 0.120.0 with a notice, `MM_PROJECT_CHANNEL` stays refused since 0.106.0; a console serves it under both labels until then |
+| `MM_OWNER` | `CB_OWNER` | no | `attest.py`, `compose.py`, `owners.py`, `permission.py`; `cli/choirbus-lib.sh` | human names; the NATS side reads them too |
+| `MM_OWNER_USER_ID` | `CB_MM_OWNER_USER_ID` | yes | `owners.py`, `permission.py` | a Mattermost user id |
+| `MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `config.py`, `port.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh` | the session's homes, a list: the first entry is the home, the others are guest homes; renamed in 0.118.0 (#815): `CB_MM_PROJECT_CHANNEL` is read until 0.120.0 with a notice, `MM_PROJECT_CHANNEL` stays refused since 0.106.0; a console serves it under both labels until then |
 | `CB_MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the homes: read until 0.120.0 with a notice, then refused; the same setting as the row above |
-| `MM_PROJECT_CHANNEL_ID` | `CB_MM_PROJECT_CHANNEL_ID` | yes | `client.py`, `homes.py`, `hookapi.py`; `cli/choirbus-lib.sh` | |
+| `MM_PROJECT_CHANNEL_ID` | `CB_MM_PROJECT_CHANNEL_ID` | yes | `homes.py`, `hookapi.py`; `cli/choirbus-lib.sh` | |
 | `MM_PROPS_PREFIX` | `CB_PROPS_PREFIX` | no | `a2a.py`, `compose.py`, `nats_port.py`, `natsbus.py`, `server.py`; `services/bridge/internal/config/config.go`, `services/bridge/internal/message/message.go`, `services/bridge/internal/mirror/mirror.go`, `services/bridge/internal/reader/reader.go` | one setting of the whole bus: the NATS messages carry the same keys |
 | `MM_REMIND_MAX_SEC` | `CB_REMIND_MAX_SEC` | no | `remind.py`, `stall.py` | |
 | `MM_RESPONSIBLE_HUMAN` | `CB_RESPONSIBLE_HUMAN` | no | `attest.py`, `login.py`, `owners.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh` | |
-| `MM_SESSION_KEEP_SEC` | `CB_SESSION_KEEP_SEC` | no | `client.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | |
+| `MM_SESSION_KEEP_SEC` | `CB_SESSION_KEEP_SEC` | no | `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | |
 | `MM_STALL_SEC` | `CB_STALL_SEC` | no | `stall.py` | |
-| `MM_REGISTRAR_KEYS` | `CB_RECORD_SIGNERS` | no | `askroute.py`, `attest.py`, `client.py`, `config.py`, `debug.py`, `hostsettings.py`, `mandate.py`, `owners.py`, `release.py`, `served.py`; `cli/choirbus-lib.sh` | renamed in 0.113.0 (#671), the old name read in 0.113.0 with a notice and refused since 0.114.0 ([Renamed with a grace release](#renamed-with-a-grace-release)); the pinned public keys of the bridge's signed records. The console serves it under the label `MM_REGISTRAR_KEYS` (RT-6.48) |
+| `MM_REGISTRAR_KEYS` | `CB_RECORD_SIGNERS` | no | `askroute.py`, `attest.py`, `config.py`, `debug.py`, `hostsettings.py`, `mandate.py`, `owners.py`, `release.py`, `served.py`; `cli/choirbus-lib.sh` | renamed in 0.113.0 (#671), the old name read in 0.113.0 with a notice and refused since 0.114.0 ([Renamed with a grace release](#renamed-with-a-grace-release)); the pinned public keys of the bridge's signed records. The console serves it under the label `MM_REGISTRAR_KEYS` (RT-6.48) |
 | `MM_STATS_CHANNEL` | `CB_MM_STATS_CHANNEL` | yes | `server.py`, `stats.py`; `cli/choirbus-lib.sh`; `services/auth` (`internal/app/callout.go`) | the switch: `off` (also `none`, `0`, `false` or empty) counts nothing; the parts go on NATS under the login service's stats prefix. Since 0.110.0 no host posts to or reads the channel it names (#542): the name only says "off" or not; the login service's STATS import, which read the channel, is gone in 0.118.0 (ADR-032), and the login service still knows the name, so a set value is ignored, never a refusal |
-| `MM_TEAM` | `CB_MM_TEAM` | yes | `client.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `testrig/src/bus_testrig/bus.py` | |
-| `MM_TRUSTED_HUMAN_USER_IDS` | `CB_MM_TRUSTED_HUMAN_USER_IDS` | yes | `client.py`, `owners.py`, `permission.py`; | Mattermost user ids |
-| `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `client.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
+| `MM_TEAM` | `CB_MM_TEAM` | yes | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `testrig/src/bus_testrig/bus.py` | |
+| `MM_TRUSTED_HUMAN_USER_IDS` | `CB_MM_TRUSTED_HUMAN_USER_IDS` | yes | `owners.py`, `permission.py`; | Mattermost user ids |
+| `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
 | `MM_TYPING_SEC` | `CB_MM_TYPING_SEC` | yes | `server.py` | Mattermost's typing indicator |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | `hookapi.py`, `session_file.py`; `cli/choirbus-lib.sh` | |
 | `CB_AGENT_PROJECT` | `CB_AGENT_PROJECT` | no | `natsbus.py` | #413 (ADR-018): the hello's project word of the readable name — another word than the workspace's directory name, or empty for none; host-stated, unverified (the agent may write its own session's settings where the sandbox allows), and readable by every reader of the records |
@@ -479,7 +479,7 @@ each component's pull request renames its own reads.
 
 `MM_CHANNEL` (the lobby) and `MM_PROJECT_CHANNEL` (the home and the guest
 channels) name homes, and so does `BRIDGE_HOMES`. The first two are settings
-of the Mattermost adapter: `client.py` reads them together with `MM_TEAM`,
+of the Mattermost adapter (gone since 0.118.0; the bridge reads them with `MM_TEAM`),
 and the MCP server resolves them in that
 Mattermost team to the channel ids `MM_CHANNEL_ID` and
 `MM_PROJECT_CHANNEL_ID`. A session that runs over NATS still gets its home
@@ -540,7 +540,7 @@ either (see [Values the bus writes for itself](#values-the-bus-writes-for-itself
 | `CB_SESSION_NONCE` | `CB_SESSION_NONCE` | no | `session_file.py` | new in 0.103.0: no old spelling, in `nonce-<uid>.env` (#163) |
 | `MM_AGENT_ALIAS` | `CB_AGENT_ALIAS` | no | `hookapi.py`; `cli/choirbus-lib.sh` (`cb_agent_alias`), `cli/choirbus-statusline.sh` | new with #413 (ADR-018): in the endpoint file, the readable name the session's own record states, shown beside the NATS name by the status line; never a key of anything |
 | `CB_STATE_KEY` | `CB_STATE_KEY` | no | `hookapi.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | new with plan B piece 14 gate 8: no old spelling, in the endpoint file, the NATS name the server keys its kept state by (RT-6.2 step 9); the sweep keeps that name's files while `CB_BUS_PID` lives (RT-6.1 step 7); since piece 14c-1 `cb_state_key` keys the scripts' per-bot files by it, else by the `state_key` of `/v1/me`, else by the bot id |
-| `MM_SESSION_PID` | `CB_SESSION_PID` | no | `client.py`, `session_file.py`; `cli/choirbus-sweep.sh` | |
+| `MM_SESSION_PID` | `CB_SESSION_PID` | no | `session_file.py`; `cli/choirbus-sweep.sh` | |
 
 The session files also carry variables from the first table
 (`MM_BOT_TOKEN`, `MM_BOT_USERNAME`, `MM_BOT_USER_ID`, `MM_BUS_KEY` and
@@ -809,14 +809,14 @@ with it. They need no fallback, no refusal and no new spelling in the
 
 | Old name | Where it appears | Why it goes with the registrar |
 |---|---|---|
-| `MM_REG_SECRET` | `attest.py`, `client.py`, `profile.py`, `registration.py`, `server.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh`, `opencode/plugin/choirbus.ts`, `pi/choirbus.ts` | the enrollment secret a bot is registered with |
+| `MM_REG_SECRET` | `attest.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh`, `opencode/plugin/choirbus.ts`, `pi/choirbus.ts` | the enrollment secret a bot is registered with |
 | `MM_REG_SECRET_GOPASS` | `pi/choirbus.ts` | where the secret is read from |
 | `MM_REG_SECRET_CMD` | `pi/choirbus.ts` | the same, as a command (pi only) |
 | `MM_REG_SECRET_FD` | `cli/choirbus-lib.sh` | hands the secret to a helper on a file descriptor |
 | `MM_REGISTER` | `cli/choirbus-lib.sh` | `always` registers a bot in every session |
-| `MM_REGISTER_URL` | `client.py`, `compose.py`, `release.py`, `server.py`; `cli/choirbus-lib.sh` | the registrar's URL; it also serves the release record |
-| `MM_REG_BOT_NAME` | `client.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the registrar's short name of the bot; names the session file and unregisters the bot |
-| `MM_AGENT_PREFIX` | `client.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the username prefix of the registrar's bots, set from its answer (`client.py`); the bridge's bots have their own, `BRIDGE_BOT_PREFIX` |
+| `MM_REGISTER_URL` | `compose.py`, `release.py`, `server.py`; `cli/choirbus-lib.sh` | the registrar's URL; it also serves the release record |
+| `MM_REG_BOT_NAME` | `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the registrar's short name of the bot; names the session file and unregisters the bot |
+| `MM_AGENT_PREFIX` | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the username prefix of the registrar's bots, set from its answer (the host half is gone since 0.118.0); the bridge's bots have their own, `BRIDGE_BOT_PREFIX` |
 | `MM_BOT_ATTESTATION` | `attest.py`, `session_file.py`; `cli/choirbus-lib.sh` | the registrar's signed record of the bot |
 
 `MM_REGISTRAR_KEYS`, the pinned keys, used to be here. It pins more than the

@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from choirbus import hookapi, lease, ownpost, release, session_file, stall, turnend, unread
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import UnreadChannel
 
 from fakes import HookClient
@@ -415,7 +415,7 @@ async def test_turn_end_asks_only_when_the_bus_changed_since_the_idle(api, unrea
     since, the turn ends without a sign-off, however long the agent worked in
     its terminal; an addressed event delivered since asks for one."""
     from choirbus import ownpost
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
 
     h = await api(FakeClient(posts=[]))
     ownpost.record(UID, "c", post_of({"id": "i" * 26, "message": "IDLE · done: x", "create_at": 2000}))

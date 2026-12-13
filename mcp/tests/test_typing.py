@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from fakes import WORK, FakeChat, FakeEvents
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 

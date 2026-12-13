@@ -1,5 +1,5 @@
 """The tests' stand-ins for the chat port (port.ChatPort, arc42 §5.1) and the
-registration port (registration.RegistrationPort, arc42 §5.2).
+registrar session the fake bus still carries (no registration port exists since 0.118.0).
 
 FakeChat answers from what a test hands it and records what is posted. It is
 a typed subset of the port, not a Mattermost emulator: it has only the members
@@ -18,15 +18,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
-from choirbus import owners
-from choirbus.client import dm_partner, post_of, reaction_of, with_links
-from choirbus.events import ChatEvent, PostEvent
+from choirbus import attest, owners, profile
+from choirbus.mmjson import dm_partner, post_of, reaction_of, read_links, with_links
+from choirbus.events import ChatEvent, MembershipEvent, PostEvent, ReactionEvent
 from choirbus.ids import mm_name
-from choirbus.mattermost_ws import event_of
 from choirbus.model import (Channel, ChannelUser, FileInfo, Me, NotFound, Post, Reaction,
                                            Thread, UnreadChannel)
 from choirbus.session_file import SessionInfo
@@ -35,11 +35,76 @@ if TYPE_CHECKING:
     from choirbus.compose import BusClient
     from choirbus.events import EventSource
     from choirbus.port import AttestedCircle, ChatPort
-    from choirbus.registration import RegistrationPort
     from choirbus.websocket_inbox import WebSocketInbox
 
 BOT = "u" * 26
 WORK = "c" * 26
+
+
+# Mattermost's WebSocket frames as events, for the tests that feed an inbox (the server reads no
+# Mattermost frame any more since ADR-032; this is the reader the tests kept).
+# Events that change the bot's channels (RT-6.22): the inbox reads its
+# watched and guest channels again when they name the bot.
+MEMBERSHIP = ("user_added", "user_removed")
+
+# RT-6.12 step 3: Mattermost sends an edit as post_edited (same id, edit_at set).
+EDITED = "post_edited"
+
+def event_of(raw: str | bytes, permalink_base: str) -> ChatEvent | None:
+    """One WebSocket frame as the inbox reads it: a post (posted,
+    post_edited), a reaction (reaction_added) or a membership change
+    (user_added, user_removed). None for any other frame, bad JSON, and a
+    post or reaction that is no JSON object. permalink_base: the bus's
+    permalinks in a post become bare ids (RT-6.15)."""
+    try:
+        msg = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if msg.get("event") == "reaction_added":
+        return _reaction(msg)
+    if msg.get("event") in MEMBERSHIP:
+        data, where = msg.get("data") or {}, msg.get("broadcast") or {}
+        named = (data.get("user_id"), where.get("user_id"))
+        return MembershipEvent(user_ids=tuple(u for u in named if isinstance(u, str) and u),
+                               name=str(msg.get("event")))
+    if msg.get("event") in ("posted", EDITED):
+        return _post(msg, permalink_base)
+    return None
+
+
+def _post(msg: dict[str, Any], permalink_base: str) -> PostEvent | None:
+    """A posted or post_edited frame; its post comes as JSON text or as an object."""
+    data = msg.get("data") or {}
+    post_raw = data.get("post")
+    if isinstance(post_raw, str):
+        try:
+            found = json.loads(post_raw)
+        except json.JSONDecodeError:
+            return None
+    elif isinstance(post_raw, dict):
+        found = post_raw
+    else:
+        return None
+    if not isinstance(found, dict) or not found:
+        return None
+    # RT-6.15: the bus's permalinks as bare ids, odd links written out.
+    post = post_of(read_links(found, permalink_base))
+    return PostEvent(post=post, channel_type=data.get("channel_type"),
+                     edited=msg.get("event") == EDITED)
+
+
+def _reaction(msg: dict[str, Any]) -> ReactionEvent | None:
+    """A reaction_added frame: its reaction as JSON text or an object, its
+    channel from the broadcast."""
+    raw = (msg.get("data") or {}).get("reaction")
+    try:
+        reaction = json.loads(raw) if isinstance(raw, str) else (raw or {})
+    except json.JSONDecodeError:
+        return None
+    cid = (msg.get("broadcast") or {}).get("channel_id", "")
+    if not isinstance(reaction, dict):
+        return None
+    return ReactionEvent(reaction=reaction_of(reaction), channel_id=str(cid or ""))
 
 
 # The chat the status of the running test is shown on (see conftest: _show_by_bridge).
@@ -245,10 +310,10 @@ class FakeChat:
         return self.descriptions.get(user_id)
 
     async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
-        """The adapter's rule (owners.decide) on `native_owners`, `descriptions`
+        """The old adapter's rule (decide, below, once owners.decide) on `native_owners`, `descriptions`
         and a valid attestation in `attestations` (RT-6.24)."""
         claim = await owners.attested(cast("ChatPort", self), user_id)
-        return owners.decide(self.native_owners.get(user_id), self.descriptions.get(user_id),
+        return decide(self.native_owners.get(user_id), self.descriptions.get(user_id),
                              user_id, claim)
 
     async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
@@ -698,9 +763,69 @@ if TYPE_CHECKING:
     def _fake_events_is_a_source(fake: FakeEvents) -> EventSource:
         return fake
 
-    def _fake_registrar_is_a_port(fake: FakeRegistrar) -> RegistrationPort:
-        return fake
-
     def _fake_bus_is_a_bus_client(fake: FakeBus) -> BusClient:
         """What the entry points hold (compose.BusClient): both ports, one object."""
         return fake
+
+
+class NatsStub:
+    """A client of a NATS home: no Mattermost bots, a port that says where a NATS name is."""
+
+    def __init__(self, where: Mapping[str, str | None]) -> None:
+        self.where = where
+
+    async def bots_named(self, names: Any) -> dict[str, Any]:
+        return {}
+
+    async def is_member(self, channel_id: str, user_id: str) -> bool:
+        return False
+
+    async def whereabouts(self, channel_id: str, name: str) -> str | None:
+        return self.where.get(name)
+
+
+log = logging.getLogger(__name__)
+
+
+# The rule that combined a bot's native owner and its description, from the Mattermost adapter's
+# days (owners.decide, removed in 0.118.0: no production caller was left); the double keeps it.
+def decide(native: str | None, description: str | None, user_id: str = "",
+           claim: attest.Claim | None = None) -> str | None:
+    """The agent's owner, lower case, from its native owner (`native`: the
+    username the chat system keeps as the bot's owner; None when unreadable or
+    not a human) and its description (ADR-003, WP3); '' for none, None when
+    neither can be read.
+
+    The registrar's own account is never a human owner: it owns every bot it
+    did not bind, so an ``unbound`` description, and one the registrar wrote
+    without ``for @``, name no owner whatever `native` says. A native owner
+    that disagrees with ``for @`` makes no owner either (foreign), logged.
+
+    A valid attestation (`claim`, RT-6.24 step 5) replaces the description.
+    ``via: enrollment`` names the owner the registrar checked: it stands,
+    whatever `native` says. ``via: secret`` is only the caller's claim and
+    never makes an agent more trusted than without it: its owner counts only
+    where a readable native owner agrees; else no owner (foreign)."""
+    if claim is not None:
+        owner = claim.responsible
+        if claim.via == attest.ENROLLMENT or not owner:
+            return owner
+        # via secret: only a readable native owner that agrees makes it count.
+        if native is None or owner != native.lower():
+            log.info("agent %s: its attestation (via secret) claims @%s, native owner %s: "
+                     "no owner (foreign)", user_id, owner, f"@{native.lower()}" if native else "unread")
+            return ""
+        return owner
+    if native is None and description is None:
+        return None
+    claimed = profile.owner(description)
+    if native is None or profile.unbound(description):
+        return claimed
+    native = native.lower()
+    if claimed and claimed != native:
+        log.warning("agent %s: native owner @%s but description for @%s: foreign",
+                    user_id, native, claimed)
+        return ""
+    if not claimed and profile.by_registrar(description):
+        return ""  # the registrar's account owns it
+    return native

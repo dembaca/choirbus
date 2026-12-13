@@ -1,10 +1,10 @@
 """The chat port: what the bus asks of its chat (arc42 §5.1).
 
 The modules that only post, read and set status depend on ChatPort, not on
-client.py. client.MattermostAdapter implements it for Mattermost and stays the
-only module that talks HTTP. Registration (the registrar, bot and token) is no
-chat operation and stays outside the port: registration.RegistrationPort names
-it, the adapter does it, server.py drives it.
+nats_port.py. nats_port.NatsPort implements it over NATS (no host talks to
+Mattermost since 0.118.0, ADR-032); the pure readers of Mattermost's JSON are in
+mmjson.py and the console's records in records.py. There is no registration: a
+session holds no bot.
 
 The members are the ones the port's modules and the entry points call,
 nothing more. What comes back is a bus type (model.py), never Mattermost's
@@ -165,7 +165,7 @@ class ChatPort(Protocol):
         owner where the chat system keeps one and lets the bot read it, else
         `for @<owner>` from its description, lower case; '' when it has none
         (unbound, owned by the registrar's account, or the two disagree), None
-        when neither can be read. owners.decide has the rule."""
+        when neither can be read. The rule is in the NATS port (the owner the bridge checked)."""
         ...
 
     async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:

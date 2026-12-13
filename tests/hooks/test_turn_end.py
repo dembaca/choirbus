@@ -944,7 +944,7 @@ def test_an_fyi_post_waits_for_no_answer(mm, run, monkeypatch):
     import asyncio
 
     from choirbus import server
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     from choirbus.websocket_inbox import ClassifiedEvent
 
     async def my_id(_client):

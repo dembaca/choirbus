@@ -11,7 +11,7 @@ import time
 import pytest
 
 from choirbus import a2a, asks, channel, hookapi, lease, mandate, remind, server, stall, stats, tasks
-from choirbus.client import post_of, reaction_of
+from choirbus.mmjson import post_of, reaction_of
 from choirbus.model import Me, Post, RosterEntry, Thread
 from choirbus.websocket_inbox import WebSocketInbox
 

@@ -9,7 +9,7 @@ is the only plan (ADR-032): records only hold in every home, there is no old pat
 import pytest
 
 from choirbus import attest, gate, lease, mandate, server
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 
 from fakes import BOT, WORK
 from test_ask_mode_signed import _key, _x

@@ -7,11 +7,10 @@ import calendar
 import json
 import time
 
-import httpx
 import pytest
 
 from choirbus import attest, lease, mandate, server
-from choirbus.client import MattermostAdapter, post_of
+from choirbus.mmjson import post_of
 from choirbus.model import NoMandateEndpoint
 
 from fakes import BOT, WORK
@@ -294,40 +293,8 @@ async def test_bus_info_names_the_source_and_the_note(chat, monkeypatch):
 
 # --- the fetch (client.mandate_record) --------------------------------------------------
 
-@pytest.mark.parametrize("register,url", [
-    ("https://reg.example/register/v1/agents", f"https://reg.example/register/v1/mandates/{WORK}"),
-    (None, f"https://mm.example/register/v1/mandates/{WORK}"),
-])
-async def test_the_fetch_finds_the_registrar_and_sends_no_token(register, url):
-    c = MattermostAdapter(base_url="https://mm.example", token="t", register_url=register)
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, json={"record": "a.b.c"})
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    assert await c.mandate_record(WORK) == "a.b.c"
-    assert str(seen[0].url) == url and "authorization" not in seen[0].headers
 
 
-async def test_only_the_registrars_own_404_means_none():
-    """RT-6.26 step 8: a 404 without `{"error":"no mandate set"}` (a registrar
-    before 0.6.0, a proxy) is a failed read, never `off`; other failures raise."""
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    answers = iter([httpx.Response(404, json={"error": "no mandate set"}),
-                    httpx.Response(404), httpx.Response(404, text="404 page not found"),
-                    httpx.Response(404, json={"error": "no mode set"}),
-                    httpx.Response(500),
-                    httpx.Response(200, content=b'{"record":"' + b"x" * 9000 + b'"}'),
-                    httpx.Response(200, json={"nothing": 1})])
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: next(answers)))
-    assert await c.mandate_record(WORK) is None
-    for _ in range(3):
-        with pytest.raises(NoMandateEndpoint):
-            await c.mandate_record(WORK)
-    for _ in range(3):
-        with pytest.raises((httpx.HTTPStatusError, ValueError)):
-            await c.mandate_record(WORK)
 
 
 async def test_a_registrar_without_the_endpoint_keeps_the_mandate_and_logs_once(chat, caplog):

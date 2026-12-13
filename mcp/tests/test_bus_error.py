@@ -14,9 +14,7 @@ import pytest
 
 from choirbus import buserror
 from choirbus import server as srv
-from choirbus.client import MattermostAdapter
 from choirbus.nats_port import NatsPortError, NatsPortRefusal
-from choirbus.sandbox import SANDBOX_MARKERS
 
 PACKAGE = Path(buserror.__file__).resolve().parent
 _LITERAL = (str, int, float)
@@ -359,12 +357,3 @@ def test_a_refusal_keeps_its_old_class_for_its_callers() -> None:
     assert issubclass(NatsPortRefusal, NatsPortError) and issubclass(NatsPortRefusal, buserror.BusError)
 
 
-@pytest.mark.asyncio
-async def test_session_start_without_the_secret_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The issue's own path: the client's refusal, through the error line, whole."""
-    for marker in SANDBOX_MARKERS:
-        monkeypatch.delenv(marker, raising=False)
-    client = MattermostAdapter(base_url="https://mm.example", token="", register_url="https://r.example")
-    with pytest.raises(buserror.BusError) as refused:
-        await client.session_start("x")
-    assert srv._cause_text(refused.value) == "BusRuntimeError: MM_REG_SECRET is required for session_start"

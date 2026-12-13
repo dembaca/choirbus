@@ -1,6 +1,5 @@
 """Whether this process runs inside a corral sandbox, why nothing
-self-registers there (RT-6.18), and the guard against the old host side.
-client.py re-exports the first two."""
+self-registers there (RT-6.18), and the guard against the old host side."""
 
 from __future__ import annotations
 

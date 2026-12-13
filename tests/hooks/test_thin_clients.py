@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import CHANNEL, PROJECT, ROOT, TEAM
+from conftest import CHANNEL, PROJECT, ROOT, TEAM, MmChat
 from choirbus import compose, hookapi, session_file
 
 POST = "cli/choirbus-post.sh"
@@ -189,7 +189,7 @@ def server(mm, state: Path, cwd: Path, **env):
     loop = asyncio.new_event_loop()
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
-    client = compose.client_from_env()  # wrapped as the server does (#255)
+    client = compose.Remembered(MmChat(mm))  # wrapped as the server does (#255)
 
     async def get():
         return client

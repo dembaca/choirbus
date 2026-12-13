@@ -42,7 +42,6 @@ from .model import Answer, Mark, Post, Refused
 from .nats_port import NatsPortError
 from .natsbus import NatsBusError
 from .port import ChatPort
-from .registration import RegistrationPort
 from . import sandbox, secret_scan
 from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, WebSocketInbox, channel_type
@@ -696,24 +695,7 @@ def _http_cause(cause: BaseException) -> str | None:
         line = f"{type(cause).__name__} {status} {scheme}://{host}"
     else:
         line = " ".join(f"{type(cause).__name__} {status} {reason} ({method} {scheme}://{host}{path})".split())
-        if status == 403 and _is_registrar(scheme, host, path):
-            line += (" - the registration secret was refused: refresh MM_REG_SECRET or use an "
-                     "enrollment token")
     return line[:CAUSE_MAX] + ("…" if len(line) > CAUSE_MAX else "")
-
-
-def _is_registrar(scheme: str, host: str, path: str) -> bool:
-    """Whether a URL is the registrar's - `MM_REGISTER_URL`'s scheme, host and path, else the
-    chat host's `/register/v1/agents`: a 403 there is the registration secret, so its hint is
-    worth more than the status alone. Another host's `/register/…` names nobody."""
-    given = config.env("MM_REGISTER_URL") or f"{config.env('CB_MM_CHAT_URL') or ''}/register/v1/agents"
-    try:
-        reg = urlsplit(given)
-    except Exception:  # noqa: BLE001 — a malformed setting names nothing
-        return False
-    return bool(reg.hostname) and (reg.scheme, reg.hostname, reg.path) == (scheme, host, path)
-
-
 
 
 def _outbound_check(name: str, arguments: dict[str, Any]) -> None:
@@ -815,7 +797,7 @@ def _get_client() -> BusClient:
     return _client
 
 
-def _adopt(client: RegistrationPort) -> None:
+def _adopt(client: BusClient) -> None:
     """After `claude --continue` (same session id), or a harness restarting
     this workspace's server, the bot of the server that ended is still there:
     take it over (RT-6.10)."""

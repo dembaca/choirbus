@@ -58,7 +58,7 @@ NATS post and reaction of the home into its Mattermost channel with one bot, whi
 CB_MM_BRIDGE_BOT names, or under each agent's own bot `<bot prefix><NATS agent name>`, the
 prefix named by the bridge's signal for the home (`bridge_prefix`, RT-6.42 step 7). This
 session has those posts from NATS already, so in its NATS home it drops the copies from
-Mattermost: from the events (MergedEvents) and from the merged reads (channel_posts,
+Mattermost: from the events (`skip`) and from the merged reads (channel_posts,
 list_recent, posts_after; there only a copy of a NATS post the session has). A copy is a
 post with `<prefix>nats_id` naming a post of this home AND either by the bridge bot, or by
 the bot account named the bot prefix plus the NATS sender of that very post (the session
@@ -113,8 +113,7 @@ Mattermost.
 A NATS home that cannot start (no login, a NameMismatch) is reported in the log and
 every send raises: it never falls back to Mattermost. A start that fails for a
 reason that may pass (the server not reachable, the login or Mattermost not ready) is
-tried again with backoff. Whatever NATS does, Mattermost's events keep flowing
-(MergedEvents): a NATS error is logged and its side opens again when the bus is back.
+tried again with backoff. A NATS error is logged and its side opens again when the bus is back.
 """
 
 from __future__ import annotations
@@ -128,7 +127,6 @@ import logging
 import re
 import secrets
 import time
-import weakref
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
@@ -153,7 +151,7 @@ from . import (
 )
 from . import requests as bridge_requests
 from .buserror import BusError, BusRuntimeError
-from .events import ChatEvent, EventSource, EventStream, MembershipEvent, PostEvent, ReactionEvent
+from .events import ChatEvent, EventStream, MembershipEvent, PostEvent, ReactionEvent
 from .ids import _ID, MIRROR_PROP, NATS_POST, dm_seq
 from .natsbus import is_nats_user as is_nats_user  # natsbus's since #599, as before here too
 from .model import BusNotFound, Channel, ChannelUser, FileInfo, Me, Post, Reaction, Thread, UnreadChannel
@@ -888,7 +886,7 @@ class NatsPort:
     def with_links(self, post: Post) -> Post:
         """A post read in the Mattermost JSON's form, its links read as the bus reads them
         (RT-6.15), with no permalink base."""
-        from .client import with_links
+        from .mmjson import with_links
 
         return with_links(post, self.permalink_base)
 
@@ -1394,7 +1392,7 @@ class NatsPort:
         if not self._subs:
             # A person's events the closing inbox did not read (a first wait cancelled before its
             # stream read them) wait for the next one (#450). Only when the last one closes: the
-            # port has one subscriber at a time (NatsEvents; MergedEvents closes before it opens),
+            # port has one subscriber at a time (NatsEvents),
             # so with two the first one's unread events would go with its queue.
             unread: list[PostEvent | ReactionEvent] = []
             while not q.empty():
@@ -2091,7 +2089,7 @@ class NatsPort:
 
     async def skip(self, event: ChatEvent) -> bool:
         """A Mattermost event that is the bridge's copy, or a person's that comes over NATS
-        or came already (RT-6.42): MergedEvents drops it. So is every event in a guest or the
+        or came already (RT-6.42): the port drops it. So is every event in a guest or the
         lobby switched to NATS but not reachable (plan B piece 12): no fallback to Mattermost."""
         if self._closed_ids:
             where = event.post.channel_id if isinstance(event, PostEvent) else (
@@ -4452,8 +4450,8 @@ class NatsPort:
         # `at` (server time) judges a post read back by the record that covered its time
         # (#438); no approval path passes it, and without it the live rule holds.
         # A bot whose DM the bridge relayed (RT-6.47): its owner is the one the bridge checked
-        # against the owner Mattermost keeps (dmrelay.CheckedOwner, as owners.decide does on
-        # the Mattermost path), never the description alone; '' (foreign) when the bridge names
+        # against the owner Mattermost keeps (dmrelay.CheckedOwner, as the Mattermost path did
+        # before 0.118.0), never the description alone; '' (foreign) when the bridge names
         # none, an older bridge included.
         if user_id in self._relay_descriptions:
             return self._relay_owners.get(user_id, "")
@@ -5348,156 +5346,3 @@ def _put_last(q: asyncio.Queue[Any], item: Any) -> int:
                 gone += 1
 
 
-class MergedEvents:
-    """Mattermost's events for what stays there (people, every other channel) and
-    the NATS events of the homes, in one source. It is connected when Mattermost is:
-    whatever NATS does (not started yet, down, failed) never fails or closes the
-    Mattermost side. The NATS side is opened again after `retry_sec` (doubling up to
-    30 s) when its open or its stream failed, until the homes are down for good (the
-    log says so once); a NATS stream that ends cleanly (closed, the port stopped) is
-    not opened again. open opens Mattermost's and a fresh NATS subscription (the
-    last connection's ends), so each connection's stream reads its own. A stream
-    ends (or raises) when Mattermost's does, and closes the other side, only its
-    own subscription, so the next open connects both afresh and a stream closing
-    late never silences the next one; close() ends every stream still running, so
-    none keeps reading beside the next one."""
-
-    def __init__(self, chat: EventSource, nats: NatsEvents, port: NatsPort, *,
-                 retry_sec: float = START_RETRY_SEC) -> None:
-        self._chat, self._nats, self._port = chat, nats, port
-        self._retry = retry_sec
-        # Weak: a stream given out and dropped unread (its reader cancelled before
-        # its first step) leaves no entry; one that is read has its tasks alive.
-        self._streams: weakref.WeakSet[_MergedStream] = weakref.WeakSet()
-
-    @property
-    def connected(self) -> bool:
-        return self._chat.connected
-
-    async def open(self) -> None:
-        await self._chat.open()
-        await self._nats.close()  # the last connection's subscription: this one gets its own
-        try:
-            await self._nats.open()
-        except Exception as exc:  # noqa: BLE001 — NATS never takes Mattermost down
-            log.warning("nats: its events are not open yet (%s): Mattermost's flow, NATS is tried again",
-                        _describe(exc))
-
-    def events(self) -> EventStream:
-        stream = _MergedStream(self._chat.events(), self._nats, self._retry, self._streams.discard,
-                               self._nats._queue, self._port.skip)
-        self._streams.add(stream)
-        return stream
-
-    async def typing(self, channel_id: str, parent_id: str) -> None:
-        if await self._port.is_nats_channel(channel_id):
-            return await self._nats.typing(channel_id, parent_id)
-        await self._chat.typing(channel_id, parent_id)
-
-    async def close(self) -> None:
-        try:
-            for stream in list(self._streams):
-                await stream.aclose()
-            await self._nats.close()
-        finally:
-            await self._chat.close()
-
-
-class _MergedStream:
-    def __init__(self, chat: EventStream, nats: NatsEvents, retry_sec: float,
-                 gone: Callable[[_MergedStream], None],
-                 bound: asyncio.Queue[ChatEvent | NatsPortError | None] | None = None,
-                 skip: Callable[[ChatEvent], Awaitable[bool]] | None = None) -> None:
-        self._chat, self._nats, self._retry = chat, nats, retry_sec
-        self._skip = skip  # the bridge's copies on Mattermost's side (NatsPort.skip, RT-6.36 step 4)
-        self._gone = gone
-        # The NATS subscription this stream reads: the one open when it was given out
-        # (events()), else the one its pump opens. Never a later connection's.
-        self._bound = bound
-        self._queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(MAX_QUEUE)
-        self._tasks: list[asyncio.Task[None]] = []
-        self._ended = False
-        self._dropped = 0
-
-    def __aiter__(self) -> _MergedStream:
-        return self
-
-    async def _pump(self, stream: EventStream) -> None:
-        """Mattermost's side: its end or error ends the stream (blocks while the reader lags)."""
-        try:
-            async for event in stream:
-                if self._skip is not None and await self._skip(event):
-                    continue
-                await self._queue.put(("event", event))
-            await self._queue.put(("end", None))
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 — handed to the reader
-            await self._queue.put(("error", exc))
-
-    async def _pump_nats(self) -> None:
-        """The NATS side: never ends the stream. A failure is logged and the side opens
-        again; when the homes are down for good it stops, Mattermost's side goes on."""
-        delay = self._retry
-        while True:
-            try:
-                if self._bound is None:
-                    await self._nats.open()
-                    self._bound = self._nats._queue
-                if self._bound is None or self._bound is not self._nats._queue:
-                    # A later open() gave the source a new subscription: that is the
-                    # next stream's, never read beside it.
-                    log.info("nats: this stream's subscription was replaced: its NATS side ends")
-                    return
-                async for event in _NatsStream(self._nats, self._bound):
-                    delay = self._retry
-                    try:
-                        self._queue.put_nowait(("event", event))
-                    except asyncio.QueueFull:
-                        self._dropped += 1
-                        if self._dropped % 1000 == 1:
-                            log.warning("nats: the merged stream is full (%d): events dropped (%d so far)",
-                                        MAX_QUEUE, self._dropped)
-                # A clean end: the NATS side was closed (a new connection has its own
-                # subscription) or the port stopped. Opening it again here would read
-                # beside the next stream and take half of its events. Its own
-                # subscription goes (after a stop it is still the source's).
-                log.info("nats: its event stream ended")
-                await self._nats.close(self._bound)
-                return
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                if self._nats._port.failure is not None:
-                    log.warning("nats: its events stop for good (%s); Mattermost's go on", _describe(exc))
-                    return
-                log.warning("nats: its events failed (%s), opening again in %.1f s", _describe(exc), delay)
-            await asyncio.sleep(delay)
-            delay = min(delay * 2, max(START_RETRY_MAX_SEC, self._retry))
-
-    async def __anext__(self) -> ChatEvent:
-        if self._ended:
-            raise StopAsyncIteration
-        if not self._tasks:
-            self._tasks = [asyncio.create_task(self._pump(self._chat)),
-                           asyncio.create_task(self._pump_nats())]
-        what, value = await self._queue.get()
-        if what == "event":
-            event: ChatEvent = value
-            return event
-        await self.aclose()
-        if what == "error":
-            raise value
-        raise StopAsyncIteration
-
-    async def aclose(self) -> None:
-        self._ended = True
-        self._gone(self)
-        for t in self._tasks:
-            t.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
-        with contextlib.suppress(Exception):
-            await self._chat.aclose()
-        if self._bound is not None:  # only its own: never the next connection's
-            with contextlib.suppress(Exception):
-                await self._nats.close(self._bound)

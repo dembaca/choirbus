@@ -23,7 +23,6 @@ from test_natsbus import _login_service
 from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixture
 
 from choirbus import compose, identity, lease, nobot, sandbox, server, stats
-from choirbus.client import MattermostAdapter
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import NatsSettings
 
@@ -154,20 +153,8 @@ async def test_decide_without_a_nats_side_registers() -> None:
 
 # --- without the bot: what needs Mattermost fails closed --------------------------------------
 
-async def test_without_a_bot_mattermost_calls_fail_with_the_reason() -> None:
-    adapter = MattermostAdapter(base_url="https://mm.example")
-    nobot.hold(adapter)
-    with pytest.raises(RuntimeError, match="no Mattermost bot"):
-        adapter._auth_headers()
-    with pytest.raises(RuntimeError, match="no Mattermost bot"):
-        await adapter.session_start("x")
 
 
-async def test_without_a_token_the_adapter_says_no_bot() -> None:
-    """ADR-032 (#831): an adapter without a token says there is no bot, never to register one."""
-    adapter = MattermostAdapter(base_url="https://mm.example")
-    with pytest.raises(RuntimeError, match=r"no Mattermost bot: a session runs over NATS alone since 0\.118\.0"):
-        adapter._auth_headers()
 
 
 # --- the MCP server without corral (RT-6.10 step 8) -------------------------------------------
@@ -343,25 +330,8 @@ async def test_real_nats_all_on_registers_nothing(rig: Any, monkeypatch: pytest.
 
 # --- bus_info and session_end without a bot -----------------------------------------------------
 
-async def test_bus_info_without_a_client_is_off_the_bus(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    nobot.hold(MattermostAdapter(base_url="https://mm.example"))
-
-    def stale() -> Any:
-        raise RuntimeError("a stale copy")
-
-    monkeypatch.setattr(server, "_get_client", stale)
-    info = json.loads(await server.bus_info())
-    assert info["on_bus"] is False and info["reason"] == "a stale copy"
 
 
-async def test_session_end_without_a_bot_says_why(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-032 (#831): session_end has no bot to unregister: it closes the inbox and says so,
-    also with an old bot's name in the environment."""
-    monkeypatch.setenv("MM_REG_BOT_NAME", "host-proj-abc")
-    adapter = MattermostAdapter(base_url="https://mm.example")
-    nobot.hold(adapter)
-    monkeypatch.setattr(server, "_get_client", lambda: adapter)
-    assert json.loads(await server.session_end()) == {"ok": True, "ended": ""}
 
 
 
@@ -382,3 +352,21 @@ def test_bus_info_says_how_to_get_on_while_the_login_waits(monkeypatch) -> None:
     monkeypatch.setattr(nobot, "deferrable", lambda client, environ=None: False)
     assert server._off_how(object()).startswith("self-registration refused")
     assert nobot.STATE.startswith("no Mattermost bot") and "restart" not in nobot.STATE
+
+
+async def test_bus_info_without_a_client_is_off_the_bus(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def stale() -> Any:
+        raise RuntimeError("a stale copy")
+    monkeypatch.setattr(server, "_get_client", stale)
+    info = json.loads(await server.bus_info())
+    assert info["on_bus"] is False and info["reason"] == "a stale copy"
+
+
+async def test_session_end_without_a_bot_says_why(mcp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-032 (#831): session_end has no bot to unregister: it closes the inbox and says so,
+    also with an old bot's name in the environment."""
+    monkeypatch.setenv("MM_REG_BOT_NAME", "host-proj-abc")
+    chat = FakeBus(FakeRegistrar())
+    nobot.hold(chat)
+    monkeypatch.setattr(server, "_get_client", lambda: chat)
+    assert json.loads(await server.session_end()) == {"ok": True, "ended": ""}

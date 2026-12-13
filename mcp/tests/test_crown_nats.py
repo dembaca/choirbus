@@ -19,6 +19,7 @@ from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's ow
 from test_nats_port import FakeNats, make
 
 from choirbus import a2a, compose, crownlog, debug, lease, natsbus, nobot, owners, receipt, server, usage, identity
+from choirbus.buserror import BusRuntimeError
 from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
 from choirbus.nats_port import NatsPort
 
@@ -601,7 +602,7 @@ async def test_a_holder_whose_post_gets_no_receipt_yields_within_the_wait_plus_a
     from types import SimpleNamespace
 
     from choirbus import life
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
@@ -706,7 +707,7 @@ async def test_the_holder_yields_within_the_wait_plus_one_crown_beat_through_the
     from types import SimpleNamespace
 
     from choirbus import life
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
@@ -826,9 +827,8 @@ async def test_compose_registers_a_home_it_could_not_build_a_port_for(
     monkeypatch.setenv("CB_AGENT_LOBBY", "agents")
     monkeypatch.setenv("CB_NATS_HOMES", "agents")
     monkeypatch.setenv("CB_NATS_URL", "tls://nats.example:4222")  # no login
-    with caplog.at_level(logging.ERROR):
-        client = compose.client_from_env()
-    assert compose.nats_port_of(client) is None
+    with caplog.at_level(logging.ERROR), pytest.raises(BusRuntimeError, match="login"):
+        compose.client_from_env()
     assert lease.is_nats_home("agents") and lease.nats_state().kind == "down"
     assert lease.crown_hint("agents") == "crown over NATS not reachable"
     monkeypatch.setenv("CB_LOGIN_ISSUER", "https://kc.example/realms/x")
@@ -838,7 +838,8 @@ async def test_compose_registers_a_home_it_could_not_build_a_port_for(
     assert isinstance(port, NatsPort) and lease.is_nats_home("agents")
     assert lease.nats_state().kind == "unknown"  # a port that is not up yet: not readable, not down
     monkeypatch.delenv("CB_NATS_HOMES")
-    compose.client_from_env()
+    with pytest.raises(BusRuntimeError, match="names no home"):
+        compose.client_from_env()
     assert not lease.is_nats_home("agents")
 
 
@@ -941,7 +942,7 @@ async def test_a_silent_holder_in_its_last_lease_does_not_yield_over_a_missing_r
     from types import SimpleNamespace
 
     from choirbus import life
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     now = [time.time()]
     monkeypatch.setattr(receipt, "time", SimpleNamespace(time=lambda: now[0]))
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)

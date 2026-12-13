@@ -16,7 +16,7 @@ from fakes import BOT, WORK, FakeChat, FakeEvents, frames, read_frames
 from test_channel import Conn
 
 from choirbus import channel, gate, lease, ownpost, server, unread
-from choirbus.client import MattermostAdapter, SessionInfo, channel_list, post_of
+from choirbus.mmjson import post_of
 from choirbus.model import Channel, ChannelUser, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
@@ -92,21 +92,8 @@ async def _inbox(chat, *messages):
 
 # --- the list (client.channel_list, RT-6.22 step 1) -------------------------------------
 
-def test_the_list_names_the_home_first_then_the_guests(monkeypatch):
-    assert channel_list(" ~home , guest-a,,home, guest-b ") == ["home", "guest-a", "guest-b"]
-    assert channel_list("") == []
-    monkeypatch.setenv("CB_MM_CHAT_URL", "https://mm.example")
-    monkeypatch.setenv("CB_AGENT_HOMES", "home, guest-a,guest-b")
-    c = MattermostAdapter.from_env()
-    assert c.work_channel_name == "home" and c.project_channel_name == "home"
-    assert c.guest_channel_names == ["guest-a", "guest-b"]
-    assert c.project_channels == "home,guest-a,guest-b"
 
 
-def test_one_entry_has_no_guests():
-    """Parity: one entry is the home, as before."""
-    c = MattermostAdapter(base_url="https://mm.example", project_channel_name="proj")
-    assert (c.work_channel_name, c.guest_channel_names, c.project_channels) == ("proj", [], "proj")
 
 
 # --- joining at start (RT-6.22 step 2) --------------------------------------------------
@@ -132,80 +119,14 @@ def _join_handler(statuses):
     return handler
 
 
-def _registered(project):
-    c = MattermostAdapter(base_url="https://mm.example", token="t", project_channel_name=project)
-    c.session = SessionInfo(url="https://mm.example", name="x", username="agent-x",
-                            user_id="u" * 26, bot_token="tok")
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(_join_handler({"private": 403})))
-    return c
 
 
-async def test_a_partial_join_is_reported_and_the_session_goes_on():
-    """RT-6.22 step 2: a guest that is missing (404) or private (403) is
-    reported once, the home and the other guests are joined."""
-    c = _registered("home,guest-a,missing,private")
-    out = await c.finish_session_setup()
-    assert out["project_channel"]["joined"] is True
-    assert [g["joined"] for g in out["guest_channels"]] == [True, False, False]
-    assert "~missing: channel 'missing' does not exist" in out["guest_warning"]
-    assert "~private: cannot join 'private': private channel" in out["guest_warning"]
-    assert set(c.guest_join_failures) == {"missing", "private"}
 
 
-async def test_one_entry_joins_as_before():
-    """Parity: one entry, no guest_channels and no warning in the result."""
-    out = await _registered("home").finish_session_setup()
-    assert set(out) == {"project_channel"} and out["project_channel"]["joined"] is True
 
 
-async def test_guests_are_the_memberships_besides_home_and_lobby(monkeypatch):
-    """RT-6.22 step 1: every team channel the bot is in; never a DM. #542: no bot joins the stats
-    channel any more, so it is not looked up to be left out (a deleted one costs no call)."""
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", WORK)
-    monkeypatch.setenv("CB_MM_CHANNEL_ID", LOBBY)
-    c = MattermostAdapter(base_url="https://mm.example", token="t", project_channel_name="agents")
-
-    async def member_channels():
-        return [UnreadChannel(i, t) for i, t in
-                ((WORK, "O"), (LOBBY, "O"), (GUEST, "P"), ("d" * 26, "D"))]
-
-    async def get_channel_id(name=None, team_name=None):
-        raise AssertionError(f"no channel looked up by name: {name}")
-
-    async def get_channel(cid):  # MM_PROJECT_CHANNEL_ID is the home's (ADR-002, #258)
-        return Channel(id=cid, name="agents", type="O")
-
-    monkeypatch.setattr(c, "member_channels", member_channels)
-    monkeypatch.setattr(c, "get_channel_id", get_channel_id)
-    monkeypatch.setattr(c, "get_channel", get_channel)
-    assert await c.guest_channel_ids() == {GUEST}
 
 
-async def test_team_default_channels_are_guests_only_when_named(monkeypatch):
-    """RT-6.22 step 1: the bot is in town-square and off-topic only because it
-    joined the team; they are guests when MM_PROJECT_CHANNEL names them."""
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", WORK)
-    monkeypatch.setenv("CB_MM_CHANNEL_ID", LOBBY)
-    square, off = "q" * 26, "o" * 26
-
-    async def member_channels():
-        return [UnreadChannel(WORK, name="agents"), UnreadChannel(GUEST, name="guest-a"),
-                UnreadChannel(square, name="town-square"), UnreadChannel(off, name="off-topic")]
-
-    async def get_channel_id(name=None, team_name=None):
-        raise LookupError(name)
-
-    async def get_channel(cid):  # MM_PROJECT_CHANNEL_ID is the home's (ADR-002, #258)
-        return Channel(id=cid, name="agents", type="O")
-
-    for configured, want in (("agents,guest-a", {GUEST}),
-                             ("agents,guest-a,~town-square", {GUEST, square})):
-        c = MattermostAdapter(base_url="https://mm.example", token="t",
-                              project_channel_name=configured)
-        monkeypatch.setattr(c, "member_channels", member_channels)
-        monkeypatch.setattr(c, "get_channel_id", get_channel_id)
-        monkeypatch.setattr(c, "get_channel", get_channel)
-        assert await c.guest_channel_ids() == want
 
 
 # --- what wakes in a guest channel (RT-6.22 step 3) -------------------------------------

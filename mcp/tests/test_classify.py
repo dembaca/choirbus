@@ -1,6 +1,6 @@
 """Tests for classify_post."""
 
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.websocket_inbox import classify_post
 
 BOT_ID = "botuserid123"

@@ -14,7 +14,6 @@ import pytest
 from fakes import BOT, WORK, HookClient
 
 from choirbus import attach, hookapi, secret_scan, server
-from choirbus.client import MattermostAdapter
 from choirbus.model import Channel, NotFound, Refused
 
 GUEST, DM, GROUP, OTHER, PEER, ROOT = "g" * 26, "d" * 26, "x" * 26, "o" * 26, "p" * 26, "r" * 26
@@ -338,31 +337,6 @@ async def test_attach_uploads_a_small_text(monkeypatch):
 
 # --- the adapter (RT-6.33 step 4) ------------------------------------------------------
 
-async def test_the_adapter_uploads_multipart_and_posts_the_ids():
-    """RT-6.33 step 4: POST /api/v4/files with channel_id and the file; the
-    post names the ids in file_ids."""
-    seen = []
-
-    def handler(req):
-        seen.append((req.method, req.url.path, req.headers.get("content-type", ""), req.content))
-        if req.url.path == "/api/v4/files":
-            return httpx.Response(201, json={"file_infos": [
-                {"id": "f" * 26, "name": "chart.png", "extension": "png", "size": len(PNG)}]})
-        if req.url.path == "/api/v4/posts":
-            return httpx.Response(201, json={"id": "n" * 26, **json.loads(req.content)})
-        return httpx.Response(200, json={})
-
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    c._me = {"id": BOT, "username": "agent-me"}
-    info = await c.upload_file(WORK, "chart.png", PNG)
-    assert info.id == "f" * 26 and info.name == "chart.png"
-    method, path, ctype, body = seen[0]
-    assert (method, path) == ("POST", "/api/v4/files") and ctype.startswith("multipart/form-data")
-    assert b'name="channel_id"' in body and WORK.encode() in body and PNG in body
-    assert b'filename="chart.png"' in body
-    await c.post("see", channel_id=WORK, file_ids=["f" * 26])
-    assert json.loads(seen[-1][3])["file_ids"] == ["f" * 26]
 
 
 async def test_a_bot_less_session_refuses_attach_to_a_dm(monkeypatch):

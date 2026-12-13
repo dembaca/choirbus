@@ -9,7 +9,7 @@ import anyio
 import pytest
 
 from choirbus import channel
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.websocket_inbox import ClassifiedEvent
 
 from fakes import FakeChat

@@ -10,7 +10,6 @@ regular case, the crown in its home, keeps prefix, acknowledgement and duties.
 """
 
 import json
-import logging
 import time
 
 import pytest
@@ -20,10 +19,7 @@ from test_homes import Home
 from test_mandate_signed import _pinned_post, chat, pinned  # noqa: F401 — fixtures
 
 from choirbus import askroute, departed, lease, mandate, server
-from choirbus.client import MattermostAdapter
-from choirbus.homes import watched_channel_ids
 from choirbus.lease import crown_held as real_crown_held
-from choirbus.model import Channel
 
 A = "a" * 26       # the home, ~chat-next
 B = "z" * 26       # another team channel, ~ai-agent-bus-dev
@@ -43,85 +39,16 @@ def _crowned(post: dict) -> bool:
 
 # --- one home: CB_MM_PROJECT_CHANNEL_ID only when it is the project channel's -------------------
 
-def _adapter(monkeypatch, name_of_id: str, project: str = "chat-next") -> MattermostAdapter:
-    c = MattermostAdapter(base_url="https://mm.example", token="t", project_channel_name=project)
-    reads: list[str] = []
-
-    async def get_channel(cid):
-        reads.append(cid)
-        return Channel(id=cid, name=name_of_id, type="O")
-
-    async def get_channel_id(name=None, team_name=None):
-        return {None: A, "chat-next": A}.get(name, LOBBY)
-
-    async def no_guests():
-        return set()
-
-    monkeypatch.setattr(c, "get_channel", get_channel)
-    monkeypatch.setattr(c, "get_channel_id", get_channel_id)
-    monkeypatch.setattr(c, "guest_channel_ids", no_guests)
-    c.reads = reads  # type: ignore[attr-defined]
-    return c
 
 
-async def test_a_mismatched_project_channel_id_resolves_to_the_home(monkeypatch, caplog):
-    """RT-6.6, ADR-002 (#258): CB_MM_PROJECT_CHANNEL_ID of ~ai-agent-bus-dev with the
-    home ~chat-next: the home is resolved by its name, the mismatch logged once,
-    and the bus does not watch B as its home."""
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", B)
-    c = _adapter(monkeypatch, "ai-agent-bus-dev")
-    with caplog.at_level(logging.WARNING):
-        assert await c.work_channel_id() == A
-        assert await c.work_channel_id() == A
-    assert len([r for r in caplog.records if "CB_MM_PROJECT_CHANNEL_ID" in r.getMessage()]) == 1
-    ids = await watched_channel_ids(c)
-    assert A in ids and B not in ids
 
 
-async def test_a_matching_project_channel_id_is_the_home(monkeypatch):
-    """RT-6.6, ADR-002, regular case: the id is the project channel's, kept."""
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", B)
-    assert await _adapter(monkeypatch, "chat-next").work_channel_id() == B
 
 
-async def test_a_refused_project_channel_id_is_passed_over_once_and_not_read_again(monkeypatch):
-    """RT-6.6, ADR-002: an id the chat refuses (gone, not allowed) is no home:
-    the name decides, and the refusal is kept, no read per call."""
-    from choirbus.model import NotFound
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", B)
-    c = _adapter(monkeypatch, "unused")
-
-    async def refused(cid):
-        c.reads.append(cid)  # type: ignore[attr-defined]
-        raise NotFound("channel: not there (404)")
-
-    monkeypatch.setattr(c, "get_channel", refused)
-    assert await c.work_channel_id() == A
-    assert await c.work_channel_id() == A
-    assert c.reads == [B]  # type: ignore[attr-defined]
 
 
-async def test_a_passing_read_failure_keeps_the_project_channel_id(monkeypatch):
-    """RT-6.6 fail-open, as the shell CLI: a read that fails for a passing
-    reason keeps the id, and the next call reads again."""
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", B)
-    c = _adapter(monkeypatch, "unused")
-
-    async def flaky(cid):
-        c.reads.append(cid)  # type: ignore[attr-defined]
-        raise OSError("connection reset")
-
-    monkeypatch.setattr(c, "get_channel", flaky)
-    assert await c.work_channel_id() == B
-    assert await c.work_channel_id() == B
-    assert c.reads == [B, B]  # type: ignore[attr-defined]
 
 
-async def test_an_id_without_a_project_channel_name_is_taken_unread(monkeypatch):
-    """RT-6.6 parity: only the id given, nothing to compare it with: no read."""
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", B)
-    c = _adapter(monkeypatch, "anything", project="")
-    assert await c.work_channel_id() == B and c.reads == []
 
 
 # --- the crown bound to its home -------------------------------------------------------------
@@ -194,7 +121,7 @@ async def test_a_claim_records_its_home(home):
 async def test_departed_answers_outside_the_home_without_the_crown(home):
     """RT-6.21, ADR-002: the departed note in B's thread is plain, in the home 👑."""
     _claim()
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     for channel_id, crowned in ((B, False), (WORK, True)):
         home.posted.clear()
         await departed.tell(home, post_of({"id": "p" * 26, "channel_id": channel_id}), BOT,

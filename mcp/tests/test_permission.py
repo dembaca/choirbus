@@ -11,7 +11,7 @@ from mcp.shared.message import SessionMessage
 from mcp_types import JSONRPCNotification, JSONRPCRequest
 from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import Me
 from choirbus import channel, permission, server
 

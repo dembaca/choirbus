@@ -1,10 +1,8 @@
-"""The composition root: the one place that builds the chat adapter (arc42 §5.2).
+"""The composition root: the one place that builds the session's chat port (arc42 §5.2).
 
-The entry point (server.py) holds a BusClient, the chat port and
-the registration port on one object, and gets it from client_from_env; it
-does not import client.py (test_adapter_boundary); the WebSocket inbox gets its
-live events from event_source. A second chat adapter, and its event source,
-is chosen here and nowhere else.
+The entry point (server.py) holds a BusClient, the chat port on one object, and gets it from
+client_from_env; the WebSocket inbox gets its live events from event_source. Since 0.118.0 the
+only chat port is the NATS one (nats_port.py, ADR-032): there is no Mattermost adapter.
 """
 
 from __future__ import annotations
@@ -19,15 +17,11 @@ from . import a2a, identity, lease, ownpost, unanswered
 from .buserror import BusRuntimeError
 from .config import env
 from .port import ChatPort
-from .registration import RegistrationPort
-
-# Wire at runtime, not only under TYPE_CHECKING: Remembered inherits it, so
-# the class body needs the name when the module loads.
-from .mattermost_ws import Wire
 
 if TYPE_CHECKING:
     from .events import EventSource
     from .nats_port import NatsPort
+    from .nats_port import ChannelNames
     from .natsbus import NatsSettings
     from .model import Post
     from .session_file import SessionInfo
@@ -35,39 +29,40 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-class BusClient(ChatPort, RegistrationPort, Protocol):
-    """What the entry points hold: the chat and the bot's registrar session
-    on one object, since a new bot's token and the chat's caches change
-    together (registration.py)."""
+class BusClient(ChatPort, Protocol):
+    """What the entry points hold: the chat port, with what the server asks of a session at its
+    start and exit (no bot is registered since 0.118.0: these answer "none")."""
 
     @property
     def session(self) -> SessionInfo | None:
-        """The bot this server registered or took over (both ports name it)."""
+        """The bot this server took over: none since 0.118.0."""
         ...
 
+    @property
+    def bot_id(self) -> str:
+        """The bot's id as far as it is known: none since 0.118.0."""
+        ...
 
-class Remembered(Wire):
+    @property
+    def keeps_bot_on_exit(self) -> bool: ...
+
+    def adopt_sync(self) -> SessionInfo | None: ...
+
+    def shutdown_sync(self) -> str: ...
+
+
+class Remembered:
     """A ChatPort that keeps the bot's own posts as the bus's own (#255):
     `post` is the one place the bus logic, lease.py, departed.py, askroute.py,
     mandate.py, remind.py, stats.py and the inbox's replies all go
-    through, so the bookkeeping holds for any adapter, Mattermost's and the
-    NATS one alike.
+    through, so the bookkeeping holds for any chat port.
 
     The members named here are explicit, not handed on by `__getattr__`, and
     that matters: `isinstance` against a `runtime_checkable` Protocol looks the
-    members up with `inspect.getattr_static`, which does not see `__getattr__`.
-    `event_source` tests its client against `mattermost_ws.Wire`, so a wrapper
-    with `__getattr__` only would have failed that test and left the inbox
-    without a source — the bus deaf, in every process (#256 review)."""
+    members up with `inspect.getattr_static`, which does not see `__getattr__`."""
 
     def __init__(self, port: BusClient) -> None:
         self.port = port
-
-    # Named for the Wire check (the three above are its members too) and in
-    # use here: `__getattr__` is not enough for the isinstance test.
-    @property
-    def base_url(self) -> str:
-        return cast("Wire", self.port).base_url
 
     @property
     def token(self) -> str | None:
@@ -121,15 +116,12 @@ async def _remember(port: ChatPort, bot_id: str, channel_id: str, post: Post) ->
 
 
 def client_from_env() -> BusClient:
-    """The chat adapter the environment names (CB_MM_CHAT_URL, CB_MM_BOT_TOKEN,
-    MM_REGISTER_URL, …): Mattermost's, wrapped so that its posts are kept as
-    the bus's own (#255). A home named in CB_NATS_HOMES runs its agents' posts,
-    threads and reactions over NATS (nats_port.py, RT-6.36): the adapter is then
-    wrapped in a NatsPort first, inside the wrapper. Raises RuntimeError without
-    a chat URL in a session that needs a bot (one that may run without a bot needs none,
-    #612), and while the served settings keep the session off the bus (RT-6.48)."""
+    """The session's chat port the environment names (CB_NATS_HOMES, CB_NATS_URL, CB_AGENT_HOMES,
+    CB_AGENT_LOBBY, the login's CB_LOGIN_*): the NATS port (nats_port.py, RT-6.36), wrapped so
+    that its posts are kept as the bus's own (#255). Raises BusRuntimeError, with the reason, when
+    the session has no NATS home to run on (CB_NATS_HOMES, the login, CB_NATS_URL), and while the
+    served settings keep the session off the bus (RT-6.48)."""
     from . import hostsettings
-    from .client import MattermostAdapter
 
     if hostsettings.gate():  # the one gate where the bus client is made (RT-6.48 step 11)
         # A fixed text a tool's error shows whole (#408): the reason itself names the
@@ -137,8 +129,27 @@ def client_from_env() -> BusClient:
         # the log, never in a tool's error
         raise BusRuntimeError("the console's served settings are not confirmed, so this agent"
                               " stays off the bus; bus_info's settings say why (RT-6.48)")
-    adapter = MattermostAdapter.from_env()
-    return Remembered(_with_nats(adapter))
+    return Remembered(_nats_port())
+
+
+def _channel_list(value: str) -> list[str]:
+    """CB_AGENT_HOMES as a list (ADR-002, RT-6.22): comma-separated names, each trimmed of
+    blanks and a leading ~, empty and repeated ones dropped. The first is the home, the others
+    guest channels."""
+    names = (n.strip().lstrip("~").strip() for n in value.split(","))
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def channel_names_from_env(environ: Mapping[str, str] | None = None) -> ChannelNames:
+    """The session's channels as configured: the home (the first CB_AGENT_HOMES entry, else the
+    lobby), the lobby (CB_AGENT_LOBBY, `agents` by default), the project channel (the first
+    entry) and the guests (the others)."""
+    from .nats_port import ChannelNames
+
+    lobby = env("CB_AGENT_LOBBY", "agents", environ=environ).strip().lstrip("~").strip() or "agents"
+    listed = _channel_list(env("CB_AGENT_HOMES", environ=environ))
+    project = listed[0] if listed else ""
+    return ChannelNames(project or lobby, lobby, project, tuple(listed[1:]))
 
 
 def nats_homes_from_env(environ: Mapping[str, str] | None = None) -> frozenset[str]:
@@ -216,42 +227,45 @@ def nats_proxy_info(environ: Mapping[str, str] | None = None) -> list[str]:
     return sorted({proxy_shown(p) for _, p in nats_proxies(urls, environ)})
 
 
-def _with_nats(adapter: BusClient) -> BusClient:
-    """The adapter, or a NatsPort around it when CB_NATS_HOMES names this session's
-    home. Without the login (CB_LOGIN_*) or a usable CB_NATS_URL the home stays
-    entirely on Mattermost, with the reason in the log: never half."""
+def _nats_port() -> BusClient:
+    """The session's NATS port, when CB_NATS_HOMES names its home. Without a home, the login
+    (CB_LOGIN_*) or a usable CB_NATS_URL there is no bus to run on and no Mattermost to fall
+    back to (ADR-032): BusRuntimeError with the reason, which bus_info and the start line show;
+    the lease keeps it as why the home has no crown (lease.use_nats)."""
     homes = nats_homes_from_env()
+    names = channel_names_from_env()
     if not homes:
         lease.use_nats("", None)
-        return adapter
-    home = adapter.work_channel_name.lower()
+        raise BusRuntimeError("CB_NATS_HOMES names no home: set it to the channels of this session, "
+                              "or join a console (/choirbus:join)")
+    home = names.work.lower()
     if home not in homes:
-        log.info("CB_NATS_HOMES names no home of this session (%s): Mattermost", home)
+        log.info("CB_NATS_HOMES names no home of this session (%s)", home)
         lease.use_nats("", None)
         lease.left_out(home, homes)
-        return adapter
+        raise BusRuntimeError("CB_NATS_HOMES does not name the home of this session")
     from . import login
-    from .nats_port import DEFAULT_MEMORY, ChannelNames, NatsPort
+    from .nats_port import DEFAULT_MEMORY, NatsPort
 
-    # The home is named: without a NATS side it has no crown and no election (RT-6.38 step 6).
+    def refuse(why: str) -> None:
+        """The home is named but has no NATS side: no crown and no election (RT-6.38 step 6);
+        the lease keeps `why`, the log the home. The caller raises the error with its literal text."""
+        log.error("CB_NATS_HOMES names ~%s, but %s: no bus, no crown and no election (RT-6.38)", home, why)
+        lease.use_nats(home, None, why)
+
     if login.settings_from_env() is None:
-        log.error("CB_NATS_HOMES names ~%s, but the login (CB_LOGIN_ISSUER, CB_LOGIN_CLIENT_ID) "
-                  "is not set up: the home stays on Mattermost, with no crown and no election (RT-6.38)", home)
-        lease.use_nats(home, None, "the login (CB_LOGIN_ISSUER, CB_LOGIN_CLIENT_ID) is not set up")
-        return adapter
+        refuse("the login (CB_LOGIN_ISSUER, CB_LOGIN_CLIENT_ID) is not set up")
+        raise BusRuntimeError("the home runs over NATS, but the login (CB_LOGIN_ISSUER, CB_LOGIN_CLIENT_ID) "
+                              "is not set up")
     try:
-        settings = nats_settings_from_env(home, adapter.channel_name.lower(),
-                                          guests=getattr(adapter, "guest_channel_names", ()))
+        settings = nats_settings_from_env(home, names.lobby.lower(), guests=names.guests)
     except ValueError as exc:
-        log.error("CB_NATS_HOMES names ~%s, but the NATS settings are not usable (%s): "
-                  "the home stays on Mattermost, with no crown and no election (RT-6.38)", home, exc)
-        lease.use_nats(home, None, f"the NATS settings are not usable ({exc})")
-        return adapter
+        refuse(f"the NATS settings are not usable ({exc})")
+        raise BusRuntimeError("the home runs over NATS, but its NATS settings are not usable "
+                              "(bus_info and the log say why)") from None
     if settings is None:
-        log.error("CB_NATS_HOMES names ~%s, but CB_NATS_URL is not set: the home stays on Mattermost, "
-                  "with no crown and no election (RT-6.38)", home)
-        lease.use_nats(home, None, "CB_NATS_URL is not set")
-        return adapter
+        refuse("CB_NATS_URL is not set")
+        raise BusRuntimeError("the home runs over NATS, but CB_NATS_URL is not set")
     try:
         memory = int(env("CB_NATS_MEMORY") or DEFAULT_MEMORY)
     except ValueError:
@@ -261,10 +275,7 @@ def _with_nats(adapter: BusClient) -> BusClient:
     # only when the bus starts, once the client named itself and its roots came
     # (NatsPort.settle_session, server._settle_session, RT-6.2 step 9).
     port = NatsPort(settings, {home}, memory=memory, bridge_bot=env("CB_MM_BRIDGE_BOT"),
-                    session_pending=login.shared_key(),
-                    names=ChannelNames(adapter.work_channel_name, adapter.channel_name,
-                                       adapter.project_channel_name,
-                                       tuple(getattr(adapter, "guest_channel_names", ()))))
+                    session_pending=login.shared_key(), names=names)
     from . import nobot
 
     # Plan B piece 14a (RT-6.18 step 13, RT-6.10 step 8): a session that may be fully switched
@@ -331,23 +342,11 @@ async def stop_nats(client: object) -> None:
 
 
 def event_source(client: ChatPort) -> EventSource:
-    """The live events of the chat client_from_env built (events.py), for a
-    WebSocket inbox handed none: Mattermost's WebSocket, as client's bot. With a
-    NATS home, the Mattermost source for people and the other channels is merged
-    with the NATS source of the home (nats_port.MergedEvents): one would miss
-    the other's posts. Raises TypeError for a client without the server's
-    address and the bot's token (mattermost_ws.Wire): no source for that chat."""
-    from .mattermost_ws import MattermostEvents, Wire
+    """The live events of the session's chat port (events.py), for a WebSocket inbox handed none:
+    the NATS port's. Raises TypeError for a client that is no NATS port: no source for that chat."""
+    from .nats_port import NatsEvents
 
-    if not isinstance(client, Wire):
-        raise TypeError("event_source: no source for this chat")
-    chat = MattermostEvents(client)
     port = nats_port_of(client)
     if port is None:
-        return chat
-    from .nats_port import MergedEvents, NatsEvents
-
-    if identity.bot_less(client):
-        return NatsEvents(port)  # no bot, no Mattermost WebSocket: NATS alone (piece 14c-2a)
-
-    return MergedEvents(chat, NatsEvents(port), port)
+        raise TypeError("event_source: no source for this chat")
+    return NatsEvents(port)

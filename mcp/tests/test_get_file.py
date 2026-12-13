@@ -6,7 +6,7 @@ import time
 import pytest
 
 from choirbus import channel, files, server, slim, turnend
-from choirbus.client import file_of, post_of
+from choirbus.mmjson import file_of, post_of
 from choirbus.model import FileInfo
 
 from fakes import FakeChat

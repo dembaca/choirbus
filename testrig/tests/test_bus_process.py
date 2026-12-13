@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import os
 import signal
 import sys
@@ -21,9 +20,6 @@ from pathlib import Path
 import pytest
 
 from bus_testrig.bus import (
-    RECEIVER_ID,
-    RECEIVER_TOKEN,
-    SENDER_ID,
     SENDER_TOKEN,
     BusProcess,
     McpError,
@@ -32,12 +28,10 @@ from bus_testrig.bus import (
 )
 from bus_testrig import bus as bus_module
 from bus_testrig.proxy import GatewayProxy, ProxyFault
-from bus_testrig.stub import MattermostStub, posted_frame
+from bus_testrig.stub import MattermostStub
 
 # The rig's Mattermost transport starts the server with a bot token, which refuses the start
 # since 0.118.0 (ADR-032, #831): its rows wait for B2b-4 part 2, which takes that transport out.
-# CI runs the NATS transport alone (testrig.yml).
-NO_BOT = pytest.mark.skip(reason="#831: the Mattermost transport needs a bot; hosts hold none since 0.118.0")
 
 
 def _can_import() -> bool:
@@ -71,34 +65,8 @@ async def test_the_server_speaks_mcp_and_lists_the_bus_tools():
             assert "wait_for_events" in bus.tools
 
 
-@NO_BOT
-@skip_no_bus
-async def test_a_read_only_tool_answers_without_a_traceback():
-    """`get_me` is the harmless one: it reads the stub's own `/users/me` and
-    needs no registered bot (the server hides `session_start` when a token is
-    in its environment). The stderr tail is where a failure would show."""
-    async with MattermostStub() as stub:
-        stub.identify(SENDER_TOKEN, SENDER_ID, "agent-sender")
-        async with BusProcess(stub.url, token=SENDER_TOKEN) as bus:
-            me = await bus.call("get_me")
-            assert me == {"id": SENDER_ID, "username": "agent-sender"}
-            assert bus.errors == [], bus.errors
-        assert stub.unknown == []
 
 
-@NO_BOT
-@skip_no_bus
-async def test_the_stub_tells_two_tokens_apart_by_the_bearer():
-    """Two servers, one stub: the token each presents decides the bot, as
-    Mattermost's bearer does. Without this both would be `agent-probe`, and a
-    post would reach its own author and be dropped as its own."""
-    async with MattermostStub() as stub:
-        stub.identify(SENDER_TOKEN, SENDER_ID, "agent-sender")
-        stub.identify(RECEIVER_TOKEN, RECEIVER_ID, "agent-receiver")
-        async with BusProcess(stub.url, token=SENDER_TOKEN) as sender:
-            async with BusProcess(stub.url, token=RECEIVER_TOKEN) as receiver:
-                assert (await sender.call("get_me"))["id"] == SENDER_ID
-                assert (await receiver.call("get_me"))["id"] == RECEIVER_ID
 
 
 @skip_no_bus
@@ -187,37 +155,6 @@ async def test_a_spawn_cancelled_after_the_temp_dir_still_removes_it(monkeypatch
     assert bus._state == ""
 
 
-@NO_BOT
-@skip_no_bus
-async def test_the_stub_carries_a_created_post_into_its_frame():
-    """The frame a run pushes is the post the bus asked the stub to create, so
-    it is the server's own JSON, not one the harness made up. The tool answers
-    the slim post (`author`, not `user_id`); the frame carries the full one.
-
-    The **crown prefix is expected here, not tolerated**: a bot alone in its home
-    takes the crown on its first tick and the bus writes `👑 ` in front of its
-    posts (RT-6.6 step 5). This test used to pass only because the stub kept no
-    status, so no crown existed; the prefix is the real behaviour and is asserted
-    as such (review of #60).
-    """
-    async with MattermostStub() as stub:
-        stub.identify(SENDER_TOKEN, SENDER_ID, "agent-sender")
-        async with BusProcess(stub.url, token=SENDER_TOKEN) as bus:
-            await bus.call("get_me")
-            crown = (await bus.call("bus_info")).get("crown")
-            created = await bus.call("post_message", message="hello from the bus")
-            carried = stub.post_of(created["id"])
-            frame = posted_frame(carried)
-    assert crown == "~agents", crown
-    assert created["message"] == "\U0001f451 hello from the bus", created["message"]
-    assert carried["message"] == "\U0001f451 hello from the bus"
-    assert carried["user_id"] == SENDER_ID
-    assert frame["event"] == "posted"
-    # The frame is JSON text, so the emoji is escaped there (`\ud83d\udc51`):
-    # parse it rather than searching for the literal character.
-    assert json.loads(frame["data"]["post"])["message"] == "\U0001f451 hello from the bus"
-    # And the crown travels in the props, which is how a reader knows (RT-6.6 step 5).
-    assert json.loads(frame["data"]["post"])["props"]["a2a"]["crown"] is True
 
 
 @skip_no_bus
@@ -354,76 +291,14 @@ def test_alive_counts_a_zombie_as_gone(monkeypatch):
     assert mod._alive(1234) is False
 
 
-@NO_BOT
-@skip_no_bus
-async def test_a_run_reports_the_bus_as_its_target():
-    """`target: bus`, every measurand in the file, and the numbers the run's
-    own formulas produce — not a second bookkeeping type.
-
-    `relay` is filled even for the baseline (review point 4): the proxy is in
-    front of the stub in every run, so the two runs' counters compare."""
-    run = await bus_run(count=6)
-    report = run.report()
-    assert report["target"] == "bus" and report["run"] == "bus-run"
-    assert report["sent_frames"] == 6
-    assert report["connection_closed"] is None, report
-    assert report["measured"]["loss"]["value"] == 0
-    assert report["measured"]["latency_p50"]["value"] is not None
-    assert report["relay"]["received"] > 0, report["relay"]
-    assert report["relay"]["altered"] == 0, report["relay"]
-    assert report["notes"] == [], report["notes"]
 
 
-@NO_BOT
-@skip_no_bus
-async def test_a_drop_on_the_socket_measures_loss():
-    """The acceptance for `--fault drop`: the loss is greater than zero and the
-    numbers come from the same formulas. `after=1` lets the socket's handshake
-    through; `after=0` eats it, and the run then loses everything — both are
-    real runs, and the second one says why in `connection_closed`."""
-    run = await bus_run(count=8, fault=ProxyFault(kind="drop", after=1))
-    assert run.measure()["loss"]["value"] > 0
-    wired = await bus_run(count=8, fault=ProxyFault(kind="drop"))
-    assert wired.measure()["loss"]["value"] == wired.sent_frames
-    assert wired.closed, "a run that lost every frame must say why"
 
 
-@NO_BOT
-@skip_no_bus
-async def test_a_run_that_receives_nothing_says_whether_the_fault_explains_it():
-    """Issue #47, with real numbers: a `drop` that discards every frame is a
-    measurement, and the run's own note says so, with the relay's counters behind
-    it. Before this, a run that proved nothing printed `notes: []` and exited 0,
-    reading exactly like a healthy run under a lossy fault."""
-    run = await bus_run(count=4, fault=ProxyFault(kind="drop", after=1, every=1))
-    assert run.sent_frames == 4, run.sent_frames
-    assert not run.received, run.received
-    assert any("nothing arrived" in note and "discards every frame it sees" in note
-               for note in run.notes), run.notes
-    # the posted counters, not the plain ones: the fault saw and discarded every
-    # frame the run measures (Fable's sixth point on #78)
-    assert run.relay["posted_seen"] >= run.sent_frames, run.relay
-    assert run.relay["posted_altered"] >= run.sent_frames, run.relay
 
 
-@NO_BOT
-@skip_no_bus
-async def test_a_duplicate_on_the_wire_is_handed_over_once():
-    """The bus's inbox dedups by post id, so the tool boundary sees each post
-    once although the relay forwarded the frame twice. Both numbers are in the
-    report: the wire's in `relay`, the bus's in `measured`."""
-    run = await bus_run(count=6, fault=ProxyFault(kind="duplicate", after=1))
-    assert run.measure()["duplicates"]["value"] == 0
-    assert run.relay["forwarded"] > run.relay["received"]
-    assert any("more than once" in note for note in run.notes), run.notes
 
 
-@NO_BOT
-@skip_no_bus
-async def test_a_stall_delays_the_bus_without_losing():
-    run = await bus_run(count=4, fault=ProxyFault(kind="stall", after=1, stall_sec=0.1))
-    assert run.measure()["loss"]["value"] == 0
-    assert run.measure()["latency_p95"]["value"] >= 100
 
 
 @skip_no_bus
@@ -438,31 +313,6 @@ async def test_a_cut_is_marked_as_not_a_delivery_measurement():
     assert any("not a socket-delivery measurement" in note for note in half.notes), half.notes
 
 
-@NO_BOT
-@skip_no_bus
-async def test_a_failed_send_is_neither_sent_nor_lost(monkeypatch):
-    """Review point 5: a `post_message` that raises, times out or answers
-    without an id never left the harness. The echo run pops the send
-    (`runner.py:246`); the bus run must too, or a dead server reads as frames
-    the channel lost."""
-    original = BusProcess.call
-    posts = {"n": 0}
-
-    async def flaky(self, tool, **args):
-        if tool == "post_message":
-            posts["n"] += 1
-            if posts["n"] == 3:
-                raise McpError("post_message: the server refused")
-        return await original(self, tool, **args)
-
-    monkeypatch.setattr(BusProcess, "call", flaky)
-    run = await bus_run(count=5)
-    assert posts["n"] == 3, posts
-    assert run.sent_frames == 2, (run.sent_frames, [s.seq for s in run.sent])
-    assert len(run.sent) == run.sent_frames
-    # Nothing that never left counts as lost: only the two real sends can be.
-    assert run.measure()["loss"]["value"] == 0, run.measure()["loss"]
-    assert "post_message failed" in run.closed, run.closed
 
 
 @skip_no_bus
@@ -548,71 +398,6 @@ async def test_the_server_environment_carries_no_proxy(monkeypatch):
     assert env["CB_MM_CHAT_URL"] == "http://127.0.0.1:1"
 
 
-@NO_BOT
-@skip_no_bus
-async def test_a_post_delivered_while_post_message_runs_is_counted(monkeypatch):
-    """The arrival decided *while* `post_message` is in flight, through `bus_run`.
-
-    Two rulings made this test necessary; both mutations kept the whole suite
-    green before it existed (review of #35):
-
-    * `_arrivals` must be what `receive()` uses — the old inline id-only loop
-      never calls it, so a recorded call proves the wiring;
-    * the text must be registered *before* the send — moved after it, a
-      mid-flight hand-over matches nothing.
-
-    A whole-run loss check cannot see either: the stub pushes the real post with
-    its id already known, so a run ends at loss 0 whatever the fallback does.
-    This watches the decision itself, at the moment it is made.
-
-    The hand-over happens **once**, and that is not a detail: an earlier version
-    returned the post on every wait, so with the mutation the reader spun
-    without awaiting, starved `post_message`, and the run hung instead of
-    failing. The hang was this test's, not `bus_run`'s — with the hand-over made
-    one-shot the mutation fails in a few seconds, and nothing in `bus_run` had to
-    change for it (review of #35).
-    """
-    from bus_testrig import bus as bus_module
-
-    sent: list[str] = []
-    answered = {"done": False}
-    mid_flight: list[list[int]] = []
-    original_call = BusProcess.call
-    original_arrivals = bus_module._arrivals
-
-    def arrivals(events, by_id, by_text):
-        found = original_arrivals(events, by_id, by_text)
-        if sent and not answered["done"]:
-            mid_flight.append(found)
-        return found
-
-    monkeypatch.setattr(bus_module, "_arrivals", arrivals)
-
-    handed = {"once": False}
-
-    async def call(self, tool, **args):
-        if tool == "post_message":
-            sent.append(str(args.get("message") or ""))
-            answer = await original_call(self, tool, **args)
-            answered["done"] = True
-            return answer
-        # Handed over exactly once. Returning it on every wait would be an
-        # unbroken stream of immediate answers: the reader would spin without
-        # awaiting, starve `post_message`, and the run would hang instead of
-        # failing — which is exactly how this test first went wrong.
-        if tool == "wait_for_events" and sent and not answered["done"] and not handed["once"]:
-            handed["once"] = True
-            return [{"post": {"id": "q" * 26, "message": sent[-1]}}]
-        return await original_call(self, tool, **args)
-
-    monkeypatch.setattr(BusProcess, "call", call)
-    await bus_run(count=1)
-
-    assert sent == ["bus-run 0"], sent
-    assert mid_flight, "_arrivals was never called mid-send: receive() bypassed it"
-    assert any(mid_flight), (
-        f"the mid-send hand-over matched nothing {mid_flight}: the text is not "
-        "registered before the send, or the fallback is not wired")
 
 
 @skip_no_bus

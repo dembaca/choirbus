@@ -5,12 +5,11 @@ import asyncio
 import json
 import time
 
-import httpx
 import pytest
+from fakes import FakeChat
 
 from choirbus import crownlog, lease, life
-from choirbus.client import MattermostAdapter
-from choirbus.model import RosterEntry
+from choirbus.model import ChannelUser, RosterEntry
 
 UID = "u" * 26
 OLDER = "o" * 26
@@ -27,6 +26,7 @@ class FakeMattermost:
         self.presence: dict[str, str] = {}
         self.writes: list[tuple[str, str, dict | None]] = []
         self.fail = False
+        self.on_users = None  # an async hook a test sets: it runs when the roster is read
         self.header: str | None = None   # the work channel's header; None: no permission
         self.patches: list[str] = []
         self.emoji: int | None = None  # GET /api/v4/emoji/name/choirbus answers this status
@@ -55,35 +55,6 @@ class FakeMattermost:
                 "text": f"coordinator · {shown['text']}" if crowned else shown["text"],
                 "duration": "date_and_time", "expires_at": lease._rfc3339(int(shown["until"]))}
 
-    def handler(self, req: httpx.Request) -> httpx.Response:
-        if self.fail:
-            return httpx.Response(500, json={})
-        p = req.url.path
-        body = json.loads(req.content) if req.content else None
-        if req.method == "GET" and p == "/api/v4/users":
-            assert req.url.params["in_channel"] == CHANNEL
-            return httpx.Response(200, json=self.users)
-        if p == "/api/v4/users/status/ids":
-            return httpx.Response(200, json=[{"user_id": u, "status": self.presence.get(u, "offline")}
-                                             for u in body])
-        if p == "/api/v4/emoji/name/choirbus" and req.method == "GET":
-            self.emoji_asked += 1
-            if self.emoji is None:
-                return httpx.Response(404, json={})
-            return httpx.Response(self.emoji, json={"id": "e" * 26, "name": "choirbus"})
-        if p == f"/api/v4/channels/{CHANNEL}" and req.method == "GET":
-            return httpx.Response(200, json={"id": CHANNEL, "name": "agents", "header": self.header or ""})
-        if p == f"/api/v4/channels/{CHANNEL}/patch" and req.method == "PUT":
-            if self.header is None:
-                return httpx.Response(403, json={"message": "no permission"})
-            self.header = body["header"]
-            self.patches.append(self.header)
-            return httpx.Response(200, json={"id": CHANNEL, "name": "agents", "header": self.header})
-        if req.method in ("PUT", "DELETE"):
-            self.writes.append((req.method, p, body))
-            return httpx.Response(200, json={})
-        return httpx.Response(404, json={})
-
 
 @pytest.fixture
 def mm(tmp_path, monkeypatch):
@@ -101,11 +72,38 @@ def mm(tmp_path, monkeypatch):
     return FakeMattermost()
 
 
+class _Chat(FakeChat):
+    """The chat of the roster tests: the accounts, presences and failures of `mm`."""
+
+    work_channel_name = "agents"
+
+    def __init__(self, mm: FakeMattermost) -> None:
+        super().__init__(uid=UID, username="agent-me", channel="agents")
+        self.mm = mm
+
+    async def work_channel_id(self) -> str:
+        return CHANNEL
+
+    async def channel_users(self, channel_id: str) -> list[ChannelUser]:
+        if self.mm.on_users is not None:
+            await self.mm.on_users()
+        if self.mm.fail:
+            raise RuntimeError("down")
+        assert channel_id == CHANNEL
+        return [ChannelUser(id=u["id"], username=u["username"], create_at=u["create_at"],
+                            deleted=bool(u["delete_at"]),
+                            custom_status=json.loads(u["props"]["customStatus"]) if u["props"] else {})
+                for u in self.mm.users]
+
+    async def presences(self, user_ids: list[str]) -> dict[str, str]:
+        if self.mm.fail:
+            raise RuntimeError("down")
+        return {u: self.mm.presence.get(u, "offline") for u in user_ids}
+
+
 @pytest.fixture
 def client(mm):
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(mm.handler))
-    return c
+    return _Chat(mm)
 
 
 def _dir(tmp_path):
@@ -180,10 +178,8 @@ async def test_offline_ends_status_and_lease(mm, client, tmp_path, monkeypatch):
 
 
 async def test_status_fails_open(mm, client):
-    """RT-6.6: Mattermost failing never surfaces; without a token nothing is sent."""
+    """RT-6.6: a failing roster read never surfaces."""
     mm.fail = True
-    await lease.set_status(client, "working")
-    client.token = None
     await lease.set_status(client, "working")
     assert await lease.command(client, "who") == ""
 
@@ -242,15 +238,13 @@ async def test_a_release_during_a_tick_stays_released(mm, client, tmp_path):
     me(mm)
     assert await lease.command(client, "take") == "taken"
     renewing, go = asyncio.Event(), asyncio.Event()
-    plain = mm.handler
 
-    async def slow(req):
-        if req.method == "GET" and req.url.path == "/api/v4/users" and not go.is_set():
+    async def slow():
+        if not go.is_set():
             renewing.set()
             await go.wait()
-        return plain(req)
 
-    client._client = httpx.AsyncClient(transport=httpx.MockTransport(slow))
+    mm.on_users = slow
     tick = asyncio.create_task(lease.command(client, "tick"))
     await asyncio.wait_for(renewing.wait(), 2)
     release = asyncio.create_task(lease.command(client, "release"))

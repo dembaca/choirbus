@@ -26,7 +26,7 @@ def test_off_the_bus(monkeypatch):
     monkeypatch.setattr(server, "_client", None)
     out = json.loads(asyncio.run(server.bus_info()))
     assert out["on_bus"] is False and out["version"] == server.VERSION
-    assert "required" in out["reason"]
+    assert "CB_NATS_HOMES names no home" in out["reason"]
     assert server._client is None
 
 

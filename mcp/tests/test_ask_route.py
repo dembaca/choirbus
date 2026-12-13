@@ -9,7 +9,7 @@ import stat
 import pytest
 
 from choirbus import askroute, asks, channel, lease, remind, server, session_file, stall, tasks
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 from choirbus.model import ChannelUser

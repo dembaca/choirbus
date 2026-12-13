@@ -12893,6 +12893,21 @@ besides what is needed to use the bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`).
   settings of point 5.
 - **E, docs, site, test and dev.**
 
+**State of work package B (stage 3 of its fourth part, 2026-12-13):** `client.py`,
+`mattermost_ws.py` and `registration.py` are deleted; `compose.client_from_env` builds the
+`NatsPort` directly and raises a `BusRuntimeError` naming the reason when the session has no
+NATS home, login or URL. What the port still needed of them moved: the pure readers of
+Mattermost's JSON (the bridge's copies, the console's records) to `mmjson.py`, the
+console's records (an ask's modes, a mandate, the crown, the debug setting) to
+`records.py`, which reads them over HTTP from `CB_RECORDS_URL` only (a session without
+that URL has none: breaking, CHANGELOG 0.118.0). `MergedEvents` is gone with the second
+event source. The tests that ran the Mattermost world (`test_gate`, `test_departed`,
+`test_lease`, and the adapter halves of many others) were rewritten on `FakeChat` where
+their rule holds on the NATS side and deleted where they pinned a Mattermost account class
+(the registrar's bot prefix, a deleted bot account, the description cache, a bot's
+attestation); each deletion is named in its commit. The testrig lost its four scripts that
+ran the adapter against its stub.
+
 **Decided with the acceptance:** the STATS stay, on NATS without the `agents-stats`
 channel (the console's import reads the stream instead), and the moved security property
 is accepted (the realm is the place to offboard). Piece 15 and the record for older hosts

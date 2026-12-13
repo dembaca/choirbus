@@ -6,14 +6,14 @@ import time
 import pytest
 
 from fakes import FakeEvents, frames
-from choirbus.client import post_of, with_links
+from choirbus.mmjson import post_of, with_links
 from choirbus import watermark
 from choirbus.model import Me, UnreadChannel
 from choirbus.websocket_inbox import WebSocketInbox
 
 
 class _FakeClient:
-    """Minimal stand-in for MattermostAdapter.ensure_identity's needs."""
+    """Minimal stand-in for what the inbox's ensure_identity needs of a client."""
 
     def __init__(self, channel_name="agents", project_channel_name="", missing=()):
         self.channel_name = channel_name
@@ -121,8 +121,8 @@ async def test_explicit_watch_list_is_not_overridden():
 async def test_dead_socket_is_dropped_so_the_next_wait_reconnects():
     """Regression: a dropped WebSocket left _ws set, so the inbox went silently
     deaf — every later wait_for_events timed out with nothing feeding the queue.
-    The stream's end leaves the source not connected (Mattermost's:
-    test_mattermost_ws), and the inbox with it."""
+    The stream's end leaves the source not connected (the NATS source's:
+    test_nats_port), and the inbox with it."""
     inbox = WebSocketInbox(client=_FakeClient(), watched_channel_ids={"c"}, source=FakeEvents())
     await inbox._read_loop()
     assert not inbox.connected, "dead socket must be cleared to allow a reconnect"

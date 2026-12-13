@@ -5,7 +5,7 @@ import json
 import pytest
 
 from choirbus import server, slim
-from choirbus.client import ask_headline, post_of
+from choirbus.mmjson import ask_headline, post_of
 
 from fakes import FakeChat
 

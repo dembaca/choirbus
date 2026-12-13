@@ -1,8 +1,8 @@
 """WebSocket inbox: classify posts and wait for relevant events.
 
-The live events come from an events.EventSource (Mattermost's WebSocket,
-mattermost_ws.py, unless the inbox is handed another); the inbox reads no
-wire format and talks to the chat through the port.
+The live events come from an events.EventSource (nats_port.NatsEvents, unless the
+inbox is handed another); the inbox reads no wire format and talks to the chat
+through the port.
 """
 
 from __future__ import annotations
