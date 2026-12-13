@@ -7622,23 +7622,47 @@ building block view, the runtime view and the deployment view (Sections 5,
 6 and 7) change with the build, per scenario with a test, not before; the
 website and `CHANGELOG.md` when a version ships any of it.
 
-**Tests (planned):** `callout.Channels` against the directory with the same
-cases as against Mattermost (unknown is not "no"); no write right on the
-bucket except for the login service, against a NATS server as in
-`native_sender_test.go`; a name without a binding trusts nobody;
-`owners.mine()` and `owners.foreign()` with a missing binding and with a
-directory that does not answer: the sender is foreign, its TASK a request,
-in `mcp/tests/`; a trust list no host named is not attested by the login
-service; an agent's name and its owner's token in the presence subject stay
-the same on the switch to `sub` and on a rename in Keycloak or in the chat,
-and the display follows the new name after the next login; a change to the
-directory by someone outside the administrators' group, and members set by
-someone who is not the channel's owner, are refused; a directory entry makes
-nobody an administrator; the bridge refuses to bind a public chat channel to
-a non-public bus channel, and a human who is only in the chat channel gets
-nothing on NATS; the visibility rule with a case over two steps that opens
-nothing, and with a guest channel that opens read-only; an event of a bridge
-for a channel not bound to it is dropped.
+**Tests:** the planned list, read part by part against the tests on 2026-12-13 (#839); each part with where it is
+tested (`services/auth/internal/…` in Go, `mcp/tests/`).
+
+1. `callout.Channels` against the directory, unknown is not "no": built, `directory/directory_test.go`
+   `TestMembershipsArePublicOrMemberAndUnknownIsNo`, `TestAReadThatFailsIsUnknownNotNo` (the comparison with
+   Mattermost's cases is moot: the Mattermost lookup is gone since 0.118.0, ADR-032).
+2. no write right on the bucket except for the login service, against a NATS server as in `native_sender_test.go`:
+   built, `callout/directory_test.go` (in `TestTheDirectoryKeepsNamesAndPresenceTokens`: no agent reads or writes the
+   bucket, no `$KV`, no `$JS` right), and the bridge's rights pinned in `callout/bridge_test.go`
+   `TestTheBridgePermissionsArePinned`.
+3. a name without a binding trusts nobody: built, `callout/attest_test.go`
+   `TestAfterTheImportTheTrustedAreTheirAnchorsAndTheUnresolvedAreCut`, `TestANameThatIsNoUsernameIsCutBeforeTheImport`;
+   `mcp/tests/test_owners.py` `test_an_unbound_agent_is_foreign`.
+4. `owners.mine()` and `owners.foreign()` with a missing binding and with a directory that does not answer: the sender
+   is foreign, its TASK a request, in `mcp/tests/`: built, `mcp/tests/test_owners.py`
+   `test_in_doubt_foreign_when_nothing_can_be_read`, `test_a_long_outage_makes_every_agent_foreign`,
+   `test_a_foreign_event_is_a_request_and_keeps_a_routed_author`.
+5. a trust list no host named is not attested by the login service: built, `callout/attest_test.go`
+   `TestWithoutATrustListTheAttestationIsEmptyAndWhole`, `TestOnlyTheServiceWritesTheAttestation`.
+6. an agent's name and its owner's token in the presence subject stay the same on the switch to `sub` and on a rename in
+   Keycloak or in the chat, and the display follows the new name after the next login: built, `callout/directory_test.go`
+   `TestTheDirectoryKeepsNamesAndPresenceTokens` and `TestTheDisplayFollowsTheNewNameAtTheNextLogin`,
+   `callout/brake_test.go` `TestTheBrakeHoldsAnIdentityAcrossARename`.
+7. a change to the directory by someone outside the administrators' group, and members set by someone who is not the
+   channel's owner, are refused: built, `admin/admin_test.go` `TestAuthMatrix`, `TestTheAdminGroupMatchIsExact`,
+   `TestMembersOnlyByTheOwner`, `TestOwnershipComparesTheSubNotTheUserName`.
+8. a directory entry makes nobody an administrator: built, `admin/admin_test.go`
+   `TestAnEntryInTheDirectoryMakesNobodyAnAdministrator` (the owner and a member are refused on every admin-only route).
+9. the bridge refuses to bind a public chat channel to a non-public bus channel: **was not built** (the bridge discarded
+   the home's `public` flag and compared no channel type; found on 2026-12-13 by this reading, #839); the check and its
+   test are PR #977.
+10. a human who is only in the chat channel gets nothing on NATS: built, `callout/service_test.go`
+    `TestAPersonKnownOnlyToTheChatGetsNoCredential`, and `bridge/internal/inbound/inbound_test.go`
+    `TestAnUnboundAccountIsCarriedUnderTheDash` for what such a person writes.
+11. the visibility rule with a case over two steps that opens nothing, and with a guest channel that opens read-only:
+    built, `directory/trustindex_test.go` `TestATrustChainOpensNothingOverTwoSteps`,
+    `TestTrustOpensTheAgentsChannelsToTheTrustedOperatorOnly`, `TestOnlyATrustingAgentsHomeTakesThePersonsAnswers`,
+    `directory/persons_test.go` (visible against readable).
+12. an event of a bridge for a channel not bound to it is dropped: built at the level of the NATS rights,
+    `callout/bridge_test.go` `TestTheBridgePermissionsArePinned` (the bridge may publish only under its own homes, no
+    wildcard right, none without homes).
 
 **Risks created:** the directory as the one place everyone believes, the
 directory and the chat drifting apart, and visibility through trust
