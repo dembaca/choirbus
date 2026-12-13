@@ -503,9 +503,6 @@ def _old_bus(name: str, at: str) -> str:
 @pytest.fixture(autouse=True)
 def fresh_process(monkeypatch):
     monkeypatch.setattr(lease, "_header_line", {})
-    monkeypatch.setattr(lease, "_look_at", 0.0)
-    monkeypatch.setattr(lease, "_vacant_at", 0.0)
-    monkeypatch.setattr(lease, "_holder_id", "")
 
 
 # --- the link segment of the status text (RT-6.37) ---------------------------------------------
@@ -547,7 +544,7 @@ def test_a_holders_receipt_marker_is_never_cut_by_the_link() -> None:
             for link in ("", TAG):
                 text = lease.status_text(head, label, ["ctx 62%", "5h 40%"], home, "v0.97.0", link=link)
                 assert len(text) <= lease.STATUS_MAX, text
-                assert lease.sets_receipts(text), text
+                assert lease.RECEIPT_MARK in text.split(" · "), text
                 assert lease.link_of(text) == link, text
                 if home:
                     assert lease.home_of(text) == home, text

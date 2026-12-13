@@ -191,22 +191,6 @@ def _row(mm: Any, uid: str, name: str, created: int, emoji: str, text: str, **kw
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(lease, "_header_line", {})
-    monkeypatch.setattr(lease, "_look_at", 0.0)
-    monkeypatch.setattr(lease, "_vacant_at", 0.0)
-    monkeypatch.setattr(lease, "_holder_id", "")
-
-
-async def test_a_takeover_with_its_crown_taken_line_posts_no_second_line(
-        mm: Any, client: Any, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.6 step 10, point 2: the claim over a missing receipt is announced by crown_taken; no
-    crown_moved line follows, but this agent gets its event (why silent: no receipt in time)."""
-    posts = _posts(monkeypatch, client)
-    me(mm)
-    _status_text(mm, UID, "working · ~agents")
-    _row(mm, OLDER, "agent-old", 1000, "crown", f"coordinator · working · {lease.RECEIPT_MARK} · ~agents")
-    assert await lease.take_over(client, OLDER, "p" * 26)
-    assert [p["props"]["a2a"]["kind"] for p in posts] == [a2a.CROWN_TAKEN]
-    assert [(e["to_me"], e["from"], e["why"]) for e in told] == [(True, "agent-old", "silent")]
 
 
 # --- told, never believed (point 2) --------------------------------------------------------------------

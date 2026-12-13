@@ -228,7 +228,6 @@ SRC = Path(identity.__file__).parent
 # (module, function) -> why it still reads Mattermost's users/me.
 ALLOWED: dict[tuple[str, str], str] = {
     ("attest.py", "start"): "the registrar's attestation of the bot (needs its token)",
-    ("lease.py", "_crown_taken"): "the crown_taken post of Mattermost's election (no NATS home)",
     ("login_notice.py", "*"): "the login approval's DM and ask: piece 14c-3",
 }
 

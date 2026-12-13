@@ -492,3 +492,43 @@ async def test_a_holder_without_a_channel_shows_idle_and_loses_the_crown_after_o
     assert [x for x in _log() if x[0] == "gained"] == [("gained", "nats")]
     if peer:
         assert w.view().holder == NAME_A  # type: ignore[union-attr]
+
+
+# --- a sign of the agent within the last lease keeps the crown (RT-6.6 step 1, #64) --------------------
+# Rebuilt on the NATS holder after the Mattermost election went (#902): the same two rules, on the
+# crown a home over NATS holds.
+
+async def test_a_sign_within_the_last_lease_keeps_the_crown_and_restarts_the_count(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A sign of the agent while it is silent ends the silence; the crown is renewed as before,
+    and a later silence counts its lease anew."""
+    w = await _holder(monkeypatch, confirmed=False)
+    await lease.set_status(w.port, "bus")  # reachable: a silence counts (idle without a channel is 💤)
+    monkeypatch.setattr(life, "_sign", clock[0] - (900 + 140))  # silent, inside the crown's last lease
+    await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
+    assert lease.crown_held(NAME_ME) and lease._silent(NAME_ME) > 0
+    life.take_up()  # a sign: the agent took something up
+    await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
+    assert lease.crown_held(NAME_ME) and not lease._silent(NAME_ME) and not life.is_shown()
+    assert lease.crown_until(NAME_ME) >= clock[0] + lease.crown_lease_sec() - 2
+    monkeypatch.setattr(life, "_sign", clock[0] - (900 + 10))  # silent again, 10 s: a fresh lease
+    await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
+    assert lease.crown_held(NAME_ME)
+
+
+async def test_a_holder_whose_push_starts_a_turn_without_a_bus_tool_keeps_the_crown(
+        clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A channel session idle as the holder gets a push; the prompt hook's working starts the
+    turn, which calls no tool of the bus and only answers in the terminal. The turn takes the
+    push up: no silence, the crown stays, also after the turn's end and well past
+    CB_ACK_WAIT_SEC."""
+    w = await _holder(monkeypatch)  # idle, the channel confirmed
+    life.pushed()  # the channel tag goes out
+    life.turn(True)  # the prompt hook: working
+    monkeypatch.setattr(life, "_sign", clock[0] - 3600)  # a long turn, no bus tool
+    await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
+    assert lease.crown_held(NAME_ME)
+    life.turn(False)  # the Stop hook: idle
+    monkeypatch.setattr(life, "_sign", clock[0] - 3600)
+    await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
+    assert lease.crown_held(NAME_ME) and not life.silent_since(listening=True)
