@@ -367,7 +367,7 @@ async def test_the_holders_status_is_the_crowns_without_a_marker(chat):
     """RT-6.38: the bridge shows the crown of a home over NATS by the claims, with no receipt marker."""
     _hold()
     await lease.set_status(chat, "working")
-    assert chat.status["emoji"] == "crown" and not lease.sets_receipts(chat.status["text"])
+    assert chat.status["emoji"] == "crown" and lease.RECEIPT_MARK not in chat.status["text"].split(" · ")
     assert lease.entry({"text": chat.status["text"]}).status == "working"
 
 
