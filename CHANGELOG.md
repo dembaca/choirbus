@@ -52,6 +52,8 @@ directory membership alone.
 
 ### Fixed
 
+- The testrig no longer counts a delivered frame as lost when the receiver read the post before the send's answer came back: the text match ignored the backticks the sender's server writes around `TASK`, so only the post id could match. It made the "told gone" step's baseline lose 1 to 3 frames of 100 now and then, and restart, stall and kill-client lose more (#875).
+
 - The reason of a crown move from a silent holder reads `silent` over NATS (#848): the presence card states `silent`
   (the last sign of an agent that shows none, RT-6.6 step 1), and `lease._why_left` reads it from the roster row; it read
   `claim order` because no status text carries the silence there. An older host ignores the key.

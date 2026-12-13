@@ -2960,6 +2960,7 @@ decided against it (Context).
    aborted CONNECTs counted (since #218). Its stand-in login
    (`natsserver.FakeLogin`) shows a waiting grant as the real login does: the
    plain link and the code to type there, never the complete link (RT-6.34).
+   A frame counts as arrived by its post id, or by its text while the send's answer has not come yet (the receiver can read a post before it does); the text match ignores the backticks the sender's server writes around a leading bus word (`TASK`), which before #875 let a frame count as lost in about one baseline run in four with the roster on.
    `coord-run` hard-stops the crown holder and reads the take-over from the
    successor's crown log (RT-6.6 step 11). It exits 1 when a stop was not taken over within
    its deadline (fewer take-overs than stops, #822, not only none at all); the 30 s at p95 of
