@@ -68,8 +68,9 @@ func openBucket(ctx context.Context, nc *nats.Conn, bucket, file string,
 	}
 	stream, err := js.Stream(ctx, "KV_"+bucket)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
-		return nil, none, fmt.Errorf("store: the bucket %q does not exist; the operator creates it "+
-			"from %s (nats stream add --config %s): %w", bucket, file, file, err)
+		return nil, none, fmt.Errorf("store: the bucket %q does not exist; the login service makes it from "+
+			"0.120.0 (its JetStream user needs $JS.API.STREAM.CREATE.KV_%s), else the operator creates it "+
+			"from %s (nats stream add --config %s): %w", bucket, bucket, file, file, err)
 	}
 	if err != nil {
 		return nil, none, fmt.Errorf("store: %w", err)

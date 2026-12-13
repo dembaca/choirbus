@@ -721,6 +721,9 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			// login's consumer on them
 			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.AskCardsStream, "$JS.API.STREAM.INFO."+consumers.AskCardsStream,
 				"$JS.API.CONSUMER.*."+consumers.AskCardsStream, "$JS.API.CONSUMER.*."+consumers.AskCardsStream+".>",
+				// the bridge's two buckets (0.120.0), which the service makes when missing
+				"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE",
+				"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE_SEEN", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN",
 				"presence.person.*.v1")
 			kv := "KV_" + directory.DefaultBucket
 			pub = append(pub, "$JS.API.INFO", "$JS.API.STREAM.CREATE."+kv, "$JS.API.STREAM.INFO."+kv,

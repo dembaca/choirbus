@@ -3,6 +3,19 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.120.0
+
+### Changed
+
+- **The login service makes the bridge's buckets and its presence consumer (0.120.0).** At its start it makes
+  `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` and the consumer `bridge_presence` on PRESENCE when they are missing, with the
+  configuration the operator used (`bucket.json`, `seen_bucket.json`; the operator guide's chapter 6 step 2 is by hand
+  only for a login service before 0.120.0), and leaves what is there. Its JetStream user needs
+  `$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO` on `KV_BUS_BRIDGE` and `KV_BUS_BRIDGE_SEEN`
+  (`services/auth/nats-server.example.conf`); without them it starts as before and logs one line naming them. The
+  bridge's credential gets no create right (a stream's `sources` would let it read what it must not). The operator
+  guide drops the step for `BUS_BRIDGE_RECORDS`, which nothing reads since 0.115.0.
+
 ## 0.119.0
 
 Needs: an install that skipped 0.118.0 needs the nats publish rights of the login service, see the operator guide.
