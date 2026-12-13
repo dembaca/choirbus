@@ -11,7 +11,7 @@ import pytest
 from test_pinning import _acceptance, _inv, _removal
 from test_trustcmd_objects import HOME, _env, _pins, _run, host  # noqa: F401  (host is a fixture)
 
-from choirbus import natsbus, pinning, trustinbox, trustwrite
+from choirbus import natsbus, pinning, trustinbox
 
 ANN = "ann.k"
 
