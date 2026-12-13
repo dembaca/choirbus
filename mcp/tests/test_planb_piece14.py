@@ -138,12 +138,13 @@ async def test_session_start_registers_no_bot_when_all_is_on(
     # #527 row 9: on the bus as the hook API's gate reads it - without its NATS name the bus is
     # not up, and the decision alone does not say otherwise.
     info = json.loads(await server.bus_info())
-    assert info["on_bus"] is False and info["reason"] == "the NATS bus is not up yet"
+    assert info["on_bus"] is False and "waiting for the NATS login" in info["reason"]
     assert info["login"] == {"state": "none", "reason": "no NATS login runs in this session"}
     bus.name = "a" * 25  # type: ignore[attr-defined]  # the NATS name the credential gave
     info = json.loads(await server.bus_info())
-    assert info["on_bus"] is False  # the bus has its name, but its start did not go through yet (RT-6.48 step 20)
-    port._up = port._started = True  # the start went through: the channel record came
+    assert info["on_bus"] is False  # the bus has its name, but no channel record came yet (RT-6.48 step 20)
+    bus.channel_ids = lambda: {"home": "h" * 26}  # type: ignore[attr-defined]  # the record came
+    port._up = True
     info = json.loads(await server.bus_info())
     assert info["on_bus"] is True and "bot" not in info and info["home"] == "home"
     assert "reason" not in info
