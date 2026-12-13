@@ -4,7 +4,7 @@ vi.mock("./passkey", () => ({
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
 }))
 
-import { acceptEnvelope, describeInvitation, envelope, inviteEnvelope, ownerKeyEnvelope, randomCode, removalEnvelope, renewalEnvelope, spaced, text, withdrawalEnvelope } from "./build"
+import { acceptEnvelope, describeInvitation, envelope, inviteEnvelope, keyAddedEnvelope, keyRemovedEnvelope, ownerKeyEnvelope, randomCode, removalEnvelope, renewalEnvelope, spaced, text, withdrawalEnvelope } from "./build"
 import { deriveCodeKey, digest, loads, parse, unb64u, verifyEd25519, verifyOwnerKeyMac, type Bytes, type Json } from "./signedobj"
 
 const KEY = { cred: "Y3JlZA", pub: "cHVi", alg: "ES256" as const, label: "laptop" }
@@ -76,6 +76,18 @@ describe("RT-6.52 the page's objects", () => {
     const inv = parse(unb64u(dec(made.raw).object))[1]
     await verifyEd25519(unb64u(inv.code_key as string), raw, unb64u(env.proofs.code_sig as string))
     expect(Object.keys(env.proofs).sort()).toEqual(["assertion", "code_sig"])
+  })
+
+  it("a key-added carries the pinned key's gesture and the new key's, over the same bytes; a key-removed one gesture", async () => {
+    const added = dec(await keyAddedEnvelope({ signer: "ann", signerKey: "b2xk", key: KEY, now: 1_800_000_000, rp: "console.example" }))
+    const [kind, o] = parse(unb64u(added.object))
+    expect(kind).toBe("key-added")
+    expect(o.signer_key).toBe("b2xk")
+    expect((o.key as { cred: string }).cred).toBe(KEY.cred)
+    expect(Object.keys(added.proofs).sort()).toEqual(["assertion", "new_key_assertion"])
+    const removed = dec(await keyRemovedEnvelope({ signer: "ann", signerKey: "b2xk", target: KEY.cred, now: 1_800_000_000, rp: "console.example" }))
+    expect(parse(unb64u(removed.object))[0]).toBe("key-removed")
+    expect(Object.keys(removed.proofs)).toEqual(["assertion"])
   })
 
   it("refuses an acceptance with a wrong code, for another person, or after the invitation ran out", async () => {

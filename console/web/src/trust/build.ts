@@ -104,6 +104,26 @@ export function removalEnvelope(i: RemoveIn): Promise<Bytes> {
   return signed("removal", { ...owner(i), person: i.person, target: i.target, class: "host", action: "trust" }, i.rp, i.signerKey)
 }
 
+export type KeyAddedIn = { signer: string; signerKey: string; key: PinKey; now: number; rp: string }
+
+/** A `key-added` (point 5): a pinned key signs another device's new key in, and the new key signs
+ * the same bytes as its proof of possession. The host holds it pending until its owner confirms. */
+export async function keyAddedEnvelope(i: KeyAddedIn): Promise<Bytes> {
+  const obj: Record<string, Json> = { ...owner(i), kind: "key-added", key: { ...i.key } }
+  checkObject(obj)
+  const raw = canonical(obj)
+  const assertion = await sign(i.rp, i.signerKey, raw)
+  const newKeyAssertion = await sign(i.rp, i.key.cred, raw)
+  return envelope(obj, { assertion, new_key_assertion: newKeyAssertion })
+}
+
+export type KeyRemovedIn = { signer: string; signerKey: string; target: string; now: number; rp: string }
+
+/** A `key-removed` (point 5): another pinned key takes one away, acted on at once. */
+export function keyRemovedEnvelope(i: KeyRemovedIn): Promise<Bytes> {
+  return signed("key-removed", { ...owner(i), target: i.target }, i.rp, i.signerKey)
+}
+
 export type WithdrawIn = { signer: string; signerKey: string; now: number; rp: string }
 
 /** A `withdrawal`: the person leaves, signed with any key pinned for them. */

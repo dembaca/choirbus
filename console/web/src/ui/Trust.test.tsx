@@ -30,7 +30,7 @@ describe("RT-6.52 the Manage page's trust actions", () => {
     expect(old).toContain(`${TRUST_FROM} or later`)
     expect(old).not.toContain("Your key at a host")
     const on = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("a", "0.120.0")]} homes={["a", "b"]} />)
-    for (const t of ["Your key at a host", "invite a person", "Renew or take away", "Accept an invitation", "Not offered for b", "choirbus-trust init"]) {
+    for (const t of ["Your key at a host", "invite a person", "Renew or take away", "Add another key", "Accept an invitation", "Not offered for b", "choirbus-trust init"]) {
       expect(on).toContain(t)
     }
     expect(INIT_TEXT).toContain("0.120.0")
@@ -42,6 +42,12 @@ describe("RT-6.52 the Manage page's trust actions", () => {
     const html = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[]} homes={[]} member={["web"]} />)
     expect(html).toContain("Accept an invitation")
     expect(html).not.toContain("Your key at a host")
+  })
+
+  it("offers another key to a member too, for their own home", () => {
+    const html = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[]} homes={[]} member={["web"]} />)
+    expect(html).toContain("Add another key")
+    expect(html).toMatch(/<option value="0"[^>]*>web<\/option>/)
   })
 
   it("waits for the login's anchor and never falls back to the login name", () => {

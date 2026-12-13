@@ -1,6 +1,6 @@
 import { useState } from "react"
 import type { ConsoleApi } from "../api/types"
-import { acceptEnvelope, describeInvitation, removalEnvelope, renewalEnvelope, withdrawalEnvelope } from "../trust/build"
+import { acceptEnvelope, describeInvitation, keyAddedEnvelope, removalEnvelope, renewalEnvelope, withdrawalEnvelope } from "../trust/build"
 import { createKey } from "../trust/passkey"
 import { clearMember, Field, failureText, loadKey, loadMember, nowSec, saveKey, saveMember, SENT_TEXT, Step } from "./TrustParts"
 import { HOME_NAME, namesOf } from "./Homes"
@@ -43,6 +43,40 @@ function KeepStep({ api, homes, anchor }: Home) {
       </div>
       <p className="homes-note">A renewal reaches at most 90 days after the person's last confirmation at the host; past that only choirbus-trust there extends it. Taking away acts at once, one person at a time.</p>
       {owner === null && <p className="homes-note">Pin your key at a host of this home first: these are signed with it.</p>}
+      {state && <p className="homes-note" role="status">{state}</p>}
+    </Step>
+  )
+}
+
+/** Another key for the same person (ADR-024 point 5): a security key or a phone, made here and signed in
+ * by the key this browser holds. The host keeps it pending until its owner confirms it there. */
+export function KeysStep({ api, owned, member, anchor }: { api: ConsoleApi; owned: string[]; member: string[]; anchor: string }) {
+  const options = [...owned.map((h) => ({ home: h, side: "owner" as const })), ...member.map((h) => ({ home: h, side: "in" as const }))]
+  const [pick, setPick] = useState("0")
+  const [label, setLabel] = useState("")
+  const [state, setState] = useState<string | null>(null)
+  const key = loadKey(anchor)
+  const target = options[Number(pick)]
+  if (options.length === 0) return null
+  const run = async (): Promise<void> => {
+    if (key === null || target === undefined) return
+    setState("Waiting for the new key, then yours…")
+    try {
+      const fresh = await createKey(location.hostname, anchor, label.trim())
+      await sender(api)(target.home, target.side, await keyAddedEnvelope({ signer: anchor, signerKey: key.cred, key: fresh, now: nowSec(), rp: location.hostname }))
+      setState("Sent. The key stays pending until the owner confirms it at the host with choirbus-trust.")
+    } catch (e: unknown) { setState(failureText(e)) }
+  }
+  return (
+    <Step title="Add another key">
+      <div className="homes-create">
+        <Field label="Home"><select value={pick} onChange={(e) => { setPick(e.target.value) }}>
+          {options.map((o, n) => <option key={o.home + o.side} value={String(n)}>{o.home}</option>)}</select></Field>
+        <Field label="Name of the new key (a device)"><input type="text" maxLength={64} value={label} onChange={(e) => { setLabel(e.target.value) }} /></Field>
+        <button type="button" disabled={key === null || label.trim() === ""} onClick={() => { void run() }}>Add key</button>
+      </div>
+      <p className="homes-note">A second key (a security key, a phone) so that losing one device does not lock you out. Your current key signs it in; it works only after the owner confirms it at the host.</p>
+      {key === null && <p className="homes-note">No key of yours is known in this browser: use the browser where you pinned yours.</p>}
       {state && <p className="homes-note" role="status">{state}</p>}
     </Step>
   )
