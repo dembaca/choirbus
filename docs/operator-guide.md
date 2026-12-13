@@ -1472,9 +1472,111 @@ Install by digest, as you deploy the images.
   NATS, and sets `CB_AUTH_CONSOLE_METRICS` on the login service.
 - **Probes.** The bridge has a readiness probe only: its `/healthz` answers 503 while any one
   home is stuck, and a restart would not mend it. The console's liveness is `/livez`.
-- **Not yet in the chart:** network rules by pod label, certificates by cert-manager, the
-  check after the install (`helm test`) and a CI job; the deployment view's network rules
-  stay yours until then.
+- **Not yet in the chart:** a CI job for the kind smoke (below). Network rules, the check after
+  the install (`helm test`) and certificates by cert-manager are in it, see the sections below.
+
+### Certificates by cert-manager (optional)
+
+Instead of Secrets you made, `nats.tls.certManager.enabled` and
+`auth.admin.certManager.enabled` make the chart render a cert-manager `Certificate` (cert-manager
+must be in the cluster; name your `issuerRef` and the host names agents and people use in
+`dnsNames`, beside the Service's own). The Secret it makes replaces `nats.tls.secretName` and the
+admin API's certificate and key, and its `ca.crt` is the console's `directoryCa` unless you set one.
+Hosts pin your CA with `CB_NATS_CA_FILE`: with cert-manager that is the issuer's CA.
+
+**Renewal.** The bundled NATS reloads its configuration and the certificate without a restart
+while the reloader runs (the reloader watches both files; without it the pod restarts only on a
+configuration change, not on a renewed certificate, so restart it yourself). The login service
+reads the admin API's certificate at its start only: after a renewal, restart it
+(`kubectl rollout restart deployment/<release>-auth`); the chart does not do it for you.
+
+### A lab or a pre-release installation
+
+A release's images exist only from its signed tag. To try a release branch, install the chart
+from the repository's directory and name the images of the builds on `main`: the digests are in
+each build's job summary, or `docker buildx imagetools inspect ghcr.io/dembaca/choirbus-auth:main`
+(`choirbus-bridge`, `choirbus-console` alike):
+
+```bash
+helm install choirbus ./deploy/helm/choirbus -f lab-values.yaml \
+  --set auth.image.digest=sha256:<auth> --set bridge.image.digest=sha256:<bridge> \
+  --set console.image.digest=sha256:<console> \
+  --set 'imagePullSecrets[0].name=ghcr-pull'
+```
+
+The images of `main` carry `ci-<short sha>` as their version, not the release's; the pull secret
+is a Secret of type `kubernetes.io/dockerconfigjson` for GHCR until the owner makes the packages
+public. The lab's values set `secretMounts.initImage` and `nats.reloader.image` like any other.
+
+### Trying the chart locally
+
+`deploy/helm/smoke.sh` installs the chart on a throwaway [kind](https://kind.sigs.k8s.io/)
+cluster and checks that it comes up. It needs Docker, `kind`, `kubectl`, `helm`, `openssl`,
+`curl` and Go (for `nk`, built once); nothing is installed on the machine beyond the cluster
+`choirbus-smoke` and one registry container `choirbus-smoke-registry`.
+
+```bash
+deploy/helm/smoke.sh          # up, install, wait, helm test (when the chart has tests), down
+deploy/helm/smoke.sh --keep   # leave the cluster for a look: kubectl --context kind-choirbus-smoke
+deploy/helm/smoke.sh --down   # throw the cluster and the registry away
+```
+
+It builds the login service and the bridge from the checkout and pushes them, with the helper
+images (shell, reloader, `nats` client), into the local registry, so that the chart's
+`name@sha256:...` form resolves; makes the keys, a CA and a certificate that names the NATS
+service; installs the chart with the bundled NATS; and stands in for Keycloak and Mattermost
+with one static web server (the services need their addresses to start, so no login works and
+no chat is bridged). It waits for the login service and NATS, and for the bridge when the
+chart's NATS configuration lets the login service make the bridge's buckets (0.120.0). The
+console is off in the chart by default and not part of it. It proves that the manifests,
+the secret mounts, the TLS settings and the auth callout work together on a real cluster; it
+does not prove a login, Keycloak or Mattermost. A CI job for it has to be added by the
+repository's owner (a workflow change): one job on the release branch's checks, with `kind`
+from a pinned action, running `deploy/helm/smoke.sh`.
+
+### Moving an existing install onto the chart
+
+For an installation that runs today from plain manifests (the lab's kustomize workloads).
+[`deploy/helm/values-lab.example.yaml`](../deploy/helm/values-lab.example.yaml) is the values
+file to start from: placeholders for every Secret name, digest and address, no value that is a
+secret. What the lab runs today is in its own repository; check each value against it, the
+example only names the settings. Move it in two steps, the second one later and on its own.
+
+**Step 1: the three services onto the chart, NATS stays.** `nats.bundled: false` (chapter 13,
+bring your own NATS): the existing NATS server, its volume and its configuration are not
+touched, so the streams, the buckets and every agent's consumers stay where they are.
+Keycloak and Mattermost stay external; the chart takes their addresses only.
+
+1. **Prepare.** Make the Secrets the values name from the files the running install already
+   uses (the seeds, the bridge's token and signing key, the CA, the admin API's certificate): the
+   same bytes, so every identity stays. Note the running images' digests and keep the old
+   manifests. Back up the NATS volume (chapter 12).
+2. **Render and read.** `helm template` with the lab's values; compare every rendered `CB_*`
+   setting with the running Deployments' (`kubectl get deploy -o yaml`), above all the account,
+   the groups, `CB_AUTH_DIRECTORY_IMPORTED` and the bridge's homes.
+3. **Stop the old workloads, then install.** Scale the login service, the bridge and the
+   console of the old manifests to zero first, and only then `helm install`: two bridges
+   would post every message twice, and the login service and the bridge run one replica each
+   (`Recreate`). The brief gap is a reconnect for the agents, not a loss: their consumers live
+   in NATS. Keep the ingress's host: hosts' join URLs (`https://choirbus.bgl.dembach.org`)
+   name the console and need no change.
+4. **Check.** The login service ready, then the bridge (its readiness is its homes), the
+   console's `/healthz`; one agent session joins and posts; `authd dir` lists the homes. The
+   directory's mark `auth.directoryImported` is true: without it every login is refused
+   (chapter 7).
+5. **Rollback.** `helm uninstall` (it leaves the NATS data, which the chart does not own here),
+   scale the old workloads up again. Nothing in NATS, Keycloak or Mattermost changed, so
+   nothing needs undoing there. Roll back before an upgrade of the chart changes a record the
+   old version cannot read: the release's `Needs:` line says so.
+
+**Step 2, optional: NATS onto the bundled server.** Only when the lab wants the chart to run
+NATS too. The bundled server's claim is `data-<release>-nats-0` and its JetStream directory
+`/data/jetstream`; the move keeps the data by binding the old volume to that claim (make the
+claim by hand with the old PersistentVolume, before the install; mind the reclaim policy of the
+volume and the directory layout inside it), and needs the server's configuration to carry the
+same keys, account and rights as today's. Rehearse it on a copy of the volume, never on the
+only one; a failed move is rolled back by the old server and its untouched volume. Do this
+after step 1 has run for a while, in a window, with the agents told to expect a reconnect.
 
 ### What you still do by hand
 
@@ -1503,11 +1605,19 @@ enforce NetworkPolicies, or they do nothing.
 | Login service | nothing, except the admin API (`auth.admin.port`) from `networkPolicy.adminFrom` (the VPN's addresses, required with the admin API) and from the console | DNS, NATS, Keycloak |
 | Bridge | 8095 (`/register/v1/`) from the Ingress controller | DNS, NATS, Mattermost |
 | Console | 8747 from the Ingress controller; its metrics page (8748) only from `networkPolicy.console.metricsFrom` | DNS, NATS, Keycloak, the login service's admin API |
+| `helm test` pods (with `tests.image`) | nothing | DNS, NATS |
 
 Set `networkPolicy.ingressController.from` to the Ingress controller's namespace, `dns` to
 where DNS runs, and `egress.keycloak`, `egress.mattermost` and (with `nats.bundled: false`)
 `egress.nats` to where those run (`to`: NetworkPolicy peers, empty for any destination;
 `ports`). Probes come from the kubelet, which a policy does not block.
+
+An empty `to` of `egress.keycloak` and `egress.mattermost` lets port 443 reach any
+destination: the chart cannot know where your Keycloak and Mattermost run, and a rule that
+names no peer is the only one that works before you say. Set both to their addresses
+(for example `[{ipBlock: {cidr: 203.0.113.10/32}}]`) once you know them. The bundled NATS
+Service of type `LoadBalancer` takes `nats.expose.loadBalancerSourceRanges` to narrow who the
+cloud's load balancer lets through; agents come from everywhere, so it is empty by default.
 
 ### Testing the install
 

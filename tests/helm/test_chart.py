@@ -624,7 +624,7 @@ def test_no_test_pod_without_an_image():
 
 
 def test_the_test_image_is_pinned_by_digest():
-    assert "tests.image: pin the image by digest" in fails("--set", "tests.image=nats-box:latest")
+    assert "tests.image: an image must be pinned by digest" in fails("--set", "tests.image=nats-box:latest")
 
 
 def test_the_two_test_pods_are_helm_test_hooks():
@@ -653,3 +653,125 @@ def test_the_second_test_reads_the_streams_the_buckets_and_the_bridges_consumers
         assert want in script, want
     seed = next(v for v in p["spec"]["volumes"] if v["name"] == "seed")["secret"]
     assert seed["secretName"] == "choirbus-auth-keys" and seed["items"][0]["key"] == "js.seed"
+
+
+# --- certificates by cert-manager (optional) ---------------------------------------------
+
+CM_NATS = ["--set", "nats.tls.certManager.enabled=true", "--set", "nats.tls.certManager.issuerRef.name=ca",
+           "--set", "nats.tls.secretName="]
+CM_ADMIN = ["--set", "auth.admin.enabled=true", "--set", "auth.directoryAdminGroup=admins",
+         "--set", "auth.admin.certManager.enabled=true", "--set", "auth.admin.certManager.issuerRef.name=ca"]
+
+
+def certificates(docs):
+    return {d["metadata"]["name"]: d for d in docs if d["kind"] == "Certificate"}
+
+
+def test_no_certificate_without_cert_manager():
+    assert not certificates(render())
+
+
+def test_nats_certificate_is_the_secret_the_pod_mounts():
+    docs = render(*CM_NATS)
+    certs = certificates(docs)
+    cert = certs["t-nats-tls"]
+    assert cert["spec"]["secretName"] == "t-nats-tls"
+    assert "t-nats.default.svc" in cert["spec"]["dnsNames"]
+    vols = of_kind(docs, "StatefulSet", "nats")["spec"]["template"]["spec"]["volumes"]
+    assert {v["name"]: v for v in vols}["tls"]["secret"]["secretName"] == "t-nats-tls"
+
+
+def test_cert_manager_needs_an_issuer():
+    err = fails("--set", "nats.tls.certManager.enabled=true", "--set", "nats.tls.secretName=")
+    assert "issuerRef.name" in err
+
+
+def test_the_reloader_watches_the_certificate_too():
+    c = of_kind(render(*CM_NATS), "StatefulSet", "nats")["spec"]["template"]["spec"]["containers"][1]
+    assert c["args"].count("-config") == 3 and "/etc/nats/tls/tls.crt" in c["args"]
+    assert {"name": "tls", "mountPath": "/etc/nats/tls", "readOnly": True} in c["volumeMounts"]
+
+
+def test_admin_certificate_feeds_the_login_service_and_the_console_ca():
+    docs = render(*CM_ADMIN, "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24", *CONSOLE,
+                  "--set", "console.directoryApi=https://t-auth:8443")
+    assert "t-auth-admin-tls" in certificates(docs)
+    projected = of_kind(docs, "Deployment", "auth")["spec"]["template"]["spec"]["volumes"][0]["projected"]["sources"]
+    secrets = {(s["secret"]["name"], s["secret"]["items"][0]["key"]) for s in projected}
+    assert ("t-auth-admin-tls", "tls.crt") in secrets and ("t-auth-admin-tls", "tls.key") in secrets
+    console = of_kind(docs, "Deployment", "console")["spec"]["template"]["spec"]["volumes"][1]["projected"]["sources"]
+    assert {(s["secret"]["name"], s["secret"]["items"][0]["key"]) for s in console} >= {("t-auth-admin-tls", "ca.crt")}
+
+
+def test_the_lab_example_renders_with_the_services_and_no_nats():
+    """deploy/helm/values-lab.example.yaml is a working starting point: its placeholders render, the
+    old NATS stays (nothing of NATS is rendered), the marker is on and it holds no secret value."""
+    example = CHART.parent / "values-lab.example.yaml"
+    # the placeholders of the digests are no digest: the chart refuses them, so the test fills in the
+    # four an operator has to (the init image and the three services)
+    sha = "sha256:" + "0" * 64
+    docs = render(
+        "--set", f"secretMounts.initImage=example.invalid/shell@{sha}",
+        "--set", f"auth.image.digest={sha}", "--set", f"bridge.image.digest={sha}",
+        "--set", f"console.image.digest={sha}",
+        "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24", values=example,
+    )
+    kinds = {(d["kind"], d["metadata"]["labels"]["app.kubernetes.io/name"]) for d in docs}
+    assert ("Deployment", "choirbus-auth") in kinds and ("Deployment", "choirbus-bridge") in kinds
+    assert ("Deployment", "choirbus-console") in kinds and ("Ingress", "choirbus-console") in kinds
+    assert not [d for d in docs if d["metadata"]["labels"]["app.kubernetes.io/name"] == "choirbus-nats"]
+    assert auth_env(docs)["CB_AUTH_DIRECTORY_IMPORTED"] == "true"
+    text = example.read_text()
+    assert "seed:" not in text.replace(".seed", "") and "token:" not in text.replace(".token", "")
+
+
+def test_the_init_image_must_be_pinned_by_digest():
+    err = fails("--set", "secretMounts.initImage=busybox:latest")
+    assert "secretMounts.initImage" in err and "pinned by digest" in err
+
+
+def test_a_digest_that_is_not_sha256_hex_stops_the_render():
+    for bad in ("", "latest", "sha256:abc", "sha256:" + "G" * 64):
+        err = fails("--set", f"auth.image.digest={bad}")
+        assert "auth.image" in err and "pinned by digest" in err
+
+
+def test_extra_env_names_must_be_plain_names():
+    # a trailing space would render unquoted after the chart's own entry and win; a newline
+    # would inject YAML
+    for bad in ("CB_AUTH_NATS_URL ", "A\nB", "1X", "a-b"):
+        err = fails("--set-json", 'auth.extraEnv={"%s":"x"}' % bad.replace("\n", "\\n"))
+        assert "not an environment variable name" in err
+
+
+def test_the_nats_and_reloader_images_must_be_pinned_by_digest():
+    err = fails("--set", "nats.image=nats:2.15.3-alpine")
+    assert "nats.image" in err and "pinned by digest" in err
+    err = fails("--set", "nats.reloader.image=natsio/nats-server-config-reloader:latest")
+    assert "nats.reloader.image" in err and "pinned by digest" in err
+
+
+def test_the_test_pods_image_must_be_pinned_by_digest():
+    err = fails("--set", "tests.image=natsio/nats-box:latest")
+    assert "tests.image" in err and "pinned by digest" in err
+    err = fails("--set", "tests.image=natsio/nats-box@sha256:abc")
+    assert "tests.image" in err and "pinned by digest" in err
+
+
+def test_the_test_pods_have_a_policy_of_their_own_with_dns_and_nats_only():
+    sha = "sha256:" + "0" * 64
+    docs = render("--set", f"tests.image=natsio/nats-box@{sha}",
+                  "--set", "tests.ca.name=ca", "--set", "tests.ca.key=ca.pem",
+                  "--set", "auth.secrets.jsSeed.name=s", "--set", "auth.secrets.jsSeed.key=k")
+    (np,) = [d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "t-test"]
+    assert np["spec"]["policyTypes"] == ["Ingress", "Egress"]
+    assert np["spec"]["ingress"] == []
+    ports = {p["port"] for rule in np["spec"]["egress"] for p in rule["ports"]}
+    assert ports == {53, 4222}
+
+
+def test_the_nats_load_balancer_takes_source_ranges():
+    docs = render("--set", "nats.expose.type=LoadBalancer",
+                  "--set", "nats.expose.loadBalancerSourceRanges[0]=203.0.113.0/24")
+    svc = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"].endswith("-nats-external")]
+    assert svc and svc[0]["spec"]["loadBalancerSourceRanges"] == ["203.0.113.0/24"]

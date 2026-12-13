@@ -61,6 +61,13 @@ auth:
     port: 8443
     tlsCert: {}
     tlsKey: {}
+    # Or a cert-manager Certificate (the Secret it makes is tlsCert and tlsKey, and its
+    # ca.crt is the console's directoryCa unless that is set). The login service reads
+    # the certificate at its start: a renewal needs a restart of it.
+    certManager:
+      enabled: false
+      issuerRef: {name: "", kind: Issuer, group: cert-manager.io}
+      dnsNames: []
 
   # A setting the chart does not model. A name the chart owns is refused (ADR-033, point 10).
   extraEnv: {}
@@ -89,6 +96,13 @@ nats:
     secretName: ""
     certKey: tls.crt
     keyKey: tls.key
+    # A cert-manager Certificate the chart renders (needs cert-manager in the cluster); the
+    # Secret it makes is used in place of secretName. dnsNames: the host names agents use,
+    # beside the Service's own.
+    certManager:
+      enabled: false
+      issuerRef: {name: "", kind: Issuer, group: cert-manager.io}
+      dnsNames: []
   storage:
     size: 10Gi
     storageClassName: ""
@@ -112,6 +126,9 @@ nats:
   expose:
     type: None
     annotations: {}
+    # CIDRs the cloud's load balancer lets through (agents come from everywhere, so empty is
+    # anywhere: narrow it when your agents' addresses are known). Not every cloud honours it.
+    loadBalancerSourceRanges: []
 
 # --- the bridge (services/bridge) --------------------------------------------------------
 # One replica: two bridges would carry every post twice. The buckets BUS_BRIDGE and

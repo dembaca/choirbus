@@ -4,7 +4,7 @@
 {{- $name := include "choirbus.name" $c -}}
 {{- $reloader := "" -}}
 {{- if $n.reloader.enabled -}}
-{{- $reloader = required "nats.reloader.image: an image with nats-server-config-reloader, pinned by digest (or nats.reloader.enabled=false: the pod then restarts on every configuration change)" $n.reloader.image -}}
+{{- $reloader = include "choirbus.pinned" (dict "ref" (required "nats.reloader.image: an image with nats-server-config-reloader, pinned by digest (or nats.reloader.enabled=false: the pod then restarts on every configuration change)" $n.reloader.image) "path" "nats.reloader.image") -}}
 {{- end -}}
 {{- if ne .Values.auth.account "BUS" -}}
 {{- fail "auth.account must be BUS with the bundled NATS: its configuration is the example's (set nats.bundled=false for another account)" -}}
@@ -71,7 +71,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: nats
-          image: {{ $n.image | quote }}
+          image: {{ include "choirbus.pinned" (dict "ref" $n.image "path" "nats.image") | quote }}
           args: ["-c", "/etc/nats-config/nats-server.conf"]
           ports:
             - {name: nats, containerPort: 4222}
@@ -90,13 +90,15 @@ spec:
         {{- if $reloader }}
         - name: reloader
           image: {{ $reloader | quote }}
-          args: ["-pid", "/var/run/nats/nats.pid", "-config", "/etc/nats-config/nats-server.conf"]
+          # Watches the configuration and the certificate: a renewal reloads the server.
+          args: ["-pid", "/var/run/nats/nats.pid", "-config", "/etc/nats-config/nats-server.conf", "-config", "/etc/nats/tls/{{ $n.tls.certKey }}", "-config", "/etc/nats/tls/{{ $n.tls.keyKey }}"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: config, mountPath: /etc/nats-config, readOnly: true}
+            - {name: tls, mountPath: /etc/nats/tls, readOnly: true}
             - {name: run, mountPath: /var/run/nats}
         {{- end }}
       volumes:
@@ -104,7 +106,7 @@ spec:
           configMap: {name: {{ $name }}}
         - name: tls
           secret:
-            secretName: {{ required "nats.tls.secretName: an existing Secret with the server's certificate and key" $n.tls.secretName | quote }}
+            secretName: {{ if $n.tls.certManager.enabled }}{{ printf "%s-tls" $name | quote }}{{ else }}{{ required "nats.tls.secretName: an existing Secret with the server's certificate and key (or nats.tls.certManager.enabled)" $n.tls.secretName | quote }}{{ end }}
             defaultMode: 0440
         - name: run
           emptyDir: {}
@@ -157,6 +159,9 @@ spec:
   type: LoadBalancer
   # The login service rate-limits per source address: keep the agent's own.
   externalTrafficPolicy: Local
+  {{- with $n.expose.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges: {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector: {{- include "choirbus.selector" $c | nindent 4 }}
   ports:
     - {name: nats, port: 4222, targetPort: nats}

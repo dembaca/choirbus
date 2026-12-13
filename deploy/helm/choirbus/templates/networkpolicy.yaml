@@ -130,4 +130,20 @@ spec:
       ports: [{port: {{ int .Values.auth.admin.port }}, protocol: TCP}]
     {{- end }}
 {{- end }}
+
+{{- /* ---- the `helm test` pods: they read the JetStream seed, so they reach only DNS and NATS ---- */}}
+{{- if .Values.tests.image }}
+{{- $c := dict "root" . "component" "test" }}
+---
+{{ include "choirbus.np.head" $c }}
+  ingress: []
+  egress:
+    {{- include "choirbus.np.dns" $dns | nindent 4 }}
+    {{- if .Values.nats.bundled }}
+    - to: [{{ toJson $natsPods }}]
+      ports: [{port: 4222, protocol: TCP}]
+    {{- else }}
+    {{- include "choirbus.np.rule" (dict "peers" (dict "key" "to" "list" $np.egress.nats.to) "ports" $np.egress.nats.ports) | nindent 4 }}
+    {{- end }}
+{{- end }}
 {{- end }}

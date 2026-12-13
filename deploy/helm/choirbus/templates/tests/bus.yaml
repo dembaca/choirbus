@@ -18,7 +18,7 @@ spec:
     seccompProfile: {type: RuntimeDefault}
   containers:
     - name: test
-      image: {{ .c.root.Values.tests.image | quote }}
+      image: {{ include "choirbus.pinned" (dict "ref" .c.root.Values.tests.image "path" "tests.image") | quote }}
       command: ["/bin/sh", "-ec", {{ .script | quote }}]
       env:
         - {name: HOME, value: /tmp}
@@ -57,9 +57,6 @@ spec:
   with the nats CLI, pinned by digest. The first needs nothing but the NATS address; the second reads
   the login service's JetStream seed (the same Secret the login service reads), so it is run on purpose.
 */ -}}
-{{- with .Values.tests.image }}
-{{- if not (contains "@sha256:" .) }}{{ fail "tests.image: pin the image by digest (name@sha256:...)" }}{{ end }}
-{{- end }}
 {{- if .Values.tests.image }}
 {{- $t := .Values.tests -}}
 {{- $url := required "auth.natsUrl: the NATS address the tests connect to" .Values.auth.natsUrl -}}
