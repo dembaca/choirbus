@@ -13026,7 +13026,7 @@ is accepted. Everything else is a proposal for the owner to confirm.
      operator guide), using a temporary administrator the operator removes afterwards, as today.
      The better answer is that the bridge makes them itself with rights from the login
      service's callout; that is a code change in the bridge and the callout's rights, a work
-     package of its own (F below), after which the step and the administrator are gone.
+     package of its own (the last one listed), after which the step and the administrator are gone.
      A Job with an administrator's credential in the chart is not taken: it keeps the one
      right chapter 2 says to remove.
    - **The signing key and the static keys:** the operator, before the first install, as
