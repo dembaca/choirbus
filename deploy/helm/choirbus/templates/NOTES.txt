@@ -1,0 +1,3 @@
+choirbus {{ .Chart.AppVersion }} is installed (ADR-033). This chart installs the login service
+only so far; the bundled NATS, the bridge and the console come in later slices.
+It reads the keys from existing Secrets and holds none itself.
