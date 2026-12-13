@@ -161,6 +161,7 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
             f"deliver.person.{login}.presence", f"deliver.person.{login}.stats",
             f"deliver.person.{login}.goals",  # #326: the goals consumer's, by the login alone too
             f"deliver.person.{login}.askcards",  # #667: the ask cards consumer's
+            f"deliver.person.{login}.prompts",  # RT-6.43: the permission prompts consumer's
             f"deliver.person.{login}.notices"}
         assert r.record_subject == f"presence.person.{login}.v1"
         assert r.name is None and view.bus()["name"] is None
