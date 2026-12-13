@@ -65,7 +65,7 @@ def test_assertion_vectors(case: dict[str, Any]) -> None:
             authenticator_data=so.unb64u(case["authenticator_data"]),
             client_data_json=so.unb64u(case["client_data_json"]),
             signature=so.unb64u(case["signature"]), challenge_bytes=so.unb64u(case["challenge_bytes"]),
-            rp_id=case["rp_id"], origin=case["origin"], require_uv=case["require_uv"])
+            rp_id=case["rp_id"], origin=case["origin"])
     if case["rule"] == "ok":
         run()
         return
@@ -80,6 +80,7 @@ def test_the_vectors_cover_each_algorithm_and_the_refusals_the_review_named() ->
     assert algs == set(so.ALGS)
     assert {"client-type", "cross-origin", "origin", "rp-id", "challenge", "presence", "user-verification",
             "signature", "key", "auth-data"} <= rules
+    assert any(c["why"] == "an RSA key below 2048 bits" and c["rule"] == "key" for c in VECTORS["assertions"])
 
 
 @pytest.mark.parametrize("case", VECTORS["code_key"], ids=lambda c: c["normalised"])
@@ -138,16 +139,14 @@ NOW = 1_800_000_300
 
 @pytest.mark.parametrize(("kw", "rule"), [
     ({}, None),
-    ({"iat": NOW + 60}, None),  # the skew is allowed
+    ({"iat": NOW + 60, "exp": NOW + 600}, None),  # the skew is allowed
     ({"iat": NOW + 61, "exp": NOW + 100}, "iat-future"),
     ({"exp": NOW}, "expired"),
     ({"exp": NOW - 1}, "expired"),
     # a future iat (within the skew) cannot stretch the life beyond now + life + skew
     ({"iat": NOW + 60, "exp": NOW + 60 + 7 * 24 * 3600}, None),
-    ({"iat": NOW + 60, "exp": NOW + 61 + 7 * 24 * 3600}, "life"),
-    ({"iat": NOW - 10, "exp": NOW - 10 + 7 * 24 * 3600 + 1}, "life"),
 ])
-def test_the_time_window_by_the_hosts_own_clock(kw: dict[str, Any], rule: str | None) -> None:
+def test_the_live_window_by_the_hosts_own_clock(kw: dict[str, Any], rule: str | None) -> None:
     obj = _withdrawal(**kw)
     if rule is None:
         so.check_window(obj, NOW)
@@ -157,11 +156,25 @@ def test_the_time_window_by_the_hosts_own_clock(kw: dict[str, Any], rule: str | 
     assert e.value.rule == rule
 
 
+def test_a_late_removal_still_applies_by_its_signed_times() -> None:
+    """ADR-024 points 4 and 8: a removal that reaches a host offline for longer than its life,
+    or an acceptance that comes late, is not refused for being old; only the future is."""
+    for kind in ("removal", "withdrawal", "key-removed", "acceptance"):
+        obj = next(json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == kind)
+        so.check_signed_times(obj, obj["exp"] + 90 * 24 * 3600)
+        so.check_signed_times(obj, obj["iat"])
+        with pytest.raises(so.SignedObjectError) as e:
+            so.check_signed_times(obj, obj["iat"] - so.SKEW_SEC - 1)
+        assert e.value.rule == "iat-future"
+        with pytest.raises(so.SignedObjectError):
+            so.check_window(obj, obj["exp"] + 1)  # the live window is not the arrival gate
+
+
 def test_the_owner_key_lives_ten_minutes_at_most() -> None:
     obj = next(json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "owner-key")
     so.check_window(obj, obj["iat"] + 1)
     with pytest.raises(so.SignedObjectError):
-        so.check_window(dict(obj, exp=obj["iat"] + 601), obj["iat"] + 1)
+        so.encode(dict(obj, exp=obj["iat"] + 601))
 
 
 def test_an_object_of_another_kind_does_not_fit_a_kind_s_keys() -> None:

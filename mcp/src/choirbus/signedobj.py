@@ -31,6 +31,7 @@ import hashlib
 import hmac
 import json
 import re
+import unicodedata
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -181,6 +182,13 @@ def loads(raw: bytes) -> Any:
 Check = Callable[[Any], None]
 
 
+# What no text of an object may hold: controls (C0, DEL, C1), format characters (the bidi
+# controls U+202A-202E and U+2066-2069, zero-width ones), the line and paragraph separators
+# U+2028/2029 (a JavaScript and a Go encoder differ on them) and unpaired surrogates. They
+# could make what `choirbus-trust` shows the owner differ from what is signed (ADR-024 point 4.4).
+_REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs"})
+
+
 def _bad(text: str) -> SignedObjectError:
     return SignedObjectError("schema", text)
 
@@ -196,8 +204,8 @@ def _str(maxlen: int, minlen: int = 1) -> Check:
     def check(v: Any) -> None:
         if not isinstance(v, str) or not minlen <= len(v) <= maxlen:
             raise _bad(f"a text of {minlen} to {maxlen} characters is needed")
-        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in v):
-            raise _bad("a control character")
+        if any(unicodedata.category(c) in _REFUSED_CATEGORIES for c in v):
+            raise _bad("a control, format, line-separator or unpaired surrogate character")
     return check
 
 
@@ -206,6 +214,13 @@ def _bytes(n: int | None = None, maxlen: int = 1024, minlen: int = 1) -> Check:
         data = unb64u(v)
         if (n is not None and len(data) != n) or not minlen <= len(data) <= maxlen:
             raise _bad("a byte string of the wrong length")
+    return check
+
+
+def _bytes_or_empty(maxlen: int = 1024) -> Check:
+    def check(v: Any) -> None:
+        if v != "":
+            _bytes(maxlen=maxlen)(v)
     return check
 
 
@@ -285,7 +300,7 @@ SCHEMAS: dict[str, dict[str, Check]] = {
     # point 7: the owner removes a person (`target` empty) or one of their keys; the person
     # withdraws with any key pinned for them.
     "removal": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "person": _ANCHOR,
-                "target": _str(1400, minlen=0), "class": _enum("host"),
+                "target": _bytes_or_empty(), "class": _enum("host"),
                 "action": _enum("trust"), **_TIMES},
     "withdrawal": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), **_TIMES},
 }
@@ -312,6 +327,16 @@ def check_object(obj: Any) -> str:
     if not isinstance(kind, str) or kind not in SCHEMAS:
         raise SignedObjectError("kind", "an unknown kind")
     _fit({k: v for k, v in obj.items() if k not in ("v", "kind")}, SCHEMAS[kind])
+    # What holds whatever the clock says: a life that ends after it begins and within the kind's
+    # longest (ADR-024 points 3 to 7), and an invitation that names something and a term of at
+    # most 90 days from its `iat`.
+    if obj["exp"] <= obj["iat"] or obj["exp"] - obj["iat"] > LIFE[kind]:
+        raise SignedObjectError("life", "exp must be after iat and within the kind's longest life")
+    if kind == "invitation":
+        if not obj["agents"] and not obj["homes"]:
+            raise _bad("an invitation names an agent or a home")
+        if not obj["iat"] < obj["until"] <= obj["iat"] + TERM_MAX:
+            raise SignedObjectError("term", "until must be after iat and at most 90 days after it")
     return kind
 
 
@@ -332,18 +357,27 @@ def parse(raw: bytes) -> tuple[str, dict[str, Any]]:
     return kind, obj
 
 
-def check_window(obj: Mapping[str, Any], now: int, *, life: int | None = None,
-                 skew: int = SKEW_SEC) -> None:
-    """The time rules of ADR-022 point 5 by the host's own clock `now`: `iat` no later than now
-    plus the skew, `exp` after now, no later than `iat` plus the kind's longest life, and no
-    later than now plus that life plus the skew (so a future `iat` stretches nothing)."""
-    top = LIFE[obj["kind"]] if life is None else life
-    iat, exp = obj["iat"], obj["exp"]
-    if iat > now + skew:
+def check_signed_times(obj: Mapping[str, Any], now: int, *, skew: int = SKEW_SEC) -> None:
+    """The times of an object that may reach a host late (an acceptance, `key-added`, `renewal`,
+    and above all `removal`, `withdrawal` and `key-removed`; ADR-024 points 4 and 8): `iat` no
+    later than now plus the skew, by the host's own clock. It does not refuse an `exp` in the
+    past: a removal that reaches a host that was offline for more than its life must still
+    apply, and an acceptance goes by the times it was signed, not by its arrival. What a late
+    object may still do (pending lives, the invitation's `exp`) is the host's rule for its
+    kind. The bounds of `exp` after `iat` are `check_object`'s."""
+    if obj["iat"] > now + skew:
         raise SignedObjectError("iat-future", "signed in the future")
-    if exp <= now:
+
+
+def check_window(obj: Mapping[str, Any], now: int, *, skew: int = SKEW_SEC) -> None:
+    """The live window of an object a host takes only while it is fresh (an `owner-key`, whose
+    code lives 10 minutes; ADR-022 point 5 step 3, by the host's own clock): `check_signed_times`,
+    `exp` after now, and no later than now plus the kind's life plus the skew (so a future `iat`
+    stretches nothing)."""
+    check_signed_times(obj, now, skew=skew)
+    if obj["exp"] <= now:
         raise SignedObjectError("expired", "expired")
-    if exp - iat > top or exp > now + top + skew:
+    if obj["exp"] > now + LIFE[obj["kind"]] + skew:
         raise SignedObjectError("life", "valid longer than this kind may be")
 
 
@@ -418,14 +452,14 @@ def _public_key(spki: bytes, alg: str) -> Any:
 
 def verify_assertion(*, public: bytes, alg: str, authenticator_data: bytes,
                      client_data_json: bytes, signature: bytes, challenge_bytes: bytes,
-                     rp_id: str, origin: str, require_uv: bool = True) -> None:
+                     rp_id: str, origin: str) -> None:
     """A WebAuthn assertion over `challenge_bytes` (the canonical bytes of an object), against
     the key a host pinned (ADR-022 point 5, step 5). `alg` is the pin's, never the assertion's.
 
     - `clientDataJSON.type` is `webauthn.get` and `crossOrigin` is false or missing;
     - the origin is the pinned one and the challenge equals base64url(SHA-256(bytes));
     - the authenticator data starts with SHA-256 of the pinned relying party id, with the
-      flags for presence, and for user verification unless `require_uv` is off;
+      flags for presence and for user verification (always: ADR-022 point 5, ADR-024);
     - the signature verifies over authenticator data || SHA-256(clientDataJSON): ES256 as the
       DER form WebAuthn gives (a raw r||s is refused), EdDSA, RS256 (PKCS#1 v1.5).
 
@@ -453,7 +487,7 @@ def verify_assertion(*, public: bytes, alg: str, authenticator_data: bytes,
     flags = authenticator_data[32]
     if not flags & _FLAG_UP:
         raise SignedObjectError("presence", "no presence of the person")
-    if require_uv and not flags & _FLAG_UV:
+    if not flags & _FLAG_UV:
         raise SignedObjectError("user-verification", "no user verification")
     signed = authenticator_data + hashlib.sha256(client_data_json).digest()
     try:
