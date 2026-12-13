@@ -148,6 +148,7 @@ from . import (
     records,
     session_file,
     startstage,
+    trust,
 )
 from . import requests as bridge_requests
 from .buserror import BusError, BusRuntimeError
@@ -4492,7 +4493,7 @@ class NatsPort:
 
     def _own_anchors(self) -> frozenset[str] | None:
         bus = self._bus if self._fatal is None else None
-        att = bus.attestation_of(bus.name) if bus is not None else None
+        att = self._pinned(bus.attestation_of(bus.name) if bus is not None else None)
         return frozenset(a for a, _ in att.trusted) if att is not None else None
 
     async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
@@ -4562,17 +4563,27 @@ class NatsPort:
             return "the login service's attestation of this session (plan B piece 4)"
         return "none yet: no fresh attestation of this session from the login service (plan B piece 4)"
 
+    @staticmethod
+    def _pinned(att: Attestation | None) -> Attestation | None:
+        """The attestation as a pinned host reads it (ADR-024 point 1, RT-6.52): the pins alone
+        say who is trusted, so its `trusted` is the live pins, never the login service's list,
+        and nobody when the pin file cannot be read. An unpinned host: as attested."""
+        if att is None or not (state := trust.load()).pinned:
+            return att
+        return dataclasses.replace(att, trusted=tuple(sorted(state.trusted().items())))
+
     def own_attestation(self) -> Attestation | None:
         """This session's own fresh attestation by the login service (RT-6.41), None without
-        one or a bus; logs nothing (bus_info's `attestation` without a bot, #599)."""
+        one or a bus; logs nothing (bus_info's `attestation` without a bot, #599). On a pinned
+        host its trusted list is the pins' (`_pinned`)."""
         bus = self._live()
-        return bus.attestation_of(bus.name) if bus is not None and bus.name else None
+        return self._pinned(bus.attestation_of(bus.name) if bus is not None and bus.name else None)
 
     def _own_attestation(self) -> Attestation | None:
         """This session's own fresh attestation (RT-6.41), None without one; with piece 4 on,
         its absence is logged once, and its return."""
         bus = self._live()
-        att = bus.attestation_of(bus.name) if bus is not None else None
+        att = self._pinned(bus.attestation_of(bus.name) if bus is not None else None)
         if att is None and not self._own_missing:
             self._own_missing = True
             log.warning("plan B piece 4: no fresh attestation of this session from the login service: "
@@ -4989,6 +5000,8 @@ class NatsPort:
         anchors who approves by RT-6.42 step 9's rule (_person_approves: piece 4's attestation,
         else a fresh approver record). The caller also checks it is the very person the prompt
         went to. Never for UNBOUND, nobody without a bus or a fresh own attestation."""
+        if trust.pinned():
+            return False  # an unsigned verdict approves nothing on a pinned host (ADR-022 point 5)
         att = self._own_attestation()
         if att is None or anchor == natsbus.UNBOUND or not any(a == anchor for a, _ in att.trusted):
             return False

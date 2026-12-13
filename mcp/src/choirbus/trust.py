@@ -1,0 +1,297 @@
+"""The host's pins: who it trusts by key (ADR-024 points 1 and 2, RT-6.52).
+
+A host **pins** when `trust.json`, or the mark `trust.pinned` beside it, is in the host's
+settings directory (`~/.config/choirbus/`, the home from the user database, not `$HOME`). On a
+pinned host the pins alone say who is trusted: neither `CB_TRUSTED_HUMANS` nor the login
+service's attestation adds a person or moves a trusted anchor to another, and an approval that
+is not signed approves nothing (ADR-022 point 5; the gate is in `nats_port` and `server`). A host
+with neither file is unpinned and runs as before.
+
+**Fail closed.** With the mark or the file there, a file that is missing, unreadable, not this
+user's alone, a link, too big, or does not decode leaves nobody trusted (`State.problem` says
+why): never back to names. Only `choirbus-trust reset`, at the terminal, takes the mark away.
+
+**The server only reads.** Whatever the server could write may only take trust away; the file
+and the mark are written by `choirbus-trust` (`trustcmd.py`), in the person's own shell on the
+host's side, never in a sandbox. `State.writable` lists what this process could write (the file,
+the mark or their folder): then the pins protect against nobody that process runs as, and
+`bus_info` says so.
+
+The file is `{"form": 1, "pins": [...]}`; a pin is one person on this host (point 1).
+"""
+from __future__ import annotations
+
+import errno
+import os
+import stat
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from . import joinfile, signedobj
+from .served import Refused
+from .keystore import under_corral
+
+FORM = 1
+FILE = "trust.json"
+MARK = "trust.pinned"
+FILE_MAX = 256 * 1024
+MAX_KEYS = 8  # point 1: one to eight keys a pin
+MAX_PINS = 256
+OWNER_CLASSES = ("approach", "effect", "host")
+
+_Check = signedobj.Check
+
+
+def _digest_or_empty(v: Any) -> None:
+    if v != "":
+        signedobj._hex64(v)
+
+
+_PIN: dict[str, _Check] = {
+    "anchor": signedobj._str(128),
+    "name": signedobj._str(128),  # display only (point 1)
+    "owner": lambda v: _is_bool(v),
+    "keys": signedobj._list(signedobj.KEY, 1, MAX_KEYS),
+    "classes": signedobj._list(signedobj._enum(*signedobj.CLASSES), 1, 3),
+    "agents": signedobj._list(signedobj._str(128), 0, 32),
+    "homes": signedobj._list(signedobj._str(128), 0, 32),
+    "until": signedobj._int(),
+    "confirmed": signedobj._int(),
+    "invitation": _digest_or_empty,
+}
+
+
+def _is_bool(v: Any) -> None:
+    if not isinstance(v, bool):
+        raise signedobj.SignedObjectError("schema", "a boolean is needed")
+
+
+@dataclass(frozen=True)
+class Pin:
+    """One person on this host (ADR-024 point 1)."""
+
+    anchor: str
+    name: str
+    owner: bool
+    keys: tuple[Mapping[str, str], ...]  # cred, pub, alg, label of each key
+    classes: tuple[str, ...]
+    agents: tuple[str, ...]
+    homes: tuple[str, ...]
+    until: int
+    confirmed: int
+    invitation: str
+
+    def live(self, now: float) -> bool:
+        return self.until > now
+
+
+@dataclass(frozen=True)
+class State:
+    """What the host's settings directory says about pins.
+
+    - `pinned`: the mark or the file is there; the pins are then the only trust.
+    - `pins`: the decoded pins (empty with a `problem`).
+    - `problem`: why nobody is trusted although the host pinned, '' when all is well.
+    - `hidden`: under corral the directory is not visible, so whether the host pinned cannot be
+      told; treated as unpinned (nothing is pinnable before the console's pages exist). The advice
+      to grant the directory read-only is shown only by the console's pages and the warning
+      "no pin" that come with them (0.120.0), not by `bus_info` before.
+    - `writable`: what this process could write of the file, the mark and their folder."""
+
+    pinned: bool = False
+    pins: tuple[Pin, ...] = ()
+    problem: str = ""
+    hidden: bool = False
+    writable: tuple[str, ...] = ()
+
+    def trusted(self, now: float | None = None) -> dict[str, str]:
+        """{anchor: name} of the people trusted now: the live pins, nobody on a problem."""
+        at = time.time() if now is None else now
+        return {p.anchor: p.name for p in self.pins if p.live(at)} if self.pinned and not self.problem else {}
+
+
+UNPINNED = State()
+
+
+def _decode(raw: bytes) -> tuple[Pin, ...]:
+    data = signedobj.loads(raw)
+    if not isinstance(data, dict) or set(data) != {"form", "pins"} or data["form"] != FORM \
+            or isinstance(data["form"], bool):
+        raise signedobj.SignedObjectError("schema", f"not a trust file of form {FORM}")
+    pins = data["pins"]
+    if not isinstance(pins, list) or len(pins) > MAX_PINS:
+        raise signedobj.SignedObjectError("schema", f"at most {MAX_PINS} pins")
+    out: list[Pin] = []
+    seen: set[str] = set()
+    for p in pins:
+        signedobj._fit(p, _PIN)
+        if p["anchor"] in seen:
+            raise signedobj.SignedObjectError("schema", "a person pinned twice")
+        seen.add(p["anchor"])
+        creds = [k["cred"] for k in p["keys"]]
+        if len(set(creds)) != len(creds):
+            raise signedobj.SignedObjectError("schema", "a key twice for one person")
+        out.append(Pin(p["anchor"], p["name"], p["owner"], tuple(p["keys"]), tuple(p["classes"]),
+                       tuple(p["agents"]), tuple(p["homes"]), p["until"], p["confirmed"],
+                       p["invitation"]))
+    creds_all = [k["cred"] for q in out for k in q.keys]
+    if len(set(creds_all)) != len(creds_all):
+        raise signedobj.SignedObjectError("schema", "a credential pinned for two people")
+    return tuple(out)
+
+
+def _lstat(path: Path) -> os.stat_result | None:
+    """The path's lstat, None when it is not there. Any other error (a folder nobody may search,
+    an I/O error) is the caller's: `load` fails closed on it."""
+    try:
+        return os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def _read_file(path: Path) -> bytes:
+    """The file's bytes, opened without following a link, a plain file of this user's alone in a
+    directory of this user's that nobody else may write (as joinfile.read)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise Refused(f"{FILE} is a link") from None
+        raise Refused(f"{FILE} cannot be opened ({joinfile._errname(exc)})") from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise Refused(f"{FILE} is no plain file")
+        if info.st_uid != os.getuid():
+            raise Refused(f"{FILE} is not this user's")
+        if info.st_mode & 0o022:
+            raise Refused(f"{FILE} is writable by group or others")
+        joinfile._check_dir(path.parent)
+        raw = os.read(fd, FILE_MAX + 1)
+    finally:
+        os.close(fd)
+    if len(raw) > FILE_MAX:
+        raise Refused(f"{FILE} is over {FILE_MAX} bytes")
+    return raw
+
+
+def _writable(folder: Path) -> tuple[str, ...]:
+    out = [str(p) for p in (folder / FILE, folder / MARK, folder) if os.access(p, os.W_OK)]
+    return tuple(out)
+
+
+_cache: tuple[tuple[Any, ...], State] | None = None
+
+
+def load() -> State:
+    """The host's pin state, read from disk; re-read only when the file or the mark changed (its
+    inode, size or time), so the server sees a removal at the terminal at its next look."""
+    global _cache
+    try:
+        folder = joinfile.directory()
+    except OSError:  # no home in the user database: no place to pin in
+        return UNPINNED
+    try:
+        mark, file = _lstat(folder / MARK), _lstat(folder / FILE)
+        home = os.stat(folder)
+    except FileNotFoundError:  # the settings directory is not there: nothing is pinned in it
+        _cache = None
+        return State(hidden=True) if under_corral() else UNPINNED
+    except OSError as exc:
+        # a folder nobody may search, an I/O error: whether the host pinned cannot be told. Under
+        # corral a path the sandbox was not granted reads so: unpinned, as before. Elsewhere the
+        # host trusts nobody until it is looked at (fail closed), never back to names.
+        _cache = None
+        if under_corral():
+            return State(hidden=True)
+        return State(True, (), problem=f"the settings directory cannot be read ({joinfile._errname(exc)})")
+    if mark is None and file is None:
+        _cache = None
+        if under_corral() and not joinfile._visible(folder):
+            return State(hidden=True)
+        return UNPINNED
+    # the folder's own mode and owner too: a folder made group-writable later is read again
+    sig = (home.st_ino, home.st_mode, home.st_uid, home.st_mtime_ns,
+           *((s.st_ino, s.st_size, s.st_mtime_ns, s.st_mode) if s else None for s in (mark, file)))
+    if _cache is not None and _cache[0] == sig:
+        return _cache[1]
+    state = _read(folder, mark is not None, file is not None)
+    _cache = (sig, state)
+    return state
+
+
+def _read(folder: Path, has_mark: bool, has_file: bool) -> State:
+    writable = _writable(folder)
+    if not has_file:
+        return State(True, (), f"the mark {MARK} is there but {FILE} is missing", writable=writable)
+    try:
+        pins = _decode(_read_file(folder / FILE))
+    except (Refused, signedobj.SignedObjectError) as exc:
+        return State(True, (), f"{FILE}: {exc}", writable=writable)
+    return State(True, pins, "", writable=writable)
+
+
+def pinned() -> bool:
+    """Whether this host pins (the mark or the file is there): the gate's one question."""
+    return load().pinned
+
+
+def trusted(now: float | None = None) -> dict[str, str]:
+    """{anchor: name} of the pinned people trusted now; {} on an unpinned host."""
+    return load().trusted(now)
+
+
+def info(now: float | None = None) -> dict[str, Any]:
+    """What `bus_info` shows of the pins (ADR-024 point 9): never a key's bytes, only the
+    credential label and when it was confirmed."""
+    st = load()
+    at = time.time() if now is None else now
+    out: dict[str, Any] = {"pinned": st.pinned}
+    if st.pinned:
+        out["pins"] = [{"anchor": p.anchor, "name": p.name, "owner": p.owner, "classes": list(p.classes),
+                        "agents": list(p.agents), "homes": list(p.homes), "until": p.until,
+                        "ended": not p.live(at), "confirmed": p.confirmed,
+                        "keys": [k["label"] for k in p.keys]} for p in st.pins]
+    if st.problem:
+        out["problem"] = f"{st.problem}: nobody is trusted on this host until `choirbus-trust` is run"
+    if st.hidden:
+        out["hidden"] = ("the settings directory is not visible here, so whether this host pins cannot be "
+                         "told: grant ~/.config/choirbus read-only (providers.paths.ro)")
+    if st.pinned and st.writable:
+        out["writable"] = ("this process can write " + ", ".join(st.writable) + ": the pins protect "
+                           "against nobody it runs as (ADR-024 point 2)")
+    return out
+
+
+def note() -> str:
+    """The line a session's start says of the pins (RT-6.52), '' on a host that does not pin or
+    whose pins are in order: a pin file that cannot be read (nobody is trusted), or one this
+    process could write. Never a key."""
+    st = load()
+    if st.problem:
+        return f"trust: {st.problem}; nobody is trusted on this host until `choirbus-trust` is run in your terminal"
+    if st.pinned and st.writable:
+        return "trust: this process can write " + ", ".join(st.writable) + ": the pins protect against nobody it runs as"
+    return ""
+
+
+# --- the terminal's writes (trustcmd), never the server's -----------------------------------
+
+def reset() -> list[str]:
+    """Take the pins away (`choirbus-trust reset`, at the terminal only): the file first, then
+    the mark, so a failure halfway leaves a host that trusts nobody, never one back on names.
+    The names of what was removed."""
+    global _cache
+    folder = joinfile.directory()
+    removed: list[str] = []
+    for name in (FILE, MARK):
+        try:
+            os.unlink(folder / name)
+            removed.append(name)
+        except FileNotFoundError:
+            pass
+    _cache = None
+    return removed
