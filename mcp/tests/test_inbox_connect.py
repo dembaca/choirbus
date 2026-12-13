@@ -25,6 +25,7 @@ def inbox(monkeypatch):
         return None
 
     monkeypatch.setattr(box, "ensure_identity", identity)
+    monkeypatch.setattr("choirbus.websocket_inbox.CONNECT_JOIN_MIN_SEC", 0.0)  # these tests wait tenths of a second
     box.events = events
     return box
 
@@ -267,3 +268,64 @@ async def test_wait_for_events_says_catching_up_and_list_recent_says_partial(inb
     monkeypatch.setattr(server, "_channel_arg", channel_arg)
     items = json.loads(await server.list_recent())
     assert items[-1]["kind"] == "partial"
+
+
+async def test_a_short_check_on_a_reconnect_waits_for_a_short_backfill(inbox, monkeypatch):
+    """RT-6.2 step 1: a one-second check joins the connect for at least CONNECT_JOIN_MIN_SEC, so a
+    backfill that takes two seconds does not answer `catching_up` to every short check."""
+    monkeypatch.setattr("choirbus.websocket_inbox.CONNECT_JOIN_MIN_SEC", 1.0)
+
+    async def short_open():
+        await asyncio.sleep(0.3)
+
+    monkeypatch.setattr(inbox, "_open", short_open)
+    await inbox.wait_for_events(timeout_sec=0.05)  # the check is shorter than the backfill
+    assert not inbox.catching_up and inbox.connected
+
+
+async def test_a_failed_background_connect_is_raised_once_to_the_next_call(inbox, monkeypatch):
+    """RT-6.2 step 1: a connect nobody waited for fails: the failure is kept and the next call is
+    told, once; the call after it starts a fresh connect. Nothing stays counted as catching up."""
+    fail = asyncio.Event()
+
+    async def boom():
+        await fail.wait()
+        raise OSError("down")
+
+    monkeypatch.setattr(inbox, "_open", boom)
+    caller = asyncio.create_task(inbox.ensure_connected())
+    await asyncio.sleep(0.05)
+    caller.cancel()  # the harness cut the call: nobody waits for the connect any more
+    await asyncio.gather(caller, return_exceptions=True)
+    fail.set()
+    await asyncio.sleep(0.05)  # it fails now, with nobody waiting
+    with pytest.raises(OSError):
+        await inbox.ensure_connected(wait=0)
+    assert inbox.catch_up_count == 0 and inbox.events.closed
+
+    async def fine():
+        return None
+
+    monkeypatch.setattr(inbox, "_open", fine)
+    assert await inbox.ensure_connected() is True  # told once: now a clean start
+    assert inbox.connected
+
+
+async def test_what_is_queued_goes_first_while_the_backfill_goes_on(inbox, monkeypatch):
+    """RT-6.2 step 1: posts the backfill has queued already are handed over, not held back until it is
+    through; `catching_up` is for the call that has nothing."""
+    from choirbus.model import Post
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    release = asyncio.Event()
+
+    async def slow_open():
+        await release.wait()
+
+    monkeypatch.setattr(inbox, "_open", slow_open)
+    assert await inbox.wait_for_events(timeout_sec=0.05) == [] and inbox.catching_up
+    post = Post(id="p1", channel_id="c" * 26, user_id="x", message="m", create_at=1)
+    inbox._queue.put_nowait(ClassifiedEvent(kind="mention", post=post))
+    got = await inbox.wait_for_events(timeout_sec=0.05)
+    assert [e.post.id for e in got] == ["p1"] and inbox.catching_up  # still catching up, but not empty
+    release.set()

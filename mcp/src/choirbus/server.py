@@ -3380,7 +3380,7 @@ async def wait_for_events(
     {kind: stall}: the bus is stuck, its text lists what is open (RT-6.19,
     coordinator.md). A start with a large backlog may need longer than timeout_sec to
     catch up: then the result is `[]` plus {kind: catching_up, count} (the posts not
-    queued yet), the catch-up goes on in the background and your next call joins it,
+    queued yet; 0 while they are still being read), the catch-up goes on in the background and your next call joins it,
     so call again; nothing is lost (RT-6.2 step 1). Keep timeout_sec below the
     runtime's background limit (Claude Code: ~120 s) and call it in the
     foreground; a newer call supersedes one still pending, which returns [].

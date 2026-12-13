@@ -71,6 +71,9 @@ class ClassifiedEvent:
 # the edit made it a mention or DM to it, once per post, and only within a
 # day of the post.
 ADDRESSED = ("mention", "dm")
+# A call joins a connect under way for at least this long (RT-6.2 step 1): a one-second check on a
+# reconnect gets through a short backfill instead of always answering "catching up".
+CONNECT_JOIN_MIN_SEC = 5.0
 
 # An older ask's question, `🙋 @<human> — **<need>**`, as client.ask_title
 # reads it from a post without props (RT-6.11 step 1).
@@ -181,6 +184,9 @@ class WebSocketInbox:
     # The connect and its backfill run in a task of their own, never in the call that asked
     # (RT-6.2 step 1): a call the harness cuts leaves it running, the next call joins it.
     _connect_task: asyncio.Task[None] | None = field(default=None, repr=False, init=False)
+    # Why the last background connect failed, until a call has been told: nobody may be waiting
+    # when it fails, and the next call must not take the failure for a clean start.
+    _connect_error: BaseException | None = field(default=None, repr=False, init=False)
     # Posts of the backfill's snapshot not queued yet; 0 once it is through or before it is read.
     _catch_left: int = field(default=0, repr=False, init=False)
     # The last `wait_for_events` ended because the connect was still catching up (RT-6.2 step 1).
@@ -330,18 +336,31 @@ class WebSocketInbox:
         """The event source, opened if it is not (one connect at a time), in a task of its own so
         that a call the harness cuts does not cut the backfill: it goes on and the next call joins
         it (RT-6.2 step 1). Waits at most `wait` seconds (None: until it is through); True when it
-        is, False while it still catches up. A failed connect raises to whoever waits for it."""
+        is, False while it still catches up. A failed connect raises to whoever waits for it, and
+        to the next caller when nobody did (once)."""
+        if (failed := self._connect_error) is not None:
+            self._connect_error = None
+            raise failed
         task = self._connect_task
         if task is None or task.done():
             if self._live():
                 return True
             task = self._connect_task = asyncio.ensure_future(self._connect_once())
-            task.add_done_callback(lambda t: t.cancelled() or t.exception())  # a failure nobody awaits is no warning
+            task.add_done_callback(self._connect_done)
         done, _ = await asyncio.wait({task}, timeout=wait)
         if not done:
             return False
+        self._connect_error = None  # this caller gets it: result() raises it
         task.result()
         return True
+
+    def _connect_done(self, task: asyncio.Task[None]) -> None:
+        """The background connect ended: a failure is logged and kept for the next caller."""
+        self._catch_left = 0
+        if task.cancelled() or (exc := task.exception()) is None:
+            return
+        log.warning("the connect and its backfill failed: %s", exc)
+        self._connect_error = exc
 
     async def _connect_once(self) -> None:
         async with self._connecting:
@@ -1081,11 +1100,16 @@ class WebSocketInbox:
         return [*self._queue._queue, *self._out]  # type: ignore[attr-defined]  # see waits()
 
     async def _join_connect(self, timeout_sec: float) -> float | None:
-        """The connect joined for at most `timeout_sec` (RT-6.2 step 1): the time left for the
-        wait for events, or None while the backfill still runs (`catching_up` is set)."""
+        """The connect joined (RT-6.2 step 1): for at least CONNECT_JOIN_MIN_SEC, so a one-second
+        check on a reconnect still gets through a short backfill, and not at all while events are
+        queued already: they go first, whatever the backfill still has. The time left for the wait for
+        events, or None while the backfill still runs and nothing is queued (`catching_up` is set)."""
         started = time.monotonic()
-        self.catching_up = not await self.ensure_connected(wait=timeout_sec)
-        return None if self.catching_up else max(0.0, timeout_sec - (time.monotonic() - started))
+        wait = 0.0 if not self._queue.empty() else max(timeout_sec, CONNECT_JOIN_MIN_SEC)
+        self.catching_up = not await self.ensure_connected(wait=wait)
+        if self.catching_up and self._queue.empty():
+            return None
+        return max(0.0, timeout_sec - (time.monotonic() - started))
 
     async def _take(self, timeout_sec: float, max_events: int, agent: bool) -> list[ClassifiedEvent]:
         # Waiting again means the agent is done with what it was given.
@@ -1100,6 +1124,8 @@ class WebSocketInbox:
         timeout_sec = left
         if self._getter is not None and not self._getter.done():
             self._getter.cancel()
+        if not self._queue.empty():  # what is queued now goes first, also while the backfill goes on
+            return self._batch(self._queue.get_nowait(), max_events)
         getter = asyncio.ensure_future(self._queue.get())
         self._getter = getter
         try:

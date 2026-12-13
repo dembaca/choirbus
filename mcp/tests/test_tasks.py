@@ -667,7 +667,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #817 (slice 2, RT-6.52): the instructions and SKILL.md name `unsigned` beside not_approver.
 # #902: coordinator.md drops the Mattermost election (the NATS claim order stays word for word).
 # #943: the Stop hook's listener reason says when a listener is right; the listener's stop text is neutral.
-_MODEL_TEXT_SHA256 = "671af37e45ccb199caa12f6f67fc8680db98c076dd42767a0a90db90f4be7466"
+_MODEL_TEXT_SHA256 = "1aa0c82918816ddb9da353322663179b5a77b472dd734dc093c5e966120f8014"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

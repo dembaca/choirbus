@@ -22,7 +22,6 @@ there is for the agent, and passing it saves the next read.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import time
@@ -39,7 +38,6 @@ log = logging.getLogger(__name__)
 
 DETAIL_CHANNELS = 5
 DAY_MS = 86_400_000
-READ_AT_ONCE = 4  # channels whose posts after the mark are read at the same time (RT-6.2 step 1)
 _MENTION = re.compile(r"@[a-z0-9_.-]+")
 _EVERYONE = ("@channel", "@all", "@here")
 
@@ -72,109 +70,67 @@ def _direct(channel: UnreadChannel) -> bool:
     return channel.channel_type in ("D", "G")
 
 
-class _Plan(NamedTuple):
-    """One channel to read: its lanes' marks and newest post times, and where its read starts."""
-
-    channel: UnreadChannel
-    sinces: dict[str, int]
-    newest: dict[str, int]
-    since: int
-
-
-def _plan(ch: UnreadChannel, marks: dict[str, Any], floor: int) -> _Plan | None:
-    """Whether the channel has posts past its mark worth a read, and from where."""
-    # A home over NATS: its NATS posts after their own mark (watermark.lane).
-    keys = [ch.channel_id, *([f"{ch.channel_id}{watermark.NATS_LANE}"] if ch.nats else [])]
-    # The floor (the bot's creation, a day back) is Mattermost's and this host's
-    # time: never laid on the NATS lane, whose posts carry the NATS server's. That
-    # lane reads the port's memory, which holds only what this session received.
-    sinces = {k: (marks[k].at if k in marks else 0) if k.endswith(watermark.NATS_LANE)
-              else max(marks[k].at if k in marks else 0, floor) for k in keys}
-    newest = {ch.channel_id: ch.last_post_at}
-    if ch.nats:
-        newest[keys[-1]] = ch.nats_last_post_at
-    if ch.last_post_at or ch.nats:
-        if all(newest[k] <= sinces[k] for k in keys):  # each lane by its own clock
-            return None
-    elif not (ch.pending or ch.unread):
-        return None
-    return _Plan(ch, sinces, newest, min(sinces.values()))
-
-
-async def _pass_copies(client: ChatPort, uid: str, plan: _Plan, posts: list[Post]) -> None:
-    """A NATS home's Mattermost lane past its mark with nothing in the read: the port
-    drops the bridge's copies (RT-6.36 step 4), so the mark passes the copies it
-    identified, up to the first post that is none, or every count would read them
-    again. Never to the lane's newest: a post the read did not show stops it."""
-    cid = plan.channel.channel_id
-    if not (plan.channel.nats and plan.newest[cid] > plan.sinces[cid] and not any(
-            watermark.lane(cid, p.id) == cid for p in posts)):
-        return
-    try:
-        through = await client.copies_through(cid, plan.sinces[cid])
-    except Exception as exc:  # noqa: BLE001 — read again next time
-        log.debug("the bridge's copies in %s: %s", cid, exc)
-        through = 0
-    if through:
-        watermark.advance(uid, cid, "", through)
-
-
-def _advance_passed(uid: str, ch: UnreadChannel, posts: list[Post], gated: set[str]) -> list[Post]:
-    """The leading posts nothing in them is for this agent pass the mark (the newest per lane);
-    what is left is the channel's unread."""
-    skip = 0
-    while skip < len(posts) and _passed(posts[skip], uid, gated):
-        skip += 1
-    passed: dict[str, Post] = {}
-    for p in posts[:skip]:
-        passed[watermark.lane(ch.channel_id, p.id)] = p  # the newest per lane
-    for key, last in passed.items():
-        watermark.advance(uid, key, last.id, _at(last))
-    return posts[skip:]
-
-
 async def after(client: ChatPort, unread: set[str] | None = None) -> list[After]:
     """Every channel with posts after its watermark. One request for the
     channels, then one per channel whose newest post is past its mark.
     `unread`, when given, takes the ids of the channels whose read failed:
-    their posts are missing from the result (#238).
-
-    The reads of the channels that need one start together, at most READ_AT_ONCE at a time: one
-    slow bridge answer (35 s a page) no longer stands in front of every other channel (RT-6.2
-    step 1). Each result is taken in the channels' order, so what follows is as it was."""
+    their posts are missing from the result (#238)."""
     uid = (await identity.self_me(client)).id
     # No session has a Mattermost account to date (ADR-032): the floor is a day back. The NATS
-    # lane, the one a session reads, never takes the floor.
+    # lane, the one a session reads, never takes the floor (below).
     floor = int(time.time() * 1000) - DAY_MS
     marks = watermark.read(uid)
     gated = gate.gated(uid)
-    gate_reads = asyncio.Semaphore(READ_AT_ONCE)
-
-    async def read(plan: _Plan) -> list[Post]:
-        async with gate_reads:
-            return await client.channel_posts(plan.channel.channel_id, since_ms=plan.since)
-
-    plans = [pl for ch in await client.member_channels() if (pl := _plan(ch, marks, floor))]
-    reads = [asyncio.ensure_future(read(pl)) for pl in plans]
     out: list[After] = []
-    try:
-        for plan, task in zip(plans, reads, strict=True):
-            ch = plan.channel
-            try:
-                got = await task
-            except Exception as exc:  # noqa: BLE001 — read again next time
-                log.debug("posts after the watermark in %s: %s", ch.channel_id, exc)
-                if unread is not None:
-                    unread.add(ch.channel_id)
+    for ch in await client.member_channels():
+        # A home over NATS: its NATS posts after their own mark (watermark.lane).
+        keys = [ch.channel_id, *([f"{ch.channel_id}{watermark.NATS_LANE}"] if ch.nats else [])]
+        # The floor (the bot's creation, a day back) is Mattermost's and this host's
+        # time: never laid on the NATS lane, whose posts carry the NATS server's. That
+        # lane reads the port's memory, which holds only what this session received.
+        sinces = {k: (marks[k].at if k in marks else 0) if k.endswith(watermark.NATS_LANE)
+                  else max(marks[k].at if k in marks else 0, floor) for k in keys}
+        since = min(sinces.values())
+        newest = {ch.channel_id: ch.last_post_at}
+        if ch.nats:
+            newest[keys[-1]] = ch.nats_last_post_at
+        if ch.last_post_at or ch.nats:
+            if all(newest[k] <= sinces[k] for k in keys):  # each lane by its own clock
                 continue
-            posts = sorted((p for p in got
-                            if _at(p) > plan.sinces.get(watermark.lane(ch.channel_id, p.id), floor)), key=_at)
-            await _pass_copies(client, uid, plan, posts)
-            if left := _advance_passed(uid, ch, posts, gated):
-                out.append(After(ch, left))
-    finally:
-        for task in reads:
-            task.cancel()
+        elif not (ch.pending or ch.unread):
+            continue
+        try:
+            got = await client.channel_posts(ch.channel_id, since_ms=since)
+        except Exception as exc:  # noqa: BLE001 — read again next time
+            log.debug("posts after the watermark in %s: %s", ch.channel_id, exc)
+            if unread is not None:
+                unread.add(ch.channel_id)
+            continue
+        posts = sorted((p for p in got if _at(p) > sinces.get(watermark.lane(ch.channel_id, p.id), floor)),
+                       key=_at)
+        if ch.nats and newest[ch.channel_id] > sinces[ch.channel_id] and not any(
+                watermark.lane(ch.channel_id, p.id) == ch.channel_id for p in posts):
+            # A NATS home's Mattermost lane past its mark with nothing in the read: the port
+            # drops the bridge's copies (RT-6.36 step 4), so the mark passes the copies it
+            # identified, up to the first post that is none, or every count would read them
+            # again. Never to the lane's newest: a post the read did not show stops it.
+            try:
+                through = await client.copies_through(ch.channel_id, sinces[ch.channel_id])
+            except Exception as exc:  # noqa: BLE001 — read again next time
+                log.debug("the bridge's copies in %s: %s", ch.channel_id, exc)
+                through = 0
+            if through:
+                watermark.advance(uid, ch.channel_id, "", through)
+        skip = 0
+        while skip < len(posts) and _passed(posts[skip], uid, gated):
+            skip += 1
+        passed: dict[str, Post] = {}
+        for p in posts[:skip]:
+            passed[watermark.lane(ch.channel_id, p.id)] = p  # the newest per lane
+        for key, last in passed.items():
+            watermark.advance(uid, key, last.id, _at(last))
+        if posts[skip:]:
+            out.append(After(ch, posts[skip:]))
     return out
 
 
