@@ -5,6 +5,16 @@ before 0.5.0 are described in the git history.
 
 ## 0.120.0
 
+### Added
+
+- **A Helm chart for the central components** (ADR-033, `deploy/helm/choirbus`): the login service, the bridge, the
+  console (off by default) and a bundled NATS with JetStream in one chart, or a value for a NATS the operator brings;
+  no Mattermost and no Keycloak in it. Secrets only as references to existing Secrets, images by digest only,
+  cert-manager `Certificate`s for the TLS files, NetworkPolicies and `helm test`, an example for a lab
+  (`values-lab.example.yaml`) and a kind smoke (`deploy/helm/smoke.sh`). The operator guide's chapter 13 says how to
+  install it, how to move an existing install onto it and what you still do by hand. Nothing on the hosts changes, no
+  `Needs:` line.
+
 ### Changed
 
 - **The console's Asks page has a filter (0.120.0).** **Show** open (the default), answered or all, remembered per
