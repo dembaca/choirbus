@@ -1752,6 +1752,7 @@ class NatsPort:
                          "home": home if at_home else "", "guest": not at_home, "live": True, "until_ms": 0, "reachable": reachable,
                          "crown": reachable and bool(holder) and holder == name, "nats": True,
                          "background": _background_words(card),
+                         "silent": card.silent or 0,  # #848: since when it shows no sign, 0 alive
                          "stated": _stated(card)})
         return rows
 
