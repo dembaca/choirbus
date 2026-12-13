@@ -45,7 +45,7 @@ def test_a_failed_hand_over_writes_nothing(mm, run, monkeypatch, failure):
     with hook_api(server_env(mm, run)) as bus:
         by_hand = run(STATUS, "working", "proj", CB_BUS_MAX_TIME="1", bus=None, **bus)
         time.sleep(1)  # the slow route ends before the server closes
-    assert by_hand.code == 1 and "mm-bus:" in by_hand.stderr
+    assert by_hand.code == 1 and "choirbus:" in by_hand.stderr
     assert not [w for w in mm.writes if w[0] in ("PUT", "DELETE")]
 
 
