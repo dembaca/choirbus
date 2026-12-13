@@ -8,7 +8,7 @@ import time
 import httpx
 import pytest
 
-from choirbus import crownlog, lease, life
+from choirbus import crownlog, identity, lease, life, stats
 from choirbus.client import MattermostAdapter
 from choirbus.model import RosterEntry
 
@@ -85,6 +85,12 @@ class FakeMattermost:
         return httpx.Response(404, json={})
 
 
+@pytest.fixture(autouse=True)
+def _the_session_has_its_name(monkeypatch):
+    """The counters' and the crown log's key is the session's NATS name (identity.settle sets it)."""
+    monkeypatch.setattr(stats, "_uid", UID)
+
+
 @pytest.fixture
 def mm(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -96,6 +102,7 @@ def mm(tmp_path, monkeypatch):
         monkeypatch.delenv(var, raising=False)
     # The status goes to the bridge in every home now (ADR-032, #831): no Mattermost write.
     monkeypatch.setattr(lease, "status_mirrored", lambda name: True)
+    monkeypatch.setattr(stats, "_uid", UID)  # the counters' and the crown log's key: the session's name
     monkeypatch.setattr(lease, "_shown", None)
     monkeypatch.setattr(lease, "_nats_source", None)
     return FakeMattermost()
@@ -424,6 +431,7 @@ async def _run_heartbeat(monkeypatch, calls, until, *, holding, look_result=Fals
     """Run lease.heartbeat with fakes until `until(calls)` holds (2 s at most)."""
     class _Client:
         token = "t"
+        work_channel_name = "agents"
         session = None
 
     async def fake_command(client, action):
@@ -440,6 +448,8 @@ async def _run_heartbeat(monkeypatch, calls, until, *, holding, look_result=Fals
     async def get_client():
         return _Client()
 
+    monkeypatch.setattr(lease, "status_mirrored", lambda name: True)  # the heartbeat beats while mirrored
+    monkeypatch.setattr(identity, "nats_name", lambda client: UID)  # the key is the session's name
     monkeypatch.setattr(lease, "command", fake_command)
     monkeypatch.setattr(lease, "set_status", fake_status)
     monkeypatch.setattr(lease, "look", fake_look)
@@ -637,6 +647,7 @@ async def test_heartbeat_ticks_and_survives_errors(monkeypatch):
 
     class _Client:
         token = "t"
+        work_channel_name = "agents"
         session = None
 
     async def fake_command(client, action):
@@ -648,6 +659,8 @@ async def test_heartbeat_ticks_and_survives_errors(monkeypatch):
     async def get_client():
         return _Client()
 
+    monkeypatch.setattr(lease, "status_mirrored", lambda name: True)
+    monkeypatch.setattr(identity, "nats_name", lambda client: UID)  # the key is the session's name
     monkeypatch.setattr(lease, "command", fake_command)
     monkeypatch.setattr(lease, "heartbeat_sec", lambda: 0.01)
     monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
