@@ -260,9 +260,9 @@ async def test_the_hook_api_hands_the_line_out(api: Any) -> None:
 
 
 async def test_the_line_rides_with_a_turn_end_without_a_bus_session(api: Any) -> None:
-    """RT-6.34, plan B: no bot, a 503 for the turn end, and the warning in it."""
+    """RT-6.34, plan B: no NATS name yet, a 503 for the turn end, and the warning in it."""
     client = HookClient(uid="u" * 26)
-    client.token = ""  # type: ignore[attr-defined]
+    client.nats_name_for_tests = ""  # type: ignore[attr-defined]
     _, h = await api(client)
     _queue()
     got = await h.get("/v1/turn-end?drains=0&signoff_asked=1&push=1&unanswered=1")

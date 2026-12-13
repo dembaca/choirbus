@@ -304,7 +304,9 @@ def _fake_clients_have_a_nats_name(monkeypatch):
         if got:
             return got
         if isinstance(client, FakeChat):
-            return getattr(client, "nats_name_for_tests", None) or client.me.id
+            if hasattr(client, "nats_name_for_tests"):  # a test sets "" for a session with no name yet
+                return client.nats_name_for_tests
+            return client.me.id
         if isinstance(client, MattermostAdapter):  # the tests that run the lease on the adapter over a mock
             return os.environ.get("CB_MM_BOT_USER_ID", "") or "meonnatsmmmmmmmmmmmmmmmmm"
         return ""
