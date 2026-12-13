@@ -44,7 +44,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home owner's named leads first; for an agent that is not its peer it is a project lead whose `TASK`s are requests, until the agent's own trusted human mandates it by its owner (questions only where the mandate says so); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Proposed 2026-12-11; nothing built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Proposed 2026-12-11, cross-reviewed (PR #797), accepted 2026-12-11 (ask n1:ai-agent-bus-dev:14889); built in part for 0.118.0: the subject, its rights and the consumer filters | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418), not built; for 0.118.0 | #828 |
-| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; published as an OCI artifact from the signed tag; secrets only as references to existing Secrets | Proposed 2026-12-13 (draft; not accepted, not built); for 0.120.0 | — |
+| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Proposed 2026-12-13 (draft; not accepted, not built); for 0.120.0 | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -12964,7 +12964,7 @@ is accepted. Everything else is a proposal for the owner to confirm.
   account and the network rules by pod label (the deployment view, Section 7.1), and the
   images.
 - **Hand steps today.** Besides the manifests, an operator does by hand: makes the static
-  keys and the bridge's signing key (operator guide, chapter 6 step 3); creates the bridge's
+  keys (operator guide, chapter 2 step 1) and the bridge's signing key (chapter 6 step 3); creates the bridge's
   two buckets (`services/bridge/internal/store/bucket.json` and `seen_bucket.json`), its
   `bridge_presence` consumer on the presence stream and one `bridge_<home>` consumer per
   home on the bus stream, with a temporary NATS administrator user that chapter 2 says to
@@ -12975,8 +12975,8 @@ is accepted. Everything else is a proposal for the owner to confirm.
     process, chapter 12 of the operator guide);
   - every secret is a file whose path is a setting, and the login service and the bridge
     refuse a file with group or other permission bits or an owner other than their own user
-    or root (`readPrivate` in `services/bridge/internal/signing/signing.go`; the login
-    service's README says the same of its four seeds);
+    or root (`readPrivate` in `services/bridge/internal/signing/signing.go`; the operator
+    guide's chapter 4 says the same of the login service's four seeds);
   - no seed or token may sit in a values file, a ConfigMap or a rendered manifest;
   - a removed or old `CB_*` name refuses the start, an unknown one only warns
     (`docs/env-names.md`), so the chart must render exactly the names of its release.
@@ -13036,24 +13036,35 @@ is accepted. Everything else is a proposal for the owner to confirm.
      (ADR-032 removed the import). A value `auth.directoryImported` renders
      `CB_AUTH_DIRECTORY_IMPORTED`; it is false for a first install and the operator guide
      says when to switch it on. The work package checks the exact order against chapter 7.
-4. **Secret mounts.** A Kubernetes Secret file is owned by root, and `fsGroup` only adds
-   group bits, which the services refuse. So each pod that mounts a seed or key runs an init
-   container that copies the files from the Secret volume into an in-memory `emptyDir`,
-   makes them owned by the service's user (uid 65532) with mode 0400, and the service mounts
-   the `emptyDir`. The init container needs a shell, which the distroless images do not
-   have: the chart uses one small image with a shell, pinned by digest, for this and for
-   nothing else (it holds no secret of its own and its command is the chart's). `values.yaml`
-   holds no secret and no seed: each is the name of an existing Secret and a key in it
-   (`existingSecret`, `…Key`). The chart creates no Secret with a value of the bus's keys.
+4. **Secret mounts.** A Kubernetes Secret file is owned by root, and the services refuse a
+   file that is not theirs with mode 0400. So each pod that mounts a seed or key runs an
+   init container that copies the files from the Secret volume into an in-memory
+   `emptyDir`. The pod runs as uid 65532 with `fsGroup` 65532 and the Secret volume has
+   `defaultMode: 0440`: the init container reads the files through the group, writes copies
+   with mode 0400 and owns them itself, so no step runs as root and none needs `chown`
+   (Pod Security level restricted holds). The service mounts the `emptyDir`. The init
+   container needs a shell, which the distroless images do not have: the chart uses one
+   small image with a shell, pinned by digest, for this and for nothing else (it holds no
+   secret of its own and its command is the chart's). `values.yaml` holds no secret and no
+   seed: each is the name of an existing Secret and a key in it (`existingSecret`,
+   `…Key`). The chart creates no Secret with a value of the bus's keys.
 5. **Upgrades.**
    - The login service has `strategy: Recreate`, so a second instance never runs at the
      same time; CI pins that next to the replica count.
    - The order for every release is the operator guide's (chapter 12): the NATS rights
-     first, then the login service, then the bridge, then the console. The chart renders
-     them in one release, so Helm upgrades them together; a release whose `Needs:` line
-     forbids that (a login service before the bridge, for example) is installed in two
-     steps with a value that holds a service back at its old image (`<service>.hold`), which
-     the CHANGELOG entry names.
+     first, then the login service, then the bridge, then the console. Helm upgrades the
+     parts together, so the order is kept by what makes the race safe, not by sequence:
+     the login service restarts until the reloaded NATS configuration is in (it retries its
+     connection, chapter 4), and a login service that starts before the ask cards' rights
+     exist starts without them (chapter 2 step 3), which the next reload repairs. The chart
+     adds a hash of the NATS configuration to the login service's pod template and a
+     readiness probe on `GET /healthz`, so a changed configuration restarts the login
+     service after it, not before.
+   - A release whose `Needs:` line forbids upgrading together (for example `Needs: 0.121.0
+     bridge before login service`, a made-up line) is installed in two steps: a value
+     `<service>.image` overrides one service's image with a digest the operator names, and
+     the CHANGELOG entry gives the old digest (the operator reads it from the installed
+     release's chart, `helm get values --all`). The chart has no hold switch of its own.
    - The bundled NATS reloads its configuration without restarting the pod (a reloader
      sidecar or `SIGHUP`): more than about 30 agents reconnecting at once trip the login
      service's per-source limit (chapter 2), so a rights change must not restart NATS.
@@ -13073,9 +13084,10 @@ is accepted. Everything else is a proposal for the owner to confirm.
    - **NATS (4222):** a `LoadBalancer` Service, or a Gateway route with TLS passthrough,
      never an HTTP Ingress, with `externalTrafficPolicy: Local` so the login service sees
      the agent's own address (else every agent counts toward one limit, unless
-     `CB_AUTH_CALLOUT_GATEWAYS` names the gateway; chapter 2). A value switches the
-     optional WebSocket listener for cloud agents (#658, path `/nats`) on or off, off by
-     default.
+     `CB_AUTH_CALLOUT_GATEWAYS` names the gateway; chapter 2). The optional WebSocket
+     listener for cloud agents (#658, path `/nats`) is **not** in the chart: it would route
+     by WebSocket, which the deployment view's decision on the endpoints (#355) rules out;
+     enabling it needs that decision changed first.
    - **The console (443):** an Ingress or Gateway route for one host name that also sends
      `GET /register/v1/` to the bridge's main listener (`CB_BRIDGE_LISTEN_ADDR`) and sets
      `CB_BRIDGE_TRUSTED_PROXIES` (the routing table in Section 7.1). One host name for both
@@ -13085,9 +13097,12 @@ is accepted. Everything else is a proposal for the owner to confirm.
      renders when a value names an issuer; hosts pin the CA with `CB_NATS_CA_FILE`, so the
      operator guide says which CA signs which.
    - **Hardening for the internet:** the bundled NATS gets `max_connections`,
-     `max_control_line` and the example's limits as values with defaults; its static users
-     (the login service's, the bridge's, the metrics user's) are reachable only from inside
-     the namespace by a network rule. The console's metrics user is optional: off, the
+     `max_control_line` and the example's limits as values with defaults; the static users
+     (the login service's and the optional metrics user's; the bridge has none since 0.115.0,
+     it logs in through the callout) share port 4222 with everyone: a network rule acts on
+     pods and ports, not on NATS users, so it cannot keep them off the internet. The long,
+     random seeds are their only protection, and the work package
+     enters this as a risk in the risk register (Section 11). The console's metrics user is optional: off, the
      chart leaves out its user block and its `auth_users` entry, as chapter 2 step 1 requires.
    - **Open:** the emergency brake's list (`CB_AUTH_BRAKE_FILE`, changed at runtime) is a
      ConfigMap mounted as a file; whether the login service rereads it without a restart is
@@ -13097,9 +13112,9 @@ is accepted. Everything else is a proposal for the owner to confirm.
    - **What it needs to be:** with `nats.bundled: false` the chart renders no NATS. In the
      example's configuration the auth callout covers the whole server: every client not in
      `auth_users` goes to the login service. A NATS that serves other work cannot simply be
-     reused. It must be **a server dedicated to the bus**, or the operator uses NATS's
-     operator and JWT mode with an account of its own, which the guide describes as the
-     operator's own design and the chart does not check.
+     reused. It must be **a server dedicated to the bus**, (NATS's operator
+     and JWT mode with an account of its own is unsupported: neither the chart nor the
+     guide covers it).
    - **What the operator sets up**, listed in the chart's NOTES and in the operator guide
      from the example: JetStream on for the tenant account and its limits; the `AUTH`
      account; `auth_callout` with the issuer (the public key that signs the agents'
@@ -13117,7 +13132,8 @@ is accepted. Everything else is a proposal for the owner to confirm.
    - **Today:** the three images are built only on a push to `main`
      (`auth.yml`, `bridge.yml` and the console's job in `checks.yml`; the login service and
      the bridge only when their own paths change), tagged `:<commit>` and `:main`. Only the
-     login service's image carries `ci-<short sha>` as its version; the console already gets
+     login service's image carries `ci-<short sha>` as its version, the bridge's has no
+     version at all; the console already gets
      the version of `plugin.json` and the commit (`VERSION`, `REVISION`); the bridge's
      Dockerfile takes no version. A release's commit does not necessarily have an image.
    - **Decision:** `publish.yml` builds the three images from the signed tag with the
@@ -13135,13 +13151,19 @@ is accepted. Everything else is a proposal for the owner to confirm.
      not use; no new key comes in.
    - **The environment:** the chart and the images reuse the environment `npm-publish`, so
      the owner approves once and npm's trusted-publisher entry, which names it, stays valid;
-     a separate environment would mean a second approval and is the other choice.
+     a separate environment would mean a second approval and is the other choice. One approval
+     holds only if **one** gated job pushes the images, then the chart, then the npm
+     packages, in that order; with several gated jobs the owner approves several times. The
+     push keeps each manifest unchanged, so the digest the pack job wrote into the chart is
+     the digest in the registry (`crane`, `oras` or `skopeo copy --preserve-digests`; the
+     publishing work package names the tool).
    - **Reruns:** a GHCR tag and a chart version can be overwritten, and the builds are not
      reproducible. The rule: the publish job refuses when `:<version>` of an image or the
-     chart's version already exists in the registry; a rerun pushes only the artifacts the
-     first run's jobs already built. The order against the npm publish is images, then the
-     chart, then the npm packages, so a half-done release leaves nothing that points at a
-     missing piece.
+     chart's version already exists in the registry **with a different digest**; the same
+     digest passes, so a retry after a half-done release finishes it. Only "re-run failed
+     jobs" is allowed: a full rerun builds again and changes the digests, and the rule then
+     refuses it. The order against the npm publish is images, then the chart, then the npm
+     packages, so a half-done release leaves nothing that points at a missing piece.
    - **The chart's version equals the release's** (`version` and `appVersion` in
      `Chart.yaml`), so a chart-only fix is a release: a patch version. `publish.yml` checks
      that `Chart.yaml`'s version equals the tag's; the version bump's list in CLAUDE.md and
