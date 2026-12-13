@@ -3798,6 +3798,7 @@ async def channel_ok(code: str) -> str:
     if uid:
         _confirmed = channel.confirmed_file(uid)
         session_file.write_private(_confirmed, f"CONFIRMED={int(time.time())}\n")
+        channel.stop_listener(uid)  # the push replaces a listener that runs (RT-6.12 step 1)
     return _out("channel_ok", {"ok": True, **_announce_reminder(uid)})
 
 

@@ -16,6 +16,13 @@ the console's "Add agent" drawer shows that line for each own home next to the j
 owner and fingerprint stay host-wide and no project setting reaches them; the login service still grants a home by
 directory membership alone.
 
+### Fixed
+
+- **A confirmed channel ends a running listener (RT-6.12 step 1).** A session that confirmed its channel check
+  (`channel_ok`) while a background listener ran kept it until its window ended. `channel_ok` now ends it and closes
+  its window (only a process that runs this plugin's `choirbus-listen.sh --until …` is signalled), a listener that starts after the
+  confirmation exits at once, and the Stop hook's reason says a listener is right exactly when no channel is confirmed.
+
 ### Added
 
 - **A person sees her own agents** (#927, the second part): `GET /v1/my-agents` on the login service's admin API lists the
