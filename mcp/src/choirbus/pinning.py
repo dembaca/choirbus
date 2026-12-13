@@ -344,6 +344,10 @@ def renewal(c: Checked, host: Host) -> trust.State:
     _kind(c, "renewal")
     obj = c.obj
     check_signed_times(obj, host.now)
+    if host.now > obj["exp"] + PENDING_GRACE:
+        # it needs no confirmation, so one held back would act whenever it came: a grant is no
+        # older than two weeks, which is what makes the removal notes' month safe (the review of #926)
+        raise _refuse("expired", "a renewal that came more than a week after its exp is no renewal")
     owner = _signer(host, c, owner=True)
     st = host.state
     new: dict[str, trust.Pin] = {}
