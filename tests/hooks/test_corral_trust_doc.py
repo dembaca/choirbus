@@ -37,6 +37,8 @@ def test_the_adapter_says_what_the_grant_does_not_close() -> None:
     text = CORRAL[CORRAL.index("- **The pins**"):]
     text = text[:text.index("\n- **The settings**")]
     assert "choirbus-trust" in text and "never in the sandbox" in text
+    # the tool that takes the owner's yes runs from the host's installation, not the sandbox's copy
+    assert "from the host's own installation" in text and "uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus-trust" in text
     assert "RISK-37" in text and "ADR-020 point 5" in text
 
 

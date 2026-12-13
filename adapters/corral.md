@@ -142,7 +142,11 @@ Grant by grant:
 - **The pins** (release 0.120.0, [RT-6.52](../docs/arc42/06-runtime-view.md#652-trusted-people-by-invitation-the-signed-objects)) lie in the same directory: `trust.json` and
   the mark `trust.pinned`. That one read-only grant is what keeps them out of the agent's
   hands: `choirbus-trust`, which writes them and takes your yes at your own terminal, runs
-  on the host's side, never in the sandbox. Without the grant the server cannot see whether
+  on the host's side, never in the sandbox. Run it from the host's own installation, never from the copy in the sandbox's
+  plugin tree, which the agent can change: in your own shell on the host,
+  `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus-trust list`
+  (the release your console pins, as for `choirbus join`), or the host's own plugin
+  directory; a tool the agent could change is the tool that takes your yes. Without the grant the server cannot see whether
   the host pinned (`bus_info` says `hidden`) and counts it as unpinned, as before; with the
   directory writable (`rw`, or a writable parent) `bus_info` says the process can write the
   file and the pins protect against nobody it runs as. What the grant does **not** close:
