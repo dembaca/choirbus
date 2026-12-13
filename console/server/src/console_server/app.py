@@ -462,6 +462,23 @@ class Console:
     def _trust_refused(self, state: str, status: int) -> httpd.Response:
         return httpd.Response.json({"state": state}, status=status, headers=API_HEADERS)
 
+    async def _outsider_access(self, headers: dict[str, str], view: View,
+                               req: trustsend.Request) -> str | httpd.Response:
+        """A person outside the operators group has no reader: their send is one connection of its own
+        with the login's access token (RT-6.52 step 10a), and only for a home the login service lists
+        for them. The access token, or the refusal: 403 `refused` for a home not listed (no connection
+        is made, so the login service is not asked to refuse, and charge, the console's address), 503
+        when the login service did not answer (its silence is no "no right")."""
+        got = await self._as_person(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        access = got[1]
+        await self._read_directory(view, access)
+        if await self._may_send_home(view, access, req):
+            return access
+        return (self._trust_refused("unavailable", 503) if view.directory_down
+                else self._trust_refused("refused", 403))
+
     async def _trust_send(self, query: dict[str, str],
                           headers: dict[str, str]) -> httpd.Response:
         """`POST /v1/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's signed
@@ -503,16 +520,10 @@ class Console:
         view = self._view(self._session_token(headers))
         access = ""
         if not person.operator:
-            # no reader: the send is one connection of its own with the login's access token
-            got = await self._as_person(headers)
+            got = await self._outsider_access(headers, view, req)
             if isinstance(got, httpd.Response):
                 return got
-            access = got[1]
-            await self._read_directory(view, access)
-            if not await self._may_send_home(view, access, req):
-                # no home of theirs: no connection is made, so the login service is not asked to refuse
-                # (and charge) the console's address for it
-                return self._trust_refused("refused", 403)
+            access = got
         sent = await view.trust_send(req, access)
         if sent == "refused":
             # NATS says no. Past the login's window the carrier right ended with it: a fresh
@@ -608,7 +619,9 @@ class Console:
             answer = await self.directory.list(access)
         except homes.Unreachable:
             view.sender_homes = None      # no answer, no homes: a stale list must not outlive the login service's word
+            view.directory_down = True
             return
+        view.directory_down = False
         self._keep_directory(view, answer)
 
     async def _learn_anchor_of(self, operator: auth.Operator, view: View) -> None:

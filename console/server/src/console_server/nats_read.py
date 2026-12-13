@@ -268,6 +268,7 @@ class View:
         # refuse the console's address over and over; when the directory was last asked (monotonic)
         self.sender_homes: tuple[frozenset[str], frozenset[str]] | None = None
         self.directory_read_at: float | None = None
+        self.directory_down = False       # the login service did not answer its last read: a send is 503, not "no right"
         # the session's tokens (auth.Keys): the reader's renewals and the calls to
         # the login service as the person (RT-6.50); dropped with the session
         self.keys: Any = None

@@ -322,7 +322,7 @@ async def test_a_send_for_a_home_not_listed_is_refused_before_any_connection(con
 
     console.directory = Down()
     view.directory_read_at = time.monotonic() - 61
-    assert await post(console, body(home="dev", side="owner")) == (403, {"state": "refused"})
+    assert await post(console, body(home="dev", side="owner")) == (503, {"state": "unavailable"})  # silence, not "no right"
     assert view.sender_homes is None and len(sender.calls) == 3
 
 
