@@ -7,6 +7,12 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **The console's Asks page has a filter (0.120.0).** **Show** open (the default), answered or all, remembered per
+  person like Group by; the count in the head and in the tab stays the open ones, and an ask a link points at is shown
+  whatever the filter says. Until now the page showed an ask until its agent ended it, answered ones among the open.
+
+- The console's agent detail drawer follows the DG-i canvas: a white drawer of at most 620 px with a header row ("Agent · for <person>") and a bordered close button, the sections tinted on it, Today and Session side by side, the HELLO thread's chips in a 44/80 px grid. Look only; the content, the links and the keys are unchanged.
+
 - **The login service makes the bridge's buckets and its presence consumer (0.120.0).** At its start it makes
   `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` and the consumer `bridge_presence` on PRESENCE when they are missing, with the
   configuration the operator used (`bucket.json`, `seen_bucket.json`; the operator guide's chapter 6 step 2 is by hand
@@ -103,6 +109,12 @@ directory membership alone.
 
 ### Fixed
 
+- **A large backlog no longer blocks `wait_for_events` and `list_recent` (RT-6.2 step 1).** A cloud agent's inbox did not
+  drain: with hundreds of unread posts the connect's backfill ran inside the call, the harness cut the call at 60 s, and
+  the next call started the whole backfill over, so the unread count only grew. The connect and its backfill now run in a
+  task of their own: a call that outlasts `timeout_sec` returns `[]` with `{kind: catching_up, count}` and the next call
+  joins the backfill (one connection, one read). A call joins a connect under way for at least 5 s and hands over what is queued already; a connect that failed with nobody waiting is raised to the next call, once. `list_recent` ends after 40 s with the posts it has and a last item
+  `{kind: partial}`. Not yet: the read watermark does not move while the snapshot is read, and a start's backlog has no cap.
 - A crown holder busy in a long turn no longer yields the crown over its own ⏳ (#845): a person's post that came during the
   turn got the holder's ⏳, but its server read the receipt back through the bridge's history, which shows no bot's
   reaction, so after `CB_ACK_WAIT_SEC` and one crown beat the holder claimed again behind the others and the crown moved by

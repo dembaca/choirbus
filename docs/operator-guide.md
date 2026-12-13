@@ -1279,7 +1279,8 @@ on a pushed `v*` tag: it verifies the tag (`scripts/verify-release-tag.sh`: the 
 the commit on `main`), packs exactly that commit, and publishes the two tarballs it
 hashed through npm's trusted publishing, with provenance and without any npm token
 (the addition of 2026-12-03 to the console's decision, its note *Built (0.110.0):
-publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console);
+publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console), now in
+[its built reports](adr-records/adr-015-built-reports.md), block 8;
 [RT-6.20](arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin) and
 [RT-6.27](arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension) step 1). This
 is the owner's setup, once, not the operator's: it lives in GitHub's and npm's settings,
