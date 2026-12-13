@@ -67,7 +67,7 @@ export interface Operator {
   /** In the operators group: only they may use the four operator views. Absent (an
    * older server, an old test's shape) is true: today's behaviour. */
   operator?: boolean
-  /** Whether the Homes page is on (`GET /v1/homes` answers 501 when not). */
+  /** Whether the Manage page is on (`GET /v1/homes` answers 501 when not). */
   homes?: boolean
   /** "Add agents" for the console's default home, or null/absent. */
   join?: JoinInfo | null

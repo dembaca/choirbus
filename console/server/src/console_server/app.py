@@ -158,7 +158,7 @@ class Console:
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
             MY_AGENTS_PATH: self._my_agents}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
-        # the Homes page's calls to the login service as the person (RT-6.50); off
+        # the Manage page's calls to the login service as the person (RT-6.50); off
         # without its address
         self.directory = homes.Directory(settings) if settings.directory_api else None
         self._act_rate: dict[str, deque[float]] = {}  # person → their acts' times
@@ -801,10 +801,10 @@ class Console:
                  "login_fresh_sec": answers.login_fresh_sec(operator.auth_time),
                  "fresh_login": FRESH_LOGIN,
                  # in the operators group: today's views ("Administration" until that
-                 # tab is designed, ask n1:ai-agent-bus-dev:12489); else the Homes page
+                 # tab is designed, ask n1:ai-agent-bus-dev:12489); else the Manage page
                  # alone. A hint for the page; every route checks again
                  "operator": operator.operator,
-                 # the Homes page (RT-6.50): on when the login service's address is set
+                 # the Manage page (RT-6.50): on when the login service's address is set
                  "homes": bool(s.directory_api),
                  # "Add agent" (ADR-028 point 6, #799): the join URL's form for this person,
                  # with their username as ?owner= and the TXT record's name; never a
