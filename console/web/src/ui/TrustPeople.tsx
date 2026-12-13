@@ -2,7 +2,7 @@ import { useState } from "react"
 import type { ConsoleApi } from "../api/types"
 import { acceptEnvelope, describeInvitation, keyAddedEnvelope, removalEnvelope, renewalEnvelope, withdrawalEnvelope } from "../trust/build"
 import { createKey } from "../trust/passkey"
-import { clearMember, Field, failureText, loadKey, loadMember, nowSec, saveMember, SENT_TEXT, Step } from "./TrustParts"
+import { clearMember, Field, failureText, keyTargets, loadKey, loadMember, nowSec, recordAcceptance, SENT_TEXT, signerKeyFor, Step } from "./TrustParts"
 import { HOME_NAME, namesOf } from "./Homes"
 
 type Home = { api: ConsoleApi; homes: string[]; anchor: string }
@@ -51,14 +51,12 @@ function KeepStep({ api, homes, anchor }: Home) {
 /** Another key for the same person (ADR-024 point 5): a security key or a phone, made here and signed in
  * by the key this browser holds. The host keeps it pending until its owner confirms it there. */
 export function KeysStep({ api, owned, member, anchor }: { api: ConsoleApi; owned: string[]; member: string[]; anchor: string }) {
-  const options = [...owned.map((h) => ({ home: h, side: "owner" as const })), ...member.map((h) => ({ home: h, side: "in" as const }))]
+  const options = keyTargets(owned, member)
   const [pick, setPick] = useState("0")
   const [label, setLabel] = useState("")
   const [state, setState] = useState<string | null>(null)
   const target = options[Number(pick)]
-  // The signing key is the one pinned on that side: the owner's own key at an owned home, the key made at
-  // acceptance at a home the person is a member of (an acceptance never replaces the owner's key).
-  const signerKey = target === undefined ? null : target.side === "owner" ? loadKey(anchor)?.cred ?? null : loadMember(target.home, anchor)?.cred ?? null
+  const signerKey = signerKeyFor(target, anchor)
   if (options.length === 0) return null
   const run = async (): Promise<void> => {
     if (signerKey === null || target === undefined) return
@@ -120,7 +118,7 @@ export function AcceptStep({ api, anchor }: { api: ConsoleApi; anchor: string })
       const key = await createKey(location.hostname, anchor, label.trim() || "this browser")
       const raw = await acceptEnvelope({ invitation: invitation.trim(), code, person: anchor, key, now: nowSec(), rp: location.hostname })
       await sender(api)(to, "in", raw)
-      saveMember(to, { anchor, cred: key.cred })
+      recordAcceptance(anchor, to, key)
       setState(SENT_TEXT + " The owner confirms you there.")
     } catch (e: unknown) { setState(failureText(e)) }
     setCode("")

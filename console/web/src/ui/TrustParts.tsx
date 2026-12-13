@@ -55,6 +55,26 @@ export const saveMember = (home: string, r: MemberRecord): void => {
 export const clearMember = (home: string, anchor: string): void => {
   try { localStorage.removeItem(MEMBER_KEY(home, anchor)) } catch { /* private mode */ }
 }
+
+/** Where "Add another key" can send: an owned home on the owner side only, and a home the person is only a
+ * member of on the `in` side (a home that is both is the owner's: the login service grants an owner no `in`
+ * subject in her own home). */
+export type KeyTarget = { home: string; side: "owner" | "in" }
+export const keyTargets = (owned: string[], member: string[]): KeyTarget[] =>
+  [...owned.map((home) => ({ home, side: "owner" as const })),
+    ...member.filter((h) => !owned.includes(h)).map((home) => ({ home, side: "in" as const }))]
+
+/** The key that signs a new key in at that target: the owner's own key at an owned home, the key made at
+ * acceptance at a member home; null when this browser holds none for it. */
+export function signerKeyFor(target: KeyTarget | undefined, anchor: string): string | null {
+  if (target === undefined) return null
+  return target.side === "owner" ? loadKey(anchor)?.cred ?? null : loadMember(target.home, anchor)?.cred ?? null
+}
+
+/** What an accepted invitation leaves in the browser: the member record for that home and nothing else.
+ * The owner's stored key (`saveKey`) is never replaced by the acceptance's: her own hosts would refuse what
+ * she then signs with it. */
+export const recordAcceptance = (anchor: string, home: string, key: StoredKey): void => { saveMember(home, { anchor, cred: key.cred }) }
 export const nowSec = (): number => Math.floor(Date.now() / 1000)
 
 /** The clock in milliseconds, renewed every `every` ms so a notice that depends on it updates by itself. */
