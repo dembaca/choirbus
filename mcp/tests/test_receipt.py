@@ -263,6 +263,30 @@ async def test_the_self_yield_counts_only_the_crowns_posts(chat, monkeypatch):
     assert await receipt.silent_holder(chat, ME)
 
 
+async def test_a_holder_busy_in_a_long_turn_does_not_yield_over_its_own_waits(chat, monkeypatch):
+    """#845, RT-6.38 step 5: a person's post comes during a turn and gets the ⏳; the read back
+    through the bridge's history cannot show a bot's reaction (FakeChat returns none, as the
+    bridge does), so the holder judges its receipt from what its own server set: no yield while
+    the turn runs, however long it takes; a post whose ⏳ failed is still a missing receipt."""
+    monkeypatch.setattr(life, "ack_wait_sec", lambda: 0)
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+    _hold()
+    life.turn(True)
+    await receipt.arrived(chat, _post(), ME, False)
+    await _settle()
+    assert chat.reacted == [(PID, WAITS)]
+    assert not await receipt.silent_holder(chat, ME)
+    assert not await receipt.silent_holder(chat, ME)  # and again on the next beat
+
+    async def refused(post_id, emoji):
+        raise RuntimeError("503")
+    monkeypatch.setattr(chat, "add_reaction", refused)
+    await receipt.arrived(chat, _post(pid="q" * 26), ME, False)
+    await _settle()
+    assert await receipt.silent_holder(chat, ME)  # no ⏳ on it: that one is a missing receipt
+    life.turn(False)
+
+
 async def test_a_dm_that_names_the_agent_is_no_mention_for_a_receipt(chat):
     """A: the inbox classifies a DM with an @-mention as `mention` (the mention is checked first),
     so the channel type decides: a DM's reaction is refused over NATS, nothing is owed."""

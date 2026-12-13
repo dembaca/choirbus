@@ -72,6 +72,10 @@ _owed: dict[str, tuple[bool, float]] = {}
 # Of those, the posts the crown's holder owes as the holder (the rest are this agent's own: as an
 # addressee, or as the awaited taker before its take lands, #618).
 _crown_owed: set[str] = set()
+# The posts whose ⏳ or 👀 this server set (the call succeeded): the holder's own receipt, which
+# `silent_holder` counts without reading it back. A post of a person comes back through the
+# bridge's history, which leaves out every bot's reaction (#845), so the read never shows it.
+_set_by_me: dict[str, float] = {}
 _tasks: set[asyncio.Task[None]] = set()
 # The posts a receipt was ever owed for (once per post, also for an edit that wakes later).
 _ever: OrderedDict[str, None] = OrderedDict()
@@ -98,6 +102,7 @@ def reset() -> None:
     _owed.clear()
     _crown_owed.clear()
     _ever.clear()
+    _set_by_me.clear()
     _watch.clear()
     _counts.update(set=0, failed=0)
     _last_failure = ""
@@ -233,6 +238,8 @@ def _owe(client: ChatPort, post: Post, held: bool) -> None:
     for pid in [p for p, (_, at) in _owed.items() if now - at > KEEP_SEC]:
         _owed.pop(pid, None)
         _crown_owed.discard(pid)
+    for pid in [p for p, at in _set_by_me.items() if now - at > KEEP_SEC]:
+        del _set_by_me[pid]
     busy = life.in_turn()
     _owed[post.id] = (busy, now)
     _remember(post.id)
@@ -359,6 +366,7 @@ async def _react(client: ChatPort, ids: list[str], mark: Mark) -> None:
             try:
                 await client.add_reaction(pid, a2a.receipt_reaction(mark))
                 _counts["set"] += 1
+                _set_by_me[pid] = time.time()
                 break
             except asyncio.CancelledError:
                 raise
@@ -428,13 +436,15 @@ async def silent_holder(client: ChatPort, uid: str) -> bool:
     """RT-6.38 step 5: in a NATS home nobody takes the crown over by receipts, the
     holder's own server yields. True when a post that needs this holder (the posts
     `arrived` owes a receipt for, the set a peer would watch) is older than the wait
-    and has neither 👀 nor ⏳; those posts are then forgotten, so it counts once.
+    and has neither 👀 nor ⏳; those posts are then forgotten, so it counts once. A receipt this
+    server set itself counts as it stands (#845): the read back cannot show a bot's reaction on a
+    person's post, so a holder busy in a long turn would yield its crown over its own ⏳.
     Unreadable reactions: not silent."""
     now, wait = time.time(), life.ack_wait_sec()
     old = [p for p, (_, at) in _owed.items() if p in _crown_owed and now - at >= wait]
     try:
         for pid in old:
-            if not await _receipted(client, pid, uid):
+            if pid not in _set_by_me and not await _receipted(client, pid, uid):
                 for p in old:
                     _owed.pop(p, None)
                     _crown_owed.discard(p)
