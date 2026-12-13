@@ -665,7 +665,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # instructions (the old CB_MM_ names are read until 0.120.0).
 # #831 (B2b-4 stage 2 follow-up): get_me says raw (users/me) is refused (no session has a bot).
 # #817 (slice 2, RT-6.52): the instructions and SKILL.md name `unsigned` beside not_approver.
-_MODEL_TEXT_SHA256 = "8a8b7a0431d81238e77a46ce4d6d007a0bfc929faba47a7e9a72ded417fb04e2"
+# #902: coordinator.md drops the Mattermost election (the NATS claim order stays word for word).
+_MODEL_TEXT_SHA256 = "73f5d68549e3dc8c36a0d2ab2be5364735caf6798fca92ef7a6caa0944e2e0de"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

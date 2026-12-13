@@ -478,38 +478,6 @@ async def test_no_claim_over_a_silent_holder_within_its_last_lease(chat):
     assert not lease.crown_held(ME) and chat.posted == []
 
 
-async def test_the_old_holder_yields_to_a_crown_taken_heard(chat):
-    """ADR-007 step 4: a crown_taken naming this holder, from an agent that
-    wears a crown, makes it yield at its next tick and not claim for one crown
-    lease, as after the silent drop (decided 2026-11-12), not a release's two."""
-    chat.agent(HOLDER, "agent-new", 3000, "crown", MARKED)
-    chat.agent(ME, "agent-me", 1000, "crown", MARKED)
-    _hold()
-    taken = _post("taken over", user=HOLDER, props={"a2a": {"kind": a2a.CROWN_TAKEN, "holder": ME}})
-    await receipt.arrived(chat, taken, ME, False)
-    assert lease.ousted_pending()
-    await lease.command(chat, "tick")
-    assert not lease.crown_held(ME)
-    assert _crown_log()[-1] == ("lost", "taken_over")  # RT-6.6 step 11, `by` the taker's id
-    until = lease._coord(ME)["YIELD_UNTIL"]
-    assert time.time() + lease.crown_lease_sec() - 5 <= until <= time.time() + lease.crown_lease_sec()
-
-
-async def test_a_holder_with_a_dead_socket_reads_crown_taken_from_the_home(chat):
-    """ADR-007 step 4, decided 2026-11-12: a second crown shows, so the holder
-    reads the home's posts; only a crowned agent's line counts."""
-    chat.agent(HOLDER, "agent-new", 3000, "crown", MARKED)
-    chat.agent(ME, "agent-me", 1000, "crown", MARKED)
-    _hold()
-    chat.posts = [{"id": "q" * 26, "user_id": NEXT, "channel_id": WORK, "create_at": int(time.time() * 1000),
-                   "message": "taken over", "props": {"a2a": {"kind": a2a.CROWN_TAKEN, "holder": ME}}}]
-    await lease.command(chat, "tick")
-    assert lease.crown_held(ME)  # NEXT wears no crown: the older keeps it
-    chat.posts[0]["user_id"] = HOLDER
-    await lease.command(chat, "tick")
-    assert not lease.crown_held(ME)
-
-
 def _own_line(holder=HOLDER):
     return {"id": "r" * 26, "user_id": ME, "channel_id": WORK, "create_at": int(time.time() * 1000) + 1000,
             "message": "taken over", "props": {"a2a": {"kind": a2a.CROWN_TAKEN, "holder": holder}}}
@@ -535,40 +503,6 @@ async def test_a_crown_taken_by_an_agent_that_does_not_stand_ousts_nobody(chat):
     assert lease.crown_held(ME)
 
 
-async def test_a_failed_crown_taken_is_posted_again_while_the_old_crown_shows(chat, monkeypatch):
-    """RT-6.6 step 10: the claimer's tick finds no line of its own naming the
-    old holder, whose crown still shows: it posts the line again, once."""
-    _home(chat)
-    real, fails = chat.post, [OSError("down")]
-
-    async def flaky(message, **kw):
-        if fails:
-            raise fails.pop()
-        return await real(message, **kw)
-    monkeypatch.setattr(chat, "post", flaky)
-    assert await lease.take_over(chat, HOLDER, PID)
-    assert chat.posted == []
-    await lease.command(chat, "tick")
-    assert lease.crown_held(ME) and len(chat.posted) == 1
-    assert chat.posted[0]["props"]["a2a"]["holder"] == HOLDER and PID in chat.posted[0]["message"]
-    chat.posts = [_own_line()]
-    await lease.command(chat, "tick")
-    assert len(chat.posted) == 1
-
-
-async def test_the_exemption_from_the_two_crown_rule_is_bounded(chat):
-    """RT-6.6 step 10: an old holder that did not yield within a tick and a
-    crown lease is judged by the two-crown rule again: the older keeps it."""
-    _home(chat)
-    assert await lease.take_over(chat, HOLDER, PID)
-    chat.posts = [_own_line()]
-    await lease.command(chat, "tick")
-    assert lease.crown_held(ME)
-    lease._crown_since = time.time() - lease.heartbeat_sec() - lease.crown_lease_sec() - 1
-    await lease.command(chat, "tick")
-    assert not lease.crown_held(ME)
-
-
 async def test_a_crown_taken_heard_wakes_the_heartbeat_at_once():
     """RT-6.6 step 10: ousted() ends the heartbeat's wait, so the tick that
     yields comes at once, not after a beat."""
@@ -576,19 +510,6 @@ async def test_a_crown_taken_heard_wakes_the_heartbeat_at_once():
     await asyncio.sleep(0)
     lease.ousted(HOLDER, time.time())
     await asyncio.wait_for(pause, 1)
-
-
-async def test_the_successor_of_a_silent_holder_names_the_silence(chat):
-    """ADR-007 amendment step 1: the claim at the slot after a silent holder
-    dropped its crown posts crown_taken naming the silence."""
-    _home(chat, holder_text="crown")
-    await lease.command(chat, "tick")
-    chat.agent(HOLDER, "agent-coord", 1000, "zzz", "silent · no sign since 14:05Z · ~agents")
-    lease._look_at = time.time() - 1
-    assert await lease.look(chat)
-    line = chat.posted[-1]
-    assert line["message"].endswith("taken over by `agent-me`: `agent-coord` silent since 14:05Z")
-    assert line["props"]["a2a"]["holder"] == HOLDER
 
 
 # --- a question to the 👑 (RT-6.25 step 6, ADR-007 step 5) --------------------------------

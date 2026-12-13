@@ -190,7 +190,7 @@ async def test_a_band_crossing_writes_the_status_once_and_a_normal_beat_not_agai
     await lease.usage_crossed(c)
     assert c.writes == 2
     # The beat renews the status, with the numbers of then.
-    await lease.command(c, "tick")
+    await lease.set_status(c, "renew")
     assert c.writes == 3 and "ctx 72%" in c.status["text"]
 
 
