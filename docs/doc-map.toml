@@ -104,6 +104,17 @@ docs = [
 ]
 
 [[rule]]
+name = "Helm chart: the central components' deployment"
+paths = ["deploy/helm/*", "tests/helm/*"]
+# The chart is the supported way to install the central services (ADR-033): what it
+# renders is what the operator guide's chapter on it says, and the deployment view's
+# rights, rules and endpoints.
+docs = [
+  "docs/operator-guide.md",
+  "docs/arc42/07-deployment-view.md",
+]
+
+[[rule]]
 name = "version bump"
 paths = [".claude-plugin/plugin.json"]
 docs = ["CHANGELOG.md"]
