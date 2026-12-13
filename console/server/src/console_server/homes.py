@@ -265,6 +265,10 @@ class Directory:
         try:
             doc = json.loads(raw) if raw else {}
         except ValueError:
+            if res.status_code == 404:
+                # a login service older than this console has no such route and answers in plain text
+                # (#927): a missing route, not an outage
+                return Answer(404, {"error": "not found"}), ""
             raise Unreachable("the login service's answer is no JSON") from None
         return Answer(res.status_code, doc), res.headers.get("etag", "")
 
@@ -272,6 +276,12 @@ class Directory:
         """``GET /v1/homes``: the person's own homes, those offered to them, their names."""
         async with self._client() as client:
             answer, _etag = await self._call(client, "GET", "/v1/homes", token)
+            return answer
+
+    async def my_agents(self, token: str) -> Answer:
+        """``GET /v1/my-agents`` (#927): the person's own agents that hold a credential now."""
+        async with self._client() as client:
+            answer, _etag = await self._call(client, "GET", "/v1/my-agents", token)
             return answer
 
     async def act(self, token: str, req: Request) -> Answer:
