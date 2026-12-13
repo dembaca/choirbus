@@ -464,12 +464,13 @@ func (s *Service) answer(ctx context.Context, req *jwt.AuthorizationRequestClaim
 }
 
 // ownFault: the service's own deadline or the chat not answering, not the
-// client's doing. Such a refusal weighs one request, so an honest team behind
+// client's doing, or a verified login with no right to send (the person's own bucket counts it, not
+// the source). Such a refusal weighs one request, so an honest team behind
 // one address is not held after an outage. (A JWKS that cannot be fetched
 // shows as an unknown key, which a bad token shows too: that one weighs ten.)
 func ownFault(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, token.ErrDirectory) || errors.Is(err, ErrTooManySends)
+		errors.Is(err, token.ErrDirectory) || errors.Is(err, ErrTooManySends) || errors.Is(err, errSenderRefused)
 }
 
 type afterAnswerKey struct{}

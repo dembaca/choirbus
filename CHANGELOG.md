@@ -9,13 +9,13 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
 
 ### Added
 
-- **A send-only credential for members who are no operators (0.120.0, #817, ADR-024 amendment of 2026-12-13, decided by `GET /v1/homes` also answers the caller's own `anchor` (a subject token, read from the directory identity of the verified token's `sub`, left out while there is none), so the console can name it for a person it holds no login record of.
+- **A send-only credential for members who are no operators (0.120.0, #817, ADR-024 amendment of 2026-12-13, decided by
   dembaca, ask n1:ai-agent-bus-dev:17824, RT-6.52 step 10a):** the login service gives a member of the bus with a right
   to publish trust objects, but outside the operators' group, a console credential that publishes exactly their own trust
   subjects, subscribes to nothing, has no person record or consumers and lasts a minute (or the end of the login window);
   each person has a bucket of 12 such credentials a minute, whose refusal is not charged to the source. A login without such
   a right is refused as before. The console's route uses it in a separate change; until then the page's trust actions work
-  for operators (behind `?trust=1`).
+  for operators (behind `?trust=1`). `GET /v1/homes` also answers the caller's own `anchor` (a subject token, read from the directory identity of the verified token's `sub`, left out while there is none), so the console can name it for a person it holds no login record of. The bucket counts every attempt of a verified login, a refused one too, and a refusal for a missing right is charged to the person and never to the source (the console gateway's one address), so one member without a right cannot lock the operators' connects out.
 - **`choirbus-trust init`, the owner's first pin at the host (0.120.0, #817, ADR-024 point 3, RT-6.52):** it prints a host
   name, the anchor and a one-time code (16 characters, 10 minutes, once, held in memory only), waits for the console's
   `owner-key` in the trust inbox, judges it against the code, the anchor, the console and the host name it printed (a

@@ -715,24 +715,26 @@ func (s *Service) otherThanOperator(ctx context.Context, req *jwt.AuthorizationR
 // nothing changes for anyone else. The checks before it are the operator path's.
 func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationRequestClaims, id token.Identity,
 	now time.Time, who []any, dir Persons) (string, []any, error) {
-	if !token.InGroup(id.Groups, s.cfg.MemberGroup) || !s.trustOn() {
-		return "", who, ErrNotOperator
-	}
-	// the right first, so a login without one writes nothing (enrolPerson writes the directory entry)
-	tr, exp, err := s.trustRightOf(ctx, dir, id, now, now.Add(Lifetime).Unix(), true)
-	if err != nil {
-		return "", who, err
-	}
-	if len(tr.owned)+len(tr.member) == 0 {
-		return "", who, ErrNotOperator
-	}
-	// the person's bucket before anything is written: a flood of credentials reaches neither the
-	// directory nor the brake's log
+	// the person's bucket first, for every attempt that reaches here, a refused one too: the token is
+	// verified, so this is no credential guess and must not weigh on the console gateway's one address
+	// (FailureWeight), where it would lock every operator's connect out; it weighs on the person. A flood
+	// reaches neither the directory nor the brake's log
 	if ok, logIt := s.senders.admit(id.Subject, now); !ok {
 		if logIt {
 			s.log.Info("auth callout", "event", "refused", "reason", "send-only credentials per person", "sub", id.Subject)
 		}
 		return "", append(who, "limit", "send-only per person"), ErrTooManySends
+	}
+	if !token.InGroup(id.Groups, s.cfg.MemberGroup) || !s.trustOn() {
+		return "", who, errNoSendRight
+	}
+	// the right before anything is written (enrolPerson writes the directory entry)
+	tr, exp, err := s.trustRightOf(ctx, dir, id, now, now.Add(Lifetime).Unix(), true)
+	if err != nil {
+		return "", who, err
+	}
+	if len(tr.owned)+len(tr.member) == 0 {
+		return "", who, errNoSendRight
 	}
 	anchor, tok, err := s.enrolPerson(ctx, dir, id)
 	if err != nil {
@@ -761,6 +763,12 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	return userJWT, who, nil
 }
+
+// errNoSendRight is what a verified login without the send-only right is refused with: ErrNotOperator
+// as before (the log says so), and not charged to the source (ownFault).
+var errNoSendRight = errors.Join(ErrNotOperator, errSenderRefused)
+
+var errSenderRefused = errors.New("no right to send")
 
 // senderPermissions: publish exactly the person's own trust subjects, subscribe to nothing.
 func senderPermissions(tr trustRight, tok string) jwt.Permissions {

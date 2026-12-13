@@ -202,3 +202,47 @@ func TestABrakedMemberIsRefusedOnTheSendOnlyPathToo(t *testing.T) {
 		t.Errorf("the log does not name the brake: %s", c.logs.String()[seen:])
 	}
 }
+
+// A refusal after the token verified is no credential guess: it weighs on the person's bucket, not on the
+// source (the console gateway's one address), or one member without a right locks every operator's connect
+// out (the security review of #985/#987).
+func TestAVerifiedLoginWithNoSendRightIsNotChargedToTheSource(t *testing.T) {
+	c, dir := trustLab(t)
+	if _, err := dir.Login(ctx5(t), "sub-carol", "carol.k", "carol.k"); err != nil {
+		t.Fatal(err)
+	}
+	c.svc.limit = limited(Limit{Rate: 1, Burst: 30})
+	c.svc.senders = newSenders(Limit{})
+	host := "198.51.100.10"
+	now := time.Now()
+	answer := func(tok string) error {
+		key := newHost()
+		srv, _ := nkeys.CreateServer()
+		pub, _ := key.PublicKey()
+		sig, _ := key.Sign([]byte("nonce-x"))
+		req, err := c.svc.request(serverRequest(t, srv, func(q *natsjwt.AuthorizationRequestClaims) {
+			q.ClientInformation.Nonce, q.ClientInformation.Host = "nonce-x", host
+			q.ConnectOptions.Nkey, q.ConnectOptions.Token = pub, tok
+			q.ConnectOptions.SignedNonce = base64.RawURLEncoding.EncodeToString(sig)
+		}), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = c.svc.answer(ctx5(t), req, now)
+		return err
+	}
+	norights := c.sendTok("carol", nil) // a member with no home
+	for i := range 20 {
+		err := answer(norights)
+		if !errors.Is(err, ErrNotOperator) && !errors.Is(err, ErrTooManySends) {
+			t.Fatalf("refusal %d: %v", i+1, err)
+		}
+	}
+	if !ownFault(errNoSendRight) {
+		t.Error("a verified login's refusal is charged to the source")
+	}
+	// 20 requests cost the source one token each and no failure weight (10 each would be 200 > the burst)
+	if n := admits(c.svc.limit, host, now); n < 5 {
+		t.Errorf("the source has %d tokens left of 30 after 20 refused sends: they were charged to it", n)
+	}
+}
