@@ -186,3 +186,53 @@ def test_external_service_keeps_the_client_address():
     docs = render("--set", "nats.expose.type=LoadBalancer")
     ext = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"].endswith("-external")]
     assert ext[0]["spec"]["externalTrafficPolicy"] == "Local"
+
+
+# --- the rendered configuration, checked by a real nats-server -----------------------------
+
+NATS_SERVER = Path.home() / "go" / "bin" / "nats-server"
+
+
+def _nkey(prefix: int) -> str:
+    """A well-formed public nkey (prefix byte, 32 bytes, CRC-16/XMODEM, base32)."""
+    import base64
+    import os
+
+    raw = bytes([prefix]) + os.urandom(32)
+    crc = 0
+    for b in raw:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return base64.b32encode(raw + crc.to_bytes(2, "little")).decode().rstrip("=")
+
+
+def _check_with_nats_server(tmp_path: Path, with_metrics: bool) -> subprocess.CompletedProcess:
+    cert, key = tmp_path / "tls.crt", tmp_path / "tls.key"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=nats.example.test",
+         "-keyout", str(key), "-out", str(cert)],
+        check=True, capture_output=True,
+    )
+    sets = [
+        "--set", f"nats.keys.serviceUser={_nkey(20 << 3)}",
+        "--set", f"nats.keys.jsUser={_nkey(20 << 3)}",
+        "--set", f"nats.keys.issuer={_nkey(0)}",
+        "--set", f"nats.keys.xkey={_nkey(23 << 3)}",
+    ]
+    if with_metrics:
+        sets += ["--set", f"nats.keys.metricsUser={_nkey(20 << 3)}"]
+    conf = nats_conf(*sets)
+    conf = conf.replace("/etc/nats/tls/tls.crt", str(cert)).replace("/etc/nats/tls/tls.key", str(key))
+    conf = conf.replace("/data/jetstream", str(tmp_path / "js")).replace("/var/run/nats", str(tmp_path))
+    path = tmp_path / "nats.conf"
+    path.write_text(conf)
+    return subprocess.run([str(NATS_SERVER), "-t", "-c", str(path)], capture_output=True, text=True)
+
+
+@pytest.mark.skipif(not NATS_SERVER.exists() or shutil.which("openssl") is None,
+                    reason="nats-server (in ~/go/bin) or openssl is missing")
+@pytest.mark.parametrize("with_metrics", [False, True])
+def test_nats_server_accepts_the_rendered_conf(tmp_path, with_metrics):
+    r = _check_with_nats_server(tmp_path, with_metrics)
+    assert r.returncode == 0, r.stderr + r.stdout
