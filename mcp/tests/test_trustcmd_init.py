@@ -15,7 +15,7 @@ import pytest
 from test_pinning import (ANN_PC, CODE, NOW, ORIGIN, OWN, OWNER, RP, _owner_key, _times)
 from test_trust import _Tty
 
-from choirbus import joinfile, pinning, signedobj, trust, trustcmd, trustinbox, trustwrite
+from choirbus import joinfile, pinning, signedobj, trust, trustcmd, trustinbox
 
 CONSOLE = ORIGIN  # https://console.example.org: the join file's console
 HOST = "host-1"
@@ -31,6 +31,9 @@ class _Clock:
 
     def time(self) -> float:
         return self.now
+
+    def monotonic(self) -> float:
+        return self.now - NOW  # the deadline runs on this clock, which sleep moves too
 
     def sleep(self, seconds: float) -> None:
         self.sleeps += 1
@@ -52,6 +55,7 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, _
     monkeypatch.delenv("CB_AGENT_HOMES", raising=False)
     clock = _Clock()
     monkeypatch.setattr(time, "time", clock.time)
+    monkeypatch.setattr(time, "monotonic", clock.monotonic)
     monkeypatch.setattr(time, "sleep", clock.sleep)
     monkeypatch.setattr(trustcmd, "_code", lambda: CODE)
     joinfile.write(joinfile.record(joinfile.parse_url(CONSOLE + "/join"), "owner", ""), mark=True)
@@ -165,16 +169,38 @@ def test_a_replay_after_the_pin_and_a_second_init_pin_nothing(host) -> None:
     assert (d / trust.FILE).read_bytes() == before
 
 
-def test_receive_leaves_an_owner_key_where_it_lies_for_init(host) -> None:
+def test_receive_touches_nothing_while_init_waits_and_drops_an_owner_key_after_the_pin(host) -> None:
     d, inbox, _ = host
     _put(inbox, _key())
-    assert _init(inbox)[0] == 0  # the host pins an owner, so `receive` works
-    c = _key(dev=OWN, **_times(life=500))
-    _put(inbox, c)
     out = io.StringIO()
-    assert trustcmd.run(["receive", "--inbox", str(inbox)], _Tty(""), out) == 0
-    assert "waits for `choirbus-trust init`" in out.getvalue()
-    assert len(_files(inbox)) == 1  # not removed
+    assert trustcmd.run(["receive", "--inbox", str(inbox)], _Tty(""), out) == 1  # no owner pinned: it judges nothing
+    assert "no owner's key pinned" in out.getvalue() and len(_files(inbox)) == 1  # the inbox is left alone
+    assert _init(inbox)[0] == 0
+    _put(inbox, _key(dev=OWN, **_times(life=500)))
+    out = io.StringIO()
+    assert trustcmd.run(["receive", "--inbox", str(inbox)], _Tty(""), out) == 1
+    assert "owner key" in out.getvalue() or "owner-key" in out.getvalue()
+    assert not _files(inbox)  # refused and dropped as any envelope that cannot be judged here
+
+
+def test_a_wrong_inbox_folder_is_said_at_once_not_after_ten_minutes(host, tmp_path) -> None:
+    d, inbox, clock = host
+    code, out, _ = _init(tmp_path / "nowhere")
+    assert code == 1 and "is no folder" in out and "ABCD" not in out and clock.sleeps == 0
+
+
+def test_a_state_file_that_broke_while_the_prompt_was_open_pins_nothing(host, monkeypatch) -> None:
+    d, inbox, _ = host
+    _put(inbox, _key())
+    real = trustcmd.trustwrite.fresh_state
+
+    def broken() -> trust.State:
+        return trust.State(True, (), problem="trust.json: broken")
+
+    monkeypatch.setattr(trustcmd.trustwrite, "fresh_state", broken)
+    code, out, _ = _init(inbox)
+    monkeypatch.setattr(trustcmd.trustwrite, "fresh_state", real)
+    assert code == 1 and "broken" in out and not trust.load().pinned
 
 
 def test_it_refuses_inside_a_sandbox_and_without_a_join_file(host, monkeypatch) -> None:
