@@ -4,7 +4,7 @@
 {{- $name := include "choirbus.name" $c -}}
 {{- $reloader := "" -}}
 {{- if $n.reloader.enabled -}}
-{{- $reloader = required "nats.reloader.image: an image with nats-server-config-reloader, pinned by digest (or nats.reloader.enabled=false: the pod then restarts on every configuration change)" $n.reloader.image -}}
+{{- $reloader = include "choirbus.pinned" (dict "ref" (required "nats.reloader.image: an image with nats-server-config-reloader, pinned by digest (or nats.reloader.enabled=false: the pod then restarts on every configuration change)" $n.reloader.image) "path" "nats.reloader.image") -}}
 {{- end -}}
 {{- if ne .Values.auth.account "BUS" -}}
 {{- fail "auth.account must be BUS with the bundled NATS: its configuration is the example's (set nats.bundled=false for another account)" -}}
@@ -71,7 +71,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: nats
-          image: {{ $n.image | quote }}
+          image: {{ include "choirbus.pinned" (dict "ref" $n.image "path" "nats.image") | quote }}
           args: ["-c", "/etc/nats-config/nats-server.conf"]
           ports:
             - {name: nats, containerPort: 4222}

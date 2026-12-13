@@ -1472,9 +1472,9 @@ Install by digest, as you deploy the images.
   NATS, and sets `CB_AUTH_CONSOLE_METRICS` on the login service.
 - **Probes.** The bridge has a readiness probe only: its `/healthz` answers 503 while any one
   home is stuck, and a restart would not mend it. The console's liveness is `/livez`.
-- **Not yet in the chart:** network rules by pod label, certificates by cert-manager, the
-  check after the install (`helm test`) and a CI job; the deployment view's network rules
-  stay yours until then.
+- **Not yet in the chart:** network rules by pod label, the check after the install
+  (`helm test`) and a CI job; the deployment view's network rules stay yours until then.
+  (Certificates by cert-manager are in the chart, see below.)
 
 ### Certificates by cert-manager (optional)
 
