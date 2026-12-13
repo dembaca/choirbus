@@ -1424,19 +1424,23 @@ Install by digest, as you deploy the images.
 
 | Value | Setting it becomes |
 |---|---|
-| `auth.natsUrl`, `auth.account` | `CB_AUTH_NATS_URL`, `CB_AUTH_ACCOUNT` |
+| `auth.natsUrl`, `auth.account` | `CB_AUTH_NATS_URL`, `CB_AUTH_ACCOUNT`; with the bundled NATS the URL defaults to its Service (`tls://<release>-nats:4222`: the server's certificate must name that host) and the account is `BUS` (another account stops the render) |
+| `auth.bridgeNkey` | `CB_AUTH_BRIDGE_NKEY`: the bridge's public key; the bridge logs in only through the callout with it |
 | `auth.keycloak.issuer`, `.jwksUrl`, `.clientId` | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` |
 | `auth.memberGroup` | `CB_AUTH_MEMBER_GROUP`, required since 0.118.0 |
 | `auth.secrets.natsSeed`, `.issuerSeed`, `.xkeySeed`, `.jsSeed` | the four seed files of chapter 4 |
 | `nats.keys.*`, `nats.tls.secretName` | the public keys and the certificate of the bundled server |
+| `nats.reloader.image` | an image with `nats-server-config-reloader`, pinned by digest; or `nats.reloader.enabled: false`, and the NATS pod restarts on every configuration change |
+| `imagePullSecrets` | Secrets to pull the images with (a new GHCR package starts private) |
 | `bridge.natsUrl`, `bridge.mattermost.url`, `.team`, `bridge.secrets.natsSeed`, `.mmToken` | `CB_BRIDGE_NATS_URL`, `CB_BRIDGE_MM_URL`, `CB_BRIDGE_MM_TEAM`, the seed and token files |
 | `console.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl` | the console's required settings (chapter 8), only with `console.enabled` |
 
    Every other setting of chapters 4, 6 and 8 has a value of its own or goes into the
    component's `extraEnv` map, which cannot set a name the chart owns. The chart's own
    rendered names are all listed in [env-names](env-names.md), and a test keeps it so.
-   Set `auth.bridgeNkey` to the bridge's public key, and leave `auth.directoryImported`
-   false on a first install.
+   Leave `auth.directoryImported` false on a first install. An image digest that is still
+   the pack step's marker (`@@…@@`) stops the render: install the published chart, or set
+   `<service>.image.digest`.
 
 ### What the chart does and does not do
 
@@ -1456,8 +1460,17 @@ Install by digest, as you deploy the images.
   login service sees the agent's own address and not one shared bucket (chapter 2). The
   optional WebSocket listener is not in the chart.
 - **The console's route:** with `console.ingress.enabled`, one host name sends
-  `/register/v1/` to the bridge and everything else to the console. Give the proxy's address
-  to `console.trustedProxies` and `bridge.trustedProxies`.
+  `/register/v1/` to the bridge and everything else to the console. The Ingress needs
+  `console.trustedProxies` and `bridge.trustedProxies` (the proxy's address); without them
+  the render stops, since every client would share one rate-limit bucket. The bridge links
+  the console from `console.publicUrl` unless `bridge.consoleUrl` says otherwise.
+- **The console's pin and metrics page.** The pin needs `console.pin.tag`, `.commit`,
+  `.tagObject` (the bytes of `git cat-file tag v<x.y.z>`) and `.releaseSigners` together;
+  without the tag object the console serves no pin. The unattended metrics page
+  (`console.metrics.seed` and `.token`) also needs `nats.keys.metricsUser` with the bundled
+  NATS, and sets `CB_AUTH_CONSOLE_METRICS` on the login service.
+- **Probes.** The bridge has a readiness probe only: its `/healthz` answers 503 while any one
+  home is stuck, and a restart would not mend it. The console's liveness is `/livez`.
 - **Not yet in the chart:** network rules by pod label, certificates by cert-manager, the
   check after the install (`helm test`) and a CI job; the deployment view's network rules
   stay yours until then.
