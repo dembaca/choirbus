@@ -675,19 +675,16 @@ the installation's default. `CB_HOST`, which 0.112.0 and 0.113.0 took in place o
 addresses, refuses the start since 0.114.0: a person who set it removes it and joins
 ([RT-6.49](arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
 `CB_SETTINGS_URL` is read in 0.114.0 for the last time, with a notice at every start;
-0.115.0 removes it. Without a console, twelve values, by hand, out of band:
+0.115.0 removes it. Without a console, nine values, by hand, out of band (a host needs no Mattermost address, team or bridge bot since 0.118.0: it ignores `CB_MM_CHAT_URL`, `CB_MM_TEAM` and `CB_MM_BRIDGE_BOT`, which the console serves until 0.120.0 only so that the fingerprint stays the same):
 
 | Setting | Value in this guide's example |
 |---|---|
-| `CB_MM_CHAT_URL` | `https://chat.example.test` |
-| `CB_MM_TEAM` | `example-team` |
 | `CB_AGENT_LOBBY` | `agents`, the lobby, equal to `CB_AUTH_LOBBY` |
 | `CB_AGENT_HOMES` | their home, `payments-dev` (per project) |
 | `CB_NATS_HOMES` | every channel of their session, `payments-dev,agents` |
 | `CB_NATS_URL` | `tls://nats.example.test:4222` |
 | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
 | `CB_LOGIN_CLIENT_ID` | the bus's client, `agent-bus` |
-| `CB_MM_BRIDGE_BOT` | the bridge's bot, `bus-bridge` |
 | `CB_RECORDS_URL` | `https://console.example.test` |
 | `CB_RECORD_SIGNERS` | the entry `bridge-keygen` printed (chapter 6, step 3) |
 | `CB_TRUSTED_HUMANS` | whose yes counts for their agents: theirs to choose; the approvers' group counts only where the switch that takes all trust from the login service (plan B piece 4) is off |
@@ -727,12 +724,12 @@ else of the table above but what the console leaves out.
    | `CB_CONSOLE_SERVE_NATS_URL` | `CB_NATS_URL` | `tls://nats.example.test:4222` |
    | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_RECORDS_URL` | `https://console.example.test` |
    | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | `CB_RECORD_SIGNERS` (served under the form's label `MM_REGISTRAR_KEYS`, so the fingerprint did not change with the rename, #671) | the entry `bridge-keygen` printed |
-   | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` | `https://chat.example.test` |
-   | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` | `example-team` |
+   | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` (hosts ignore it since 0.118.0; served until 0.120.0) | `https://chat.example.test` |
+   | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` (hosts ignore it since 0.118.0; served until 0.120.0) | `example-team` |
    | `CB_CONSOLE_SERVE_AGENT_LOBBY` | `CB_AGENT_LOBBY` | `agents` |
    | `CB_CONSOLE_SERVE_AGENT_HOMES` | `CB_AGENT_HOMES` | the installation's default home |
    | `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_NATS_HOMES` | `payments-dev,agents` |
-   | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` | `bus-bridge` |
+   | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` (hosts ignore it since 0.118.0; served until 0.120.0) | `bus-bridge` |
 
    A bad value stops the console's start and names the setting: the three web
    addresses `https://`, the NATS address `tls://`, no user, query or fragment in any
@@ -977,7 +974,7 @@ steps in this order; each says how to check it.
      remove them as well. A host before 0.118.0 keeps its settings and runs on, until 0.120.0
      (step 2's record). `CB_MM_CHAT_URL`, `CB_MM_TEAM` and `CB_MM_BRIDGE_BOT` are **ignored,
      not refused**: the console serves them until 0.120.0, and a host takes no chat address
-     from them.
+     from them; a host set up by hand needs none of the three.
    - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
      next step (`for_person`).
 7. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
