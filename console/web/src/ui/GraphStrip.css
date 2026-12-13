@@ -38,14 +38,17 @@
 .graph-strip--folded .graph-strip__toggle:focus-visible { background: var(--surface-2); color: var(--ink); opacity: 1; }
 
 /* Unfolded, the strip fills the window down to its bottom and stays in view while the list
-   scrolls (no measuring in script): the window's height less the bar's real height (TopBar
-   measures it, `--topbar-now`), the stage's 18 px of padding above and 14 px of air below.
+   scrolls: the window's height less the strip's top edge on screen and 14 px of air below.
+   That edge moves with whatever stands above the grid (a banner, a toolbar) until the page
+   has scrolled and the sticky strip holds at `top`; `--graph-fit` (GraphStrip's FitToWindow,
+   written on scroll and resize) is exactly this edge, so the bottom is the window's bottom at
+   every scroll position. Before the script has run, the bar and the stage's padding stand in.
    The graph takes what the head and the hint leave. A height the operator dragged to
    (`--sized`, kept per person) replaces the fill. */
 .graph-strip:not(.graph-strip--folded) {
   position: sticky;
   top: calc(var(--topbar-now, var(--topbar-h)) + 14px);
-  height: calc(100dvh - var(--topbar-now, var(--topbar-h)) - 18px - 14px);
+  height: calc(100dvh - var(--graph-fit, calc(var(--topbar-now, var(--topbar-h)) + 18px)) - 14px);
   min-height: 360px;
 }
 .graph-strip--sized:not(.graph-strip--folded) { height: auto; min-height: 0; }
@@ -54,7 +57,7 @@
 /* the canvas follows the body (GraphView.css gives it a height of its own otherwise) */
 .graph-strip__body .graph__canvas { height: 100%; min-height: 0; }
 
-/* the handle under the graph: drag it, or press the arrow keys; Home or a double click go back to filling the window */
+/* the handle under the graph: drag it, or press the arrow or Page keys (Home the smallest, End the tallest); a double click or Escape go back to filling the window */
 .graph-strip__grip {
   align-self: center;
   width: 56px;

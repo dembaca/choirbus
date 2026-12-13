@@ -2076,11 +2076,15 @@ The rule that an operator reads the guest channels of agents that trust them onl
     the graph again when the list's scope fills (the anchor arrived after the
     first read); it loads the graph and
     its drawing libraries only when the strip unfolds. **The unfolded strip fills the
-    window down to its bottom** (a sticky box of the window's height less the top bar,
-    in CSS, no measuring in script; the page stacks it under the list on a narrow window),
-    and the operator may **change its height** with the handle under the graph: a drag,
-    the arrow keys (24 px, 96 px with Shift) or Home / a double click back to filling the
-    window. The height is kept per person with the other choices (`graphHeight` in the
+    window down to its bottom** (a sticky box whose height is the window's less its own top
+    edge on screen, which moves with whatever stands above it, a banner or a toolbar, until
+    the page has scrolled and it holds at the top bar: `--graph-fit`, kept current on scroll
+    and resize without a re-render, so the bottom is the window's bottom at every scroll
+    position; the page stacks it under the list on a narrow window), and the operator may
+    **change its height** with the handle under the graph: a drag, the arrow keys (24 px,
+    96 px with Shift), PageUp and PageDown (96 px), Home (the smallest), End (the tallest),
+    and a double click or Escape back to filling the window. The handle's `aria-valuenow` is
+    the graph's height now, also while it fills the window. The height is kept per person with the other choices (`graphHeight` in the
     browser's local storage, 240 to 2400 px, anything else dropped) and written once when
     a drag ends. An unknown `scope` is a
     400; the route is behind the login and counted under its own bucket.

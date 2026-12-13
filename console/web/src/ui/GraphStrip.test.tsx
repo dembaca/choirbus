@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import { DEFAULT_PREFS, loadPrefs, savePrefs } from "../prefs"
-import { GraphStrip, GRAPH_STEP, clampGraphHeight, graphHeightPatch, graphPatch, listedMark } from "./GraphStrip"
+import { GraphStrip, GRAPH_STEP, clampGraphHeight, graphHeightPatch, graphPatch, listedMark, stripTop } from "./GraphStrip"
 import { GRAPH_HEIGHT } from "../prefs"
 
 // The graph's module stands in here: the counter says whether it was imported.
@@ -112,6 +112,21 @@ describe("the graph's height (the operator's drag, remembered per person)", () =
     expect(graphHeightPatch(null)).toEqual({ graphHeight: null })
     expect(graphHeightPatch(5)).toEqual({ graphHeight: null })   // out of the bounds: never stored
     expect(GRAPH_STEP.shift).toBeGreaterThan(GRAPH_STEP.key)
+    expect(GRAPH_STEP.page).toBe(96)
+  })
+
+  it("ends at the window's bottom whatever stands above the grid: the top edge is the grid's, held at the sticky top", () => {
+    const stuck = 74                       // the bar (60) and 14 px
+    // a tall banner and a toolbar above the grid: the strip's top is where the grid begins
+    expect(stripTop(240, stuck)).toBe(240)
+    // scrolled until the grid's top is above the bar: the sticky strip holds at its `top`
+    expect(stripTop(-300, stuck)).toBe(stuck)
+    expect(stripTop(stuck, stuck)).toBe(stuck)
+    // the strip's height is the window's less that edge, less 14 px of air: its bottom is the same line
+    for (const [hostTop, windowHeight] of [[240, 900], [18, 900], [-600, 900], [520, 1400]] as const) {
+      const top = stripTop(hostTop, stuck)
+      expect(top + (windowHeight - top - 14)).toBe(windowHeight - 14)
+    }
   })
 
   it("fills the window until a height is set, then sits at that height with a handle", () => {
@@ -128,5 +143,8 @@ describe("the graph's height (the operator's drag, remembered per person)", () =
     expect(sized).toContain("graph-strip--sized")
     expect(sized).toMatch(/<div class="graph-strip__body" style="height:512px"/)
     expect(sized).toContain('aria-valuenow="512"')
+    expect(withHandle).toContain("graph-strip__body")
+    expect(withHandle).toMatch(/<i hidden="" aria-hidden="true"><\/i>/)   // the mark FitToWindow finds the strip by
+
   })
 })
