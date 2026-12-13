@@ -757,11 +757,11 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 	vr := jwt.CreateValidationResults()
 	uc.Validate(vr)
 	if errs := vr.Errors(); len(errs) > 0 {
-		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
+		return "", who, chargedToPerson{fmt.Errorf("user JWT invalid: %w", errs[0])}
 	}
 	userJWT, err := uc.Encode(s.issuer)
 	if err != nil {
-		return "", who, err
+		return "", who, chargedToPerson{err} // only the service causes it, no guess of the source's
 	}
 	return userJWT, who, nil
 }
