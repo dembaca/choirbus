@@ -94,6 +94,43 @@ func TestTheBridgesResourcesLeaveWhatIsThereAndNeverFailTheStart(t *testing.T) {
 	if err != nil || si.Config.MaxBytes != 1<<20 || !si.Config.AllowDirect {
 		t.Errorf("the operator's bucket was changed: %+v %v", si.Config, err)
 	}
+	if !strings.Contains(logs.String(), "bridge bucket left as it is") || !strings.Contains(logs.String(), "direct get") {
+		t.Errorf("no warning for the unsafe bucket: %s", logs.String())
+	}
+	// An operator's presence consumer with another filter is kept and said so.
+	if err := m.js.DeleteConsumer(PresenceStream, BridgePresenceConsumer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.js.AddConsumer(PresenceStream, &nats.ConsumerConfig{Durable: BridgePresenceConsumer,
+		DeliverSubject: "deliver.bridge.presence", AckPolicy: nats.AckNonePolicy,
+		DeliverPolicy: nats.DeliverLastPerSubjectPolicy, FilterSubject: "presence.x.*"}); err != nil {
+		t.Fatal(err)
+	}
+	logs.Reset()
+	m.EnsureBridgeResources(ctx)
+	if !strings.Contains(logs.String(), "bridge consumer left as it is") {
+		t.Errorf("no warning for the other consumer: %s", logs.String())
+	}
+	ci, err := m.js.ConsumerInfo(PresenceStream, BridgePresenceConsumer)
+	if err != nil || ci.Config.FilterSubject != "presence.x.*" {
+		t.Errorf("the operator's consumer was changed: %+v %v", ci, err)
+	}
+	// The shapes the bridge refuses are named (the list of store.checkShape).
+	for want, c := range map[string]map[string]any{
+		"sources":     {"sources": []any{map[string]any{"name": "X"}}, "subjects": []any{"$KV.B.>"}, "deny_delete": true},
+		"mirror":      {"mirror": map[string]any{"name": "X"}, "subjects": []any{"$KV.B.>"}, "deny_delete": true},
+		"republishes": {"republish": map[string]any{"src": ">"}, "subjects": []any{"$KV.B.>"}, "deny_delete": true},
+		"transforms":  {"subject_transform": map[string]any{"src": ">"}, "subjects": []any{"$KV.B.>"}, "deny_delete": true},
+		"subjects":    {"subjects": []any{"$KV.B.>", "bus.x"}, "deny_delete": true},
+		"deny_delete": {"subjects": []any{"$KV.B.>"}, "deny_delete": false},
+	} {
+		if got := unsafeBridgeBucket("KV_B", c); !strings.Contains(got, want) {
+			t.Errorf("%s: %q", want, got)
+		}
+	}
+	if got := unsafeBridgeBucket("KV_B", map[string]any{"subjects": []any{"$KV.B.>"}, "deny_delete": true}); got != "" {
+		t.Errorf("a safe bucket: %q", got)
+	}
 
 	// No answer: a server without JetStream.
 	srv, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true})

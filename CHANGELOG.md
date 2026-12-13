@@ -15,6 +15,10 @@ before 0.5.0 are described in the git history.
   (`services/auth/nats-server.example.conf`); without them it starts as before and logs one line naming them. The
   bridge's credential gets no create right (a stream's `sources` would let it read what it must not). The operator
   guide drops the step for `BUS_BRIDGE_RECORDS`, which nothing reads since 0.115.0.
+- **The bridge refuses a bucket that lets its values travel (0.120.0).** Besides direct get it now refuses, whoever made
+  the bucket, one with `sources`, a mirror, `republish`, a `subject_transform`, subjects other than its own
+  `$KV.<bucket>.>` or `deny_delete` off; the login service warns of such a bucket it finds. A bucket made by the operator
+  from the files is unaffected.
 
 ## 0.119.0
 

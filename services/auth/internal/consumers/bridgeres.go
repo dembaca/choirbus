@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -76,29 +77,80 @@ func (m *Manager) EnsureBridgeResources(ctx context.Context) {
 }
 
 func (m *Manager) ensureBridgeBucket(ctx context.Context, name, cfg string) error {
-	err := m.api(ctx, "$JS.API.STREAM.INFO."+name, nil, nil)
+	for range 2 {
+		var info struct {
+			Config map[string]any `json:"config"`
+		}
+		err := m.api(ctx, "$JS.API.STREAM.INFO."+name, nil, &info)
+		switch {
+		case err == nil:
+			// There: the bridge checks it at its start and refuses an unsafe one; the service says
+			// so now, since a bucket made before it was nobody's check until the bridge starts.
+			if why := unsafeBridgeBucket(name, info.Config); why != "" {
+				m.log.Warn("consumers", "event", "bridge bucket left as it is", "stream", name, "reason", why+
+					": the bridge refuses to start with it; the operator makes it from the bridge's files")
+			}
+			return nil
+		case !isAPI(err, errStreamNotFound):
+			return err
+		}
+		err = m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil)
+		if err == nil {
+			m.log.Info("consumers", "event", "bridge bucket made", "stream", name)
+			return nil
+		}
+		if !isAPI(err, errStreamNameInUse) {
+			return err
+		}
+		// Made meanwhile (another instance, the operator): read back what is there.
+	}
+	return fmt.Errorf("stream %s: neither found nor created", name)
+}
+
+// unsafeBridgeBucket names what in an existing bucket's configuration the bridge refuses (the same
+// list as services/bridge/internal/store checkShape and its direct get check); "" when none.
+func unsafeBridgeBucket(stream string, c map[string]any) string {
+	subjects, _ := c["subjects"].([]any)
 	switch {
-	case err == nil:
-		return nil // there: the bridge checks it
-	case !isAPI(err, errStreamNotFound):
-		return err
+	case c["allow_direct"] == true:
+		return "it has direct get on"
+	case len(asList(c["sources"])) > 0:
+		return "it has sources"
+	case c["mirror"] != nil || c["mirror_direct"] == true:
+		return "it is a mirror"
+	case c["republish"] != nil:
+		return "it republishes its messages onto a subject"
+	case c["subject_transform"] != nil:
+		return "it transforms its subjects"
+	case len(subjects) != 1 || subjects[0] != "$KV."+strings.TrimPrefix(stream, "KV_")+".>":
+		return fmt.Sprintf("its subjects are %v", subjects)
+	case c["deny_delete"] != true:
+		return "deny_delete is off"
 	}
-	if err := m.api(ctx, "$JS.API.STREAM.CREATE."+name, cfg, nil); err != nil && !isAPI(err, errStreamNameInUse) {
-		return err
-	}
-	m.log.Info("consumers", "event", "bridge bucket made", "stream", name)
-	return nil
+	return ""
+}
+
+func asList(v any) []any {
+	l, _ := v.([]any)
+	return l
 }
 
 func (m *Manager) ensureBridgePresence(ctx context.Context) error {
+	want := m.bridgePresenceConfig()
 	ci, err := m.info(ctx, PresenceStream, BridgePresenceConsumer)
 	if err != nil {
 		return err
 	}
 	if ci != nil {
-		return nil // the operator's, or an earlier start's: left as it is
+		have := ci.Config
+		if have.DeliverSubject != want.DeliverSubject || have.AckPolicy != want.AckPolicy ||
+			have.DeliverPolicy != want.DeliverPolicy || have.FilterSubject != want.FilterSubject || len(have.FilterSubjects) > 0 {
+			m.log.Warn("consumers", "event", "bridge consumer left as it is", "consumer", BridgePresenceConsumer,
+				"reason", "it is there with another delivery, acks, start or filter than the operator guide's")
+		}
+		return nil // the operator's, or an earlier start's
 	}
-	if _, err := m.js.AddConsumer(PresenceStream, m.bridgePresenceConfig(), nats.Context(ctx)); err != nil && !errors.Is(err, nats.ErrConsumerNameAlreadyInUse) {
+	if _, err := m.js.AddConsumer(PresenceStream, want, nats.Context(ctx)); err != nil && !errors.Is(err, nats.ErrConsumerNameAlreadyInUse) {
 		return fmt.Errorf("consumer %s: %w", BridgePresenceConsumer, err)
 	}
 	m.log.Info("consumers", "event", "bridge consumer made", "consumer", BridgePresenceConsumer)

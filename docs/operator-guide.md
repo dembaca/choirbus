@@ -342,7 +342,9 @@ What it does, every setting and its NATS rights:
 2. **Its buckets and consumers.** From 0.120.0 the login service makes the two buckets
    (`KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`) and the consumer `bridge_presence` itself at its
    start when they are missing, from the same configuration (`bucket.json`,
-   `seen_bucket.json` and the consumer below), and leaves what is there as it is: nothing to
+   `seen_bucket.json` and the consumer below), and leaves what is there as it is (it warns when a bucket made
+   before has sources, a mirror, a republish, a subject transform, other subjects or deny_delete off, or direct get on:
+   the bridge refuses such a bucket at its start): nothing to
    do by hand when its JetStream user has `$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO`
    on both bucket streams (`services/auth/nats-server.example.conf`). Without those rights
    the service starts all the same and logs one line (`bridge resource not made`) naming
