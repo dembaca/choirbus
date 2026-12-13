@@ -14,7 +14,7 @@ auth:
     repository: ghcr.io/dembaca/choirbus-auth
     # The pack step of publish.yml replaces the marker with the digest of the image it built
     # from the signed tag; a check fails if it is still here (ADR-033, point 9).
-    digest: "sha256:@@AUTH_DIGEST@@"
+    digest: "sha256:@@digest-of-auth@@"
   resources: {}
   logLevel: info
 
