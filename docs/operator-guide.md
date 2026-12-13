@@ -1510,6 +1510,602 @@ public. The lab's values set `secretMounts.initImage` and `nats.reloader.image` 
 
 ### What you still do by hand
 
+Almost nothing: from 0.120.0 the login service makes the bridge's two buckets and its
+`bridge_presence` consumer at its start, as it makes the other streams, so no temporary NATS
+administrator is needed for the bridge (the manual commands of
+[chapter 6 step 2](#6-the-bridge) are for a login service before 0.120.0 only). Do not
+pre-create those buckets yourself: the bridge refuses one with another shape. With a NATS of
+your own the login service's JetStream user needs the create and info rights for them, as
+`nats-server.example.conf` lists.
+
+What is left is the directory's import mark: a new installation has nothing to import. Switch
+`auth.directoryImported` to true once the login service has made its bucket, as chapter 7
+says.
+
+### Upgrading to 0.118.0: the core without Mattermost
+
+From 0.118.0 plan B is the only plan ([ADR-032](arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)):
+the login service asks Mattermost nothing, the directory's switches are gone, and only the
+bridge still talks to Mattermost about people. **Keycloak and the directory now decide who
+logs in** (a new required group, step 1), so an offboarding happens in the realm. The release's
+`Needs:` lines are the short form of this list ([which release is out, and what it needs
+(RT-6.30)](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)). Do the
+steps in this order; each says how to check it.
+
+1. **Keycloak: a group for the bus's members, and its mapper** (chapter 3).
+   - Make a group, for example `bus-members`, and put in it everyone who may use the bus:
+     the people whose agents log in, and every console operator.
+   - The group membership mapper (claim `groups`, [chapter 3](#3-keycloak-everything-the-bus-needs-in-one-place))
+     must write it into the access token of **both clients**, the bus's (`agent-bus`) and the
+     console's (`choirbus-console`). A client without the mapper gives no group, and its logins
+     are refused after step 3.
+   - Check: decode a device-login token of a person in the group: `groups` names it.
+2. **The NATS server: the login service's publish rights**
+   ([`services/auth/nats-server.example.conf`](../services/auth/nats-server.example.conf), the only
+   rights change between 0.117.1 and 0.118.0). From 0.118.0 the login service publishes the identity
+   record (`<presence>.identity.<anchor>.v1`) and the anchor record (`<presence>.anchor.<anchor>.v1`).
+   - Add `presence.identity.*.v1` and `presence.anchor.*.v1` to the publish list of the NATS user the
+     login service connects as (`presence` is the example's prefix: use your own), and reload the server.
+     **Keep** the two subjects of 0.117.x, `presence.account.mattermost.*.v1` and
+     `presence.account.mattermost.*.auth.v1` (or `presence.account.mattermost.>`, which covers both; a
+     single `presence.account.mattermost.*` matches neither, since `*` is one token), until the bridge
+     and the hosts run 0.118.0, since a rollback to 0.117.0 needs them; remove them after that.
+   - **Without the rights every agent login is refused** (`identity record: not stored: context deadline
+     exceeded`, and the NATS server logs `Permissions Violation for Publish to "presence.anchor.<anchor>.v1"`).
+     The lab's first rollout of 0.118.0 failed on exactly this and was rolled back (#918).
+   - Check, after the login service's update (step 3): its log has no `not stored` for an identity
+     record, and the NATS server logs no `Permissions Violation for Publish` on `presence.identity` or
+     `presence.anchor`.
+3. **The login service** ([its settings](../services/auth/README.md#configuration)):
+   - Set `CB_AUTH_MEMBER_GROUP` to that group, as the mapper writes it (with or without a
+     leading `/`, the same rule as for the approvers' group). **Without it the login service
+     does not start.**
+   - Remove its Mattermost settings: `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM`,
+     `CB_AUTH_MM_TOKEN_FILE`, `CB_AUTH_NAME_BINDING` and `CB_AUTH_HOMES_PLANB` (the list is
+     in [env-names.md](env-names.md)); each, set, refuses the start in one line naming it.
+     The service's Mattermost token is no longer needed; keep the bridge's.
+   - Update it **before the bridge**: it publishes the identity records the bridge now reads.
+   - **Before updating it, check that every person whose agents log in has a home:** an agent's
+     login that is granted no home at all is refused (`login: no home granted; …`) before anything
+     is written. `authd dir ls` shows each home's members; a person with none makes one on the
+     console's Homes page or is added to one.
+   - Check: its log shows the start without a refusal; a person outside the group is refused
+     with `login: not a member of the bus's group`.
+4. **The bridge** (chapter 6):
+   - Set `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, together with `CB_BRIDGE_MM_BOT_PREFIX` (the bridge
+     refuses to start with the one and not the other). The setting is optional for the start, but
+     the bridge proves which Mattermost account is which person with the token: **without it the
+     bridge starts, warns once and carries every person's post unnamed (`-`)**, so the agents
+     hear no named person.
+   - Its consumer is now `bridge_identity`: the bridge makes it itself at every start, the login
+     service only grants the right (hence the order below). The old `bridge_planb` and
+     `bridge_accounts` consumers are gone and can be deleted by hand.
+   - Update it after the login service and before the console.
+   - Check: a person's post in a home's channel reaches an agent with the person named, not `-`.
+5. **The record key and the settings' fingerprint** (chapter 10, step 4 to 7). Hosts that take
+   their settings from the console check the bridge's signed records against `CB_RECORD_SIGNERS`,
+   which the console serves from `CB_CONSOLE_SERVE_RECORD_SIGNERS`. If your console does not serve
+   the bridge's current key yet (a session's `bus_info.ask_mode.signed` stays `false`):
+   - take the public entry from the bridge's seed (`bridge-keygen`, chapter 6 step 3; the key id
+     in the bridge's log is the check) and set it as `CB_CONSOLE_SERVE_RECORD_SIGNERS`;
+   - the six values that decide whom a session believes include these keys, so the fingerprint
+     changes with them. **Publish both values in DNS** (`_choirbus.<the console's name>`, one
+     `v=cb1 fp=…` record for the old fingerprint, one for the new), change the console, then
+     remove the old record. At most two `v=cb1` records at a time: a third keeps every host that
+     reads the record off the bus. Hosts with a fingerprint set by hand need the old and the new
+     one, comma-separated, before the change.
+   - Check: `bus_info.settings.fingerprint_source` says `dns`, `settings.differs` is empty (no value set in the environment overrides a served one).
+6. **The console** after the bridge (chapter 8). It keeps serving `CB_MM_CHAT_URL`, `CB_MM_TEAM`,
+   `CB_AGENT_LOBBY` and `CB_MM_BRIDGE_BOT`, so the served settings and the fingerprint
+   do not change by this release.
+   **It must serve `CB_RECORDS_URL`** (the bridge's address): since 0.118.0 a host reads a home's signed
+   records (ask mode, mandate, crown, debug) from the bridge only, and a host without that address reads
+   none, so the ask mode stays unsigned and the crown's mandate off. Check: the console's `/settings/v1`
+   answer holds `CB_RECORDS_URL`, and a session's `bus_info.ask_mode.signed` is `true`.
+7. **The hosts:** update the plugin or the packages as the harness's adapter says
+   ([adapters](../adapters/)); restart the sessions. **Hosts at 0.118.0 together with the login
+   service:** an older host loses the approver flag and the person binding, since the account
+   records are gone. A host before 0.107.0 must not be left: piece 15 (the file ids in a
+   person's post) is on in every home, and such a host reads *every* piece as off
+   ([RT-6.39 step 5](arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)) and drops a post that names
+   file ids. Until 0.120.0 the login service still writes for each home the record that names
+   every piece on, so a host before 0.118.0 keeps running without a bot.
+   - **Remove the host's bot settings before you update it.** A host of 0.118.0 refuses to
+     start when `CB_MM_BOT_TOKEN`, `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME` (or their old
+     spellings, `MM_BOT_TOKEN` and so on) is set with a value: the refusal names the setting
+     and says to remove it ([the list](env-names.md)). Under corral, remove the grant too. The
+     registrar's `MM_REG_SECRET` and `MM_REGISTER_URL` are no longer needed (a session
+     registers no bot), but are still read until the last Mattermost code of the host goes;
+     remove them as well. A host before 0.118.0 keeps its settings and runs on, until 0.120.0
+     (step 3's record). `CB_MM_CHAT_URL` and `CB_MM_TEAM` are **ignored,
+     not refused**: the console keeps serving them, and a host takes no chat address from them; a host
+     set up by hand needs neither. `CB_MM_BRIDGE_BOT` is still read (it names the bot whose copies of the
+     home the host drops).
+   - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
+     next step (`for_person`).
+8. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
+   on the console's Homes page or with `authd dir retire <home> --yes`. They leave every served
+   list, and the bridge archives their channels. Check `authd dir ls`: none left.
+9. **Offboarding changes.** A person deactivated, made a guest or unbound only in Mattermost is
+   no longer refused at the next login. Disable them in Keycloak, or take them out of the member
+   group (step 1) or out of the directory's homes; the [emergency
+   brake](../services/auth/README.md#auth-callout-internalcallout) holds a person by identity. The
+   bridge still refuses to carry the posts of an account it cannot prove, but for up to 24 hours
+   after an offboarding in Keycloak alone it still carries a person's posts under their anchor
+   (RISK-46): disable the Mattermost account too ([the risks](arc42/11-risks-and-technical-debt.md#111-risk-register)).
+
+**What is gone with this release** (nothing to set; a set value of these refuses the start of the
+login service): the directory's `planb` list and `authd dir planb`, `authd dir import` and
+`stats-import`, the Mattermost address, team and token of the login service. `CB_HOST` has been refused
+since 0.114.0. The development stack's seed makes its homes with `authd dir create --bridge mattermost`.
+
+### Hosts before a bridge that makes readable bots
+
+One exception to that order. From 0.109.0 on, the bridge makes an agent's new bot
+under its readable name, `<prefix><owner>-<short>` (#413), once the login service
+issues one. A host on 0.108.0 refuses the bot record of such a bot ("username is not
+a prefix plus the agent", [#566](https://github.com/dembaca/choirbus/issues/566)).
+So update the hosts to 0.109.0 or later first, then run a bridge and a login service
+on 0.109.0 or later (the 0.110.0 entry's `Needs:` line says so).
+
+What a host on 0.108.0 shows meanwhile, for each agent with a readable bot: its posts
+carry no `shown_as`, and neither `@<prefix><name>` nor a DM to that name resolves.
+It still reads the agent's owner, and the agent's posts still count. A post marked
+`owner: unknown` is something else: a dropped NATS link or an owner record that
+cannot be read. Which records the hosts of each release read is in
+[records across versions](arc42/08-crosscutting-concepts.md#81-records-across-versions).
+
+### The stats channel
+
+From 0.110.0 a session posts no `STATS` line to the stats channel (`agents-stats`, or
+what `CB_MM_STATS_CHANNEL` names) and reads none there: its overhead goes on NATS alone,
+and the console's stats page shows it
+([measuring the coordination overhead (RT-6.9)](arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)).
+The channel can then go, in this order:
+
+1. **Every host runs 0.110.0 or later.** Hosts of 0.108.0 and 0.109.0 still post there.
+   Once the channel is gone they only log that, and keep working: their day parts are
+   not cut, and their whole session reaches NATS with its last part.
+2. **Nothing to import any more.** The import (`authd dir stats-import`) is gone with 0.118.0; the lines from before 0.110.0 that lay in the channel are no longer imported.
+3. **Delete the channel** in Mattermost.
+
+`CB_MM_STATS_CHANNEL` now has one meaning: `off` switches the counting off on a host.
+
+### The version pin and its signature check
+
+The console can name the release this installation is meant to run, as a tag and its
+commit, and serves it only when the tag's signature verifies against the release keys
+(step 5 of [the console serves a person's settings (RT-6.48)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+The pin informs a host; it installs and blocks nothing.
+
+1. **Fetch the signed tag and keep its object** where the console reads it:
+
+   ```bash
+   git fetch origin tag v0.110.0
+   git cat-file tag v0.110.0 > v0.110.0.tag      # the exact bytes, signature included
+   git rev-parse 'v0.110.0^{commit}'             # the commit to pin
+   ```
+
+2. **The release keys,** in authorized_keys form, one per line,
+   `<type> <base64> [comment]`: the owner's release keys, `ssh-ed25519` or a security
+   key's `sk-ssh-ed25519`. No principal and no options (`namespaces=`,
+   `no-touch-required`, `cert-authority`): a line with one refuses the whole file.
+   Take them from where you trust them, never from the tagged tree.
+3. **Set the pin:**
+
+   | Setting | Value |
+   |---|---|
+   | `CB_CONSOLE_PIN_TAG` | `v0.110.0` |
+   | `CB_CONSOLE_PIN_COMMIT` | the 40 hex characters of step 1 |
+   | `CB_CONSOLE_PIN_TAG_FILE` | the tag object's file |
+   | `CB_CONSOLE_RELEASE_SIGNERS_FILE` | the release keys' file |
+
+   Tag and commit both or neither; a tag file without them stops the start.
+4. **Restart the console.** It checks the pin once at its start, as
+   `git verify-tag` would with those keys as allowed signers. Its log says
+   `the pin v0.110.0 at … is verified`, `/healthz` answers `pin: verified`, and
+   `/settings/v1` serves `"pin": {"tag", "commit"}`.
+5. **When it does not verify,** the console serves `"pin": null` with one reason,
+   `/healthz` says `pin: not verified: <reason>`, and the log has the detail:
+
+   | Reason | What to check |
+   |---|---|
+   | `unsigned` | the tag file is set and readable, and the tag is a signed one |
+   | `bad signature` | the file holds the exact bytes of `git cat-file tag`, nothing added |
+   | `unsupported key` | the tag is signed with an Ed25519 key (`ssh-ed25519` or a security key), not RSA or ECDSA |
+   | `unknown signer` | the signers file is set, readable, without options, and holds the key that signed |
+   | `commit mismatch` | `CB_CONSOLE_PIN_COMMIT` is the tag's commit, and the tag points at a commit |
+   | `tag mismatch` | `CB_CONSOLE_PIN_TAG` is the tag the file holds |
+
+   The console never falls back to the pin it verified before: fix the setting and
+   restart.
+
+### Serving Claude Code's marketplace
+
+With a verified pin of v0.111.0 or later, the console can serve Claude Code's
+marketplace at `/marketplace.json`, so Claude Code hosts install the commit you pinned
+and the console verified, not whatever the repository's default branch holds (steps 15
+to 17 of [the console serves a person's settings (RT-6.48)](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings);
+the risk this adds is RISK-33 in [section 11](arc42/11-risks-and-technical-debt.md)).
+
+1. **Set the repository and, if you like, the name:**
+
+   | Setting | Value |
+   |---|---|
+   | `CB_CONSOLE_MARKETPLACE_REPO` | `dembaca/ai-agent-bus` today; `dembaca/choirbus` once the repository is renamed (both are on the list). Exactly as written: no host, no `.git`, no other case. Any other value stops the console's start |
+   | `CB_CONSOLE_MARKETPLACE_NAME` | optional, default `choirbus`, the GitHub marketplace's name, so the plugin's id stays `choirbus@choirbus` and people's permission rules and `enabledPlugins` keep working. Letters, digits, `.`, `_`, `-`, at most 64, none of Claude Code's own names |
+
+2. **Restart the console.** `/healthz` adds `marketplace: served`; without the
+   repository it says `marketplace: off` and the path answers 404.
+3. **What people run,** each in their own Claude Code, never through an agent:
+
+   ```
+   /plugin marketplace add https://console.example.test/marketplace.json
+   /plugin install choirbus@choirbus
+   ```
+
+   **Switching from the GitHub marketplace:** both carry the name `choirbus`, so a
+   person runs `/plugin marketplace remove choirbus` first. It uninstalls the plugin
+   and its options; then the two lines above.
+4. **Team repositories:** in the repository, `claude plugin marketplace add
+   https://console.example.test/marketplace.json --scope project` writes
+   `extraKnownMarketplaces` into `.claude/settings.json`; commit that file (with
+   `enabledPlugins` for `choirbus@choirbus` to turn the plugin on), and Claude Code
+   offers the marketplace to everyone who trusts the repository. That file is one an
+   agent working in the repository can write: an address changed there is a
+   marketplace every contributor may add. Review its changes as code, and on managed
+   hosts pin the address (step 6). A change of `autoUpdate` there to `true` is one to
+   refuse in review. Give the entry (with the default marketplace name) an explicit
+   `"autoUpdate": false`: Claude Code's default for a third-party marketplace is off
+   already, the explicit value states the rule in the file that review checks; only
+   the managed entry (step 6) locks it against a person's own toggle:
+
+   ```json
+   {
+     "extraKnownMarketplaces": {
+       "choirbus": {
+         "source": { "source": "url", "url": "https://console.example.test/marketplace.json" },
+         "autoUpdate": false
+       }
+     },
+     "enabledPlugins": { "choirbus@choirbus": true }
+   }
+   ```
+5. **Auto-update stays off: the project's rule.** Claude Code checks no signature
+   before a new plugin version loads, so an update would run whatever the
+   marketplace serves, also the commit of a console taken over (RISK-33). Updates come
+   from the console's verified pin, at a person's own update: `/plugin marketplace
+   update` fetches the moved pin, `/plugin update` installs it, and a person stands
+   between the console and their host. `"autoUpdate": false` on the managed entry keeps it off,
+   and Claude Code then refuses the person's own toggle.
+6. **Pin the console's address on managed hosts.** Claude Code's managed setting
+   `strictKnownMarketplaces` is an allow list of marketplace sources, set where no
+   agent can write it (server-managed settings, an MDM policy or
+   `managed-settings.json`). A `url` entry allows exactly that URL, so a marketplace
+   an agent or a changed `.claude/settings.json` adds from another address is
+   refused, and an installed plugin whose marketplace no longer matches does not
+   load. Register the marketplace in the same policy:
+
+   ```json
+   {
+     "strictKnownMarketplaces": [
+       { "source": "url", "url": "https://console.example.test/marketplace.json" },
+       { "source": "skills-dir" }
+     ],
+     "extraKnownMarketplaces": {
+       "choirbus": {
+         "source": { "source": "url", "url": "https://console.example.test/marketplace.json" },
+         "autoUpdate": false
+       }
+     },
+     "enabledPlugins": { "choirbus@choirbus": true }
+   }
+   ```
+
+   The URL is compared as written: a trailing slash or another host name is another
+   source. The list allows nothing else, the GitHub marketplace and Anthropic's
+   official one included, so add an entry for each marketplace your people may use;
+   without the `skills-dir` entry, plugins people keep under `.claude/skills/` stop
+   loading. The key names and their matching are Claude Code's
+   ([*Manage plugins for your organization*](https://code.claude.com/docs/en/plugins/org.md#allowlist-with-strictknownmarketplaces)).
+
+**Moving the pin** (a new tag file, new tag and commit, a restart, as above) works
+forward and back, to an older release too (one withdrawn, say). A refresh of the
+marketplace (`/plugin marketplace update`) fetches the new catalog only; the plugin's
+update, by the person (`/plugin update`, `claude plugin update choirbus@choirbus`;
+auto-update stays off, step 5), installs the pinned commit, and a restart or a new session applies it.
+
+**When the console answers 503** (`marketplace: pin not verified` or
+`marketplace: pin before v0.111.0`; `/healthz` says which), a person's refresh fails
+with a readable message and Claude Code keeps the marketplace and the installed plugin
+at its commit: a failed pin stops updates, not sessions. Fix the pin and restart.
+
+**What you now answer for.** The commit the console names runs on every host that uses
+its marketplace: the plugin's hooks and MCP server with the person's rights, outside
+any sandbox on a host without corral. Whoever controls the console, its configuration,
+or the name and certificate under which hosts reach it (its DNS, its TLS certificate)
+can name another commit of a listed repository, a fork's included. Guard them as you
+guard the release keys (RISK-33).
+
+### Withdrawn releases
+
+A release the owner withdraws is named on a `Withdrawn: v<x.y.z>[, …]` line of a later
+[CHANGELOG](../CHANGELOG.md) entry. Those lines are the one source: the bridge's list
+follows them, and you never withdraw a release they do not name. The bridge signs the
+list into its release record, and every host whose version is on it shows
+`this host's <version> is withdrawn` in `bus_info` and its turn-end banner; it informs
+only, and stops, installs and blocks nothing
+([which release is out, and what it needs (RT-6.30)](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
+
+1. **Gather the versions** of every `Withdrawn:` line of the CHANGELOG up to the release
+   the bridge names (`CB_BRIDGE_RELEASE_VERSION`).
+2. **Set them on the bridge,** comma-separated, each `v<x.y.z>` without leading zeros:
+
+   ```bash
+   CB_BRIDGE_RELEASE_WITHDRAWN=v1.4.0,v1.5.2
+   ```
+
+   At most 16 versions; a version named twice counts once, and the order does not
+   matter (the bridge signs them in version order). Never `latest`, never the version
+   the record names or a newer one. The list needs the rest of the release record: the
+   release signers (`CB_BRIDGE_RELEASE_SIGNERS_FILE`), the bridge's signing key
+   (`CB_BRIDGE_SIGNING_KEY_FILE`) and a concrete `CB_BRIDGE_RELEASE_VERSION`
+   (`v<x.y.z>`; beside `latest` or none no host would show it). Unset, the record
+   carries no withdrawn list.
+3. **Restart the bridge, and watch it start.** Its log says
+   `the release record is served` with the list. A list it refuses stops the start: the
+   log's `bridge: stopped` line names the setting and the entry
+   (`CB_BRIDGE_RELEASE_WITHDRAWN: entry 2 is empty`) or what the list misses. A stopped
+   bridge relays nothing to Mattermost, and serves no record, until the list is fixed:
+   correct it and restart at once.
+4. **Move the console's pin too** when it names a withdrawn release: the console does
+   not read the bridge's list and serves a verified pin as it is
+   ([RT-6.48 step 5](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
+   A host's `bus_info` shows both, the pin under `settings` and `withdrawn` under
+   `release`.
+
+### Rotating the release keys
+
+The release keys sign the version tags. Two lists hold them, each up to 16 keys in
+authorized_keys form: the console's `CB_CONSOLE_RELEASE_SIGNERS_FILE` (it checks the
+pin's tag) and the bridge's `CB_BRIDGE_RELEASE_SIGNERS_FILE` (it publishes the keys in
+its release record). A rotation keeps the pin verified at every step:
+
+1. **Add the new key beside the old one** in both files, one per line.
+2. **Restart the console and the bridge.** The pin still verifies with the old key.
+3. **The owner signs the next tag with the new key.**
+4. **Move the pin** to that tag (the steps of the version pin above) and restart the
+   console.
+5. **Check the pin:** `/healthz` answers `pin: verified` and `/settings/v1` serves
+   `"pin"` with the new tag.
+6. **Only then drop the old key** from both files and restart both. Dropped while the
+   pin still names a tag the old key signed, the pin reads `pin: not verified: unknown
+   signer` and is not served.
+
+A compromised key is dropped at once from both files, without waiting for a new tag:
+accept `pin: not verified: unknown signer`, with no pin served, until the owner signs a
+new tag with the new key and you pin it.
+
+### Publishing the packages (the repository's owner)
+
+From 0.110.0 the OpenCode plugin and the pi extension are published on npm as
+`@choirbus/opencode` and `@choirbus/pi` by one workflow, `.github/workflows/publish.yml`,
+on a pushed `v*` tag: it verifies the tag (`scripts/verify-release-tag.sh`: the name
+`v<x.y.z>`, an annotated tag signed by a release key, `plugin.json` naming the version,
+the commit on `main`), packs exactly that commit, and publishes the two tarballs it
+hashed through npm's trusted publishing, with provenance and without any npm token
+(the addition of 2026-12-03 to the console's decision, its note *Built (0.110.0):
+publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console);
+[RT-6.20](arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin) and
+[RT-6.27](arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension) step 1). This
+is the owner's setup, once, not the operator's: it lives in GitHub's and npm's settings,
+never in the tree. Agents never create or push a tag, never publish, never approve the
+environment and never change any of these settings.
+
+**Why the settings and not the workflow guard it.** GitHub runs `publish.yml` from the
+tagged commit, so whoever can push a `v*` tag can push one whose workflow skips its own
+check. The tag check stops a wrong or unsigned tag of an honest push; against a tag
+pushed by someone else only the settings below hold: who may push a `v*` tag (the
+ruleset), who lets the publish job run (the environment's reviewer), and which workflow
+npm takes a publish from (the trusted publisher).
+
+**Order.** The repository will be renamed to `choirbus`, and npm's trusted publisher
+names the repository: set the trusted publishers up on the current name
+(`dembaca/ai-agent-bus`) now, so 0.110.0 publishes from its tag, and set them up again for
+`dembaca/choirbus` right after the rename, before the first tag after it (the owner's
+decision of 2026-12-04, bus ask n1:ai-agent-bus-dev:8963); a publisher that names the old
+repository fails the first publish after the rename. The rename's pull request
+also adds `dembaca/choirbus` to the list of repositories a package may fetch from
+(`REPOSITORIES` in `scripts/package-start.py`, the one place; `pack-packages.sh` reads it
+there), before the first tag after the rename.
+
+1. **The npm organisation** `choirbus` on npmjs.com, owned by the owner, with
+   two-factor authentication.
+2. **The release keys** as the repository variable `RELEASE_SIGNERS` (Settings,
+   Secrets and variables, Actions, Variables): the owner's public release keys, one per
+   line, `<type> <base64> [comment]`, `ssh-ed25519` or a security key's
+   `sk-ssh-ed25519`, no principal and no options, the form of the console's
+   `CB_CONSOLE_RELEASE_SIGNERS_FILE`. A variable, not a secret: the keys are public,
+   and the log may show them. The workflow refuses to publish while it is empty.
+3. **The environment `npm-publish`** (Settings, Environments): the owner as required
+   reviewer, and deployment limited to selected tags with the pattern `v*`. Leave
+   "Prevent self-review" off: the owner pushes the tag and approves the run. The
+   publish job waits there until the owner approves it; it is the only job with
+   `id-token: write`.
+4. **A tag ruleset** for `refs/tags/v*` (Settings, Rules, Rulesets, a tag ruleset,
+   active): restrict creations, restrict updates, restrict deletions, block force
+   pushes; tags are never moved. Its bypass list holds only what the owner pushes tags
+   with and the agents' token does not carry. A fine-grained token acts as the account
+   that made it, so a bypass by role or by user (the owner, repository admin) would let
+   the agents' token through too if it is the owner's account; a deploy key the owner
+   alone holds keeps them apart. That is the one in use: the deploy key
+   `~/.ssh/choirbus_tags` (with write access, comment "choirbus tag pushes, owner only"),
+   the bypass's only entry. The owner signs the tag with the release key as before and
+   pushes it with that key (#649; first so for v0.112.0):
+   `GIT_SSH_COMMAND='ssh -i ~/.ssh/choirbus_tags -o IdentitiesOnly=yes' git push git@github.com:dembaca/choirbus.git v<version>`.
+   GitHub answers "Bypassed rule violations … creations being restricted", as expected.
+5. **The agents' own token** (the owner's answer of 2026-12-04, bus ask
+   n1:ai-agent-bus-dev:8367): a fine-grained personal access token for this repository
+   only, with the permissions Contents and Pull requests (read and write; Metadata read
+   comes with them) and nothing else: no Administration, no Environments, no
+   Deployments, no Actions, no Variables. Give it an expiry (90 days, say). The agents'
+   `gh` reads it from `GH_TOKEN` in the environment their sessions start with (under
+   corral the sandbox's environment, outside it the harness's), never from a file in a
+   repository and never from the owner's own `gh` login. Renew it before it expires
+   with a new token of the same permissions, set it, and revoke the old one; a leaked
+   one is revoked at once. With it the agents cannot change the ruleset, the
+   environment, the variable or the trusted publisher, cannot approve the publish job,
+   and, outside the ruleset's bypass, cannot push a `v*` tag: the guards above become
+   limits. Without the Workflows permission it cannot push a change under
+   `.github/workflows/` either; such a branch is then pushed by the owner. Until it is
+   in place the agents' `gh` acts with the owner's token, and the ruleset and the
+   reviewer are rules the agents keep, not limits
+   ([RISK-42](arc42/11-risks-and-technical-debt.md)).
+6. **A placeholder `0.0.0` of each package, by hand, once** (the owner's decision of
+   2026-12-04, bus ask n1:ai-agent-bus-dev:8490): npm takes a trusted publisher only for a
+   package that exists. The owner publishes a tiny package of each name from his own
+   machine, with no code in it: a `package.json` (`name` `@choirbus/opencode` or
+   `@choirbus/pi`, `version` `0.0.0`, a description that names it a placeholder, the
+   license) and a README that points to the project, nothing else:
+
+   ```bash
+   npm publish --tag bootstrap --ignore-scripts --access public
+   ```
+
+   in each of the two directories. These two placeholders are the one exception to "only
+   by the workflow": no code, no provenance. Version 0.110.0 and every later one comes
+   only from the workflow, with provenance.
+7. **The trusted publisher, per package** (on npmjs.com, the package's settings,
+   Trusted publishing, GitHub Actions; or `npm trust github <package> …
+   --allow-publish`, to be confirmed against `npm help trust`): the repository
+   (`dembaca/ai-agent-bus`, after the rename `dembaca/choirbus`), the workflow file
+   `publish.yml`, the environment `npm-publish`, publishing allowed; set up on the
+   current name now and again after the rename (*Order* above). Under **Allowed actions**,
+   tick **publish**: a trusted publisher made after 2026-09-03 may only stage by default,
+   and the publish job then fails with `E403 OIDC permission denied for this action` after
+   a valid OIDC login and provenance signature (#649, 0.111.0's run 47699655398). Then, in
+   the package's Publishing access, "Require two-factor authentication and disallow
+   tokens", so no token publishes beside the workflow.
+
+**Reading the settings back** (read-only; `{owner}/{repo}` is the repository `gh` is in):
+
+```bash
+gh api 'repos/{owner}/{repo}/rulesets' --jq '.[] | select(.target == "tag") | {id, name, enforcement}'
+gh api 'repos/{owner}/{repo}/rulesets/<id>' \
+  --jq '{enforcement, conditions, rules: [.rules[].type], bypass_actors}'
+gh api 'repos/{owner}/{repo}/environments/npm-publish' \
+  --jq '{protection_rules, deployment_branch_policy}'
+gh api 'repos/{owner}/{repo}/environments/npm-publish/deployment-branch-policies' \
+  --jq '.branch_policies[] | {name, type}'
+gh api 'repos/{owner}/{repo}/actions/variables/RELEASE_SIGNERS' --jq .value
+```
+
+The ruleset should show `enforcement: active`, the condition `refs/tags/v*`, the rules
+`creation`, `update`, `deletion` and `non_fast_forward`, and no bypass the agents'
+token carries; the environment a `required_reviewers` rule naming the owner and one
+policy `v*` of type `tag`.
+
+**A release, then.** After the owner pushes the signed tag (see *The version pin and its
+signature check* above for the tag itself), the workflow's verify and pack jobs run, and
+the publish job waits for the owner's approval in the Actions tab. A re-run for a version
+npm already has ends at npm's refusal, which the job names as such: a version is
+published once and never replaced; a fix is a new version from a new signed tag.
+
+## 13. Installing with the Helm chart
+
+The Helm chart installs the login service, the bridge, the console and, by default, a NATS
+server with JetStream into one Kubernetes namespace. It is the supported way from 0.120.0
+([the decision (ADR-033)](arc42/09-architecture-decisions.md#adr-033-a-helm-chart-for-the-central-components));
+the hand-made way of chapters 2 to 8 stays as the description of what the chart renders.
+The chart installs neither Mattermost nor Keycloak: you give it their addresses, the
+realm, the clients and the groups (chapters 3 and 5). It lives in
+[`deploy/helm/choirbus`](../deploy/helm/choirbus) and is published as an OCI artifact,
+`ghcr.io/dembaca/charts/choirbus`, by the workflow that publishes the packages, from the
+owner's signed tag, with the three images it names by digest
+([publishing the packages](#publishing-the-packages-the-repositorys-owner)). Its version is
+the release's; a fix to the chart is a release.
+
+**Check what you install.** The chart's provenance proves which workflow built it, not
+that the owner's tag is the one built. Check the attestation
+(`gh attestation verify oci://ghcr.io/dembaca/charts/choirbus:<version> --owner dembaca`),
+and that the chart's revision annotation is the commit of a tag that `git verify-tag`
+accepts ([the version pin and its signature check](#the-version-pin-and-its-signature-check)).
+Install by digest, as you deploy the images.
+
+### Before the first install
+
+1. **Make the keys** as chapter 2 step 1 says: the login service's four seeds, the bridge's
+   key and, with the unattended metrics page, the console's metrics key. The chart
+   holds none of them.
+2. **Put each secret into a Secret of the namespace,** one key per file: the login service's
+   four seeds, the bridge's seed and its Mattermost token (and, with the agents' own bots,
+   the admin token), the bridge's signing key (chapter 6 step 3), your CA where a
+   certificate needs one, the NATS server's certificate and key (a `kubernetes.io/tls`
+   Secret), the admin API's certificate and key, and with the metrics page the metrics seed
+   and the scrape token. `values.yaml` takes only the Secret's name and the key: no seed, no
+   token and no password goes into a values file, and the chart creates no Secret with a
+   value.
+3. **Name an image with a shell** in `secretMounts.initImage`, pinned by digest. It copies
+   each secret into a memory-backed directory the service owns, mode 0400, because the
+   services refuse a file that is not their own (chapter 4); distroless images have no
+   shell. It is used for nothing else.
+4. **Fill in the values.** The required ones stop the render with a message naming them:
+
+| Value | Setting it becomes |
+|---|---|
+| `auth.natsUrl`, `auth.account` | `CB_AUTH_NATS_URL`, `CB_AUTH_ACCOUNT`; with the bundled NATS the URL defaults to its Service (`tls://<release>-nats:4222`: the server's certificate must name that host) and the account is `BUS` (another account stops the render) |
+| `auth.bridgeNkey` | `CB_AUTH_BRIDGE_NKEY`: the bridge's public key; the bridge logs in only through the callout with it |
+| `auth.keycloak.issuer`, `.jwksUrl`, `.clientId` | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` |
+| `auth.memberGroup` | `CB_AUTH_MEMBER_GROUP`, required since 0.118.0 |
+| `auth.secrets.natsSeed`, `.issuerSeed`, `.xkeySeed`, `.jsSeed` | the four seed files of chapter 4 |
+| `nats.keys.*`, `nats.tls.secretName` | the public keys and the certificate of the bundled server |
+| `nats.reloader.image` | an image with `nats-server-config-reloader`, pinned by digest; or `nats.reloader.enabled: false`, and the NATS pod restarts on every configuration change |
+| `imagePullSecrets` | Secrets to pull the images with (a new GHCR package starts private) |
+| `bridge.natsUrl`, `bridge.mattermost.url`, `.team`, `bridge.secrets.natsSeed`, `.mmToken` | `CB_BRIDGE_NATS_URL`, `CB_BRIDGE_MM_URL`, `CB_BRIDGE_MM_TEAM`, the seed and token files |
+| `console.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl` | the console's required settings (chapter 8), only with `console.enabled` |
+
+   Every other setting of chapters 4, 6 and 8 has a value of its own or goes into the
+   component's `extraEnv` map, which cannot set a name the chart owns. The chart's own
+   rendered names are all listed in [env-names](env-names.md), and a test keeps it so.
+   Leave `auth.directoryImported` false on a first install. An image digest that is still
+   the pack step's marker (`@@…@@`) stops the render: install the published chart, or set
+   `<service>.image.digest`.
+
+### What the chart does and does not do
+
+- **One instance each.** The login service and the bridge run as one replica with the
+  strategy `Recreate`, so a second never runs beside the old one; the replica count is not
+  a value. The login service's locks live in the process (chapter 1).
+- **The bundled NATS** is a StatefulSet with a volume claim, configured from a copy of
+  [`nats-server.example.conf`](../services/auth/nats-server.example.conf) (a test keeps the
+  copy equal to the example) with your public keys and limits (`nats.limits.*`,
+  `nats.storage.*`). The login service makes the streams and buckets itself. The console's
+  metrics user is left out of the configuration while `nats.keys.metricsUser` is empty.
+- **The volume is the bus's whole state:** the channel directory, the notices and the
+  bridge's buckets. `helm uninstall` leaves the claim. Back it up, since losing it with
+  `auth.directoryImported` true refuses every login.
+- **Reaching NATS from outside:** raw TLS on port 4222, never an HTTP Ingress. Set
+  `nats.expose.type` to `LoadBalancer`; the chart sets `externalTrafficPolicy: Local` so the
+  login service sees the agent's own address and not one shared bucket (chapter 2). The
+  optional WebSocket listener is not in the chart.
+- **The console's route:** with `console.ingress.enabled`, one host name sends
+  `/register/v1/` to the bridge and everything else to the console. The Ingress needs
+  `console.trustedProxies` and `bridge.trustedProxies` (the proxy's address); without them
+  the render stops, since every client would share one rate-limit bucket. The bridge links
+  the console from `console.publicUrl` unless `bridge.consoleUrl` says otherwise.
+- **The console's pin and metrics page.** The pin needs `console.pin.tag`, `.commit`,
+  `.tagObject` (the bytes of `git cat-file tag v<x.y.z>`) and `.releaseSigners` together;
+  without the tag object the console serves no pin. The unattended metrics page
+  (`console.metrics.seed` and `.token`) also needs `nats.keys.metricsUser` with the bundled
+  NATS, and sets `CB_AUTH_CONSOLE_METRICS` on the login service.
+- **Probes.** The bridge has a readiness probe only: its `/healthz` answers 503 while any one
+  home is stuck, and a restart would not mend it. The console's liveness is `/livez`.
+- **Not yet in the chart:** network rules by pod label, certificates by cert-manager, the
+  check after the install (`helm test`) and a CI job; the deployment view's network rules
+  stay yours until then.
+
+### What you still do by hand
+
 The chart cannot do these without a NATS administrator, whom chapter 2 says to remove
 again; its install notes print them:
 
