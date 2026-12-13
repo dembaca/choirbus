@@ -490,3 +490,40 @@ async def test_a_server_that_does_not_answer_sets_no_mark(bus):
     bus.users[WORKER]["props"] = _status("crown", 10)
     await bus.arrive("q" * 26, "@agent-old?")
     assert reacted == []
+
+
+@pytest.mark.asyncio
+async def test_no_mark_when_a_present_agent_is_named_too(bus):
+    """#893 review: a post that names an absent agent and one that is here is receipted by the
+    present one's server, so the 👻 would say nobody will: the answering server sets none."""
+    reacted = []
+
+    async def add_reaction(post_id, emoji):
+        reacted.append((post_id, emoji))
+    bus.client.add_reaction = add_reaction
+    bus.users[IDLE]["props"] = _status("hammer_and_wrench", 10)  # agent-idle is here and working
+    _crown()
+    await bus.arrive("q" * 26, "@agent-old and @agent-idle, over to you")
+    assert reacted == []
+    await bus.arrive("r" * 26, "@agent-old alone")
+    assert reacted == [("r" * 26, "ghost")]
+
+
+@pytest.mark.asyncio
+async def test_no_mark_on_a_gated_post(bus):
+    """#893 review, RT-6.16: a post the server gates (it wakes nobody) is looked at the same, but
+    the answering server sets no 👻 reaction on it; the same post ungated gets one."""
+    reacted = []
+
+    async def add_reaction(post_id, emoji):
+        reacted.append((post_id, emoji))
+    bus.client.add_reaction = add_reaction
+    _crown()
+    e = await bus.arrive("q" * 26, "@agent-old over to you")
+    await asyncio.sleep(0)
+    assert reacted == [("q" * 26, "ghost")]
+    reacted.clear()
+    e.gated = "untrusted"
+    await bus.inbox._departed(e)
+    await asyncio.sleep(0)
+    assert reacted == []

@@ -2542,7 +2542,7 @@ class NatsPort:
         if post is None:
             raise NatsPortRefusal("that direct message is not in this session's memory: nothing sent")
         if a2a.receipt_of(emoji) is None:
-            raise NatsPortRefusal("only a receipt (👀 or ⏳) is carried on a direct message over NATS: "
+            raise NatsPortRefusal("only a receipt (eyes or hourglass_flowing_sand) is carried on a direct message over NATS: "
                                   "answer the agent with a DM (post_message to=); nothing sent")
         if not is_nats_user(post.user_id):
             raise NatsPortRefusal("the sender of that direct message is no NATS agent (a relayed one): "

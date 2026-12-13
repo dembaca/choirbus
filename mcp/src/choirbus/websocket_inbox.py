@@ -799,8 +799,11 @@ class WebSocketInbox:
         event.not_here = departed.not_here(found)
         with contextlib.suppress(OSError):
             gate.mark_absent(me, post.id)  # the listener wakes for it (RT-6.2 step 4)
-        for coro in ([departed.tell(self.client, post, me, tell)] if tell else []) + [
-                departed.mark(self.client, post)]:
+        coros = [departed.tell(self.client, post, me, tell)] if tell else []
+        if not event.gated and event.kind != "mention" and not await departed.names_present(
+                self.client, post, self._bot_username, identity.own_names(self.client)):
+            coros.append(departed.mark(self.client, post))  # #893: nobody else receipts it
+        for coro in coros:
             task = asyncio.create_task(coro)
             self._gate_tasks.add(task)
             task.add_done_callback(self._gate_tasks.discard)

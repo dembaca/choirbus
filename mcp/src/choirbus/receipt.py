@@ -303,9 +303,10 @@ async def _owes(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine:
         return ""
     if dm or kind == "dm":
         return ADDRESSED if _dm_route(post) else ""
-    if kind in ("mention", BROADCAST):
+    if kind == "mention" or (kind == BROADCAST and post.channel_id == await lease.home_id(client)):
         # by any of the agent's names, in the home, a guest channel or the lobby; a broadcast
-        # wakes every agent of the home and the lobby, so each one receipts it (#893)
+        # wakes every agent of the home and the lobby, but only the home's agents receipt it (#893):
+        # in the lobby every agent of every project would answer with a 👀
         return ADDRESSED
     crown = lease.wakes_as_crown(uid) and post.channel_id == await lease.home_id(client)
     if crown and await crown_owes(client, post, cls, uid, me, post.channel_id):

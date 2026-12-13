@@ -56,8 +56,9 @@ directory membership alone.
   sender (`NatsPort.add_reaction` takes a receipt on a DM id; a DM of a relayed Mattermost bot and a group DM
   have no route and get none); `@channel`, `@here`, `@all` and a post `to all` are receipted by each agent they
   wake; and the server that answers a mention of an agent gone or not here puts a 👻 on the post besides its
-  note. Not yet: a human's post with no crown holder to wake, and the bridge's own translation of these
-  reactions for a person's DM.
+  note. A broadcast is receipted only in the home (not the lobby) and a 👻 is not set on a gated post or one that also
+  names an agent that is here. Not yet: a human's post with no crown holder to wake, the sender's own read of a DM's
+  receipt (no tool returns a sent DM's id) and the bridge's translation of these reactions for a person's DM.
 
 - The testrig's `coord-run` fails when any hard stop of the crown holder is not taken over within its deadline, not only when none is (#822, ADR-014 phase 4): 4 take-overs of 5 stops was a green CI step. The 30 s target at p95 stays a reported number.
 

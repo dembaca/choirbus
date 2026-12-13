@@ -714,3 +714,17 @@ async def test_the_sweep_does_nothing_without_pushes_or_outside_a_turn(chat, mon
     receipt.sweep()
     await _settle()
     assert chat.reacted == seen
+
+
+async def test_a_broadcast_in_the_lobby_or_gated_gets_no_receipt(chat):
+    """#893 review: `@channel` wakes the lobby's agents too, but only the home's agents receipt it
+    (in the lobby every project's agent would answer), and a gated broadcast wakes nobody."""
+    await receipt.arrived(chat, _post("@channel standup now", channel_id="l" * 26), ME, False, False,
+                          receipt.BROADCAST)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [] and receipt.info()["owed"] == 0
+    await receipt.arrived(chat, _post("@channel standup now"), ME, True, False, receipt.BROADCAST)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [] and receipt.info()["owed"] == 0

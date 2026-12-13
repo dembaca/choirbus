@@ -361,10 +361,22 @@ async def check(client: ChatPort, post: Post, uid: str,
     return found, [d for d in found if gate.first_reply(uid, f"{root}:{d.username}", "DEPARTED")]
 
 
+async def names_present(client: ChatPort, post: Post, name: str, own: Collection[str] = ()) -> bool:
+    """Whether the post also names an agent that is here and reachable: that agent's own server
+    receipts it (#893), so no 👻 says nobody will. False when the channel's agents cannot be read."""
+    try:
+        rows = await _members(client, post.channel_id)
+        return any(n in rows and not lease.not_reachable(rows[n]) for n in mentioned(post.message, name, own))
+    except Exception as exc:  # noqa: BLE001 — fail open: the mark is only a hint
+        log.info("present agents in post %s not read: %s", post.id or None, exc)
+        return False
+
+
 async def mark(client: ChatPort, post: Post) -> None:
     """The visible 'no agent here' on a post that names an agent gone or not here (#893): a reaction
-    from the answering server, over NATS like every receipt (the bridge shows it). Every such post
-    gets it, also one whose thread was told before; best effort, never raises."""
+    from the answering server, over NATS like every receipt (the bridge shows it). Only on a post
+    no present agent is named in and the server did not gate (`names_present`); also one whose
+    thread was told before; best effort, never raises."""
     try:
         await client.add_reaction(post.id, a2a.nobody_reaction())
     except Exception as exc:  # noqa: BLE001 — the note and the wake-up stand all the same

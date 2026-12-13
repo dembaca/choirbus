@@ -168,3 +168,18 @@ async def test_a_broadcast_is_passed_to_the_receipt_as_one_for_every_agent(bus, 
     monkeypatch.setattr(receipt, "arrived", arrived)
     await _stream(bus, _posted(P1, "@channel standup now"), _posted(P2, "deploy is done"))
     assert calls == [(P1, receipt.BROADCAST), (P2, "watched_channel")]
+
+
+@pytest.mark.asyncio
+async def test_a_broadcast_in_a_guest_channel_is_no_broadcast_for_the_receipt(bus, monkeypatch):
+    """RT-6.12 step 7 (#893 review): a guest channel is read only for mentions and its own threads,
+    so `@channel` there is never handed to the receipt as one for every agent."""
+    from choirbus import receipt
+    calls = []
+
+    async def arrived(client, post, uid, gated, mine=False, kind="", dm=False, edited=False):
+        calls.append((post.id, kind))
+    monkeypatch.setattr(receipt, "arrived", arrived)
+    bus.inbox.guest_channel_ids = {PROJ}
+    await _stream(bus, _posted(P1, "@channel standup now"))
+    assert all(kind != receipt.BROADCAST for _, kind in calls)
