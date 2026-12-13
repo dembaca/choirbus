@@ -1378,7 +1378,7 @@ def _on_the_bus(client: BusClient) -> bool:
     return bool(identity.key_now(client)) and (port is None or port.started)
 
 
-async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
+async def _no_bot_info(client: BusClient) -> dict[str, Any]:
     """bus_info of a session on NATS (RT-6.18 step 13): the NATS name the session is known by, why its
     state is not keyed by that name (session_file.latch_refused) and why its heartbeat does not
     run (lease.beat_off), each when there is one."""
@@ -1394,7 +1394,6 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         **_person_line(),
         "version": VERSION, "on_bus": up, "login": state,
         **({} if up else {"reason": f"the NATS bus is not up yet{why}"}),
-        "bot": None, "no_bot": no_bot,
         "announced": _announced(identity.nats_name(client) or ""),  # #665
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
@@ -1593,7 +1592,7 @@ async def bus_info() -> str:
     except RuntimeError as e:
         exc = e
     if client is not None and compose.all_channels_listed(client):
-        return _out("bus_info", await _no_bot_info(client, identity.NO_BOT_STATE))
+        return _out("bus_info", await _no_bot_info(client))
     if exc is None:  # a client with no NATS side: it is not on the bus (ADR-032)
         exc = RuntimeError(NO_REGISTRATION)
     return _out("bus_info", {

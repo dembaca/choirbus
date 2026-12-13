@@ -79,7 +79,7 @@ ROOT = Path(__file__).resolve().parents[2]  # the repo, for cli/'s shell clients
 
 # The shell clients of a session's shell, derived from cli/'s scripts (the guard below fails
 # when one appears without a row, or a row goes stale): the token-free clients of the hook API
-# (cb_bus) and the one baseline client that reads Mattermost directly (cb_api). lib defines
+# (cb_bus); the lib's own Mattermost REST lane (cb_api) is gone with the bot token (0.118.0). lib defines
 # the helpers; the sweep is the registration side, which goes with the shutdown.
 SHELL_EXCLUDE = frozenset(
     {"choirbus-lib.sh", "choirbus-sweep.sh"}
@@ -87,14 +87,12 @@ SHELL_EXCLUDE = frozenset(
 
 
 def shell_clients() -> list[str]:
-    """cli/'s shell clients a session's shell runs: the cb_bus and cb_api users, minus lib
+    """cli/'s shell clients a session's shell runs: the cb_bus users, minus lib
     itself and the registration side's scripts."""
     out = []
     for path in sorted((ROOT / "cli").glob("choirbus-*.sh")):
         text = path.read_text()
-        if (
-            "cb_bus " in text or "cb_bus(" in text or "cb_api " in text
-        ) and path.name not in SHELL_EXCLUDE:
+        if ("cb_bus " in text or "cb_bus(" in text) and path.name not in SHELL_EXCLUDE:
             out.append(path.name)
     return out
 
@@ -605,7 +603,7 @@ async def _(a: Audit) -> None:
 @row("bus_info")
 async def _(a: Audit) -> None:
     out = json.loads(await server.bus_info())
-    assert out["on_bus"] is True and out["bot"] is None and out["home"] == HOME
+    assert out["on_bus"] is True and "bot" not in out and out["home"] == HOME
 
 
 @row("announce")
@@ -1169,7 +1167,7 @@ def test_every_hook_api_route_has_a_row() -> None:
 
 def test_every_shell_client_has_a_row() -> None:
     """The audit's shell rows and cli/'s shell clients must agree, the list derived from the
-    scripts (cb_bus or cb_api users) so a new client cannot appear unheard."""
+    scripts (cb_bus users) so a new client cannot appear unheard."""
     clients = shell_clients()
     rows = {name for name in ROWS if name.startswith("shell_")}
     expect = {

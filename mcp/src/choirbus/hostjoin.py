@@ -207,17 +207,11 @@ def _names_of(text: str) -> list[str]:
 
 
 def _session_homes(env: Mapping[str, str]) -> list[str]:
-    """The homes nats_home may add. With a Mattermost bot (``CB_MM_BOT_TOKEN``) only the home
-    this join set, as before 0.117.1, so a host with a bot keeps a hand-set or project home on
-    Mattermost. Without one (a corral sandbox, RT-6.18) every entry of
-    ``CB_AGENT_HOMES``, the home and the guests, whoever set it, read as
-    client.channel_list reads it (comma-separated, a leading ~ dropped). A name that is no
-    channel name (``NAME_RE``) is never added."""
-    s = _state
-    if config.env("CB_MM_BOT_TOKEN", environ=env).strip():
-        names = [s.url.home] if s.home_applied and s.url is not None and s.url.home else []
-    else:
-        names = [n.strip().lstrip("~").strip() for n in config.env(HOME, environ=env).split(",")]
+    """The homes nats_home may add: every entry of ``CB_AGENT_HOMES``, the home and the guests,
+    whoever set it (no session holds a Mattermost bot since 0.118.0, ADR-032), read as
+    compose.channel_names_from_env reads it (comma-separated, a leading ~ dropped). A name that is
+    no channel name (``NAME_RE``) is never added."""
+    names = [n.strip().lstrip("~").strip() for n in config.env(HOME, environ=env).split(",")]
     return [n for n in names if NAME_RE.fullmatch(n.lower())]
 
 

@@ -468,11 +468,11 @@ def use_nats(home: str, source: NatsSource | None, why: str = "") -> None:
 
 
 def left_out(home: str, homes: Iterable[str]) -> None:
-    """CB_NATS_HOMES is set but names not this session's home (#261): the session stays on
-    Mattermost and starts no NATS login. bus_info and the start line say so."""
+    """CB_NATS_HOMES is set but names not this session's home (#261): the session is off the
+    bus and starts no NATS login. bus_info and the start line say so."""
     global _left_out
     _left_out = (f"home ~{home} is not in CB_NATS_HOMES ({', '.join(sorted(homes))}): this session "
-                 "stays on Mattermost and starts no NATS login")
+                 "is off the bus and starts no NATS login")
 
 
 def left_out_note() -> str:
@@ -573,16 +573,14 @@ async def channel_over_nats(client: Any, channel_id: str = "") -> bool:
 
 
 def nats_visibility() -> str:
-    """What bus_info says about a home over NATS (RT-6.36 step 6, #66): with a bridge
-    (CB_MM_BRIDGE_BOT) people see its agents' posts in Mattermost as the bridge bot's copies,
-    which the server drops for the agent; without one they are not in Mattermost, so people
-    do not see them there; '' for a home on Mattermost."""
+    """What bus_info says about a home over NATS (RT-6.36 step 6, #66): people see its agents' posts
+    in Mattermost only through the central bridge's copies, which no host reads (the posts come
+    from NATS); without a bridge on the home they do not see them there; '' for a home on
+    Mattermost."""
     if not _nats_home or _nats_source is None:  # none built: the home stays on Mattermost
         return ""
-    bridge = _nats_source.bridge_bot
-    seen = (f"go over NATS; the bridge bot @{bridge} mirrors them into Mattermost, so people see them "
-            "there (this server drops those copies for you: you have the posts from NATS)"
-            if bridge else "are not in Mattermost, and people do not see them")
+    seen = ("go over NATS; where the central bridge runs it mirrors them into Mattermost, so people see them "
+            "there (you read no Mattermost: you have the posts from NATS); without a bridge people do not see them")
     # #599: where asks (plan B piece 6, RT-6.11) and agent DMs (piece 3, RT-6.36 step 7) go now.
     ask = ("goes over NATS, and the bridge posts it for people" if bool(_nats_home)
            else "goes over Mattermost")
