@@ -397,3 +397,29 @@ def test_bridge_digest_marker_and_pull_secrets():
 
 def test_bridge_uses_the_bundled_nats_by_default():
     assert env_of(render("--set", "bridge.natsUrl="), "bridge")["CB_BRIDGE_NATS_URL"] == "tls://t-nats:4222"
+
+
+def test_the_init_image_must_be_pinned_by_digest():
+    err = fails("--set", "secretMounts.initImage=busybox:latest")
+    assert "secretMounts.initImage" in err and "pinned by digest" in err
+
+
+def test_a_digest_that_is_not_sha256_hex_stops_the_render():
+    for bad in ("", "latest", "sha256:abc", "sha256:" + "G" * 64):
+        err = fails("--set", f"auth.image.digest={bad}")
+        assert "auth.image" in err and "pinned by digest" in err
+
+
+def test_extra_env_names_must_be_plain_names():
+    # a trailing space would render unquoted after the chart's own entry and win; a newline
+    # would inject YAML
+    for bad in ("CB_AUTH_NATS_URL ", "A\nB", "1X", "a-b"):
+        err = fails("--set-json", 'auth.extraEnv={"%s":"x"}' % bad.replace("\n", "\\n"))
+        assert "not an environment variable name" in err
+
+
+def test_the_nats_and_reloader_images_must_be_pinned_by_digest():
+    err = fails("--set", "nats.image=nats:2.15.3-alpine")
+    assert "nats.image" in err and "pinned by digest" in err
+    err = fails("--set", "nats.reloader.image=natsio/nats-server-config-reloader:latest")
+    assert "nats.reloader.image" in err and "pinned by digest" in err
