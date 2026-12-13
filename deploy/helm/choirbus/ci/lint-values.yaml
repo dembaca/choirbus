@@ -23,3 +23,11 @@ nats:
     xkey: XDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD
   tls:
     secretName: choirbus-nats-tls
+bridge:
+  natsUrl: tls://nats.example.test:4222
+  mattermost:
+    url: https://chat.example.test
+    team: example-team
+  secrets:
+    natsSeed: {name: choirbus-bridge-keys, key: nats.seed}
+    mmToken: {name: choirbus-bridge-keys, key: mm.token}
