@@ -33,13 +33,14 @@ export function homeChoices(me: Operator, homes: HomesAnswer | null): Choice[] {
 }
 
 export const PROJECT_HOME_TEXT = "The join URL's home is only a default for a project that names none. For a second home on "
-  + "this machine, put this line in that project's own settings (.claude/settings.json), instead of joining again: "
+  + "this machine, put this line inside `env` in that project's `.claude/settings.local.json` (per person, not committed; "
+  + "a committed settings.json is for a home every contributor belongs to), instead of joining again: "
   + "it changes only that project's home, never the console, the owner or the fingerprint, and the home still lets "
   + "in only its members."
 
 /** The one-line project setting that names a home (RT-6.51 step 6); null for the default home. */
 export function projectHomeLine(channel: string | null): string | null {
-  return channel === null ? null : `"env": { "CB_AGENT_HOMES": ${JSON.stringify(channel)} }`
+  return channel === null ? null : `"CB_AGENT_HOMES": ${JSON.stringify(channel)}`
 }
 
 const bare = (name: string) => name.replace(/^~/, "")

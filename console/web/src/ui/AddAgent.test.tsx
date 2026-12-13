@@ -208,7 +208,7 @@ describe("#801's read", () => {
 
 describe("the project's home setting (RT-6.50 step 11, RT-6.51 step 6)", () => {
   it("is one line naming the home, none for the default home", () => {
-    expect(projectHomeLine("alpha")).toBe('"env": { "CB_AGENT_HOMES": "alpha" }')
+    expect(projectHomeLine("alpha")).toBe('"CB_AGENT_HOMES": "alpha"')
     expect(projectHomeLine(null)).toBeNull()
   })
   it("shows next to the join URL of an own home, with what it does not change", () => {
