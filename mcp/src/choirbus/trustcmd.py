@@ -3,9 +3,11 @@ point 2, RT-6.52). Only this command writes `trust.json` and its mark, in the pe
 shell on the host's side, never inside a sandbox; its yes is read from the controlling
 terminal (`/dev/tty`), never at a harness's permission prompt, from the bus or the console.
 
-Built in 0.119.0, not active: `list` shows the pins, `reset` takes them away, `init` refuses
-until the console's pages that make the owner's first key exist (0.120.0, #817). The pin writes
-of `init`, `confirm`, `renew` and `remove` follow with the objects at the host."""
+Built in 0.119.0, not active: `list` shows the pins, `reset` takes them away, `receive` takes the
+envelopes of signed objects from files, `confirm` is the owner's yes to what waits, `renew` and
+`remove` change a pin at the terminal; `init` refuses until the console's pages that make the
+owner's first key exist (0.120.0, #817). Nothing brings an envelope to a host before then, so no
+host pins."""
 from __future__ import annotations
 
 import argparse
@@ -15,7 +17,9 @@ import time
 from collections.abc import Sequence
 from typing import TextIO
 
-from . import joincmd, joinfile, trust
+from . import joincmd, joinfile, trust, trustops, trustwrite
+from .served import Refused
+from .signedobj import SignedObjectError
 
 YES = "yes"
 
@@ -29,6 +33,18 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("list", help="show the pins, with each key's label and when it was confirmed")
     sub.add_parser("reset", help="take every pin and the mark away: the host then trusts by names again")
     sub.add_parser("init", help="pin the owner's first key (not active yet)")
+    rec = sub.add_parser("receive", help="take envelopes of signed objects (invitations, acceptances, new keys, "
+                                          "renewals, removals) from files and judge them")
+    rec.add_argument("files", nargs="+")
+    for p in (rec, sub.add_parser("confirm", help="your yes to what waits: a person's acceptance, a new key")):
+        p.add_argument("--home", action="append", default=[], help="a home of this host's agents (also CB_AGENT_HOMES)")
+        p.add_argument("--agent", action="append", default=[], help="the NATS name of one of this host's agents")
+    ren = sub.add_parser("renew", help="renew a pin at the host: a term of 1 to 90 days from now")
+    ren.add_argument("anchor")
+    ren.add_argument("--days", type=int, default=30)
+    rem = sub.add_parser("remove", help="remove a person, or one of their keys, at the terminal")
+    rem.add_argument("anchor")
+    rem.add_argument("--key", default="", help="the start of the key's credential id; without it the whole person")
     return ap
 
 
@@ -89,6 +105,128 @@ def _reset(tty: TextIO, out: TextIO) -> int:
     return 0
 
 
+def _world(args: argparse.Namespace) -> trustops.World:
+    env = {h for h in os.environ.get("CB_AGENT_HOMES", "").replace(",", " ").split() if h}
+    return trustops.World(int(time.time()), frozenset(env | set(getattr(args, "home", []))),
+                          frozenset(getattr(args, "agent", [])))
+
+
+def _usable(out: TextIO) -> trust.State | None:
+    """The pins to work on: the host's, or None (said) when it holds none to judge by or the file is
+    broken: an object is judged by the pinned owner's key, so a host without pins takes none."""
+    st = trust.load()
+    if not st.pinned or st.problem:
+        out.write("choirbus-trust: " + (st.problem or "this host has no owner's key pinned yet (`init`)")
+                  + "; nothing changed\n")
+        return None
+    return st
+
+
+def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int:
+    state = _usable(out)
+    if state is None:
+        return 1
+    w = _world(args)
+    store = trustwrite.read_store()
+    bad = 0
+    for name in files:
+        try:
+            with open(name, "rb") as fh:
+                raw = fh.read(trustwrite.ENVELOPE_MAX + 1)
+            new_state, new_store, line = trustops.receive(raw, state, store, w)
+        except trustops.ConflictError as exc:
+            store = exc.store
+            trustwrite.write_store(store)
+            out.write(f"{name}: {exc}\n")
+            bad += 1
+            continue
+        except (OSError, SignedObjectError, Refused) as exc:
+            out.write(f"{name}: refused: {exc}\n")
+            bad += 1
+            continue
+        if new_state is not state:
+            trustwrite.write_state(new_state)
+        if new_store != store:
+            trustwrite.write_store(new_store)
+        state, store = new_state, new_store
+        out.write(f"{name}: {line}\n")
+    return 1 if bad else 0
+
+
+def _show(item: trustops.Waiting, state: trust.State) -> str:
+    p = item.pending
+    assert p is not None
+    what = "a new key for" if item.kind == "key-added" else "pin"
+    return (f"\n{what} {p.person}\n  device {p.key['label']} ({p.key['alg']}) credential {p.key['cred'][:16]}\n"
+            f"  classes {', '.join(p.classes)} · agents {', '.join(p.agents) or '-'} · "
+            f"homes {', '.join(p.homes) or '-'}\n  until {_when(p.until)}"
+            f"{' · from invitation ' + p.invitation[:12] if p.invitation else ''}\n")
+
+
+def _confirm(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
+    state = _usable(out)
+    if state is None:
+        return 1
+    w = _world(args)
+    items, store = trustops.waiting(trustwrite.read_store(), state, w)
+    for item in items:
+        if item.pending is None:
+            out.write(f"dropped: {item.why}\n")
+    code = 0
+    for item in items:
+        if item.pending is None:
+            continue
+        tty.write(_show(item, state))
+        try:
+            ok = joincmd._ask(tty, f"Pin this on {joinfile.directory()}? Type {YES}: ") == YES
+        except EOFError:
+            out.write("choirbus-trust: no answer from the terminal; nothing more changed\n")
+            code = 2
+            break
+        if not ok:
+            out.write("not confirmed: it stays waiting\n")
+            continue
+        try:
+            state, store = trustops.confirmed(item, state, store, w)
+        except (SignedObjectError, Refused) as exc:
+            out.write(f"refused at the check again: {exc}\n")
+            code = 1
+            continue
+        trustwrite.write_state(state)
+        out.write(f"pinned {item.pending.person}\n")
+    trustwrite.write_store(store)
+    return code
+
+
+def _change(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
+    state = _usable(out)
+    if state is None:
+        return 1
+    now = int(time.time())
+    try:
+        if args.command == "renew":
+            new = trustops.renew(state, args.anchor, args.days, now)
+            question = f"Renew {args.anchor} for {args.days} days from now?"
+        else:
+            new = trustops.remove(state, args.anchor, args.key, now)
+            question = f"Remove {args.anchor}{' key ' + args.key if args.key else ''} now?"
+        if joincmd._ask(tty, f"{question} Type {YES}: ") != YES:
+            out.write("choirbus-trust: not confirmed; nothing changed\n")
+            return 1
+    except EOFError:
+        out.write("choirbus-trust: no answer from the terminal; nothing changed\n")
+        return 2
+    except (SignedObjectError, Refused) as exc:
+        out.write(f"choirbus-trust: {exc}; nothing changed\n")
+        return 1
+    trustwrite.write_state(new)
+    if args.command == "remove":
+        store = trustwrite.read_store()
+        trustwrite.write_store(trustwrite.Store(store.invitations, trustops.without(store.items, args.anchor)))
+    out.write("Done.\n")
+    return 0
+
+
 def run(argv: Sequence[str] | None, tty: TextIO, out: TextIO) -> int:
     args = parser().parse_args(argv)
     if os.environ.get("CORRAL_SANDBOX", "").strip():
@@ -99,6 +237,12 @@ def run(argv: Sequence[str] | None, tty: TextIO, out: TextIO) -> int:
         return _list(out)
     if args.command == "reset":
         return _reset(tty, out)
+    if args.command == "receive":
+        return _receive(args.files, args, out)
+    if args.command == "confirm":
+        return _confirm(args, tty, out)
+    if args.command in ("renew", "remove"):
+        return _change(args, tty, out)
     out.write("choirbus-trust init: not active yet. The owner's first key is made on a page of the "
               "operator console, which is built for 0.120.0 (ADR-024 point 3, #817); nothing is written.\n")
     return 2
