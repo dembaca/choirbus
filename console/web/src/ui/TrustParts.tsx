@@ -57,8 +57,8 @@ export const clearMember = (home: string, anchor: string): void => {
 }
 
 /** Where "Add another key" can send: an owned home on the owner side only, and a home the person is only a
- * member of on the `in` side (a home that is both is the owner's: the login service grants an owner no `in`
- * subject in her own home). */
+ * member of on the `in` side (a home that is both is offered as the owner's: the owner's key signs there; the
+ * login service would grant the `in` subject as well, so this is the page's choice, not a limit of the grant). */
 export type KeyTarget = { home: string; side: "owner" | "in" }
 export const keyTargets = (owned: string[], member: string[]): KeyTarget[] =>
   [...owned.map((home) => ({ home, side: "owner" as const })),
