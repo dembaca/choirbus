@@ -290,3 +290,60 @@ def test_bridge_has_no_nats_static_user_in_the_conf():
     assert "bridge" not in " ".join(
         ln for ln in nats_conf().splitlines() if "nkey:" in ln
     )
+
+
+# --- the console (slice 4) ---------------------------------------------------------------
+
+CONSOLE = [
+    "--set", "console.enabled=true",
+    "--set", "console.publicUrl=https://c.example.test",
+    "--set", "console.issuer=https://a.example.test/realms/x",
+    "--set", "console.clientId=console",
+    "--set", "console.operatorGroup=ops",
+    "--set", "console.natsUrl=tls://nats.example.test:4222",
+]
+
+
+def test_console_is_off_by_default():
+    assert not [d for d in render() if d["metadata"]["labels"]["app.kubernetes.io/name"] == "choirbus-console"]
+
+
+def test_console_names_are_listed_in_env_names():
+    listed = (ROOT / "docs" / "env-names.md").read_text()
+    env = env_of(render(*CONSOLE,
+                        "--set", "console.directoryApi=https://auth.example.test:8443",
+                        "--set", "console.trustedProxies=10.0.0.0/8",
+                        "--set", "console.serve.natsUrl=tls://nats.example.test:4222",
+                        "--set", "console.serve.recordsUrl=https://c.example.test",
+                        "--set", "console.serve.agentLobby=agents",
+                        "--set", "console.pin.tag=v0.120.0",
+                        "--set", "console.pin.commit=" + "a" * 40,
+                        "--set", "console.pin.releaseSigners=ssh-ed25519 AAAA"), "console")
+    for name in env:
+        assert f"`{name}`" in listed, name
+    assert env["CB_CONSOLE_RELEASE_SIGNERS_FILE"] == "/etc/choirbus/release-signers"
+
+
+def test_console_names_what_is_missing():
+    err = fails("--set", "console.enabled=true")
+    assert "console.publicUrl" in err
+
+
+def test_metrics_page_copies_both_files_into_the_private_directory():
+    docs = render(*CONSOLE,
+                  "--set", "console.metrics.seed.name=m", "--set", "console.metrics.seed.key=seed",
+                  "--set", "console.metrics.token.name=m", "--set", "console.metrics.token.key=token")
+    env = env_of(docs, "console")
+    assert env["CB_CONSOLE_METRICS_NKEY_SEED_FILE"] == "/run/choirbus/metrics.seed"
+    assert env["CB_CONSOLE_METRICS_TOKEN_FILE"] == "/run/choirbus/metrics.token"
+    script = of_kind(docs, "Deployment", "console")["spec"]["template"]["spec"]["initContainers"][0]["args"][0]
+    assert script.count("chmod 0400") == 2
+
+
+def test_ingress_sends_register_paths_to_the_bridge():
+    docs = render(*CONSOLE, "--set", "console.ingress.enabled=true",
+                  "--set", "console.ingress.host=c.example.test")
+    ing = of_kind(docs, "Ingress", "console")
+    paths = {p["path"]: p["backend"]["service"] for p in ing["spec"]["rules"][0]["http"]["paths"]}
+    assert paths["/register/v1/"]["name"].endswith("-bridge") and paths["/register/v1/"]["port"]["number"] == 8095
+    assert paths["/"]["name"].endswith("-console")
