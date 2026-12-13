@@ -2961,7 +2961,9 @@ decided against it (Context).
    (`natsserver.FakeLogin`) shows a waiting grant as the real login does: the
    plain link and the code to type there, never the complete link (RT-6.34).
    `coord-run` hard-stops the crown holder and reads the take-over from the
-   successor's crown log (RT-6.6 step 11). `coord-run --no-bot` runs the same
+   successor's crown log (RT-6.6 step 11). It exits 1 when a stop was not taken over within
+   its deadline (fewer take-overs than stops, #822, not only none at all); the 30 s at p95 of
+   the acceptance stays a reported number, `takeover_p95`. `coord-run --no-bot` runs the same
    stops with sessions that hold no Mattermost token (RT-6.18 step 13), `--mixed`
    with every other session holding its bot. Every run, the delivery runs
    included, writes what the login service would (the plan B record with every
