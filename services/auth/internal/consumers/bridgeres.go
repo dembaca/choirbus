@@ -61,8 +61,9 @@ func (m *Manager) EnsureBridgeResources(ctx context.Context) {
 			m.log.Warn("consumers", "event", "bridge resource not made", "what", what,
 				"reason", "no answer from JetStream: the login service's JetStream user needs "+
 					"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE, $JS.API.STREAM.CREATE.KV_BUS_BRIDGE_SEEN and "+
-					"$JS.API.STREAM.INFO on both (nats-server.example.conf); the operator makes them by hand "+
-					"(operator guide, chapter 6)")
+					"$JS.API.STREAM.INFO on both (nats-server.example.conf); the operator makes the two buckets "+
+					"and the consumer bridge_presence by hand (operator guide, chapter 6); rights granted later "+
+					"take effect at the next start of the login service")
 		default:
 			m.log.Warn("consumers", "event", "bridge resource not made", "what", what, "reason", err.Error())
 		}
