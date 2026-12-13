@@ -126,6 +126,32 @@ async def test_a_failed_renewal_leaves_the_backfill_as_before(home, monkeypatch)
     assert not lease.crown_held(BOT) and not await server._push_addressed(items[0])
 
 
+
+async def test_a_reconnect_renews_the_crown_before_the_backfill(home, monkeypatch):
+    """RT-6.6 step 6, RT-6.12 step 3: a reconnect after a sleep ticks once (the renewal of the
+    held crown, RT-6.38; the election it once also made is gone, #902), and a trusted human's
+    plain post in the home that the backfill finds then wakes the 👑 at once instead of waiting
+    for the digest. The test checks the tick, the held crown and the push; it does not check
+    the order of tick and backfill."""
+    ticks = []
+
+    async def tick(client, action, to=""):
+        ticks.append(action)
+        _crowned()  # what the holder's tick does: its crown lease is renewed
+        return ""
+
+    monkeypatch.setattr(lease, "command", tick)
+    _human_post(home)
+    assert not lease.crown_held(BOT)  # the crown lapsed while the host slept
+    items = await _reconnect(monkeypatch, server._get_inbox())
+    assert ticks == ["tick"] and lease.crown_held(BOT)  # renewed before the backfill was judged
+    assert [i["post"]["id"] for i in items] == [P1]
+    assert items[0]["from_trusted_human"] and "gated" not in items[0]
+    assert await server._push_addressed(items[0])
+    # RT-6.6 step 5: woken as the crown holder, and the tag says so.
+    assert channel.notification(items[0])["meta"]["for_crown"] == "true"
+
+
 async def test_a_held_post_is_pushed_when_the_crown_returns(home):
     """RT-6.12 step 3, RT-6.6 step 6: a post held while the crown had lapsed
     is pushed when the next tick brings the crown back, in its order; a later
