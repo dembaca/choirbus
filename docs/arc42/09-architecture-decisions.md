@@ -5437,6 +5437,17 @@ every start, the release's commit, the pin's failure rule) and the six points
 below with their recommendations (bus ask n1:ai-agent-bus-dev:7356, 👍 "all ten
 as written"). The crown of a listening coordinator stays with its own issue
 (#539).
+
+**Superseded in part (read in full and checked on 2026-12-13, #839): by ADR-028 and ADR-032.** The console's
+address, which this addition has the person give, now comes from a join URL (`CB_JOIN_URL`, ADR-028 point 1;
+`CB_SETTINGS_URL` is still read, with a notice, #942), and the fingerprint, which points 1 and 2 and the decided
+point 1 below have the person give as a second value, now comes by default from a DNS TXT record (ADR-028 point 2:
+a fingerprint set by hand still decides alone, and `tls-only` is the operator's explicit choice). Of the values the
+console serves, `CB_MM_CHAT_URL` and `CB_MM_TEAM` are ignored by hosts of 0.118.0, never refused (ADR-032), and the
+keys' label `MM_REGISTRAR_KEYS` is applied as the host's `CB_RECORD_SIGNERS` (#671). Everything else here stands:
+what is served and why it holds no secret, the six values under one fingerprint, the pin and its signature check,
+the packages and their publishing, the decided points.
+
 **Built in part** (0.110.0): points 1, 2 and 4 on the console's and on the host's
 side, point 3's packages and their publishing workflow, two parts of point 5 (the login
 command and adding a person by username), decided point 4, the withdrawn claim, and
