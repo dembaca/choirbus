@@ -5168,16 +5168,14 @@ path, when open point 2 is decided. Sections 3, 5 and 7 get the console's
 interface, building block and deployment when it is accepted and built;
 the website and `CHANGELOG.md` when a version ships it.
 
-**Tests (planned):** the reports against `stats_report` on the same lines;
-a missing field shown as "n/a"; the console's server publishing nothing but
-an answer to an open ask; a person's credential publishing only under its
-own name and reading only its consumers, against a NATS server as in
-`native_sender_test.go`; no person's credential for a token of the bus's
-client, no agent's for one of the console's, none without the operators'
-group; an answer from a person not on the trusted list, not in the
-approvers' group or after 24 h approving nothing, and anything else from a
-person dropped; "for me" and "may answer" from names alone; an expired ask
-shown as such; no thread text in the server's log.
+**Tests:** built (state 0.119.0); the cases this paragraph once listed as planned are in `console/server/tests/`
+(`test_asks_stats.py`, `test_answers.py`, `test_auth.py`, `test_fleet.py`, `test_person.py` and the others, which cite
+RT-6.43 and its steps), `mcp/tests/test_console_answer.py` (the answer, the trusted list, the approvers' group,
+24 hours) and the login service's `services/auth/internal/callout/` (a person's credential publishes only under its own
+name and reads only its consumers, against a NATS server as in `native_sender_test.go`). What they pin: the
+reports against `stats_report` on the same lines, a missing field as "n/a", an expired ask shown as such, "for me"
+and "may answer" from names alone, an answer from a person off the list or the group or after 24 h approving
+nothing, and no thread text in the server's log.
 
 **Risks created:** the console's server holds operators' keys, it shows
 less than there is, and a person's credential is a second way for a human's
