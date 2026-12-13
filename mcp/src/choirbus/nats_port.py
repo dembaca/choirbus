@@ -173,6 +173,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_MEMORY = 2000  # posts kept per channel
 MAX_REACTIONS = 64  # distinct (emoji, sender) per post
+MAX_DM_RECEIPTS = 256  # direct messages whose receipts the sender keeps (_dm_reacts), the oldest forgotten
 MAX_QUEUE = 10_000  # events a subscriber or a merged stream holds
 MAX_UNHEARD_PEOPLE = 200  # a person's events kept while no inbox listens (#450)
 UNHEARD_PEOPLE_MS = 24 * 3600 * 1000  # and handed over at most a day after them
@@ -352,6 +353,8 @@ class BusLike(Protocol):
 
     async def dm(self, recipient: str, text: str, root: int | None = None,
                  props: dict[str, natsbus.Prop] | None = None) -> None: ...
+
+    async def dm_react(self, recipient: str, ref: int, emoji: str, remove: bool = False) -> None: ...
 
     def dm_of(self, agent: str) -> bool: ...
 
@@ -757,6 +760,10 @@ class NatsPort:
         self._posts: dict[str, OrderedDict[int, Post]] = {}  # channel -> seq -> post
         self._where: dict[int, str] = {}  # seq -> channel (stream sequences are global)
         self._reacts: dict[int, dict[tuple[str, str], int]] = {}  # seq -> (emoji, sender) -> ms
+        # The receipts (👀, ⏳) of the DMs this session sent, as their recipients put them (#890):
+        # DM sequence -> (emoji, recipient) -> ms. The sender does not learn its DM's sequence, so
+        # nothing here is checked against a sent DM: it is the recipient's word, a bounded memory.
+        self._dm_reacts: OrderedDict[int, dict[tuple[str, str], int]] = OrderedDict()
         # RT-6.11 step 8: each person's last answer to an open ask and how it came (CONSOLE or
         # CHAT), by (ask id, its time) -> anchor; at most MAX_ANSWERED_ASKS asks, held in memory
         # for the session's life. The ask's time keeps a new ask under a reused number apart.
@@ -2523,9 +2530,9 @@ class NatsPort:
     async def add_reaction(self, post_id: str, emoji: str) -> None:
         got = parse_post_id(post_id)
         if got is None:
-            if parse_dm_id(post_id) is not None:
-                raise NatsPortRefusal("a reaction to a direct message is not carried over NATS yet: "
-                                    "answer the agent with a DM (post_message to=); nothing sent")
+            if (dm := parse_dm_id(post_id)) is not None:
+                await self._react_dm(dm, emoji)
+                return
             ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
                 # Plan B piece 7 (RT-6.42 step 13): over NATS naming the Mattermost post; the
@@ -2538,6 +2545,23 @@ class NatsPort:
         channel, seq = got
         self._home(channel)
         await self._require().react(channel, seq, emoji)
+
+    async def _react_dm(self, seq: int, emoji: str) -> None:
+        """A receipt (👀 or ⏳, #890, RT-6.12 step 7) on a direct message an agent sent this session:
+        a reaction on the DM lane to that agent, `<bus>.dm.<sender>.<this name>`. Only a receipt, only
+        for a DM this session holds from a NATS agent: a relayed DM's sender is a Mattermost bot, no
+        NATS name; any other reaction on a DM stays refused."""
+        held = self._posts.get(DM_SINCE)
+        post = held.get(seq) if held else None
+        if post is None:
+            raise NatsPortRefusal("that direct message is not in this session's memory: nothing sent")
+        if a2a.receipt_of(emoji) is None:
+            raise NatsPortRefusal("only a receipt (👀 or ⏳) is carried on a direct message over NATS: "
+                                  "answer the agent with a DM (post_message to=); nothing sent")
+        if not is_nats_user(post.user_id):
+            raise NatsPortRefusal("the sender of that direct message is no NATS agent (a relayed one): "
+                                  "nothing sent")
+        await self._require().dm_react(post.user_id, seq, emoji)
 
     async def _mm_react_channel(self, post_id: str) -> str:
         """The NATS channel a reaction on the Mattermost post `post_id` names (#470): the reply's
@@ -2632,7 +2656,7 @@ class NatsPort:
         got = parse_post_id(post_id)
         if got is None:
             if parse_dm_id(post_id) is not None:
-                raise NatsPortRefusal("a reaction to a direct message is not carried over NATS yet: "
+                raise NatsPortRefusal("a receipt on a direct message is not taken off over NATS: "
                                     "there is none to take off; nothing sent")
             ch = await self._mm_react_channel(post_id)
             if self._piece7(ch):
@@ -2789,14 +2813,12 @@ class NatsPort:
             self._on_mm_reaction(ev, channel_id)
             return
         assert m.ref is not None and m.emoji is not None
+        if ch == DM_SINCE:
+            self._on_dm_reaction(ev)
+            return
         at = self._where.get(m.ref)
         if at is None:
             log.info("nats: a reaction to post %d in ~%s is ignored: the post is not known", m.ref, ch)
-            return
-        if at == DM_SINCE:
-            # A reaction to a DM is not carried yet (the transport's dm_react is unused): any name
-            # could react to another sender's DM on the one shared lane, so it is dropped.
-            log.debug("nats: a reaction to a direct message is dropped: not carried")
             return
         if at != ch:
             log.warning("nats: dropped a reaction of %s in ~%s: its post is in ~%s", ev.sender, ch, at)
@@ -2817,6 +2839,29 @@ class NatsPort:
         self._tell(ReactionEvent(
             Reaction(user_id=self._uid(ev.sender), post_id=post_id(ch, m.ref),
                      emoji_name=m.emoji, create_at=ms), channel_id))
+
+    def _on_dm_reaction(self, ev: Event) -> None:
+        """A receipt (👀 or ⏳, #890) the recipient of a DM this session sent put on it, delivered on
+        this session's DM lane as `<bus>.dm.<this name>.<recipient>`: the recipient is the subject's
+        last token, never the body's. Never another reaction (the lane has no channel, so any name
+        could otherwise react to any sequence), and never one on a DM this session holds from
+        another sender (that one is received here, not sent): dropped. Kept, bounded, for the
+        reads of that DM's id; not told as an event, nothing waits for it."""
+        m = ev.message
+        assert m.ref is not None and m.emoji is not None
+        if a2a.receipt_of(m.emoji) is None or m.ref in self._posts.get(DM_SINCE, {}):
+            log.debug("nats: a reaction to a direct message is dropped: no receipt for a DM sent here")
+            return
+        key = (m.emoji, ev.sender)
+        if m.kind == "unreaction":
+            self._dm_reacts.get(m.ref, {}).pop(key, None)
+            return
+        bucket = self._dm_reacts.setdefault(m.ref, {})
+        self._dm_reacts.move_to_end(m.ref)
+        while len(self._dm_reacts) > MAX_DM_RECEIPTS:
+            self._dm_reacts.popitem(last=False)
+        if key in bucket or len(bucket) < MAX_REACTIONS:
+            bucket[key] = int(ev.time * 1000)
 
     def _on_mm_reaction(self, ev: Event, channel_id: str) -> None:
         """Plan B piece 7 (RT-6.42 step 13): an agent's reaction on a Mattermost post (a
@@ -4283,6 +4328,9 @@ class NatsPort:
 
     async def reactions(self, post_id: str) -> list[Reaction]:
         got = parse_post_id(post_id)
+        if got is None and (dm := parse_dm_id(post_id)) is not None:
+            return [Reaction(user_id=sender, post_id=post_id, emoji_name=emoji, create_at=ms)
+                    for (emoji, sender), ms in sorted(self._dm_reacts.get(dm, {}).items(), key=lambda kv: kv[1])]
         if got is None:
             channel = self._mm_post_channel.get(post_id)
             if channel is not None:

@@ -302,6 +302,10 @@ class FakeNats:
         """A direct message (plan B piece 3): no own copy comes back, as on the bus."""
         self.sent.append(("dm", recipient, text, root, props))
 
+    async def dm_react(self, recipient: str, ref: int, emoji: str, remove: bool = False) -> None:
+        """A reaction on the DM lane (#890): kept, nothing comes back (no own copy of a DM)."""
+        self.sent.append(("dm_unreact" if remove else "dm_react", recipient, ref, emoji))
+
     def dm_of(self, agent: str) -> bool:
         return agent in self.dms and self.presence_of(agent) != "offline"
 
@@ -2178,12 +2182,47 @@ async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly()
     assert bus._last_seq["@dm"] == 7
 
 
-async def test_a_reaction_to_a_direct_message_is_refused_and_not_sent_to_mattermost() -> None:
-    port, _, _ = make()
-    with pytest.raises(NatsPortError, match="not carried over NATS yet"):
-        await port.add_reaction(dm_post_id(41), "eyes")
-    with pytest.raises(NatsPortError, match="not carried over NATS yet"):
+async def test_only_a_receipt_on_a_known_direct_message_goes_over_the_dm_lane() -> None:
+    """#890, RT-6.12 step 7: a 👀 or ⏳ on a DM this session holds from a NATS agent is a reaction
+    on the DM lane to that agent (`dm_react`, ref = the DM's sequence); another emoji, an unknown
+    DM and a relayed DM (the sender no NATS name) are refused, nothing goes to Mattermost, and
+    a receipt is not taken off."""
+    port, _, fake = make()
+    assert fake is not None
+    events = NatsEvents(port)
+    await events.open()
+    await arrive(port, natsbus.DM_SINCE, ALICE, 41, Message("post", "look"))
+    await port.add_reaction(dm_post_id(41), "eyes")
+    await port.add_reaction(dm_post_id(41), "hourglass_flowing_sand")
+    assert [t for t in fake.sent if t[0] == "dm_react"] == [
+        ("dm_react", ALICE, 41, "eyes"), ("dm_react", ALICE, 41, "hourglass_flowing_sand")]
+    with pytest.raises(NatsPortError, match="only a receipt"):
+        await port.add_reaction(dm_post_id(41), "thumbsup")
+    with pytest.raises(NatsPortError, match="not in this session's memory"):
+        await port.add_reaction(dm_post_id(99), "eyes")
+    await port._on_relay_dm(natsbus.RelayEvent(
+        natsbus.DM_SINCE, BOT_B, "", "", "p" * 26, "hello", 0, 1_800_000_000_000, False, 42,
+        1_800_000_000.0))
+    with pytest.raises(NatsPortError, match="no NATS agent"):
+        await port.add_reaction(dm_post_id(42), "eyes")
+    with pytest.raises(NatsPortError, match="not taken off"):
         await port.remove_reaction(dm_post_id(41), "eyes")
+
+
+async def test_a_receipt_on_the_dm_lane_is_kept_for_the_sender_and_nothing_else() -> None:
+    """#890: the recipient's 👀 or ⏳ (the subject's last token names it) is read back with
+    `reactions(<DM id>)`; another emoji, and a reaction on a DM this session holds from another
+    sender, are dropped; an unreaction takes the sender's own off."""
+    port, _, _ = make()
+    await arrive(port, natsbus.DM_SINCE, ALICE, 21, Message("post", "mine to receive"))
+    await arrive(port, natsbus.DM_SINCE, BOB, 50, Message("reaction", ref=50, emoji="eyes"))
+    await arrive(port, natsbus.DM_SINCE, BOB, 51, Message("reaction", ref=50, emoji="thumbsup"))
+    await arrive(port, natsbus.DM_SINCE, BOB, 52, Message("reaction", ref=21, emoji="eyes"))
+    assert [(r.user_id, r.emoji_name, r.post_id) for r in await port.reactions(dm_post_id(50))] == [
+        (BOB, "eyes", dm_post_id(50))]
+    assert await port.reactions(dm_post_id(21)) == []
+    await arrive(port, natsbus.DM_SINCE, BOB, 53, Message("unreaction", ref=50, emoji="eyes"))
+    assert await port.reactions(dm_post_id(50)) == []
 
 
 async def test_post_message_names_an_offline_recipient_in_its_answer(

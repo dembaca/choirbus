@@ -139,3 +139,17 @@ async def test_the_hooks_count_an_edit_and_leave_the_mark(bus, monkeypatch):
     await server.wait_for_events(timeout_sec=1)
     bus.inbox.stop_typing()
     assert bus.inbox.edits() == [] and watermark.at(ME, PROJ) == now
+
+
+@pytest.mark.asyncio
+async def test_a_broadcast_is_passed_to_the_receipt_as_one_for_every_agent(bus, monkeypatch):
+    """RT-6.12 step 7 (#893): `@channel`, `@all`, `@here` wake every agent of the home, so the
+    inbox tells the receipt `broadcast`; a plain post and a mention keep their kinds."""
+    from choirbus import receipt
+    calls = []
+
+    async def arrived(client, post, uid, gated, mine=False, kind="", dm=False, edited=False):
+        calls.append((post.id, kind))
+    monkeypatch.setattr(receipt, "arrived", arrived)
+    await _stream(bus, _posted(P1, "@channel standup now"), _posted(P2, "deploy is done"))
+    assert calls == [(P1, receipt.BROADCAST), (P2, "watched_channel")]

@@ -361,6 +361,16 @@ async def check(client: ChatPort, post: Post, uid: str,
     return found, [d for d in found if gate.first_reply(uid, f"{root}:{d.username}", "DEPARTED")]
 
 
+async def mark(client: ChatPort, post: Post) -> None:
+    """The visible 'no agent here' on a post that names an agent gone or not here (#893): a reaction
+    from the answering server, over NATS like every receipt (the bridge shows it). Every such post
+    gets it, also one whose thread was told before; best effort, never raises."""
+    try:
+        await client.add_reaction(post.id, a2a.nobody_reaction())
+    except Exception as exc:  # noqa: BLE001 — the note and the wake-up stand all the same
+        log.info("no mark on the post %s that names an absent agent: %s", post.id or None, exc)
+
+
 async def tell(client: ChatPort, post: Post, uid: str,
                found: list[Absent]) -> None:
     """Answer in the post's thread; when that fails, the next mention may try again."""

@@ -19,6 +19,7 @@ from typing import Any
 
 from . import (a2a, askroute, asks, compose, departed, gate, identity, lease, mandate, ownpost, receipt,
                stats, unread, watermark)
+from .channel import broadcast
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
 from .homes import guest_ids, lobby_ids, watched_channel_ids
@@ -616,8 +617,11 @@ class WebSocketInbox:
 
     async def _receipt(self, queued: ClassifiedEvent, kind: str, channel_type: str | None) -> None:
         """The receipt this agent owes for a live post, or the watch of the holder's (#813)."""
-        await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated),
-                              await self._in_own_thread(queued.post, kind), kind,
+        mine = await self._in_own_thread(queued.post, kind)
+        if kind not in ("mention", "dm") and not queued.guest and (
+                broadcast(queued.post.message) or queued.post.to == a2a.ALL):
+            kind = receipt.BROADCAST  # wakes every agent of the home and the lobby (RT-6.2 step 4), #893
+        await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated), mine, kind,
                               (channel_type or "").upper() in ("D", "G"))
 
     async def _in_own_thread(self, post: Post, kind: str) -> bool:
@@ -795,8 +799,9 @@ class WebSocketInbox:
         event.not_here = departed.not_here(found)
         with contextlib.suppress(OSError):
             gate.mark_absent(me, post.id)  # the listener wakes for it (RT-6.2 step 4)
-        if tell:
-            task = asyncio.create_task(departed.tell(self.client, post, me, tell))
+        for coro in ([departed.tell(self.client, post, me, tell)] if tell else []) + [
+                departed.mark(self.client, post)]:
+            task = asyncio.create_task(coro)
             self._gate_tasks.add(task)
             task.add_done_callback(self._gate_tasks.discard)
 

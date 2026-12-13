@@ -3,6 +3,18 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.119.0
+
+### Changed
+
+- **Receipts: a DM, a broadcast and a mention of an absent agent** (#890, #893, RT-6.12 step 7, RT-6.21): the
+  addressee of a DM from a NATS agent sets its 👀 (and ⏳ during a turn) as a reaction on the DM lane to the
+  sender (`NatsPort.add_reaction` takes a receipt on a DM id; a DM of a relayed Mattermost bot and a group DM
+  have no route and get none); `@channel`, `@here`, `@all` and a post `to all` are receipted by each agent they
+  wake; and the server that answers a mention of an agent gone or not here puts a 👻 on the post besides its
+  note. Not yet: a human's post with no crown holder to wake, and the bridge's own translation of these
+  reactions for a person's DM.
+
 ## 0.118.0
 
 Needs: CB_AUTH_MEMBER_GROUP on the login service.
