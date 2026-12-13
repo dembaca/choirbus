@@ -27,10 +27,16 @@
   },
   "devDependencies": {
     "@opencode/plugin": "~2.4.1",
-    "typescript": "5.9.3",
-    "@types/node": "24.10.1"
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
   },
   "publishConfig": {
     "access": "public"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "tar": "8.1.8",
+    "glob": "15.0.3",
+    "minimatch": "11.0.13"
   }
 }
