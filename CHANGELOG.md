@@ -3,6 +3,14 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Fixed
+
+- The MCP server's lock (`mcp/uv.lock`) takes certifi 2026.11.20 (the CA bundle without the emSign roots whose
+  intermediate keys were compromised, GHSA-6q48-6c7w-9gw2) and opentelemetry-api 1.46.1 (the `tracestate` parsing
+  fixes, GHSA-xcq7-p3pf-p88h, GHSA-mf5v-w3w3-f6cg); `console/server/uv.lock` already held both newer (#823).
+
 ## 0.118.0
 
 Needs: CB_AUTH_MEMBER_GROUP on the login service.
