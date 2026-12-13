@@ -1014,6 +1014,12 @@ async def _(a: Audit) -> None:
     assert (await a.call("POST", "/v1/denied/reminded", body={})).status_code == 200
 
 
+@row("hook_idle_asked")
+async def _(a: Audit) -> None:
+    """#869 (RT-6.2 step 2): the Stop hook marks that it asked for an IDLE; a file, no chat call."""
+    assert (await a.call("POST", "/v1/idle-asked", body={})).status_code == 200
+
+
 # -- the shell clients (cli/, the token-free clients of the hook API) -------------------------------
 
 

@@ -13,6 +13,11 @@ it in ``last-<uid>.env`` in the state directory (``cb_bot_state_file last``):
     HELLO_MODEL=, HELLO_TASK=, HELLO_BRANCH=
                            what the last announce stated, for the presence card of
                            the next server of the same session (RT-6.37 step 6)
+    DIRTY=0|1              0: since the agent's last IDLE/BYE it posted only plain replies in
+                           threads (no status word, no top-level post); a missing key is 1
+                           (RT-6.2 step 2, since 0.119.0)
+    IDLE_ASKED=<epoch s>   when a turn end last asked it for an IDLE (the 30-minute rule,
+                           CB_IDLE_ASK_SEC)
     DELIVERED=1            an addressed event (a mention, a DM, a human's task,
                            a trusted human's answer on an ask) reached the
                            agent after this post: a sign-off no longer covers
@@ -41,10 +46,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import a2a, session_file
+from . import a2a, config, session_file
 from .model import Post
 
 if TYPE_CHECKING:
@@ -80,14 +86,25 @@ def record(uid: str, channel_id: str, post: Post) -> None:
     hello = post.id if not post.root_id and a2a.word(message) == "HELLO" else (
         prev.get("HELLO", "") if prev.get("CHANNEL") == channel_id else "")
     lines = [f"CHANNEL={channel_id}", f"ID={post.id}", f"AT={post.create_at}",
-             f"MSG={' '.join(message.split())[:_MSG_CHARS]}", f"HELLO={hello}"]
-    if not prev.get("CHANNEL") or prev.get("CHANNEL") == channel_id:  # another home's announce is not this one's
-        lines += [f"{k}={prev[k]}" for k in HELLO_KEYS.values() if prev.get(k)]
+             f"MSG={' '.join(message.split())[:_MSG_CHARS]}", f"HELLO={hello}", *_carried(prev, post, message, channel_id)]
     p = path(uid)
     try:
         session_file.write_private(p, "\n".join(lines) + "\n")
     except OSError as exc:
         log.info("own post not remembered: %s", exc)
+
+
+def _carried(prev: dict[str, str], post: Post, message: str, channel_id: str) -> list[str]:
+    """The lines a new own post keeps of the record before it: DIRTY (a plain reply in a thread
+    changes nothing for the others since the last IDLE/BYE), the announce's data and IDLE_ASKED,
+    only from this channel's record (another home's is not this one's)."""
+    same = not prev.get("CHANNEL") or prev.get("CHANNEL") == channel_id
+    reply = bool(post.root_id) and not a2a.word(message)
+    dirty = "0" if _SIGNED_OFF.match(message) else (prev.get("DIRTY", "1") if reply and same else "1")
+    lines = [f"DIRTY={dirty}"]
+    if same:
+        lines += [f"{k}={prev[k]}" for k in (*HELLO_KEYS.values(), "IDLE_ASKED") if prev.get(k)]
+    return lines
 
 
 # What the last announce stated, kept in the last-<key>.env record (RT-6.37 step 6).
@@ -141,12 +158,42 @@ def delivered(uid: str) -> None:
 _SIGNED_OFF = re.compile(r"^`?(IDLE|BYE)([^A-Za-z]|$)")
 
 
-def signed_off(message: str, rec: dict[str, str] | None = None) -> bool:
-    """Nothing changed on the bus since the agent's sign-off (RT-6.2 step 2):
-    its latest own post in the work channel is an IDLE or BYE (the 👑 before
-    it aside) and no addressed event reached it after that post."""
-    return (bool(_SIGNED_OFF.match(a2a.strip_crown(message).strip()))
-            and (rec or {}).get("DELIVERED") != "1")
+IDLE_ASK_SEC = 1800
+
+
+def idle_ask_sec() -> int:
+    """CB_IDLE_ASK_SEC: at most one IDLE request per session in this many
+    seconds (default 1800, `0` = at every turn end that has news)."""
+    raw = config.env("CB_IDLE_ASK_SEC").strip()
+    return int(raw) if raw.isdigit() else IDLE_ASK_SEC
+
+
+def signed_off(message: str, rec: dict[str, str] | None = None, now: float | None = None) -> bool:
+    """No IDLE is due (RT-6.2 step 2): the agent was asked for one less than
+    idle_ask_sec() ago; or its latest own post in the work channel is an IDLE or
+    BYE (the 👑 before it aside) or, since its last IDLE/BYE, it posted only
+    plain replies in threads (DIRTY 0), and in both no addressed event reached
+    it after that post."""
+    rec = rec or {}
+    asked = rec.get("IDLE_ASKED", "")
+    if asked.isdigit() and (now if now is not None else time.time()) - int(asked) < idle_ask_sec():
+        return True
+    if rec.get("DELIVERED") == "1":
+        return False
+    return bool(_SIGNED_OFF.match(a2a.strip_crown(message).strip())) or rec.get("DIRTY") == "0"
+
+
+def idle_asked(uid: str, now: float | None = None) -> None:
+    """A turn end asked the agent for an IDLE: the next is due after idle_ask_sec().
+    Only for an agent that posted in the work channel; never raises."""
+    rec = read(uid)
+    if not rec.get("ID"):
+        return
+    rec["IDLE_ASKED"] = str(int(time.time() if now is None else now))
+    try:
+        session_file.write_private(path(uid), "".join(f"{k}={v}\n" for k, v in rec.items()))
+    except OSError as exc:
+        log.info("IDLE request not remembered: %s", exc)
 
 
 def remove(uid: str) -> None:
