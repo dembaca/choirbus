@@ -13064,7 +13064,8 @@ acceptance covers as written; the open points named below are the work packages'
      service after it, not before.
    - A release whose `Needs:` line forbids upgrading together (for example `Needs: 0.121.0
      bridge before login service`, a made-up line) is installed in two steps: a value
-     `<service>.image` overrides one service's image with a digest the operator names, and
+     `<service>.image.digest` (`auth`, `bridge` or `console`) overrides one service's image with
+     a digest the operator names, and
      the operator reads the old digest from the previous release's published chart
      (`helm show values oci://ghcr.io/dembaca/charts/choirbus --version <old version>`);
      the CHANGELOG carries no digest, since the publishing job cannot write one before it
