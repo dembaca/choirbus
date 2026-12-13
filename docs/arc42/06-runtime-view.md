@@ -2076,11 +2076,12 @@ The rule that an operator reads the guest channels of agents that trust them onl
     the graph again when the list's scope fills (the anchor arrived after the
     first read); it loads the graph and
     its drawing libraries only when the strip unfolds. **The unfolded strip fills the
-    window down to its bottom** (a sticky box whose height is the window's less its own top
-    edge on screen, which moves with whatever stands above it, a banner or a toolbar, until
-    the page has scrolled and it holds at the top bar: `--graph-fit`, kept current on scroll
-    and resize without a re-render, so the bottom is the window's bottom at every scroll
-    position; the page stacks it under the list on a narrow window), and the operator may
+    window down to its bottom** (in CSS alone, no measuring: a box sticky under the top bar,
+    `top` the bar's real height plus 14 px, its height the window's less the bar and 28 px,
+    so once the page has scrolled until it sticks its bottom is 14 px above the window's
+    bottom; under a banner or a toolbar it begins lower and the page scrolls a little to
+    bring the bottom and the handle into view; the page stacks it under the list on a narrow
+    window), and the operator may
     **change its height** with the handle under the graph: a drag, the arrow keys (24 px,
     96 px with Shift), PageUp and PageDown (96 px), Home (the smallest), End (the tallest),
     and a double click or Escape back to filling the window. The handle's `aria-valuenow` is

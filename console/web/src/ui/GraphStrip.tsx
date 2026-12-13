@@ -39,47 +39,23 @@ export function clampGraphHeight(px: number): number {
 /** The step of an arrow key on the height handle, of a shifted one, and of PageUp and PageDown. */
 export const GRAPH_STEP = { key: 24, shift: 96, page: 96 } as const
 
-/** Where the strip's top edge is on screen, in px from the window's top: the grid it sits in
- * begins at `hostTop` (it moves with the page, under a banner and a toolbar of any height),
- * and once the page has scrolled the sticky strip stays at `stuckTop` (CSS `top`). The strip's
- * height is the window's less this, so its bottom is the window's bottom at every scroll
- * position, whatever stands above it. */
-export function stripTop(hostTop: number, stuckTop: number): number {
-  return Math.max(hostTop, stuckTop)
-}
-
-/** Keeps `--graph-fit` (the strip's top edge on screen) and the handle's `aria-valuenow`
- * (the graph's height now, also while it fills the window) current: at mount, when the
- * window or the page above changes size, and while the page scrolls. It writes properties
- * on the elements and never state, so the page does not re-render. It renders only a mark
- * to find the strip by. */
-function FitToWindow() {
+/** Keeps the handle's `aria-valuenow` the graph's height now, also while it fills the window
+ * (the height is CSS's then, not the prefs'): once at mount and whenever the graph's box changes
+ * size. It writes the attribute on the element and never state, so the page does not
+ * re-render. It renders only a mark to find the strip by. */
+function HeightNow() {
   const mark = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
     const strip = mark.current?.closest<HTMLElement>(".graph-strip") ?? null
-    const host = strip?.parentElement ?? null
-    if (!strip || !host) return
-    let frame = 0
-    const fit = () => {
-      frame = 0
-      const stuck = Number.parseFloat(getComputedStyle(strip).top) || 0
-      strip.style.setProperty("--graph-fit", `${stripTop(host.getBoundingClientRect().top, stuck)}px`)
-      const body = strip.querySelector<HTMLElement>(".graph-strip__body")
-      const grip = strip.querySelector<HTMLElement>(".graph-strip__grip")
-      if (body && grip) grip.setAttribute("aria-valuenow", String(Math.round(body.getBoundingClientRect().height)))
-    }
-    const queue = () => { if (!frame) frame = requestAnimationFrame(fit) }
-    fit()
-    window.addEventListener("scroll", queue, { passive: true })
-    window.addEventListener("resize", queue)
-    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(queue)
-    watch?.observe(document.body)
-    return () => {
-      if (frame) cancelAnimationFrame(frame)
-      window.removeEventListener("scroll", queue)
-      window.removeEventListener("resize", queue)
-      watch?.disconnect()
-    }
+    const body = strip?.querySelector<HTMLElement>(".graph-strip__body") ?? null
+    const grip = strip?.querySelector<HTMLElement>(".graph-strip__grip") ?? null
+    if (!body || !grip) return
+    const now = () => { grip.setAttribute("aria-valuenow", String(Math.round(body.getBoundingClientRect().height))) }
+    now()
+    if (typeof ResizeObserver === "undefined") return
+    const watch = new ResizeObserver(now)
+    watch.observe(body)
+    return () => { watch.disconnect() }
   }, [])
   return <i ref={mark} hidden aria-hidden="true" />
 }
@@ -170,7 +146,7 @@ export function GraphStrip({ open, onToggle, height = null, onHeight, ...graph }
       <p className="hint graph-strip__hint">
         People, homes and agents of the list beside it. A click on an agent opens its detail.
       </p>
-      <FitToWindow />
+      <HeightNow />
       <div className="graph-strip__body" style={shown !== null ? { height: shown } : undefined}>
         <Suspense fallback={<p className="hint">loading the graph…</p>}>
           <GraphView {...graph} />
