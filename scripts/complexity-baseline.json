@@ -124,7 +124,7 @@
   "mcp/src/choirbus/unread.py::after": [29],
   "mcp/src/choirbus/usage.py::from_status": [17],
   "mcp/src/choirbus/websocket_inbox.py::_gate": [26],
-  "mcp/src/choirbus/websocket_inbox.py::_on_post": [18],
+  "mcp/src/choirbus/websocket_inbox.py::_on_post": [17],
   "opencode/plugin/choirbus.ts::addMcp": [18],
   "opencode/plugin/choirbus.ts::listen": [23],
   "opencode/plugin/choirbus.ts::onEvent": [30],

@@ -41,6 +41,14 @@ directory membership alone.
 
 ### Changed
 
+- **Receipts: an edit that newly names an agent, a receipt across a restart and a turn that never ends** (#892,
+  #891, #894, RT-6.12 step 7): an edited post the inbox queues as a mention gets its 👀 once, like a new post
+  (no peer watches the 👑's receipt for it); the posts a server owes a receipt for are kept in
+  `receipts-<key>.env` and given back by the next server of the session, so a restart or `--resume` no longer
+  loses them; and when the Stop hook never ran and the agent shows no sign for 10 minutes, the heartbeat takes
+  up the posts that came during that turn, so they get their 👀 and not only the ⏳. A new state kind
+  (`receipts`) that the sweep removes with the bot's other files.
+
 - The testrig's `coord-run` fails when any hard stop of the crown holder is not taken over within its deadline, not only when none is (#822, ADR-014 phase 4): 4 take-overs of 5 stops was a green CI step. The 30 s target at p95 stays a reported number.
 
 - Tests after 0.118.0 (#908): the assertions that the fake Mattermost chat was never called (it is no longer given to the port, so they held always) are gone; a case with the code `not_this_channel` and an unrelated text, and one with a forged copy from a bot that is not the record's, pin what they claimed. A post naming a Mattermost channel id that is none of the session's NATS channels (a guest's id is known to no session) is refused with a text that says so instead of "does not run over NATS".

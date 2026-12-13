@@ -259,7 +259,7 @@ async def test_the_self_yield_counts_only_the_crowns_posts(chat, monkeypatch):
     _hold()
     await receipt.arrived(chat, _post("@agent-me look", channel_id="g" * 26), ME, False, False, "mention")
     assert not await receipt.silent_holder(chat, ME)
-    await receipt.arrived(chat, _post(), ME, False)
+    await receipt.arrived(chat, _post(pid="c" * 26), ME, False)  # another post: each is receipted once
     assert await receipt.silent_holder(chat, ME)
 
 
@@ -616,3 +616,115 @@ async def test_an_unresolved_trusted_list_still_starts_no_watch_for_an_untrusted
     _holder_seen()
     await receipt.arrived(chat, _post(user="v" * 26), ME, False)
     assert receipt.due() == 0
+
+
+# --- #891: owed receipts survive a restart (RT-6.12 step 7, RT-6.2 step 9) ----------------
+
+async def test_owed_receipts_are_kept_and_given_back_after_a_restart(chat, monkeypatch):
+    """#891: a post owed a receipt is kept in `receipts-<key>.env`; a new server of the session
+    (a restart, `--resume`) takes it back and sets the 👀 at the next take-up."""
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+    _hold()
+    await receipt.arrived(chat, _post(), ME, False)
+    from choirbus import session_file
+    f = session_file.state_dir() / f"receipts-{session_file.state_key(ME)}.env"
+    assert f.read_text().split()[0] == PID
+    receipt.reset()  # the old server is gone: its memory with it
+    assert receipt.info()["owed"] == 0
+    receipt.restore(chat, ME)
+    assert receipt.info()["owed"] == 1
+    life.take_up()
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)]
+    assert not f.exists()  # given: nothing is owed any more
+
+
+async def test_a_restored_post_is_not_owed_twice_when_it_comes_again(chat):
+    """#891: the read mark replays a post the old server did not hand over; it keeps its one
+    receipt, no second ⏳."""
+    life.turn(True)
+    await receipt.arrived(chat, _post("@agent-me look"), ME, False, False, "mention")
+    await _settle()
+    assert chat.reacted == [(PID, WAITS)]
+    receipt.reset()
+    receipt.restore(chat, ME)
+    await receipt.arrived(chat, _post("@agent-me look"), ME, False, False, "mention")
+    await _settle()
+    assert chat.reacted == [(PID, WAITS)] and receipt.info()["owed"] == 1
+
+
+async def test_a_stale_or_garbled_line_is_not_restored(chat):
+    """#891: only a line of a post id and a time within KEEP_SEC comes back; nothing raises."""
+    from choirbus import session_file
+    f = session_file.state_dir() / f"receipts-{session_file.state_key(ME)}.env"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(f"{PID} {int(time.time()) - receipt.KEEP_SEC - 10:.0f}\nnot a line\n{'a' * 80} {int(time.time())}\n"
+                 f"fresh1 {int(time.time())}\n")
+    receipt.restore(chat, ME)
+    assert receipt.info()["owed"] == 1
+
+
+# --- #892: an edit that newly wakes an agent is receipted once ----------------------------
+
+async def test_an_edit_that_names_the_agent_gets_one_receipt(chat):
+    """#892 (RT-6.12 step 3 and 7): the inbox passes an edited post it queues as a mention; it is
+    receipted once, however often it arrives, and a holder's watch is never set for it."""
+    _holder_seen()
+    for _ in range(2):
+        await receipt.arrived(chat, _post("@agent-me which branch?"), ME, False, False, "mention", False, True)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)] and receipt.due() == 0
+    chat.reacted.clear()
+    await receipt.arrived(chat, _post("hello all", pid="q" * 26), ME, False, False, "", False, True)
+    assert receipt.due() == 0 and receipt.info()["owed"] == 0  # an edit that names nobody: no watch either
+
+
+async def test_a_gated_edit_gets_no_receipt(chat):
+    """#892, RT-6.16: an edit the server gates (a post it starts nothing for) is neither receipted
+    nor owed."""
+    await receipt.arrived(chat, _post("@agent-me which branch?"), ME, True, False, "mention", False, True)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [] and receipt.info()["owed"] == 0 and receipt.due() == 0
+
+
+# --- #894: a turn that never ends ---------------------------------------------------------
+
+async def test_a_turn_without_a_stop_hook_gets_its_eyes_after_the_quiet_period(chat, monkeypatch):
+    """#894 (RT-6.12 step 7): the Stop hook never ran, so ⏳ stayed; the heartbeat's `sweep` takes
+    the post up once the agent showed no sign for TURN_QUIET_SEC, but not before."""
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+    life.turn(True)
+    await receipt.arrived(chat, _post("@agent-me look"), ME, False, False, "mention")
+    await _settle()
+    receipt.sweep()
+    await _settle()
+    assert chat.reacted == [(PID, WAITS)]  # a turn that runs: nothing yet
+    monkeypatch.setattr(life, "_sign", time.time() - receipt.TURN_QUIET_SEC - 1)
+    receipt.sweep()
+    await _settle()
+    assert chat.reacted == [(PID, WAITS), (PID, SEEN)]
+    receipt.sweep()
+    await _settle()
+    assert len(chat.reacted) == 2  # once
+
+
+async def test_the_sweep_does_nothing_without_pushes_or_outside_a_turn(chat, monkeypatch):
+    """#894: `sweep` takes a post up only with pushes (a confirmed channel) and only while a turn
+    runs: without pushes the 👀 waits for wait_for_events (`delivered`), and a turn that ended
+    needs no sweep."""
+    life.turn(True)
+    await receipt.arrived(chat, _post("@agent-me look"), ME, False, False, "mention")
+    await _settle()
+    monkeypatch.setattr(life, "_sign", time.time() - receipt.TURN_QUIET_SEC - 1)
+    receipt.sweep()  # no pushes: nothing taken up
+    await _settle()
+    assert chat.reacted == [(PID, WAITS)]
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+    life.turn(False)  # the turn ended (its own take-up gives the 👀), then a later sweep adds none
+    await _settle()
+    seen = list(chat.reacted)
+    receipt.sweep()
+    await _settle()
+    assert chat.reacted == seen
