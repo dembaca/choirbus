@@ -65,6 +65,11 @@ if ! cb_bus_me; then
 fi
 ME="$cb_bus_me_id"  # the bot id, or the NATS name of a session without a bot (its posts' user_id)
 LF="$(cb_bot_state_file listen "$(cb_state_key "$ME")")" || exit 0
+# The channel was confirmed after the Stop hook asked (RT-6.12 step 1): the push replaces this listener.
+if cb_channel_push; then
+  echo "The bus channel is confirmed: messages arrive by themselves, nothing to listen to. Finish."
+  exit 0
+fi
 
 POLL="${CB_LISTEN_POLL_SEC:-15}"
 [[ "$POLL" =~ ^[0-9]+$ && "$POLL" -gt 0 ]] || POLL=15
@@ -100,7 +105,7 @@ write "$$" ""
 # Stopped by the prompt hook: the human is back and the hook removes the file —
 # writing it again would reopen the window it just closed. Exit 0: being
 # stopped is the normal end, and the runtime would list a 143 as "failed".
-trap 'ENDED_AS=killed; echo "Your human is back: nothing to do here."; exit 0' TERM INT
+trap 'ENDED_AS=killed; echo "Listener stopped (your human is back, or the channel is confirmed): nothing to do here."; exit 0' TERM INT
 trap '[[ "${ENDED_AS:-}" == killed ]] || write 0 "${ENDED_AS:-over}"' EXIT
 
 # The line that wakes the agent, counted by kind and length only (RT-6.9 step 1), then printed.

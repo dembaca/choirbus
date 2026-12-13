@@ -527,3 +527,16 @@ async def test_no_mark_on_a_gated_post(bus):
     await bus.inbox._departed(e)
     await asyncio.sleep(0)
     assert reacted == []
+
+
+@pytest.mark.asyncio
+async def test_a_broadcast_counts_as_receipted_here_only_in_the_home(bus):
+    """#893, follow-up of the #917 review: `_receipted_here` (no 👻 where this server receipts anyway)
+    counts `@channel` only in the home, as `receipt._names_me` does; in the lobby or a guest channel
+    nobody receipts it."""
+    e = await bus.arrive("q" * 26, "@channel standup now")
+    assert await bus.inbox._receipted_here(e)
+    e.lobby = True
+    assert not await bus.inbox._receipted_here(e)
+    e.lobby, e.guest = False, True
+    assert not await bus.inbox._receipted_here(e)
