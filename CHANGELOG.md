@@ -13,6 +13,11 @@ before 0.5.0 are described in the git history.
   so a host without `CB_RECORDS_URL` reads none of them (it reads nothing and sends no request). The
   readers live in `records.py`, no longer in the Mattermost adapter. Check the console serves
   `CB_RECORDS_URL` before the hosts update (operator guide, upgrade step 5).
+- **A session without a NATS home refuses the start** (ADR-032, #831, part B2b-4): there is no Mattermost
+  adapter to fall back to, so a host whose `CB_NATS_HOMES` names no home, whose login (`CB_LOGIN_ISSUER`,
+  `CB_LOGIN_CLIENT_ID`) is not set up or whose `CB_NATS_URL` is missing is off the bus with a `BusRuntimeError`
+  that says which (`bus_info` and the start line show it). A failed tool call no longer adds the hint that
+  the registration secret was refused: no host registers a bot.
 - **No session holds a Mattermost bot** (ADR-032 point 2, #831, part B2b-4): `CB_MM_BOT_TOKEN`,
   `CB_MM_BOT_USER_ID` and `CB_MM_BOT_USERNAME` set with a value refuse the start (empty, they pass);
   `session_start` registers nothing (it answers `no_bot`, or why the session is off) and

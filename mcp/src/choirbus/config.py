@@ -1,6 +1,5 @@
 """The host's settings as the harness passes them: environment variables,
-a plugin manifest's unexpanded ``${VAR}`` read as unset. client.py
-re-exports env.
+a plugin manifest's unexpanded ``${VAR}`` read as unset.
 
 From 0.103.0 the bus's own names carry the ``CB_`` prefix (docs/env-names.md,
 issue #169); since 0.106.0 (the removal release) the old names are no longer

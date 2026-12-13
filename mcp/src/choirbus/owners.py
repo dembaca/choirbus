@@ -137,48 +137,6 @@ def is_peer(agent: Owner, mine: AbstractSet[str], anchors: AbstractSet[str] | No
     return bool(agent.owner) and not agent.cut and agent.circle() <= mine
 
 
-def decide(native: str | None, description: str | None, user_id: str = "",
-           claim: attest.Claim | None = None) -> str | None:
-    """The agent's owner, lower case, from its native owner (`native`: the
-    username the chat system keeps as the bot's owner; None when unreadable or
-    not a human) and its description (ADR-003, WP3); '' for none, None when
-    neither can be read.
-
-    The registrar's own account is never a human owner: it owns every bot it
-    did not bind, so an ``unbound`` description, and one the registrar wrote
-    without ``for @``, name no owner whatever `native` says. A native owner
-    that disagrees with ``for @`` makes no owner either (foreign), logged.
-
-    A valid attestation (`claim`, RT-6.24 step 5) replaces the description.
-    ``via: enrollment`` names the owner the registrar checked: it stands,
-    whatever `native` says. ``via: secret`` is only the caller's claim and
-    never makes an agent more trusted than without it: its owner counts only
-    where a readable native owner agrees; else no owner (foreign)."""
-    if claim is not None:
-        owner = claim.responsible
-        if claim.via == attest.ENROLLMENT or not owner:
-            return owner
-        # via secret: only a readable native owner that agrees makes it count.
-        if native is None or owner != native.lower():
-            log.info("agent %s: its attestation (via secret) claims @%s, native owner %s: "
-                     "no owner (foreign)", user_id, owner, f"@{native.lower()}" if native else "unread")
-            return ""
-        return owner
-    if native is None and description is None:
-        return None
-    claimed = profile.owner(description)
-    if native is None or profile.unbound(description):
-        return claimed
-    native = native.lower()
-    if claimed and claimed != native:
-        log.warning("agent %s: native owner @%s but description for @%s: foreign",
-                    user_id, native, claimed)
-        return ""
-    if not claimed and profile.by_registrar(description):
-        return ""  # the registrar's account owns it
-    return native
-
-
 # (agent, what was logged): an attestation's fate is logged once per agent.
 _noted: set[tuple[str, str]] = set()
 

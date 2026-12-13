@@ -58,7 +58,7 @@ NATS post and reaction of the home into its Mattermost channel with one bot, whi
 CB_MM_BRIDGE_BOT names, or under each agent's own bot `<bot prefix><NATS agent name>`, the
 prefix named by the bridge's signal for the home (`bridge_prefix`, RT-6.42 step 7). This
 session has those posts from NATS already, so in its NATS home it drops the copies from
-Mattermost: from the events (MergedEvents) and from the merged reads (channel_posts,
+Mattermost: from the events (`skip`) and from the merged reads (channel_posts,
 list_recent, posts_after; there only a copy of a NATS post the session has). A copy is a
 post with `<prefix>nats_id` naming a post of this home AND either by the bridge bot, or by
 the bot account named the bot prefix plus the NATS sender of that very post (the session
@@ -113,8 +113,7 @@ Mattermost.
 A NATS home that cannot start (no login, a NameMismatch) is reported in the log and
 every send raises: it never falls back to Mattermost. A start that fails for a
 reason that may pass (the server not reachable, the login or Mattermost not ready) is
-tried again with backoff. Whatever NATS does, Mattermost's events keep flowing
-(MergedEvents): a NATS error is logged and its side opens again when the bus is back.
+tried again with backoff. A NATS error is logged and its side opens again when the bus is back.
 """
 
 from __future__ import annotations
@@ -1351,7 +1350,7 @@ class NatsPort:
         if not self._subs:
             # A person's events the closing inbox did not read (a first wait cancelled before its
             # stream read them) wait for the next one (#450). Only when the last one closes: the
-            # port has one subscriber at a time (NatsEvents; MergedEvents closes before it opens),
+            # port has one subscriber at a time (NatsEvents),
             # so with two the first one's unread events would go with its queue.
             unread: list[PostEvent | ReactionEvent] = []
             while not q.empty():
@@ -2044,7 +2043,7 @@ class NatsPort:
 
     async def skip(self, event: ChatEvent) -> bool:
         """A Mattermost event that is the bridge's copy, or a person's that comes over NATS
-        or came already (RT-6.42): MergedEvents drops it. So is every event in a guest or the
+        or came already (RT-6.42): the port drops it. So is every event in a guest or the
         lobby switched to NATS but not reachable (plan B piece 12): no fallback to Mattermost."""
         if self._closed_ids:
             where = event.post.channel_id if isinstance(event, PostEvent) else (
@@ -4395,8 +4394,8 @@ class NatsPort:
         # `at` (server time) judges a post read back by the record that covered its time
         # (#438); no approval path passes it, and without it the live rule holds.
         # A bot whose DM the bridge relayed (RT-6.47): its owner is the one the bridge checked
-        # against the owner Mattermost keeps (dmrelay.CheckedOwner, as owners.decide does on
-        # the Mattermost path), never the description alone; '' (foreign) when the bridge names
+        # against the owner Mattermost keeps (dmrelay.CheckedOwner, as the Mattermost path did
+        # before 0.118.0), never the description alone; '' (foreign) when the bridge names
         # none, an older bridge included.
         if user_id in self._relay_descriptions:
             return self._relay_owners.get(user_id, "")

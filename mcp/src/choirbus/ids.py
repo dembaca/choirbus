@@ -1,8 +1,7 @@
 """Ids and names checked before they go into a chat API path (#81).
 
-The shape checks of the adapter's ids and names, kept apart from client.py
-so an entry point checks what an agent or hook passes without the adapter;
-client.py re-exports them."""
+The shape checks of Mattermost's ids and names, so an entry point checks what an agent or
+hook passes before it goes into a record's URL or a call on the port."""
 
 from __future__ import annotations
 

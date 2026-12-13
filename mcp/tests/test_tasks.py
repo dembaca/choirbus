@@ -1017,7 +1017,7 @@ def test_a_http_status_error_names_the_status_and_hides_the_query_and_body(monke
     got = srv._cause_text(exc)
     assert got.startswith("HTTPStatusError 403 Forbidden (POST https://chat.example.org/register/v1/agents)")
     assert "SECRETSECRET" not in got and "?token" not in got
-    assert "registration secret was refused" in got and "MM_REG_SECRET" in got
+    assert "registration secret" not in got  # no registrar hint any more (0.118.0, ADR-032)
 
     # another host or path: no registrar hint, and userinfo and query stay out
     other = httpx.Request("GET", "https://bot:hunter2@chat.example.org/api/v4/posts?k=v")
@@ -1036,7 +1036,7 @@ def test_a_http_status_error_names_the_status_and_hides_the_query_and_body(monke
     req = httpx.Request("POST", "https://reg.example/agents")
     got = srv._cause_text(httpx.HTTPStatusError("x", request=req,
                                                 response=httpx.Response(403, request=req)))
-    assert "registration secret" in got
+    assert "registration secret" not in got
 
 
 def test_a_token_in_the_path_method_or_reason_hides_the_whole_line(monkeypatch):

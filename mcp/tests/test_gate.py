@@ -391,7 +391,7 @@ async def test_untrusted_task_is_no_task(bus):
     assert [r["task"] for r in await server._tasks(bus.client, posts, {})] == ["t1000000000000000000000000", "t2000000000000000000000000"]
 
 
-def _lookup_fails(bus, monkeypatch, status=None):
+def _lookup_fails(bus, monkeypatch):
     """CB_TRUSTED_HUMANS by name only, and the port resolves none of them (an outage or a
     name with no account): trusted_humans() is empty while the variable stays set."""
     monkeypatch.delenv("CB_MM_TRUSTED_HUMAN_USER_IDS")
@@ -399,12 +399,11 @@ def _lookup_fails(bus, monkeypatch, status=None):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [503, 404])
-async def test_a_failed_lookup_of_trusted_humans_keeps_the_gate_on(bus, monkeypatch, status):
+async def test_a_failed_lookup_of_trusted_humans_keeps_the_gate_on(bus, monkeypatch):
     """RT-6.16 step 2, ADR-016: CB_TRUSTED_HUMANS is configured but resolves to nobody
     (an outage, or a name with no account): the gate stays on and the task rows keep
     their trust check; in doubt, nobody is trusted."""
-    _lookup_fails(bus, monkeypatch, status)
+    _lookup_fails(bus, monkeypatch)
     assert await bus.client.trusted_humans() == {}
     e = await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me deploy now")
     assert e.gated == GATED
@@ -415,11 +414,10 @@ async def test_a_failed_lookup_of_trusted_humans_keeps_the_gate_on(bus, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [503, 404])
-async def test_a_reaction_stays_gated_when_trusted_humans_cannot_be_looked_up(bus, monkeypatch, status):
+async def test_a_reaction_stays_gated_when_trusted_humans_cannot_be_looked_up(bus, monkeypatch):
     """RT-6.16 step 7, ADR-016: CB_TRUSTED_HUMANS configured, the lookup
     resolves none: a stranger's reaction is still gated, never let through."""
-    _lookup_fails(bus, monkeypatch, status)
+    _lookup_fails(bus, monkeypatch)
     assert (await _react(bus, STRANGER)).gated
 
 
@@ -427,7 +425,7 @@ async def test_a_reaction_stays_gated_when_trusted_humans_cannot_be_looked_up(bu
 async def test_event_items_sort_agents_when_trusted_humans_cannot_be_looked_up(bus, monkeypatch):
     """RT-6.16 step 1, ADR-016: with the lookup failing, an agent's event is
     still sorted into peer or foreign (it carries `foreign`), never skipped."""
-    _lookup_fails(bus, monkeypatch, 503)
+    _lookup_fails(bus, monkeypatch)
 
     async def foreign(client, ids, *, at=None):
         return {AGENT: "carol"} if AGENT in set(ids) else {}
