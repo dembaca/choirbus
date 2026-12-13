@@ -3381,7 +3381,8 @@ async def wait_for_events(
     coordinator.md). A start with a large backlog may need longer than timeout_sec to
     catch up: then the result is `[]` plus {kind: catching_up, count} (the posts not
     queued yet; 0 while they are still being read), the catch-up goes on in the background and your next call joins it,
-    so call again; nothing is lost (RT-6.2 step 1). Keep timeout_sec below the
+    so call again; nothing is lost (RT-6.2 step 1). A call that has to connect may last up to 5 s
+    even with a shorter timeout_sec, to get through a short backfill. Keep timeout_sec below the
     runtime's background limit (Claude Code: ~120 s) and call it in the
     foreground; a newer call supersedes one still pending, which returns [].
     With an ask waiting on a human in a channel session the result ends with
