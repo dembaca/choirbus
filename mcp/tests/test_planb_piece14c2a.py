@@ -91,13 +91,6 @@ def _bot_less(record: BotRecord | None = None) -> NatsPort:
 
 # --- the helpers ------------------------------------------------------------------------------
 
-async def test_with_a_bot_the_env_id_still_comes_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A session that has not decided to run without a bot keeps the old order: the env id."""
-    port, _ = _port(bot=False)
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
-    assert await identity.self_key(port) == BOT
-
-
 async def test_a_stale_env_id_does_not_split_a_session_decided_without_a_bot(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """Review of #333: once the session has decided to run without a bot, a stale
@@ -117,6 +110,7 @@ async def test_without_a_bot_the_key_is_the_nats_name() -> None:
         assert await lease._user_id(client) == NAME
         me = await identity.self_me(client)
         assert (me.id, me.username) == (NAME, NAME)  # no bridge bot known: the name itself
+    identity.settle(port)
     assert stats.bot_id() == NAME  # the counters and the presence card follow the key
 
 
@@ -221,11 +215,6 @@ async def test_an_unknown_own_key_is_nobodys_own(monkeypatch: pytest.MonkeyPatch
     async def no_circle(user_id: str, *, at: float | None = None) -> None:
         return None
 
-    port, _ = _port(bot=False)  # no bot and no decision: key_now is ''
-    monkeypatch.setattr(port, "_circle4", no_circle)
-    assert identity.key_now(port) == ""
-    assert await port._owner4("") == ""
-    assert await port._linked_name("") == ""
     port = _bot_less()
     monkeypatch.setattr(port, "_circle4", no_circle)
     assert await port._owner4("") == ""  # a known own key does not make '' own either
@@ -241,12 +230,9 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("client.py", "direct_channel_with"): "the Mattermost adapter: a DM channel is the bot's",
     ("client.py", "add_reaction"): "the Mattermost adapter: a reaction is the bot's",
     ("client.py", "join_channel"): "the Mattermost adapter: the bot joins a channel",
-    ("identity.py", "self_key"): "with a bot: its id when neither the session nor the env names it",
-    ("identity.py", "self_me"): "with a bot: users/me as before",
     ("attest.py", "start"): "the registrar's attestation of the bot (needs its token)",
     ("lease.py", "_crown_taken"): "the crown_taken post of Mattermost's election (no NATS home)",
     ("login_notice.py", "*"): "the login approval's DM and ask: piece 14c-3",
-    ("server.py", "bus_info"): "with a bot: users/me as before",
     ("server.py", "get_me"): "the get_me tool's raw=true: users/me as is",
 }
 

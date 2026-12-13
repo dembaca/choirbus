@@ -420,14 +420,11 @@ def test_a_nats_home_with_login_and_url_wraps_the_adapter_inside_remembered(
     assert compose.nats_port_of(client) is port
 
 
-async def test_the_event_source_is_merged_only_with_a_nats_home() -> None:
+async def test_the_event_source_is_the_nats_events_alone() -> None:
+    """ADR-032: no Mattermost WebSocket merges into the events; the NATS side is the source."""
     port, inner, _ = make()
-    merged = compose.event_source(compose.Remembered(port))  # type: ignore[arg-type]
-    assert isinstance(merged, MergedEvents)
-    from choirbus.mattermost_ws import MattermostEvents
-
-    plain = compose.event_source(compose.Remembered(inner))  # type: ignore[arg-type]
-    assert isinstance(plain, MattermostEvents)
+    source = compose.event_source(compose.Remembered(port))  # type: ignore[arg-type]
+    assert isinstance(source, NatsEvents)
 
 
 async def test_a_missing_login_fails_the_home_and_never_falls_back(
@@ -2229,8 +2226,8 @@ async def test_the_presence_states_the_dm_lane_and_only_a_true_counts() -> None:
 
 async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.47: with a bot of its own a session DMs on Mattermost; without one the bridge sends
-    with the agent's own bot, and the answer names the recipient's username."""
+    """RT-6.47: no session has a bot of its own, so the bridge sends with the agent's own bot,
+    and the answer names the recipient's username."""
     from choirbus import requests
 
     sent: list[dict[str, Any]] = []
@@ -2241,8 +2238,6 @@ async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
 
     monkeypatch.setattr(requests, "request", fake_request)
     port, _, _ = make()
-    assert await port.dm_relay("bob-bot", "hello", props={"x_k": 1}) == ""  # it has a bot
-    assert sent == []
     assert await port.dm_relay("@Bob-Bot", "hello", props={"x_k": 1, "y_nope": 2}) == "bob-bot"
     # the bridge's payload is exactly {"to", "text", "props"}: it refuses any other key (#461)
     assert sent == [{"kind": "dm", "to": "bob-bot", "text": "hello", "props": {"x_k": 1}}]
