@@ -3448,12 +3448,15 @@ def _note_heard(events: list[Any], items: list[dict[str, Any]], *, pushed: bool 
 def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> bool:
     """Whether a trusted human's unsigned answer, a reply or a reaction (a console answer v1 is
     one too), is one that approves nothing: the host pins (ADR-024, RT-6.52) and the thread
-    holds an open ask for an approval. A refusal (👎) and a remark need no signature, and a
-    question (RT-6.25) is of the class `approach`, which words still answer."""
+    holds an open ask for an approval. A plain refusal (👎 on an ask with no answers of its own)
+    and a remark need no signature, and a question (RT-6.25) is of the class `approach`, which
+    words still answer. On an ask with answers 👎 picks the second one, which the ask records as
+    what it approved: it is signed like any answer."""
     if not trust.pinned():
         return False
-    if kind == "reaction" and (item.get("answer") == "no" or not (item.get("answer") or item.get("choice"))):
-        return False
+    if kind == "reaction" and (not (item.get("answer") or item.get("choice"))
+                               or (item.get("answer") == "no" and not item.get("chosen"))):
+        return False  # a remark, or a plain 👎 (on a two-answer ask 👎 picks the second answer: signed)
     return asks.approval_open(uid, root, thread=kind != "reaction")
 
 

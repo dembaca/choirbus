@@ -135,6 +135,29 @@ def test_a_folder_others_can_write_is_refused(folder: Path) -> None:
         folder.chmod(0o700)
 
 
+def test_a_folder_nobody_may_search_trusts_nobody_and_does_not_crash(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write(folder, _file([_pin()]))
+    folder.chmod(0)
+    try:
+        st = trust.load()
+        assert st.pinned and "cannot be read" in st.problem and st.trusted(NOW) == {}
+        monkeypatch.setenv("CORRAL_SANDBOX", "1")  # a path the sandbox was not granted: as unpinned, as before
+        assert trust.load() == trust.State(hidden=True)
+    finally:
+        folder.chmod(0o700)
+
+
+def test_a_folder_that_became_writable_later_is_read_again(folder: Path) -> None:
+    _write(folder, _file([_pin()]))
+    assert trust.trusted(NOW) == {"u2": "bob"}
+    folder.chmod(0o770)
+    try:
+        assert trust.trusted(NOW) == {} and "writable by group or others" in trust.load().problem
+    finally:
+        folder.chmod(0o700)
+    assert trust.trusted(NOW) == {"u2": "bob"}
+
+
 def test_a_change_at_the_terminal_is_read_at_the_next_look(folder: Path) -> None:
     _write(folder, _file([_pin("u2", "bob")]))
     assert trust.trusted(NOW) == {"u2": "bob"}
@@ -211,7 +234,8 @@ def _ask(uid: str, post_id: str, **kw: Any) -> None:
     ("post", {}, True),                                    # a reply in an approval ask's thread
     ("reaction", {"answer": "yes"}, True),                 # 👍
     ("reaction", {"choice": 2}, True),                     # a keycap
-    ("reaction", {"answer": "no"}, False),                 # a refusal needs no signature
+    ("reaction", {"answer": "no"}, False),                 # a plain refusal needs no signature
+    ("reaction", {"answer": "no", "chosen": "no, ask @x"}, True),  # on a two-answer ask 👎 picks an answer
     ("reaction", {}, False),                               # a remark answers nothing
 ])
 def test_an_unsigned_answer_to_an_approval_counts_nothing_on_a_pinned_host(
