@@ -60,7 +60,7 @@ HOW = ("ask your operator for the TXT record at _choirbus.<the console's host>, 
        "(two, comma-separated, during a rotation) and restart; never the computed value. An "
        "agent proposes no such change: it tells its human")
 # CB_SETTINGS_URL's notice at every start, its last release (ADR-028 point 1)
-OLD_URL_NOTE = (f"{URL_ENV} is read only until 0.115.0, which removes it: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) "
+OLD_URL_NOTE = (f"{URL_ENV} is still read and a later release removes it: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) "
                 "in your own shell, or set CB_JOIN_URL (ADR-028)")
 # the start notice under tls-only, at every start (ADR-028 point 2)
 TLS_ONLY_NOTE = ("the settings from {console} are not checked against a fingerprint, by the "

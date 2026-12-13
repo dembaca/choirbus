@@ -197,8 +197,38 @@ async def test_the_awaited_taker_owes_the_eyes_in_the_window_without_a_crown(cha
     assert chat.reacted == [(PID, SEEN)]
 
 
+DM_FROM = "alice" + "a" * 20  # a NATS agent's name
+DM_ID = "n1:@dm:41"
+
+
+async def test_a_dm_from_a_nats_agent_gets_its_eyes(chat):
+    """#890 (RT-6.12 step 7): a DM from a NATS agent is owed its 👀 by the addressee (the reaction
+    goes on the DM lane); ⏳ at once while a turn runs, as for any post."""
+    life.turn(True)
+    await receipt.arrived(chat, _post("please look", user=DM_FROM, pid=DM_ID, channel_id=""), ME, False,
+                          False, "dm", True)
+    await _settle()
+    assert chat.reacted == [(DM_ID, WAITS)]
+    life.turn(False)
+    receipt.delivered([DM_ID])
+    await _settle()
+    assert chat.reacted == [(DM_ID, WAITS), (DM_ID, SEEN)]
+
+
+async def test_a_dm_without_a_nats_route_owes_nothing(chat):
+    """#890: a DM of a Mattermost bot (relayed, its sender no NATS name) or a group DM (no NATS
+    id) has no way to carry the reaction back: nothing is owed, no failed call is counted."""
+    await receipt.arrived(chat, _post("hi", user="b" * 26, pid=DM_ID, channel_id=""), ME, False,
+                          False, "dm", True)
+    await receipt.arrived(chat, _post("hi", user=DM_FROM, pid="g" * 26, channel_id=""), ME, False,
+                          False, "dm", True)
+    receipt.delivered([DM_ID, "g" * 26])
+    await _settle()
+    assert chat.reacted == [] and receipt.info()["owed"] == 0
+
+
 async def test_a_dm_and_an_fyi_in_the_own_thread_owe_nothing(chat):
-    """5a, 5c: a DM's reaction is refused over NATS; an fyi post wakes only whom it names."""
+    """5c: an fyi post wakes only whom it names."""
     await receipt.arrived(chat, _post("@agent-me hi"), ME, False, False, "dm")
     await receipt.arrived(chat, _post("ACK on it", pid="q" * 26, root_id="r" * 26, kind="ack",
                                       props={"a2a": {"kind": "ACK", "intent": "fyi"}}), ME, False, True)
@@ -563,6 +593,17 @@ async def test_an_unresolved_trusted_list_still_starts_no_watch_for_an_untrusted
     assert receipt.due() == 0
 
 
+# --- #893: a broadcast is receipted by each agent it wakes ---------------------------------
+
+async def test_a_broadcast_gets_a_receipt_from_each_agent_it_wakes(chat):
+    """#893 (RT-6.12 step 7): `@channel`, `@here`, `@all` and a post `to all` wake every agent of
+    the home (wake_reason), so the agent owes its 👀 for it, as for a mention."""
+    await receipt.arrived(chat, _post("@channel standup now"), ME, False, False, receipt.BROADCAST)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [(PID, SEEN)]
+
+
 # --- #891: owed receipts survive a restart (RT-6.12 step 7, RT-6.2 step 9) ----------------
 
 async def test_owed_receipts_are_kept_and_given_back_after_a_restart(chat, monkeypatch):
@@ -673,3 +714,17 @@ async def test_the_sweep_does_nothing_without_pushes_or_outside_a_turn(chat, mon
     receipt.sweep()
     await _settle()
     assert chat.reacted == seen
+
+
+async def test_a_broadcast_in_the_lobby_or_gated_gets_no_receipt(chat):
+    """#893 review: `@channel` wakes the lobby's agents too, but only the home's agents receipt it
+    (in the lobby every project's agent would answer), and a gated broadcast wakes nobody."""
+    await receipt.arrived(chat, _post("@channel standup now", channel_id="l" * 26), ME, False, False,
+                          receipt.BROADCAST)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [] and receipt.info()["owed"] == 0
+    await receipt.arrived(chat, _post("@channel standup now"), ME, True, False, receipt.BROADCAST)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [] and receipt.info()["owed"] == 0

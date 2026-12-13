@@ -75,6 +75,7 @@ REACH_CACHE_SEC = 5.0               # /healthz asks NATS at most this often
 # step 14), the console's two writes to the bus, and a person's act on their
 # own homes, which the login service makes (RT-6.50)
 HOMES_PATH = "/v1/homes"
+MY_AGENTS_PATH = "/v1/my-agents"
 HOMES_ACT_PATH = "/v1/homes/act"
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer", HOMES_ACT_PATH)
 ANSWER_PATH = "/v1/asks/answer"
@@ -154,7 +155,8 @@ class Console:
                                       Awaitable[httpd.Response]]] = {
             "/v1/notices/confirm": self._confirm_notice, ANSWER_PATH: self._answer,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
-            HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act}
+            HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
+            MY_AGENTS_PATH: self._my_agents}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
         # the Homes page's calls to the login service as the person (RT-6.50); off
         # without its address
@@ -528,6 +530,32 @@ class Console:
         doc = answer.doc
         if answer.status == 200 and isinstance(doc, dict):
             doc["join"] = self._home_joins(doc.get("owned"), person.username)
+        return httpd.Response.json(doc, answer.status, API_HEADERS)
+
+    async def _my_agents(self, query: dict[str, str],
+                         headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/my-agents` (RT-6.50 step 10, #927): the person's own agents that hold a
+        credential now, as the login service lists them for her token: only name, home and
+        last credential of each, whatever else the answer holds. The page is open to a person
+        outside the operators group; the filter is the login service's, never a parameter."""
+        got = await self._as_person(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        _person, access = got
+        assert self.directory is not None
+        try:
+            answer = await self.directory.my_agents(access)
+        except homes.Unreachable as exc:
+            log.warning("console my agents: %s", exc)
+            return httpd.Response.json({"error": "the login service did not answer"}, 502,
+                                       API_HEADERS)
+        doc: Any = answer.doc
+        if answer.status == 200:
+            rows = doc.get("agents") if isinstance(doc, dict) else None
+            doc = {"agents": [
+                {"name": r["name"], "home": r.get("home", ""), "last_login": r.get("last_login", 0)}
+                for r in (rows if isinstance(rows, list) else [])
+                if isinstance(r, dict) and isinstance(r.get("name"), str)]}
         return httpd.Response.json(doc, answer.status, API_HEADERS)
 
     def _home_joins(self, owned: Any, username: str) -> dict[str, Any]:
