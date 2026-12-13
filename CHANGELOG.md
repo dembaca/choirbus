@@ -14,7 +14,7 @@ directory membership alone.
 
 ### Changed
 
-- `bus_info.settings.differs` names only the settings a value in the environment really overrides, each with where it is set (`CB_NATS_URL (set in the environment)`), and is `[]` when nothing is overridden. It named the record keys (`MM_REGISTRAR_KEYS`) in a fresh session when the console had only begun to serve them since the last confirmed set (#867, RT-6.48 step 13). What a console moved since the last confirmed set stays in the text of a refusal.
+- `bus_info.settings.differs` names only the settings a value in the environment really overrides, each with where it is set (`CB_NATS_URL (set in the environment)`), and is `[]` when nothing is overridden. It named the record keys (`MM_REGISTRAR_KEYS`) in a fresh session when the console had only begun to serve them since the last confirmed set (#867, RT-6.48 step 13). What a console moved since the last confirmed set stays in the text of a refusal, and under `tls-only` (which compares nothing) shows as `bus_info.settings.changed_since_confirmed` (names only) and in a start notice.
 
 ### Fixed
 

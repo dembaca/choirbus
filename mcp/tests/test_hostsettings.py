@@ -355,6 +355,31 @@ def test_a_value_set_in_the_environment_that_the_console_serves_otherwise_is_an_
     assert quiet.differs == ()  # the console serves none for it: nothing is overridden
 
 
+def test_under_tls_only_a_console_that_moved_since_the_confirmed_set_is_shown(store):
+    """#867 review: tls-only compares nothing and the set confirmed now replaces the old one, so
+    what moved shows in bus_info (names only, no values) and in a start notice."""
+    assert run(given("tls-only"), store, answering()).reason == ""
+    moved = dict(ALL, CB_NATS_URL="tls://elsewhere.example.org:4222")
+    state = run(given("tls-only"), store, answering(body(moved)))
+    assert state.reason == "" and state.moved == ("CB_NATS_URL",)
+    info = hostsettings.info()
+    assert info["changed_since_confirmed"] == ["CB_NATS_URL"] and "elsewhere" not in json.dumps(info)
+    assert any("CB_NATS_URL of the console's settings changed" in n for n in state.notices)
+
+
+def test_with_a_fingerprint_a_moved_console_is_not_a_second_signal(store):
+    assert run(given(), store, answering()).reason == ""
+    moved = dict(ALL, CB_NATS_URL="tls://elsewhere.example.org:4222")
+    assert run(given(served.fingerprint(moved)), store, answering(body(moved))).reason == ""
+    assert "changed_since_confirmed" not in hostsettings.info()
+
+
+def test_a_control_character_in_hand_set_keys_leaves_the_mismatch_reason_as_it_is(store):
+    env = given("0" * 64, CB_RECORD_SIGNERS="kid.key\x01")
+    state = run(env, store, answering())
+    assert "do not match the fingerprint" in state.reason and state.differs == ()
+
+
 def test_changed_names_the_five_that_moved_since_the_last_start_and_bus_info_shows_it(store, monkeypatch):
     from choirbus import server
 

@@ -231,7 +231,11 @@ def _overrides(values: Mapping[str, str], env: Mapping[str, str]) -> tuple[str, 
         except config.EnvConflict:  # an old name set alone: the settings' own start refuses it, not this look
             continue
         console = values.get(name, "")
-        if hand and console and _canon(name, hand) != _canon(name, console):
+        try:
+            moved = bool(hand and console and _canon(name, hand) != _canon(name, console))
+        except served.Refused:  # a control character in the hand-set keys: its use refuses it, not this look
+            continue
+        if moved:
             out.append(f"{host} (set in the environment)")
     return tuple(out)
 
@@ -509,6 +513,9 @@ def _follow(state: State, env: MutableMapping[str, str], store: keystore.HostFil
     if state.fingerprint_source == "tls-only":  # at every start, also one that stays off
         where = "your own setting" if state.tls_from == "hand" else (state.dns or {}).get("name", "DNS")
         state.notices += (TLS_ONLY_NOTE.format(console=served.shown(state.console), where=where),)
+        if state.moved:  # nothing is compared here, and the set confirmed now replaces the old one (#867)
+            state.notices += (f"{', '.join(state.moved)} of the console's settings changed since the last "
+                              "confirmed set, and tls-only compares nothing",)
     return state
 
 
@@ -580,6 +587,8 @@ def info() -> dict[str, Any]:
                            "computed": s.computed or None, "given": list(s.given),
                            "differs": None if s.differs is None else list(s.differs),
                            "changed": list(s.changed), "pin": s.pin or None}
+    if s.fingerprint_source == "tls-only" and s.moved:  # names only; with a fingerprint a matching change is the operator's
+        out["changed_since_confirmed"] = list(s.moved)
     if s.dns is not None:
         out["dns"] = s.dns
     if s.notices:
