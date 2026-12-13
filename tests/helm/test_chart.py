@@ -94,7 +94,7 @@ def test_no_seed_or_token_value_in_the_output():
 
 
 def test_required_values_name_what_is_missing():
-    err = fails(values=None, *("--set", "secretMounts.initImage=x"))
+    err = fails("--set", "secretMounts.initImage=x", "--set", "nats.bundled=false", values=None)
     assert "auth.natsUrl" in err
 
 
@@ -121,3 +121,68 @@ def test_admin_api_needs_its_certificate():
     env = auth_env(docs)
     assert env["CB_AUTH_ADMIN_LISTEN_ADDR"] == ":8443"
     assert env["CB_AUTH_ADMIN_TLS_CERT_FILE"].endswith("admin-tls.crt")
+
+
+# --- the bundled NATS (slice 2) ---------------------------------------------------------
+
+
+def nats_conf(*extra: str) -> str:
+    return of_kind(render(*extra), "ConfigMap")["data"]["nats-server.conf"]
+
+
+def test_chart_copy_of_the_nats_example_is_the_example():
+    copy = (CHART / "files" / "nats-server.example.conf").read_text()
+    assert copy == (ROOT / "services" / "auth" / "nats-server.example.conf").read_text()
+
+
+def test_nats_conf_has_no_placeholder_left():
+    conf = nats_conf()
+    live = [ln for ln in conf.splitlines() if not ln.lstrip().startswith("#")]
+    assert not [ln for ln in live if re.search(r"<[A-Z_]+>", ln)]
+    assert yaml.safe_load(LINT_VALUES.read_text())["nats"]["keys"]["serviceUser"] in conf
+    assert 'max_connections: 2000' in conf and "max_file_store: 8GB" in conf
+
+
+def test_metrics_user_left_out_when_unset_and_kept_when_set():
+    conf = nats_conf()
+    live = "\n".join(ln for ln in conf.splitlines() if not ln.lstrip().startswith("#"))
+    assert "deliver.metrics.presence" not in live
+    assert re.search(r'auth_users: \[ "U\w+", "U\w+" \]', live)
+    key = "UE" + "E" * 54
+    conf = nats_conf("--set", f"nats.keys.metricsUser={key}")
+    assert conf.count(key) == 2 and "deliver.metrics.presence" in conf
+
+
+def test_nats_is_a_statefulset_with_a_claim_and_no_root():
+    docs = render()
+    s = of_kind(docs, "StatefulSet")
+    assert s["spec"]["replicas"] == 1
+    assert s["spec"]["volumeClaimTemplates"][0]["metadata"]["name"] == "data"
+    assert s["spec"]["template"]["spec"]["securityContext"]["runAsNonRoot"] is True
+    assert "@sha256:" in s["spec"]["template"]["spec"]["containers"][0]["image"]
+
+
+def test_no_nats_when_not_bundled():
+    docs = render("--set", "nats.bundled=false")
+    assert not [d for d in docs if d["kind"] in ("StatefulSet", "ConfigMap")]
+
+
+def test_login_service_restarts_after_a_changed_nats_config():
+    def hash_of(*extra):
+        d = of_kind(render(*extra), "Deployment")
+        return d["spec"]["template"]["metadata"]["annotations"]["checksum/nats-config"]
+    assert hash_of() != hash_of("--set", "nats.limits.maxConnections=10")
+
+
+def test_reloader_replaces_the_restart():
+    docs = render("--set", "nats.reloaderImage=example.invalid/r@sha256:" + "0" * 64)
+    s = of_kind(docs, "StatefulSet")["spec"]["template"]
+    assert s["spec"]["shareProcessNamespace"] is True
+    assert [c["name"] for c in s["spec"]["containers"]] == ["nats", "reloader"]
+    assert "annotations" not in s["metadata"]
+
+
+def test_external_service_keeps_the_client_address():
+    docs = render("--set", "nats.expose.type=LoadBalancer")
+    ext = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"].endswith("-external")]
+    assert ext[0]["spec"]["externalTrafficPolicy"] == "Local"

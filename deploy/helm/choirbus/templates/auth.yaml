@@ -58,6 +58,11 @@ spec:
   template:
     metadata:
       labels: {{- include "choirbus.labels" $c | nindent 8 }}
+      {{- if .Values.nats.bundled }}
+      annotations:
+        # A changed NATS configuration restarts the login service after it (ADR-033, point 5).
+        checksum/nats-config: {{ include (print $.Template.BasePath "/nats.yaml") . | sha256sum }}
+      {{- end }}
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
