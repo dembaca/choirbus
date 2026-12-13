@@ -126,6 +126,23 @@ def _open(mm: str = "8xqk3b1zwtrd5mfy6nqpe4hc1o", **kw: Any) -> OpenAsk:
                        "asked": 1764061200, "answers": ("go", "no-go")} | CARD | kw))
 
 
+def test_a_full_non_ascii_card_sheds_one_text_at_a_time_never_all_four() -> None:
+    """#308: non-ASCII escapes to up to six bytes a character, so a full card exceeds the record;
+    the newest ask loses its largest text as encoded, one at a time, marked `cut`, and the rest of
+    the card stays (the old step dropped all four texts)."""
+    ae = "ä" * 900
+    ask = _open(context=ae, recommendation=ae, decision="ö" * 400, where="ü" * 200, answers=("jä", "nö"))
+    body = encode_ask_record([ask], 1764061800)
+    assert len(body) <= natsbus.ASK_BODY_MAX
+    (shown,) = decode_ask_record(body).asks
+    kept = [t for t in (shown.context, shown.recommendation, shown.decision, shown.where) if t]
+    assert shown.cut and 0 < len(kept) < 4
+    assert shown.answers == ("jä", "nö")  # answers go only after every text
+    ascii_ask = _open(context="a" * 900, recommendation="b" * 900, decision="c" * 400, where="w" * 200)
+    (plain,) = decode_ask_record(encode_ask_record([ascii_ask], 1764061800)).asks
+    assert not plain.cut and plain.context == "a" * 900
+
+
 def test_the_card_hash_is_the_same_for_the_session_and_the_console() -> None:
     """RT-6.11 step 8: the console hashes the ask it decoded from the record, the session its own:
     one canonical form (protocol.md: sorted keys, no spaces, UTF-8), the same 64 hex characters."""
@@ -186,7 +203,8 @@ def test_a_card_the_record_cuts_is_marked_cut() -> None:
     newer = _open(mm="3hq9t1c6pzbuxk8e7wj2r5dn4a", context=big, recommendation=big, decision=big[:399], asked=2)
     body = encode_ask_record([older, newer], 1764061800)
     got = {a.mm: a for a in decode_ask_record(body).asks}
-    assert got[newer.mm].cut and not got[newer.mm].decision  # its texts were shed
+    assert got[newer.mm].cut and not got[newer.mm].context  # its largest text was shed
+    assert len(body) <= natsbus.ASK_BODY_MAX
     assert record_cuts(body) == {a.mm for a in got.values() if a.cut} and newer.mm in record_cuts(body)
     assert record_cuts(b"not json") == frozenset() and record_cuts(b"[]") == frozenset()
     (plain,) = decode_ask_record(encode_ask_record([_open()], 1764061800)).asks

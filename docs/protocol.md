@@ -682,8 +682,9 @@ break only in `context`, `recommendation` and `decision`) and are normalised as 
 leaves them (spaces collapsed, ends trimmed, no whitespace-only text); a reader refuses
 the record of an ask with a text that is not. One ask with every
 part at its bound fits the record in ASCII; when the record would not fit,
-the encoder drops the newest asks' texts first, then their answers, and only
-then the newest asks, counted in `more`. The console server hands the card
+the encoder drops the newest ask's largest text as encoded (non-ASCII text
+escapes to up to six bytes a character), one text at a time and each time marking the ask
+`cut`, then its answers, and only then the newest asks, counted in `more`. The console server hands the card
 only to the asked human and to the people the asking agent trusts (its
 attestation names them as owner or trusted, "for me" or "may answer");
 everyone else gets the title alone

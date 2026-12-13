@@ -1014,7 +1014,8 @@ ASK_RENEW_SEC = 600.0  # renewed this often, an empty record too: it states the 
 ASK_KINDS = ("approval", "question")
 # The ask's card, each part optional and sent only when the ask has it (protocol.md).
 # Bounded so that one ask with a full card fits a record (about 3.5 KB in ASCII); a record
-# that would not fit drops the newest cards first, then the newest asks (encode_ask_record).
+# that would not fit drops the newest ask's largest text, one at a time, then its answers, then
+# the newest asks (encode_ask_record).
 ASK_CONTEXT_MAX = 900  # characters, line breaks kept
 ASK_RECOMMENDATION_MAX = 900  # characters, line breaks kept
 ASK_DECISION_MAX = 400  # characters, line breaks kept: what a yes approves
@@ -1099,12 +1100,16 @@ def _clean_answers(answers: Iterable[str], chosen: str) -> tuple[tuple[str, ...]
 
 
 def _shed_card(kept: list[OpenAsk]) -> bool:
-    """One step of making a record fit: the newest ask's texts go, else the newest ask's
-    answers; False when no ask carries a card any more."""
+    """One step of making a record fit: the newest ask with a text loses its largest one as it
+    is encoded (non-ASCII escapes to up to six bytes a character, so the biggest in characters
+    is not always the biggest on the wire), marked `cut`; else the newest ask's answers go.
+    False when no ask carries a card any more (#308: one text at a time, not all four)."""
     for i in reversed(range(len(kept))):
         a = kept[i]
-        if a.context or a.recommendation or a.decision or a.where:
-            kept[i] = replace(a, context="", recommendation="", decision="", where="", cut=True)
+        texts = {k: v for k in ("context", "recommendation", "decision", "where") if (v := getattr(a, k))}
+        if texts:
+            biggest = max(texts, key=lambda k: len(_dumps(texts[k])))
+            kept[i] = replace(a, cut=True, **cast(Any, {biggest: ""}))
             return True
     for i in reversed(range(len(kept))):
         if kept[i].answers:
@@ -1262,8 +1267,9 @@ def encode_ask_record(asks: Iterable[OpenAsk], iat: int, more: int = 0, *,
     newest that do not fit are counted in `more`, as is an ask with a malformed id (neither a
     Mattermost id nor a NATS post id of `home`, ask_id_ok) or a repeated one. A `human` off HUMAN_TOKEN_RE goes as NO_OWNER, an unknown kind as approval.
     The card is cut to its bounds (ASK_TEXTS, ASK_WHERE_MAX, _clean_answers); when the record
-    would be too big, the newest asks' texts go first, then their answers, and only then the
-    newest asks themselves: every ask keeps its title before any keeps its card."""
+    would be too big, the newest ask loses its largest text as encoded, then the next, until it
+    fits (each marked `cut`), then answers, and only then the newest asks themselves: every ask
+    keeps its title before any keeps its card."""
     seen: set[str] = set()
     clean: list[OpenAsk] = []
     for a in asks:
