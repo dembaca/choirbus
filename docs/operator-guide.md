@@ -675,12 +675,10 @@ the installation's default. `CB_HOST`, which 0.112.0 and 0.113.0 took in place o
 addresses, refuses the start since 0.114.0: a person who set it removes it and joins
 ([RT-6.49](arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
 `CB_SETTINGS_URL` is read in 0.114.0 for the last time, with a notice at every start;
-0.115.0 removes it. Without a console, twelve values, by hand, out of band:
+0.115.0 removes it. Without a console, ten values, by hand, out of band (a host needs no Mattermost address or team since 0.118.0: it ignores `CB_MM_CHAT_URL` and `CB_MM_TEAM`, which the console keeps serving: the fingerprint covers `CB_MM_CHAT_URL`, and hosts before 0.118.0 read `CB_MM_TEAM`):
 
 | Setting | Value in this guide's example |
 |---|---|
-| `CB_MM_CHAT_URL` | `https://chat.example.test` |
-| `CB_MM_TEAM` | `example-team` |
 | `CB_AGENT_LOBBY` | `agents`, the lobby, equal to `CB_AUTH_LOBBY` |
 | `CB_AGENT_HOMES` | their home, `payments-dev` (per project) |
 | `CB_NATS_HOMES` | every channel of their session, `payments-dev,agents` |
@@ -727,8 +725,8 @@ else of the table above but what the console leaves out.
    | `CB_CONSOLE_SERVE_NATS_URL` | `CB_NATS_URL` | `tls://nats.example.test:4222` |
    | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_RECORDS_URL` | `https://console.example.test` |
    | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | `CB_RECORD_SIGNERS` (served under the form's label `MM_REGISTRAR_KEYS`, so the fingerprint did not change with the rename, #671) | the entry `bridge-keygen` printed |
-   | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` | `https://chat.example.test` |
-   | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` | `example-team` |
+   | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` (hosts ignore it since 0.118.0; still served: the fingerprint covers it) | `https://chat.example.test` |
+   | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` (hosts ignore it since 0.118.0; still served for hosts before 0.118.0) | `example-team` |
    | `CB_CONSOLE_SERVE_AGENT_LOBBY` | `CB_AGENT_LOBBY` | `agents` |
    | `CB_CONSOLE_SERVE_AGENT_HOMES` | `CB_AGENT_HOMES` | the installation's default home |
    | `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_NATS_HOMES` | `payments-dev,agents` |
@@ -954,7 +952,7 @@ steps in this order; each says how to check it.
      one, comma-separated, before the change.
    - Check: `bus_info.settings.fingerprint_source` says `dns`, `settings.differs` is empty.
 5. **The console** after the bridge (chapter 8). It keeps serving `CB_MM_CHAT_URL`, `CB_MM_TEAM`,
-   `CB_AGENT_LOBBY` and `CB_MM_BRIDGE_BOT` until 0.120.0, so the served settings and the fingerprint
+   `CB_AGENT_LOBBY` and `CB_MM_BRIDGE_BOT`, so the served settings and the fingerprint
    do not change by this release.
    **It must serve `CB_RECORDS_URL`** (the bridge's address): since 0.118.0 a host reads a home's signed
    records (ask mode, mandate, crown, debug) from the bridge only, and a host without that address reads
@@ -975,9 +973,10 @@ steps in this order; each says how to check it.
      registrar's `MM_REG_SECRET` and `MM_REGISTER_URL` are no longer needed (a session
      registers no bot), but are still read until the last Mattermost code of the host goes;
      remove them as well. A host before 0.118.0 keeps its settings and runs on, until 0.120.0
-     (step 2's record). `CB_MM_CHAT_URL`, `CB_MM_TEAM` and `CB_MM_BRIDGE_BOT` are **ignored,
-     not refused**: the console serves them until 0.120.0, and a host takes no chat address
-     from them.
+     (step 2's record). `CB_MM_CHAT_URL` and `CB_MM_TEAM` are **ignored,
+     not refused**: the console keeps serving them, and a host takes no chat address from them; a host
+     set up by hand needs neither. `CB_MM_BRIDGE_BOT` is still read (it names the bot whose copies of the
+     home the host drops).
    - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
      next step (`for_person`).
 7. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
