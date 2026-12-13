@@ -16,7 +16,7 @@ def _file(tmp_path, pid):
 def test_stop_listener_ends_a_listener_and_closes_the_window(monkeypatch, tmp_path):
     monkeypatch.setattr(session_file, "state_dir", lambda: tmp_path)
     script = tmp_path / "choirbus-listen.sh"
-    script.write_text("#!/bin/sh\nsleep 30\n")
+    script.write_text("#!/bin/sh\ntrap 'exit 1' TERM\nsleep 30 & wait\n")
     script.chmod(0o755)
     proc = subprocess.Popen([str(script)])
     f = _file(tmp_path, proc.pid)

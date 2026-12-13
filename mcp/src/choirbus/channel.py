@@ -36,7 +36,6 @@ import os
 import re
 import secrets
 import signal
-import subprocess
 import time
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from pathlib import Path
@@ -191,10 +190,9 @@ def stop_listener(user_id: str) -> None:
 
 def _is_listener(pid: int) -> bool:
     try:
-        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
+        return any(os.path.basename(a) == "choirbus-listen.sh" for a in _argv(pid))
+    except Exception:  # noqa: BLE001 — unreadable: not signalled
         return False
-    return "choirbus-listen.sh" in out.stdout
 
 
 def confirmed(user_id: str) -> bool:
