@@ -214,9 +214,10 @@ def _told_gone(run: runner.Run) -> bool:
 
 
 def _coord_run(args: argparse.Namespace) -> int:
-    """`coord-run`: the report, and exit 1 when not one take-over was measured, the
-    stub did not know a call, two sessions held the crown at once, or (`--no-bot`) a
-    request reached the stub (a slow take-over is a finding, not a broken rig)."""
+    """`coord-run`: the report, and exit 1 when a hard stop was not taken over (none, or
+    fewer take-overs than stops), the stub did not know a call, two sessions held the crown
+    at once, or (`--no-bot`) a request reached the stub. A slow take-over is a finding, not
+    a broken rig: ADR-014's 30 s at p95 is reported (`takeover_p95`), never an exit code."""
     from . import coord
 
     try:
@@ -245,6 +246,11 @@ def _coord_run(args: argparse.Namespace) -> int:
     if not run.takeovers:
         print(f"bus-testrig: no take-over was measured ({len(run.stops)} stop(s)); "
               f"{run.closed or 'see notes'}", file=sys.stderr)
+        return EXIT_BAD_RUN
+    if len(run.takeovers) < len(run.stops):  # #822: a hard stop nobody took over is a failed run
+        missed = len(run.stops) - len(run.takeovers)
+        print(f"bus-testrig: {missed} of {len(run.stops)} hard stop(s) were not taken over "
+              f"within the deadline; {run.closed or 'see notes'}", file=sys.stderr)
         return EXIT_BAD_RUN
     return EXIT_OK
 
