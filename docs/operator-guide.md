@@ -80,9 +80,10 @@ public keys and file paths only. A test starts a server from it, so it does not 
    32 messages per subject (`<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`,
    so one subject per sender and home, the oldest of that subject discarded first),
    8 KiB per message and 256 MiB in all; a stream that keeps more or longer is refused.
-   **Watch its size** (`nats stream info TRUST`, above about 75 % of 256 MiB look at who
-   publishes): when it is full the oldest message of the whole stream goes, and a member of
-   many homes could push out another owner's removal that an absent host has not read yet;
+   **Watch its size**: the login service logs `the trust stream is over three quarters full`
+   (at most every five minutes, at an agent's login); then look at `nats stream info TRUST`
+   and at who publishes. When it is full the oldest message of the whole stream goes, and the members
+   together could push out another owner's removal that an absent host has not read yet;
    with 32 messages of 8 KiB a sender and home fill 256 KiB, so about a thousand of them
    would be needed.
    Its four rights in the example (`$JS.API.STREAM.CREATE.TRUST`, `.INFO.TRUST`,
