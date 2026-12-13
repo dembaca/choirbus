@@ -4,8 +4,8 @@ vi.mock("./passkey", () => ({
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
 }))
 
-import { envelope, inviteEnvelope, ownerKeyEnvelope, randomCode, spaced } from "./build"
-import { deriveCodeKey, loads, parse, unb64u, verifyOwnerKeyMac, type Bytes, type Json } from "./signedobj"
+import { acceptEnvelope, envelope, inviteEnvelope, ownerKeyEnvelope, randomCode, removalEnvelope, renewalEnvelope, spaced, text, withdrawalEnvelope } from "./build"
+import { deriveCodeKey, digest, loads, parse, unb64u, verifyEd25519, verifyOwnerKeyMac, type Bytes, type Json } from "./signedobj"
 
 const KEY = { cred: "Y3JlZA", pub: "cHVi", alg: "ES256" as const, label: "laptop" }
 const dec = (raw: Bytes) => loads(raw) as { object: string; proofs: Record<string, Json> }
@@ -46,5 +46,46 @@ describe("RT-6.52 the page's objects", () => {
     await expect(inviteEnvelope({ ...base, homes: [] })).rejects.toThrow()
     await expect(inviteEnvelope({ ...base, days: 91 })).rejects.toThrow()
     expect(() => envelope({ a: "x".repeat(9000) }, {})).toThrow()
+  })
+
+  const NOW = 1_800_000_000
+  const kindOf = (raw: Bytes) => parse(unb64u(dec(raw).object))
+
+  it("a renewal, a removal and a withdrawal are checked objects with the one gesture", async () => {
+    const who = { signer: "ann", signerKey: "Y3JlZA", now: NOW, rp: "console.example" }
+    const [k1, renewal] = kindOf(await renewalEnvelope({ ...who, persons: ["bob"], days: 30 }))
+    expect(k1).toBe("renewal"); expect(renewal.until).toBe(NOW + 30 * 86400)
+    const [k2, removal] = kindOf(await removalEnvelope({ ...who, person: "bob", target: "" }))
+    expect(k2).toBe("removal"); expect(removal.target).toBe("")
+    expect(kindOf(await withdrawalEnvelope(who))[0]).toBe("withdrawal")
+    expect(() => renewalEnvelope({ ...who, persons: ["bob"], days: 91 })).toThrow()
+  })
+
+  it("an acceptance names the invitation's digest and carries a code signature the host verifies", async () => {
+    const made = await inviteEnvelope({ signer: "ann", signerKey: "Y3JlZA", person: "bob", agents: [], homes: ["web"],
+      classes: ["host"], days: 30, now: NOW, rp: "console.example" })
+    const invitation = text(made.raw)
+    const key = { cred: "Ym9i", pub: "cHVi", alg: "ES256" as const, label: "phone" }
+    const got = await acceptEnvelope({ invitation, code: spaced(made.code).toLowerCase(), person: "bob", key, now: NOW + 60, rp: "console.example" })
+    const env = dec(got)
+    const raw = unb64u(env.object)
+    const [kind, acc] = parse(raw)
+    expect(kind).toBe("acceptance")
+    expect(acc.invitation).toBe(await digest(unb64u(dec(made.raw).object)))
+    expect(acc.exp).toBe(NOW + 7 * 86400)
+    const inv = parse(unb64u(dec(made.raw).object))[1]
+    await verifyEd25519(unb64u(inv.code_key as string), raw, unb64u(env.proofs.code_sig as string))
+    expect(Object.keys(env.proofs).sort()).toEqual(["assertion", "code_sig"])
+  })
+
+  it("refuses an acceptance with a wrong code, for another person, or after the invitation ran out", async () => {
+    const made = await inviteEnvelope({ signer: "ann", signerKey: "Y3JlZA", person: "bob", agents: [], homes: ["web"],
+      classes: ["host"], days: 30, now: NOW, rp: "c" })
+    const base = { invitation: text(made.raw), code: made.code, person: "bob",
+      key: { cred: "Ym9i", pub: "cHVi", alg: "ES256" as const, label: "p" }, now: NOW + 60, rp: "c" }
+    await expect(acceptEnvelope({ ...base, code: randomCode() })).rejects.toThrow(/code/)
+    await expect(acceptEnvelope({ ...base, person: "eve" })).rejects.toThrow(/another person/)
+    await expect(acceptEnvelope({ ...base, now: NOW + 8 * 86400 })).rejects.toThrow(/not live/)
+    await expect(acceptEnvelope({ ...base, invitation: "{}" })).rejects.toThrow()
   })
 })

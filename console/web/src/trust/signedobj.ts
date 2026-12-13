@@ -475,6 +475,20 @@ export async function deriveCodeKey(code: string, salt: Bytes): Promise<{ seed: 
   return { seed: new Uint8Array(seed), pub: unb64u(jwk.x) }
 }
 
+/** The code key's signature over an acceptance's bytes (point 4.2): what the person who knows the
+ * code makes, from the seed `deriveCodeKey` gives. */
+export async function signEd25519(seed: Bytes, message: Bytes): Promise<Bytes> {
+  const pkcs8 = new Uint8Array(ED25519_PKCS8.length + seed.length)
+  pkcs8.set(ED25519_PKCS8)
+  pkcs8.set(seed, ED25519_PKCS8.length)
+  try {
+    const key = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, ["sign"])
+    return new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key, message))
+  } catch {
+    throw new SignedObjectError("unsupported", "this browser has no Ed25519")
+  }
+}
+
 /** The code key's signature over an acceptance's bytes (point 4.2). */
 export async function verifyEd25519(pub: Bytes, message: Bytes, signature: Bytes): Promise<void> {
   let ok = false

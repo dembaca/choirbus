@@ -3,7 +3,8 @@
 // by the person's own passkey and sent as an envelope the host judges again from its bytes.
 import {
   CODE_LEN, INVITATION_LIFE, MAX_OBJECT_BYTES, OWNER_KEY_LIFE, SALT_LEN, TERM_MAX, V, b64u, canonical,
-  checkObject, deriveCodeKey, normaliseCode, ownerKeyMac, SignedObjectError, type Bytes, type Json,
+  KEY_ADDED_LIFE, checkObject, deriveCodeKey, digest, loads, normaliseCode, ownerKeyMac, parse, signEd25519, unb64u,
+  SignedObjectError, type Bytes, type Json,
 } from "./signedobj"
 import { sign, type PinKey } from "./passkey"
 
@@ -73,4 +74,61 @@ export async function inviteEnvelope(i: InviteIn): Promise<{ raw: Bytes; code: s
   checkObject(obj)
   const assertion = await sign(i.rp, i.signerKey, canonical(obj))
   return { raw: envelope(obj, { assertion }), code }
+}
+
+const owner = (i: { signer: string; signerKey: string; now: number }): Record<string, Json> => ({
+  v: V, signer: i.signer, signer_key: i.signerKey, iat: i.now, exp: i.now + KEY_ADDED_LIFE, nonce: nonce(),
+})
+
+async function signed(kind: string, obj: Record<string, Json>, rp: string, cred: string): Promise<Bytes> {
+  const full = { ...obj, kind }
+  checkObject(full)
+  return envelope(full, { assertion: await sign(rp, cred, canonical(full)) })
+}
+
+export type RenewIn = { signer: string; signerKey: string; persons: string[]; days: number; now: number; rp: string }
+
+/** A `renewal` (ADR-024 point 6): other people's pins to a new `until`; the host caps it at 90 days
+ * after each pin's last confirmation at its own terminal. */
+export function renewalEnvelope(i: RenewIn): Promise<Bytes> {
+  if (!(i.days >= 1 && i.days <= TERM_MAX / 86400)) throw new SignedObjectError("term", "1 to 90 days")
+  return signed("renewal", { ...owner(i), persons: i.persons, until: i.now + i.days * 86400, class: "host", action: "trust" },
+    i.rp, i.signerKey)
+}
+
+export type RemoveIn = { signer: string; signerKey: string; person: string; target: string; now: number; rp: string }
+
+/** A `removal` (point 7): a person (empty `target`) or one of their keys, acted on at once. */
+export function removalEnvelope(i: RemoveIn): Promise<Bytes> {
+  return signed("removal", { ...owner(i), person: i.person, target: i.target, class: "host", action: "trust" }, i.rp, i.signerKey)
+}
+
+export type WithdrawIn = { signer: string; signerKey: string; now: number; rp: string }
+
+/** A `withdrawal`: the person leaves, signed with any key pinned for them. */
+export function withdrawalEnvelope(i: WithdrawIn): Promise<Bytes> {
+  return signed("withdrawal", owner(i), i.rp, i.signerKey)
+}
+
+export type AcceptIn = { invitation: string; code: string; person: string; key: PinKey; now: number; rp: string }
+
+/** An `acceptance` (point 4): the person's new key signs its own acceptance of an invitation, and
+ * the code key (from the code and the invitation's salt) signs the same bytes, which proves they
+ * know a code that never crossed the bus. `invitation` is the text the owner handed over. */
+export async function acceptEnvelope(i: AcceptIn): Promise<Bytes> {
+  const env = loads(new TextEncoder().encode(i.invitation)) as { object?: string }
+  const raw = unb64u(env.object)
+  const [kind, inv] = parse(raw)
+  if (kind !== "invitation") throw new SignedObjectError("kind", "that text is no invitation")
+  if (inv.person !== i.person) throw new SignedObjectError("person", "this invitation is for another person")
+  if (i.now < (inv.iat as number) || i.now > (inv.exp as number)) throw new SignedObjectError("time", "the invitation is not live")
+  const { seed, pub } = await deriveCodeKey(i.code, unb64u(inv.salt as string))
+  if (b64u(pub) !== inv.code_key) throw new SignedObjectError("code", "this code does not open the invitation")
+  const obj: Record<string, Json> = {
+    v: V, kind: "acceptance", invitation: await digest(raw), signer: i.person, key: { ...i.key },
+    iat: i.now, exp: inv.exp as number, nonce: nonce(),
+  }
+  checkObject(obj)
+  const bytes = canonical(obj)
+  return envelope(obj, { assertion: await sign(i.rp, i.key.cred, bytes), code_sig: b64u(await signEd25519(seed, bytes)) })
 }

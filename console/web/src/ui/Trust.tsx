@@ -1,9 +1,12 @@
-import { useState, type ReactNode } from "react"
-import { TrustRefused, type AgentCard, type ConsoleApi, type HomesAnswer, type Operator } from "../api/types"
+import { useState } from "react"
+import { type AgentCard, type ConsoleApi, type HomesAnswer, type Operator } from "../api/types"
 import { inviteEnvelope, ownerKeyEnvelope, spaced, text } from "../trust/build"
-import { createKey, PasskeyError } from "../trust/passkey"
-import { CLASSES, SignedObjectError } from "../trust/signedobj"
+import { createKey } from "../trust/passkey"
+import { CLASSES } from "../trust/signedobj"
+import { CODE_TEXT, Field, failureText, loadOwner, SENT_TEXT, saveOwner, Step } from "./TrustParts"
+import { TrustPeople } from "./TrustPeople"
 import { HOME_NAME, namesOf } from "./Homes"
+export { failureText } from "./TrustParts"
 import "./Homes.css"
 
 /** The first release whose hosts read the carrier (#817 slice 4b): older hosts get no action. */
@@ -21,39 +24,6 @@ export function versionAtLeast(version: string, from: string = TRUST_FROM): bool
 export function trustHomes(cards: AgentCard[] | undefined, homes: string[]): { ready: string[]; old: string[] } {
   const ready = homes.filter((h) => cards?.some((c) => c.home === h && versionAtLeast(c.version)) === true)
   return { ready, old: homes.filter((h) => !ready.includes(h)) }
-}
-
-/** What the person is told of a refusal or a failure; the server's own word is never guessed at. */
-export function failureText(e: unknown): string {
-  if (e instanceof TrustRefused) {
-    return e.state === "login_stale" ? "Your login is older than 10 minutes: sign in again, then send."
-      : e.state === "refused" ? "The bus refused it: you have no right to send for this home."
-      : e.state === "not_operator" ? "Only an operator may send." : `Nothing was sent (${e.state}).`
-  }
-  if (e instanceof PasskeyError || e instanceof SignedObjectError) return e.message
-  if (e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError")) return "The gesture was cancelled."
-  return e instanceof Error ? e.message : String(e)
-}
-
-/** The owner's key per home, kept in this browser only: the credential and the anchor the host pinned. */
-export interface OwnerRecord { anchor: string; cred: string }
-const KEY = (home: string): string => `cb.trust.owner.${home}`
-export function loadOwner(home: string): OwnerRecord | null {
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY(home)) ?? "null") as Partial<OwnerRecord> | null
-    return v && typeof v.anchor === "string" && typeof v.cred === "string" ? { anchor: v.anchor, cred: v.cred } : null
-  } catch { return null }
-}
-const saveOwner = (home: string, r: OwnerRecord): void => { try { localStorage.setItem(KEY(home), JSON.stringify(r)) } catch { /* private mode */ } }
-
-export const SENT_TEXT = "Sent. Whether the host takes it is the host's word: look at it with choirbus-trust there."
-export const CODE_TEXT = "Give this code to the person outside the bus: in person or by phone, never in a post. It is shown once and kept nowhere."
-
-const Field = ({ label, children }: { label: string; children: ReactNode }) =>
-  <label className="homes-create__field">{label}{children}</label>
-
-function Step({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="homes-add" aria-label={title}><h3 className="homes-add__title">{title}</h3>{children}</section>
 }
 
 function OwnerKeyStep({ api, homes, anchor }: { api: ConsoleApi; homes: string[]; anchor: string }) {
@@ -99,6 +69,7 @@ function InviteStep({ api, homes }: { api: ConsoleApi; homes: string[] }) {
   const [classes, setClasses] = useState<string[]>([...CLASSES])
   const [state, setState] = useState<string | null>(null)
   const [code, setCode] = useState<string | null>(null)
+  const [text_, setText] = useState("")
   const owner = loadOwner(home)
   const n = Number(days)
   const ok = owner !== null && person.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 90 && classes.length > 0
@@ -111,6 +82,7 @@ function InviteStep({ api, homes }: { api: ConsoleApi; homes: string[] }) {
         agents: [], homes: [home], classes, days: n, now: Math.floor(Date.now() / 1000), rp: location.hostname })
       await api.trustSend({ home, side: "owner", envelope: text(made.raw) })
       setCode(made.code)
+      setText(text(made.raw))
       setState(SENT_TEXT)
     } catch (e: unknown) { setState(failureText(e)) }
   }
@@ -130,7 +102,13 @@ function InviteStep({ api, homes }: { api: ConsoleApi; homes: string[] }) {
       </div>
       {owner === null && <p className="homes-note">Pin your key at a host of this home first (above): the invitation is signed with it.</p>}
       {state && <p className="homes-note" role="status">{state}</p>}
-      {code && <p className="homes-note"><strong>{spaced(code)}</strong> — {CODE_TEXT}</p>}
+      {code && (
+        <>
+          <p className="homes-note">Hand the person this invitation text:</p>
+          <textarea readOnly rows={3} className="homes-wide" aria-label="Invitation text" value={text_} onFocus={(e) => { e.currentTarget.select() }} />
+          <p className="homes-note"><strong>{spaced(code)}</strong> — {CODE_TEXT}</p>
+        </>
+      )}
     </Step>
   )
 }
@@ -150,7 +128,7 @@ export function TrustPanel({ api, me, cards, homes }: {
       )}
       {ready.length === 0
         ? <p className="homes-note">No agent of yours runs {TRUST_FROM} or later yet: only hosts of that release read an owner's key or an invitation.</p>
-        : <><OwnerKeyStep api={api} homes={ready} anchor={me.username} /><InviteStep api={api} homes={ready} /></>}
+        : <><OwnerKeyStep api={api} homes={ready} anchor={me.username} /><InviteStep api={api} homes={ready} /><TrustPeople api={api} homes={ready} /></>}
       {ready.length > 0 && old.length > 0 && <p className="homes-note">Not offered for {old.join(", ")}: no agent there runs {TRUST_FROM} or later.</p>}
     </>
   )

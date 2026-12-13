@@ -27,6 +27,8 @@ describe("RT-6.52 the Manage page's trust actions", () => {
     expect(on).toContain("Your key at a host")
     expect(on).toContain("invite a person")
     expect(on).toContain("Not offered for b")
+    expect(on).toContain("Renew or take away")
+    expect(on).toContain("Accept an invitation")
   })
 
   it("shows the section in the Yours view to an operator with homes, and to nobody else", () => {
