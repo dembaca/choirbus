@@ -28,6 +28,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from . import joinfile, signedobj
@@ -102,6 +103,9 @@ class State:
 
     pinned: bool = False
     pins: tuple[Pin, ...] = ()
+    rp: str = ""  # the console's WebAuthn relying party id and web origin the host pinned
+    origin: str = ""  # (ADR-022 point 5), with the owner's first key (ADR-024 point 3)
+    removed: Mapping[str, int] = MappingProxyType({})  # anchor -> `iat` of the latest removal (point 7)
     problem: str = ""
     hidden: bool = False
     writable: tuple[str, ...] = ()
@@ -115,11 +119,20 @@ class State:
 UNPINNED = State()
 
 
-def _decode(raw: bytes) -> tuple[Pin, ...]:
+def _decode(raw: bytes) -> tuple[str, str, Mapping[str, int], tuple[Pin, ...]]:
+    """(rp, origin, removed, pins) of the file's bytes; a SignedObjectError for anything else."""
     data = signedobj.loads(raw)
-    if not isinstance(data, dict) or set(data) != {"form", "pins"} or data["form"] != FORM \
-            or isinstance(data["form"], bool):
+    if not isinstance(data, dict) or set(data) != {"form", "rp", "origin", "removed", "pins"} \
+            or data["form"] != FORM or isinstance(data["form"], bool):
         raise signedobj.SignedObjectError("schema", f"not a trust file of form {FORM}")
+    signedobj._str(253, 0)(data["rp"])
+    signedobj._str(256, 0)(data["origin"])
+    removed = data["removed"]
+    if not isinstance(removed, dict) or len(removed) > MAX_PINS * 4:
+        raise signedobj.SignedObjectError("schema", "removed is a list of anchors with a time")
+    for anchor, iat in removed.items():
+        signedobj._str(128)(anchor)
+        signedobj._int()(iat)
     pins = data["pins"]
     if not isinstance(pins, list) or len(pins) > MAX_PINS:
         raise signedobj.SignedObjectError("schema", f"at most {MAX_PINS} pins")
@@ -139,7 +152,19 @@ def _decode(raw: bytes) -> tuple[Pin, ...]:
     creds_all = [k["cred"] for q in out for k in q.keys]
     if len(set(creds_all)) != len(creds_all):
         raise signedobj.SignedObjectError("schema", "a credential pinned for two people")
-    return tuple(out)
+    if sum(1 for q in out if q.owner) > 1:
+        raise signedobj.SignedObjectError("schema", "more than one owner")
+    return data["rp"], data["origin"], MappingProxyType(dict(removed)), tuple(out)
+
+
+def encode_file(state: State) -> bytes:
+    """The bytes of `trust.json` for a state (the terminal's write, `choirbus-trust`)."""
+    return signedobj.canonical({
+        "form": FORM, "rp": state.rp, "origin": state.origin, "removed": dict(state.removed),
+        "pins": [{"anchor": p.anchor, "name": p.name, "owner": p.owner, "keys": list(p.keys),
+                  "classes": list(p.classes), "agents": list(p.agents), "homes": list(p.homes),
+                  "until": p.until, "confirmed": p.confirmed, "invitation": p.invitation}
+                 for p in state.pins]})
 
 
 def _lstat(path: Path) -> os.stat_result | None:
@@ -208,12 +233,12 @@ def load() -> State:
 def _read(folder: Path, has_mark: bool, has_file: bool) -> State:
     writable = _writable(folder)
     if not has_file:
-        return State(True, (), f"the mark {MARK} is there but {FILE} is missing", writable=writable)
+        return State(True, (), problem=f"the mark {MARK} is there but {FILE} is missing", writable=writable)
     try:
-        pins = _decode(_read_file(folder / FILE))
+        rp, origin, removed, pins = _decode(_read_file(folder / FILE))
     except (Refused, signedobj.SignedObjectError) as exc:
-        return State(True, (), f"{FILE}: {exc}", writable=writable)
-    return State(True, pins, "", writable=writable)
+        return State(True, (), problem=f"{FILE}: {exc}", writable=writable)
+    return State(True, pins, rp, origin, removed, "", writable=writable)
 
 
 def pinned() -> bool:
