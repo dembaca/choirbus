@@ -873,11 +873,11 @@ def test_cb_host_is_still_known_so_it_is_refused_not_warned_as_a_typo(monkeypatc
         config.check()
 
 
-def test_cb_settings_url_alone_is_read_one_more_release_with_a_notice(tmp_path):
+def test_cb_settings_url_alone_is_still_read_with_a_notice(tmp_path):
     seen: list[str] = []
     state = boot({"CB_SETTINGS_URL": "https://console.example.org"}, tmp_path, transport=answering(seen))
     assert state.reason == "" and seen == ["https://console.example.org/settings/v1"]
-    line = ("CB_SETTINGS_URL is read only until 0.115.0, which removes it: run the join line "
+    line = ("CB_SETTINGS_URL is still read and a later release removes it: run the join line "
             "`/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) in your own shell, or set CB_JOIN_URL (ADR-028)")
     assert line in hookapi.start_notes()
     assert not [n for n in hookapi.start_notes() if "no join URL" in n]

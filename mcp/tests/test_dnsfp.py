@@ -28,9 +28,9 @@ REAL_HOME = joinfile._home  # taken at import, before conftest replaces it for e
 
 
 def own(notices: list[str] | tuple[str, ...]) -> list[str]:
-    """The notices of the fingerprint's source, without CB_SETTINGS_URL's own (its last
-    release, ADR-028 point 1), which every start through it shows."""
-    return [n for n in notices if not n.startswith("CB_SETTINGS_URL is read only until")]
+    """The notices of the fingerprint's source, without CB_SETTINGS_URL's own (still read until a later
+    release removes it, ADR-028 point 1), which every start through it shows."""
+    return [n for n in notices if not n.startswith("CB_SETTINGS_URL is still read")]
 
 
 def body() -> bytes:
