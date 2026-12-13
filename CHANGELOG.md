@@ -18,6 +18,12 @@ directory membership alone.
   objects' encoding and the checks of their signatures (`signedobj.py`: canonical bytes, a strict reader of the eight
   kinds, a passkey's assertion, the code key and the owner-key's MAC) with the shared vectors in
   `tests/vectors/signed-approval.json`. Nothing calls them yet: no host pins a key and behaviour is unchanged.
+- **Trusted people by invitation, slice 2 of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the host's pin
+  store and its gate. A host with `trust.json` or its mark `trust.pinned` in `~/.config/choirbus/` trusts its pins
+  alone (not `CB_TRUSTED_HUMANS`, not the login service's list), refuses every unsigned approval of an ask and every
+  unsigned permission verdict, and trusts nobody when the file cannot be read; `bus_info.trust` and the start's line
+  show it; the person's command `choirbus-trust list|reset` runs at the host's terminal. `choirbus-trust init` refuses
+  until the console's pages exist (0.120.0), so no host pins and every host runs as before.
 
 ### Changed
 

@@ -1523,10 +1523,11 @@ def start_notes() -> list[str]:
     """What a session's start line says besides the login (#261): every unknown `CB_` name
     and why no NATS login starts; that the served settings keep the bus off (RT-6.48).
     Names, never values."""
-    from . import config, hostsettings, lease
+    from . import config, hostsettings, lease, trust
 
     return [*config.unknown_names(), *([n] if (n := lease.left_out_note()) else []),
             *([n] if (n := hostsettings.note()) else []), *hostsettings.notices(),
+            *([n] if (n := trust.note()) else []),
             *([n] if (n := startstage.note()) else [])]
 
 
