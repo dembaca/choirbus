@@ -117,7 +117,6 @@
   "mcp/src/choirbus/tasks.py::_apply": [21],
   "mcp/src/choirbus/tasks.py::build": [23],
   "mcp/src/choirbus/turnend.py::wake": [37],
-  "mcp/src/choirbus/unread.py::after": [29],
   "mcp/src/choirbus/usage.py::from_status": [17],
   "mcp/src/choirbus/websocket_inbox.py::_gate": [26],
   "mcp/src/choirbus/websocket_inbox.py::_on_post": [17],

@@ -236,3 +236,27 @@ async def test_only_what_wait_for_events_can_hand_over_counts(mm, client):
                                  channel_type=row.channel.channel_type, watched_channel_ids=WATCHED)
 
 
+
+
+async def test_the_reads_of_the_channels_start_together_and_come_in_order(mm, client, monkeypatch):
+    """RT-6.2 step 1: one slow bridge answer must not stand in front of every other channel: the
+    reads start together (at most READ_AT_ONCE), the result is in the channels' order."""
+    import asyncio
+
+    mm.channel(DM, "D", total=1, seen=0, posts=[post("d1", "hi")])
+    mm.channel(CHAN, total=1, mentions=1, posts=[post("c1", "@agent-me look")])
+    started, release = [], asyncio.Event()
+    inner = client.channel_posts
+
+    async def slow(channel_id, **kw):
+        started.append(channel_id)
+        await release.wait()
+        return await inner(channel_id, **kw)
+
+    monkeypatch.setattr(client, "channel_posts", slow)
+    task = asyncio.create_task(unread.after(client))
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert sorted(started) == sorted([DM, CHAN])  # both reads are under way before either returns
+    release.set()
+    assert [a.channel.channel_id for a in await task] == [DM, CHAN]
