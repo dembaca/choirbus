@@ -104,9 +104,11 @@ API_HEADERS = (("Cache-Control", "no-store"),
 STATIC_HEADERS = (("X-Content-Type-Options", "nosniff"),
                   ("Referrer-Policy", "same-origin"),
                   ("Content-Security-Policy",
-                   "default-src 'self'; img-src 'self' data:;"
-                   " font-src 'self' data:; base-uri 'none';"
+                   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval';"
+                   " img-src 'self' data:; font-src 'self' data:; base-uri 'none';"
                    " frame-ancestors 'none'"))
+# `wasm-unsafe-eval` is for the one WebAssembly module of the Manage page (Argon2id, hash-wasm):
+# it compiles that module and allows no eval and no inline or foreign script (RT-6.52)
 # #182: Vite's hashed files never change under their name; the rest
 # (index.html, the fallback, the favicon) is revalidated on each load
 CACHE_HASHED = (("Cache-Control", "public, max-age=31536000, immutable"),)

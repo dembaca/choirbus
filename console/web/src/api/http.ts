@@ -16,10 +16,10 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent,
 } from "./types"
-import { AnswerRefused } from "./types"
+import { AnswerRefused, TrustRefused } from "./types"
 
 /** The wire contract: snake_case where the ADR spells it that way. Only
  * the fields the app maps itself are declared; everything else passes
@@ -368,6 +368,18 @@ export function httpApi(base: string): ConsoleApi {
       })
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
+    },
+    async trustSend(body: TrustSend): Promise<void> {
+      const path = "/v1/trust/send"
+      const res = await call(`${strip}${path}`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+      if (res.ok) return
+      const err = await res.json().catch(() => ({})) as { state?: unknown; login?: unknown }
+      const login = typeof err.login === "string" && err.login.startsWith("/login") ? err.login : null
+      throw new TrustRefused(typeof err.state === "string" ? err.state : String(res.status), res.status, login)
     },
   }
 }

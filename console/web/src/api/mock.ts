@@ -9,7 +9,7 @@
 // relative to that name).
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, HomesAnswer, MyAgent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, HomesAnswer, MyAgent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent,
@@ -712,6 +712,9 @@ export function mockApi(): ConsoleApi {
       })
     },
     homesAct(_body: HomeAct): Promise<void> {
+      return Promise.resolve()
+    },
+    trustSend(_body: TrustSend): Promise<void> {
       return Promise.resolve()
     },
   }
