@@ -782,7 +782,6 @@ async def test_without_a_bot_an_unknown_post_id_reads_no_mattermost(
     port._thread_ready_waited = True  # no bridge in the rig makes the bot record #856 waits for
     monkeypatch.setattr(nats_port, "THREAD_RETRY_SEC", (0.01,))
     # the session as the flip leaves it: decided without a bot (identity.bot_less, RT-6.18 step 13)
-    monkeypatch.setattr("choirbus.identity.bot_less", lambda client: True)
     unknown = "z" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:

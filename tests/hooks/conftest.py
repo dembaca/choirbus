@@ -440,6 +440,67 @@ class MmChat(FakeChat):
         return post_of({"id": "n" * 26, "user_id": ME, "create_at": 5000, **body})
 
 
+@pytest.fixture(autouse=True)
+def _the_hook_clients_have_a_nats_name(monkeypatch):
+    """A session's key is its NATS name (ADR-032): the port the hook API holds here stands for a
+    session, so it is named by the bot id of the fake (as mcp/tests/conftest.py does for FakeChat)."""
+    from choirbus import identity, lease
+
+    real, real_name, real_me = identity.nats_name, identity.self_name, identity.self_me
+
+    def inner(client):
+        return getattr(client, "port", client)
+
+    def nats_name(client):
+        got = real(client)
+        if got:
+            return got
+        port = inner(client)
+        if isinstance(port, FakeChat):
+            return getattr(port, "nats_name_for_tests", port.me.id)
+        return ""
+
+    async def self_name(client):
+        port = inner(client)
+        return port.me.username if isinstance(port, FakeChat) else await real_name(client)
+
+    async def self_me(client):
+        port = inner(client)
+        if isinstance(port, FakeChat):
+            return type(port.me)(id=port.me.id, username=port.me.username, raw=port.me.raw)
+        return await real_me(client)
+
+    monkeypatch.setattr(identity, "nats_name", nats_name)
+    monkeypatch.setattr(identity, "self_name", self_name)
+    monkeypatch.setattr(identity, "self_me", self_me)
+
+    # What waits is counted from the fake Mattermost's channels here (the counters the hook tests
+    # feed); a session over NATS counts its inbox's queue (hookapi.queued, #812), which these
+    # tests do not run.
+    async def counted(client):
+        from choirbus import ownpost, unread
+
+        from choirbus import homes
+
+        guests = await homes.guest_ids(client)
+        if not guests:
+            rows = await unread.channels(client, await hookapi.watched(client))
+        else:
+            rows = await unread.channels(client, await hookapi.watched(client), guests=guests,
+                                         threads=ownpost.guest_threads(await hookapi._uid(client)))
+        have = {p.id for row in rows for p in row.posts}
+        for row in hookapi.edits():
+            posts = [p for p in row.posts if p.id not in have]
+            if posts:
+                rows.append(unread.Pending(row.channel, len(posts), posts))
+        return rows
+
+    monkeypatch.setattr(hookapi, "counted", counted)
+    # the status goes to the bridge in the presence in every home (ADR-032): the server keeps its
+    # presence file and heartbeat as it does on a NATS home
+    monkeypatch.setattr(lease, "status_mirrored", lambda name: True)
+
+
 @contextlib.contextmanager
 def hook_api(env: dict[str, str], *, write_file: bool = False):
     """The MCP server's hook API (RT-6.17) as it runs under this environment:

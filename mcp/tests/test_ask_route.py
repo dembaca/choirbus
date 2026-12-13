@@ -8,7 +8,7 @@ import stat
 
 import pytest
 
-from choirbus import askroute, asks, channel, lease, remind, server, session_file, stall, tasks
+from choirbus import askroute, asks, channel, compose, lease, remind, server, session_file, stall, tasks
 from choirbus.mmjson import post_of
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
@@ -262,6 +262,7 @@ async def test_the_inbox_hands_a_switch_to_no_agent():
 
 @pytest.mark.asyncio
 async def test_bus_info_shows_the_mode_and_its_source(monkeypatch):
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)  # on the bus (ADR-032)
     class _Info(_Client):
         trusted_source = "CB_TRUSTED_HUMANS"
         channel_name = "agents"

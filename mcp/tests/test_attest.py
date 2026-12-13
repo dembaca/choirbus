@@ -32,6 +32,15 @@ VBOT, VNAME = "abcdefghijklmnopqrstuvwxyz", "agent-test-abc123"
 
 
 @pytest.fixture(autouse=True)
+def _a_session_over_nats(monkeypatch):
+    """bus_info reads a session over NATS (ADR-032): a double that is no NatsPort counts as one."""
+    from choirbus import compose
+
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+
+
+
+@pytest.fixture(autouse=True)
 def _own_config(monkeypatch):
     """The session's own settings and the keys of its files come from each
     test, never from the shell: a Claude Code session's id or workspace
@@ -322,25 +331,6 @@ def _mine(**over) -> str:
 
 class _Chat(FakeChat):
     trusted_source = "CB_TRUSTED_HUMANS"
-
-
-async def test_bus_info_names_the_attestation(monkeypatch):
-    chat = _Chat(trusted={"a" * 26: "alice"}, descriptions={SELF: "unbound · claims @alice"})
-    monkeypatch.setattr(server, "_get_client", lambda: chat)
-    monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
-    monkeypatch.setattr(attest.time, "time", lambda: NOW)
-    monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice,bob")
-    out = json.loads(await server.bus_info())
-    assert out["attestation"] == "none" and "unbound" in out["warning"]
-    monkeypatch.setenv(attest.ENV, _mine())
-    out = json.loads(await server.bus_info())
-    assert out["attestation"] == "unverified (no pinned key)"
-    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
-    out = json.loads(await server.bus_info())
-    assert out["attestation"] == "valid" and "warning" not in out  # replaces the profile's unbound
-    monkeypatch.setenv(attest.ENV, _mine(exp=IAT + 5))
-    out = json.loads(await server.bus_info())
-    assert out["attestation"] == "invalid (expired)" and "invalid (expired)" in out["warning"]
 
 
 async def test_the_hello_card_carries_it_and_the_text_stays(monkeypatch):

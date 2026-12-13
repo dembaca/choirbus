@@ -25,7 +25,7 @@ from test_natsbus import Rig, _api, _consumer_specs, until
 from test_planb_piece1 import _record
 from test_planb_piece6 import ALL_PIECES, Recording, Records, _att
 
-from choirbus import a2a, asks, natsbus, nobot, server
+from choirbus import a2a, asks, natsbus, server
 from choirbus import requests as bridge_requests
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.nats_port import NatsEvents, NatsPort, NatsPortError, NatsPortRefusal, parse_post_id
@@ -64,7 +64,6 @@ def _world(monkeypatch: pytest.MonkeyPatch,
     fake.switched.add("home")
     monkeypatch.setattr(server, "_get_client", lambda: port)
     monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
-    nobot.hold(port)  # decided without a bot (ADR-032): the session's key is its NATS name
     return port, inner, fake
 
 

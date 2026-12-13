@@ -1,6 +1,5 @@
 """RT-6.9 overhead counters in the MCP server: counting, summary, the STATS part on NATS."""
 
-import asyncio
 import inspect
 import json
 import os
@@ -10,7 +9,7 @@ import time
 
 import pytest
 
-from choirbus import overhead, server, stats
+from choirbus import identity, overhead, server, stats
 
 UID = "u" * 26
 
@@ -20,6 +19,7 @@ def state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
+    monkeypatch.setattr(stats, "_uid", UID)  # the counters' key: the session's name (identity.settle sets it)
     monkeypatch.setattr(stats, "_unpublished", [])
     monkeypatch.setattr(stats, "final_nats", None)
     monkeypatch.setattr(stats, "_final", None)
@@ -116,7 +116,7 @@ def test_the_static_text_holds_in_every_configuration():
     # here, not a quietly smaller maximum.
     worst = measured["push, trusted humans, a NATS home"]
     assert worst == max(measured.values()), measured
-    assert worst >= 13_100, measured  # − 100: no bot registers (#831, B2b-4), its texts went
+    assert worst >= 12_900, measured  # − 100: no bot registers (#831, B2b-4); − 160: bus_info's text lists what it returns (#900)
 
 
 def test_static_is_per_turn_text_and_the_skill_its_own_field():
@@ -441,6 +441,7 @@ async def test_rt_6_9_a_day_old_part_goes_on_nats_never_to_the_chat(monkeypatch)
             chat.append(message)
 
     monkeypatch.setattr(stats, "_source", lambda: ("0.110.0", None))
+    monkeypatch.setattr(identity, "nats_name", lambda client: UID)  # the session's key is its NATS name
     monkeypatch.setattr(stats, "nats_publish", None)
     assert await stats.tick(Bot(), UID) is None and stats.due() < 0   # no link: nothing cut
     monkeypatch.setattr(stats, "nats_publish", publish)
@@ -684,6 +685,7 @@ async def test_a_done_on_an_agents_task_counts_whether_a_human_was_in_the_thread
                 raise OSError("unreadable")
             return threads[root_id]
 
+    monkeypatch.setattr(identity, "nats_name", lambda client: UID)  # the session's key is its NATS name
     for root in (*threads, "agents", "gone"):                         # DONE twice in one thread
         await server._task_closed(Client(), root)
     s = stats.summary("0.91.0")
@@ -1355,44 +1357,11 @@ async def test_rt_6_9_bot_less_day_part_goes_on_nats_not_to_the_chat(monkeypatch
     """RT-6.9 step 2: a bot-less session's day part is published on NATS even with piece 13 off,
     and nothing is joined or posted in the chat (the fake client raises on both)."""
     sent = _piece_13(monkeypatch)
-    from choirbus import identity
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     now = int(time.time())
     _write_events({"k": "turn", "t": now - stats.PART_SEC - 5, "by": "human"})
     monkeypatch.setattr(stats, "_source", lambda: ("0.104.0", None))
     assert 0 < await stats.tick(_NatsHome(), UID) <= stats.PART_SEC
     assert [p["v"] for p in sent] == ["0.104.0"]
-
-
-async def test_rt_6_9_a_signal_with_a_bot_still_publishes_the_last_part(monkeypatch):
-    """RT-6.9 step 2, RT-6.43 step 7 (#542): no chat line backs the last part up any more, so a
-    signal's exit work publishes it on NATS for a session with a bot too; the BYE over NATS and
-    the bus's stop stay for a session without one. Without a NATS link there is nothing to do."""
-    from choirbus import identity
-    parts: list[float] = []
-    stops: list[object] = []
-
-    async def last_part(timeout=5.0):
-        parts.append(timeout)
-
-    async def stop(client):
-        stops.append(client)
-
-    async def publish(body):
-        return None
-
-    monkeypatch.setattr(server, "_final_stats_on_nats", last_part)
-    monkeypatch.setattr(server.compose, "stop_nats", stop)
-    monkeypatch.setattr(stats, "nats_publish", publish)
-    monkeypatch.setattr(identity, "bot_less", lambda client: False)
-    for name, value in (("_client", object()), ("_nats_bye_tried", False),
-                        ("_loop", asyncio.get_running_loop())):
-        monkeypatch.setattr(server, name, value)
-    await asyncio.wait_for(asyncio.to_thread(server._nats_bye_sync), server.NATS_BYE_SEC + 2)
-    assert parts == [server.NATS_STATS_SEC] and stops == [] and not server._nats_bye_tried
-    monkeypatch.setattr(stats, "nats_publish", None)
-    await asyncio.wait_for(asyncio.to_thread(server._nats_bye_sync), server.NATS_BYE_SEC + 2)
-    assert parts == [server.NATS_STATS_SEC]
 
 
 async def test_rt_6_43_the_last_part_goes_on_nats_once(monkeypatch):

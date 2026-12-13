@@ -24,6 +24,15 @@ DM, GROUP = "d" * 26, "e" * 26
 GONE = "z" * 26  # a bot with a description that names this session's owner, deleted: no agent
 
 
+@pytest.fixture(autouse=True)
+def _a_session_over_nats(monkeypatch):
+    """bus_info reads a session over NATS (ADR-032): a double that is no NatsPort counts as one."""
+    from choirbus import compose
+
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+
+
+
 def record(cats=ALL, *, by=HUMAN, name="dembaca", channel=WORK, until_ms=None, iat=None,
            typ=attest.DEBUG_TYP, key=None, **over) -> str:
     """A debug record as the registrar signs it, fresh (iat now, exp an hour later)."""

@@ -58,7 +58,6 @@ from choirbus import (
     identity,
     lease,
     mandate,
-    nobot,
     ownpost,
     server,
     stats,
@@ -506,13 +505,9 @@ async def switched(
         servers=(rig.url,), home=HOME, guests=(GUEST,), lobby=True, lobby_channel=LOBBY
     )
     port = NatsPort(settings, (HOME,), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
-    port.bot_deferred = nobot.deferrable(port)
-    assert port.bot_deferred
     lease.use_nats(HOME, port)
     server.wire_nats(port)
-    nobot.hold(
-        port
-    )  # the decision of a fully switched session, before the start: no moment
+    # the decision of a fully switched session, before the start: no moment
     # of it runs with a bot's identity, and the channel reads take the directory's ids
     try:
         await asyncio.wait_for(port.start(rig.logins[who], owner=owner), 20)
@@ -534,7 +529,6 @@ async def switched(
         lambda: all(bus.is_member(ch, bus.name) for ch in CHANNELS),
         what="the session's own memberships read back",
     )
-    nobot.hold(port)  # once the bus is up: the name keys the state (stats.set_user)
     client = compose.Remembered(port)  # type: ignore[arg-type]
     monkeypatch.setattr(server, "_client", client)
     compose._keep_state_key(

@@ -88,9 +88,9 @@ async def test_invalid_fields_never_fail_the_status_line(api):
     r = await h.post("/v1/usage", json={"ctx": "much", "five_hour": 3, "ctx_size": -4})
     assert r.status_code == 200 and usage.last() is None
     assert (await h.post("/v1/usage", content=b"[1]")).status_code == 400
-    nobot = HookClient(uid=UID)
-    nobot.token = None
-    h3 = await api(nobot)
+    nameless = HookClient(uid=UID)
+    nameless.nats_name_for_tests = ""  # type: ignore[attr-defined]  # the bus is not up: no name yet
+    h3 = await api(nameless)
     assert (await h3.post("/v1/usage", json={"ctx": 3})).status_code == 503
     assert usage.last() is None
 

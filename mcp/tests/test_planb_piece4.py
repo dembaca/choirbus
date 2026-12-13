@@ -23,7 +23,7 @@ from test_nats_port import OTHER, FakeNats, make
 from test_planb_piece1 import _record
 from test_natsbus import T0, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _unit_bus, until  # the rig fixture comes from conftest.py
 
-from choirbus import gate, lease, nobot, owners, server
+from choirbus import gate, lease, owners, server
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.model import Post, Reaction
 from choirbus.nats_port import NatsPort, person_id
@@ -66,7 +66,6 @@ def _world(**chat: Any) -> tuple[NatsPort, FakeBus, FakeNats]:
     assert fake is not None
     inner.registrar.session = None  # no bot is registered
     inner.token = None  # and none handed in
-    nobot.hold(port)  # decided without one: identity.bot_less
     fake.server_now = 1_000_000.0
     fake.accounts = {HUMAN: "u1", VISITOR: "u9"}
     _attest(fake, fake.name, ("u1", "alice"), ALICE)
@@ -706,7 +705,6 @@ async def test_a_bot_less_session_links_a_bot_by_its_record_alone(
     _no_mattermost_trust(monkeypatch, inner)
     monkeypatch.setattr(inner, "usernames", _boom("usernames"))
     monkeypatch.setattr(inner, "bots_named", _boom("bots_named"))
-    monkeypatch.setattr("choirbus.identity.bot_less", lambda client: True)
     _attest(fake, NAME_A, ("u1", "alice"), ALICE)
     record = BotRecord(agent=NAME_A, bot=PEERBOT, username="nats-" + NAME_A,
                        owner_account=HUMAN, exp=fake.server_now + 60)

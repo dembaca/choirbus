@@ -22,7 +22,7 @@ from test_nats_port import ME, FakeNats, _settings
 from test_natsbus import Rig, _api, _consumer_specs, until
 from test_planb_piece1 import _record
 
-from choirbus import a2a, asks, compose, natsbus, nobot, remind, server
+from choirbus import a2a, asks, compose, natsbus, remind, server
 from choirbus.events import ReactionEvent
 from choirbus.nats_port import (
     NatsEvents,
@@ -101,7 +101,6 @@ def _world(monkeypatch: pytest.MonkeyPatch) -> tuple[NatsPort, Recording, Record
     inner.token = None
     inner.work_channel_name = "home"
     port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
-    nobot.hold(port)  # decided without one: its key is its NATS name
     fake = Records(port)
     fake.carries = {"home"}
     port.use_bus(fake)
