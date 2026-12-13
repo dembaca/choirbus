@@ -44,6 +44,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home owner's named leads first; for an agent that is not its peer it is a project lead whose `TASK`s are requests, until the agent's own trusted human mandates it by its owner (questions only where the mandate says so); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Proposed 2026-12-11; nothing built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Proposed 2026-12-11, cross-reviewed (PR #797), accepted 2026-12-11 (ask n1:ai-agent-bus-dev:14889); built in part for 0.118.0: the subject, its rights and the consumer filters | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418), not built; for 0.118.0 | #828 |
+| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; published as an OCI artifact from the signed tag; secrets only as references to existing Secrets | Proposed 2026-12-13 (draft; not accepted, not built); for 0.120.0 | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -12938,3 +12939,137 @@ stage 2 `get_me` raises `NoName` before the bus is up, and the rig used to take 
 channel (the console's import reads the stream instead), and the moved security property
 is accepted (the realm is the place to offboard). Piece 15 and the record for older hosts
 are in point 1.
+
+## ADR-033: A Helm chart for the central components
+
+**Status:** Proposed 2026-12-13 as a draft, for 0.120.0; not accepted, not built. The scope
+(what is in the chart and what is not) is the owner's, from the thread of bus post
+n1:ai-agent-bus-dev:17290; everything else below is a proposal for the owner to confirm.
+
+**Context:**
+
+- **Today an installation is hand-made.** The operator guide says what to set up and in which
+  order ([the operator guide](../operator-guide.md)); the supported deployment is one Kubernetes
+  namespace `choirbus` with the login service, the bridge, the console and a bundled NATS
+  ([the central services in one namespace](07-deployment-view.md#the-central-services-in-one-namespace)).
+  The lab's manifests live outside this repository (kustomize in the operator's infrastructure
+  repository), so each new installation copies them and a change to a setting, a right or a
+  network rule here reaches the lab only when someone remembers it.
+- **What an installation needs is already written down, in several places:** the settings of
+  each component with their names (`docs/env-names.md`), the NATS configuration with the auth
+  callout and the JetStream user (`services/auth/nats-server.example.conf`), the rights per
+  service account and the network rules by pod label (Section 7.1), and the images
+  (`ghcr.io/dembaca/choirbus-auth`, `choirbus-bridge`, `choirbus-console`, deployed by digest).
+- **Constraints that must survive a chart:** the login service runs as exactly one instance
+  (its locks live in the process); every secret is a file whose path is a setting; no seed
+  or token may sit in a values file, a ConfigMap or a rendered manifest; a removed or
+  unknown `CB_*` name refuses the start, so a chart must render exactly the names the
+  release reads.
+- **Not every operator wants our NATS.** A second dg-i installation (the lab first, then
+  dg-i) may already run a NATS cluster.
+
+**Options:**
+
+1. **A chart for the three services and NATS, one chart.** One version, one `helm install`,
+   NATS switched off by a value.
+2. **Two charts:** `choirbus` (the services) and `choirbus-nats`. Cleaner to version, but
+   the NATS configuration holds the login service's public keys and the rights the services
+   rely on, so the two would be versioned together in practice.
+3. **Kustomize bases in this repository.** No templating of the settings, no values file, no
+   check of what the operator must supply.
+4. **An operator (controller).** Far more than one instance of each service needs.
+
+**Decision (proposed): option 1, one chart.**
+
+1. **What is in it.**
+   - The login service (`services/auth`), the bridge, the console, each one Deployment with
+     one replica (the login service's replica count is not a value), one service account
+     per service that reads only its own named Secrets, and no service account token for a
+     service that does not call the Kubernetes API.
+   - NATS with JetStream **bundled by default**, set up for the bus: the account, the auth
+     callout, the TLS settings and the rights of `nats-server.example.conf`, with the
+     public keys and file paths filled in from values and Secrets. The login service makes
+     the streams (BUS, PRESENCE, STATS), the channel directory's bucket and the agents'
+     consumers itself, as today; the chart makes none.
+   - The network policies of Section 7.1 (deny by default, the console and NATS reachable
+     from outside, the admin API of the login service only from the VPN's range, a value).
+   - An optional Ingress or Gateway route for the console's host name, the one host name
+     for the console (443) and NATS (4222) of the owner's decision on the endpoints (#355).
+2. **What is not in it: Mattermost and Keycloak.** The chart has values for their URLs,
+   the realm, the clients and the groups (for example `keycloak.issuer`, `keycloak.jwksUrl`,
+   `mattermost.url`), and for the bridge's token and the realm's client secrets as Secret
+   references. It installs neither.
+3. **Bring your own NATS.** With `nats.bundled: false` the chart renders no NATS. It states
+   in its NOTES and in the operator guide what the operator must set up: JetStream on for
+   the tenant account, the auth callout pointing at the login service's callout user and
+   curve key, the TLS and `handshake_first` settings, the login service's JetStream user and
+   its rights. It checks what a chart can check before it installs: a pre-install hook Job
+   connects with the login service's own settings and fails with a message naming the
+   missing piece (no connection, no JetStream for the account, the callout not answering);
+   `helm test` runs the same check later. The check is read-only and creates no stream.
+   Whether the check is a new `authd` subcommand or a script on the existing image is the
+   work package's choice.
+4. **Where it lives:** `deploy/helm/choirbus` in this repository, with `Chart.yaml` where
+   `version` and `appVersion` are the release's version, written by the version bump like
+   the other version files (CLAUDE.md, "Version bump"), and checked by doc-check.
+5. **Publishing.** The chart is packed and pushed as an OCI artifact to
+   `ghcr.io/dembaca/charts/choirbus` by `publish.yml`, in the same run and after the same
+   checks as the npm packages: only for the owner's signed tag, verified by
+   `scripts/verify-release-tag.sh` against `RELEASE_SIGNERS`, packing exactly the tag's
+   commit, behind the owner's approval of the publishing environment, with GitHub's build
+   provenance attestation. Helm's own `.prov` signature needs a PGP key, which the project
+   does not use; no new key comes in. An installation pins the chart by its digest, as it
+   pins the images, and the chart pins the images by digest too (a value per image, set in
+   each release's `values.yaml`). The tag signature remains the only signed statement of a
+   release; an agent never publishes the chart.
+6. **Values and the `CB_*` settings.** The values are named for what they mean
+   (`auth.keycloak.clientId`), not for the variable, and one template maps a value to a
+   `CB_*` name. Every `CB_*` name the chart renders is in `docs/env-names.md`; doc-check
+   gets a rule that a name the chart renders and the page does not list fails, as it does
+   for code. A setting the chart does not model has a pass-through map per component
+   (`extraEnv`), which cannot set a name the chart owns.
+7. **Secrets.** `values.yaml` holds no secret and no seed, ever. Every secret is the name of
+   an existing Secret and a key in it (`existingSecret`, `…Key`), mounted as a file whose
+   path becomes the setting, mode 0400, owned by the user the image runs as. The chart makes
+   no Secret with a value. It may make one with a generated value only for the NATS bundle's
+   internal use, never one of the bus's keys. The static keys are made by the operator
+   before the first install, as the login service's README shows.
+8. **CI.**
+   - `helm lint` and `helm template` with the default values, with bring-your-own NATS, and
+     with the settings of the lab, checking the rendered names against `env-names.md`, that
+     no rendered manifest holds a seed or a token, and that the login service has one
+     replica and no value changes it.
+   - `kubeconform` on the rendered manifests.
+   - A smoke test in a kind cluster that installs the chart with bundled NATS and a stand-in
+     Keycloak (the testrig's), logs one agent in and posts once; it belongs to the full
+     suite of a release and is not run per PR.
+   - The checks run for changes under `deploy/`; `docs/doc-map.toml` maps `deploy/helm/` to
+     this ADR, the operator guide and Section 7.
+9. **Roll-out.** The lab first: the infrastructure repository's kustomize is replaced by the
+   chart with the lab's values, in a maintenance window, with the old manifests kept until
+   the chart's install is checked by the guide's chapter 11. dg-i installs after the lab ran
+   one release with it. Until then the hand-made way stays documented.
+
+**Consequences:**
+
+- **One place for a deployment's shape.** A change of a setting, a right or a network rule
+  reaches every installation with the chart, in one release.
+- **The chart is product.** A change to a component's settings or NATS rights is not done
+  until the chart renders it; the site's quick start and the operator guide describe the
+  chart as the supported way once it is built.
+- **A new surface to keep true:** the chart's templates can drift from the services' code.
+  The rendered-name check and the kind smoke test are what holds them.
+- **No secret handling in the chart** means the operator still makes the keys and Secrets;
+  the chart only refuses to start without them.
+- **Not decided here:** sizing of the bundled NATS (one server, no cluster, as today),
+  upgrade order of the three services for a release with a `Needs:` line (the chart
+  upgrades them together, which a `Needs:` line may forbid; the work package decides
+  whether a value holds a service back), and a chart for Mattermost or Keycloak (none).
+
+**Work packages (proposed):**
+
+- **A, the chart:** templates, values, the NATS bundle, the pre-install check.
+- **B, CI and doc-check:** lint, template, the name check, the kind smoke test, the doc map.
+- **C, publishing:** the OCI push in `publish.yml` and the operator guide's section on it.
+- **D, docs and site:** the operator guide's install chapters, Section 7, the quick start.
+- **E, the lab's switch,** then dg-i's: the operator's.
