@@ -44,6 +44,12 @@ unproven. Update the hosts right after the login service, in the order of
   `CB_LOGIN_CLIENT_ID`) is not set up or whose `CB_NATS_URL` is missing is off the bus with a `BusRuntimeError`
   that says which (`bus_info` and the start line show it). A failed tool call no longer adds the hint that
   the registration secret was refused: no host registers a bot.
+- **Leftovers of the bot path are gone** (ADR-032, #831, part B2b-4): `bus_info` carries no `bot` and no `no_bot` key
+  (`session_start` still answers `no_bot`); the pi extension passes no `MM_REG_SECRET` (`MM_REG_SECRET_GOPASS` and
+  `MM_REG_SECRET_CMD` are read nowhere); `cli/choirbus-lib.sh` has no Mattermost REST helpers any more (`cb_api`,
+  `cb_chat_url`, `cb_bot_token`, `cb_team`, `cb_work_channel_id`: a script of your own that sourced them must call the hook API);
+  `hostjoin` adds the homes of `CB_AGENT_HOMES` to `CB_NATS_HOMES` for every session; the texts of the sandbox
+  refusal and of a home left out of `CB_NATS_HOMES` no longer speak of a bot or of Mattermost.
 - **No session holds a Mattermost bot** (ADR-032 point 2, #831, part B2b-4): `CB_MM_BOT_TOKEN`,
   `CB_MM_BOT_USER_ID` and `CB_MM_BOT_USERNAME` set with a value refuse the start (empty, they pass);
   `session_start` registers nothing (it answers `no_bot`, or why the session is off) and

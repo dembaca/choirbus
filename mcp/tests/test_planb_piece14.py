@@ -146,7 +146,7 @@ async def test_session_start_registers_no_bot_when_all_is_on(
     bus.channel_ids = lambda: {"home": "h" * 26}  # type: ignore[attr-defined]  # the record came
     port._up = True
     info = json.loads(await server.bus_info())
-    assert info["on_bus"] is True and info["bot"] is None and info["home"] == "home"
+    assert info["on_bus"] is True and "bot" not in info and info["home"] == "home"
     assert "reason" not in info
     # #429 point 6: the runbook's "Crown election" row reads bus_info.crown, also without a bot.
     assert info["crown"] is False
@@ -276,7 +276,7 @@ async def test_real_nats_all_on_registers_nothing(rig: Any, monkeypatch: pytest.
 
 def test_bus_info_says_how_to_get_on_while_the_login_waits(monkeypatch) -> None:
     """#637: while the session waits for the NATS login, bus_info's `how` points at the
-    login, not at the sandbox's refusal ("self-registration refused … Tell your human"), which
+    login, not at the sandbox's refusal ("no bus here … Tell your human"), which
     read as an error at the moment a person follows the quick start's login step."""
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     monkeypatch.setattr(server, "STALE", "")
@@ -285,7 +285,7 @@ def test_bus_info_says_how_to_get_on_while_the_login_waits(monkeypatch) -> None:
     assert server._off_how(object()) == server.LOGIN_HOW
     assert "refused" not in server.LOGIN_HOW and "Tell your human" not in server.LOGIN_HOW
     monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: False)
-    assert server._off_how(object()).startswith("self-registration refused")
+    assert server._off_how(object()).startswith("no bus here")
     assert identity.NO_BOT_STATE.startswith("no Mattermost bot") and "restart" not in identity.NO_BOT_STATE
 
 

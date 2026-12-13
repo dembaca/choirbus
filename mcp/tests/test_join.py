@@ -221,15 +221,6 @@ def test_a_repeated_or_no_channel_name_is_added_once_or_never(tmp_path):
     assert env["CB_NATS_HOMES"] == "lobby,a,b"
 
 
-def test_a_host_with_a_bot_keeps_a_project_home_on_mattermost(tmp_path):
-    """RT-6.51 step 6 (#814): with a Mattermost bot only the join's own home is added, as before
-    0.117.1; a hand-set or project home stays where it was."""
-    joined()
-    env = {"CB_AGENT_HOMES": "proj,guest", "CB_NATS_HOMES": "lobby", "CB_MM_BOT_TOKEN": "t"}
-    boot(env, tmp_path)
-    assert env["CB_NATS_HOMES"] == "lobby" and hostjoin.state().nats_home is False
-
-
 def test_a_closed_join_adds_no_project_home(tmp_path):
     """RT-6.51 step 6: a closed gate adds nothing, a hand-set home neither."""
     joined()

@@ -70,8 +70,8 @@ def test_a_home_outside_the_nats_homes_says_why(monkeypatch):
     lease.use_nats("", None)
     lease.left_out("agents", ["team-b", "team-a"])
     try:
-        want = ("home ~agents is not in CB_NATS_HOMES (team-a, team-b): this session stays on "
-                "Mattermost and starts no NATS login")
+        want = ("home ~agents is not in CB_NATS_HOMES (team-a, team-b): this session is off "
+                "the bus and starts no NATS login")
         assert want in lease.nats_notes()
         assert want in hookapi.start_notes()
     finally:

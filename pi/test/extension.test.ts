@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url"
 
 import ocBus from "../../opencode/plugin/choirbus.ts"
 import { busFile as ocBusFile } from "../../opencode/plugin/choirbus.ts"
-import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, secretCommand, SERVER, SKILL,
+import mattermostAgentBus, { busFile, busRoot, create, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, keyless, MCP_TIMEOUT_SEC, mcpConfig, SERVER, SKILL,
   chars, timing, venvDir, waitSec, wakeBackoffMs, contextSegments, COORDINATION, Meter, OVERHEAD, requestSplit, Segments,
   TASK, toolCategory, waitResult, busTool, pyJson, BUILD_INFO, BUILD_PINS_FILE, busPackage, packageCommand, PINS_FILE,
   finder, readPackage, START_FILE, UV_KEPT, UV_LEAST, loginLines, LOGIN_ALIAS, LOGIN_COMMAND, LOGIN_NO_SERVER, LOGIN_USAGE } from "../choirbus.ts"
@@ -681,20 +681,6 @@ test("RT-6.27 step 1: the server's environment in the user's cache, one per chec
   assert.equal(venv({ HOME: "/h", CB_BUS_MCP_ENDPOINT: "tcp://127.0.0.1:1" }), venv({ HOME: "/h" }))
 })
 
-test("RT-6.27 step 1: the secret by its command for the server alone, never its value", () => {
-  const secret = "s3cr3t-enrollment-token"
-  const gopass = mcpConfig(REPO, ws, { MM_REG_SECRET_GOPASS: "bus/it's registrar", MM_REG_SECRET: secret })
-  assert.equal(gopass.env.MM_REG_SECRET, "!gopass show -o 'bus/it'\\''s registrar'")
-  assert.ok(!JSON.stringify(gopass).includes(secret), "the value never goes into the config")
-  assert.equal(mcpConfig(REPO, ws, { MM_REG_SECRET_CMD: " pass show bus/registrar " }).env.MM_REG_SECRET,
-               "!pass show bus/registrar")
-  assert.equal(secretCommand({ MM_REG_SECRET_GOPASS: "a", MM_REG_SECRET_CMD: "b" }), "!gopass show -o 'a'")
-  const none = mcpConfig(REPO, ws, { MM_REG_SECRET: secret })
-  assert.ok(!("MM_REG_SECRET" in none.env) && !JSON.stringify(none).includes(secret), "none: pi's environment")
-  // Under corral the host hooks registered the bot: the server is a relay.
-  assert.equal(secretCommand({ CB_BUS_MCP_ENDPOINT: "tcp://127.0.0.1:1", MM_REG_SECRET_GOPASS: "a" }), null)
-})
-
 test("RT-6.27 step 5: no wake-up while pi compacts; a poll that was out is dropped", async () => {
   const f = await started()
   await f.emit("session_before_compact", { reason: "threshold" })
@@ -1047,7 +1033,7 @@ test("RT-6.27: a file the bus wrote keeps the last line of either spelling", () 
 })
 
 
-test("RT-6.27: a conflict on the checkout or the relay is reported once, and the fallback holds", () => {
+test("RT-6.27: a conflict on the checkout is reported once, and the fallback holds", () => {
   const warned: string[] = []
   const orig = console.warn
   console.warn = (...a: unknown[]) => { warned.push(a.map(String).join(" ")) }
@@ -1056,14 +1042,8 @@ test("RT-6.27: a conflict on the checkout or the relay is reported once, and the
     const env = { CB_AGENT_BUS_ROOT: "/nowhere", MM_AGENT_BUS_ROOT: REPO }
     assert.equal(busRoot(env, join(REPO, "pi", "x.ts")), REPO)
     assert.equal(busRoot(env, join(REPO, "pi", "x.ts")), REPO)
-    // a conflicting relay: no secret goes into the config, once
-    const relay = { CB_BUS_MCP_ENDPOINT: "tcp://a", MM_BUS_MCP_ENDPOINT: "tcp://b",
-                    MM_REG_SECRET_GOPASS: "a" }
-    assert.equal(secretCommand(relay), null)
-    assert.equal(secretCommand(relay), null)
   } finally { console.warn = orig }
   assert.equal(warned.filter((m) => m.includes("CB_AGENT_BUS_ROOT, MM_AGENT_BUS_ROOT")).length, 1)
-  assert.equal(warned.filter((m) => m.includes("CB_BUS_MCP_ENDPOINT, MM_BUS_MCP_ENDPOINT")).length, 1)
 })
 
 test("RT-6.27: the old relay names work end to end, and a keyless sandbox stays quiet", async () => {

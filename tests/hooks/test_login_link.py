@@ -111,8 +111,8 @@ def test_the_settings_notes_are_shown_without_a_login(tmp_path):
 
     seen: list[str] = []
     notes = ["unknown setting CB_PROJECT_CHANNEL (did you mean CB_AGENT_HOMES?)",
-             "home ~agents is not in CB_NATS_HOMES (team-a, team-b): this session stays on "
-             "Mattermost and starts no NATS login"]
+             "home ~agents is not in CB_NATS_HOMES (team-a, team-b): this session is off "
+             "the bus and starts no NATS login"]
 
     class Stub(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802 - http.server's name

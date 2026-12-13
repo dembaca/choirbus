@@ -198,24 +198,6 @@ cb_env_all() {
   return "$rc"
 }
 
-cb_chat_url() {
-  local url="${CB_MM_CHAT_URL:-}"
-  if [[ -z "$url" ]]; then
-    echo "CB_MM_CHAT_URL is required" >&2
-    return 2
-  fi
-  printf '%s' "${url%/}"
-}
-
-cb_bot_token() {
-  local tok="${CB_MM_BOT_TOKEN:-}"
-  if [[ -z "$tok" ]]; then
-    echo "CB_MM_BOT_TOKEN is required" >&2
-    return 2
-  fi
-  printf '%s' "$tok"
-}
-
 # The names, once: a script exits on names that differ; a hook that set
 # CB_ENV_DEFER=1 before sourcing this file decides itself (CB_ENV_ERR).
 if ! cb_env_all && [[ "${CB_ENV_DEFER:-}" != 1 ]]; then
@@ -343,10 +325,6 @@ cb_session_file() {
   printf '%s' "$f"
 }
 
-cb_team() {
-  printf '%s' "${CB_MM_TEAM:-agents}"
-}
-
 cb_channel() {
   printf '%s' "${CB_AGENT_LOBBY:-agents}"
 }
@@ -385,84 +363,6 @@ cb_curl_auth() {
   local tok="$1"
   shift
   printf 'Authorization: Bearer %s\n' "$tok" | curl -H @- "$@"
-}
-
-
-# Mattermost API v4 call with the bot token.
-# Sets CB_MM_API_STATUS and CB_MM_API_BODY instead of failing, so a caller can tell
-# "404 = does not exist" from a real error. Returns non-zero only when the
-# request could not be made at all.
-#   cb_api GET /api/v4/teams/name/bgl
-#   [[ "$CB_MM_API_STATUS" == 200 ]] || ...
-cb_api() {
-  local method="$1" path="$2" payload="${3:-}"
-  local chat tok resp
-  chat="$(cb_chat_url)" || return $?
-  tok="$(cb_bot_token)" || return $?
-  # Status is appended on its own line rather than written to a temp file:
-  # no writable TMPDIR is needed, which matters inside a sandbox.
-  local args=(-sS -w $'\n%{http_code}' -X "$method")
-  if [[ -n "$payload" ]]; then
-    args+=(-H "Content-Type: application/json" -d "$payload")
-  fi
-  resp="$(cb_curl_auth "$tok" "${args[@]}" "${chat}${path}" || true)"
-  CB_MM_API_STATUS="${resp##*$'\n'}"
-  CB_MM_API_BODY="${resp%$'\n'*}"
-  [[ "$CB_MM_API_STATUS" =~ ^[0-9]{3}$ ]] || return 1
-}
-
-# Print the id of the work channel: the argument (an id or a channel name in
-# CB_MM_TEAM) when given, else the home (the first CB_AGENT_HOMES entry,
-# RT-6.22), else the default channel.
-# Prefers resolved ids from the environment and asks the API only for names.
-# One home (ADR-002, #258): CB_MM_PROJECT_CHANNEL_ID counts only while it is the
-# home's. With a home name set it is checked by one read; an id whose channel
-# has another name is passed over for the name (said on stderr). Fail-open: a
-# read that does not go through keeps the id.
-# shellcheck disable=SC2120  # the argument comes from other scripts (stats)
-cb_work_channel_id() {
-  local arg="${1:-}" id="" name="" team_id home seen
-  if [[ -n "$arg" ]]; then
-    # Mattermost ids are 26 lowercase alphanumerics; anything else is a name.
-    if [[ "$arg" =~ ^[a-z0-9]{26}$ ]]; then id="$arg"; else name="$arg"; fi
-  elif [[ -n "${CB_MM_PROJECT_CHANNEL_ID:-}" ]]; then
-    id="$CB_MM_PROJECT_CHANNEL_ID"
-    home="$(cb_project_channels | head -n 1 | tr '[:upper:]' '[:lower:]')"
-    if [[ -n "$home" && "$id" =~ ^[a-z0-9]{26}$ ]] \
-        && cb_api GET "/api/v4/channels/${id}" 2>/dev/null && [[ "$CB_MM_API_STATUS" == 200 ]]; then
-      seen="$(jq -r '.name // empty' <<<"$CB_MM_API_BODY" 2>/dev/null || true)"
-      if [[ -n "$seen" && "$seen" != "$home" ]]; then
-        echo "CB_MM_PROJECT_CHANNEL_ID is ~${seen}, not ~${home}: the home is resolved by its name" >&2
-        id="" name="$home"
-      fi
-    fi
-  elif [[ -n "$(cb_project_channels)" ]]; then
-    name="$(cb_home_channel)"
-  elif [[ -n "${CB_MM_CHANNEL_ID:-}" ]]; then
-    id="$CB_MM_CHANNEL_ID"
-  else
-    name="$(cb_channel)"
-  fi
-  if [[ -n "$id" ]]; then
-    printf '%s' "$id"
-    return 0
-  fi
-
-  team_id="${CB_MM_TEAM_ID:-}"
-  if [[ -z "$team_id" ]]; then
-    cb_api GET "/api/v4/teams/name/$(cb_team)" || return 1
-    if [[ "$CB_MM_API_STATUS" != "200" ]]; then
-      echo "could not resolve team '$(cb_team)': HTTP ${CB_MM_API_STATUS}" >&2
-      return 1
-    fi
-    team_id="$(jq -r '.id' <<<"$CB_MM_API_BODY")"
-  fi
-  cb_api GET "/api/v4/teams/${team_id}/channels/name/${name}" || return 1
-  if [[ "$CB_MM_API_STATUS" != "200" ]]; then
-    echo "could not resolve channel '${name}': HTTP ${CB_MM_API_STATUS}" >&2
-    return 1
-  fi
-  jq -r '.id' <<<"$CB_MM_API_BODY"
 }
 
 # The registrar's bot username prefix (its BOT_USERNAME_PREFIX, arc42 §7.1):

@@ -341,7 +341,7 @@ async def row1() -> None:
             await asyncio.sleep(1)
             info = await a.on_bus()
         check(row, not info.get("warning"), "bus_info: no warning once the bridge is heard", info.get("warning"))
-        check(row, info.get("bot") in (None, ""), "bus_info: no bot (all pieces over NATS)", info.get("bot"))
+        check(row, "bot" not in info, "bus_info: no bot key (all pieces over NATS)", info.get("bot"))
         check(row, '"event":"issued"' in authd_log(since), "the login service logged \"event\":\"issued\"")
     finally:
         await a.__aexit__()
@@ -610,7 +610,7 @@ async def row7() -> None:
         ia, ib = await a.on_bus(), await b.on_bus()
         if not check(row, ia.get("on_bus") and ib.get("on_bus"), "both agents on the bus", (ia, ib)):
             return
-        check(row, ia.get("bot") in (None, ""), "agent a has no bot", ia.get("bot"))
+        check(row, "bot" not in ia, "agent a has no bot", ia.get("bot"))
         tok = alice_token()
         for ch in (HOME_CH, "core-infra", "agents"):
             n = int(time.time())
@@ -1309,7 +1309,7 @@ async def _joined_on_bus(row: str, a: Agent, source: str, fingerprint: str) -> N
     join = s.get("join") or {}
     check(row, info.get("on_bus") is True, f"{a.name}: on the bus", {k: info.get(k) for k in ("on_bus", "warning")})
     check(row, info.get("home") == HOME_CH, f"{a.name}: the home is the URL's, {HOME_CH}", info.get("home"))
-    check(row, info.get("bot") in (None, ""), f"{a.name}: no bot (every channel over NATS, as served)", info.get("bot"))
+    check(row, "bot" not in info, f"{a.name}: no bot (every channel over NATS, as served)", info.get("bot"))
     check(row, s.get("source") == "console" and s.get("console") == f"{CONSOLE}/settings/v1",
           f"{a.name}: the settings come from the join URL's console", s)
     check(row, s.get("fingerprint_source") == source and s.get("computed") == fingerprint
@@ -1463,7 +1463,7 @@ async def _walk_session(row: str, name: str, cid: str, since: int, first: bool) 
         if first and not check(row, approved, f"{name}: carol approves the session's login", a.log()[-400:]):
             return
         info = await a.on_bus()
-        check(row, info.get("on_bus") is True and not info.get("bot"),
+        check(row, info.get("on_bus") is True and "bot" not in info,
               f"{name}: on the bus in the new home, without a bot",
               {k: info.get(k) for k in ("on_bus", "home", "bot", "reason")})
         if first:

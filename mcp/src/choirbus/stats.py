@@ -57,8 +57,8 @@ _source: Callable[[], tuple[str, overhead.Fixed | None]] | None = None
 
 def channel() -> str:
     """CB_MM_STATS_CHANNEL, default agents-stats; "" when switched off. Only the switch here:
-    nothing is posted to or read from that channel (#542); the login service's STATS import
-    reads it by this name (RT-6.45)."""
+    nothing is posted to or read from that channel (#542), and no login service imports from it
+    any more (RT-6.45)."""
     # Empty switches the statistics off: set-but-empty is not unset (docs/env-names.md).
     got = config.lookup("CB_MM_STATS_CHANNEL")
     name = (DEFAULT_CHANNEL if got is None else got).strip().lstrip("~")

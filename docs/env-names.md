@@ -558,7 +558,6 @@ results, file names, the release check's state and the emoji constants of
 request renamed them by the same rule, without a fallback (each was the same
 name with `MM_` for `CB_`):
 
-- under `CB_MM_…`: `CB_MM_API_BODY`, `CB_MM_API_STATUS`;
 - under `CB_…`: `CB_ANSWER`, `CB_AUTO_FILE`, `CB_AUTO_LOG`, `CB_BUS_BODY`,
   `CB_BUS_CHANNEL`, `CB_BUS_FROM`, `CB_BUS_PROJECT`, `CB_BUS_STATUS`,
   `CB_CREDS_FROM_FD`, `CB_CROWN`, `CB_CROWN_UNTIL`, `CB_HOLD_FILE`,
@@ -809,9 +808,9 @@ with it. They need no fallback, no refusal and no new spelling in the
 
 | Old name | Where it appears | Why it goes with the registrar |
 |---|---|---|
-| `MM_REG_SECRET` | `attest.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh`, `opencode/plugin/choirbus.ts`, `pi/choirbus.ts` | the enrollment secret a bot is registered with |
-| `MM_REG_SECRET_GOPASS` | `pi/choirbus.ts` | where the secret is read from |
-| `MM_REG_SECRET_CMD` | `pi/choirbus.ts` | the same, as a command (pi only) |
+| `MM_REG_SECRET` | `attest.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the enrollment secret a bot is registered with |
+| `MM_REG_SECRET_GOPASS` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | where the secret was read from |
+| `MM_REG_SECRET_CMD` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | the same, as a command (pi only) |
 | `MM_REG_SECRET_FD` | `cli/choirbus-lib.sh` | hands the secret to a helper on a file descriptor |
 | `MM_REGISTER` | `cli/choirbus-lib.sh` | `always` registers a bot in every session |
 | `MM_REGISTER_URL` | `compose.py`, `release.py`, `server.py`; `cli/choirbus-lib.sh` | the registrar's URL; it also serves the release record |

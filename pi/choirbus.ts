@@ -979,30 +979,6 @@ export function busPackage(env: Env, here: string): Pkg | string | null {
   return readPackage(dirname(real(here) || here))
 }
 
-const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
-
-// The registration secret for the server alone: pi runs an env value that
-// starts with "!" as a command for that server's environment only, so the
-// secret never enters pi's environment or the agent's shell. From
-// MM_REG_SECRET_GOPASS (the gopass path, as the corral hooks read it), else
-// MM_REG_SECRET_CMD (any command that prints it). Only the command goes into
-// the config, never the secret. None under corral (CB_BUS_MCP_ENDPOINT, the old
-// MM_ name still read): the
-// host hooks registered the bot, the server is a relay (RT-6.18).
-export function secretCommand(env: Env): string | null {
-  try {
-    if (relayEnv(env, ["CB_BUS_MCP_ENDPOINT", "MM_BUS_MCP_ENDPOINT"])) return null
-  } catch (e) {
-    if (!(e instanceof EnvConflict)) throw e
-    reportConflict(e)
-    return null  // a relay is there: the secret stays out of the config
-  }
-  const path = env.MM_REG_SECRET_GOPASS?.trim()
-  if (path) return `!gopass show -o ${shq(path)}`
-  const cmd = env.MM_REG_SECRET_CMD?.trim()
-  return cmd ? `!${cmd}` : null
-}
-
 // The MCP server as pi.registerMcpServer takes it (an mcp.json entry). Its
 // environment is pi's plus these: a Claude Code session's id and project,
 // inherited when pi was started from its shell, would key the server's files
@@ -1017,7 +993,6 @@ export function secretCommand(env: Env): string | null {
 // environment with hashes once, the commit handed on, no project environment; pi's
 // timeout bounds the first start too, and a failed one shows the reason in /mcp.
 export function mcpConfig(root: string | Pkg, workspace: string, env: Env = {}, session = "") {
-  const secret = secretCommand(env)
   const start = typeof root === "string"
     ? { args: ["run", "--locked", "--project", join(root, "mcp"), "choirbus-mcp"],
         // a checkout does not know its commit: an inherited one is blanked
@@ -1029,7 +1004,7 @@ export function mcpConfig(root: string | Pkg, workspace: string, env: Env = {}, 
     // The two settings under their new names only (#169).
     env: { CLAUDE_CODE_SESSION_ID: "", CLAUDE_PROJECT_DIR: "", PI_SESSION_ID: session,
            CB_CHANNEL_PUSH: "0", CB_WORKSPACE: workspace,
-           ...start.env, ...(secret ? { MM_REG_SECRET: secret } : {}) },
+           ...start.env },
     cwd: workspace,
     exposure: "direct" as const,
     timeout: MCP_TIMEOUT_SEC,
