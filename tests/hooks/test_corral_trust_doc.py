@@ -42,6 +42,15 @@ def test_the_adapter_says_what_the_grant_does_not_close() -> None:
     assert "RISK-37" in text and "ADR-020 point 5" in text
 
 
+def test_the_adapter_names_the_inbox_the_server_writes_and_the_host_judges() -> None:
+    from choirbus import trustinbox
+
+    text = CORRAL[CORRAL.index("- **The inbox for the console's trust objects**"):]
+    text = text[:text.index("\n- **The settings**")]
+    assert f"/.local/state/choirbus/{trustinbox.DIR_NAME}" in text
+    assert "choirbus-trust receive --inbox" in text and "nothing is judged in the sandbox" in text
+
+
 def test_adr_024_does_not_promise_a_read_only_mount_of_the_servers_code() -> None:
     adr = ADR[ADR.index("## ADR-024"):]
     adr = adr[:adr.index("\n## ADR-025")]

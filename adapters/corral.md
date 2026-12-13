@@ -155,6 +155,18 @@ Grant by grant:
   an agent can change code its own session and its neighbours' start from (RISK-37, out of
   scope by ADR-020 point 5). The pins stop the bus from making someone trusted; they do not
   make a sandbox that can write its own server trustworthy.
+- **The inbox for the console's trust objects** (release 0.120.0): the server in the sandbox
+  keeps what the carrier brings (an invitation, an acceptance, a new key, a removal) as
+  files in `trust-inbox` in its state folder, which under corral lies in the sandbox's
+  private home: `<private home>/.local/state/choirbus/trust-inbox` (`corral validate` on the
+  host prints the private home). The agent can write there, so the server writes nothing
+  but envelopes named by their own hash, and **nothing is judged in the sandbox**: you judge
+  them on the host with `choirbus-trust receive --inbox <that folder>` (the same host-side
+  command as above), which opens the folder without following a link, reads only files whose
+  bytes match their name and removes only those; the yes is yours, at your terminal
+  ([RT-6.52 step 10b](../docs/arc42/06-runtime-view.md#652-trusted-people-by-invitation-the-signed-objects)).
+  Without a folder argument it reads the host's own state folder, which a corral session
+  does not write.
 - **The settings** come in by name from the environment `corral run` starts in
   (`passthrough`), only when set there. The sandbox gets a copy and cannot change the
   host's value. Without a console, pass the values your operator hands you through instead
