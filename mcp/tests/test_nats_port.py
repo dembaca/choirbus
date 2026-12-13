@@ -21,7 +21,7 @@ from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
 from test_planb_piece1 import _record
 
-from choirbus import a2a, compose, files, gate, identity, login, natsbus, nobot, owners, server
+from choirbus import a2a, compose, files, gate, login, natsbus, owners, server
 from choirbus import nats_port
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.ids import _ID, post_id_arg
@@ -388,6 +388,11 @@ def test_a_nats_home_with_login_and_url_wraps_the_adapter_inside_remembered(
     assert compose.nats_port_of(client) is port
 
 
+async def test_the_event_source_is_the_nats_events_alone() -> None:
+    """ADR-032: no Mattermost WebSocket merges into the events; the NATS side is the source."""
+    port, inner, _ = make()
+    source = compose.event_source(compose.Remembered(port))  # type: ignore[arg-type]
+    assert isinstance(source, NatsEvents)
 
 
 async def test_a_missing_login_fails_the_home_and_never_falls_back(
@@ -845,7 +850,6 @@ async def test_nothing_over_nats_is_from_a_human_or_an_approval() -> None:
     inner.work_channel_name = "home"
     port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
-    nobot.hold(port)  # decided without a bot: identity.bot_less
     client = compose.Remembered(port)  # type: ignore[arg-type]
     text, props = CLAIMS
     await arrive(port, "home", ALICE, 10, Message("post", text, props=props))
@@ -870,7 +874,6 @@ async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
     inner.work_channel_name = "home"
     port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
-    nobot.hold(port)  # decided without a bot: identity.bot_less
     client = compose.Remembered(port)  # type: ignore[arg-type]
     monkeypatch.setattr(server, "_get_client", lambda: client)
     inbox = WebSocketInbox(client=client, watched_channel_ids={WORK}, source=NatsEvents(port))  # type: ignore[arg-type]
@@ -964,7 +967,6 @@ async def test_the_synchronous_bye_posts_nothing_for_a_session_without_a_bot() -
 
     port, inner, fake = make()
     assert fake is not None
-    nobot.hold(port)  # decided without a bot: the session's key is its NATS name
     me = fake.name
     hello = await port.post("`HELLO` · hi", props=a2a.props("`HELLO` · hi", kind="hello"))
     assert parse_post_id(hello.id)
@@ -1042,7 +1044,6 @@ async def test_the_nats_lane_has_no_floor_of_this_hosts_clock(monkeypatch: pytes
     from choirbus import unread
 
     port, inner, _ = make()
-    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
     await port._on_event(Event("home", ALICE, 10, time.time() - 2 * 86400, Message("post", "behind")))
     rows = await unread.after(compose.Remembered(port))  # type: ignore[arg-type]
     assert [p.message for r in rows for p in r.posts] == ["behind"]
@@ -1063,7 +1064,6 @@ def _split_port() -> tuple[NatsPort, FakeBus]:
     inner.work_channel_name = "home"
     port = NatsPort(_settings(), ("home",), echo_wait=0.5)  # type: ignore[arg-type]
     port.use_bus(FakeNats(port))
-    nobot.hold(port)  # decided without a bot: identity.bot_less
     return port, inner
 
 
@@ -1318,7 +1318,6 @@ async def test_a_quiet_nats_home_is_not_read_for_the_count(monkeypatch: pytest.M
     from choirbus import unread, watermark
 
     port, inner, fake = make()
-    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
     assert fake is not None
     await arrive(port, "home", ALICE, 10, Message("post", "from nats"))
     (post,) = await port.channel_posts(WORK)
@@ -1390,7 +1389,6 @@ async def test_the_sessions_own_post_comes_back_under_its_own_bot_as_a_copy() ->
     assert isinstance(fake, FakeNats)
     inner.registrar.session = None  # no bot is registered (ADR-032)
     inner.token = None
-    nobot.hold(port)
     # the bridge's bot record of this session (RT-6.44): the session holds no bot of its own
     fake.server_now = 1_000_000.0
     fake.accounts = {HUMAN: "u1"}  # the owner account the record names binds the session's owner
@@ -1914,7 +1912,6 @@ async def test_a_dm_without_a_mattermost_path_goes_over_nats_by_the_dm_lane(
     assert fake is not None
     _linked_bob(inner, fake, flag=False)  # the recipient's own switch is off
     fake.dm_lane.add(NAME_A)
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     # A bot-less session names the agent by its NATS name: it cannot read a bot's link.
     assert await port.dm(NAME_A, "hello") == NAME_A
     assert fake.sent[-1][0] == "dm" and fake.sent[-1][1] == NAME_A
@@ -1953,8 +1950,8 @@ async def test_the_presence_states_the_dm_lane_and_only_a_true_counts() -> None:
 
 async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.47: with a bot of its own a session DMs on Mattermost; without one the bridge sends
-    with the agent's own bot, and the answer names the recipient's username."""
+    """RT-6.47: no session has a bot of its own, so the bridge sends with the agent's own bot,
+    and the answer names the recipient's username."""
     from choirbus import requests
 
     sent: list[dict[str, Any]] = []
@@ -1965,9 +1962,6 @@ async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
 
     monkeypatch.setattr(requests, "request", fake_request)
     port, _, _ = make()
-    assert await port.dm_relay("bob-bot", "hello", props={"x_k": 1}) == ""  # it has a bot
-    assert sent == []
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     assert await port.dm_relay("@Bob-Bot", "hello", props={"x_k": 1, "y_nope": 2}) == "bob-bot"
     # the bridge's payload is exactly {"to", "text", "props"}: it refuses any other key (#461)
     assert sent == [{"kind": "dm", "to": "bob-bot", "text": "hello", "props": {"x_k": 1}}]
@@ -2012,7 +2006,6 @@ def _without_a_bot(port: NatsPort, inner: FakeBus) -> None:
     """The session holds no Mattermost bot (ADR-032): none registered, no token, decided so."""
     inner.registrar.session = None
     inner.token = None
-    nobot.hold(port)
 
 
 async def test_a_relayed_bots_owner_is_only_the_one_the_bridge_checked(
@@ -2142,7 +2135,6 @@ async def test_a_relay_refuses_an_ask_a_bridge_agent_bot_and_says_no_relay_yet(
         raise requests.RequestError("not built")
 
     monkeypatch.setattr(requests, "request", not_built)
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     port, _, fake = make()
     assert fake is not None
     with pytest.raises(ValueError, match="ask_human"):
@@ -2226,7 +2218,6 @@ async def test_post_message_through_the_bridge_answers_with_the_relay(
     from choirbus.requests import RequestError
 
     port, _, _ = make()
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
 
     async def relay(to: str, message: str, **kw: Any) -> str:
         return "bob-bot"
@@ -2365,7 +2356,6 @@ async def test_a_dm_over_nats_clears_the_open_dms_from_that_agent(monkeypatch: p
     assert fake is not None
     _linked_bob(inner, fake)
     monkeypatch.setattr(server, "_get_client", lambda: port)
-    nobot.hold(port)
     me = fake.name  # the key of a session without a bot is its NATS name
     dm = Post(id="n1:@dm:21", channel_id="", root_id="", user_id=NAME_A, create_at=1_700_000_000_000,
               message="please")
@@ -2452,7 +2442,6 @@ async def test_a_readable_bots_copy_is_dropped_and_the_bot_less_sees_it_too(
     fake2.bot_recs.pop(ALICE)  # the agent left: no fresh record, only the stale one by bot id
     fake2.attestations[ALICE] = natsbus.Attestation(
         "a", "alice", (), False, fake2.server_now - 60, alias="alice-shop-a1b2")  # stale
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     fake2.records_by_bot_id[ALICE_BOT] = natsbus.BotRecord(
         agent=ALICE, bot=ALICE_BOT, username="mm-alice-shop-a1b2",
         owner_account="a", exp=0.0)
@@ -2477,7 +2466,7 @@ async def test_a_thread_read_waits_for_the_bridge_to_know_the_membership(
     read; the bridge answers `not_this_channel` while it has not read the session's membership.
     The read asks again after a short wait and gets the thread; when every round says so, it
     refuses with the reason instead of an empty thread."""
-    from choirbus import identity, nats_port
+    from choirbus import nats_port
     from choirbus import requests as bridge_requests
     from choirbus.model import Thread
 
@@ -2485,7 +2474,6 @@ async def test_a_thread_read_waits_for_the_bridge_to_know_the_membership(
     assert fake is not None
     monkeypatch.setattr(nats_port, "THREAD_RETRY_SEC", (0.01, 0.01))
     monkeypatch.setattr(nats_port, "THREAD_READY_SEC", 0.05)
-    monkeypatch.setattr(identity, "bot_less", lambda _c: True)
     monkeypatch.setattr(port, "_piece5_homes", lambda: ["home"])
     unknown = "x" * 26
     answers: list[str] = ["not", "found"]
@@ -2561,7 +2549,6 @@ async def test_the_inbox_closes_its_stream_when_its_reader_is_cancelled() -> Non
     """A reader cancelled by close() or a connect cut short closes its stream (finally), so the
     NATS side stops reading with it."""
     port, inner, _ = make()
-    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
     events = NatsEvents(port)
     inbox = WebSocketInbox(client=compose.Remembered(port), watched_channel_ids={WORK},  # type: ignore[arg-type]
                            source=events)

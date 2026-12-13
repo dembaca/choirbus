@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from choirbus import lease, server
+from choirbus import compose, lease, server
 
 from test_debug import chat, pinned  # noqa: F401 — fixtures
 
@@ -48,14 +48,16 @@ def nats_home_not_built():
     lease.use_nats("", None)
 
 
-async def test_bus_info_says_a_home_over_nats_is_not_seen_in_mattermost(chat, nats_home):  # noqa: F811
+async def test_bus_info_says_a_home_over_nats_is_not_seen_in_mattermost(chat, nats_home, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
     info = json.loads(await server.bus_info())
     assert "~home runs over NATS" in info["over_nats"]
     assert "people do not see them" in info["over_nats"] and "ask_human" in info["over_nats"]
 
 
-async def test_bus_info_says_people_see_a_home_over_nats_through_the_bridge(chat, nats_home):  # noqa: F811
+async def test_bus_info_says_people_see_a_home_over_nats_through_the_bridge(chat, nats_home, monkeypatch):  # noqa: F811
     """RT-6.36 step 6: with MM_BRIDGE_BOT the bridge mirrors the home into Mattermost."""
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
     lease._nats_source.bridge_bot = "bridge-bot"  # type: ignore[union-attr,misc]
     over = json.loads(await server.bus_info())["over_nats"]
     assert "@bridge-bot mirrors them into Mattermost, so people see them" in over

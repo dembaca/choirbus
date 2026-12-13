@@ -154,7 +154,6 @@ async def test_the_own_bot_needs_the_owner_and_a_session_that_holds_a_bot(
     assert await lease.shown_as(inner, {AGENT_A}) == {AGENT_A: "bb-" + AGENT_A}  # type: ignore[arg-type]
     _own_bot(inner)
     # a session without a bot of its own reads nothing on Mattermost: the bridge's record stands
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     inner.reads.clear()
     assert await lease.shown_as(inner, {AGENT_A}) == {AGENT_A: "bb-" + AGENT_A}  # type: ignore[arg-type]
     rows = {r["id"]: r for r in await lease._rows(inner, WORK, "home")}  # type: ignore[arg-type]
@@ -192,7 +191,6 @@ async def test_a_bot_less_session_answers_an_unknown_nats_name_without_mattermos
     """RT-6.14 step 10, gate 9: a mistyped NATS-form name in a TASK of a session without a bot
     is told as unknown from the NATS side alone; nothing reads Mattermost's bots."""
     port, bus, inner = await _world(monkeypatch)
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
 
     async def home_id() -> str:  # the login service's channel record, as the session read it
         return WORK
@@ -209,7 +207,6 @@ async def test_a_bot_less_session_refuses_every_dm_on_mattermost_before_a_read(
     port, bus, inner = await _world(monkeypatch)
     _own_bot(inner)
     await _msg(bus, f"presence.alice.{AGENT_A}", encode_presence("online", OWN_BOT, "agent-own"))
-    monkeypatch.setattr(identity, "bot_less", lambda client: True)
     inner.reads.clear()
     for to in (AGENT_A, "bb-" + AGENT_A, "agent-own", "peer-bot"):
         with pytest.raises(ValueError, match="this session has no bot to DM from"):

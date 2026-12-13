@@ -77,12 +77,12 @@ def _no_harness_session(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _forget_the_no_bot_decision():
-    """A test that decides its session runs without a bot (`nobot.hold`) must not make the
+    """A test that decides its session runs without a bot (`identity.settle`) must not make the
     next one bot-less: the decision is process-wide state."""
-    from choirbus import nobot
-
     yield
-    nobot.reset()
+    from choirbus import identity
+
+    identity.reset()
 
 
 @pytest.fixture(autouse=True)
@@ -287,3 +287,40 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
 # The real nats-server rig of test_natsbus.py, for the tests of the NATS adapter too
 # (test_nats_port.py); skipped without CB_TEST_NATS=1.
 from test_natsbus import rig  # noqa: E402, F401
+
+
+@pytest.fixture(autouse=True)
+def _fake_clients_have_a_nats_name(monkeypatch):
+    """TEMPORARY (stage 4, ADR-032): a session's key is its NATS name, so a FakeChat that stands
+    in for a session needs one. Stage 3's NATS fakes (nats_fakes.py) replace this shim."""
+    from choirbus import identity
+    from fakes import FakeChat
+
+    real = identity.nats_name
+
+    def nats_name(client):
+        got = real(client)
+        if got:
+            return got
+        if isinstance(client, FakeChat):
+            if hasattr(client, "nats_name_for_tests"):  # a test sets "" for a session with no name yet
+                return client.nats_name_for_tests
+            return client.me.id
+        return ""
+
+    monkeypatch.setattr(identity, "nats_name", nats_name)
+
+    real_self_name, real_self_me = identity.self_name, identity.self_me
+
+    async def self_name(client):
+        if isinstance(client, FakeChat):  # the fake's username stands for the bridge's bot of the name
+            return client.me.username
+        return await real_self_name(client)
+
+    async def self_me(client):
+        if isinstance(client, FakeChat):
+            return type(client.me)(id=client.me.id, username=client.me.username, raw=client.me.raw)
+        return await real_self_me(client)
+
+    monkeypatch.setattr(identity, "self_name", self_name)
+    monkeypatch.setattr(identity, "self_me", self_me)

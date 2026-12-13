@@ -25,7 +25,7 @@ from test_natsbus import Rig, _api, _consumer_specs, until
 from test_people_over_nats import all_on
 from test_planb_piece1 import _record
 
-from choirbus import lease, server
+from choirbus import compose, lease, server
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.model import Post, Reaction
 from choirbus.nats_port import NatsEvents, NatsPort, person_id
@@ -217,8 +217,9 @@ class _Side:
         return None
 
 
-async def test_bus_info_says_people_are_not_heard(chat: Any) -> None:  # noqa: F811
+async def test_bus_info_says_people_are_not_heard(chat: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """RT-6.42 step 12: bus_info warns while a channel's people are not heard."""
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)  # on the bus (ADR-032)
     lease.use_nats("home", _Side())  # type: ignore[arg-type]
     try:
         info = json.loads(await server.bus_info())

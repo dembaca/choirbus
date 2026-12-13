@@ -93,11 +93,11 @@ def test_post_with_files(mm, run, tmp_path):
     assert png.read_bytes() in mm.uploads[0]["body"]
     assert posted(mm)["file_ids"] == [mm.uploads[0]["id"], mm.uploads[1]["id"]]
     assert posted(mm)["message"] == "the chart"
+    # An attachment alone in a thread is gone: the root's channel is a Mattermost post's channel, which
+    # no session reads since 0.118.0 (ADR-032): the server refuses it with a 403 (NEEDS_BOT).
     root = "r" * 26
-    assert run(POST, "--root", root, "--file", str(png), "").code == 0  # attachment only, in the thread
-    assert mm.uploads[-1]["channel_id"] == CHANNEL  # the root's channel
-    assert posted(mm)["root_id"] == root and posted(mm)["message"] == ""
-    assert posted(mm)["file_ids"] == [mm.uploads[-1]["id"]]
+    r = run(POST, "--root", root, "--file", str(png), "")
+    assert r.code == 1 and "no session holds one" in r.stderr
     n, u = len(mm.writes), len(mm.uploads)
     key = tmp_path / "id_ed25519.png"
     key.write_text("not an image, a key\n")

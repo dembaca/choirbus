@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
 
-from choirbus import compose, identity, lease, nobot, session_file, stats, websocket_inbox
+from choirbus import compose, identity, lease, session_file, stats, websocket_inbox
 from choirbus.model import Me, Post
 from choirbus.nats_port import NatsEvents, NatsPort
 from choirbus.natsbus import BotRecord, NatsSettings
@@ -57,13 +57,13 @@ class Bus:
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
-    nobot.reset()
+    identity.reset()
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     monkeypatch.setattr(stats, "_uid", "")
     yield
-    nobot.reset()
+    identity.reset()
 
 
 def _port(*, bot: bool, record: BotRecord | None = None) -> tuple[NatsPort, FakeBus]:
@@ -86,18 +86,10 @@ def _port(*, bot: bool, record: BotRecord | None = None) -> tuple[NatsPort, Fake
 
 def _bot_less(record: BotRecord | None = None) -> NatsPort:
     port, _ = _port(bot=False, record=record)
-    nobot.hold(port)  # decided without a bot (piece 14c flips the decision on)
     return port
 
 
 # --- the helpers ------------------------------------------------------------------------------
-
-async def test_with_a_bot_the_env_id_still_comes_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A session that has not decided to run without a bot keeps the old order: the env id."""
-    port, _ = _port(bot=False)
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
-    assert await identity.self_key(port) == BOT
-
 
 async def test_a_stale_env_id_does_not_split_a_session_decided_without_a_bot(
         monkeypatch: pytest.MonkeyPatch) -> None:
@@ -105,7 +97,6 @@ async def test_a_stale_env_id_does_not_split_a_session_decided_without_a_bot(
     CB_MM_BOT_USER_ID must not give the crown's files one key and the asks another."""
     port, _ = _port(bot=False)
     monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
-    nobot.hold(port)
     assert await identity.self_key(port) == NAME
     assert identity.key_now(port) == NAME
 
@@ -119,6 +110,7 @@ async def test_without_a_bot_the_key_is_the_nats_name() -> None:
         assert await lease._user_id(client) == NAME
         me = await identity.self_me(client)
         assert (me.id, me.username) == (NAME, NAME)  # no bridge bot known: the name itself
+    identity.settle(port)
     assert stats.bot_id() == NAME  # the counters and the presence card follow the key
 
 
@@ -223,11 +215,6 @@ async def test_an_unknown_own_key_is_nobodys_own(monkeypatch: pytest.MonkeyPatch
     async def no_circle(user_id: str, *, at: float | None = None) -> None:
         return None
 
-    port, _ = _port(bot=False)  # no bot and no decision: key_now is ''
-    monkeypatch.setattr(port, "_circle4", no_circle)
-    assert identity.key_now(port) == ""
-    assert await port._owner4("") == ""
-    assert await port._linked_name("") == ""
     port = _bot_less()
     monkeypatch.setattr(port, "_circle4", no_circle)
     assert await port._owner4("") == ""  # a known own key does not make '' own either
@@ -239,12 +226,9 @@ SRC = Path(identity.__file__).parent
 
 # (module, function) -> why it still reads Mattermost's users/me.
 ALLOWED: dict[tuple[str, str], str] = {
-    ("identity.py", "self_key"): "with a bot: its id when neither the session nor the env names it",
-    ("identity.py", "self_me"): "with a bot: users/me as before",
     ("attest.py", "start"): "the registrar's attestation of the bot (needs its token)",
     ("lease.py", "_crown_taken"): "the crown_taken post of Mattermost's election (no NATS home)",
     ("login_notice.py", "*"): "the login approval's DM and ask: piece 14c-3",
-    ("server.py", "bus_info"): "with a bot: users/me as before",
 }
 
 

@@ -5,17 +5,18 @@ import time
 
 import pytest
 
-from fakes import FakeEvents, frames
+from fakes import FakeChat, FakeEvents, frames
 from choirbus.mmjson import post_of, with_links
 from choirbus import watermark
 from choirbus.model import Me, UnreadChannel
 from choirbus.websocket_inbox import WebSocketInbox
 
 
-class _FakeClient:
+class _FakeClient(FakeChat):
     """Minimal stand-in for what the inbox's ensure_identity needs of a client."""
 
     def __init__(self, channel_name="agents", project_channel_name="", missing=()):
+        super().__init__(uid="bot1", username="agent-test")  # the session's name (stage 4: no bot)
         self.channel_name = channel_name
         self.project_channel_name = project_channel_name
         self.missing = set(missing)

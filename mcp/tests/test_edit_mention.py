@@ -125,15 +125,10 @@ async def test_the_hooks_count_an_edit_and_leave_the_mark(bus, monkeypatch):
 
     found: list[unread.Pending] = []
 
-    async def channels(*_, **__):
+    def queued():
         return list(found)
 
-    async def nothing(*_):
-        return set()
-
-    monkeypatch.setattr(unread, "channels", channels)
-    monkeypatch.setattr(hookapi, "guest_ids", nothing)
-    monkeypatch.setattr(hookapi, "watched", nothing)
+    monkeypatch.setattr(hookapi, "queued", queued)
     monkeypatch.setattr(hookapi, "edits", bus.inbox.edits)
     rows = await hookapi.counted(bus.client)
     assert [(r.channel.channel_id, r.channel.channel_type, r.waiting, [p.id for p in r.posts])

@@ -132,22 +132,15 @@ def test_a_send_names_the_closed_home_and_the_membership_goes_on() -> None:
     assert "dev" in bus._memberships
 
 
-def test_bot_needed_leaves_a_closed_home_out() -> None:
-    """A closed home decides nothing about a bot (a bot would not serve it either): the other
-    channels decide, and bus_info names the halt (the manage-page walk, n1:ai-agent-bus-dev:13263)."""
+def test_a_closed_home_is_named_in_bus_info() -> None:
+    """A closed home is named by the port (the manage-page walk, n1:ai-agent-bus-dev:13263); since
+    ADR-032 no bot decision takes part (bot_needed is gone)."""
     bus = Bus()
     bus.granted = {"guest": "g" * 26, "lobby": "l" * 26}
     bus.closed_homes = lambda: (ClosedHome("home", "halted", "admin", "", 0),)  # type: ignore[attr-defined]
     port, _, _ = _port(bus)
-    assert port.bot_needed() == ""
     assert port.closed_homes() == [{"channel": "~home", "state": "halted", "by": "admin", "why": "",
                                     "since": None}]
-    bus.granted = {"lobby": "l" * 26}  # the guest not granted: that one still needs a bot
-    assert port.bot_needed() == ("~guest was not granted by the login service: this session's person is "
-                                 "no member of it in its directory")
-    bus.granted = {"guest": "g" * 26, "lobby": "l" * 26}
-    bus.closed_homes = lambda: ()  # type: ignore[attr-defined]
-    assert port.bot_needed().startswith("~home was not granted")  # not closed: the membership
 
 
 def test_the_port_lists_the_closed_homes_with_since() -> None:

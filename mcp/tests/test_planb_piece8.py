@@ -22,7 +22,7 @@ import pytest
 import choirbus.files as files_mod
 from fakes import FakeBus, WORK
 
-from choirbus import attach, files, natsfiles
+from choirbus import attach, files, identity, natsfiles
 from choirbus.model import FileInfo, Post
 from choirbus.nats_port import NatsPort, NatsPortRefusal
 from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
@@ -861,8 +861,6 @@ async def test_history_file_ids_reach_only_the_channel_they_were_read_in(
     not move it. The bridge refuses a channel the agent cannot read (files.go's membership
     check, TestTheGetRefusals), and a session without a bot then has no Mattermost fallback;
     an id whose channel serves no files over NATS is refused, as a live one is."""
-    from choirbus import nobot
-
     inner = FakeBus()
     inner.token = None
     port, _ = _port(inner)
@@ -881,8 +879,7 @@ async def test_history_file_ids_reach_only_the_channel_they_were_read_in(
 
     monkeypatch.setattr(natsfiles, "fetch", refused)
     monkeypatch.setattr(inner, "file_info", no_mattermost)
-    nobot.reset()
-    nobot.hold(port)
+    identity.reset()
     try:
         with pytest.raises(RequestError, match="not a channel of that agent"):
             await files.fetch(port, FILE_ID)
@@ -893,4 +890,4 @@ async def test_history_file_ids_reach_only_the_channel_they_were_read_in(
             await files.fetch(port, FILE_ID)
         assert asked == [(FILE_ID, "home")]
     finally:
-        nobot.reset()
+        identity.reset()

@@ -386,8 +386,7 @@ def test_the_asks_file_gives_the_records_open_asks(monkeypatch) -> None:
     assert rows[1][2:] == ("carol", "Which branch?", "question", False, NO_CARD)
     asks.resolve(UID, _id(1))
     assert [r[0] for r in asks.records(UID)] == [_id(2)] and len(changed) == 5
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
-    monkeypatch.setattr(stats, "_uid", "")
+    monkeypatch.setattr(stats, "_uid", UID)  # the key of a session is its NATS name (identity.settle)
     got = server._open_asks()
     assert got == [OpenAsk(_id(2), "question", "carol", "Which branch?", rows[1][1], False)]
 
@@ -401,8 +400,7 @@ def test_an_ask_over_nats_from_the_asks_file_reaches_the_record_with_its_card(mo
              answers=["go", "no-go"], at=t0,
              card={"context": "The console lists asks over NATS.", "recommendation": "Merge it.",
                    "decision": "Merge PR 380 into main", "where": "PR 380"})
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
-    monkeypatch.setattr(stats, "_uid", "")
+    monkeypatch.setattr(stats, "_uid", UID)  # the key of a session is its NATS name (identity.settle)
     (got,) = server._open_asks()
     assert (got.mm, got.title, got.decision, got.answers) == (
         "n1:home:2105", "Merge PR 380?", "Merge PR 380 into main", ("go", "no-go"))
