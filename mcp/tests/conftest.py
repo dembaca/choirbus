@@ -294,7 +294,6 @@ def _fake_clients_have_a_nats_name(monkeypatch):
     """TEMPORARY (stage 4, ADR-032): a session's key is its NATS name, so a FakeChat that stands
     in for a session needs one. Stage 3's NATS fakes (nats_fakes.py) replace this shim."""
     from choirbus import identity
-    from choirbus.client import MattermostAdapter
     from fakes import FakeChat
 
     real = identity.nats_name
@@ -307,8 +306,6 @@ def _fake_clients_have_a_nats_name(monkeypatch):
             if hasattr(client, "nats_name_for_tests"):  # a test sets "" for a session with no name yet
                 return client.nats_name_for_tests
             return client.me.id
-        if isinstance(client, MattermostAdapter):  # the tests that run the lease on the adapter over a mock
-            return os.environ.get("CB_MM_BOT_USER_ID", "") or "meonnatsmmmmmmmmmmmmmmmmm"
         return ""
 
     monkeypatch.setattr(identity, "nats_name", nats_name)
