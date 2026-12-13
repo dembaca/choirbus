@@ -108,7 +108,7 @@ const (
 	TrustMaxAge = 90 * 24 * time.Hour
 	// TrustMaxMsgsPerSubject is how many objects one person's subject in a home
 	// keeps; an existing TRUST with a larger cap is refused (trustPerSubjectCeiling).
-	TrustMaxMsgsPerSubject = 64
+	TrustMaxMsgsPerSubject = 32
 	trustPerSubjectCeiling = TrustMaxMsgsPerSubject
 
 	DefaultBusMaxBytes      int64 = 1 << 30
@@ -120,7 +120,7 @@ const (
 	// claim or an ask record (they are on PRESENCE).
 	DefaultAskCardsMaxBytes int64 = 64 << 20
 	// DefaultTrustMaxBytes: TRUST discards the oldest object when full.
-	DefaultTrustMaxBytes int64 = 64 << 20
+	DefaultTrustMaxBytes int64 = 256 << 20
 )
 
 const (
@@ -134,7 +134,7 @@ const (
 	// and the JSON around them (#667).
 	askCardsMaxMsgSize = 20480
 	// trustMaxMsgSize holds one signed trust object (ADR-024).
-	trustMaxMsgSize = 9216
+	trustMaxMsgSize = 8192
 )
 
 // BusStreamJSON is the creation request of the BUS stream for the subject

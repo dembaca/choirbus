@@ -19,7 +19,7 @@ import (
 )
 
 // trustLab is answerLab with: ann (anchor ann.k) owning an agent in annhome; ann a member of
-// memberhome, of halted (a halted home) and of the public channel open; bob (bob.k) owning
+// memberhome, of halted (a halted home) and of the public channel pubmember (and not of "open"); bob (bob.k) owning
 // an agent in bobhome and a member of nothing of ann's.
 func trustLab(t *testing.T) (*cl, *directory.Store) {
 	t.Helper()
@@ -32,6 +32,7 @@ func trustLab(t *testing.T) (*cl, *directory.Store) {
 	for _, ch := range []directory.Channel{
 		{Name: "memberhome", Owner: "sub-x", Members: []string{"sub-ann"}},
 		{Name: "halted", Owner: "sub-x", Members: []string{"sub-ann"}, Halt: &directory.Halt{By: "sub-x", At: time.Now()}},
+		{Name: "pubmember", Owner: "sub-x", Public: true, Members: []string{"sub-ann"}},
 		{Name: "bobhome", Owner: "sub-bob", Members: []string{"sub-bob"}},
 	} {
 		if _, err := dir.PutChannel(ctx5(t), ch, 0); err != nil {
@@ -79,7 +80,8 @@ func TestAPersonPublishesTrustObjectsOnlyInTheirOwnHomesAndMemberHomes(t *testin
 		"trust.in.annhome.ann~k",    // an owner is no member there by that: no member subject
 		"trust.halted.ann~k",        // a halted home
 		"trust.in.halted.ann~k",     // a halted home
-		"trust.in.open.ann~k",       // a public channel is no membership
+		"trust.in.open.ann~k",       // a public channel nobody named her a member of
+		"trust.in.pubmember.ann~k",  // a public channel is no membership, even with her in Members
 		"trust.lobby.ann~k",         // no record names it
 		"trust.annhome.ann~k.x",     // a token more
 		"trust.annhome.ann",         // a prefix of the own anchor
@@ -222,5 +224,36 @@ func TestNoAgentAndNotTheBridgePublishesTrustObjects(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "trust") || strings.Contains(string(raw), "TRUST") {
 		t.Fatal("the bridge's pinned rights name the trust carrier")
+	}
+}
+
+// RT-6.52 step 10a, the review of #956: a login that made or checked no trust consumer for the
+// agent's current home (here none, since the hello names no home) issues a credential that may not
+// read deliver.<agent>.trust, as for the goals; with a home the agent reads it.
+func TestAnAgentReadsItsTrustSubjectOnlyWhenThisLoginMadeTheConsumer(t *testing.T) {
+	c, _ := trustLab(t)
+	c.setup()
+	host := newHost()
+	with, err := c.login("bob", host, Hello{Home: "home"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject := consumers.DeliverPrefix + "." + with.name + ".trust"
+	if _, err := c.js.ConsumerInfo(consumers.TrustStream, with.name+"_trust"); err != nil {
+		t.Fatalf("no trust consumer for the home: %v", err)
+	}
+	if _, err := with.nc.SubscribeSync(subject); err != nil || with.denied(t) {
+		t.Fatalf("the agent with a home may not read its trust subject: %v", err)
+	}
+	with.nc.Close()
+	without, err := c.login("bob", host, Hello{Guests: []string{"secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := without.nc.SubscribeSync(subject); err != nil {
+		t.Fatal(err)
+	}
+	if !without.denied(t) {
+		t.Errorf("the subscription on %s was allowed without a trust consumer made by this login", subject)
 	}
 }
