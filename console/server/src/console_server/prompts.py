@@ -19,7 +19,7 @@ import json
 import logging
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from choirbus import natsbus
@@ -38,6 +38,17 @@ FRESH_SEC = 30 * 60             # a record counts while exp is ahead and it was 
 _ID = re.compile(r"[a-km-z]{5}")
 _KEYS = frozenset({"v", "prompts", "iat", "exp"})
 _PROMPT_KEYS = frozenset({"id", "text", "asked", "state"})
+
+
+def warn_prefix(environ: Mapping[str, str]) -> bool:
+    """Logs once when the login service's or the bridge's setting names another prompts prefix
+    than the default (the console reads only the default); True when it did."""
+    bad = [(n, v) for n in ("CB_AUTH_PROMPTS_PREFIX", "CB_BRIDGE_PROMPTS_PREFIX")
+           if (v := environ.get(n)) not in (None, "", PROMPTS_PREFIX)]
+    for name, value in bad:
+        log.warning("console: %s is %r: the console reads only %r, so no permission prompt "
+                    "will be shown", name, value, PROMPTS_PREFIX)
+    return bool(bad)
 
 
 class Refused(ValueError):

@@ -102,3 +102,45 @@ def test_the_text_is_plain_with_visible_marks():
     assert visible("x\x1b[31my") == "x‹U+001B›[31my"
     assert visible("a‮b​c") == "a‹U+202E›b‹U+200B›c"
     assert visible("tab\there") == "tab‹U+0009›here"
+
+
+# The operator's own record carries the anchor in subject form ("." as "~"): the review of #986
+# found `owner_token` turning such an anchor into "-", so a login with a dot saw no prompt.
+def _view_of(anchor: str | None):
+    from console_server.nats_read import View
+    from test_asks_stats import NOW as T, B, fleet_with
+    v = View("presence")
+    v.fleet = fleet_with()
+    v.anchor = lambda: anchor               # type: ignore[method-assign]
+    v.bus = lambda: {"state": "reading"}    # type: ignore[method-assign]
+    return v, T, B
+
+
+def _deliver(v, subject: str, now: float, seq: int = 1) -> None:
+    v.prompt_book.on_delivery(subject, rec(pr(), iat=int(now), exp=int(now) + 600),
+                              ack(seq), CONSUMER, now)
+
+
+def test_an_operator_with_a_dot_in_the_login_sees_the_prompts_of_the_own_agent_through_the_view():
+    v, now, agent = _view_of("carol~x")
+    _deliver(v, f"prompt.carol~x.{agent}", now)
+    got = v.prompts()["prompts"]
+    assert [p["id"] for p in got] == ["abcde"] and got[0]["agent"] == agent
+
+
+def test_the_view_shows_nothing_to_another_login_or_without_a_record_of_the_own_anchor():
+    v, now, agent = _view_of("dion")                 # agent B is carol's
+    _deliver(v, f"prompt.carol~x.{agent}", now)
+    assert v.prompts()["prompts"] == []
+    for anchor in (None, "-"):
+        w, now, agent = _view_of(anchor)
+        _deliver(w, f"prompt.carol~x.{agent}", now)
+        assert w.prompts()["prompts"] == []
+
+
+def test_a_prompts_prefix_other_than_the_default_is_warned_about(caplog):
+    assert not prompts.warn_prefix({})
+    assert not prompts.warn_prefix({"CB_AUTH_PROMPTS_PREFIX": "prompt"})
+    with caplog.at_level("WARNING"):
+        assert prompts.warn_prefix({"CB_AUTH_PROMPTS_PREFIX": "perm", "CB_BRIDGE_PROMPTS_PREFIX": "x"})
+    assert "CB_AUTH_PROMPTS_PREFIX" in caplog.text and "CB_BRIDGE_PROMPTS_PREFIX" in caplog.text

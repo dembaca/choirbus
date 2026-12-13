@@ -136,3 +136,20 @@ func TestRT643PromptRecordExpiryAndBounds(t *testing.T) {
 		}
 	}
 }
+
+// RT-6.43: the record keeps the text the DM shows (mentions defused), not the agent's raw text.
+func TestRT643PromptRecordKeepsTheDefusedDMText(t *testing.T) {
+	r := newRig(t)
+	r.h.PromptsPrefix = "prompt"
+	if _, err := r.do("a", prompt10(rid, "alice", "alice", "run for @channel and @here")); err != nil {
+		t.Fatal(err)
+	}
+	r.h.Publish(context.Background())
+	rec, ok := r.lastRecord(t, "prompt.alice.a")
+	if !ok || len(rec.Prompts) != 1 {
+		t.Fatalf("no record: %+v", rec)
+	}
+	if got := rec.Prompts[0].Text; strings.Contains(got, "@channel") || strings.Contains(got, "@here") {
+		t.Fatalf("raw mentions in the record: %q", got)
+	}
+}

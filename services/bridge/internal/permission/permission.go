@@ -284,6 +284,7 @@ func (h *Handler) prompt(ctx context.Context, agent string, p payload, att prese
 	if err != nil {
 		return nil, err
 	}
+	dmText := body // link-guarded and mention-defused: what the DM says, and all the record keeps
 	if p.To == nil || !anchorRE.MatchString(*p.To) {
 		return nil, errors.New("to is no anchor")
 	}
@@ -330,7 +331,7 @@ func (h *Handler) prompt(ctx context.Context, agent string, p payload, att prese
 	h.mu.Lock()
 	pr.home, pr.post, pr.dm, pr.account, pr.anchor, pr.name = p.Channel, post, dm, account, to, rec.Name
 	pr.poster, pr.createAt, pr.pending = poster, createAt, false
-	h.shownLocked(agent, pr, to, p.Text)
+	h.shownLocked(agent, pr, to, dmText)
 	pr.next = h.now()
 	h.mu.Unlock()
 	return result(struct {

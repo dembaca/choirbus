@@ -60,7 +60,7 @@ from nats.aio.client import Client as NatsClient
 import hmac
 
 from choirbus import natsbus
-from choirbus.natsbus import NO_OWNER, connect_reason, owner_token, parse_ack
+from choirbus.natsbus import NO_OWNER, connect_reason, parse_ack
 
 from . import answers, askcards, config, goals, groups, notices, prompts
 from .auth import Refused, Tokens
@@ -445,11 +445,13 @@ class View:
         prompts consumer; an agent whose fresh attestation does not name this operator as its
         owner shows none. Nothing is answered here."""
         anchor = self.anchor()
-        token = owner_token(anchor) if anchor else ""
-        now = self.fleet.server_now()
+        # the login's own record's anchor is already in subject form ("." as "~"), as the
+        # records' subjects name it: taken as it is, as Fleet.own takes it
+        token = anchor if anchor and anchor != NO_OWNER else ""
+        own = self.fleet.own(token)      # only agents whose FRESH attestation names this anchor
         return {"prompts": prompts.rows(
-            self.prompt_book, token=token if token != NO_OWNER else "", now=now,
-            owner_of=lambda a: self.fleet.owner_of(a)[0], home_of=self.fleet.home_of,
+            self.prompt_book, token=token, now=self.fleet.server_now,
+            owner_of=lambda a: token if a in own else "", home_of=self.fleet.home_of,
             name_of=self.fleet.shown_name), "state": self.bus()["state"]}
 
     def goals(self, by: str, scope: str) -> dict[str, Any]:
@@ -849,7 +851,7 @@ class PersonReader:
             consumer = self._prompts.take(msg.reply)
             # decoded strictly; a record outside the bridge's bounds is dropped whole
             if consumer and view.prompt_book.on_delivery(msg.subject, msg.data, msg.reply,
-                                                         consumer, view.fleet.server_now()):
+                                                         consumer, view.fleet.server_now):
                 view.fire()
 
         async def notice(msg: Any) -> None:

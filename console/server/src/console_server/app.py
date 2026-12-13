@@ -36,7 +36,7 @@ from urllib.parse import quote, urlsplit
 
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
+from . import (answers, askcards, auth, prompts, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
                served, stats_view, telemetry)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -1306,6 +1306,7 @@ async def serve(settings: config.Settings) -> None:
     console = Console(settings)
     logging.basicConfig(level=logging.INFO)
     askcards.warn_prefix(os.environ)
+    prompts.warn_prefix(os.environ)
     await console.start()
     log.info("console: http://%s:%d %s", settings.listen_host,
              console._http.bound_port if console._http else settings.listen_port,
