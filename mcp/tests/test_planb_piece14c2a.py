@@ -239,10 +239,6 @@ SRC = Path(identity.__file__).parent
 
 # (module, function) -> why it still reads Mattermost's users/me.
 ALLOWED: dict[tuple[str, str], str] = {
-    ("client.py", "account_created"): "the Mattermost adapter: its own account's creation",
-    ("client.py", "direct_channel_with"): "the Mattermost adapter: a DM channel is the bot's",
-    ("client.py", "add_reaction"): "the Mattermost adapter: a reaction is the bot's",
-    ("client.py", "join_channel"): "the Mattermost adapter: the bot joins a channel",
     ("identity.py", "self_key"): "with a bot: its id when neither the session nor the env names it",
     ("identity.py", "self_me"): "with a bot: users/me as before",
     ("attest.py", "start"): "the registrar's attestation of the bot (needs its token)",

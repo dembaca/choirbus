@@ -243,26 +243,29 @@ def _nats_port() -> BusClient:
         log.info("CB_NATS_HOMES names no home of this session (%s)", home)
         lease.use_nats("", None)
         lease.left_out(home, homes)
-        raise BusRuntimeError(f"CB_NATS_HOMES does not name the home of this session, ~{home}")
+        raise BusRuntimeError("CB_NATS_HOMES does not name the home of this session")
     from . import login
     from .nats_port import DEFAULT_MEMORY, NatsPort
 
-    def refuse(why: str, logged: str) -> BusRuntimeError:
-        log.error("CB_NATS_HOMES names ~%s, but %s: no bus, no crown and no election (RT-6.38)", home, logged)
+    def refuse(why: str) -> None:
+        """The home is named but has no NATS side: no crown and no election (RT-6.38 step 6);
+        the lease keeps `why`, the log the home. The caller raises the error with its literal text."""
+        log.error("CB_NATS_HOMES names ~%s, but %s: no bus, no crown and no election (RT-6.38)", home, why)
         lease.use_nats(home, None, why)
-        return BusRuntimeError(f"~{home} runs over NATS, but {why}")
 
-    # The home is named: without a NATS side it has no crown and no election (RT-6.38 step 6).
     if login.settings_from_env() is None:
-        raise refuse("the login (CB_LOGIN_ISSUER, CB_LOGIN_CLIENT_ID) is not set up",
-                     "the login (CB_LOGIN_ISSUER, CB_LOGIN_CLIENT_ID) is not set up")
+        refuse("the login (CB_LOGIN_ISSUER, CB_LOGIN_CLIENT_ID) is not set up")
+        raise BusRuntimeError("the home runs over NATS, but the login (CB_LOGIN_ISSUER, CB_LOGIN_CLIENT_ID) "
+                              "is not set up")
     try:
         settings = nats_settings_from_env(home, names.lobby.lower(), guests=names.guests)
     except ValueError as exc:
-        raise refuse(f"the NATS settings are not usable ({exc})",
-                     f"the NATS settings are not usable ({exc})") from None
+        refuse(f"the NATS settings are not usable ({exc})")
+        raise BusRuntimeError("the home runs over NATS, but its NATS settings are not usable "
+                              "(bus_info and the log say why)") from None
     if settings is None:
-        raise refuse("CB_NATS_URL is not set", "CB_NATS_URL is not set")
+        refuse("CB_NATS_URL is not set")
+        raise BusRuntimeError("the home runs over NATS, but CB_NATS_URL is not set")
     try:
         memory = int(env("CB_NATS_MEMORY") or DEFAULT_MEMORY)
     except ValueError:
