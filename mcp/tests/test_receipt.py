@@ -680,6 +680,15 @@ async def test_an_edit_that_names_the_agent_gets_one_receipt(chat):
     assert receipt.due() == 0 and receipt.info()["owed"] == 0  # an edit that names nobody: no watch either
 
 
+async def test_a_gated_edit_gets_no_receipt(chat):
+    """#892, RT-6.16: an edit the server gates (a post it starts nothing for) is neither receipted
+    nor owed."""
+    await receipt.arrived(chat, _post("@agent-me which branch?"), ME, True, False, "mention", False, True)
+    receipt.delivered([PID])
+    await _settle()
+    assert chat.reacted == [] and receipt.info()["owed"] == 0 and receipt.due() == 0
+
+
 # --- #894: a turn that never ends ---------------------------------------------------------
 
 async def test_a_turn_without_a_stop_hook_gets_its_eyes_after_the_quiet_period(chat, monkeypatch):
@@ -699,3 +708,23 @@ async def test_a_turn_without_a_stop_hook_gets_its_eyes_after_the_quiet_period(c
     receipt.sweep()
     await _settle()
     assert len(chat.reacted) == 2  # once
+
+
+async def test_the_sweep_does_nothing_without_pushes_or_outside_a_turn(chat, monkeypatch):
+    """#894: `sweep` takes a post up only with pushes (a confirmed channel) and only while a turn
+    runs: without pushes the 👀 waits for wait_for_events (`delivered`), and a turn that ended
+    needs no sweep."""
+    life.turn(True)
+    await receipt.arrived(chat, _post("@agent-me look"), ME, False, False, "mention")
+    await _settle()
+    monkeypatch.setattr(life, "_sign", time.time() - receipt.TURN_QUIET_SEC - 1)
+    receipt.sweep()  # no pushes: nothing taken up
+    await _settle()
+    assert chat.reacted == [(PID, WAITS)]
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+    life.turn(False)  # the turn ended (its own take-up gives the 👀), then a later sweep adds none
+    await _settle()
+    seen = list(chat.reacted)
+    receipt.sweep()
+    await _settle()
+    assert chat.reacted == seen
