@@ -3,11 +3,28 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.119.0
+
+**The home in a join URL is only a default (#814).** `choirbus join` says in its summary and its confirmation line that
+the URL's home is a default for checkouts that name none, and a URL without a home stays valid. A project names its
+own home in `CB_AGENT_HOMES` in its settings (`docs/join.md`, "A second home on this host") and needs no new join;
+the console's "Add agent" drawer shows that line for each own home next to the join URL. The join file's console,
+owner and fingerprint stay host-wide and no project setting reaches them; the login service still grants a home by
+directory membership alone.
 
 ### Changed
 
 - `bus_info.settings.differs` names only the settings a value in the environment really overrides, each with where it is set (`CB_NATS_URL (set in the environment)`), and is `[]` when nothing is overridden. It named the record keys (`MM_REGISTRAR_KEYS`) in a fresh session when the console had only begun to serve them since the last confirmed set (#867, RT-6.48 step 13). What a console moved since the last confirmed set stays in the text of a refusal.
+
+### Fixed
+
+- The MCP server's lock (`mcp/uv.lock`) takes certifi 2026.11.20 (the CA bundle without the emSign roots whose
+  intermediate keys were compromised, GHSA-6q48-6c7w-9gw2) and opentelemetry-api 1.46.1 (the `tracestate` parsing
+  fixes, GHSA-xcq7-p3pf-p88h, GHSA-mf5v-w3w3-f6cg); `console/server/uv.lock` already held both newer (#823).
+- The development-only npm trees take the fixed versions (never shipped; they run in `npm ci` and the tests): `console/web`
+  has vitest 3.2.7 and `tinypool` 2.1.2 by an `overrides` entry (the two critical alerts); `opencode` has `cross-spawn`
+  7.1.2, `tar` 8.1.8, `glob` 15.0.3 and `minimatch` 11.0.13 by `overrides` (`npm audit`: 0 alerts, plugin tests and type
+  check green). Two moderate alerts on `@vitest/mocker` stay in `console/web` until vitest 5 (a breaking step, #823).
 
 ## 0.118.0
 
