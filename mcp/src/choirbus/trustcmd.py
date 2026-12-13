@@ -17,7 +17,7 @@ import time
 from collections.abc import Sequence
 from typing import TextIO
 
-from . import joincmd, joinfile, trust, trustops, trustwrite
+from . import config, joincmd, joinfile, trust, trustops, trustwrite
 from .served import Refused
 from .signedobj import SignedObjectError
 
@@ -106,7 +106,7 @@ def _reset(tty: TextIO, out: TextIO) -> int:
 
 
 def _world(args: argparse.Namespace) -> trustops.World:
-    env = {h for h in os.environ.get("CB_AGENT_HOMES", "").replace(",", " ").split() if h}
+    env = {h for h in config.env("CB_AGENT_HOMES").replace(",", " ").split() if h}
     return trustops.World(int(time.time()), frozenset(env | set(getattr(args, "home", []))),
                           frozenset(getattr(args, "agent", [])))
 

@@ -489,6 +489,13 @@ def test_a_renewal_extends_live_pins_within_90_days_of_their_confirmation() -> N
     assert _rule(pinning.renewal, _renewal([ANN], NOW + 10 * DAY), host) == "term"  # not an extension
 
 
+def test_a_renewal_held_back_for_more_than_a_week_past_its_exp_is_refused() -> None:
+    host = _host(_pin(OWNER, OWN, owner=True), _pin(ANN, ANN_PC, until=NOW + 10 * DAY, confirmed=NOW - 20 * DAY))
+    ren = _renewal([ANN], NOW + 60 * DAY)  # exp = NOW + 1 h
+    assert pinning.renewal(ren, replace(host, now=NOW + 3600 + 7 * DAY)).pins
+    assert _rule(pinning.renewal, ren, replace(host, now=NOW + 3600 + 7 * DAY + 1)) == "expired"
+
+
 def test_a_renewal_never_renews_the_owner_or_an_ended_pin_or_a_removed_person() -> None:
     host = _host(_pin(OWNER, OWN, owner=True), _pin(ANN, ANN_PC, until=NOW - 1))
     assert _rule(pinning.renewal, _renewal([OWNER], NOW + 30 * DAY), host) == "person"
