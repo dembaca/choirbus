@@ -21,7 +21,7 @@
 {{- range $f := $files }}
 {{- $_ := set $env $f.env (printf "/run/choirbus/%s" $f.file) }}
 {{- end }}
-{{- range $k, $v := dict "CB_BRIDGE_MM_BOT_PREFIX" $b.mattermost.botPrefix "CB_BRIDGE_MM_BOT_KEEP" $b.mattermost.botKeep "CB_BRIDGE_HOMES" $b.homes "CB_BRIDGE_CONSOLE_URL" $b.consoleUrl "CB_BRIDGE_TRUSTED_PROXIES" $b.trustedProxies "CB_BRIDGE_RELEASE_VERSION" $b.release.version "CB_BRIDGE_RELEASE_WITHDRAWN" $b.release.withdrawn }}
+{{- range $k, $v := dict "CB_BRIDGE_MM_BOT_PREFIX" $b.mattermost.botPrefix "CB_BRIDGE_MM_BOT_KEEP" $b.mattermost.botKeep "CB_BRIDGE_HOMES" $b.homes "CB_BRIDGE_CONSOLE_URL" (default (ternary .Values.console.publicUrl "" .Values.console.enabled) $b.consoleUrl) "CB_BRIDGE_TRUSTED_PROXIES" $b.trustedProxies "CB_BRIDGE_RELEASE_VERSION" $b.release.version "CB_BRIDGE_RELEASE_WITHDRAWN" $b.release.withdrawn }}
 {{- if $v }}{{ $_ := set $env $k $v }}{{ end }}
 {{- end }}
 {{- if $b.release.signers }}

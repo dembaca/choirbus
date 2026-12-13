@@ -189,9 +189,12 @@ console:
     mmTeam: ""
     mmBridgeBot: ""
   # The version pin and the release keys (public, in authorized_keys form: a ConfigMap).
+  # The pin verifies only with all three: the tag, its commit and the tag object's bytes
+  # (git cat-file tag v<x.y.z>); without the object the console serves no pin (RT-6.48 step 5).
   pin:
     tag: ""
     commit: ""
+    tagObject: ""
     releaseSigners: ""
   extraEnv: {}
   # The route: one host name for the console and the bridge's /register/v1/ paths.

@@ -391,6 +391,12 @@ CONSOLE = [
 ]
 
 
+METRICS = ["--set", "console.metrics.seed.name=m", "--set", "console.metrics.seed.key=seed",
+           "--set", "console.metrics.token.name=m", "--set", "console.metrics.token.key=token",
+           "--set", "nats.keys.metricsUser=U" + "M" * 55]
+PROXIES = ["--set", "console.trustedProxies=10.0.0.0/8", "--set", "bridge.trustedProxies=10.0.0.0/8"]
+
+
 def test_console_is_off_by_default():
     assert not [d for d in render() if d["metadata"]["labels"]["app.kubernetes.io/name"] == "choirbus-console"]
 
@@ -405,10 +411,12 @@ def test_console_names_are_listed_in_env_names():
                         "--set", "console.serve.agentLobby=agents",
                         "--set", "console.pin.tag=v0.120.0",
                         "--set", "console.pin.commit=" + "a" * 40,
+                        "--set", "console.pin.tagObject=object x",
                         "--set", "console.pin.releaseSigners=ssh-ed25519 AAAA"), "console")
     for name in env:
         assert f"`{name}`" in listed, name
     assert env["CB_CONSOLE_RELEASE_SIGNERS_FILE"] == "/etc/choirbus/release-signers"
+    assert env["CB_CONSOLE_PIN_TAG_FILE"] == "/etc/choirbus/pin-tag"
 
 
 def test_console_names_what_is_missing():
@@ -417,9 +425,7 @@ def test_console_names_what_is_missing():
 
 
 def test_metrics_page_copies_both_files_into_the_private_directory():
-    docs = render(*CONSOLE,
-                  "--set", "console.metrics.seed.name=m", "--set", "console.metrics.seed.key=seed",
-                  "--set", "console.metrics.token.name=m", "--set", "console.metrics.token.key=token")
+    docs = render(*CONSOLE, *METRICS)
     env = env_of(docs, "console")
     assert env["CB_CONSOLE_METRICS_NKEY_SEED_FILE"] == "/run/choirbus/metrics.seed"
     assert env["CB_CONSOLE_METRICS_TOKEN_FILE"] == "/run/choirbus/metrics.token"
@@ -428,7 +434,7 @@ def test_metrics_page_copies_both_files_into_the_private_directory():
 
 
 def test_ingress_sends_register_paths_to_the_bridge():
-    docs = render(*CONSOLE, "--set", "console.ingress.enabled=true",
+    docs = render(*CONSOLE, *PROXIES, "--set", "console.ingress.enabled=true",
                   "--set", "console.ingress.host=c.example.test")
     ing = of_kind(docs, "Ingress", "console")
     paths = {p["path"]: p["backend"]["service"] for p in ing["spec"]["rules"][0]["http"]["paths"]}
@@ -453,3 +459,47 @@ def test_bridge_digest_marker_and_pull_secrets():
 
 def test_bridge_uses_the_bundled_nats_by_default():
     assert env_of(render("--set", "bridge.natsUrl="), "bridge")["CB_BRIDGE_NATS_URL"] == "tls://t-nats:4222"
+
+
+def test_console_liveness_is_livez_and_readiness_healthz():
+    c = of_kind(render(*CONSOLE), "Deployment", "console")["spec"]["template"]["spec"]["containers"][0]
+    assert c["livenessProbe"]["httpGet"]["path"] == "/livez"
+    assert c["readinessProbe"]["httpGet"]["path"] == "/healthz"
+
+
+def test_a_partial_pin_stops_the_render():
+    err = fails(*CONSOLE, "--set", "console.pin.tag=v0.120.0")
+    assert "tagObject" in err
+
+
+def test_metrics_turns_the_login_service_on_and_opens_the_port():
+    docs = render(*CONSOLE, *METRICS)
+    assert auth_env(docs)["CB_AUTH_CONSOLE_METRICS"] == "true"
+    spec = of_kind(docs, "Deployment", "console")["spec"]["template"]["spec"]["containers"][0]
+    assert {"name": "metrics", "containerPort": 8748} in spec["ports"]
+    svc = of_kind(docs, "Service", "console")["spec"]["ports"]
+    assert {"name": "metrics", "port": 8748, "targetPort": "metrics"} in svc
+    assert "CB_AUTH_CONSOLE_METRICS" not in auth_env(render(*CONSOLE))
+
+
+def test_metrics_without_the_metrics_user_stops_the_render():
+    err = fails(*CONSOLE, "--set", "console.metrics.seed.name=m", "--set", "console.metrics.seed.key=s",
+                "--set", "console.metrics.token.name=m", "--set", "console.metrics.token.key=t")
+    assert "metricsUser" in err
+
+
+def test_an_ingress_needs_the_proxies():
+    err = fails(*CONSOLE, "--set", "console.ingress.enabled=true", "--set", "console.ingress.host=c.example.test")
+    assert "trustedProxies" in err
+
+
+def test_the_bridge_links_the_console_by_default():
+    env = env_of(render(*CONSOLE), "bridge")
+    assert env["CB_BRIDGE_CONSOLE_URL"] == "https://c.example.test"
+
+
+def test_console_extra_env_digest_marker_and_default_nats():
+    assert "CB_CONSOLE_PIN_TAG_FILE" in fails(*CONSOLE, "--set", "console.extraEnv.CB_CONSOLE_PIN_TAG_FILE=x")
+    assert "marker" in fails(*CONSOLE, "--set", "console.image.digest=sha256:@@digest-of-console@@")
+    env = env_of(render(*CONSOLE, "--set", "console.natsUrl="), "console")
+    assert env["CB_CONSOLE_NATS_URL"] == "tls://t-nats:4222"
