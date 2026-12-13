@@ -2652,7 +2652,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | — | Bad `CB_AUTH_HOMES_*` values | The service does not start, the error names the setting |
 | 1 | A console token of a person without the realm role `offline_access` in `realm_access.roles` (also: the console's client has no `roles` scope), whom the directory does not know, whose chat name no account index entry binds to that `sub`, whose claim waits for confirmation or whose name is moving | 403 `not under the bus's login rule: <why>` on every route that takes a console token |
 | 1 | The chat cannot be asked for a console token's account | 503, nothing changes |
-| 10 | The console has no `CB_CONSOLE_DIRECTORY_API` | The Homes page is off; `GET /v1/homes` and `POST /v1/homes/act` answer 501 |
+| 10 | The console has no `CB_CONSOLE_DIRECTORY_API` | The Manage page is off; `GET /v1/homes` and `POST /v1/homes/act` answer 501 |
 | 10 | `CB_CONSOLE_DIRECTORY_API` not `https://` (or `http://` off loopback), with a path, user, query or fragment; a CA file without it | The console does not start, the error names the setting |
 | 10 | An act not in the table, a home or field of another form, a field the act does not take | 400, nothing sent |
 | 10 | A cross-site request, not JSON, over 4 KiB, over 10 acts in 10 s | 403, 415, 413, 429; nothing sent |

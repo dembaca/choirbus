@@ -71,8 +71,8 @@ const SYNC_GIVE_UP_MS = 120_000
 export function isOperator(me: Operator): boolean { return me.operator !== false }
 
 /** Who the console is for once `/v1/me` answered (RT-6.43 step 1): an operator reads the
- * bus (`readsOn`); a person outside the group gets the Homes page alone (`homesOnly`). The
- * view shown: Homes for such a person whatever the address says, the Agents page until
+ * bus (`readsOn`); a person outside the group gets the Manage page alone (`homesOnly`). The
+ * view shown: Manage for such a person whatever the address says, the Agents page until
  * `/v1/me` answered. */
 export function roleOf(me: Operator | null, asked: View): { readsOn: boolean; homesOnly: boolean; view: View } {
   if (me === null) return { readsOn: false, homesOnly: false, view: "agents" }
@@ -108,7 +108,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // also the address (nav.ts); the cards and asks are looked up live
   const [place, setPlace] = useState<Place>(loadedPlace)
   // The operator reads (fleet, asks, notices, stats, groups) start only once `me` says so;
-  // a person outside the operators group is on Homes whatever the address says.
+  // a person outside the operators group is on Manage whatever the address says.
   const { readsOn, homesOnly, view } = roleOf(me, place.view)
   const [conn, setConn] = useState<ConnState>("connecting")
   const [notice, setNotice] = useState<string | null>(null)

@@ -48,7 +48,7 @@ describe("a person who is not an operator", () => {
     }
     expect(seen).toContain("homes")
     const html = renderToStaticMarkup(<App api={mockApi()} initialMe={who({ operator: false, homes: true })} />)
-    expect(html).toContain("<h1>Homes</h1>")
+    expect(html).toContain("<h1>Manage</h1>")
     expect(html).not.toContain(">Asks<")
   })
 })

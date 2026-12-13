@@ -104,10 +104,27 @@ function comparePoints(a: string, b: string): number {
   return x.length - y.length
 }
 
-function plain(v: unknown): Json {
+/** Only a literal's own kind of object: not a Date, a Uint8Array, a Map or a class instance. */
+function isPlainObject(v: unknown): v is object {
+  if (typeof v !== "object" || v === null) return false
+  const proto = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
+}
+
+/** A list without holes: `[, "a"]` has no JSON form. */
+function plainList(v: unknown[], strict: boolean): Json[] {
+  for (let i = 0; i < v.length; i++) {
+    if (!(i in v)) throw new SignedObjectError("encoding", "a hole in a list")
+  }
+  return v.map((x) => plain(x, strict))
+}
+
+/** `strict` also refuses an unpaired surrogate; `loads` leaves that to the kind's text check, which
+ * names it `schema` as the Python twin does. */
+function plain(v: unknown, strict = true): Json {
   if (v === null || typeof v === "boolean") return v
   if (typeof v === "string") {
-    if (hasLoneSurrogate(v)) throw new SignedObjectError("encoding", "an unpaired surrogate")
+    if (strict && hasLoneSurrogate(v)) throw new SignedObjectError("encoding", "an unpaired surrogate")
     return v
   }
   if (typeof v === "number") {
@@ -115,10 +132,13 @@ function plain(v: unknown): Json {
     if (Math.abs(v) > INT_MAX) throw new SignedObjectError("number", "an integer above 2^53 - 1")
     return v
   }
-  if (Array.isArray(v)) return v.map(plain)
-  if (typeof v === "object" && v !== undefined) {
-    const out: { [k: string]: Json } = {}
-    for (const [k, x] of Object.entries(v as object)) out[k] = plain(x)
+  if (Array.isArray(v)) return plainList(v, strict)
+  if (isPlainObject(v)) {
+    // a null-prototype object and defineProperty: a key "__proto__" is data, never the prototype
+    const out: { [k: string]: Json } = Object.create(null)
+    for (const [k, x] of Object.entries(v)) {
+      Object.defineProperty(out, k, { value: plain(x, strict), enumerable: true, writable: true, configurable: true })
+    }
     return out
   }
   throw new SignedObjectError("encoding", `a ${typeof v} has no JSON form`)
@@ -258,7 +278,7 @@ export function loads(raw: Bytes, limit = MAX_OBJECT_BYTES): Json {
   }
   const value = new Reader(text).value()
   if (text.startsWith("﻿")) throw new SignedObjectError("json", "a byte order mark")
-  plain(value)
+  plain(value, false)
   return value
 }
 
@@ -317,7 +337,7 @@ type Schema = Record<string, Check>
 function fit(v: unknown, schema: Schema): void {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw bad("an object is needed")
   const have = Object.keys(v)
-  const extra = have.filter((k) => !(k in schema)).sort()
+  const extra = have.filter((k) => !Object.hasOwn(schema, k)).sort()
   if (extra.length > 0) throw bad(`a key the kind does not have: ${extra[0]}`)
   const missing = Object.keys(schema).filter((k) => !have.includes(k)).sort()
   if (missing.length > 0) throw bad(`a key is missing: ${missing[0]}`)
@@ -367,7 +387,7 @@ export function checkObject(obj: unknown): Kind {
   const o = obj as Record<string, unknown>
   if (o.v !== V) throw new SignedObjectError("version", "an unknown v")
   const kind = o.kind
-  if (typeof kind !== "string" || !(kind in SCHEMAS)) throw new SignedObjectError("kind", "an unknown kind")
+  if (typeof kind !== "string" || !Object.hasOwn(SCHEMAS, kind)) throw new SignedObjectError("kind", "an unknown kind")
   const body = Object.fromEntries(Object.entries(o).filter(([k]) => k !== "v" && k !== "kind"))
   fit(body, SCHEMAS[kind as Kind])
   const iat = o.iat as number
@@ -444,8 +464,13 @@ export async function deriveCodeKey(code: string, salt: Bytes): Promise<{ seed: 
   const pkcs8 = new Uint8Array(ED25519_PKCS8.length + 32)
   pkcs8.set(ED25519_PKCS8)
   pkcs8.set(seed, ED25519_PKCS8.length)
-  const key = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"])
-  const jwk = await crypto.subtle.exportKey("jwk", key)
+  let jwk: JsonWebKey
+  try {
+    const key = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"])
+    jwk = await crypto.subtle.exportKey("jwk", key)
+  } catch {
+    throw new SignedObjectError("unsupported", "this browser has no Ed25519")
+  }
   if (typeof jwk.x !== "string") throw new SignedObjectError("key", "no public half")
   return { seed: new Uint8Array(seed), pub: unb64u(jwk.x) }
 }
@@ -491,7 +516,11 @@ function derInt(der: Bytes, at: number): [Bytes, number] {
   if (!ok) return derBad()
   let v = der.slice(at + 2, at + 2 + len)
   if (v[0] & 0x80) derBad()
-  while (v.length > 1 && v[0] === 0) v = v.slice(1)
+  // a leading zero byte only where the next byte would make the number negative (DER minimal form)
+  if (v.length > 1 && v[0] === 0) {
+    if (!(v[1] & 0x80)) derBad()
+    v = v.slice(1)
+  }
   if (v.length > 32) derBad()
   return [v, at + 2 + len]
 }
@@ -539,7 +568,7 @@ export type Assertion = {
 function clientDataOf(json: Bytes): Record<string, unknown> {
   let client: unknown
   try {
-    client = new Reader(new TextDecoder("utf-8", { fatal: true }).decode(json)).value()
+    client = new Reader(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(json)).value()
   } catch {
     throw new SignedObjectError("client-data", "clientDataJSON does not decode")
   }

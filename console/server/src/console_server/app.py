@@ -491,7 +491,7 @@ class Console:
         refusal: 501 with the page off, 401 without a session (or once its tokens are
         refused: the session ends), 502 when the realm cannot renew them."""
         if self.directory is None:
-            return httpd.Response.json({"error": "the Homes page is off: the console has no"
+            return httpd.Response.json({"error": "the Manage page is off: the console has no"
                                         " CB_CONSOLE_DIRECTORY_API"}, 501, API_HEADERS)
         person = self._operator(headers)
         token = self._session_token(headers)

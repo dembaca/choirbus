@@ -58,7 +58,7 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
   operator: string
   theme: Theme
   onToggleTheme: () => void
-  /** A person who is not an operator: only Homes, no Asks badge, no flock-stream state. */
+  /** A person who is not an operator: only Manage, no Asks badge, no flock-stream state. */
   homesOnly?: boolean
 }) {
   const barHeight = useBarHeight()

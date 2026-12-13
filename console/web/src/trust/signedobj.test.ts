@@ -146,3 +146,35 @@ describe("the code key and the owner-key MAC", () => {
     expect(await ruleOf(() => ownerKeyMac("A".repeat(26), text("x")))).toBe("code")
   })
 })
+
+describe("what the review of #961 found (names of Object, holes, the browser's limits)", () => {
+  const body = { exp: 1800000600, iat: 1800000000, nonce: "AAECAwQFBgcICQoLDA0ODw", signer: "hu:ann", signer_key: "Y3JlZC1FZERTQQ" }
+  it("knows no kind and no key by an Object name", async () => {
+    for (const kind of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(await ruleOf(() => encode({ v: 1, kind, ...body }))).toBe("kind")
+    }
+    for (const extra of ["constructor", "toString", "hasOwnProperty"]) {
+      expect(await ruleOf(() => encode({ v: 1, kind: "withdrawal", ...body, [extra]: 1 }))).toBe("schema")
+    }
+  })
+  it("writes a key named __proto__ as data, never as a prototype", () => {
+    const o = JSON.parse('{"__proto__":1,"a":2}')
+    expect(new TextDecoder().decode(canonical(o))).toBe('{"__proto__":1,"a":2}')
+  })
+  it("takes only hole-free lists and plain objects", async () => {
+    // eslint-disable-next-line no-sparse-arrays
+    expect(await ruleOf(() => canonical([, "a"]))).toBe("encoding")
+    expect(await ruleOf(() => canonical(new Uint8Array(2)))).toBe("encoding")
+    expect(await ruleOf(() => canonical(new Date(0)))).toBe("encoding")
+    expect(await ruleOf(() => canonical(new Map()))).toBe("encoding")
+  })
+  it("names a browser without Ed25519 `unsupported`, not a raw exception", async () => {
+    const real = crypto.subtle.importKey.bind(crypto.subtle)
+    crypto.subtle.importKey = (() => Promise.reject(new DOMException("no", "NotSupportedError"))) as typeof crypto.subtle.importKey
+    try {
+      expect(await ruleOf(() => deriveCodeKey("ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ", new Uint8Array(16)))).toBe("unsupported")
+    } finally {
+      crypto.subtle.importKey = real
+    }
+  })
+})
