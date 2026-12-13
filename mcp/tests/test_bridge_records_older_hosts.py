@@ -55,7 +55,7 @@ PROVEN = {
         # `link_bot` and `planb_pieces` (no caller); the tags pass again; #817 slice 4b: natsbus gained the
         # trust consumer's handler (`_on_trust_msg`, RT-6.52 step 10b), which no older reader reaches by
         # name: the tags pass, only the digest moves
-        "d64f2c096efd5519a8f7429aeee4374b23ac5b0f1a514f66fad2c057212904a9",
+        "3e0bba3344a5b58fcd0ffdd55a52a7228a458a85cae5f858750160743dc44e11",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         "c7f70b803d5980a6cc632633e6793db92c829dee91a4dcde43ec66b1bb80ebf4",
     "bridge_records/bot_record_gone.json":

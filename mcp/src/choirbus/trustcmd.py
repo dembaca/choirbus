@@ -130,11 +130,14 @@ def _usable(out: TextIO) -> trust.State | None:
 def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int:
     w = _world(args)
     bad = 0
-    inbox = set()
+    base: Path | None = None
+    inbox: dict[str, trustinbox.Item] = {}  # label -> the kept envelope, read once by its hash name
     if args.inbox is not None:
-        found = trustinbox.files(Path(args.inbox) if args.inbox else None)
-        inbox = {str(p) for p in found}
-        files = [*files, *map(str, found)]
+        base = Path(args.inbox) if args.inbox else None
+        for item in trustinbox.items(base):
+            label = f"inbox:{item.name[:12]}"
+            inbox[label] = item
+        files = [*files, *inbox]
     if not files:
         out.write("nothing to receive\n")
         return 0
@@ -145,20 +148,23 @@ def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int
         store = trustwrite.read_store()
         for name in files:
             try:
-                with open(name, "rb") as fh:
-                    raw = fh.read(trustwrite.ENVELOPE_MAX + 1)
+                if name in inbox:
+                    raw = inbox[name].raw
+                else:
+                    with open(name, "rb") as fh:
+                        raw = fh.read(trustwrite.ENVELOPE_MAX + 1)
                 new_state, new_store, line = trustops.receive(raw, state, store, w)
             except trustops.ConflictError as exc:
                 store = exc.store
                 trustwrite.write_store(store)
                 out.write(f"{name}: {exc}\n")
                 bad += 1
-                _drop(name, inbox)
+                _drop(name, inbox, base)
                 continue
             except (OSError, SignedObjectError, Refused) as exc:
                 out.write(f"{name}: refused: {exc}\n")
                 bad += 1
-                _drop(name, inbox, judged=not isinstance(exc, OSError))
+                _drop(name, inbox, base, judged=not isinstance(exc, OSError))
                 continue
             if new_state is not state:
                 trustwrite.write_state(new_state)
@@ -166,15 +172,16 @@ def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int
                 trustwrite.write_store(new_store)
             state, store = new_state, new_store
             out.write(f"{name}: {line}\n")
-            _drop(name, inbox)
+            _drop(name, inbox, base)
     return 1 if bad else 0
 
 
-def _drop(name: str, inbox: set[str], judged: bool = True) -> None:
+def _drop(name: str, inbox: dict[str, trustinbox.Item], base: Path | None, judged: bool = True) -> None:
     """Remove an inbox file once it was judged (kept, applied or refused): it is a copy of what the
-    carrier delivered, and a file that could not be read stays for the next run."""
+    carrier delivered, removed by its hash name through the folder (never a link's target), and a
+    file that could not be judged stays for the next run."""
     if judged and name in inbox:
-        Path(name).unlink(missing_ok=True)
+        trustinbox.remove(inbox[name], base)
 
 
 def _show(item: trustops.Waiting) -> str:
