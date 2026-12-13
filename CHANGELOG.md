@@ -24,6 +24,11 @@ directory membership alone.
   unsigned permission verdict, and trusts nobody when the file cannot be read; `bus_info.trust` and the start's line
   show it; the person's command `choirbus-trust list|reset` runs at the host's terminal. `choirbus-trust init` refuses
   until the console's pages exist (0.120.0), so no host pins and every host runs as before.
+- **Trusted people by invitation, slice 3a of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the host's checks of
+  the signed objects (`pinning.py`): the envelope, the owner's first key, invitation, acceptance, the owner's confirmation,
+  another device, a lost key, renewal, removal and withdrawal, with the order rule (a removal outdates every grant signed
+  no later than it) and the terms of 90 days. Pure functions that nothing calls yet; `trust.json` also holds the pinned
+  console's origin and relying party and the notes of removals.
 
 ### Changed
 

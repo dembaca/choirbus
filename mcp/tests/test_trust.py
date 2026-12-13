@@ -28,8 +28,9 @@ def _pin(anchor: str = "u2", name: str = "bob", *, keys: list[dict[str, str]] | 
             "confirmed": NOW, "invitation": "", **kw}
 
 
-def _file(pins: list[dict[str, Any]]) -> bytes:
-    return signedobj.canonical({"form": 1, "pins": pins})
+def _file(pins: list[dict[str, Any]], **kw: Any) -> bytes:
+    return signedobj.canonical({"form": 1, "rp": "console.example.org", "origin": "https://console.example.org",
+                                "removed": {}, "pins": pins} | kw)
 
 
 @pytest.fixture()
@@ -88,10 +89,12 @@ def _two_people_one_key() -> bytes:
 
 @pytest.mark.parametrize("why, body", [
     ("not JSON", b"{"),
-    ("a duplicate key", b'{"form":1,"form":1,"pins":[]}'),
-    ("another form", signedobj.canonical({"form": 2, "pins": []})),
-    ("an extra key", signedobj.canonical({"form": 1, "pins": [], "x": 1})),
-    ("a float", b'{"form":1,"pins":[],"x":1.5}'),
+    ("a duplicate key", b'{"form":1,"form":1,"origin":"","pins":[],"removed":{},"rp":""}'),
+    ("another form", _file([], form=2)),
+    ("an extra key", _file([], x=1)),
+    ("a removal note that is no time", _file([], removed={"u2": "soon"})),
+    ("two owners", _file([_pin("u2", owner=True), _pin("u3", owner=True)])),
+    ("a float", b'{"form":1,"origin":"","pins":[],"removed":{},"rp":"","x":1.5}'),
     ("a pin with an extra key", _file([_pin(extra="x")])),
     ("a pin without keys", _file([_pin(keys=[])])),
     ("a ninth key", _file([_pin(keys=[_key(f"c{i}") for i in range(9)])])),
