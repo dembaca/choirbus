@@ -42,7 +42,6 @@ from .model import Answer, Mark, Post, Refused
 from .nats_port import NatsPortError
 from .natsbus import NatsBusError
 from .port import ChatPort
-from .registration import RegistrationPort
 from . import sandbox, secret_scan
 from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, WebSocketInbox, channel_type
@@ -815,7 +814,7 @@ def _get_client() -> BusClient:
     return _client
 
 
-def _adopt(client: RegistrationPort) -> None:
+def _adopt(client: BusClient) -> None:
     """After `claude --continue` (same session id), or a harness restarting
     this workspace's server, the bot of the server that ended is still there:
     take it over (RT-6.10)."""

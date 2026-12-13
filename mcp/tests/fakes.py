@@ -1,5 +1,5 @@
 """The tests' stand-ins for the chat port (port.ChatPort, arc42 §5.1) and the
-registration port (registration.RegistrationPort, arc42 §5.2).
+registrar session the fake bus still carries (no registration port exists since 0.118.0).
 
 FakeChat answers from what a test hands it and records what is posted. It is
 a typed subset of the port, not a Mattermost emulator: it has only the members
@@ -23,10 +23,9 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from choirbus import owners
-from choirbus.mmjson import dm_partner, post_of, reaction_of, with_links
-from choirbus.events import ChatEvent, PostEvent
+from choirbus.mmjson import dm_partner, post_of, reaction_of, read_links, with_links
+from choirbus.events import ChatEvent, MembershipEvent, PostEvent, ReactionEvent
 from choirbus.ids import mm_name
-from choirbus.mattermost_ws import event_of
 from choirbus.model import (Channel, ChannelUser, FileInfo, Me, NotFound, Post, Reaction,
                                            Thread, UnreadChannel)
 from choirbus.session_file import SessionInfo
@@ -35,11 +34,76 @@ if TYPE_CHECKING:
     from choirbus.compose import BusClient
     from choirbus.events import EventSource
     from choirbus.port import AttestedCircle, ChatPort
-    from choirbus.registration import RegistrationPort
     from choirbus.websocket_inbox import WebSocketInbox
 
 BOT = "u" * 26
 WORK = "c" * 26
+
+
+# Mattermost's WebSocket frames as events, for the tests that feed an inbox (the server reads no
+# Mattermost frame any more since ADR-032; this is the reader the tests kept).
+# Events that change the bot's channels (RT-6.22): the inbox reads its
+# watched and guest channels again when they name the bot.
+MEMBERSHIP = ("user_added", "user_removed")
+
+# RT-6.12 step 3: Mattermost sends an edit as post_edited (same id, edit_at set).
+EDITED = "post_edited"
+
+def event_of(raw: str | bytes, permalink_base: str) -> ChatEvent | None:
+    """One WebSocket frame as the inbox reads it: a post (posted,
+    post_edited), a reaction (reaction_added) or a membership change
+    (user_added, user_removed). None for any other frame, bad JSON, and a
+    post or reaction that is no JSON object. permalink_base: the bus's
+    permalinks in a post become bare ids (RT-6.15)."""
+    try:
+        msg = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if msg.get("event") == "reaction_added":
+        return _reaction(msg)
+    if msg.get("event") in MEMBERSHIP:
+        data, where = msg.get("data") or {}, msg.get("broadcast") or {}
+        named = (data.get("user_id"), where.get("user_id"))
+        return MembershipEvent(user_ids=tuple(u for u in named if isinstance(u, str) and u),
+                               name=str(msg.get("event")))
+    if msg.get("event") in ("posted", EDITED):
+        return _post(msg, permalink_base)
+    return None
+
+
+def _post(msg: dict[str, Any], permalink_base: str) -> PostEvent | None:
+    """A posted or post_edited frame; its post comes as JSON text or as an object."""
+    data = msg.get("data") or {}
+    post_raw = data.get("post")
+    if isinstance(post_raw, str):
+        try:
+            found = json.loads(post_raw)
+        except json.JSONDecodeError:
+            return None
+    elif isinstance(post_raw, dict):
+        found = post_raw
+    else:
+        return None
+    if not isinstance(found, dict) or not found:
+        return None
+    # RT-6.15: the bus's permalinks as bare ids, odd links written out.
+    post = post_of(read_links(found, permalink_base))
+    return PostEvent(post=post, channel_type=data.get("channel_type"),
+                     edited=msg.get("event") == EDITED)
+
+
+def _reaction(msg: dict[str, Any]) -> ReactionEvent | None:
+    """A reaction_added frame: its reaction as JSON text or an object, its
+    channel from the broadcast."""
+    raw = (msg.get("data") or {}).get("reaction")
+    try:
+        reaction = json.loads(raw) if isinstance(raw, str) else (raw or {})
+    except json.JSONDecodeError:
+        return None
+    cid = (msg.get("broadcast") or {}).get("channel_id", "")
+    if not isinstance(reaction, dict):
+        return None
+    return ReactionEvent(reaction=reaction_of(reaction), channel_id=str(cid or ""))
 
 
 # The chat the status of the running test is shown on (see conftest: _show_by_bridge).
@@ -696,9 +760,6 @@ if TYPE_CHECKING:
         return fake
 
     def _fake_events_is_a_source(fake: FakeEvents) -> EventSource:
-        return fake
-
-    def _fake_registrar_is_a_port(fake: FakeRegistrar) -> RegistrationPort:
         return fake
 
     def _fake_bus_is_a_bus_client(fake: FakeBus) -> BusClient:

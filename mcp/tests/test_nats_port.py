@@ -17,7 +17,7 @@ import time
 from typing import Any
 
 import pytest
-from fakes import BOT, WORK, FakeBus, FakeEvents, FakeRegistrar
+from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, until  # the rig fixture comes from conftest.py
 from test_planb_piece1 import _record
 
@@ -27,7 +27,7 @@ from choirbus.events import PostEvent, ReactionEvent
 from choirbus.ids import _ID, post_id_arg
 from choirbus.model import ChannelUser, NotFound, Post, Reaction
 from choirbus.nats_port import (
-    MergedEvents,
+
     NatsEvents,
     NatsPort,
     NatsPortError,
@@ -388,14 +388,6 @@ def test_a_nats_home_with_login_and_url_wraps_the_adapter_inside_remembered(
     assert compose.nats_port_of(client) is port
 
 
-async def test_the_event_source_is_merged_only_with_a_nats_home() -> None:
-    port, inner, _ = make()
-    merged = compose.event_source(compose.Remembered(port))  # type: ignore[arg-type]
-    assert isinstance(merged, MergedEvents)
-    from choirbus.mattermost_ws import MattermostEvents
-
-    plain = compose.event_source(compose.Remembered(inner))  # type: ignore[arg-type]
-    assert isinstance(plain, MattermostEvents)
 
 
 async def test_a_missing_login_fails_the_home_and_never_falls_back(
@@ -956,30 +948,6 @@ async def test_nats_events_turn_posts_and_reactions_into_chat_events() -> None:
         await NatsEvents(fresh).open()
 
 
-async def test_the_merged_source_has_both_and_routes_typing() -> None:
-    port, inner, _ = make()
-    chat = FakeEvents(connected=False, held=True)
-    nats = NatsEvents(port)
-    merged = MergedEvents(chat, nats, port)
-    assert not merged.connected
-    await merged.open()
-    assert merged.connected and chat.opens == 1
-    stream = merged.events()
-    mm_post = inner.arrive({"id": "m" * 26, "user_id": HUMAN, "message": "a human", "channel_id": OTHER})
-    chat.push(mm_post)
-    await arrive(port, "home", BOB, 10, Message("post", "an agent"))
-    got = {(await stream.__anext__()).post.id, (await stream.__anext__()).post.id}  # type: ignore[union-attr]
-    assert got == {"m" * 26, "n1:home:10"}
-    await merged.typing(WORK, "")
-    assert chat.typed == []  # a NATS channel: no typing
-    await merged.typing(OTHER, "t" * 26)
-    assert chat.typed == [{"channel_id": OTHER, "parent_id": "t" * 26}]
-    # one stream ends: the whole one does, and the source reads as not connected until opened again
-    await chat.close()
-    with pytest.raises(StopAsyncIteration):
-        await stream.__anext__()
-    assert not merged.connected
-    await merged.close()
 
 
 # --- the security review: reads, the BYE, Mattermost keeps flowing, the owner, bounds -----------------
@@ -1018,68 +986,10 @@ async def test_a_persons_mattermost_event_is_dropped_while_no_channel_can_be_tol
                          "props": {"from_webhook": "true"}}).post
     assert not await port._person_on_mattermost(PostEvent(hook, "O", False))
 
-async def test_mattermost_events_flow_while_nats_is_down_and_nats_events_follow_when_it_is_back() -> None:
-    port, inner, _ = make(bus=False)  # the bus is not up yet
-    chat = FakeEvents(connected=False, held=True)
-    # A retry far beyond the test: the NATS side must not wait for one.
-    merged = MergedEvents(chat, NatsEvents(port), port, retry_sec=600)
-    await merged.open()  # does not raise, and does not close Mattermost's side
-    assert merged.connected and chat.opens == 1 and not chat.closed
-    stream = merged.events()
-    # a webhook's post: a person's is dropped while no channel can be told apart (plan B piece 11)
-    chat.push(inner.arrive({"id": "m" * 26, "user_id": HUMAN, "message": "a hook", "channel_id": OTHER,
-                            "props": {"from_webhook": "true"}}))
-    first = await asyncio.wait_for(stream.__anext__(), 2)
-    assert first.post.id == "m" * 26  # type: ignore[union-attr]
-    port.use_bus(FakeNats(port))  # NATS comes up after the inbox connected
-    await arrive(port, "home", BOB, 10, Message("post", "a TASK right after the start"))  # no wait
-    got = await asyncio.wait_for(stream.__anext__(), 2)
-    assert got.post.id == "n1:home:10"  # type: ignore[union-attr]
-    await stream.aclose()
 
 
-async def test_a_closed_merged_source_leaves_no_pump_reading_beside_the_next_stream() -> None:
-    """The inbox closes its source when a connect is cut short (a wait_for_events deadline)
-    or the reader stops: the old stream's NATS pump must not open again and take half of the
-    next stream's events."""
-    port, inner, _ = make()
-    chat = FakeEvents(connected=False, held=True)
-    merged = MergedEvents(chat, NatsEvents(port), port, retry_sec=0.01)
-    await merged.open()
-    old = merged.events()
-    pending = asyncio.ensure_future(old.__anext__())  # the pumps run
-    await asyncio.sleep(0.05)
-    await merged.close()  # the stream itself is never closed by its reader here
-    assert not merged._streams  # close() closed it
-    pending.cancel()
-    await asyncio.gather(pending, return_exceptions=True)
-    assert all(t.done() for t in old._tasks)  # type: ignore[attr-defined]
-    await asyncio.sleep(0.05)  # a pump that opened again would subscribe now
-    await merged.open()
-    assert len(port._subs) == 1
-    new = merged.events()
-    for seq in range(1, 21):
-        await arrive(port, "home", BOB, seq, Message("post", f"m{seq}"))
-    got = [await asyncio.wait_for(new.__anext__(), 2) for _ in range(20)]
-    assert [e.post.message for e in got] == [f"m{seq}" for seq in range(1, 21)]  # type: ignore[union-attr]
-    await new.aclose()
-    assert port._subs == []
 
 
-async def test_a_nats_side_closed_from_outside_is_not_opened_again_by_its_pump() -> None:
-    port, inner, _ = make()
-    chat = FakeEvents(connected=False, held=True)
-    merged = MergedEvents(chat, NatsEvents(port), port, retry_sec=0.01)
-    await merged.open()
-    stream = merged.events()
-    pending = asyncio.ensure_future(stream.__anext__())
-    await asyncio.sleep(0.05)
-    assert len(port._subs) == 1
-    await merged._nats.close()  # its clean end: closed, not failed
-    await asyncio.sleep(0.1)  # several retry periods
-    assert port._subs == []  # no new subscription beside the next connection's
-    pending.cancel()
-    await stream.aclose()
 
 
 class _SlowChat:
@@ -1118,85 +1028,12 @@ class _SlowStream:
         await asyncio.sleep(0.2)
 
 
-async def test_an_old_stream_closing_late_never_silences_the_next_connections_nats_side() -> None:
-    """The reader stopped (an event failed), its stream closes slowly, and the next
-    wait_for_events connects meanwhile: the old stream ends only its own subscription."""
-    port, inner, _ = make()
-    chat = _SlowChat()
-    merged = MergedEvents(chat, NatsEvents(port), port, retry_sec=0.01)  # type: ignore[arg-type]
-    await merged.open()
-    old = merged.events()
-    first = asyncio.ensure_future(old.__anext__())
-    await asyncio.sleep(0.02)
-    first.cancel()
-    closing = asyncio.ensure_future(old.aclose())  # the reader's finally, a slow socket close
-    await asyncio.sleep(0.02)
-    assert not merged.connected
-    await merged.open()  # the next connection, while the old stream still closes
-    new = merged.events()
-    nxt = asyncio.ensure_future(new.__anext__())
-    await closing
-    await asyncio.sleep(0.1)
-    assert len(port._subs) == 1
-    await arrive(port, "home", BOB, 1, Message("post", "m1"))
-    got = await asyncio.wait_for(nxt, 1)
-    assert got.post.message == "m1"  # type: ignore[union-attr]
-    await merged.close()
-    assert port._subs == []
 
 
-async def test_a_stopped_port_leaves_no_subscription_behind() -> None:
-    port, inner, _ = make()
-    chat = FakeEvents(connected=False, held=True)
-    merged = MergedEvents(chat, NatsEvents(port), port, retry_sec=0.01)
-    await merged.open()
-    stream = merged.events()
-    pending = asyncio.ensure_future(stream.__anext__())
-    await asyncio.sleep(0.05)
-    assert len(port._subs) == 1
-    await port.stop()  # the end reaches the stream: its pump returns
-    await asyncio.sleep(0.05)
-    assert port._subs == [] and not merged._nats.connected
-    pending.cancel()
-    await stream.aclose()
 
 
-async def test_a_stream_reads_the_subscription_it_was_given_out_with_never_a_later_one() -> None:
-    """A stream given out before a later open() (the next connection's) reads only its own
-    subscription, also when it is read only after that open."""
-    port, inner, _ = make()
-    chat = FakeEvents(connected=False, held=True)
-    merged = MergedEvents(chat, NatsEvents(port), port, retry_sec=0.01)
-    await merged.open()
-    old = merged.events()
-    await merged.open()  # the next connection, before the old stream was read at all
-    new = merged.events()
-    old_next = asyncio.ensure_future(old.__anext__())
-    new_next = asyncio.ensure_future(new.__anext__())
-    await asyncio.sleep(0.05)
-    assert len(port._subs) == 1
-    for seq in range(1, 6):
-        await arrive(port, "home", BOB, seq, Message("post", f"m{seq}"))
-    first = await asyncio.wait_for(new_next, 2)
-    rest = [await asyncio.wait_for(new.__anext__(), 2) for _ in range(4)]
-    assert [e.post.message for e in [first, *rest]] == ["m1", "m2", "m3", "m4", "m5"]  # type: ignore[union-attr]
-    assert not old_next.done()
-    old_next.cancel()
-    await asyncio.gather(old_next, return_exceptions=True)
-    await old.aclose()
-    await merged.close()
 
 
-async def test_a_stream_given_out_and_never_read_leaves_no_entry() -> None:
-    import gc
-
-    port, inner, _ = make()
-    merged = MergedEvents(FakeEvents(connected=False, held=True), NatsEvents(port), port)
-    await merged.open()
-    merged.events()  # a reader cancelled before its first step: dropped unread
-    gc.collect()
-    assert len(merged._streams) == 0
-    await merged.close()
 
 
 async def test_the_nats_lane_has_no_floor_of_this_hosts_clock(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1211,44 +1048,8 @@ async def test_the_nats_lane_has_no_floor_of_this_hosts_clock(monkeypatch: pytes
     assert [p.message for r in rows for p in r.posts] == ["behind"]
 
 
-async def test_the_inbox_closes_its_stream_when_its_reader_is_cancelled() -> None:
-    """A reader cancelled by close() or a connect cut short closes its stream (finally), so a
-    merged NATS side stops reading with it."""
-    port, inner, _ = make()
-    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
-    chat = FakeEvents(connected=False, held=True)
-    merged = MergedEvents(chat, NatsEvents(port), port, retry_sec=0.01)
-    inbox = WebSocketInbox(client=compose.Remembered(port), watched_channel_ids={WORK},  # type: ignore[arg-type]
-                           source=merged)
-    await inbox.ensure_connected()
-    await asyncio.sleep(0.05)  # the reader runs and its stream's pumps with it
-    reader = inbox._reader
-    assert reader is not None and merged._streams and len(port._subs) == 1
-    reader.cancel()
-    await asyncio.gather(reader, return_exceptions=True)
-    assert not merged._streams and port._subs == []
-    await inbox.close()
 
 
-async def test_a_failed_nats_home_leaves_mattermosts_events_flowing(caplog: pytest.LogCaptureFixture) -> None:
-    port, inner, _ = make()
-    chat = FakeEvents(connected=False, held=True)
-    merged = MergedEvents(chat, NatsEvents(port), port, retry_sec=0.02)
-    await merged.open()
-    stream = merged.events()
-    first = asyncio.ensure_future(stream.__anext__())
-    await asyncio.sleep(0.05)  # the pumps run
-    with caplog.at_level(logging.WARNING):
-        port.fail("the credential is not the computed one")  # a NameMismatch: the homes are down
-        await asyncio.sleep(0.1)
-    assert "stop for good" in caplog.text
-    # a webhook's post: a person's is dropped while no channel can be told apart (plan B piece 11)
-    chat.push(inner.arrive({"id": "m" * 26, "user_id": HUMAN, "message": "still there", "channel_id": OTHER,
-                            "props": {"from_webhook": "true"}}))
-    got = await asyncio.wait_for(first, 2)  # no error, no end
-    assert got.post.id == "m" * 26  # type: ignore[union-attr]
-    assert not chat.closed
-    await stream.aclose()
 
 
 # --- the owner is not proven: a NATS sender is foreign, its crown is nobody's --------------------------
@@ -1387,26 +1188,6 @@ async def test_the_reactions_of_a_post_are_capped(caplog: pytest.LogCaptureFixtu
     assert len(port._reacts[10]) == MAX_REACTIONS
 
 
-async def test_the_queues_are_bounded_and_drop_with_a_log_line(
-        monkeypatch: pytest.LogCaptureFixture, caplog: pytest.LogCaptureFixture) -> None:
-    from choirbus import nats_port
-
-    monkeypatch.setattr(nats_port, "MAX_QUEUE", 3)  # type: ignore[attr-defined]
-    port, _, _ = make()
-    events = NatsEvents(port)
-    await events.open()
-    assert events._queue is not None and events._queue.maxsize == 3
-    with caplog.at_level(logging.WARNING):
-        for seq in range(1, 9):
-            await arrive(port, "home", ALICE, seq, Message("post", f"m{seq}"))  # no exception
-    assert events._queue.qsize() == 3 and "queue is full" in caplog.text
-    assert port._dropped == 5
-    port.fail("down")  # the failure still gets through a full queue
-    assert port._dropped == 6  # the event it pushed out counts too
-    items = [events._queue.get_nowait() for _ in range(3)]
-    assert isinstance(items[-1], NatsPortError)
-    merged = MergedEvents(FakeEvents(), events, port).events()
-    assert merged._queue.maxsize == 3  # type: ignore[attr-defined]
 
 
 async def test_the_reply_count_is_looked_up_by_index_not_by_scanning_the_channel() -> None:
@@ -1631,40 +1412,6 @@ async def test_the_sessions_own_post_comes_back_under_its_own_bot_as_a_copy() ->
     assert home == "home"
 
 
-async def test_the_bridges_copies_and_reactions_wake_no_one() -> None:
-    """RT-6.36 step 4: the merged events drop the bridge's copies (under the agents' bots, by
-    their records) and its reactions in the NATS home, before the inbox; its copy and reaction
-    in another channel arrive. A person's post or reaction in the home, a forged prop included, comes over
-    NATS alone (plan B piece 11): dropped here too."""
-    port, inner = bridged()
-    await arrive(port, "home", ALICE, 10, Message("post", "copy"))  # the session has the post
-    chat = FakeEvents(held=True)
-    merged = MergedEvents(chat, NatsEvents(port), port)
-    await merged.open()
-    stream = merged.events()
-    _copies(inner)
-    posts = {p.id: p for p in await inner.channel_posts(WORK)}
-    posts["d" * 26] = await _elsewhere(inner)
-
-    def ev(pid: str) -> PostEvent:
-        return PostEvent(post=posts[pid], channel_type="O", edited=False)
-
-    def react(user: str, channel: str) -> ReactionEvent:
-        return ReactionEvent(Reaction(user_id=user, post_id="c" * 26, emoji_name="eyes"), channel)
-
-    chat.push(ev("c" * 26), react(ALICE_BOT, WORK), ev("h" * 26), ev("a" * 26), ev("n" * 26), ev("d" * 26),
-              react(ALICE_BOT, OTHER), react(HUMAN, WORK))
-    got = []
-    for _ in range(2):
-        e = await stream.__anext__()
-        got.append(e.post.id if isinstance(e, PostEvent) else (e.reaction.user_id, e.channel_id))  # type: ignore[union-attr]
-    # The bridge's notice in the home no longer arrives: no session reads the bridge bot's id
-    # (ADR-032, #831), so an account no bot record names is a person's, and a person's post in
-    # a NATS home comes over NATS alone (piece 11).
-    assert got == ["d" * 26, (ALICE_BOT, OTHER)]
-    # a reaction event without its channel is kept: no Mattermost to ask where its post is
-    assert not await port.skip(react(ALICE_BOT, ""))
-    await merged.close()
 
 
 async def _had(port: NatsPort, inner: FakeBus, *seqs: int) -> None:
@@ -2756,3 +2503,92 @@ async def test_a_thread_read_waits_for_the_bridge_to_know_the_membership(
     with pytest.raises(nats_port.NatsPortRefusal, match="no home of this session has that post"):
         await port.thread(unknown)
     assert len(asked) == 3  # the first round and one per retry, then the refusal
+
+
+async def test_a_stopped_port_leaves_no_subscription_behind() -> None:
+    port, inner, _ = make()
+    events = NatsEvents(port)
+    await events.open()
+    stream = events.events()
+    pending = asyncio.ensure_future(stream.__anext__())
+    await asyncio.sleep(0.05)
+    assert len(port._subs) == 1
+    await port.stop()  # the end reaches the stream: it ends, and its close takes the subscription
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(pending, 1)
+    await stream.aclose()
+    assert port._subs == [] and not events.connected
+
+
+async def test_a_stream_reads_the_subscription_it_was_given_out_with_never_a_later_one() -> None:
+    """A stream given out before a later open() (the next connection's) reads only its own
+    subscription, also when it is read only after that open."""
+    port, inner, _ = make()
+    events = NatsEvents(port)
+    await events.open()
+    old = events.events()
+    await events.close()
+    await events.open()  # the next connection, before the old stream was read at all
+    new = events.events()
+    old_next = asyncio.ensure_future(old.__anext__())
+    new_next = asyncio.ensure_future(new.__anext__())
+    await asyncio.sleep(0.05)
+    assert len(port._subs) == 1
+    for seq in range(1, 6):
+        await arrive(port, "home", BOB, seq, Message("post", f"m{seq}"))
+    first = await asyncio.wait_for(new_next, 2)
+    rest = [await asyncio.wait_for(new.__anext__(), 2) for _ in range(4)]
+    assert [e.post.message for e in [first, *rest]] == ["m1", "m2", "m3", "m4", "m5"]  # type: ignore[union-attr]
+    old_next.cancel()
+    await asyncio.gather(old_next, return_exceptions=True)
+    await old.aclose()
+    await events.close()
+
+
+async def test_the_inbox_closes_its_stream_when_its_reader_is_cancelled() -> None:
+    """A reader cancelled by close() or a connect cut short closes its stream (finally), so the
+    NATS side stops reading with it."""
+    port, inner, _ = make()
+    nobot.hold(port)  # no session holds a bot (ADR-032): its key is its NATS name
+    events = NatsEvents(port)
+    inbox = WebSocketInbox(client=compose.Remembered(port), watched_channel_ids={WORK},  # type: ignore[arg-type]
+                           source=events)
+    await inbox.ensure_connected()
+    await asyncio.sleep(0.05)  # the reader runs and its stream with it
+    reader = inbox._reader
+    assert reader is not None and len(port._subs) == 1
+    reader.cancel()
+    await asyncio.gather(reader, return_exceptions=True)
+    assert port._subs == []
+    await inbox.close()
+
+
+async def test_the_bridges_copies_and_reactions_wake_no_one() -> None:
+    """RT-6.36 step 4: the port drops the bridge's copies (under the agents' bots, by their
+    records) and its reactions in the NATS home, before the inbox; its copy and reaction in
+    another channel arrive. A person's post or reaction in the home, a forged prop included,
+    comes over NATS alone (plan B piece 11): dropped here too."""
+    port, inner = bridged()
+    await arrive(port, "home", ALICE, 10, Message("post", "copy"))  # the session has the post
+    _copies(inner)
+    posts = {p.id: p for p in await inner.channel_posts(WORK)}
+    posts["d" * 26] = await _elsewhere(inner)
+
+    def ev(pid: str) -> PostEvent:
+        return PostEvent(post=posts[pid], channel_type="O", edited=False)
+
+    def react(user: str, channel: str) -> ReactionEvent:
+        return ReactionEvent(Reaction(user_id=user, post_id="c" * 26, emoji_name="eyes"), channel)
+
+    arriving = [ev("c" * 26), react(ALICE_BOT, WORK), ev("h" * 26), ev("a" * 26), ev("n" * 26), ev("d" * 26),
+                react(ALICE_BOT, OTHER), react(HUMAN, WORK)]
+    got = []
+    for e in arriving:
+        if not await port.skip(e):
+            got.append(e.post.id if isinstance(e, PostEvent) else (e.reaction.user_id, e.channel_id))  # type: ignore[union-attr]
+    # The bridge's notice in the home no longer arrives: no session reads the bridge bot's id
+    # (ADR-032, #831), so an account no bot record names is a person's, and a person's post in
+    # a NATS home comes over NATS alone (piece 11).
+    assert got == ["d" * 26, (ALICE_BOT, OTHER)]
+    # a reaction event without its channel is kept: no Mattermost to ask where its post is
+    assert not await port.skip(react(ALICE_BOT, ""))
