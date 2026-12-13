@@ -310,3 +310,18 @@ def _fake_clients_have_a_nats_name(monkeypatch):
         return ""
 
     monkeypatch.setattr(identity, "nats_name", nats_name)
+
+    real_self_name, real_self_me = identity.self_name, identity.self_me
+
+    async def self_name(client):
+        if isinstance(client, FakeChat):  # the fake's username stands for the bridge's bot of the name
+            return client.me.username
+        return await real_self_name(client)
+
+    async def self_me(client):
+        if isinstance(client, FakeChat):
+            return type(client.me)(id=client.me.id, username=client.me.username, raw=client.me.raw)
+        return await real_self_me(client)
+
+    monkeypatch.setattr(identity, "self_name", self_name)
+    monkeypatch.setattr(identity, "self_me", self_me)
