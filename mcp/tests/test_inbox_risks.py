@@ -28,13 +28,10 @@ from typing import Any
 import pytest
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
-from fakes import BOT, WORK, FakeChat
+from fakes import BOT, WORK, FakeChat, event_of
 from choirbus import asks, unread, watermark
 from choirbus.model import Post, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
-
-# Where the inbox dials Mattermost's WebSocket: the one line the event source changes.
-DIAL = "choirbus.mattermost_ws.ws_connect"
 
 HUMAN = "h" * 26
 HUMAN2 = "k" * 26
@@ -192,16 +189,87 @@ def chat() -> Chat:
     return Chat()
 
 
+class SocketEvents:
+    """An events.EventSource over the fake socket, as a test double of a source that holds one
+    connection: it dials, authenticates, reads frames as events, and lets go of its socket
+    when the stream ends or drops, so the next read reconnects. The inbox under test is the
+    same whatever source it reads."""
+
+    def __init__(self, chat: Chat, dialer: Dialer) -> None:
+        self.chat, self.dialer = chat, dialer
+        self._ws: FakeSocket | None = None
+
+    @property
+    def connected(self) -> bool:
+        return self._ws is not None
+
+    async def open(self) -> None:
+        previous, self._ws = self._ws, None
+        if previous is not None:
+            await previous.close()
+        ws = await self.dialer("wss://mm.example/api/v4/websocket")
+        await ws.send(json.dumps({"seq": 1, "action": "authentication_challenge",
+                                  "data": {"token": Chat.token}}))
+        while True:  # the server's hello (or an OK), other frames before it dropped
+            msg = json.loads(await ws.recv())
+            if msg.get("event") in ("hello", "authorized") or msg.get("status") == "OK":
+                break
+        self._ws = ws
+
+    def events(self) -> Any:
+        return _Frames(self)
+
+    async def typing(self, channel_id: str, parent_id: str) -> None:
+        return None
+
+    async def close(self) -> None:
+        ws, self._ws = self._ws, None
+        if ws is not None:
+            await ws.close()
+
+
+class _Frames:
+    def __init__(self, source: SocketEvents) -> None:
+        self._source = source
+        self._ws = source._ws
+        self._frames = aiter(self._ws) if self._ws is not None else None
+
+    def __aiter__(self) -> _Frames:
+        return self
+
+    async def __anext__(self) -> Any:
+        if self._frames is None:
+            raise StopAsyncIteration
+        try:
+            while True:
+                event = event_of(await anext(self._frames), self._source.chat.permalink_base)
+                if event is not None:
+                    return event
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self._end()  # a clean close or a drop
+            raise
+
+    async def aclose(self) -> None:
+        ws = self._source._ws if self._source._ws is self._ws else None
+        self._end()
+        if ws is not None:
+            await ws.close()
+
+    def _end(self) -> None:
+        if self._source._ws is self._ws:
+            self._source._ws = None
+
+
 @pytest.fixture
-def dial(monkeypatch: pytest.MonkeyPatch) -> Dialer:
-    d = Dialer()
-    monkeypatch.setattr(DIAL, d)
-    return d
+def dial() -> Dialer:
+    return Dialer()
 
 
 @pytest.fixture
 async def inbox(chat: Chat, dial: Dialer) -> Any:
-    box = WebSocketInbox(client=chat, watched_channel_ids={WORK})
+    box = WebSocketInbox(client=chat, watched_channel_ids={WORK}, source=SocketEvents(chat, dial))
     yield box
     await box.close()
 
@@ -326,7 +394,7 @@ async def test_a_reaction_handed_over_stays_seen_for_the_next_server(chat, dial,
     chat.reacts[ASK] = [reaction()]
     assert reactions(await drain(inbox)) == [("reaction", "+1", ASK, HUMAN)]
     await inbox.close()
-    again = WebSocketInbox(client=chat, watched_channel_ids={WORK})
+    again = WebSocketInbox(client=chat, watched_channel_ids={WORK}, source=SocketEvents(chat, dial))
     try:
         dial.on_open = [reaction_added(reaction())]
         assert await drain(again) == [] and len(dial.sockets) == 2
@@ -498,10 +566,11 @@ async def settle() -> None:
         await asyncio.sleep(0)
 
 
-def guest_inbox(chat: Chat) -> WebSocketInbox:
+def guest_inbox(chat: Chat, dial: Dialer) -> WebSocketInbox:
     """The home as a guest channel (RT-6.22): a post that does not name the
     agent is dropped there, and dropped is handled: the mark moves on."""
-    return WebSocketInbox(client=chat, watched_channel_ids={WORK}, guest_channel_ids={WORK})
+    return WebSocketInbox(client=chat, watched_channel_ids={WORK}, guest_channel_ids={WORK},
+                          source=SocketEvents(chat, dial))
 
 
 async def test_a_post_dropped_while_the_backfill_reads_keeps_the_mark_before_an_older_one(dial):
@@ -515,7 +584,7 @@ async def test_a_post_dropped_while_the_backfill_reads_keeps_the_mark_before_an_
     chat.add(older)
     chat.add(newer)
     dial.on_open = [posted(newer)]
-    first = guest_inbox(chat)
+    first = guest_inbox(chat, dial)
     connecting = asyncio.create_task(first.ensure_connected())
     await settle()
     assert watermark.at(BOT, WORK) < older["create_at"]
@@ -524,7 +593,7 @@ async def test_a_post_dropped_while_the_backfill_reads_keeps_the_mark_before_an_
         await connecting
     await first.close()
     chat.go.set()
-    again = guest_inbox(chat)
+    again = guest_inbox(chat, dial)
     try:
         assert ids(await drain(again)) == ["older"]
     finally:
@@ -541,7 +610,7 @@ async def test_an_edit_seen_before_the_backfill_reaches_its_post_keeps_the_mark_
     named = post("named", "@agent-me please look")
     chat.add(named)
     dial.on_open = [edited(named, "@agent-me please look, typo fixed")]
-    first = guest_inbox(chat)
+    first = guest_inbox(chat, dial)
     try:
         connecting = asyncio.create_task(first.ensure_connected())
         await settle()        # the edit is read before the backfill reaches its post
@@ -554,7 +623,7 @@ async def test_an_edit_seen_before_the_backfill_reaches_its_post_keeps_the_mark_
         assert watermark.at(BOT, WORK) < named["create_at"]
     finally:
         await first.close()   # the server ends before the edit is handed over
-    again = guest_inbox(chat)
+    again = guest_inbox(chat, dial)
     try:
         assert ids(await drain(again)) == ["named"]
     finally:
@@ -568,7 +637,7 @@ async def test_a_hand_over_while_the_socket_is_down_passes_no_post_that_came_mea
     reconnect's backfill has queued what came meanwhile: an older mention
     counts as pending until it is handed over, then the mark ends at the
     newest post handled."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     await inbox.ensure_connected()
     dial.now.feed(ERROR)
     await until_disconnected(inbox)
@@ -590,7 +659,7 @@ async def test_a_nats_post_seeds_the_marks_lane_at_its_first_receipt(chat, dial,
     at a kill. The first NATS post received seeds the lane one sequence before the
     oldest post not handed over, as `hold` keeps a mark back, so the next server asks
     for that post again."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     await inbox.ensure_connected()  # the bot's id, which the mark is filed under
     await inbox._put(ClassifiedEvent(kind="mention", post=post_of({
         "id": f"n1:{WORK}:7", "channel_id": WORK, "create_at": 5_000,
@@ -602,7 +671,7 @@ async def test_a_nats_post_seeds_the_marks_lane_at_its_first_receipt(chat, dial,
 async def test_a_first_stream_message_and_a_mattermost_post_seed_no_lane(chat, dial, inbox):
     """#224: a NATS post of stream sequence 1 has no sequence before it (no mark can
     name sequence 0), and a Mattermost lane seeds nothing before its first hand-over."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     await inbox.ensure_connected()
     await inbox._put(ClassifiedEvent(kind="mention", post=post_of({
         "id": f"n1:{WORK}:1", "channel_id": WORK, "create_at": 6_000,
@@ -618,7 +687,7 @@ async def test_a_live_post_does_not_seed_past_an_older_one_the_backfill_still_ho
     must not write the lane - an older post the snapshot brings would sit behind that
     mark, never be handed over, and after a kill never be asked for again. The seed is
     written from the oldest unhanded post, once the snapshot is read."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
 
     def nats(seq: int, created: int) -> ClassifiedEvent:
         return ClassifiedEvent(kind="mention", post=post_of({
@@ -645,7 +714,7 @@ async def test_a_post_queued_while_the_snapshot_is_unread_is_seeded_when_it_is_r
     got no seed from `_put`, and with nothing following it a kill lost it. The
     backfill (the real path, `unread.after` runs) seeds the lane when the snapshot
     is through, one sequence before the oldest post not handed over."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     await inbox.ensure_connected()
     lane = f"{WORK}:nats"
     watermark.remove(inbox._bot_user_id)
@@ -663,7 +732,7 @@ async def test_a_post_queued_while_the_snapshot_is_unread_is_seeded_when_it_is_r
 
 async def _queued_before_a_failed_snapshot(inbox) -> str:
     """A NATS post queued while the snapshot is unread, the lane without a mark."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     await inbox.ensure_connected()
     watermark.remove(inbox._bot_user_id)
     inbox._unqueued = None
@@ -679,7 +748,7 @@ async def test_no_seed_when_the_snapshot_read_raises(chat, dial, inbox, monkeypa
     """#238 (Fable's review), RT-6.36 step 4: `unread.after` raises, so nothing is
     known of older posts in the port's memory: the seed would pass them. No mark;
     a live post queued afterwards seeds nothing either."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     lane = await _queued_before_a_failed_snapshot(inbox)
 
     async def boom(client, unread=None):
@@ -739,7 +808,7 @@ async def test_a_failed_first_backfill_loses_no_older_post_even_after_a_kill(dia
     post, nothing handed over yet); after a kill (a new inbox on the same mark
     store) the older post is asked for again and handed over with the live
     one."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     chat = NatsChat()
     chat.add(nats_post(9, 9_000))
     chat.add(nats_post(7, 7_000))   # the older one, only in the port's memory
@@ -752,7 +821,7 @@ async def test_a_failed_first_backfill_loses_no_older_post_even_after_a_kill(dia
         raise RuntimeError("get_me failed")
 
     # 1. The first backfill's read fails: nothing is seeded.
-    box = WebSocketInbox(client=chat, watched_channel_ids={WORK})
+    box = WebSocketInbox(client=chat, watched_channel_ids={WORK}, source=SocketEvents(chat, dial))
     monkeypatch.setattr(unread, "after", failing_after)
     try:
         await box.ensure_connected()
@@ -765,7 +834,7 @@ async def test_a_failed_first_backfill_loses_no_older_post_even_after_a_kill(dia
         await box.close()
     # 2. The next backfill reads the lane from 0: both posts, seeded before the older.
     monkeypatch.setattr(unread, "after", real_after)
-    box = WebSocketInbox(client=chat, watched_channel_ids={WORK})
+    box = WebSocketInbox(client=chat, watched_channel_ids={WORK}, source=SocketEvents(chat, dial))
     try:
         await box.ensure_connected()
         mark = watermark.read(BOT)[lane]
@@ -775,7 +844,7 @@ async def test_a_failed_first_backfill_loses_no_older_post_even_after_a_kill(dia
         await box.close()   # the kill: nothing was handed over (the port's memory
         # survives, so step 3 proves the mark's position, not the consumer's replay)
     # 3. A new inbox on the same store asks for the older post again.
-    box = WebSocketInbox(client=chat, watched_channel_ids={WORK})
+    box = WebSocketInbox(client=chat, watched_channel_ids={WORK}, source=SocketEvents(chat, dial))
     try:
         await box.ensure_connected()
         got = await drain(box)
@@ -791,7 +860,7 @@ async def test_a_hand_over_before_the_reconnects_backfill_passes_no_post_that_ca
     post, handled at once. That hand-over, and one while the socket was down,
     move the mark past no post that came meanwhile: it counts as pending
     until it is handed over, and comes once."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     opens = 0
 
     async def renew_crown() -> None:
@@ -823,7 +892,7 @@ async def test_a_backfill_that_cannot_read_lets_no_hand_over_pass_a_missed_post(
     socket was down waits for a backfill that reads what came meanwhile. One
     that cannot read (Mattermost answers 503) moves the mark past nothing it
     did not see, and the next reconnect's backfill delivers the missed post."""
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     await inbox.ensure_connected()
     dial.now.feed(ERROR)
     await until_disconnected(inbox)

@@ -168,6 +168,8 @@ def attested(fake: Any, agent: str, owner: tuple[str, str], trusted: tuple[tuple
 @pytest.fixture
 async def w() -> World:
     world = World()
+    world.inner.registrar.session = None  # no bot is registered (ADR-032): the key is the NATS name
+    world.inner.token = None
     world.inner.trusted = {HUMAN: "alice"}
     world.inner.descriptions = {BOT: "for @alice · trusts @alice"}
     await world.prime()
@@ -226,15 +228,6 @@ async def test_an_attestation_for_another_anchor_than_the_presence_is_not_used(w
     assert await w.port.attested_circle(NAME_A) is None
 
 
-async def test_a_sender_without_attestation_keeps_the_presence_owner_by_name(w: World) -> None:
-    w.fake.owners[NAME_A] = "alice"  # before the import: anchor == name
-    assert await foreign(w, NAME_A) == {}
-    agent = await owners.read(w.port, NAME_A)  # type: ignore[arg-type]
-    assert agent is not None and not agent.by_anchor and agent.owner == "alice" and not agent.trusts
-    w.fake.owners[NAME_A] = "u1"  # after the import: a sub that matches no name
-    assert await foreign(w, NAME_A) == {NAME_A: "u1"}  # no attestation, no name to show
-
-
 async def test_the_mattermost_adapter_has_no_circle() -> None:
     from fakes import FakeBus, FakeRegistrar
     inner = FakeBus(FakeRegistrar())
@@ -275,15 +268,15 @@ async def test_a_holder_loses_crown_held_while_a_record_has_expired(w: World, wh
     claimant(w.fake, NAME_B, 20, owner="u1")
     await lease.home_id(w.port)  # type: ignore[arg-type]
     _file_crown()
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
     gone = NAME_ME if whose == "mine" else NAME_B
     attested(w.fake, gone, ("u1", "alice"), ALICE, exp=w.fake.server_now - 1)
-    assert not lease.crown_held(BOT)
+    assert not lease.crown_held(NAME_ME)
     answer = await lease.command(w.port, "take")  # type: ignore[arg-type]
     assert answer == ("pending: the NATS crown cannot be read now "
                       f"(no usable login record of {gone}: missing or expired)")
     attested(w.fake, gone, ("u1", "alice"), ALICE)
-    assert lease.crown_held(BOT)
+    assert lease.crown_held(NAME_ME)
 
 
 async def test_a_foreign_sender_is_shown_by_name_not_by_its_anchor(w: World) -> None:
@@ -477,11 +470,6 @@ async def test_a_lone_claimant_without_a_record_does_not_show_as_the_holder(w: W
                                               w.fake.server_now + 600)  # not the presence's anchor
     view = w.view()
     assert view is not None and view.holder == "" and view.candidates == ()
-
-
-async def test_without_any_record_the_name_comparison_stays(w: World) -> None:
-    w.fake.owners[NAME_A] = "alice"
-    assert await foreign(w, NAME_A) == {}
 
 
 async def test_an_older_record_states_no_home_at_all() -> None:

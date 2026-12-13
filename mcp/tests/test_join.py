@@ -29,7 +29,7 @@ SIX = {
     "MM_REGISTRAR_KEYS": "kid1:" + "A" * 43,
     "CB_MM_CHAT_URL": "https://chat.example.org",
 }
-ALL = {**SIX, "CB_MM_PROJECT_CHANNEL": "served-default", "CB_MM_TEAM": "agents"}
+ALL = {**SIX, "CB_AGENT_HOMES": "served-default", "CB_MM_TEAM": "agents"}
 FP = served.fingerprint(SIX)
 
 
@@ -122,7 +122,7 @@ def test_the_join_file_gives_the_console_the_home_and_the_owner(tmp_path):
     state = boot(env, tmp_path, transport=answering(seen))
     assert state.reason == "" and seen == ["https://console.example.org/settings/v1"]
     assert env["CB_RESPONSIBLE_HUMAN"] == "alice" and env["CB_TRUSTED_HUMANS"] == "alice"
-    assert env["CB_MM_PROJECT_CHANNEL"] == "payments-dev"   # ahead of the served default home
+    assert env["CB_AGENT_HOMES"] == "payments-dev"   # ahead of the served default home
     info = hostsettings.info()
     assert info["fingerprint_source"] == "dns" and info["join"]["source"] == "file"
     want = {"owner": "alice", "home": "payments-dev", "home_used": True,
@@ -160,9 +160,9 @@ def test_a_hand_set_responsible_human_or_owner_that_differs_keeps_the_session_of
 
 def test_a_hand_set_home_wins_over_the_urls(tmp_path):
     joined()
-    env = {"CB_MM_PROJECT_CHANNEL": "mine"}
+    env = {"CB_AGENT_HOMES": "mine"}
     boot(env, tmp_path)
-    assert env["CB_MM_PROJECT_CHANNEL"] == "mine" and hostjoin.info()["home_used"] is False
+    assert env["CB_AGENT_HOMES"] == "mine" and hostjoin.info()["home_used"] is False
 
 
 def serving(**extra: str) -> httpx.MockTransport:
@@ -197,10 +197,10 @@ def test_the_environment_paths_home_runs_over_nats_too(tmp_path):
 
 
 def test_a_session_with_a_join_runs_its_home_and_guests_over_nats(tmp_path):
-    """RT-6.51 step 6 (#814): with a join, a hand-set or project CB_MM_PROJECT_CHANNEL (the home
+    """RT-6.51 step 6 (#814): with a join, a hand-set or project CB_AGENT_HOMES (the home
     and the guests) joins CB_NATS_HOMES; the lobby does not."""
     joined()
-    env = {"CB_MM_PROJECT_CHANNEL": "proj,~guest", "CB_NATS_HOMES": "lobby", "CB_MM_CHANNEL": "other"}
+    env = {"CB_AGENT_HOMES": "proj,~guest", "CB_NATS_HOMES": "lobby", "CB_AGENT_LOBBY": "other"}
     assert boot(env, tmp_path).reason == ""
     assert env["CB_NATS_HOMES"] == "lobby,proj,guest" and hostjoin.state().nats_home is True
 
@@ -208,7 +208,7 @@ def test_a_session_with_a_join_runs_its_home_and_guests_over_nats(tmp_path):
 def test_a_home_already_listed_is_not_added_again(tmp_path):
     """RT-6.51 step 6: listed in another case or with a ~, nothing changes."""
     joined()
-    env = {"CB_MM_PROJECT_CHANNEL": "~Proj,guest", "CB_NATS_HOMES": "PROJ, ~Guest"}
+    env = {"CB_AGENT_HOMES": "~Proj,guest", "CB_NATS_HOMES": "PROJ, ~Guest"}
     boot(env, tmp_path)
     assert env["CB_NATS_HOMES"] == "PROJ, ~Guest" and hostjoin.state().nats_home is False
 
@@ -216,31 +216,22 @@ def test_a_home_already_listed_is_not_added_again(tmp_path):
 def test_a_repeated_or_no_channel_name_is_added_once_or_never(tmp_path):
     """RT-6.51 step 6: a name twice (case, ~) is added once; one that is no channel name never."""
     joined()
-    env = {"CB_MM_PROJECT_CHANNEL": "a,~A, my home ,b", "CB_NATS_HOMES": "lobby"}
+    env = {"CB_AGENT_HOMES": "a,~A, my home ,b", "CB_NATS_HOMES": "lobby"}
     boot(env, tmp_path)
     assert env["CB_NATS_HOMES"] == "lobby,a,b"
-
-
-def test_a_host_with_a_bot_keeps_a_project_home_on_mattermost(tmp_path):
-    """RT-6.51 step 6 (#814): with a Mattermost bot only the join's own home is added, as before
-    0.117.1; a hand-set or project home stays where it was."""
-    joined()
-    env = {"CB_MM_PROJECT_CHANNEL": "proj,guest", "CB_NATS_HOMES": "lobby", "CB_MM_BOT_TOKEN": "t"}
-    boot(env, tmp_path)
-    assert env["CB_NATS_HOMES"] == "lobby" and hostjoin.state().nats_home is False
 
 
 def test_a_closed_join_adds_no_project_home(tmp_path):
     """RT-6.51 step 6: a closed gate adds nothing, a hand-set home neither."""
     joined()
     env = {"CB_RESPONSIBLE_HUMAN": "bob", "CB_NATS_URL": "tls://nats.example.org:4222",
-           "CB_MM_PROJECT_CHANNEL": "proj"}
+           "CB_AGENT_HOMES": "proj"}
     boot(env, tmp_path)
     assert hostjoin.state().reason and "CB_NATS_HOMES" not in env
 
 
-@pytest.mark.parametrize("hand", [{"CB_MM_PROJECT_CHANNEL": "mine"},
-                                  {"CB_MM_PROJECT_CHANNEL": "mine", "CB_NATS_HOMES": "agents"}])
+@pytest.mark.parametrize("hand", [{"CB_AGENT_HOMES": "mine"},
+                                  {"CB_AGENT_HOMES": "mine", "CB_NATS_HOMES": "agents"}])
 def test_without_a_join_no_home_is_added(tmp_path, hand):
     """RT-6.51 step 6: no join file and no CB_JOIN_URL, nothing is added."""
     env = {**hand, "CB_NATS_URL": "tls://nats.example.org:4222"}
@@ -252,7 +243,7 @@ def test_without_a_join_no_home_is_added(tmp_path, hand):
 def test_a_join_without_a_nats_address_adds_nothing(tmp_path):
     """RT-6.51 step 6: a join but no CB_NATS_URL."""
     joined()
-    env = {"CB_MM_PROJECT_CHANNEL": "mine"}
+    env = {"CB_AGENT_HOMES": "mine"}
     hostjoin.start(env)
     hostjoin.nats_home(env)
     assert "CB_NATS_HOMES" not in env and hostjoin.state().nats_home is False
@@ -290,7 +281,7 @@ def test_the_environment_path_needs_a_responsible_human_set_by_hand(tmp_path):
     for hand in ({"CB_RESPONSIBLE_HUMAN": "bob"}, {"CB_OWNER": "bob"}, {"CB_TRUSTED_HUMANS": "bob"}):
         env = {"CB_JOIN_URL": bare, **hand}
         state = boot(env, tmp_path)
-        assert state.reason == "" and env["CB_MM_PROJECT_CHANNEL"] == "payments-dev"
+        assert state.reason == "" and env["CB_AGENT_HOMES"] == "payments-dev"
         assert "CB_RESPONSIBLE_HUMAN" not in env or env["CB_RESPONSIBLE_HUMAN"] == "bob"
         assert "alice" not in env.get("CB_TRUSTED_HUMANS", "")
     assert hostjoin.info()["source"] == "env" and hostjoin.info()["owner"] is None

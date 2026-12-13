@@ -15,7 +15,7 @@ import pytest
 from fakes import BOT, FakeBus, FakeRegistrar, HookClient
 from test_planb_piece14c2a import HOME, NAME, Bus
 
-from choirbus import hookapi, login_notice, nats_port, nobot, session_file, stats
+from choirbus import hookapi, login_notice, nats_port, session_file, stats, identity
 from choirbus.model import Me
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import NatsSettings, Notice
@@ -37,13 +37,13 @@ class TellerBus(Bus):
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
-    nobot.reset()
+    identity.reset()
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", "dana")
     monkeypatch.setattr(stats, "_uid", "")
     monkeypatch.setattr(stats, "record", lambda *a, **k: None)
     yield
-    nobot.reset()
+    identity.reset()
 
 
 def _notice(**over: Any) -> Notice:
@@ -98,40 +98,9 @@ def _port(*, bot: bool, teller: str = NAME) -> tuple[NatsPort, Chat]:
 
         inner.get_me = no_me  # type: ignore[method-assign]
         inner._api = no_api  # type: ignore[attr-defined]
-    port = NatsPort(inner, NatsSettings(servers=("nats://127.0.0.1:1",), home=HOME), (HOME,))  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=("nats://127.0.0.1:1",), home=HOME), (HOME,))  # type: ignore[arg-type]
     port.use_bus(TellerBus(teller))  # type: ignore[arg-type]
-    if not bot:
-        nobot.hold(port)
     return port, Chat(port, fail=not bot)
-
-
-async def test_a_teller_with_a_bot_sends_the_dm_and_queues_the_line() -> None:
-    """RT-6.34: with a bot the DM stays as before, and the terminal line comes in addition."""
-    port, chat = _port(bot=True)
-    await port._on_notice(_notice())
-    assert len(chat.posts) == 1 and chat.posts[0][1] == "dm" + HUMAN_ID[:24]
-    assert "agent-b" in chat.posts[0][0]
-    line = login_notice.theft_line()
-    assert line.startswith("Bus warning: ") and "agent-b" in line
-    assert SID not in line and "203.0.113" not in line and "http" not in line
-    # The told mark is the bot's (self_key), never notice-.env.
-    state = session_file.state_dir()
-    assert (state / f"notice-{BOT}.env").exists()
-    assert not (state / "notice-.env").exists()
-    assert (state / f"theft-{BOT}.env").exists()
-
-
-async def test_the_dm_goes_out_whatever_happens_to_the_line(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.34 (review of #362): the terminal line is in addition; if queueing it fails, the DM
-    with a bot still goes out."""
-    port, chat = _port(bot=True)
-
-    def boom(*a: Any, **k: Any) -> bool:
-        raise ValueError("a broken theft file")
-
-    monkeypatch.setattr(login_notice, "theft_pending", boom)
-    await port._on_notice(_notice())
-    assert len(chat.posts) == 1 and "agent-b" in chat.posts[0][0]
 
 
 def test_a_live_record_longer_than_a_day_queues_no_line() -> None:
@@ -291,9 +260,9 @@ async def test_the_hook_api_hands_the_line_out(api: Any) -> None:
 
 
 async def test_the_line_rides_with_a_turn_end_without_a_bus_session(api: Any) -> None:
-    """RT-6.34, plan B: no bot, a 503 for the turn end, and the warning in it."""
+    """RT-6.34, plan B: no NATS name yet, a 503 for the turn end, and the warning in it."""
     client = HookClient(uid="u" * 26)
-    client.token = ""  # type: ignore[attr-defined]
+    client.nats_name_for_tests = ""  # type: ignore[attr-defined]
     _, h = await api(client)
     _queue()
     got = await h.get("/v1/turn-end?drains=0&signoff_asked=1&push=1&unanswered=1")

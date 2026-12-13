@@ -28,13 +28,16 @@ const ClaimKeep = 24 * time.Hour
 // mcp/tests/testdata/bridge-crown.jws carries the widest name).
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
+// channelRE is a channel's token on the bus, as the directory keeps it.
+var channelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
 // reservedNames are the subject tokens no agent's name may equal, in any case
 // (#274): the MCP server's natsbus.RESERVED_NAMES and the login service's
 // callout reservedNames. A test on each side reads the other's list.
 var reservedNames = []string{
-	"account", "accounts", "ask", "attest", "bot", "bridge", "bus", "ch",
+	"account", "accounts", "anchor", "ask", "attest", "bot", "bridge", "bus", "ch",
 	"console-metrics", "copied", "crown", "deliver", "directory", "dm", "hu",
-	"import", "mattermost", "member", "metrics", "moved", "notice", "person",
+	"identity", "import", "mattermost", "member", "metrics", "moved", "notice", "person",
 	"planb", "presence", "req", "stats", "v1", "x",
 }
 

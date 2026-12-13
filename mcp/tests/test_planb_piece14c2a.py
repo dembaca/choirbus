@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
 
-from choirbus import compose, identity, lease, nobot, session_file, stats, websocket_inbox
+from choirbus import compose, identity, lease, session_file, stats, websocket_inbox
 from choirbus.model import Me, Post
 from choirbus.nats_port import NatsEvents, NatsPort
 from choirbus.natsbus import BotRecord, NatsSettings
@@ -56,13 +57,13 @@ class Bus:
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
-    nobot.reset()
+    identity.reset()
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     monkeypatch.setattr(stats, "_uid", "")
     yield
-    nobot.reset()
+    identity.reset()
 
 
 def _port(*, bot: bool, record: BotRecord | None = None) -> tuple[NatsPort, FakeBus]:
@@ -78,39 +79,17 @@ def _port(*, bot: bool, record: BotRecord | None = None) -> tuple[NatsPort, Fake
             raise RuntimeError("no Mattermost bot in this session")
 
         inner.get_me = no_me  # type: ignore[method-assign]
-    port = NatsPort(inner, NatsSettings(servers=("nats://127.0.0.1:1",), home=HOME), (HOME,))  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=("nats://127.0.0.1:1",), home=HOME), (HOME,))  # type: ignore[arg-type]
     port.use_bus(Bus(record))  # type: ignore[arg-type]
     return port, inner
 
 
 def _bot_less(record: BotRecord | None = None) -> NatsPort:
     port, _ = _port(bot=False, record=record)
-    nobot.hold(port)  # decided without a bot (piece 14c flips the decision on)
     return port
 
 
 # --- the helpers ------------------------------------------------------------------------------
-
-async def test_with_a_bot_every_value_is_the_bot_id() -> None:
-    """RT-6.6 step 13: with a bot nothing changes, also when the decision were held."""
-    port, inner = _port(bot=True)
-    for client in (inner, port, compose.Remembered(port)):  # type: ignore[arg-type]
-        assert await identity.self_key(client) == BOT
-        assert identity.key_now(client) == BOT
-        assert await identity.self_me(client) is inner.me
-        assert await identity.self_name(client) == inner.me.username
-        assert await lease._user_id(client) == BOT
-    nobot.hold(port)  # a bot is there: held or not, the bot's id
-    assert await identity.self_key(port) == BOT and identity.key_now(port) == BOT
-    assert stats.bot_id() == ""  # no key set for a session with a bot
-
-
-async def test_with_a_bot_the_env_id_still_comes_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A session that has not decided to run without a bot keeps the old order: the env id."""
-    port, _ = _port(bot=False)
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
-    assert await identity.self_key(port) == BOT
-
 
 async def test_a_stale_env_id_does_not_split_a_session_decided_without_a_bot(
         monkeypatch: pytest.MonkeyPatch) -> None:
@@ -118,7 +97,6 @@ async def test_a_stale_env_id_does_not_split_a_session_decided_without_a_bot(
     CB_MM_BOT_USER_ID must not give the crown's files one key and the asks another."""
     port, _ = _port(bot=False)
     monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
-    nobot.hold(port)
     assert await identity.self_key(port) == NAME
     assert identity.key_now(port) == NAME
 
@@ -132,6 +110,7 @@ async def test_without_a_bot_the_key_is_the_nats_name() -> None:
         assert await lease._user_id(client) == NAME
         me = await identity.self_me(client)
         assert (me.id, me.username) == (NAME, NAME)  # no bridge bot known: the name itself
+    identity.settle(port)
     assert stats.bot_id() == NAME  # the counters and the presence card follow the key
 
 
@@ -141,16 +120,6 @@ async def test_without_a_bot_the_name_is_the_bridges_bot_of_it() -> None:
     port = _bot_less(rec)
     assert await identity.self_name(port) == PREFIX + NAME
     assert await identity.self_key(port) == NAME
-
-
-async def test_not_decided_without_a_bot_reads_users_me_as_before() -> None:
-    """Inert: a session without a token that has not decided keeps today's path (it fails)."""
-    port, _ = _port(bot=False)
-    assert identity.key_now(port) == ""
-    with pytest.raises(RuntimeError, match="no Mattermost bot"):
-        await identity.self_key(port)
-    with pytest.raises(RuntimeError):
-        await identity.self_me(port)
 
 
 # --- the gates and the sites -----------------------------------------------------------------
@@ -172,13 +141,13 @@ async def test_the_crown_command_takes_a_nats_name_and_refuses_junk(
     for uid in (NAME, BOT):
         monkeypatch.setattr(lease, "_user_id", lambda c, u=uid: _const(u))
         with pytest.raises(Past):
-            await lease._command(object(), "tick")  # type: ignore[arg-type]
+            await lease._command(SimpleNamespace(work_channel_name="agents"), "tick")  # type: ignore[arg-type]
     for junk in ("", NAME.upper(), "../" + NAME, "a.b", "-" + NAME, "x" * 129, NAME[:24], NAME + "aa",  # 24 and 27 characters; 26 of [a-z0-9] is a bot id's shape
                 
                  BOT[:24], BOT + "a", "xxxxx", NAME[:-1] + "1", NAME[:-1] + ".", NAME[:-1] + "/",
                  NAME[:-1] + "-"):
         monkeypatch.setattr(lease, "_user_id", lambda c, u=junk: _const(u))
-        assert await lease._command(object(), "tick") == ""  # type: ignore[arg-type]
+        assert await lease._command(SimpleNamespace(work_channel_name="agents"), "tick") == ""  # type: ignore[arg-type]
 
 
 async def _const(value: str) -> str:
@@ -191,19 +160,11 @@ async def test_the_inbox_knows_itself_without_users_me(monkeypatch: pytest.Monke
     inbox = websocket_inbox.WebSocketInbox(client=port, watched_channel_ids={WORK})  # type: ignore[arg-type]
     await inbox.ensure_identity()
     assert (inbox._bot_user_id, inbox._bot_username) == (NAME, NAME)
-    port2, inner = _port(bot=True)
-    inbox2 = websocket_inbox.WebSocketInbox(client=port2, watched_channel_ids={WORK})  # type: ignore[arg-type]
-    await inbox2.ensure_identity()
-    assert (inbox2._bot_user_id, inbox2._bot_username) == (BOT, inner.me.username)
 
 
 def test_the_event_source_without_a_bot_is_nats_alone() -> None:
     port = _bot_less()
-    port.inner.base_url = "https://mm.example"  # type: ignore[attr-defined]
     assert isinstance(compose.event_source(compose.Remembered(port)), NatsEvents)  # type: ignore[arg-type]
-    port2, inner = _port(bot=True)
-    inner.base_url = "https://mm.example"  # type: ignore[attr-defined]
-    assert not isinstance(compose.event_source(compose.Remembered(port2)), NatsEvents)  # type: ignore[arg-type]
 
 
 async def test_an_own_post_is_remembered_without_a_bot(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -214,24 +175,25 @@ async def test_an_own_post_is_remembered_without_a_bot(monkeypatch: pytest.Monke
         seen.append(key)
 
     monkeypatch.setattr(compose, "_remember", remember)
-    for port, want in ((_bot_less(), NAME), (_port(bot=True)[0], BOT)):
-        post = Post(id="p", channel_id=WORK, user_id=want, message="hi")
+    port = _bot_less()
+    post = Post(id="p", channel_id=WORK, user_id=NAME, message="hi")
 
-        async def send(*a: Any, _p: Post = post, **k: Any) -> Post:
-            return _p
+    async def send(*a: Any, **k: Any) -> Post:
+        return post
 
-        port.post = send  # type: ignore[method-assign]
-        await compose.Remembered(port).post("hi")  # type: ignore[arg-type]
-    assert seen == [NAME, BOT]
+    port.post = send  # type: ignore[method-assign]
+    await compose.Remembered(port).post("hi")  # type: ignore[arg-type]
+    assert seen == [NAME]
 
 
 async def test_the_home_id_without_a_bot_is_the_directorys() -> None:
-    """RT-6.39 step 6: no Mattermost read; with a bot the adapter's, as before."""
+    """RT-6.39 step 6: no Mattermost read, with or without a bot (B2b-3: the id is the
+    directory's, never the adapter's)."""
     port = _bot_less()
     assert await port.work_channel_id() == HOME_ID
     assert await port._home_or(None) == HOME_ID and port.home_id == HOME_ID
     port2, _ = _port(bot=True)
-    assert await port2.work_channel_id() == WORK
+    assert await port2.work_channel_id() == HOME_ID
     assert await port2._home_or("c" * 26) == "c" * 26
 
 
@@ -244,9 +206,6 @@ async def test_the_own_owner_check_compares_with_the_key(monkeypatch: pytest.Mon
     monkeypatch.setattr(port, "_circle4", no_circle)
     assert await port._owner4(NAME) is None  # its own: in doubt the split stays on
     assert await port._owner4("z" * 26) == ""
-    port2, _ = _port(bot=True)
-    monkeypatch.setattr(port2, "_circle4", no_circle)
-    assert await port2._owner4(BOT) is None and await port2._owner4(NAME) == ""
 
 
 async def test_an_unknown_own_key_is_nobodys_own(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -256,11 +215,6 @@ async def test_an_unknown_own_key_is_nobodys_own(monkeypatch: pytest.MonkeyPatch
     async def no_circle(user_id: str, *, at: float | None = None) -> None:
         return None
 
-    port, _ = _port(bot=False)  # no bot and no decision: key_now is ''
-    monkeypatch.setattr(port, "_circle4", no_circle)
-    assert identity.key_now(port) == ""
-    assert await port._owner4("") == ""
-    assert await port._linked_name("") == ""
     port = _bot_less()
     monkeypatch.setattr(port, "_circle4", no_circle)
     assert await port._owner4("") == ""  # a known own key does not make '' own either
@@ -272,19 +226,9 @@ SRC = Path(identity.__file__).parent
 
 # (module, function) -> why it still reads Mattermost's users/me.
 ALLOWED: dict[tuple[str, str], str] = {
-    ("client.py", "account_created"): "the Mattermost adapter: its own account's creation",
-    ("client.py", "direct_channel_with"): "the Mattermost adapter: a DM channel is the bot's",
-    ("client.py", "add_reaction"): "the Mattermost adapter: a reaction is the bot's",
-    ("client.py", "join_channel"): "the Mattermost adapter: the bot joins a channel",
-    ("identity.py", "self_key"): "with a bot: its id when neither the session nor the env names it",
-    ("identity.py", "self_me"): "with a bot: users/me as before",
     ("attest.py", "start"): "the registrar's attestation of the bot (needs its token)",
     ("lease.py", "_crown_taken"): "the crown_taken post of Mattermost's election (no NATS home)",
     ("login_notice.py", "*"): "the login approval's DM and ask: piece 14c-3",
-    ("nats_port.py", "_bot_id"): "the bot's own Mattermost id: none without a bot",
-    ("nats_port.py", "_bot_name"): "the bot's username in the presence: none without a bot",
-    ("server.py", "bus_info"): "with a bot: users/me as before",
-    ("server.py", "get_me"): "the get_me tool's raw=true: users/me as is",
 }
 
 

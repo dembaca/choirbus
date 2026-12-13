@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
@@ -85,7 +86,7 @@ type Store interface {
 	// emoji, and returns how many senders reacted; the bridge's bot reacts on
 	// 1 and unreacts on 0.
 	// The message is named by ref: its stream sequence in decimal (SeqRef),
-	// or a Mattermost post named by its id (MMRef, plan B piece 7).
+	// or a Mattermost post named by its id (MMRef, replies).
 	Reaction(ctx context.Context, home, ref, emoji, sender string, add bool) (int, error)
 	// OwnReaction says whether the sender's own bot holds its reaction
 	// (RT-6.44); SetOwnReaction records or clears that, beside the counts.
@@ -136,15 +137,13 @@ type Mirror struct {
 	Store  Store
 	Links  Links
 	Bots   Bots // optional: the agents' own bots; nil posts everything with Sink
-	// Plan B piece 6 (RT-6.11, ask.go): the switches per channel and the lookup
-	// of a person's username; without them asks are mirrored like any post.
-	// Piece 7 (target.go) reads the posts a message names by Mattermost id
+	// Asks (RT-6.11, ask.go) need the lookup of a person's username; without
+	// it they are mirrored like any post. Replies and reactions (target.go) reads the posts a message names by Mattermost id
 	// with Targets; without it nothing such is written.
 	Targets   Targets
-	Switches  Switches
 	People    People
 	Directory Directory
-	// Plan B piece 8 (files.go): the copies of the posts, for the sender's
+	// Files (files.go): the copies of the posts, for the sender's
 	// copy request; nil records none.
 	Copies *Copies
 	// PostLinks links the post ids in a mirrored text; nil leaves them text.
@@ -191,7 +190,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 	if shown == "" {
 		shown = sender
 	}
-	// Plan B piece 7 (target.go): a Mattermost post named by its id is checked
+	// Replies (target.go): a Mattermost post named by its id is checked
 	// before anything is looked up or written; one that fails is skipped.
 	var mmTarget Target
 	if named := msg.MMRoot + msg.MMRef; named != "" {
@@ -220,10 +219,10 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 	link, done := m.linker(ctx, cid)
 	defer done()
 	text := m.linkIDs(link, msg.Text)
-	keep, cards, asks := "", []any(nil), msg.Kind == message.Post && (m.asksOn() || msg.MMRoot != "")
+	keep, cards, asks := "", []any(nil), msg.Kind == message.Post
 	in := msg.Props
 	if asks {
-		// Plan B piece 6: the ask's card and its one mention; its own keys never pass.
+		// The ask's card and its one mention; its own keys never pass.
 		if keep, cards, err = m.ask(ctx, sender, id, msg, link); err != nil {
 			return err
 		}
@@ -231,7 +230,6 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		in = m.withoutAsk(msg.Props)
 		text = m.questionLine(msg, text, cards)
 	}
-	m.cardOff(asks, id, msg)
 	cards = m.withDebugCard(cards, id, msg)
 	props := m.senderProps(in)
 	props[m.Prefix+"nats_id"] = id
@@ -260,7 +258,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		if cards != nil {
 			props["attachments"] = cards
 		}
-		// Plan B piece 8 (files.go): the files go only with the sender's own
+		// Files (files.go): the files go only with the sender's own
 		// bot, which uploaded them; the bridge bot never posts one.
 		attached, refusedFiles := []string{}, []RefusedFile(nil)
 		create := func(root string) (string, error) {
@@ -309,7 +307,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		m.Copies.Record(m.Home, seq, Copy{Sender: sender, PostID: pid, Attached: attached, Refused: refusedFiles})
 	case message.Reaction, message.Unreaction:
 		if msg.MMRef != "" {
-			// Plan B piece 7: counted under the Mattermost id; the map keeps no way
+			// Replies: counted under the Mattermost id; the map keeps no way
 			// back from that post to this message.
 			if msg.Kind == message.Reaction {
 				err = m.react(ctx, sender, MMRef(mmTarget.ID), mmTarget.ID, msg.Emoji)
@@ -547,20 +545,131 @@ func attribution(shown, text, keep string) string {
 // agent's own bot alike, so no text imitates a sender line.
 func unmark(text string) string { return strings.ReplaceAll(text, SenderMark, "▏") }
 
-// DefuseMentions makes @channel, @all and @name in a mirrored text plain text.
-func DefuseMentions(text string) string {
+// DefuseMentions makes @channel, @all and @name in a mirrored text plain text, as the MCP
+// server reads a mention (RT-6.11 step 1, server._MENTION_RE): an @ that Mattermost would read
+// as one gets a zero-width space after it, which is an @ that no letter or digit stands before
+// and a letter or digit follows. Code is left as written (#827): a fenced block and a code span
+// keep every @, Mattermost takes no mention from them, so a command copied from a post (a
+// jsonpath `[?(@.name=="x")]`, `user@host`, `@choirbus/pi`) stays what it was.
+func DefuseMentions(text string) string { return defuse(text, -1) }
+
+// defuse is DefuseMentions, but the @ at byte keep (an ask's own mention, ask.go) stays; with
+// keep < 0 none does.
+func defuse(text string, keep int) string {
 	if !strings.Contains(text, "@") {
 		return text
 	}
 	var b strings.Builder
 	b.Grow(len(text) + 8)
-	for _, r := range text {
-		b.WriteRune(r)
-		if r == '@' {
+	for i := 0; i < len(text); {
+		if n := codeEnd(text, i); n > i {
+			b.WriteString(text[i:n])
+			i = n
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(text[i:])
+		b.WriteString(text[i : i+size])
+		if r == '@' && i != keep && readAsMention(text, i) {
 			b.WriteRune('\u200b')
 		}
+		i += size
 	}
 	return b.String()
+}
+
+// readAsMention: the @ at i starts something Mattermost reads as a mention: no letter or digit
+// stands before it (so not `a@b.example`), an ASCII letter or digit follows (a name's start).
+func readAsMention(text string, i int) bool {
+	if i > 0 {
+		prev, _ := utf8.DecodeLastRuneInString(text[:i])
+		if unicode.IsLetter(prev) || unicode.IsDigit(prev) {
+			return false
+		}
+	}
+	if i+1 >= len(text) {
+		return false
+	}
+	c := text[i+1]
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// codeEnd: where the code that starts at byte i ends (exclusive), or i when none starts there.
+// As CommonMark and Mattermost read it, a fenced block opens only on a line of its own (at most
+// three spaces of indent, a run of three or more backticks, no backtick after it on that line)
+// and ends with a line of at least as many backticks; unclosed, it runs to the text's end. Any
+// other run of backticks, three or more too, opens a code span only when the same run closes it
+// on the same line; else it is plain text. A run that hid the rest of a text from the guard
+// would let a mention through: `x ``` @channel` is no code, and notifies the channel.
+func codeEnd(text string, i int) int {
+	if text[i] != '`' {
+		return i
+	}
+	n := 1
+	for i+n < len(text) && text[i+n] == '`' {
+		n++
+	}
+	if i > 0 && text[i-1] == '`' {
+		return i // inside a run that was read from its start
+	}
+	run := text[i : i+n]
+	if n >= 3 && lineStart(text, i) && !strings.Contains(restOfLine(text[i+n:]), "`") {
+		return fenceEnd(text, i+n, n)
+	}
+	line := restOfLine(text[i+n:])
+	for from := 0; ; {
+		j := strings.Index(line[from:], run)
+		if j < 0 {
+			return i
+		}
+		j += from
+		if j > 0 && line[j-1] != '`' && (j+n >= len(line) || line[j+n] != '`') {
+			return i + n + j + n
+		}
+		from = j + n
+	}
+}
+
+// restOfLine: text up to the next newline.
+func restOfLine(text string) string {
+	if nl := strings.IndexByte(text, '\n'); nl >= 0 {
+		return text[:nl]
+	}
+	return text
+}
+
+// lineStart: byte i is the first non-blank of its line, after at most three spaces.
+func lineStart(text string, i int) bool {
+	for back := 0; back <= 3; back++ {
+		if i-back == 0 || text[i-back-1] == '\n' {
+			return true
+		}
+		if text[i-back-1] != ' ' {
+			return false
+		}
+	}
+	return false
+}
+
+// fenceEnd: the end of a fenced block whose opening run of n backticks ends at byte from: after
+// the first later line of at least n backticks and nothing but blanks, else the text's end.
+func fenceEnd(text string, from, n int) int {
+	pos := from
+	for {
+		nl := strings.IndexByte(text[pos:], '\n')
+		if nl < 0 {
+			return len(text)
+		}
+		pos += nl + 1
+		line := restOfLine(text[pos:])
+		trimmed := strings.TrimLeft(line, " ")
+		if len(line)-len(trimmed) > 3 {
+			continue
+		}
+		ticks := len(trimmed) - len(strings.TrimLeft(trimmed, "`"))
+		if ticks >= n && strings.Trim(trimmed[ticks:], " \t") == "" {
+			return pos + len(line)
+		}
+	}
 }
 
 // Cut shortens text to MaxPost runes, with a mark when it did.

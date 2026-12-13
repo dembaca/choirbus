@@ -5,17 +5,18 @@ import time
 
 import pytest
 
-from fakes import FakeEvents, frames
-from choirbus.client import post_of, with_links
+from fakes import FakeChat, FakeEvents, frames
+from choirbus.mmjson import post_of, with_links
 from choirbus import watermark
 from choirbus.model import Me, UnreadChannel
 from choirbus.websocket_inbox import WebSocketInbox
 
 
-class _FakeClient:
-    """Minimal stand-in for MattermostAdapter.ensure_identity's needs."""
+class _FakeClient(FakeChat):
+    """Minimal stand-in for what the inbox's ensure_identity needs of a client."""
 
     def __init__(self, channel_name="agents", project_channel_name="", missing=()):
+        super().__init__(uid="bot1", username="agent-test")  # the session's name (stage 4: no bot)
         self.channel_name = channel_name
         self.project_channel_name = project_channel_name
         self.missing = set(missing)
@@ -121,8 +122,8 @@ async def test_explicit_watch_list_is_not_overridden():
 async def test_dead_socket_is_dropped_so_the_next_wait_reconnects():
     """Regression: a dropped WebSocket left _ws set, so the inbox went silently
     deaf — every later wait_for_events timed out with nothing feeding the queue.
-    The stream's end leaves the source not connected (Mattermost's:
-    test_mattermost_ws), and the inbox with it."""
+    The stream's end leaves the source not connected (the NATS source's:
+    test_nats_port), and the inbox with it."""
     inbox = WebSocketInbox(client=_FakeClient(), watched_channel_ids={"c"}, source=FakeEvents())
     await inbox._read_loop()
     assert not inbox.connected, "dead socket must be cleared to allow a reconnect"
@@ -269,21 +270,6 @@ class _FreshBotClient(_BackfillClient):
 
 
 @pytest.mark.asyncio
-async def test_backfill_never_reads_before_the_bot_existed():
-    """RT-6.2: a fresh bot was handed the project channel's last 50 posts of
-    history, oldest first, and the mention that woke it was cut off."""
-    old = [_post(f"old{i}", channel="proj", at=BORN - 1000 + i) for i in range(20)]
-    new = _post("ask", "@agent-test hast du das gesehen?", channel="proj", at=BORN + 9000)
-    client = _FreshBotClient(old + [new])
-    inbox = WebSocketInbox(client=client, watched_channel_ids={"proj"}, source=FakeEvents())
-    inbox._bot_user_id, inbox._bot_username = "bot1", "agent-test"
-    await inbox._backfill()
-    assert client.since == [BORN]
-    events = await inbox.wait_for_events(timeout_sec=1)
-    assert [e.post.id for e in events] == ["ask"] and events[0].kind == "mention"
-
-
-@pytest.mark.asyncio
 async def test_backfill_reads_from_the_watermark_and_hands_over_once():
     """RT-6.2: the read watermark, not Mattermost's last view, is where the
     backfill starts; what it hands over moves the mark, so the next server of
@@ -342,10 +328,8 @@ async def test_mentions_and_dms_come_first_and_the_rest_stays_unread():
     events = await inbox.wait_for_events(timeout_sec=1, max_events=10)
     assert events[0].post.id == "dm" and len(events) == 10
     assert inbox.pending == 3
-    assert client.viewed == ["dm1"]  # proj still has queued posts: stays unread
     # The mark stops before the oldest post still queued.
     assert watermark.read("bot1")["proj"].post_id == "c8"
     rest = await inbox.wait_for_events(timeout_sec=1, max_events=10)
     assert [e.post.id for e in rest] == ["c9", "c10", "c11"] and inbox.pending == 0
-    assert client.viewed == ["dm1", "proj"]
     assert watermark.read("bot1")["proj"].post_id == "c11"

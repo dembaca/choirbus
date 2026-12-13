@@ -11,17 +11,14 @@ import base64
 import hashlib
 import json
 import logging
-import os
 
-import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fakes import BOT, FakeChat
 
-from choirbus import a2a, attest, owners, server, session_file
-from choirbus.client import MattermostAdapter, SessionInfo, post_of
-from choirbus.model import NoAttestationEndpoint
+from choirbus import a2a, attest, owners, server
+from choirbus.mmjson import post_of
 
 # The interop vector shared with the registrar: a public test seed, no credential.
 SEED = bytes(range(32))
@@ -32,6 +29,15 @@ VECTOR_PAYLOAD = (b'{"bot_id":"abcdefghijklmnopqrstuvwxyz","username":"agent-tes
 IAT, EXP = 1798761600, 1801353600
 NOW = IAT + 3600
 VBOT, VNAME = "abcdefghijklmnopqrstuvwxyz", "agent-test-abc123"
+
+
+@pytest.fixture(autouse=True)
+def _a_session_over_nats(monkeypatch):
+    """bus_info reads a session over NATS (ADR-032): a double that is no NatsPort counts as one."""
+    from choirbus import compose
+
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+
 
 
 @pytest.fixture(autouse=True)
@@ -297,219 +303,34 @@ def _mine(**over) -> str:
     return token(**({"bot_id": SELF, "username": "agent-me"} | over))
 
 
-async def test_start_checks_and_logs_but_writes_nothing_on_the_account(monkeypatch, caplog):
-    """Step 2/3 (0.71.19): the own attestation is checked and logged once; it is not written onto the
-    account (a bot's patch of its own user props is a 403): no write, no warning at every start."""
-    seen: list = []
-    c = _adapter(seen, {"customStatus": "{}"})
-    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
-    monkeypatch.setenv(attest.ENV, _mine())
-    monkeypatch.setattr(attest.time, "time", lambda: NOW)
-    attest._started.clear()
-    with caplog.at_level("INFO"):
-        own = await attest.start(c)
-    assert own.label == "valid" and own.publish and seen == []  # nothing PUT, the HELLO card still carries it
-    assert "own attestation: valid" in caplog.text and "not published" not in caplog.text
-    caplog.clear()
-    with caplog.at_level("INFO"):
-        assert (await attest.start(c)).label == "valid"
-    assert "own attestation" not in caplog.text and seen == []  # once per bot and attestation
 
 
-async def test_start_logs_an_invalid_one_and_nothing_without(monkeypatch):
-    seen: list = []
-    c = _adapter(seen, None)
-    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
-    monkeypatch.setattr(attest.time, "time", lambda: NOW)
-    attest._started.clear()
-    assert (await attest.start(c)).label == "none"
-    monkeypatch.setenv(attest.ENV, token())  # another bot's
-    own = await attest.start(c)
-    assert own.label == "invalid (bot_id mismatch)" and seen == []
 
 
-def _adapter(seen: list, props: dict | None) -> MattermostAdapter:
-    def handler(req: httpx.Request) -> httpx.Response:
-        if req.url.path == "/api/v4/users/me":
-            return httpx.Response(200, json={"id": SELF, "username": "agent-me", "is_bot": True})
-        if req.url.path == f"/api/v4/users/{SELF}" and req.method == "GET":
-            return httpx.Response(200, json={"id": SELF, "username": "agent-me",
-                                             **({"props": props} if props is not None else {})})
-        if req.method in ("PUT", "POST", "DELETE"):
-            seen.append((req.method, req.url.path))  # any write is recorded
-            return httpx.Response(403, json={"message": "no"})
-        return httpx.Response(404)
-
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return c
 
 
-def _registrar_adapter(answers: list, seen: list | None = None) -> MattermostAdapter:
-    """An adapter whose registrar answers from `answers`, in order; seen lists the URLs asked."""
-    it = iter(answers)
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        if seen is not None:
-            seen.append(str(req.url))
-        return next(it)
-
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return c
 
 
-async def test_the_attestation_is_read_from_the_registrar(monkeypatch):
-    """RT-6.24 step 5: `GET …/attestations/<bot id>` gives `{"record": …}`, read only with pinned keys."""
-    tok = _mine()
-    seen: list = []
-    c = _registrar_adapter([httpx.Response(200, json={"record": tok})], seen)
-    assert await c.agent_attestation(SELF) == ""   # no pinned keys: nothing to check it with
-    assert seen == []
-    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
-    monkeypatch.setattr(attest.time, "time", lambda: NOW)
-    assert await c.agent_attestation(SELF) == tok
-    assert seen == [f"https://mm.example/register/v1/attestations/{SELF}"]
-    assert await c.agent_attestation(SELF) == tok and len(seen) == 1   # cached
 
 
-async def test_the_registrars_own_404_is_none_and_any_other_failure_is_unreadable(monkeypatch):
-    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
-    c = _registrar_adapter([httpx.Response(404, json={"error": "no attestation"}),
-                            httpx.Response(404), httpx.Response(404, text="not found"),
-                            httpx.Response(404, json={"error": "no mandate set"}),
-                            httpx.Response(500), httpx.Response(200, json={"nothing": 1})])
-    assert await c.agent_attestation(SELF) == ""                # the registrar's own: none
-    for _ in range(5):                                           # cached as none, no further read
-        assert await c.agent_attestation(SELF) == ""
-    for other in ("b" * 26, "c" * 26, "d" * 26, "e" * 26, "f" * 26):  # the last: a 200 with no record
-        assert await c.agent_attestation(other) is None        # a foreign 404, a 500: not readable
-    with pytest.raises(NoAttestationEndpoint):
-        await _registrar_adapter([httpx.Response(404)]).attestation_record(SELF)
-    assert await _registrar_adapter([httpx.Response(404, json={"error": "no attestation"})]
-                                    ).attestation_record(SELF) is None
-    # The registrar's JSON ends with a newline: the body is parsed, not compared byte for byte.
-    assert await _registrar_adapter([httpx.Response(404, content=b'{"error":"no attestation"}\n')]
-                                    ).attestation_record(SELF) is None
 
 
-async def test_an_unreadable_attestation_is_not_cached_as_none(monkeypatch):
-    """The description decides on an unreadable one, and the next look asks again."""
-    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
-    monkeypatch.setattr(attest.time, "time", lambda: NOW)
-    tok = _mine()
-    clock = [1000.0]
-    monkeypatch.setattr("choirbus.client.time.monotonic", lambda: clock[0])
-    c = _registrar_adapter([httpx.Response(404), httpx.Response(200, json={"record": tok})])
-    assert await c.agent_attestation(SELF) is None
-    assert await c.agent_attestation(SELF) is None               # inside the short wait: no read
-    clock[0] += 61.0
-    assert await c.agent_attestation(SELF) == tok
 
 
-async def test_the_cache_ends_with_the_records_exp(monkeypatch):
-    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
-    monkeypatch.setattr(attest.time, "time", lambda: NOW)
-    clock = [1000.0]
-    monkeypatch.setattr("choirbus.client.time.monotonic", lambda: clock[0])
-    short, fresh = _mine(exp=NOW + 30), _mine()
-    seen: list = []
-    c = _registrar_adapter([httpx.Response(200, json={"record": short}),
-                            httpx.Response(200, json={"record": fresh})], seen)
-    assert await c.agent_attestation(SELF) == short
-    clock[0] += 31.0
-    assert await c.agent_attestation(SELF) == short and len(seen) == 1   # floor: a tenth of the TTL
-    clock[0] += 31.0
-    assert await c.agent_attestation(SELF) == fresh and len(seen) == 2
 
 
 # --- registration, session file, host process (step 1) ----------------------------
 
-def _registrar(answer: dict):
-    def handler(req: httpx.Request) -> httpx.Response:
-        if req.url.path.startswith("/api/v4/users/") or req.url.path.startswith("/api/v4/bots/"):
-            return httpx.Response(200, json={"id": SELF, "username": "agent-me", "is_bot": True,
-                                             "bot_description": "for @carol · trusts @carol · via agent-registrar"})
-        return httpx.Response(200, json=answer)
-
-    c = MattermostAdapter(base_url="https://mm.example", reg_secret="s",
-                          register_url="https://mm.example/register/v1/agents")
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return c
 
 
-async def test_session_start_takes_the_attestation_and_compares_it(monkeypatch):
-    """RT-6.10 with an attestation: it reaches the environment and the session
-    file; a valid one replaces the profile read-back in the warning."""
-    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
-    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dave")
-    monkeypatch.setattr(attest.time, "time", lambda: NOW)
-    tok = _mine()
-    c = _registrar({"username": "agent-me", "user_id": SELF, "bot_token": "t", "attestation": tok})
-    info = await c.session_start("proj", unique=False)
-    in_env = _digest(os.environ[attest.ENV])
-    assert _digest(info.attestation) == _digest(tok) and in_env == _digest(tok)
-    stored = session_file.parse(session_file.session_file_path()).get(attest.ENV, "")
-    assert _digest(stored) == _digest(tok)
-    assert "names @alice as responsible, this session @dave" in c.profile_warning
-    assert "profile of" not in c.profile_warning  # the read-back is replaced
-    # Without one the read-back works as before, and the environment is clean.
-    c2 = _registrar({"username": "agent-me", "user_id": SELF, "bot_token": "t", "attestation": "a.b"})
-    info2 = await c2.session_start("proj", unique=False)
-    assert info2.attestation == "" and attest.ENV not in os.environ
-    assert "lacks 1 of 1 trusted names" in c2.profile_warning
 
 
-@pytest.mark.parametrize("keyed", ["session id", "workspace"])
-def test_adopt_takes_the_attestation_from_the_session_file(monkeypatch, tmp_path, keyed):
-    """RT-6.10 steps 5 and 7: `claude --continue` (same session id), or the
-    workspace's next server after one ended with the bot kept."""
-    if keyed == "session id":
-        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "attest-test-session")
-    else:
-        workspace = tmp_path / "work"
-        workspace.mkdir()
-        monkeypatch.setenv("CB_WORKSPACE", str(workspace))
-    tok = _mine()
-    session_file.write(SessionInfo(url="https://mm.example", name="proj", username="agent-me",
-                                   user_id=SELF, bot_token="t", attestation=tok), "team", "agents")
-    stored = session_file.parse(session_file.session_file_path())[attest.ENV]
-    assert _digest(stored) == _digest(tok)
-    if keyed == "workspace":
-        assert session_file.mark_ended("t")  # the server ended and kept its bot
-
-    c = MattermostAdapter(base_url="https://mm.example")
-    monkeypatch.setattr(httpx.Client, "get", lambda self, url, headers: httpx.Response(200))
-    info = c.adopt_sync()
-    assert info is not None and _digest(info.attestation) == _digest(tok)
-    session_file.write(SessionInfo(url="u", name="n", username="x", user_id=SELF, bot_token="t"),
-                       "team", "agents")
-    assert attest.ENV not in session_file.parse(session_file.session_file_path())
 
 
 # --- bus_info and the HELLO card (steps 2, 4) --------------------------------------
 
 class _Chat(FakeChat):
     trusted_source = "CB_TRUSTED_HUMANS"
-
-
-async def test_bus_info_names_the_attestation(monkeypatch):
-    chat = _Chat(trusted={"a" * 26: "alice"}, descriptions={SELF: "unbound · claims @alice"})
-    monkeypatch.setattr(server, "_get_client", lambda: chat)
-    monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
-    monkeypatch.setattr(attest.time, "time", lambda: NOW)
-    monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice,bob")
-    out = json.loads(await server.bus_info())
-    assert out["attestation"] == "none" and "unbound" in out["warning"]
-    monkeypatch.setenv(attest.ENV, _mine())
-    out = json.loads(await server.bus_info())
-    assert out["attestation"] == "unverified (no pinned key)"
-    monkeypatch.setenv("CB_RECORD_SIGNERS", _x(_key()))
-    out = json.loads(await server.bus_info())
-    assert out["attestation"] == "valid" and "warning" not in out  # replaces the profile's unbound
-    monkeypatch.setenv(attest.ENV, _mine(exp=IAT + 5))
-    out = json.loads(await server.bus_info())
-    assert out["attestation"] == "invalid (expired)" and "invalid (expired)" in out["warning"]
 
 
 async def test_the_hello_card_carries_it_and_the_text_stays(monkeypatch):

@@ -39,10 +39,10 @@ CB_ENV_HOOK_WRITTEN="${CB_ENV_HOOK_WRITTEN//$'\n'/ }"
 # to it): an old name of one set alone refuses with "remove it", not "set <NEW> instead".
 CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
 # Settings renamed after 0.106.0 whose old name is still read until CB_ENV_GRACE_UNTIL, with a
-# notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it). Empty since 0.114.0:
-# the one grace release (#671) is over.
-CB_ENV_GRACE=" "
-CB_ENV_GRACE_UNTIL=0.114.0
+# notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it). Since 0.118.0 (#815)
+# the home list and the lobby: their `CB_MM_` names, never the `MM_` ones refused since 0.106.0.
+CB_ENV_GRACE=" CB_AGENT_HOMES CB_AGENT_LOBBY "
+CB_ENV_GRACE_UNTIL=0.120.0
 # NEW=VERSION: the release from which the old name of NEW is refused, where that is not 0.106.0
 # (config.REMOVED_SINCE, the same; a test holds both to it).
 cb_env_removed_since=" CB_RECORD_SIGNERS=0.114.0 "
@@ -115,7 +115,7 @@ cb_env() {
     for n in $also; do
       [[ "$CB_ENV_WARNED" != *" $n "* ]] || continue
       CB_ENV_WARNED+="$n "
-      if [[ "$CB_ENV_GRACE" == *" $new "* ]]; then
+      if [[ "$CB_ENV_GRACE" == *" $new "* && "$n" == CB_* ]]; then
         cb_env_warn "${n} is read only until ${CB_ENV_GRACE_UNTIL} and holds the same value as ${new}: remove ${n}"
       else
         cb_env_warn "${n} is no longer read since $(cb_env_since "$new") and holds the same value as ${new}: remove ${n}"
@@ -123,8 +123,8 @@ cb_env() {
     done
     return 0
   fi
-  if [[ "$CB_ENV_GRACE" == *" $new "* ]]; then
-    # Renamed after 0.106.0 (#671): the old name alone is still read, with a notice.
+  if [[ "$CB_ENV_GRACE" == *" $new "* && "$from" == CB_* ]]; then
+    # Renamed after 0.106.0 (#671, #815): the old name alone is still read, with a notice.
     if [[ "$CB_ENV_WARNED" != *" $from "* ]]; then
       CB_ENV_WARNED+="$from "
       cb_env_warn "${from} is read only until ${CB_ENV_GRACE_UNTIL}, which refuses it: set ${new} instead"
@@ -164,9 +164,9 @@ CB_ENV_NAMES=(
   "CB_AGENT_KIND MM_AGENT_KIND" "CB_MM_BOT_USER_ID MM_BOT_USER_ID" "CB_MM_BOT_USERNAME MM_BOT_USERNAME"
   "CB_BUS_ENDPOINT MM_BUS_ENDPOINT" "CB_BUS_KEPT_SID MM_BUS_KEPT_SID" "CB_BUS_KEY MM_BUS_KEY"
   "CB_BUS_MCP_ENDPOINT MM_BUS_MCP_ENDPOINT" "CB_BUS_UNAVAILABLE MM_BUS_UNAVAILABLE"
-  "CB_MM_CHANNEL MM_CHANNEL" "CB_MM_CHANNEL_ID MM_CHANNEL_ID" "CB_CHANNEL_PUSH MM_CHANNEL_PUSH"
+  "CB_AGENT_LOBBY CB_MM_CHANNEL MM_CHANNEL" "CB_MM_CHANNEL_ID MM_CHANNEL_ID" "CB_CHANNEL_PUSH MM_CHANNEL_PUSH"
   "CB_LEASE_SEC MM_LEASE_SEC" "CB_LISTEN_COORD_SEC MM_LISTEN_COORD_SEC" "CB_LISTEN_DIGEST_SEC MM_LISTEN_DIGEST_SEC"
-  "CB_LISTEN_SEC MM_LISTEN_SEC" "CB_OWNER MM_OWNER" "CB_MM_PROJECT_CHANNEL MM_PROJECT_CHANNEL"
+  "CB_LISTEN_SEC MM_LISTEN_SEC" "CB_OWNER MM_OWNER" "CB_AGENT_HOMES CB_MM_PROJECT_CHANNEL MM_PROJECT_CHANNEL"
   "CB_MM_PROJECT_CHANNEL_ID MM_PROJECT_CHANNEL_ID" "CB_RESPONSIBLE_HUMAN MM_RESPONSIBLE_HUMAN"
   "CB_SESSION_KEEP_SEC MM_SESSION_KEEP_SEC" "CB_MM_STATS_CHANNEL MM_STATS_CHANNEL" "CB_MM_TEAM MM_TEAM"
   "CB_MM_TRUSTED_HUMAN_USER_IDS MM_TRUSTED_HUMAN_USER_IDS" "CB_TRUSTED_HUMANS MM_TRUSTED_HUMANS"
@@ -198,134 +198,12 @@ cb_env_all() {
   return "$rc"
 }
 
-cb_chat_url() {
-  local url="${CB_MM_CHAT_URL:-}"
-  if [[ -z "$url" ]]; then
-    echo "CB_MM_CHAT_URL is required" >&2
-    return 2
-  fi
-  printf '%s' "${url%/}"
-}
-
-cb_register_url() {
-  local chat reg
-  chat="$(cb_chat_url)" || return $?
-  reg="${MM_REGISTER_URL:-${chat}/register/v1/agents}"
-  printf '%s' "${reg%/}"
-}
-
-cb_bot_token() {
-  local tok="${CB_MM_BOT_TOKEN:-}"
-  if [[ -z "$tok" ]]; then
-    echo "CB_MM_BOT_TOKEN is required" >&2
-    return 2
-  fi
-  printf '%s' "$tok"
-}
-
-# Credentials on an inherited fd (arc42 §7.3). The corral host hooks never put
-# the bot token or the registration secret into any process environment or
-# argv: on macOS a sandbox can read every same-user process's initial
-# environment (KERN_PROCARGS2). They start a helper with CB_MM_BOT_TOKEN_FD=3 or
-# MM_REG_SECRET_FD=3 and the value on that fd (cb_with_token, cb_with_secret);
-# sourcing this file reads it into a shell variable that is not exported, so
-# nothing this script starts sees it. Without the *_FD variables (an operator's
-# shell: sweep, stats) the environment is used as before. An agent's shell has
-# neither: its scripts ask the session's MCP server (cb_bus, RT-6.17).
-cb_creds_from_fds() {
-  local v fdv fd from_fd=0
-  for v in CB_MM_BOT_TOKEN MM_REG_SECRET; do
-    fdv="${v}_FD"
-    fd="${!fdv:-}"
-    # An older caller hands the token on MM_BOT_TOKEN_FD (#169).
-    [[ "$v" != CB_MM_BOT_TOKEN || -n "${CB_MM_BOT_TOKEN_FD+set}" ]] || fd="${MM_BOT_TOKEN_FD:-}"
-    [[ "$v" != CB_MM_BOT_TOKEN ]] || unset MM_BOT_TOKEN_FD
-    [[ -n "$fd" ]] || continue
-    unset "$fdv"
-    from_fd=1
-    [[ "$fd" =~ ^[3-9]$ ]] || continue
-    # The fd's token replaces one the environment brought, under every name.
-    [[ "$v" != CB_MM_BOT_TOKEN ]] || unset MM_BOT_TOKEN MATTERMOST_TOKEN
-    IFS= read -r "${v?}" <&"$fd" || true
-    eval "exec ${fd}<&-"
-  done
-  if [[ "$from_fd" -eq 1 ]]; then
-    export -n CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN MM_REG_SECRET
-    # shellcheck disable=SC2034  # read by the scripts that source this lib (choirbus-status.sh)
-    CB_CREDS_FROM_FD=1
-  fi
-  return 0
-}
-cb_creds_from_fds
 # The names, once: a script exits on names that differ; a hook that set
 # CB_ENV_DEFER=1 before sourcing this file decides itself (CB_ENV_ERR).
 if ! cb_env_all && [[ "${CB_ENV_DEFER:-}" != 1 ]]; then
   cb_env_warn "refused: ${CB_ENV_ERR}"
   exit 2
 fi
-
-# Run a command with the bot token / the registration secret on fd 3 only: the
-# value goes through a pipe from the shell's builtin printf, never through an
-# environment or an argv (arc42 §7.3). The caller must not export it.
-#   cb_with_token "$BIN/choirbus-status.sh" offline
-cb_with_token() { CB_MM_BOT_TOKEN_FD=3 MM_BOT_TOKEN_FD=3 "$@" 3< <(printf '%s\n' "${CB_MM_BOT_TOKEN:-}"); }
-cb_with_secret() { MM_REG_SECRET_FD=3 "$@" 3< <(printf '%s\n' "${MM_REG_SECRET:-}"); }
-
-# Unregister bot NAME as the corral host hooks do: with its own token first,
-# which the registrar always accepts for it, then with the registration secret;
-# the helper's output is dropped. On failure MM_UNREG_WHY says why, for a log:
-# "token: <reason>; secret: <reason>", each the helper's stderr on one line,
-# printable, cut to 160, with the token and the secret blanked.
-# MM_UNREG_TOKEN_HTTP is the registrar's status for the token attempt ("" for
-# none or no answer).
-#   cb_unregister_bot "$NAME" || log "could not unregister ${NAME}: ${MM_UNREG_WHY}"
-cb_unregister_bot() {
-  local name="$1" tok="no token" sec="no secret"
-  MM_UNREG_WHY="" MM_UNREG_TOKEN_HTTP=""
-  if [[ -n "${CB_MM_BOT_TOKEN:-}" ]]; then
-    cb_unregister_with cb_with_token "$name" && return 0
-    tok="$MM_UNREG_WHY" MM_UNREG_TOKEN_HTTP="$MM_UNREG_HTTP"
-  fi
-  if [[ -n "${MM_REG_SECRET:-}" ]]; then
-    cb_unregister_with cb_with_secret "$name" && return 0
-    sec="$MM_UNREG_WHY"
-  fi
-  MM_UNREG_WHY="token: ${tok}; secret: ${sec}"
-  return 1
-}
-# As cb_unregister_bot, for a bot whose MCP server may have unregistered it
-# first (its exit work, RT-6.18 step 7): returns 0 unregistered, 2 gone already
-# (cb_token_gone), 1 failed (MM_UNREG_WHY says why).
-#   cb_unregister_or_gone "$NAME" || rc=$?
-cb_unregister_or_gone() {
-  cb_unregister_bot "$1" && return 0
-  if cb_token_gone "$MM_UNREG_TOKEN_HTTP"; then return 2; fi
-  return 1
-}
-# The bot of this shell's token is gone already (RT-6.1 step 7): the
-# registrar refused that token (HTTP status $1: 401, or 404) and Mattermost
-# does too (401 on /users/me). A registrar that fails (5xx) or does not answer,
-# and any other answer of Mattermost, prove nothing. cb_api runs in a
-# subshell, so MM_API_* stay as they were.
-cb_token_gone() {
-  [[ "$1" == 401 || "$1" == 404 ]] || return 1
-  [[ -n "${CB_MM_BOT_TOKEN:-}" ]] || return 1
-  [[ "$( (cb_api GET "/api/v4/users/me" >/dev/null 2>&1 || exit 0; printf '%s' "$CB_MM_API_STATUS") )" == 401 ]]
-}
-# One unregister through the helper; on failure MM_UNREG_WHY (as above) and
-# MM_UNREG_HTTP, the status the helper reports ("" for none).
-cb_unregister_with() {
-  local out v
-  MM_UNREG_WHY="" MM_UNREG_HTTP=""
-  out="$("$1" "${BASH_SOURCE[0]%/*}/choirbus-unregister.sh" "$2" 2>&1 >/dev/null)" && return 0
-  if [[ "$out" =~ ^unregister\ failed\ http=([0-9]{3}) ]]; then MM_UNREG_HTTP="${BASH_REMATCH[1]}"; fi
-  for v in "${CB_MM_BOT_TOKEN:-}" "${MM_REG_SECRET:-}"; do
-    [[ -z "$v" ]] || out="${out//"$v"/[hidden]}"
-  done
-  out="$(printf '%s' "$out" | tr '\n\t' '  ' | tr -cd '[:print:]' | cut -c1-160)" || out=""
-  MM_UNREG_WHY="${out:-no reason given}"
-  return 1
-}
 
 # What a corral sandbox can write (arc42 §7.1, §7.3): every corral home,
 # ~/.claude (the homes share it), the session's workdir and corral's temporary
@@ -447,21 +325,17 @@ cb_session_file() {
   printf '%s' "$f"
 }
 
-cb_team() {
-  printf '%s' "${CB_MM_TEAM:-agents}"
-}
-
 cb_channel() {
-  printf '%s' "${CB_MM_CHANNEL:-agents}"
+  printf '%s' "${CB_AGENT_LOBBY:-agents}"
 }
 
-# CB_MM_PROJECT_CHANNEL as a list (ADR-002, RT-6.22), one name per line: the
+# CB_AGENT_HOMES as a list (ADR-002, RT-6.22), one name per line: the
 # comma-separated entries without blanks or a leading ~, empty and repeated
 # ones dropped, as client.channel_list reads them. The first is the home, the
 # others are guest channels. Splits on ASCII only, so any locale (CI's C too)
 # reads the same names.
 cb_project_channels() {
-  local raw="${CB_MM_PROJECT_CHANNEL:-}" entry seen=","
+  local raw="${CB_AGENT_HOMES:-}" entry seen=","
   local -a parts=()
   [[ -n "$raw" ]] || return 0
   IFS=, read -r -a parts <<<"$raw"
@@ -474,7 +348,7 @@ cb_project_channels() {
   done
 }
 
-# The agent's home (ADR-002): the first CB_MM_PROJECT_CHANNEL entry, else CB_MM_CHANNEL.
+# The agent's home (ADR-002): the first CB_AGENT_HOMES entry, else CB_AGENT_LOBBY.
 cb_home_channel() {
   local first
   first="$(cb_project_channels | head -n 1)"
@@ -489,84 +363,6 @@ cb_curl_auth() {
   local tok="$1"
   shift
   printf 'Authorization: Bearer %s\n' "$tok" | curl -H @- "$@"
-}
-
-
-# Mattermost API v4 call with the bot token.
-# Sets CB_MM_API_STATUS and CB_MM_API_BODY instead of failing, so a caller can tell
-# "404 = does not exist" from a real error. Returns non-zero only when the
-# request could not be made at all.
-#   cb_api GET /api/v4/teams/name/bgl
-#   [[ "$CB_MM_API_STATUS" == 200 ]] || ...
-cb_api() {
-  local method="$1" path="$2" payload="${3:-}"
-  local chat tok resp
-  chat="$(cb_chat_url)" || return $?
-  tok="$(cb_bot_token)" || return $?
-  # Status is appended on its own line rather than written to a temp file:
-  # no writable TMPDIR is needed, which matters inside a sandbox.
-  local args=(-sS -w $'\n%{http_code}' -X "$method")
-  if [[ -n "$payload" ]]; then
-    args+=(-H "Content-Type: application/json" -d "$payload")
-  fi
-  resp="$(cb_curl_auth "$tok" "${args[@]}" "${chat}${path}" || true)"
-  CB_MM_API_STATUS="${resp##*$'\n'}"
-  CB_MM_API_BODY="${resp%$'\n'*}"
-  [[ "$CB_MM_API_STATUS" =~ ^[0-9]{3}$ ]] || return 1
-}
-
-# Print the id of the work channel: the argument (an id or a channel name in
-# CB_MM_TEAM) when given, else the home (the first CB_MM_PROJECT_CHANNEL entry,
-# RT-6.22), else the default channel.
-# Prefers resolved ids from the environment and asks the API only for names.
-# One home (ADR-002, #258): CB_MM_PROJECT_CHANNEL_ID counts only while it is the
-# home's. With a home name set it is checked by one read; an id whose channel
-# has another name is passed over for the name (said on stderr). Fail-open: a
-# read that does not go through keeps the id.
-# shellcheck disable=SC2120  # the argument comes from other scripts (stats)
-cb_work_channel_id() {
-  local arg="${1:-}" id="" name="" team_id home seen
-  if [[ -n "$arg" ]]; then
-    # Mattermost ids are 26 lowercase alphanumerics; anything else is a name.
-    if [[ "$arg" =~ ^[a-z0-9]{26}$ ]]; then id="$arg"; else name="$arg"; fi
-  elif [[ -n "${CB_MM_PROJECT_CHANNEL_ID:-}" ]]; then
-    id="$CB_MM_PROJECT_CHANNEL_ID"
-    home="$(cb_project_channels | head -n 1 | tr '[:upper:]' '[:lower:]')"
-    if [[ -n "$home" && "$id" =~ ^[a-z0-9]{26}$ ]] \
-        && cb_api GET "/api/v4/channels/${id}" 2>/dev/null && [[ "$CB_MM_API_STATUS" == 200 ]]; then
-      seen="$(jq -r '.name // empty' <<<"$CB_MM_API_BODY" 2>/dev/null || true)"
-      if [[ -n "$seen" && "$seen" != "$home" ]]; then
-        echo "CB_MM_PROJECT_CHANNEL_ID is ~${seen}, not ~${home}: the home is resolved by its name" >&2
-        id="" name="$home"
-      fi
-    fi
-  elif [[ -n "$(cb_project_channels)" ]]; then
-    name="$(cb_home_channel)"
-  elif [[ -n "${CB_MM_CHANNEL_ID:-}" ]]; then
-    id="$CB_MM_CHANNEL_ID"
-  else
-    name="$(cb_channel)"
-  fi
-  if [[ -n "$id" ]]; then
-    printf '%s' "$id"
-    return 0
-  fi
-
-  team_id="${CB_MM_TEAM_ID:-}"
-  if [[ -z "$team_id" ]]; then
-    cb_api GET "/api/v4/teams/name/$(cb_team)" || return 1
-    if [[ "$CB_MM_API_STATUS" != "200" ]]; then
-      echo "could not resolve team '$(cb_team)': HTTP ${CB_MM_API_STATUS}" >&2
-      return 1
-    fi
-    team_id="$(jq -r '.id' <<<"$CB_MM_API_BODY")"
-  fi
-  cb_api GET "/api/v4/teams/${team_id}/channels/name/${name}" || return 1
-  if [[ "$CB_MM_API_STATUS" != "200" ]]; then
-    echo "could not resolve channel '${name}': HTTP ${CB_MM_API_STATUS}" >&2
-    return 1
-  fi
-  jq -r '.id' <<<"$CB_MM_API_BODY"
 }
 
 # The registrar's bot username prefix (its BOT_USERNAME_PREFIX, arc42 §7.1):
@@ -617,11 +413,15 @@ cb_load_env_file() {
     [[ "$line" =~ ^# || -z "$line" ]] && continue
     key="${line%%=*}" val="${line#*=}"
     case "$key" in
-      CB_MM_CHAT_URL|CB_MM_BOT_USERNAME|CB_MM_BOT_USER_ID|CB_MM_BOT_TOKEN|CB_MM_TEAM|CB_MM_CHANNEL|CB_MM_PROJECT_CHANNEL)
+      CB_AGENT_LOBBY|CB_MM_CHANNEL|MM_CHANNEL)
+        cb_env_set CB_AGENT_LOBBY CB_MM_CHANNEL MM_CHANNEL "$val"; continue ;;
+      CB_AGENT_HOMES|CB_MM_PROJECT_CHANNEL|MM_PROJECT_CHANNEL)
+        cb_env_set CB_AGENT_HOMES CB_MM_PROJECT_CHANNEL MM_PROJECT_CHANNEL "$val"; continue ;;
+      CB_MM_CHAT_URL|CB_MM_BOT_USERNAME|CB_MM_BOT_USER_ID|CB_MM_BOT_TOKEN|CB_MM_TEAM)
         new="$key" old="MM_${key#CB_MM_}" ;;
       MM_CHAT_URL|MATTERMOST_URL) new=CB_MM_CHAT_URL old=MM_CHAT_URL ;;
       MM_BOT_TOKEN|MATTERMOST_TOKEN) new=CB_MM_BOT_TOKEN old=MM_BOT_TOKEN ;;
-      MM_BOT_USERNAME|MM_BOT_USER_ID|MM_TEAM|MM_CHANNEL|MM_PROJECT_CHANNEL) new="CB_${key}" old="$key" ;;
+      MM_BOT_USERNAME|MM_BOT_USER_ID|MM_TEAM) new="CB_${key}" old="$key" ;;
       MM_REG_BOT_NAME|MM_AGENT_PREFIX|MM_BOT_ATTESTATION)
         export "$key=$val"; continue ;;
       *) continue ;;
@@ -691,6 +491,34 @@ cb_bus_file() {
       printf '%s' "$f"
       return 0
     fi
+    [[ "$dir" == "/" || -e "$dir/.git" ]] && return 1
+    dir="$(dirname "$dir")"
+  done
+}
+
+# This session's start-stage file (startstage.py, #825): start-stage-sid-<key>.json, else the
+# workspace's start-stage-<key>.json, keyed as the endpoint file is (same candidates, same
+# order as cb_bus_file, without its tie check: the file is read as data only). Prints the
+# newest such file in the state folders, returns 1 when there is none.
+cb_start_file() {
+  local dir key v sid="${CLAUDE_CODE_SESSION_ID:-}"
+  sid="${sid//[[:space:]]/}"
+  if [[ -n "$sid" ]]; then
+    key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    [[ -n "$key" ]] && cb_state_pick "start-stage-sid-${key}.json"
+    return
+  fi
+  for v in CLAUDE_PROJECT_DIR CURSOR_PROJECT_DIR CB_WORKSPACE; do
+    [[ -n "${!v:-}" ]] || continue
+    dir="$(cd "${!v}" 2>/dev/null && pwd -P)" || return 1
+    key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    [[ -n "$key" ]] && cb_state_pick "start-stage-${key}.json"
+    return
+  done
+  dir="$(pwd -P 2>/dev/null)" || return 1
+  while :; do
+    key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    if [[ -n "$key" ]] && cb_state_pick "start-stage-${key}.json"; then return 0; fi
     [[ "$dir" == "/" || -e "$dir/.git" ]] && return 1
     dir="$(dirname "$dir")"
   done
@@ -1126,35 +954,6 @@ cb_keep_sec() {
   local k="${CB_SESSION_KEEP_SEC:-86400}"
   [[ "$k" =~ ^[0-9]+$ ]] || k=86400
   printf '%s' "$k"
-}
-
-# Unregister the bot of a session file with the file's own token, which the
-# registrar always accepts for it; when the registrar refuses that token and
-# Mattermost does too, the bot is gone already (cb_token_gone). Either way the
-# file goes, and with it the
-# session's host state directory (hosted/<file name>/). Returns 0 unregistered,
-# 2 gone already, 1 failed (the reason on stdout). The file is loaded in a
-# subshell, so one bot's values never reach the next. Needs BIN.
-cb_unregister_session_file() {
-  local f="$1" name="$2" err rc=0 d
-  # shellcheck disable=SC2030,SC2031
-  err="$( (
-      cb_env_set CB_AGENT_SESSION_FILE MM_AGENT_SESSION_FILE "$f"
-      cb_load_session_file >/dev/null 2>&1 || exit 1
-      export -n CB_MM_BOT_TOKEN MM_BOT_TOKEN MATTERMOST_TOKEN
-      cb_unregister_with cb_with_token "$name" && exit 0
-      if cb_token_gone "$MM_UNREG_HTTP"; then exit 2; fi
-      printf '%s' "$MM_UNREG_WHY"
-      exit 1
-     ) )" || rc=$?
-  if [[ "$rc" -ne 0 && "$rc" -ne 2 ]]; then
-    printf '%s' "${err:-no reason given}"
-    return 1
-  fi
-  rm -f "$f"
-  d="$(dirname "$f")/hosted/$(basename "$f" .env)"
-  if [[ -d "$d" && ! -L "$d" ]]; then rm -rf "$d"; fi
-  return "$rc"
 }
 
 # A claim whose start died (.<session>.env.taken-<pid>, RT-6.18 step 10)

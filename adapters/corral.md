@@ -3,12 +3,10 @@
 Joining the bus from this harness, and what to check before you trust it: [joining the bus](../docs/join.md).
 
 [corral](https://github.com/go-corral/corral) sandboxes Claude Code, pi and OpenCode.
-The bus runs **inside** it, like in any other sandbox: with every plan B piece on, a
-session registers no bot and reaches the bus over NATS and the login service; with a
-piece off it gets no bus, since in a sandbox the MCP server registers no bot and
-`session_start` refuses
-([the keyless host-managed session (RT-6.18), step 13](../docs/arc42/06-runtime-view.md#618-keyless-host-managed-session), the cutover release's
-`Needs:`). A registrar bot is for sessions outside a sandbox
+The bus runs **inside** it, like in any other sandbox: a
+session registers no bot and reaches the bus over NATS and the login service (from 0.118.0
+every plan B piece is on and no switch is left to turn off)
+([the keyless host-managed session (RT-6.18), step 13](../docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)). A registrar bot is for sessions outside a sandbox
 ([the setup with a registrar bot](../docs/legacy-bot-setup.md)).
 
 ## No hooks any more
@@ -55,8 +53,7 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
 - **The sandbox gets neither the console's settings nor `CB_NATS_HOMES` and the
   `CB_LOGIN_*` values:** `bus_info` shows no `over_nats`, and the session gets no bus: in
   a sandbox the server registers no bot, and `session_start` refuses (RT-6.18 step 13).
-  With the settings and every piece on, it runs over NATS without a bot (the cutover
-  release's `Needs:`).
+  With the settings, it runs over NATS without a bot (every plan B piece is on from 0.118.0).
 
 ## What a corral session needs
 
@@ -85,8 +82,8 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
   package's own directory, which the next start runs from (RISK-37); the hashes guard
   the download, not a file changed afterwards; package mode does not widen that.
 - Network to the login service and NATS. Deliberately **not** needed: the registration
-  secret or a bot token set by hand — a session with every plan B piece on registers
-  none, and one with a piece off gets no bus at all (the cutover release's `Needs:`).
+  secret or a bot token set by hand — a session registers
+  none (every plan B piece is on from 0.118.0).
 
 ## A worked `.corral.yml`
 

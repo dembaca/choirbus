@@ -1,18 +1,17 @@
-"""The 👑 after a sleep past the lease (0.71.1): a reconnect renews the crown
+"""The 👑 after a sleep past the lease (0.71.1; the source is a FakeEvents since 0.118.0, no
+Mattermost socket is left): a reconnect renews the crown
 before the missed posts are judged (RT-6.6 step 6), and when the crown comes
 back the posts held for the digest that now wake the agent are pushed at once
 (RT-6.12 step 3). Gated posts stay data (RT-6.16), fyi posts stay held
 (RT-6.14 step 8)."""
 
-import asyncio
-import json
 import time
 
 import pytest
-from fakes import BOT, WORK, FakeChat
+from fakes import BOT, WORK, FakeChat, FakeEvents
 
-from choirbus import channel, gate, lease, mattermost_ws, server
-from choirbus.client import post_of
+from choirbus import channel, compose, gate, lease, server
+from choirbus.mmjson import post_of
 from choirbus.model import ChannelUser, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
@@ -36,28 +35,6 @@ class Home(FakeChat):
         self.members = [m for m in self.members if m.id != uid] + [
             ChannelUser(uid, name, created, custom_status=status)]
         self.presence[uid] = "online"
-
-
-class Socket:
-    """A WebSocket that says hello, then waits."""
-
-    def __init__(self):
-        self.hello = [json.dumps({"event": "hello"})]
-
-    async def send(self, msg):
-        pass
-
-    async def recv(self):
-        return self.hello.pop(0)
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        await asyncio.Event().wait()
-
-    async def close(self):
-        pass
 
 
 class Conn:
@@ -100,10 +77,7 @@ def _human_post(home: Home) -> None:
 
 
 async def _reconnect(monkeypatch, inbox: WebSocketInbox) -> list[dict]:
-    async def dial(_url):
-        return Socket()
-
-    monkeypatch.setattr(mattermost_ws, "ws_connect", dial)
+    monkeypatch.setattr(compose, "event_source", lambda chat: FakeEvents(connected=False))
     inbox.watched_channel_ids = {WORK}
     try:
         await inbox.connect()

@@ -16,15 +16,17 @@ names B too once the handover is old. A taker that is gone falls back to the cla
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Callable
 from typing import Any
 
 import pytest
+from fakes import WORK
 from test_natsbus import Rig, _api, _consumer_specs, until  # the rig fixture comes from conftest.py
 from test_planb_piece4 import _agent4, _publish
 
-from choirbus import identity, lease, natsbus, planb
+from choirbus import identity, lease, natsbus
 from choirbus.nats_port import NatsPort
 
 HOME = "home"
@@ -56,17 +58,41 @@ async def _ready(rig: Rig, port: NatsPort) -> NatsPort:
     return port
 
 
+async def _bridge(rig: Rig) -> None:
+    """The bridge for every agent, plan B always on: its history (piece 5) holds no Mattermost
+    post in the home and a thread it does not hold is "not this channel"; the header line of a
+    take (piece 9) changes nothing, at once (no 5 s wait inside the crown's bound)."""
+    async def answer(msg: Any) -> None:
+        body = json.loads(msg.data)
+        agent, payload = msg.subject.rsplit(".", 1)[1], body["payload"]
+        kind = msg.subject.split(".")[1]
+        out: dict[str, Any] = {"v": 1, "request": body["request"], "kind": kind}
+        if kind == "header":
+            out["result"] = {"v": 1, "changed": False}
+        elif "thread" in payload:
+            out |= {"error": f"the thread is not in ~{payload['channel']}", "code": "not_this_channel"}
+        else:
+            out["result"] = {"v": 1, "channel": payload["channel"], "channel_id": WORK, "posts": []}
+        await rig.admin.publish(f"deliver.{agent}.req.{body['request']}", json.dumps(out).encode())
+
+    for kind in ("history", "header"):
+        await rig.admin.subscribe(f"req.{kind}.>", cb=answer)
+    await rig.admin.flush()
+
+
 async def _world(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> dict[str, NatsPort]:
     """H (alice), C (bob), B (dave): fresh members, peers by their records (one circle of three
     owners); claims in the order H, C, B, so H holds and C is older than B."""
-    monkeypatch.setenv(planb.TEST_ENV, "4")
     _ASIDE.clear()
+    await _bridge(rig)
     now = int(time.time())
     circle = [{"anchor": w, "name": w} for w in WHO.values()]
     for w in WHO.values():
         await _publish(rig, f"presence.attest.{rig.names[w]}.v1", {
             "v": 1, "agent": rig.names[w], "owner": {"anchor": w, "name": w},
             "trusted": circle, "cut": False, "iat": now, "exp": now + 3600})
+        await _publish(rig, f"presence.directory.{rig.names[w]}.v1", {  # the channel record (RT-6.39 step 6)
+            "v": 1, "agent": rig.names[w], "channels": {HOME: WORK}, "iat": now, "exp": now + 3600})
     ports = {k: (await _agent4(rig, w))[0] for k, w in WHO.items()}
     for p in ports.values():
         await _ready(rig, p)
@@ -207,7 +233,7 @@ async def test_a_take_of_another_agent_in_the_window_is_pending_and_names_the_ta
         await _release(ports, "release_to")
         assert _holders(ports) == _all(ports, "B")
         out = await _as(ports, "C", "take")
-        assert out.startswith(f"pending: the crown is being handed to {b} over NATS; your take is marked"), out
+        assert out.startswith(f"pending: the crown is being handed to @{b} over NATS; your take is marked"), out
         assert not await _crowned(ports["C"])
         await _seen_everywhere(ports, lambda bus: bus.claim_flags(HOME).get(c) == (True, ""))
         assert _holders(ports) == _all(ports, "B")
@@ -408,7 +434,9 @@ async def test_a_server_that_missed_the_release_claim_agrees_within_two_beats(
                 took_again = True
             assert time.monotonic() - start < bound + 5, seen
             await asyncio.sleep(0.05)
-        assert took_again and _b(ports["B"]).claim_info(HOME)[b] == b_claim
+        assert took_again
+        assert _b(ports["B"]).claim_info(HOME)[b] == b_claim, (b_claim, _b(ports["B"]).claim_info(HOME)[b],
+                                                                _b(ports["B"]).claim_flags(HOME))
         print(f"\n[split] views apart {split_to - split_from:.2f} s (C back {split_from - released_mono:.2f} s "
               f"after the release); last seen apart {split_to - released_mono:.2f} s after the release by the "
               f"local clock, {split_until:.2f} s by the server's (bound {bound} s)")

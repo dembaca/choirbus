@@ -3,17 +3,18 @@ server from the bus's read watermark (unread.py, watermark.py;
 docs/arc42/06-runtime-view.md)."""
 
 import dataclasses
-import json
 import os
 import stat
 import time
 
-import httpx
 import pytest
 
-from choirbus import hookapi, session_file, unread, watermark
+from choirbus import session_file, unread, watermark
+from choirbus.mmjson import post_of
+from choirbus.model import UnreadChannel
 from choirbus.websocket_inbox import classify_post
-from choirbus.client import MattermostAdapter
+
+from fakes import FakeChat
 
 UID = "u" * 26
 TEAM = "t" * 26
@@ -31,47 +32,38 @@ BORN = int(time.time() * 1000) - 3_600_000  # the bot's create_at
 
 
 class FakeMattermost:
+    """The bot's channels with their newest post and Mattermost's counters, and the reads made."""
+
     def __init__(self):
-        self.members: list[dict] = []
-        self.channels: list[dict] = []
+        self.channels: list[UnreadChannel] = []
         self.posts: dict[str, list[dict]] = {}
         self.read: list[tuple[str, int]] = []
-        self.born = BORN
 
     def channel(self, cid, ctype="O", total=0, seen=0, mentions=0, posts=(), last=None):
         """`last`: the channel's last_post_at, by default its newest post's."""
-        self.members.append({"channel_id": cid, "msg_count": seen, "mention_count": mentions})
         newest = max((p["create_at"] for p in posts), default=0) if last is None else last
-        self.channels.append({"id": cid, "type": ctype, "total_msg_count": total,
-                              "last_post_at": newest})
+        unread = max(total - seen, 0)  # a DM counts its unread messages, elsewhere the mentions
+        pending = unread if ctype in ("D", "G") else mentions
+        self.channels.append(UnreadChannel(channel_id=cid, channel_type=ctype, last_post_at=int(newest),
+                                           pending=pending, unread=unread))
         self.posts[cid] = list(posts)
 
-    def handler(self, req: httpx.Request) -> httpx.Response:
-        p = req.url.path
-        if p == "/api/v4/users/me":
-            return httpx.Response(200, json={"id": UID, "username": "agent-me",
-                                             "create_at": self.born})
-        if p == "/api/v4/teams/name/agents":
-            return httpx.Response(200, json={"id": TEAM})
-        if p == f"/api/v4/teams/{TEAM}/channels/name/agents":
-            return httpx.Response(200, json={"id": CHAN})
-        if p == f"/api/v4/users/me/teams/{TEAM}/channels/members":
-            return httpx.Response(200, json=self.members)
-        if p == "/api/v4/users/me/channels":
-            return httpx.Response(200, json=self.channels)
-        if p.startswith("/api/v4/channels/") and p.endswith("/posts"):
-            cid = p.split("/")[4]
-            since = int(req.url.params["since"])
-            self.read.append((cid, since))
-            posts = [x for x in self.posts.get(cid, []) if x["create_at"] >= since]
-            return httpx.Response(200, json={"order": [x["id"] for x in posts],
-                                              "posts": {x["id"]: x for x in posts}})
-        if p == "/api/v4/users/ids":
-            ids = json.loads(req.content)
-            known = {AGENT: ("agent-x", True), PERSON: ("dembaca", False)}
-            return httpx.Response(200, json=[{"id": i, "username": known[i][0], "is_bot": known[i][1]}
-                                             for i in ids if i in known])
-        return httpx.Response(404, json={})
+
+class _Chat(FakeChat):
+    """The chat port over those channels: the posts a read hands out are those since its mark."""
+
+    def __init__(self, mm: FakeMattermost):
+        super().__init__(uid=UID, username="agent-me", names={AGENT: "agent-x", PERSON: "dembaca"},
+                         agents={AGENT})
+        self.mm = mm
+
+    async def member_channels(self):
+        return list(self.mm.channels)
+
+    async def channel_posts(self, channel_id, *, per_page=None, since_ms=None):
+        self.mm.read.append((channel_id, since_ms))
+        return [post_of({**p, "channel_id": channel_id}) for p in self.mm.posts.get(channel_id, [])
+                if p["create_at"] >= (since_ms or 0)]
 
 
 @pytest.fixture
@@ -83,9 +75,7 @@ def mm(tmp_path, monkeypatch):
 
 @pytest.fixture
 def client(mm):
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(mm.handler))
-    return c
+    return _Chat(mm)
 
 
 def now_ms(delta_s=0):
@@ -112,7 +102,6 @@ async def test_a_dm_counts_others_posts_a_channel_those_for_me(mm, client):
     mm.channel(DM, "D", total=5, seen=2, posts=[post("d1", "hi"), post("d2", "there")])
     mm.channel(CHAN, total=40, mentions=1, posts=[
         post("c1", "@agent-me look"), post("c2", "just talk"), post("c3", "@agent-mex no")])
-    mm.channel(QUIET, total=9, mentions=3, posts=[post("q1", "@agent-me old", at=BORN - 5)])
     assert await pending(client) == [(DM, 2), (CHAN, 1)]
     assert [cid for cid, _ in mm.read] == [DM, CHAN]
 
@@ -172,17 +161,13 @@ async def test_posts_for_all_agents_count_without_a_mention(mm, client, tmp_path
     assert mm.read == [(CHAN, mark)]
 
 
-async def test_reads_a_day_back_at_most_and_never_before_the_bot(mm, client):
-    mm.born = now_ms(-3 * 86400)
+async def test_reads_a_day_back_at_most(mm, client):
+    """No session has a Mattermost account to date (ADR-032): the floor is a day back."""
     mm.channel(CHAN, total=1, posts=[post("p1", props=ALL, at=now_ms(-2 * 86400))],
                last=now_ms(-2 * 86400))
     mm.channel(DM, "D", posts=[post("d1", "hi")])
     assert await pending(client) == [(DM, 1)]
     assert mm.read and abs(mm.read[0][1] - now_ms(-86400)) < 5000
-    mm.born, mm.read[:] = now_ms(-60), []
-    client._me = None
-    await pending(client)
-    assert mm.read == [(DM, mm.born)]
 
 
 async def test_detail_counts_an_agents_fyi_posts_for_me(mm, client):
@@ -251,13 +236,3 @@ async def test_only_what_wait_for_events_can_hand_over_counts(mm, client):
                                  channel_type=row.channel.channel_type, watched_channel_ids=WATCHED)
 
 
-async def test_the_stop_hook_count_leaves_out_an_unwatched_channel(mm, client):
-    """RT-6.2 step 1, RT-6.17: GET /v1/pending counts with the channels the
-    server watches (the work channel here); an @channel in another channel
-    the bot is in counts nothing, a mention there still does."""
-    mm.channel(NEW, posts=[post("n1", "@channel please read")])
-    assert await hookapi.pending(client, {}, {}) == (200, {"count": 0})
-    mm.channel(CHAN, posts=[post("c1", "@channel standup")])
-    mm.posts[NEW].append(post("n2", "@agent-me over here"))
-    mm.channels[0]["last_post_at"] = mm.posts[NEW][-1]["create_at"]
-    assert await hookapi.pending(client, {}, {}) == (200, {"count": 2})

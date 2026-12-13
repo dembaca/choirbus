@@ -1,10 +1,10 @@
 """The chat port: what the bus asks of its chat (arc42 §5.1).
 
 The modules that only post, read and set status depend on ChatPort, not on
-client.py. client.MattermostAdapter implements it for Mattermost and stays the
-only module that talks HTTP. Registration (the registrar, bot and token) is no
-chat operation and stays outside the port: registration.RegistrationPort names
-it, the adapter does it, server.py drives it.
+nats_port.py. nats_port.NatsPort implements it over NATS (no host talks to
+Mattermost since 0.118.0, ADR-032); the pure readers of Mattermost's JSON are in
+mmjson.py and the console's records in records.py. There is no registration: a
+session holds no bot.
 
 The members are the ones the port's modules and the entry points call,
 nothing more. What comes back is a bus type (model.py), never Mattermost's
@@ -60,13 +60,13 @@ class ChatPort(Protocol):
 
     @property
     def channel_name(self) -> str:
-        """CB_MM_CHANNEL's name: the lobby while a project channel is the home,
+        """CB_AGENT_LOBBY's name: the lobby while a project channel is the home,
         else the home itself (ADR-002)."""
         ...
 
     @property
     def project_channel_name(self) -> str:
-        """The project channel's name (CB_MM_PROJECT_CHANNEL's first entry); '' without one."""
+        """The project channel's name (CB_AGENT_HOMES's first entry); '' without one."""
         ...
 
     @property
@@ -76,12 +76,8 @@ class ChatPort(Protocol):
 
     async def get_me(self) -> Me: ...
 
-    async def account_created(self) -> int:
-        """When the bot's account was created, epoch ms; 0 unknown."""
-        ...
-
     async def work_channel_id(self) -> str:
-        """The home's id (ADR-002): the project channel, else CB_MM_CHANNEL."""
+        """The home's id (ADR-002): the project channel, else CB_AGENT_LOBBY."""
         ...
 
     async def join_channel(self, channel_name: str) -> str:
@@ -99,7 +95,7 @@ class ChatPort(Protocol):
         ...
 
     async def lobby_channel_id(self) -> str:
-        """The lobby's id (ADR-002): CB_MM_CHANNEL's, by the id the host passed or by name."""
+        """The lobby's id (ADR-002): CB_AGENT_LOBBY's, by the id the host passed or by name."""
         ...
 
     def forget_guests(self) -> None:
@@ -125,17 +121,6 @@ class ChatPort(Protocol):
         see it, never a chat system's own HTTP status."""
         ...
 
-    async def channel_header(self, channel_id: str) -> str:
-        """The channel's header as it is now, never cached (RT-6.6 step 7)."""
-        ...
-
-    async def set_channel_header(self, channel_id: str, header: str) -> None: ...
-
-    async def custom_emoji(self, name: str) -> bool:
-        """Whether the chat has a custom emoji of that name (RT-6.6 step 7); False when it
-        has none or refuses to say."""
-        ...
-
     # --- people --------------------------------------------------------------
     async def usernames(self, user_ids: set[str]) -> dict[str, str]: ...
 
@@ -158,23 +143,9 @@ class ChatPort(Protocol):
         """Where trusted_humans found them (RT-6.8), for bus_info; '' before it ran."""
         ...
 
-    async def human_id(self, username: str) -> str | None:
-        """A person's user id by username; None for a bot, an unknown or an
-        invalid name."""
-        ...
-
     async def humans_among(self, names: set[str]) -> set[str]:
         """The usernames among `names` that belong to people, not bots; unknown
         names count as no one."""
-        ...
-
-    def dm_partner(self, channel: Channel, me: str) -> str:
-        """The other account of a DM channel, by user id; '' for any other
-        channel or a DM with oneself (`me`)."""
-        ...
-
-    async def direct_channel_with(self, user_id: str) -> str:
-        """The DM channel id between this bot and a user id; no checks."""
         ...
 
     async def direct_channel_with_bot(self, username: str) -> str:
@@ -194,7 +165,7 @@ class ChatPort(Protocol):
         owner where the chat system keeps one and lets the bot read it, else
         `for @<owner>` from its description, lower case; '' when it has none
         (unbound, owned by the registrar's account, or the two disagree), None
-        when neither can be read. owners.decide has the rule."""
+        when neither can be read. The rule is in the NATS port (the owner the bridge checked)."""
         ...
 
     async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
@@ -259,11 +230,6 @@ class ChatPort(Protocol):
     # --- channel membership, status and presence -----------------------------
     async def member_channels(self) -> list[UnreadChannel]: ...
 
-    async def view_channel(self, channel_id: str) -> None:
-        """Mark a channel read for the chat's own UI: best-effort cleanup; the
-        bus counts what waits by its own watermark (RT-6.2)."""
-        ...
-
     async def channel_users(self, channel_id: str) -> list[ChannelUser]: ...
 
     async def is_member(self, channel_id: str, user_id: str) -> bool:
@@ -271,12 +237,6 @@ class ChatPort(Protocol):
         ...
 
     async def presences(self, user_ids: list[str]) -> dict[str, str]: ...
-
-    async def set_presence(self, user_id: str, status: str) -> None: ...
-
-    async def set_custom_status(self, emoji: str, text: str, expires_at: str) -> None: ...
-
-    async def clear_custom_status(self) -> None: ...
 
     async def ask_mode_record(self, channel_id: str) -> str | None:
         """The registrar's signed ask-mode record of a home (RT-6.25 step 8),
@@ -366,16 +326,3 @@ class ChatPort(Protocol):
         """Put the bot's reaction (a shortcode) on a post (RT-6.12 step 7)."""
         ...
 
-    async def pinned_posts(self, channel_id: str) -> list[Post]:
-        """A channel's pinned posts, newest first (RT-6.26 step 1); raises
-        when they cannot be read."""
-        ...
-
-    async def file_info(self, file_id: str) -> FileInfo:
-        """A file attached to a post (RT-6.23); raises where the bot may not read it."""
-        ...
-
-    async def file_bytes(self, file_id: str, *, preview: bool = False, limit: int) -> bytes:
-        """A file's content, or with preview its image preview: at most
-        limit + 1 bytes (more than limit: it is longer)."""
-        ...

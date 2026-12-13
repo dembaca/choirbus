@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import CHANNEL, ME, PROJECT, ROOT, VSEG
+from conftest import CHANNEL, ME, PROJECT, ROOT, presence_of
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
@@ -63,7 +63,7 @@ def test_listener_and_prompt_hook_through_the_server(mm, run):
     """RT-6.17 step 3: presence and the listener's wake-ups go through the
     server, which holds the token."""
     assert run(PROMPT, CORRAL_WORKDIR="/x/myproj").code == 0
-    assert mm.custom_status()["text"] == f"working · myproj{VSEG} · ~agents"
+    assert presence_of(run) == {"STATE": "working", "LABEL": "myproj"}
     mm.unread_dm(1)
     r = run(LISTEN, "--until", str(int(time.time()) + 20), CB_LISTEN_POLL_SEC="1",
             CB_MM_PROJECT_CHANNEL_ID=PROJECT)
@@ -85,18 +85,14 @@ def _curl_shim(tmp_path):
 
 def test_the_bot_token_never_shows_in_curls_argv(mm, run, tmp_path):
     """RT-6.17 step 1: the shell CLI hands the bot token to curl on stdin too
-    (cb_curl_auth), like cb_bus the key: cb_api, and choirbus-post.sh holds
-    only the hook API's key (RT-6.17)."""
+    (cb_curl_auth), like cb_bus the key, and choirbus-post.sh holds only the
+    hook API's key (RT-6.17); the lib's own Mattermost REST lane (cb_api) is gone with the
+    bot token (0.118.0)."""
     path, log = _curl_shim(tmp_path)
-    script = tmp_path / "api.sh"
-    script.write_text(f'source "{ROOT}/cli/choirbus-lib.sh"\n'
-                      'cb_api GET /api/v4/users/me; echo "status=$CB_MM_API_STATUS"\n')
-    r = run(str(script), PATH=path)
-    assert "status=200" in r.stdout   # the header got through
     r = run("cli/choirbus-post.sh", CHANNEL, "hello", PATH=path)
     assert r.code == 0 and '"message": "hello"' in r.stdout and ("POST", "/api/v4/posts") in [w[:2] for w in mm.writes]
     argv = log.read_text()
-    assert "/api/v4/users/me" in argv and "/v1/post" in argv
+    assert "/v1/post" in argv and "/api/v4/" not in argv
     assert "bot-token-for-tests" not in argv and "Bearer" not in argv
 
 
@@ -236,7 +232,7 @@ def test_the_join_command_is_answered_to_the_person_and_starts_no_turn(mm, run, 
     assert "choirbus join '<url>'" in r.reason
     assert "Login state: none" in r.reason
     assert r.decision.get("suppressOutput") is True
-    assert mm.custom_status() is None
+    assert presence_of(run) == {}
 
 
 @pytest.mark.parametrize("typed", ["/choirbus:join now", "please run /choirbus:join",
@@ -247,4 +243,4 @@ def test_any_other_prompt_is_a_turn_as_before(mm, run, typed):
     inside a sentence or a channel message) is an ordinary turn."""
     r = run(PROMPT, stdin=json.dumps({"prompt": typed}), CORRAL_WORKDIR="/x/myproj")
     assert r.code == 0 and not r.blocked
-    assert mm.custom_status()["text"] == f"working · myproj{VSEG} · ~agents"
+    assert presence_of(run) == {"STATE": "working", "LABEL": "myproj"}

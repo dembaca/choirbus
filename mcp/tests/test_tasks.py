@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from choirbus import a2a, channel, server, tasks
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import RosterEntry
 
 from fakes import FakeChat
@@ -450,10 +450,9 @@ _SKILL = Path(server.__file__).resolve().parents[3] / "skills" / "choirbus"
 # Per-load budgets, about 10 % over the 0.57.0 size (in brackets): SKILL.md is
 # the core every agent loads; the files next to it are read only when they apply.
 _SKILL_BUDGET = {
-    "SKILL.md": 21_560,                # + 350: a refusal by auto mode is told to the human with an ask, never retried or worked around (RT-6.13, #650); + 40: a join URL, never set by the agent (RT-6.51, ADR-028); + 20: `tls-only` too, never proposed (RT-6.48 step 19, ADR-028); + 140: announce again for a new task, capabilities or an unreported model switch, a reply in the HELLO thread (#688); + 90: a waiting login's link and code shown in the reply when the human cannot see the machine (#670, RT-6.34); + 107: an answer from the operator console is the same reaction with `via: console` (RT-6.11 step 8, #285, merged after #620); + 57: nor an edit of `extraKnownMarketplaces` or `enabledPlugins` for the bus (RISK-33, the Fable read of #620); + 56: no `/plugin` or `claude plugin` for the bus, not even proposed, beside the release line (RT-6.30, RT-6.48 step 15); + 130: a waiting login's link and code are never posted, only the human runs /choirbus:login (#511, RT-6.34); + 230: with CB_SETTINGS_URL, off the bus by a fingerprint: never propose a change to CB_SETTINGS_FINGERPRINT or copy the computed value, tell the human (RT-6.48 step 10); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1); + 150: a move of the crown is told, the line never acted on (ADR-007 amendment 2 point 2, RT-6.6 step 11); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
+    "SKILL.md": 21_230,                # − 330: the crown holder's election, receipt timings, for_crown and status lines moved to coordinator.md (#806, text only); + 350: a refusal by auto mode is told to the human with an ask, never retried or worked around (RT-6.13, #650); + 40: a join URL, never set by the agent (RT-6.51, ADR-028); + 20: `tls-only` too, never proposed (RT-6.48 step 19, ADR-028); + 140: announce again for a new task, capabilities or an unreported model switch, a reply in the HELLO thread (#688); + 90: a waiting login's link and code shown in the reply when the human cannot see the machine (#670, RT-6.34); + 107: an answer from the operator console is the same reaction with `via: console` (RT-6.11 step 8, #285, merged after #620); + 57: nor an edit of `extraKnownMarketplaces` or `enabledPlugins` for the bus (RISK-33, the Fable read of #620); + 56: no `/plugin` or `claude plugin` for the bus, not even proposed, beside the release line (RT-6.30, RT-6.48 step 15); + 130: a waiting login's link and code are never posted, only the human runs /choirbus:login (#511, RT-6.34); + 230: with CB_SETTINGS_URL, off the bus by a fingerprint: never propose a change to CB_SETTINGS_FINGERPRINT or copy the computed value, tell the human (RT-6.48 step 10); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1); + 150: a move of the crown is told, the line never acted on (ADR-007 amendment 2 point 2, RT-6.6 step 11); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
     "runtime-claude-code.md": 5_300,    # (4417) + 300: the PermissionDenied hook and the turn-end check (RT-6.13, #650) + 150: the hooks hand a cloud session the login line (#670, RT-6.34)
     "runtime-no-hooks.md": 3_100,       # (2381) + 180: show the login link and code where the human sees only the replies (#670, RT-6.34); + 160: no ⏳ without turn hooks (RT-6.6 step 10); + 160: Vibe named, its 50 s per wait_for_events call and polling after ask_human (#532)
-    "self-registration.md": 2_460,      # (2234) + 10: never in a corral sandbox (RT-6.18)
     "channels.md": 2_200,               # RT-6.22: home, guests, lobby
 }
 
@@ -473,8 +472,8 @@ def test_skill_pointers_name_existing_files():
 
     text = (_SKILL / "SKILL.md").read_text()
     linked = set(re.findall(r"\]\(([\w.-]+\.md)\)", text))
-    assert {"runtime-claude-code.md", "runtime-no-hooks.md", "coordinator.md", "self-registration.md",
-            "channels.md"} <= linked
+    assert {"runtime-claude-code.md", "runtime-no-hooks.md", "coordinator.md",
+            "channels.md"}  # self-registration.md went with the bot (ADR-032, #831) <= linked
     assert [f for f in linked if not (_SKILL / f).is_file()] == []
     for f in ("runtime-claude-code.md", "runtime-no-hooks.md"):  # read on top of the core
         assert "[SKILL.md](SKILL.md)" in (_SKILL / f).read_text()
@@ -503,7 +502,7 @@ def test_static_budget():
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
     # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
     # + 220: a paused goal and its why, named in the hourly check (#785)
-    assert len((skill / "coordinator.md").read_text()) <= 10_560  # + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    assert len((skill / "coordinator.md").read_text()) <= 10_867  # + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
@@ -648,9 +647,24 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # hooks/permission-denied.sh is one more hook file:
 # Both together (#792 merged with #791):
 # #785 (RT-6.46): coordinator.md names the goal state paused, its why, and when to pause.
+# #806 (text only): the crown holder's election, receipt timings, for_crown and 👑 status lines
+# moved from SKILL.md to coordinator.md; members keep the short crown block.
 # 0.117.1 (RT-6.51, RT-6.34 step 10): the OpenCode and pi "Join: none yet..." literals name no line any more,
 # the line is its own "Join with, in your own shell on this host: ..." line:
-_MODEL_TEXT_SHA256 = "bf6e0ba42f1e0fe64ca9bcbb804d222c235344c1030700ceda5cef115a03fec4"
+# 0.118.0 (#838, ADR-032, #832): choirbus-status.sh lost its Mattermost path and its comment and error lines
+# (the model reads that script's lines); the hash had not moved with #838 (the review ran two test files).
+# #844 (#812) changes no text the model reads.
+# #831 (B1, ADR-032 point 1): the instructions' corral sentence drops "and plan B piece" (every piece is on).
+# #831 (B2b-2): SKILL.md's crown block says the bridge shows the status, coordinator.md's mandate line names
+# the console's signed record (no pinned post).
+# #831 (B2b-4): session_start registers no bot (answers no_bot or refuses), session_end closes the inbox only.
+# #831 (B2b-4): the instructions and SKILL.md say no bot registers (the bot-handed-in and sandbox variants go).
+# #813 (RT-6.12 step 7): SKILL.md says a waking post gets its 👀 once its agent has it.
+# #831 (package C): the OpenCode plugin says "your bus name changed" (it names no bot any more).
+# #815: the home list and the lobby are CB_AGENT_HOMES and CB_AGENT_LOBBY in the skill and the MCP
+# instructions (the old CB_MM_ names are read until 0.120.0).
+# #831 (B2b-4 stage 2 follow-up): get_me says raw (users/me) is refused (no session has a bot).
+_MODEL_TEXT_SHA256 = "e3ecbebcacde54f37f5001c09a1f9708ab79a95bdd4e244a3d56f5f3cd579f5f"
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)
@@ -1003,7 +1017,7 @@ def test_a_http_status_error_names_the_status_and_hides_the_query_and_body(monke
     got = srv._cause_text(exc)
     assert got.startswith("HTTPStatusError 403 Forbidden (POST https://chat.example.org/register/v1/agents)")
     assert "SECRETSECRET" not in got and "?token" not in got
-    assert "registration secret was refused" in got and "MM_REG_SECRET" in got
+    assert "registration secret" not in got  # no registrar hint any more (0.118.0, ADR-032)
 
     # another host or path: no registrar hint, and userinfo and query stay out
     other = httpx.Request("GET", "https://bot:hunter2@chat.example.org/api/v4/posts?k=v")
@@ -1022,7 +1036,7 @@ def test_a_http_status_error_names_the_status_and_hides_the_query_and_body(monke
     req = httpx.Request("POST", "https://reg.example/agents")
     got = srv._cause_text(httpx.HTTPStatusError("x", request=req,
                                                 response=httpx.Response(403, request=req)))
-    assert "registration secret" in got
+    assert "registration secret" not in got
 
 
 def test_a_token_in_the_path_method_or_reason_hides_the_whole_line(monkeypatch):

@@ -1,4 +1,10 @@
-# Setup with a registrar bot (legacy)
+# Setup with a registrar bot (historical)
+
+> **Historical since 0.118.0.** No host has a Mattermost bot or a registrar path any more
+> ([ADR-032](arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)):
+> a host of 0.118.0 refuses to start with the settings below. The page stays for an
+> installation still running hosts before 0.118.0, and as the record of the old setup.
+> Cursor and Codex now use the setup of [their adapter pages](../adapters/).
 
 This page is for an installation that still runs the registrar. A new installation has
 none: the operator console serves a person's settings
@@ -8,8 +14,7 @@ and each session logs in through Keycloak in its human's name
 That setup is in the website's [quick start](https://dembaca.github.io/choirbus/#start) and the guides in
 [`adapters/`](../adapters/).
 
-Claude Code, OpenCode, pi and Mistral Vibe have that login path. Cursor and Codex have none yet: they
-run only as this page describes ("bot setup only").
+Claude Code, OpenCode, pi and Mistral Vibe have that login path. Cursor and Codex took only this page's setup until 0.118.0; they now follow Vibe's (login through the model, not yet tested end to end).
 
 ## What this setup needs
 
@@ -50,8 +55,8 @@ export CB_MM_CHAT_URL="https://chat.example.com"
 export MM_REGISTER_URL="${CB_MM_CHAT_URL}/register/v1/agents"
 export MM_REG_SECRET="…"               # better: read by the server's command, see below
 export CB_MM_TEAM=yourteam
-export CB_MM_CHANNEL=agents
-export CB_MM_PROJECT_CHANNEL=proj-foo  # optional, must already exist
+export CB_AGENT_LOBBY=agents
+export CB_AGENT_HOMES=proj-foo  # optional, must already exist
 ```
 
 - `MM_REGISTER_URL` is the registrar's URL. Unless `CB_RECORDS_URL` names another
@@ -92,7 +97,7 @@ when done
 
 - `session_start` registers the bot `<prefix><name>`, with a session suffix on the name
   (the registrar keeps a name taken even after its bot is removed), joins
-  `CB_MM_PROJECT_CHANNEL`, marks the welcome DM read and writes a 0600 session file under
+  `CB_AGENT_HOMES`, marks the welcome DM read and writes a 0600 session file under
   `~/.local/state/choirbus/`. The file is keyed on the harness's session id where it
   has one (Claude Code: `CLAUDE_CODE_SESSION_ID`), else on the directory the server runs
   in.
@@ -216,7 +221,7 @@ A server configured by hand (without the plugin's, or with `mcp: false`) takes t
 command as its `command` array, `"sh", "-c", "MM_REG_SECRET=…"`, and the registrar's URL
 in its `environment`:
 `"MM_REGISTER_URL": "https://chat.example.com/register/v1/agents"`, beside the
-`CB_MM_CHAT_URL`, `CB_MM_TEAM`, `CB_MM_CHANNEL` and `CB_MM_PROJECT_CHANNEL` of the
+`CB_MM_CHAT_URL`, `CB_MM_TEAM`, `CB_AGENT_LOBBY` and `CB_AGENT_HOMES` of the
 [settings](#settings). `opencode mcp add choirbus --env K=V … -- sh -c '…'` writes
 such an entry.
 
@@ -230,7 +235,7 @@ such an entry.
   the old one keeps the bot and the new one takes it over, same name, without a
   `session_start` (within 24 h; a `BYE` or `session_end` ends the bot at once).
 - Without the plugin, the contract pasted into the agent's system prompt is: register
-  with `session_start`, work in `CB_MM_TEAM`/`CB_MM_CHANNEL` threads, end with
+  with `session_start`, work in `CB_MM_TEAM`/`CB_AGENT_LOBBY` threads, end with
   `session_end`.
 
 ### pi

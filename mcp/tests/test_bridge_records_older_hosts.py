@@ -28,12 +28,12 @@ from older_hosts import (
     reader_digest,
 )
 
-from choirbus import attest, natsbus, planb
+from choirbus import attest, natsbus
 from choirbus import requests as bus_requests
 
 RECORDS = TESTDATA / "bridge_records"
 HOSTS = ("today", *OLDER_HOSTS)
-TODAY = {"natsbus": natsbus, "requests": bus_requests, "attest": attest, "planb": planb}
+TODAY = {"natsbus": natsbus, "requests": bus_requests, "attest": attest}
 # The readers a host runs on the records; each one's digest covers it and every
 # module-level name it reaches (older_hosts.reader_digest).
 READERS = {
@@ -45,13 +45,15 @@ READERS = {
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal":
-        "3c3578b4bb408919d42489ec68f8fc64f855937e99e04b695fd87f5ede054090",
+        "37755cda2920fb3e0ee1fb7651e12c087e4bb6290e9bc37cbfb8cf79ccdc6f2c",
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
-        # from here; the older readers pass with the tags, so only the digest moves
-        "8c13e30c5de869c4d65ecbfa7b24c968acdabe3dbcbd704fbc075d7dbbe4ee20",
+        # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
+        # (reached the same way) has every piece on (ADR-032 point 1), and natsbus gained the reserved
+        # names `identity` and `anchor` (#842) and reads the anchor record (#831, B2a); the tags pass again
+        "0b176c5acdbde84b19ecc5f4d5df5d44d514dcda852e316af4ccf30941d28f02",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
-        "58ff7b0c1d2665a391284cfe5a5f17ddde10a2b8a53bbae878ef91c064919062",
+        "c7f70b803d5980a6cc632633e6793db92c829dee91a4dcde43ec66b1bb80ebf4",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":
@@ -59,7 +61,7 @@ PROVEN = {
     "bridge_records/bot_record_readable.json":
         "bb9d1fa75eac33310067b987f8036017f58bc4d9a8863157101f60c6ccec5f3c",
     "bridge_records/bridge_signal.json":
-        "5957bf2bc8ac7484aa24cd6286e4ced6cef262c87b862588f82c077721debc6e",
+        "bbe4ca75d32e3e6e467e839738dcdc9584cf23c22acc4e82991253d282427924",
     "bridge_records/bridge_signal_prefix_pieces.json":
         "2fa69463fa881dc98d5c4e8d802fd414017c5cf2dc30fdf3c22a0ea988117421",
     "bridge_records/dm_relay.json":
@@ -174,13 +176,13 @@ def test_every_host_reads_the_record_of_a_bot_that_is_gone(host: str, monkeypatc
 
 @pytest.mark.parametrize("host", HOSTS)
 @pytest.mark.parametrize("name, prefix, pieces", [
-    ("bridge_signal.json", "", frozenset()),
+    ("bridge_signal.json", "", frozenset({6, 7})),
     ("bridge_signal_prefix_pieces.json", "ab-", frozenset({6, 7})),
 ])
 def test_every_host_reads_the_bridge_signal(host: str, name: str, prefix: str, pieces: frozenset[int],
                                             monkeypatch: pytest.MonkeyPatch) -> None:
-    """Without `bot_prefix` and `pieces`, and with both (the agents' own bots, plan B
-    pieces 6 and 7)."""
+    """Without `bot_prefix` and with it (the agents' own bots); `pieces` 6 and 7 are
+    always named since ADR-032."""
     mods, from_tag = _readers(host, monkeypatch)
     assert mods["natsbus"].decode_bridge_signal_pieces(_raw(name), "home") == (float(EXP), prefix, pieces)
     check_proven(from_tag, _digests, PROVEN)

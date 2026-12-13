@@ -8,8 +8,8 @@ import stat
 
 import pytest
 
-from choirbus import askroute, asks, channel, lease, remind, server, session_file, stall, tasks
-from choirbus.client import post_of
+from choirbus import askroute, asks, channel, compose, lease, remind, server, session_file, stall, tasks
+from choirbus.mmjson import post_of
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 from choirbus.model import ChannelUser
@@ -48,7 +48,6 @@ class _Client(FakeChat):
 def clean(monkeypatch):
     for v in ("CB_RESPONSIBLE_HUMAN", "CB_AGENT_KIND", "CB_ASK_ROUTE", "CB_ASK_ROUTE_WAIT_MIN"):
         monkeypatch.delenv(v, raising=False)
-    askroute._looked.clear()
     askroute._warned.clear()
     monkeypatch.setattr(lease, "crown_held", lambda uid: False)
 
@@ -219,15 +218,15 @@ async def test_the_newest_switch_wins():
 
 
 @pytest.mark.asyncio
-async def test_without_a_kept_switch_the_home_is_read_once_for_the_newest():
-    """RT-6.25 step 2: the start read, bounded; an untrusted post is skipped."""
-    c = _Client(posts=[_switch("ask-mode direct", user=OTHER, at=3000, pid="o" * 26),
-                       _switch(at=2000), _switch("ask-mode direct", at=1000, pid="d" * 26)])
+async def test_without_a_kept_switch_no_post_is_read_and_the_default_stands():
+    """RT-6.25 step 2 (ADR-032, #831): no history read for a switch, so the crown's tick never
+    waits for one; a switch that arrives as an event is kept (observe) and then counts."""
+    c = _Client(posts=[_switch(at=2000)])
+    assert await askroute.mode(c, BOT) == ("direct", "env")
+    assert c.calls == []
+    assert await askroute.observe(c, c.posts[0], BOT) is True
     assert await askroute.mode(c, BOT) == ("coordinator", SWITCH)
-    assert c.calls == [("posts", askroute.READ_POSTS, None)]
-    c.posts = []
-    assert await askroute.mode(c, BOT) == ("coordinator", SWITCH)
-    assert len(c.calls) == 1  # kept: not read again
+    assert all(call[0] != "posts" for call in c.calls)
 
 
 @pytest.mark.asyncio
@@ -263,6 +262,7 @@ async def test_the_inbox_hands_a_switch_to_no_agent():
 
 @pytest.mark.asyncio
 async def test_bus_info_shows_the_mode_and_its_source(monkeypatch):
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)  # on the bus (ADR-032)
     class _Info(_Client):
         trusted_source = "CB_TRUSTED_HUMANS"
         channel_name = "agents"
@@ -331,10 +331,11 @@ async def test_a_question_only_the_human_can_answer_goes_to_them(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_switch_post_in_the_home_routes_without_the_environment(monkeypatch):
+async def test_a_switch_post_seen_as_an_event_routes_without_the_environment(monkeypatch):
     c = _Client(posts=[_switch()])
     monkeypatch.setattr(server, "_get_client", lambda: c)
     monkeypatch.setattr(lease, "coordinator_of", _crown())
+    assert await askroute.observe(c, c.posts[0], BOT) is True
     out = json.loads(await server.ask_human(need="A or B?", kind="question"))
     assert out["route"] == "coordinator" and c.posted[0]["message"].startswith("\u2753 @agent-coord")
 

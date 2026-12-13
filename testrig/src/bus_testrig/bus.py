@@ -1,24 +1,16 @@
-"""The bus itself, as a process, and a run that measures it.
+"""The bus itself, as a process.
 
 This harness used to measure only its own echo loop and said so: no code path
 here started the bus (review point 1). That is what this module adds. The real
 MCP server — `python -m choirbus`, the entry point
-`entry.main` picks — runs as a subprocess, speaks JSON-RPC over its stdin and
-stdout and is pointed at the stub through the proxy, so the faults the echo run
-injects are injected into the bus's own sockets.
+`entry.main` picks — runs as a subprocess and speaks JSON-RPC over its stdin and
+stdout. `natsrig.nats_bus_run` drives two of them with their home over NATS
+(`bus-run`), `coord.coord_run` a home of them (`coord-run`).
 
-The proxy is there in **every** run, with `fault=None` for the baseline: a run
-without a fault and a run with one then take the same path, and their numbers
-compare directly (review point 4). Before that the baseline dialled the stub and
-its relay counters were empty, so "the fault changed nothing" could not be told
-from "the fault was not in the path".
-
-`bus_run` sends with `post_message` and receives with `wait_for_events`: the
-two tools an agent actually uses, driven through the server, its inbox and the
-tool boundary the acceptance talks about, not around them. Two processes, not
-one: a post that arrives in the sender's own inbox is dropped as its own
-(`websocket_inbox.classify_post`), so the receiver is another bot, and the stub
-tells the two apart by the token each presents.
+The run over the Mattermost stand-in that lived here (`bus_run`) is gone: since
+0.118.0 the server has no Mattermost path (ADR-032), and a session without
+`CB_NATS_HOMES` refuses every tool. `_arrivals` and `_open_inbox` stay, the run
+over NATS reads with them.
 
 What this still cannot measure is what a run here does not stage: a role
 switch. The coordinator rows of the plan — a hard stop, the crown passing, a
@@ -42,9 +34,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .proxy import GatewayProxy, ProxyFault
-from .runner import Run, silence
-from .stub import MattermostStub, posted_frame
+from .runner import Run
 
 # testrig/src/bus_testrig/bus.py -> the repository root
 REPO = Path(__file__).resolve().parents[3]
@@ -101,9 +91,9 @@ def _clean_env(base_url: str, token: str, state_dir: str) -> dict[str, str]:
            and name.upper() not in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")}
     env.update({
         "CB_MM_CHAT_URL": base_url,
-        "CB_MM_BOT_TOKEN": token,
+        # no CB_MM_BOT_TOKEN: set with a value it refuses the start since 0.118.0 (ADR-032)
         "CB_MM_TEAM": "agents",
-        "CB_MM_CHANNEL": "agents",
+        "CB_AGENT_LOBBY": "agents",
         "CB_CHANNEL_PUSH": "0",
         "PYTHONPATH": str(MCP / "src"),
         "XDG_STATE_HOME": state_dir,
@@ -577,207 +567,6 @@ def _timeout_for(tool: str, args: dict[str, Any]) -> float:
     return 60.0
 
 
-async def bus_run(count: int = 100, fault: ProxyFault | None = None,
-                  send_interval: float = 0.0) -> Run:
-    """Post `count` messages through the bus and measure what the bus received.
-
-    One server posts (`post_message`), another receives (`wait_for_events`);
-    the stub turns each post it created into the `posted` frame Mattermost
-    would have broadcast, so the frame is the post's own JSON and not one the
-    harness invented. `send` is recorded before the tool call and `arrive`
-    when the receiver's wait returns the post, which is the measurement point
-    the plan proposes.
-
-    An arrival is matched by post id when the send is back, and by the text the
-    send wrote when it is not (follow-up review point 3): after a `cut` the
-    bus's catch-up read can hand a post over while `post_message` still waits
-    for its answer, and an id-only match counted that post twice — once here as
-    lost, once in the read as unknown.
-
-    A run whose socket died still returns its numbers: the loss is what the
-    acceptance compares, and the run's `tail` and `closed` say why the rest is
-    missing instead of hiding it.
-    """
-    run = Run(name="bus-run", count=count, target="bus",
-              fault=fault.kind if fault is not None else "none",
-              fault_params=({"every": fault.every, "after": fault.after,
-                             "stall_sec": fault.stall_sec,
-                             "reorder_max_wait": fault.reorder_max_wait}
-                            if fault is not None else {}),
-              send_interval=send_interval)
-    # The settle window must outlast every silence the fault can produce, and
-    # it starts only when sending is done: a window that runs during sending
-    # reports frames still in flight as losses.
-    stall = fault.stall_sec if fault is not None and fault.kind == "stall" else 0.0
-    reorder_wait = fault.reorder_max_wait if fault is not None else 0.0
-    settle = max(stall, reorder_wait, send_interval) + 0.4
-    run.started = time.monotonic()
-    async with contextlib.AsyncExitStack() as stack:
-        stub = await stack.enter_async_context(MattermostStub())
-        stub.identify(SENDER_TOKEN, SENDER_ID, "agent-sender")
-        stub.identify(RECEIVER_TOKEN, RECEIVER_ID, "agent-receiver")
-        # Always through the proxy, with `fault=None` for the baseline (review
-        # point 4): the two runs then take the same path, and the relay's
-        # counters are there to compare instead of missing from the baseline.
-        proxy = await stack.enter_async_context(GatewayProxy(stub.url, fault))
-        sender = BusProcess(proxy.url, token=SENDER_TOKEN)
-        receiver = BusProcess(proxy.url, token=RECEIVER_TOKEN)
-        await stack.enter_async_context(sender)
-        await stack.enter_async_context(receiver)
-        sent_done: float | None = None
-        last_arrival = time.monotonic()
-        # id -> seq for the posts the stub created, and text -> seq for the same
-        # sends. The text is the one that is always there in time (follow-up
-        # review point 3): it is registered before the send, so a post the
-        # receiver's catch-up read hands over while `post_message` is still in
-        # flight is counted as arrived. Its id is not in `seq_of` until that
-        # call returns, and matching on the id alone counted it as lost.
-        seq_of: dict[str, int] = {}
-        seq_of_text: dict[str, int] = {}
-        reader: asyncio.Task[None] | None = None
-        try:
-            # Nothing here needs a registered bot: the stub answers the calls
-            # these tools make, and `get_me` is the harmless read that proves
-            # the server is up and talking to the rig.
-            await sender.call("get_me")
-            await receiver.call("get_me")
-            # The inbox is opened here, before the first frame: it connects on
-            # the first wait, and a frame pushed before that reaches nobody.
-            # A fault that eats the socket's own handshake leaves no inbox at
-            # all — that is a measurement (everything is lost, and `closed`
-            # says why), not a reason to abort the run.
-            socket_ok = await _open_inbox(receiver, run)
-            if socket_ok:
-                socket_ok = await _await_socket(stub, receiver, run, timeout=START_SEC)
-
-            async def receive() -> None:
-                """Read continuously, never waiting for the sender first — the
-                error the echo run's review point 7 names. It ends only when
-                sending is done **and** the line has been quiet for `settle`
-                since the later of the last send and the last arrival.
-
-                A failed wait is retried a bounded number of times (review
-                point 3): the bus's inbox reconnects and backfills on its next
-                wait, so ending the reader at the first error would report
-                everything after a `cut` as lost although the bus recovers it.
-                """
-                nonlocal last_arrival
-                failures = 0
-                while True:
-                    try:
-                        events = await receiver.call("wait_for_events", timeout_sec=0.25)
-                    except (McpError, RuntimeError, TimeoutError) as exc:
-                        run.closed = run.closed or f"{type(exc).__name__}: {exc}"[:300]
-                        failures += 1
-                        if failures > RECONNECTS:
-                            return
-                        await asyncio.sleep(RETRY_SEC)
-                        continue
-                    failures = 0
-                    for seq in _arrivals(events, seq_of, seq_of_text):
-                        run.arrive(seq)
-                        last_arrival = time.monotonic()
-                    if sent_done is not None and (
-                            time.monotonic() - max(last_arrival, sent_done) > settle):
-                        return
-
-            if socket_ok:
-                reader = asyncio.create_task(receive())
-            for seq in range(count):
-                text = f"bus-run {seq}"
-                # Registered before the send (follow-up review point 3): the
-                # catch-up read can hand this post over while `post_message` is
-                # still waiting for its answer.
-                seq_of_text[text] = seq
-                run.send(seq)
-                post: Any = None
-                try:
-                    post = await sender.call("post_message", message=text)
-                except (McpError, RuntimeError, TimeoutError, OSError) as exc:
-                    run.closed = run.closed or (
-                        f"post_message failed: {type(exc).__name__}: {exc}")[:300]
-                if not isinstance(post, dict) or not post.get("id"):
-                    # A send that failed or answered without an id never left
-                    # the harness: it is neither sent nor lost (review point 5,
-                    # the echo run's `run.sent.pop` at runner.py:246).
-                    run.sent.pop()
-                    seq_of_text.pop(text, None)
-                    if not run.closed:
-                        run.closed = f"post_message answered without an id: {post!r}"[:300]
-                    break
-                run.sent_frames += 1
-                created = stub.post_of(str(post["id"]))
-                seq_of[str(created["id"])] = seq
-                # The server may restyle the text (`a2a.lead`, `a2a.styled`):
-                # the post as written is the key the reader matches.
-                seq_of_text.setdefault(str(created.get("message") or ""), seq)
-                if await stub.push(posted_frame(created)) == 0 and not run.closed:
-                    run.closed = "no open socket when a posted frame was pushed"
-                if send_interval:
-                    await asyncio.sleep(send_interval)
-                else:
-                    await asyncio.sleep(0)  # let the reader run
-            sent_done = time.monotonic()
-            if reader is not None:
-                await reader
-        except (McpError, RuntimeError, TimeoutError, OSError) as exc:
-            if not run.closed:
-                run.closed = f"{type(exc).__name__}: {exc}"[:300]
-        finally:
-            # A reader left running past this point would keep calling into a
-            # server the stack is about to stop; cancelled and awaited here, it
-            # cannot outlive the run.
-            if reader is not None and not reader.done():
-                reader.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await reader
-            run.ended = time.monotonic()
-            run.relay = {"received": proxy.received, "forwarded": proxy.forwarded,
-                         "altered": proxy.altered, "posted_seen": proxy.posted_seen,
-                         "posted_forwarded": proxy.posted_forwarded,
-                         "posted_altered": proxy.posted_altered}
-            doubled = proxy.forwarded - proxy.received
-            if doubled > 0 and fault is not None and fault.kind == "duplicate":
-                # The wire carried the frame twice; the bus's inbox hands
-                # each post over once (`websocket_inbox._seen_ids`). That is
-                # the measurement the acceptance wants ("nothing handled
-                # twice"), and it is a different number from the wire's.
-                run.notes.append(
-                    f"the relay delivered {doubled} frame(s) more than once; the bus "
-                    "handed each post over once (duplicates are counted at the tool "
-                    "boundary, not on the wire)")
-            if fault is not None and fault.kind in ("cut", "halfopen"):
-                # Neither fault is a plain delivery loss: the inbox reconnects
-                # and backfills after a cut, so what this number counts is the
-                # catch-up read as well as the socket, and a halfopen line
-                # carries nothing until the client's own heartbeat gives up.
-                run.notes.append(
-                    f"{fault.kind} is not a socket-delivery measurement: the loss counts "
-                    "the bus's catch-up read after a reconnect, or a frozen line's "
-                    "silence, not frames the socket dropped one by one")
-            if stub.closed:
-                run.notes.append(f"the stub's socket: {stub.closed}")
-            if run.unmeasured:
-                # The report's own words for "these numbers compare with
-                # nothing" (review point 2): `loss` here is every frame.
-                run.notes.append(f"{run.unmeasured}; loss counts every frame and "
-                                 "is not a delivery measurement")
-            if run.sent_frames and not run.received and not run.unmeasured:
-                # Sent and nothing arrived (the run already speaks for itself when
-                # it measured nothing at all): the report says which of the two
-                # reads this is, a measurement of the fault or a dead path
-                # (issue #47) - the exit code follows the same verdict.
-                _, why = silence(run)
-                if why:
-                    run.notes.append(why)
-            if stub.unknown:
-                run.unknown = list(stub.unknown)
-                run.notes.append(f"the stub did not know {len(stub.unknown)} call(s): "
-                                 f"{stub.unknown[:5]}")
-            run.tail = (receiver.errors or sender.errors)[-15:]
-        return run
-
-
 async def _open_inbox(receiver: BusProcess, run: Run) -> bool:
     """The first wait, which is what makes the bus dial its socket; false when
     that failed (a fault ate the handshake), with the reason on the run."""
@@ -788,19 +577,3 @@ async def _open_inbox(receiver: BusProcess, run: Run) -> bool:
         run.unmeasured = "the receiver's inbox never opened"
         return False
     return True
-
-
-async def _await_socket(stub: MattermostStub, receiver: BusProcess, run: Run, *,
-                        timeout: float) -> bool:
-    """Wait until the bus's socket is open (it dials on its first wait, so a
-    frame pushed before that reaches nobody). An event, not a 10 ms poll
-    (review point at bus.py:523): the wait costs nothing and wakes at once.
-    False when none opened in time: the stub still answers the sender, so the
-    run's numbers are its loss, and `closed` says the inbox never connected."""
-    if await stub.wait_for_socket(timeout):
-        return True
-    run.closed = run.closed or (
-        f"the bus opened no socket within {timeout:.0f} s; "
-        f"stderr: {receiver.errors[-3:]}")
-    run.unmeasured = "the receiver's socket never opened"
-    return False

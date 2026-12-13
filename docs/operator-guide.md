@@ -234,19 +234,21 @@ the names with their old spellings in
 | `CB_AUTH_ACCOUNT` | the tenant account, `BUS` in the example |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | the realm, its keys (`…/protocol/openid-connect/certs`) and the bus's client |
 | `CB_AUTH_APPROVER_GROUP` | the approvers' group |
-| `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM` | `https://chat.example.test` and the team of the bus's channels |
-| `CB_AUTH_MM_TOKEN_FILE` | a Mattermost access token that may see how accounts log in, a system admin's (chapter 5). Without that right every login is refused |
-| `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_MM_CHANNEL`. Unset, a session without a bot gets no lobby over NATS and falls back to a Mattermost bot |
+| `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_AGENT_LOBBY`. Unset, a session without a bot gets no lobby over NATS and falls back to a Mattermost bot |
 | `CB_AUTH_ADMIN_LISTEN_ADDR`, `CB_AUTH_ADMIN_TLS_CERT_FILE`, `CB_AUTH_ADMIN_TLS_KEY_FILE` | the channel directory's admin listener and its certificate (without one, a loopback address only) |
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group |
-| `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the import of chapter 7 has run |
+| `CB_AUTH_MEMBER_GROUP` | **required since 0.118.0** (unset, the login service does not start): the Keycloak group of everyone who may use the bus, as the group mapper writes it (with or without a leading `/`; the group mapper's claim is `CB_AUTH_APPROVER_CLAIM`, default `groups`). A token without it gets no credential for an agent (`login: not a member of the bus's group`) and no console route; take someone out of the bus by taking them out of this group (or out of Keycloak) |
+| `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the directory has its `meta.imported` mark (chapter 7): a missing bucket or mark then refuses every login |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
 | `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; since 0.113.0 a username holds nobody unless it is the person's anchor (until 0.112.0 it held whoever logged in with it); write the anchor line too, since consumers older than 0.111.0 carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
 
 Leave the subject prefixes at their defaults unless you change them on every side.
 
-Start it after NATS, Keycloak and Mattermost's steps 1 to 3 (chapter 5): it needs the
-Mattermost token at its start. It makes the streams, the channel directory's bucket and every
+Start it after NATS and Keycloak: since 0.118.0 (ADR-032) it asks Mattermost nothing and holds
+no Mattermost setting; `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM`, `CB_AUTH_MM_TOKEN_FILE` and
+`CB_AUTH_NAME_BINDING` set refuse its start. Who may log in is decided by Keycloak and the
+channel directory alone: an offboarding disables the identity in Keycloak or removes it from the
+directory's homes, since a person deactivated in Mattermost is no longer refused by the bus. It makes the streams, the channel directory's bucket and every
 agent's consumers itself, and does not start without its JetStream rights. An invalid
 setting stops it at the start with a message naming the variable.
 
@@ -259,14 +261,10 @@ setting stops it at the start with a message naming the variable.
    (chapter 12, *The stats channel*).
 2. **System Console:** *Enable Bot Account Creation* and *Enable Personal Access
    Tokens* on.
-3. **The login service's token:** a personal access token of a dedicated system admin
-   account of its own (a regular user, used by nobody interactively, with MFA), as a
-   file for `CB_AUTH_MM_TOKEN_FILE`. Only an admin's token shows how an account logs
-   in, which the login checks.
-
-   Every token file of this chapter (this one, the bridge bot's and the admin
-   account's below) is mode 0600 (or 0400), owned by the user its service runs as:
-   two of them are system admins.
+3. **The login service holds no Mattermost token** (since 0.118.0, ADR-032): the bridge
+   reads Mattermost, with the admin account's token below. The bridge's admin token file
+   is mode 0600 (or 0400), owned by the user the bridge runs as, as every token file of this
+   chapter.
 4. **The bridge's bot:** a bot account, for example `bus-bridge` (every person's
    `CB_MM_BRIDGE_BOT`), with no role beyond `system_user`, `system_post_all` and
    `system_post_all_public`, a member of the team and of every channel the bridge
@@ -460,8 +458,8 @@ directory, not from Mattermost
 [maintaining it (RT-6.40)](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)).
 Its command line is the login service's own binary, `authd dir`; it logs in with
 Keycloak's device flow on every run, as the person who runs it. Who may run what:
-the administration commands (channels, `offer`, `public`, `planb`, the import, the
-claims, the account index and the stats import) need the directory administrators'
+the administration commands (channels, `offer`, `public`, the import, the
+claims, the account index and `init`) need the directory administrators'
 group (`CB_AUTH_DIRECTORY_ADMIN_GROUP`); `members add` and `members rm` need the
 channel's owner, and only the owner, who needs no group. Do not put owners into the
 administrators' group to let them keep members. Point it at the admin listener with
@@ -470,33 +468,22 @@ administrators' group to let them keep members. Point it at the admin listener w
 `CB_AUTH_KEYCLOAK_CLIENT_ID`, and an extra CA with `CB_AUTHD_DIR_CA_FILE`
 ([every command](../services/auth/README.md#the-directory-from-the-command-line-authd-dir)).
 
-1. **The import, once.** It reads the team's channels and their members from
-   Mattermost and prints a report:
-
-   ```bash
-   authd dir import
-   ```
-
-   Then set `CB_AUTH_DIRECTORY_IMPORTED=true` and restart the login service: from then
-   on a missing or unmarked directory refuses every login instead of falling back to
-   Mattermost.
-2. **Every channel to NATS.** A channel's functions move from Mattermost to NATS one
-   switch at a time, the plan B pieces. Switch on pieces 1 to 13 in every channel
-   the agents use, the lobby included, so that a session runs without a Mattermost
-   bot; the stats channel may get them too, as the development stack does. Each call
-   sets the whole list, the pieces it does not name go off, so always give all of
-   them:
-
-   ```bash
-   authd dir planb payments-dev 1,2,3,4,5,6,7,8,9,10,11,12,13
-   authd dir planb agents 1,2,3,4,5,6,7,8,9,10,11,12,13
-   authd dir planb agents-stats 1,2,3,4,5,6,7,8,9,10,11,12,13
-   ```
-
-   Piece 15 adds the files' ids to a person's post
-   ([people's posts onto NATS (RT-6.42)](arc42/06-runtime-view.md#642-peoples-posts-onto-nats));
-   the development stack switches it on too. Piece 14 has no switch. `authd dir show
-   <channel>` names what is on.
+1. **The directory is the source** (since 0.118.0; `authd dir import` is gone, the import
+   ran once, everywhere, before it). A fresh bucket needs no import: the first login makes
+   its identity, and channels and members are made with the commands below. Mark it
+   once with `authd dir init` (an administrator's; a second call is refused), then set
+   `CB_AUTH_DIRECTORY_IMPORTED=true` and restart the login service: from then on a
+   missing or unmarked directory refuses every login, the guard against a lost bucket. The `binding.mattermost.*`
+   keys the login service once kept in the bucket are no longer read and can be deleted by hand.
+   `authd dir create <home> [--public] --bridge mattermost` makes a home the bridge carries
+   (`--owner` only your own `sub`; the bridge makes the channel).
+2. **Every channel is on NATS.** Plan B is the only plan (ADR-032): a home has no
+   switch, `authd dir planb` and `CB_AUTH_HOMES_PLANB` are gone (set, the login
+   service does not start; the command answers with a usage error), and the
+   directory keeps no list of pieces. A session runs without a Mattermost bot in
+   every home. Until 0.120.0 the login service still writes, for each granted
+   home, the record that names every piece on, so hosts before 0.118.0 keep
+   running without a bot, in any order of updates.
 3. **A person's own homes.** After the import every person may make homes of their own
    ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
    on the console's Homes page (chapter 8) or over the admin API with their own token,
@@ -509,7 +496,6 @@ administrators' group to let them keep members. Point it at the admin listener w
    |---|---|---|
    | `CB_AUTH_HOMES_PER_PERSON` | `3` | homes one person holds; `0` turns making them off, accepting an offer stays |
    | `CB_AUTH_HOMES_RETIRED_TERM` | `720h` | how long a retired home still counts against its owner |
-   | `CB_AUTH_HOMES_PLANB` | none | the plan B pieces a new home starts with: give the same list as step 2, or a person's home needs a bot |
    | `CB_AUTH_HOMES_BRIDGES` | none | the chat products a person may bind a home to (`mattermost`); none: their homes live on NATS |
 
    With `CB_AUTH_CONSOLE_CLIENT_ID` set the admin API takes the console's token on a
@@ -684,19 +670,17 @@ the system's CAs plus your private CA, never the private CA alone: the variable 
 everything the session starts, so uv fetching packages reads it too, and with only
 the private CA in it the first `uv sync` fails at PyPI with `UnknownIssuer`) where the
 console's certificate comes from a private CA, the person's own
-`CB_TRUSTED_HUMANS` and, per project, their `CB_MM_PROJECT_CHANNEL` when it is not
+`CB_TRUSTED_HUMANS` and, per project, their `CB_AGENT_HOMES` when it is not
 the installation's default. `CB_HOST`, which 0.112.0 and 0.113.0 took in place of the
 addresses, refuses the start since 0.114.0: a person who set it removes it and joins
 ([RT-6.49](arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
 `CB_SETTINGS_URL` is read in 0.114.0 for the last time, with a notice at every start;
-0.115.0 removes it. Without a console, twelve values, by hand, out of band:
+0.115.0 removes it. Without a console, ten values, by hand, out of band (a host needs no Mattermost address or team since 0.118.0: it ignores `CB_MM_CHAT_URL` and `CB_MM_TEAM`, which the console keeps serving: the fingerprint covers `CB_MM_CHAT_URL`, and hosts before 0.118.0 read `CB_MM_TEAM`):
 
 | Setting | Value in this guide's example |
 |---|---|
-| `CB_MM_CHAT_URL` | `https://chat.example.test` |
-| `CB_MM_TEAM` | `example-team` |
-| `CB_MM_CHANNEL` | `agents`, the lobby, equal to `CB_AUTH_LOBBY` |
-| `CB_MM_PROJECT_CHANNEL` | their home, `payments-dev` (per project) |
+| `CB_AGENT_LOBBY` | `agents`, the lobby, equal to `CB_AUTH_LOBBY` |
+| `CB_AGENT_HOMES` | their home, `payments-dev` (per project) |
 | `CB_NATS_HOMES` | every channel of their session, `payments-dev,agents` |
 | `CB_NATS_URL` | `tls://nats.example.test:4222` |
 | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
@@ -741,10 +725,10 @@ else of the table above but what the console leaves out.
    | `CB_CONSOLE_SERVE_NATS_URL` | `CB_NATS_URL` | `tls://nats.example.test:4222` |
    | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_RECORDS_URL` | `https://console.example.test` |
    | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | `CB_RECORD_SIGNERS` (served under the form's label `MM_REGISTRAR_KEYS`, so the fingerprint did not change with the rename, #671) | the entry `bridge-keygen` printed |
-   | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` | `https://chat.example.test` |
-   | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` | `example-team` |
-   | `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_MM_CHANNEL` | `agents` |
-   | `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_MM_PROJECT_CHANNEL` | the installation's default home |
+   | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_MM_CHAT_URL` (hosts ignore it since 0.118.0; still served: the fingerprint covers it) | `https://chat.example.test` |
+   | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_MM_TEAM` (hosts ignore it since 0.118.0; still served for hosts before 0.118.0) | `example-team` |
+   | `CB_CONSOLE_SERVE_AGENT_LOBBY` | `CB_AGENT_LOBBY` | `agents` |
+   | `CB_CONSOLE_SERVE_AGENT_HOMES` | `CB_AGENT_HOMES` | the installation's default home |
    | `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_NATS_HOMES` | `payments-dev,agents` |
    | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` | `bus-bridge` |
 
@@ -909,6 +893,108 @@ removed`, a host that ran the old host login before plan B removes them by hand:
 says none is found) or `secret-tool clear service mm-agent-bus-login` (Linux). The new
 service, `choirbus-login`, stays as it is.
 
+### Upgrading to 0.118.0: the core without Mattermost
+
+From 0.118.0 plan B is the only plan ([ADR-032](arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)):
+the login service asks Mattermost nothing, the directory's switches are gone, and only the
+bridge still talks to Mattermost about people. **Keycloak and the directory now decide who
+logs in** (a new required group, step 1), so an offboarding happens in the realm. The release's
+`Needs:` lines are the short form of this list ([which release is out, and what it needs
+(RT-6.30)](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)). Do the
+steps in this order; each says how to check it.
+
+1. **Keycloak: a group for the bus's members, and its mapper** (chapter 3).
+   - Make a group, for example `bus-members`, and put in it everyone who may use the bus:
+     the people whose agents log in, and every console operator.
+   - The group membership mapper (claim `groups`, [chapter 3](#3-keycloak-everything-the-bus-needs-in-one-place))
+     must write it into the access token of **both clients**, the bus's (`agent-bus`) and the
+     console's (`choirbus-console`). A client without the mapper gives no group, and its logins
+     are refused after step 2.
+   - Check: decode a device-login token of a person in the group: `groups` names it.
+2. **The login service** ([its settings](../services/auth/README.md#configuration)):
+   - Set `CB_AUTH_MEMBER_GROUP` to that group, as the mapper writes it (with or without a
+     leading `/`, the same rule as for the approvers' group). **Without it the login service
+     does not start.**
+   - Remove its Mattermost settings: `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM`,
+     `CB_AUTH_MM_TOKEN_FILE`, `CB_AUTH_NAME_BINDING` and `CB_AUTH_HOMES_PLANB` (the list is
+     in [env-names.md](env-names.md)); each, set, refuses the start in one line naming it.
+     The service's Mattermost token is no longer needed; keep the bridge's.
+   - Update it **before the bridge**: it publishes the identity records the bridge now reads.
+   - **Before updating it, check that every person whose agents log in has a home:** an agent's
+     login that is granted no home at all is refused (`login: no home granted; …`) before anything
+     is written. `authd dir ls` shows each home's members; a person with none makes one on the
+     console's Homes page or is added to one.
+   - Check: its log shows the start without a refusal; a person outside the group is refused
+     with `login: not a member of the bus's group`.
+3. **The bridge** (chapter 6):
+   - Set `CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, together with `CB_BRIDGE_MM_BOT_PREFIX` (the bridge
+     refuses to start with the one and not the other). The setting is optional for the start, but
+     the bridge proves which Mattermost account is which person with the token: **without it the
+     bridge starts, warns once and carries every person's post unnamed (`-`)**, so the agents
+     hear no named person.
+   - Its consumer is now `bridge_identity`: the bridge makes it itself at every start, the login
+     service only grants the right (hence the order below). The old `bridge_planb` and
+     `bridge_accounts` consumers are gone and can be deleted by hand.
+   - Update it after the login service and before the console.
+   - Check: a person's post in a home's channel reaches an agent with the person named, not `-`.
+4. **The record key and the settings' fingerprint** (chapter 10, step 4 to 7). Hosts that take
+   their settings from the console check the bridge's signed records against `CB_RECORD_SIGNERS`,
+   which the console serves from `CB_CONSOLE_SERVE_RECORD_SIGNERS`. If your console does not serve
+   the bridge's current key yet (a session's `bus_info.ask_mode.signed` stays `false`, and
+   `bus_info.settings.differs` names `MM_REGISTRAR_KEYS`, the old label of that list):
+   - take the public entry from the bridge's seed (`bridge-keygen`, chapter 6 step 3; the key id
+     in the bridge's log is the check) and set it as `CB_CONSOLE_SERVE_RECORD_SIGNERS`;
+   - the six values that decide whom a session believes include these keys, so the fingerprint
+     changes with them. **Publish both values in DNS** (`_choirbus.<the console's name>`, one
+     `v=cb1 fp=…` record for the old fingerprint, one for the new), change the console, then
+     remove the old record. At most two `v=cb1` records at a time: a third keeps every host that
+     reads the record off the bus. Hosts with a fingerprint set by hand need the old and the new
+     one, comma-separated, before the change.
+   - Check: `bus_info.settings.fingerprint_source` says `dns`, `settings.differs` is empty.
+5. **The console** after the bridge (chapter 8). It keeps serving `CB_MM_CHAT_URL`, `CB_MM_TEAM`,
+   `CB_AGENT_LOBBY` and `CB_MM_BRIDGE_BOT`, so the served settings and the fingerprint
+   do not change by this release.
+   **It must serve `CB_RECORDS_URL`** (the bridge's address): since 0.118.0 a host reads a home's signed
+   records (ask mode, mandate, crown, debug) from the bridge only, and a host without that address reads
+   none, so the ask mode stays unsigned and the crown's mandate off. Check: the console's `/settings/v1`
+   answer holds `CB_RECORDS_URL`, and a session's `bus_info.ask_mode.signed` is `true`.
+6. **The hosts:** update the plugin or the packages as the harness's adapter says
+   ([adapters](../adapters/)); restart the sessions. **Hosts at 0.118.0 together with the login
+   service:** an older host loses the approver flag and the person binding, since the account
+   records are gone. A host before 0.107.0 must not be left: piece 15 (the file ids in a
+   person's post) is on in every home, and such a host reads *every* piece as off
+   ([RT-6.39 step 5](arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)) and drops a post that names
+   file ids. Until 0.120.0 the login service still writes for each home the record that names
+   every piece on, so a host before 0.118.0 keeps running without a bot.
+   - **Remove the host's bot settings before you update it.** A host of 0.118.0 refuses to
+     start when `CB_MM_BOT_TOKEN`, `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME` (or their old
+     spellings, `MM_BOT_TOKEN` and so on) is set with a value: the refusal names the setting
+     and says to remove it ([the list](env-names.md)). Under corral, remove the grant too. The
+     registrar's `MM_REG_SECRET` and `MM_REGISTER_URL` are no longer needed (a session
+     registers no bot), but are still read until the last Mattermost code of the host goes;
+     remove them as well. A host before 0.118.0 keeps its settings and runs on, until 0.120.0
+     (step 2's record). `CB_MM_CHAT_URL` and `CB_MM_TEAM` are **ignored,
+     not refused**: the console keeps serving them, and a host takes no chat address from them; a host
+     set up by hand needs neither. `CB_MM_BRIDGE_BOT` is still read (it names the bot whose copies of the
+     home the host drops).
+   - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
+     next step (`for_person`).
+7. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
+   on the console's Homes page or with `authd dir retire <home> --yes`. They leave every served
+   list, and the bridge archives their channels. Check `authd dir ls`: none left.
+8. **Offboarding changes.** A person deactivated, made a guest or unbound only in Mattermost is
+   no longer refused at the next login. Disable them in Keycloak, or take them out of the member
+   group (step 1) or out of the directory's homes; the [emergency
+   brake](../services/auth/README.md#auth-callout-internalcallout) holds a person by identity. The
+   bridge still refuses to carry the posts of an account it cannot prove, but for up to 24 hours
+   after an offboarding in Keycloak alone it still carries a person's posts under their anchor
+   (RISK-46): disable the Mattermost account too ([the risks](arc42/11-risks-and-technical-debt.md#111-risk-register)).
+
+**What is gone with this release** (nothing to set; a set value of these refuses the start of the
+login service): the directory's `planb` list and `authd dir planb`, `authd dir import` and
+`stats-import`, the Mattermost address, team and token of the login service. `CB_HOST` has been refused
+since 0.114.0. The development stack's seed makes its homes with `authd dir create --bridge mattermost`.
+
 ### Hosts before a bridge that makes readable bots
 
 One exception to that order. From 0.109.0 on, the bridge makes an agent's new bot
@@ -936,15 +1022,10 @@ The channel can then go, in this order:
 1. **Every host runs 0.110.0 or later.** Hosts of 0.108.0 and 0.109.0 still post there.
    Once the channel is gone they only log that, and keep working: their day parts are
    not cut, and their whole session reaches NATS with its last part.
-2. **Import the channel's lines** with `authd dir stats-import` (the admin group, the
-   admin API on;
-   [the STATS history (RT-6.45)](arc42/06-runtime-view.md#645-the-stats-history-a-year-of-stats-and-the-import-from-the-stats-channel)).
-   A second run imports nothing; run it again until it reports nothing truncated.
+2. **Nothing to import any more.** The import (`authd dir stats-import`) is gone with 0.118.0; the lines from before 0.110.0 that lay in the channel are no longer imported.
 3. **Delete the channel** in Mattermost.
 
-The import stays in 0.110.0 and goes in a later release. `CB_MM_STATS_CHANNEL` keeps two
-meanings: `off` switches the counting off on a host, and the login service's import reads
-the channel by that name.
+`CB_MM_STATS_CHANNEL` now has one meaning: `off` switches the counting off on a host.
 
 ### The version pin and its signature check
 

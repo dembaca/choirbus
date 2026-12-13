@@ -1,5 +1,5 @@
-"""RT-6.22 on the shell side: CB_MM_PROJECT_CHANNEL is a list, its first entry
-the home (cb_home_channel, cb_work_channel_id), the others guest channels (the
+"""RT-6.22 on the shell side: CB_AGENT_HOMES is a list, its first entry
+the home (cb_home_channel), the others guest channels (the
 join itself is the MCP server's, RT-6.22). One entry behaves as before."""
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from conftest import CHANNEL, GUEST, PROJECT, ROOT, TEAM
+from conftest import CHANNEL, GUEST, PROJECT, ROOT
 
 STATUS = "cli/choirbus-status.sh"
 STOP = "hooks/stop-inbox-check.sh"
@@ -20,7 +20,7 @@ def _lib(value: str) -> list[str]:
         ["bash", "-c", 'source "$1"; cb_project_channels; cb_home_channel', "_",
          str(ROOT / "cli" / "choirbus-lib.sh")],
         env={"PATH": os.environ["PATH"], "LC_ALL": "C", "LANG": "C",
-             "CB_MM_PROJECT_CHANNEL": value, "CB_MM_CHANNEL": "agents"},
+             "CB_AGENT_HOMES": value, "CB_AGENT_LOBBY": "agents"},
         capture_output=True, text=True, timeout=30)
     assert p.returncode == 0, p.stderr
     return p.stdout.split("\n")
@@ -30,13 +30,6 @@ def test_the_list_names_the_home_first():
     """The same names client.channel_list reads: trimmed, no ~, no repeats."""
     assert _lib(" ~proj-a , guest-b,,proj-a ") == ["proj-a", "guest-b", "proj-a"]
     assert _lib("") == ["agents"]  # no project channel: the lobby is the home
-
-
-def test_the_status_names_the_first_entry(mm, run):
-    """RT-6.6 step 1: the home in the status is the list's first entry."""
-    assert run(STATUS, "working", "x", fd_token=True, CB_MM_PROJECT_CHANNEL="team-a,guest-b",
-               LC_ALL="C", LANG="C").code == 0
-    assert mm.custom_status()["text"].endswith(" · ~team-a")
 
 
 def test_the_lobby_counts_only_what_wakes_there(mm, run):
@@ -62,7 +55,7 @@ def test_the_shell_posts_in_a_guest_channel_by_name(mm, run):
     that does not exist is refused, exit 1, and nothing is posted or joined."""
     mm.members.append({"channel_id": GUEST, "msg_count": 0, "mention_count": 0, "last_viewed_at": 0})
     mm.channels.append({"id": GUEST, "type": "O", "total_msg_count": 0})
-    env = {"CB_MM_PROJECT_CHANNEL": "proj-x", "CB_MM_PROJECT_CHANNEL_ID": PROJECT}
+    env = {"CB_AGENT_HOMES": "proj-x", "CB_MM_PROJECT_CHANNEL_ID": PROJECT}
     r = run(POST, "--channel", "guest-x", "PROGRESS · on it", **env)
     assert r.code == 0, r.stderr
     body = [b for m, p, b in mm.writes if (m, p) == ("POST", "/api/v4/posts")][-1]
@@ -74,27 +67,3 @@ def test_the_shell_posts_in_a_guest_channel_by_name(mm, run):
     r = run(POST, "--channel", "guest-x", "--root", "r" * 26, "hi", **env)
     assert r.code == 2 and "a reply stays in its root's channel" in r.stderr
     assert len(mm.writes) == n
-
-
-def _work_channel_id(mm, **env: str) -> tuple[str, str]:
-    """cb_work_channel_id against the fake server: (stdout, stderr)."""
-    p = subprocess.run(
-        ["bash", "-c", 'source "$1"; cb_work_channel_id', "_", str(ROOT / "cli" / "choirbus-lib.sh")],
-        env={"PATH": os.environ["PATH"], "LC_ALL": "C", "LANG": "C", "CB_MM_CHAT_URL": mm.url,
-             "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_TEAM_ID": TEAM, "CB_MM_CHANNEL": "agents",
-             "CB_MM_PROJECT_CHANNEL": "proj-x"} | env,
-        capture_output=True, text=True, timeout=30)
-    assert p.returncode == 0, p.stderr
-    # Callers read it with $(…), which drops the trailing newline the name path prints.
-    return p.stdout.rstrip("\n"), p.stderr
-
-
-def test_a_project_channel_id_of_another_channel_is_passed_over(mm):
-    """RT-6.6, ADR-002 (one home): an MM_PROJECT_CHANNEL_ID whose channel has
-    another name than the home's resolves the home by its name; the home's own
-    id, or one whose channel cannot be read (fail-open), is kept."""
-    mm.channel_names = {CHANNEL: "ai-agent-bus-dev", PROJECT: "proj-x"}
-    out, err = _work_channel_id(mm, CB_MM_PROJECT_CHANNEL_ID=CHANNEL)
-    assert out == PROJECT and "is ~ai-agent-bus-dev, not ~proj-x" in err
-    assert _work_channel_id(mm, CB_MM_PROJECT_CHANNEL_ID=PROJECT) == (PROJECT, "")
-    assert _work_channel_id(mm, CB_MM_PROJECT_CHANNEL_ID=GUEST)[0] == GUEST  # not readable: kept

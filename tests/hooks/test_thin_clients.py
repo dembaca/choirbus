@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import CHANNEL, PROJECT, ROOT, TEAM
+from conftest import CHANNEL, PROJECT, ROOT, TEAM, MmChat
 from choirbus import compose, hookapi, session_file
 
 POST = "cli/choirbus-post.sh"
@@ -93,11 +93,11 @@ def test_post_with_files(mm, run, tmp_path):
     assert png.read_bytes() in mm.uploads[0]["body"]
     assert posted(mm)["file_ids"] == [mm.uploads[0]["id"], mm.uploads[1]["id"]]
     assert posted(mm)["message"] == "the chart"
+    # An attachment alone in a thread is gone: the root's channel is a Mattermost post's channel, which
+    # no session reads since 0.118.0 (ADR-032): the server refuses it with a 403 (NEEDS_BOT).
     root = "r" * 26
-    assert run(POST, "--root", root, "--file", str(png), "").code == 0  # attachment only, in the thread
-    assert mm.uploads[-1]["channel_id"] == CHANNEL  # the root's channel
-    assert posted(mm)["root_id"] == root and posted(mm)["message"] == ""
-    assert posted(mm)["file_ids"] == [mm.uploads[-1]["id"]]
+    r = run(POST, "--root", root, "--file", str(png), "")
+    assert r.code == 1 and "no session holds one" in r.stderr
     n, u = len(mm.writes), len(mm.uploads)
     key = tmp_path / "id_ed25519.png"
     key.write_text("not an image, a key\n")
@@ -136,8 +136,8 @@ def test_poll_prints_new_posts_oldest_first(mm, run):
     assert {"user_id", "root_id", "create_at", "intent", "fyi", "gated"} <= set(lines[0])
     # The server names the channel it reads: the work channel when none is given.
     assert "polling channel=agents since_ms=1000" in r.stderr
-    assert "polling channel=proj-x " in run(POLL, "--once", CB_MM_PROJECT_CHANNEL="proj-x").stderr
-    r = run(POLL, "--once", "--channel", "proj-x", CB_MM_PROJECT_CHANNEL="proj-x")
+    assert "polling channel=proj-x " in run(POLL, "--once", CB_AGENT_HOMES="proj-x").stderr
+    r = run(POLL, "--once", "--channel", "proj-x", CB_AGENT_HOMES="proj-x")
     assert r.code == 0 and "polling channel=proj-x " in r.stderr
     r = run(POLL, "--once", "--channel", "o" * 26)  # a DM, say: not a channel the bus watches
     assert r.code == 1 and "HTTP 403" in r.stderr
@@ -189,7 +189,7 @@ def server(mm, state: Path, cwd: Path, **env):
     loop = asyncio.new_event_loop()
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()
-    client = compose.client_from_env()  # wrapped as the server does (#255)
+    client = compose.Remembered(MmChat(mm))  # wrapped as the server does (#255)
 
     async def get():
         return client

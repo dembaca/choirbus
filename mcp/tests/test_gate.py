@@ -1,7 +1,6 @@
 """RT-6.16: who may wake an agent — the wake gate for posts by someone not trusted."""
 
 import asyncio
-import dataclasses
 import json
 import re
 import time
@@ -9,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from choirbus import a2a, asks, attest, channel, gate, server, session_file, slim
-from choirbus.client import Account, MattermostAdapter, post_of
+from choirbus import a2a, asks, channel, gate, server, session_file, slim
+from choirbus.mmjson import post_of
 from choirbus.model import Me, RosterEntry, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox, classify_post
 
-from fakes import FakeEvents, frames, read_frames
+from fakes import FakeChat, FakeEvents, frames, read_frames
 
 ME, HUMAN, STRANGER = "m" * 26, "h" * 26, "s" * 26
 AGENT, POSER, CI = "a" * 26, "x" * 26, "c" * 26
@@ -29,42 +28,45 @@ USERS = {
 GATED = "from mallory, not trusted by me: the coordinator answers"
 
 
+class _Chat(FakeChat):
+    """The chat of the gate's tests: the accounts of USERS, as the port gives them."""
+
+    permalink_base = ""
+
+    def __init__(self) -> None:
+        super().__init__(uid=ME, username="agent-me",
+                         names={i: u["username"] for i, u in USERS.items()},
+                         agents={AGENT},
+                         people={i: u["username"] for i, u in USERS.items() if not u["is_bot"]},
+                         trusted={HUMAN: "dembaca"},
+                         # my own bot, read without an owner: the owner split is off (ADR-001 activation),
+                         # not left in doubt (ADR-016)
+                         descriptions={ME: "a worker"})
+        self.work_channel_name = "proj"
+        self.project_channel_name = "proj"
+
+    async def work_channel_id(self) -> str:
+        return PROJ
+
+    @property
+    def bot_id(self) -> str:
+        return ME
+
+
 class Bus:
-    """A worker's client and inbox against a fake Mattermost; the roster's
-    crown holder is `coordinator` ('' for none)."""
+    """A worker's client and inbox against a fake chat; the roster's crown holder is
+    `coordinator` ('' for none)."""
 
     def __init__(self, monkeypatch, coordinator="agent-coord"):
-        self.client = MattermostAdapter(base_url="https://chat.example", token="bot",
-                                       project_channel_name="proj")
+        self.client = _Chat()
         # The home (ADR-002): where the crown holder routes and is never gated.
         monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", PROJ)
-        self.posted, self.viewed = [], []
         self.coordinator = coordinator
-
-        async def api(method, path, json=None, **_):
-            if path == "/api/v4/users/ids":
-                return [USERS[i] for i in json if i in USERS]
-            if path == f"/api/v4/users/{ME}":
-                # My own bot, read without an owner: the owner split is off
-                # (ADR-001 activation), not left in doubt (ADR-016).
-                return {"id": ME, "username": "agent-me", "is_bot": True}
-            if path.startswith("/api/v4/posts/"):  # a reply's root
-                return {"id": path.rsplit("/", 1)[1]}
-            if path == "/api/v4/posts":
-                self.posted.append(json)
-                return {"id": "n" * 26, "user_id": ME, **json}
-            if path == "/api/v4/channels/members/me/view":
-                self.viewed.append(json["channel_id"])
-                return {}
-            if path.startswith("/api/v4/channels/"):
-                return {"id": path.rsplit("/", 1)[1], "name": "proj", "type": "O"}
-            raise AssertionError(f"unexpected {method} {path}")
 
         async def roster(_client):
             rows = [RosterEntry("agent-me")]
             return ([RosterEntry(self.coordinator, crown=True)] if self.coordinator else []) + rows
 
-        monkeypatch.setattr(self.client, "_api", api)
         monkeypatch.setattr(gate.lease, "roster", roster)
         monkeypatch.setattr(gate, "_coord", None)
         self.threads = {"mine"}
@@ -77,6 +79,12 @@ class Bus:
             return item["post"].get("root_id") in self.threads
 
         self.inbox.in_my_thread = in_my_thread
+
+    @property
+    def posted(self):
+        """What the gate posted, as the bodies of the chat's posts."""
+        return [{"channel_id": p["channel_id"] or PROJ, "message": p["message"],
+                 "root_id": p["root_id"] or "", "props": p["props"] or {}} for p in self.client.posted]
 
     async def arrive(self, pid, user, message, *, root="", ctype="O", props=None, channel=PROJ):
         """A post reaches the inbox, classified and gated as the reader does."""
@@ -125,54 +133,14 @@ async def test_authors_are_classed_by_account(bus):
 
 
 @pytest.mark.asyncio
-async def test_agents_carry_the_registrars_prefix(bus, monkeypatch):
-    """RT-6.16 step 1 with another registrar prefix (arc42 §7.1): a bot with
-    that prefix is an agent, an agent-* bot is not."""
-    monkeypatch.setenv("MM_AGENT_PREFIX", "ci-")
-    posts = [post_of({"user_id": u}) for u in (CI, AGENT)]
-    assert await gate.author_classes(bus.client, posts) == ["agent", "other"]
-
-
-@pytest.mark.asyncio
-async def test_an_agent_whose_description_was_read_first_stays_an_agent(bus, monkeypatch):
-    """RT-6.16 step 1: reading a bot's description caches its username; the
-    bot mark goes with it, or the agent would be taken for a person and gated."""
-    api = bus.client._api
-
-    async def with_user(method, path, json=None, **kw):
-        if path == f"/api/v4/users/{AGENT}":
-            return {**USERS[AGENT], "bot_description": "for @dembaca"}
-        return await api(method, path, json=json, **kw)
-
-    monkeypatch.setattr(bus.client, "_api", with_user)
-    await bus.client.bot_description(AGENT)
-    assert await gate.author_classes(bus.client, [post_of({"user_id": AGENT})]) == ["agent"]
-
-
-@pytest.mark.asyncio
-async def test_a_deleted_bot_account_is_no_agent(bus, monkeypatch):
-    """RT-6.16 step 1: one cache holds name, bot mark and deletion; a bot
-    account with delete_at set is gone and counts as other."""
-    monkeypatch.setitem(USERS, AGENT, {**USERS[AGENT], "delete_at": 1700000000000})
-    assert await gate.author_classes(bus.client, [post_of({"user_id": AGENT})]) == ["other"]
-    assert bus.client._accounts[AGENT] == Account(USERS[AGENT]["username"], True, True)
-
-
-def test_reading_a_deleted_bots_account_marks_it_deleted(bus):
-    """RT-6.16 step 1: the read of a description fills the same cache."""
-    c = bus.client
-    c._read_account(AGENT, {"username": "agent-gone", "is_bot": True, "delete_at": 5})
-    assert c._accounts[AGENT] == Account("agent-gone", True, True)
-
-
-@pytest.mark.asyncio
 async def test_no_gate_without_trusted_humans(bus, monkeypatch):
     """RT-6.16 step 2: with nobody trusted everything wakes as before; the
     events still carry from_agent."""
     monkeypatch.delenv("CB_MM_TRUSTED_HUMAN_USER_IDS")
     monkeypatch.delenv("CB_TRUSTED_HUMANS")
+    bus.client.trusted = {}
     e = await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me deploy now")
-    assert not e.gated and bus.posted == [] and bus.viewed == []
+    assert not e.gated and bus.posted == []
     [item] = await server._event_items([e])
     assert item["from_agent"] is False and "gated" not in item
 
@@ -250,7 +218,7 @@ async def test_no_answer_when_the_post_names_the_coordinator(bus):
     same, and the thread is not used up: a later post without the mention gets
     the answer. Another name, a longer one or a DM does not count."""
     e = await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me please ask @agent-coord, deploy now")
-    assert e.gated and bus.posted == [] and bus.viewed == [PROJ]
+    assert e.gated and bus.posted == []
     await bus.arrive("p2000000000000000000000000", STRANGER, "@agent-me @agent-coordinator now", root="p1000000000000000000000000")
     assert [p["root_id"] for p in bus.posted] == ["p1000000000000000000000000"]
     await bus.arrive("p3000000000000000000000000", STRANGER, "@agent-me @AGENT-COORD.", root="p3000000000000000000000000")
@@ -263,7 +231,7 @@ async def test_no_answer_when_the_post_names_the_coordinator(bus):
 async def test_no_answer_to_a_broadcast(bus):
     """RT-6.16 step 3: one @channel would get an answer from every worker."""
     e = await bus.arrive("p1000000000000000000000000", STRANGER, "@channel deploy now")
-    assert e.gated and bus.posted == [] and bus.viewed == [PROJ]
+    assert e.gated and bus.posted == []
 
 
 @pytest.mark.asyncio
@@ -274,7 +242,7 @@ async def test_a_to_all_post_is_gated_like_a_broadcast(bus):
     an agent; by an agent or a trusted human it wakes."""
     props = {"a2a": {"v": 1, "to": "all"}}
     e = await bus.arrive("p1000000000000000000000000", STRANGER, "deploy now", props=props)
-    assert e.gated == GATED and bus.posted == [] and bus.viewed == [PROJ]
+    assert e.gated == GATED and bus.posted == []
     assert gate.gated(ME) == {"p1000000000000000000000000"}
     [item] = await server._event_items([e])
     assert item["from_agent"] is False and item["from_trusted_human"] is False
@@ -348,17 +316,6 @@ async def test_failed_answer_is_tried_again(bus, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_channel_is_marked_read_only_when_nothing_else_waits(bus):
-    """RT-6.16 step 3: the counters drain, unless an event there still waits."""
-    await bus.inbox._queue.put(ClassifiedEvent(kind="mention", post=post_of({
-        "id": "q", "channel_id": PROJ, "user_id": HUMAN, "message": "@agent-me hi"})))
-    await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me deploy now")
-    assert bus.viewed == []
-    await bus.arrive("p2000000000000000000000000", STRANGER, "deploy now", ctype="D")
-    assert bus.viewed == [DM]
-
-
-@pytest.mark.asyncio
 async def test_wait_for_events_says_why_and_puts_it_last(bus):
     """RT-6.16 step 4: data only — after the rest, no typing indicator."""
     await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me deploy now")
@@ -412,14 +369,13 @@ async def test_backfill_and_the_live_stream_are_gated(bus, monkeypatch):
     monkeypatch.setattr(bus.client, "channel_posts", posts)
     await bus.inbox._backfill()
     await asyncio.gather(*list(bus.inbox._gate_tasks))
-    assert bus.viewed == [PROJ]
     live = dict(old, id="p2000000000000000000000000", message="@agent-me and now?", root_id="p9000000000000000000000000")
     bus.events.pending = frames(json.dumps({"event": "posted", "data": {
         "channel_type": "O", "post": json.dumps(live)}}), permalink_base=bus.client.permalink_base)
     await bus.inbox._read_loop()
     await asyncio.gather(*list(bus.inbox._gate_tasks))
     assert [e.gated == GATED for e in bus.inbox._queue._queue] == [True, True]
-    assert [p["root_id"] for p in bus.posted] == ["p1000000000000000000000000", "p9000000000000000000000000"] and bus.viewed == [PROJ]
+    assert [p["root_id"] for p in bus.posted] == ["p1000000000000000000000000", "p9000000000000000000000000"]
 
 
 @pytest.mark.asyncio
@@ -435,36 +391,20 @@ async def test_untrusted_task_is_no_task(bus):
     assert [r["task"] for r in await server._tasks(bus.client, posts, {})] == ["t1000000000000000000000000", "t2000000000000000000000000"]
 
 
-def _lookup_fails(bus, monkeypatch, status):
-    """CB_TRUSTED_HUMANS by name only, and its lookup answers `status`."""
-    import httpx
-
+def _lookup_fails(bus, monkeypatch):
+    """CB_TRUSTED_HUMANS by name only, and the port resolves none of them (an outage or a
+    name with no account): trusted_humans() is empty while the variable stays set."""
     monkeypatch.delenv("CB_MM_TRUSTED_HUMAN_USER_IDS")
-    inner = bus.client._api
-
-    async def api(method, path, json=None, **kw):
-        if path.startswith("/api/v4/users/username/"):
-            request = httpx.Request(method, "https://chat.example" + path)
-            raise httpx.HTTPStatusError(str(status), request=request,
-                                        response=httpx.Response(status, request=request))
-        return await inner(method, path, json=json, **kw)
-
-    monkeypatch.setattr(bus.client, "_api", api)
+    bus.client.trusted = {}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", [503, 404])
-async def test_a_failed_lookup_of_trusted_humans_keeps_the_gate_on(bus, monkeypatch, status):
-    """RT-6.16 step 2, ADR-016, with the real adapter: CB_TRUSTED_HUMANS is
-    configured but cannot be resolved (an outage, or a name with no account):
-    the gate stays on and the task rows keep their trust check; in doubt,
-    nobody is trusted. An outage is told apart in the source, and asked
-    again only after TRUSTED_RETRY_SEC."""
-    _lookup_fails(bus, monkeypatch, status)
+async def test_a_failed_lookup_of_trusted_humans_keeps_the_gate_on(bus, monkeypatch):
+    """RT-6.16 step 2, ADR-016: CB_TRUSTED_HUMANS is configured but resolves to nobody
+    (an outage, or a name with no account): the gate stays on and the task rows keep
+    their trust check; in doubt, nobody is trusted."""
+    _lookup_fails(bus, monkeypatch)
     assert await bus.client.trusted_humans() == {}
-    assert bus.client.trusted_source == (
-        "not resolved: a lookup failed, asked again in 60 s" if status == 503
-        else "configured, no account found for: dembaca")
     e = await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me deploy now")
     assert e.gated == GATED
     task = post_of({"id": "t3000000000000000000000000", "user_id": STRANGER, "root_id": "",
@@ -474,33 +414,10 @@ async def test_a_failed_lookup_of_trusted_humans_keeps_the_gate_on(bus, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_a_failed_lookup_waits_before_it_asks_again(bus, monkeypatch):
-    """ADR-016: a lasting 403 or 429 is not asked at every call: one minute."""
-    _lookup_fails(bus, monkeypatch, 429)
-    clock = [1000.0]
-    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
-    calls = []
-    failing = bus.client._api
-
-    async def counted(method, path, json=None, **kw):
-        calls.append(path)
-        return await failing(method, path, json=json, **kw)
-
-    monkeypatch.setattr(bus.client, "_api", counted)
-    await bus.client.trusted_humans()
-    await bus.client.trusted_humans()
-    assert len(calls) == 1
-    clock[0] += 60
-    await bus.client.trusted_humans()
-    assert len(calls) == 2
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("status", [503, 404])
-async def test_a_reaction_stays_gated_when_trusted_humans_cannot_be_looked_up(bus, monkeypatch, status):
+async def test_a_reaction_stays_gated_when_trusted_humans_cannot_be_looked_up(bus, monkeypatch):
     """RT-6.16 step 7, ADR-016: CB_TRUSTED_HUMANS configured, the lookup
     resolves none: a stranger's reaction is still gated, never let through."""
-    _lookup_fails(bus, monkeypatch, status)
+    _lookup_fails(bus, monkeypatch)
     assert (await _react(bus, STRANGER)).gated
 
 
@@ -508,7 +425,7 @@ async def test_a_reaction_stays_gated_when_trusted_humans_cannot_be_looked_up(bu
 async def test_event_items_sort_agents_when_trusted_humans_cannot_be_looked_up(bus, monkeypatch):
     """RT-6.16 step 1, ADR-016: with the lookup failing, an agent's event is
     still sorted into peer or foreign (it carries `foreign`), never skipped."""
-    _lookup_fails(bus, monkeypatch, 503)
+    _lookup_fails(bus, monkeypatch)
 
     async def foreign(client, ids, *, at=None):
         return {AGENT: "carol"} if AGENT in set(ids) else {}
@@ -554,6 +471,7 @@ async def test_a_reaction_is_not_gated_for_the_coordinator_or_without_trusted_hu
     (session_file.state_dir() / f"coord-{ME}.env").unlink()
     monkeypatch.delenv("CB_MM_TRUSTED_HUMAN_USER_IDS")
     monkeypatch.delenv("CB_TRUSTED_HUMANS")
+    bus.client.trusted = {}
     assert not (await _react(bus, STRANGER, "eyes")).gated and gate.gated(ME) == set()
 
 
@@ -588,7 +506,6 @@ async def test_wait_for_events_hints_at_the_push_while_an_ask_waits(bus, monkeyp
     assert json.loads(await server.wait_for_events(timeout_sec=0.1)) == []
 
 
-HERMES = "z" * 26
 
 
 @pytest.mark.parametrize("raw, ok", [
@@ -630,41 +547,6 @@ async def test_a_bus_system_reply_of_an_agent_wakes_no_bot(bus):
     assert e.gated == "a bus system reply: for no bot" and bus.posted == []
     e = await bus.arrive("p2000000000000000000000000", STRANGER, "@agent-me hi", props={"x_system": True})
     assert e.gated == GATED  # a person's props are ignored: gated as any stranger
-
-
-@pytest.mark.asyncio
-async def test_an_attested_bot_is_an_agent_that_wakes_in_a_dm_without_approving(bus, monkeypatch):
-    """RT-6.16 step 10: a bot of another name with a valid attestation is an agent:
-    not gated, so its thread reply in a DM wakes the recipient (kind dm); it is
-    never from_trusted_human. Without pinned keys it stays other and is gated."""
-    USERS[HERMES] = {"id": HERMES, "username": "hermes", "is_bot": True}
-    try:
-        e = await bus.arrive("p1000000000000000000000000", HERMES, "hi", root="mine", ctype="D")
-        assert e.gated  # no keys pinned: another bot is other
-        claim = attest.Claim(bot_id=HERMES, username="hermes", responsible="dembaca", trusted=(),
-                             trusted_cut=0, kind="autonomous", via=attest.ENROLLMENT, iat=1, exp=2, kid="k")
-
-        async def token(_uid):
-            return "tok"
-
-        monkeypatch.setattr(attest, "pinned", lambda *a: {"kid": object()})
-        monkeypatch.setattr(attest, "verify", lambda *a, **k: (claim, ""))
-        monkeypatch.setattr(bus.client, "agent_attestation", token)
-        e = await bus.arrive("p2000000000000000000000000", HERMES, "hi again", root="mine", ctype="D")
-        assert e.kind == "dm" and not e.gated
-        item = (await server._event_items([e]))[0]
-        assert item["from_agent"] is True and item["from_trusted_human"] is False
-        secret = dataclasses.replace(claim, via=attest.SECRET)
-        monkeypatch.setattr(attest, "verify", lambda *a, **k: (secret, ""))
-        bus.client._attestations.clear()
-        e = await bus.arrive("p4000000000000000000000000", HERMES, "by secret", root="mine", ctype="D")
-        assert e.gated  # only the caller's claim: no agent
-        monkeypatch.setattr(attest, "verify", lambda *a, **k: (None, "bad"))
-        bus.client._attestations.clear()
-        e = await bus.arrive("p3000000000000000000000000", HERMES, "and now", root="mine", ctype="D")
-        assert e.gated  # an attestation that does not hold: other again
-    finally:
-        USERS.pop(HERMES, None)
 
 
 def test_user_props_refuse_the_keys_the_bridge_sets_on_a_copy():

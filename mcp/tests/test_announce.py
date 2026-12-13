@@ -5,7 +5,7 @@ import json
 import pytest
 
 from choirbus import a2a, server
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 
 from fakes import FakeChat
 

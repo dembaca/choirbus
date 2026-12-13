@@ -1,12 +1,12 @@
 """Plan B piece 10 (#244, ADR-014 phase 5, RT-6.13 step 7): permission prompts by DM to the
 responsible human over the bridge.
 
-With `planb.on(10, home)` on, the session sends the prompt to the bridge as a request
+Plan B is the only plan (ADR-032): piece 10 is on, and the session sends the prompt to the bridge as a request
 (`<req>.permission.<agent>`, op `prompt`), makes no Mattermost call for it, and takes the
 verdict only from what the bridge carries on `<bus>.hu.dm.<agent>.<anchor>`: from the very
 person the prompt went to, one of the session's attested trusted anchors who approves, within
 the prompt's 24 h. Without a bridge whose fresh signal names piece 10 the prompt stays in the
-terminal. With the switch off nothing changes (test_permission.py). Against a real nats-server
+terminal. Against a real nats-server
 (CB_TEST_NATS=1) the request goes out and a person's answer comes back on the DM consumer.
 """
 
@@ -18,12 +18,14 @@ import time
 from typing import Any
 
 import pytest
+from fakes import WORK
 from test_nats_port import ME
 from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, until
+from test_planb_piece1 import _record
 from test_planb_piece6 import _att
 from test_planb_piece7 import Carrier, _world
 
-from choirbus import channel, compose, lease, natsbus, permission, planb, requests, server
+from choirbus import channel, compose, lease, natsbus, permission, requests, server, session_file
 from choirbus.nats_port import NatsPort, NatsPortError
 from choirbus.natsbus import Attestation, NatsSettings, PersonMessage
 
@@ -41,6 +43,9 @@ class _Conn:
         self.sent.append((method, params))
 
 
+_REAL_NOTE = permission.note  # the fixture below stubs `permission.note`; the log tests put it back
+
+
 class World:
     def __init__(self, port: NatsPort, inner: Any, fake: Carrier, conn: _Conn) -> None:
         self.port, self.inner, self.fake, self.conn = port, inner, fake, conn
@@ -54,7 +59,7 @@ class World:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> World:
-    port, inner, fake = _world(monkeypatch, on="10")
+    port, inner, fake = _world(monkeypatch)
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     monkeypatch.setattr(server, "_relay", permission.Relay())
@@ -88,28 +93,8 @@ async def _prompted(w: World) -> None:
 
 # --- the switch and the prompt ------------------------------------------------------------------
 
-def test_the_switch_names_piece_10(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
-    assert planb.on(10, "home") is False
-    monkeypatch.setenv(planb.TEST_ENV, "10")
-    assert planb.on(10, "home") is True
+def test_the_bridge_takes_permission_requests() -> None:
     assert "permission" in requests.KINDS
-
-
-async def test_off_the_prompt_takes_the_mattermost_path_and_the_lane_reads_nothing(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.13 step 7: with piece 10 off the session's port says so, and a person's DM the
-    bridge might carry reaches no relay."""
-    port, _inner, _fake = _world(monkeypatch, on="")
-    assert port.piece10() is False
-    got: list[Any] = []
-
-    async def keep(anchor: str, m: PersonMessage) -> None:
-        got.append((anchor, m))
-    port.on_permission = keep
-    await port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, "dembaca", 1, time.time(),
-                                                 PersonMessage("post", ANSWER, "dembaca", text="yes abcde")))
-    assert got == []
 
 
 async def test_on_the_prompt_goes_to_the_bridge_and_mattermost_is_not_called(world: World) -> None:
@@ -212,20 +197,16 @@ async def test_on_anyone_but_the_responsible_human_approves_nothing(world: World
 
 
 async def test_on_a_responsible_human_who_no_longer_approves_approves_nothing(world: World) -> None:
-    """RT-6.42 step 9's rule with piece 4 off: a fresh approver record; with the attestation gone,
-    nobody (fail closed)."""
+    """RT-6.42 step 9's rule with piece 4: with the session's attestation gone, nobody approves
+    (fail closed)."""
     await _prompted(world)
-    world.fake.approvers.clear()
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde"))
-    world.fake.approvers.add("dembaca")
     world.fake.attestations.clear()
     await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde"))
     assert _verdicts(world) == []
-    assert world.notes.count(("verdict refused", "abcde", "not a trusted approver")) == 2
+    assert world.notes.count(("verdict refused", "abcde", "not a trusted approver")) == 1
 
 
 async def test_on_with_piece_4_the_attested_anchor_alone_approves(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(planb.TEST_ENV, "4,10")
     world.fake.approvers.clear()
     await _prompted(world)
     await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="no abcde"))
@@ -314,7 +295,6 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
     """RT-6.13 step 7: the prompt goes on `req.permission.<agent>`, the bridge answers it, and the
     person's `yes <id>` it publishes on `bus.hu.dm.<agent>.<anchor>` arrives on the agent's DM
     consumer and becomes the verdict; no Mattermost call."""
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     name = rig.names["alice"]
@@ -322,15 +302,12 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
         if cname.endswith("_presence"):  # the bridge's signal and the attestation, as manager.go adds them
             cfg = cfg | {"filter_subjects": [*cfg["filter_subjects"], "presence.bridge.home.v1"]}
         await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{cname}", {"stream_name": stream, "config": cfg})
-    await rig.admin.publish("presence.planb.home.v1",
-                            json.dumps({"v": 1, "channel": "home", "pieces": [4, 10]}).encode())
-    await rig.admin.flush()
     from test_planb_piece6 import Recording
     from fakes import FakeRegistrar
     inner = Recording(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
-    port = NatsPort(inner, NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
     monkeypatch.setattr(server, "_get_client", lambda: port)
     monkeypatch.setattr(server, "_relay", permission.Relay())
@@ -349,9 +326,9 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
             {"v": 1, "request": body["request"], "kind": body["kind"], "part": 1, "last": True,
              "result": result}).encode())
     sub = await rig.admin.subscribe(f"req.permission.{name}", cb=bridge)
+    await _record(rig, "alice", {"home": WORK})  # the credential's channel record (piece 1)
     await port.start(rig.logins["alice"], owner="alice")
     try:
-        await until(lambda: planb.on(10, "home"), what="the plan B record naming piece 10")
         bus = port._bus
         assert bus is not None
         monkeypatch.setattr(bus, "attestation_of", lambda agent: _att())
@@ -388,54 +365,12 @@ def test_a_bridge_answer_without_a_post_id_is_refused(world: World, monkeypatch:
 
 # --- the review's fixes ---------------------------------------------------------------------
 
-async def test_on_a_switch_not_read_yet_keeps_the_terminal(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.13 step 7: before plan B's records are read, piece 10 reads off but is not known off:
-    the prompt stays in the terminal, no Mattermost DM."""
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
-    monkeypatch.setattr(planb, "known", lambda: False)
-    await server._permission_request(REQUEST)
-    assert world.requests == [] and world.inner.mm_calls == [] and server._relay.get("abcde") is None
-    assert ("not relayed", "abcde", "plan B switch not read") in world.notes
-
-
-async def test_on_a_switch_seen_on_and_then_off_keeps_the_terminal(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.13 step 7: piece 10 read on once in this session, then off (a stale record): terminal."""
-    assert world.port.piece10() is True
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
-    monkeypatch.setattr(planb, "known", lambda: True)
-    await server._permission_request(REQUEST)
-    assert world.requests == [] and world.inner.mm_calls == []
-    assert ("not relayed", "abcde", "plan B switch not read") in world.notes
-
-
-async def test_on_a_stale_record_never_read_on_keeps_the_terminal(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.13 step 7: the bus holds the home's plan B record naming piece 10, but it went stale
-    (2 h) before this session ever read it on: not known off, so the terminal, no Mattermost DM."""
-    monkeypatch.delenv(planb.TEST_ENV, raising=False)
-    monkeypatch.setattr(planb, "known", lambda: True)
-    bus = world.port._bus
-    assert bus is not None and world.port._piece10_seen is False
-    monkeypatch.setattr(bus, "planb_held", lambda ch: frozenset({10}), raising=False)
-    assert world.port.piece10() is False and world.port.permission_undecided() is True
-    await server._permission_request(REQUEST)
-    assert world.requests == [] and world.inner.mm_calls == []
-    assert ("not relayed", "abcde", "plan B switch not read") in world.notes
-    monkeypatch.setattr(bus, "planb_held", lambda ch: frozenset({4}), raising=False)
-    assert world.port.permission_undecided() is False  # a stale record without piece 10: known off
-
-
 def test_the_bus_holds_a_stale_plan_b_record() -> None:
     """natsbus.planb_held reads the stored record, stale or not; planb_pieces reads it off."""
     bus = natsbus.NatsBus.__new__(natsbus.NatsBus)
     bus._planb = {"home": (3, 0.0, frozenset({10}))}
     bus._planb_prev = {}
     assert bus.planb_held("home") == frozenset({10}) and bus.planb_held("other") == frozenset()
-
-
-async def test_off_and_known_off_the_port_takes_the_old_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    port, _inner, _fake = _world(monkeypatch, on="")
-    monkeypatch.setattr(planb, "known", lambda: True)
-    assert port.piece10() is False and port.permission_undecided() is False
 
 
 async def test_on_a_reply_outside_the_prompts_thread_approves_nothing(world: World) -> None:
@@ -447,3 +382,77 @@ async def test_on_a_reply_outside_the_prompts_thread_approves_nothing(world: Wor
     await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde",
                                                              mm_root=PROMPT))
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "allow"}]
+
+
+# --- the relay log over NATS (RT-6.13 step 6) ---------------------------------------------------
+
+def _log_lines() -> list[dict[str, Any]]:
+    path = permission.log_path()
+    assert path is not None
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+@pytest.fixture
+def real_log(world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> World:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", "b" * 26)
+    session_file.state_dir().mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(permission, "note", _REAL_NOTE)
+    return world
+
+
+async def test_the_relay_over_nats_leaves_one_line_per_step_in_the_real_log(real_log: World) -> None:
+    """RT-6.13 step 6: every step of the NATS relay is a JSON line (time, id, tool, step, reason);
+    none holds the description, the preview or any of the tool's input."""
+    w = real_log
+    secret = REQUEST | {"description": "DESCRIPTION-TEXT",
+                        "input_preview": '{"command": "curl https://internal.example/TOKEN-IN-COMMAND"}'}
+    await server._permission_request(secret)  # request received, dm posted
+    w.refuse = "no single Mattermost account is bound to that person"
+    await server._permission_request(secret | {"request_id": "fghij"})  # request received, posting failed
+    w.refuse = ""
+    await server._permission_answer("mallory", PersonMessage("post", ANSWER, "mallory", text="yes abcde"))
+    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes zzzzz"))
+    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="hello"))
+    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="Yes abcde"))
+    await server._permission_request(secret | {"request_id": "klmno"})
+    await server.permissions_obsolete(w.port)  # closed at turn end
+    write = {"request_id": "pqrst", "tool_name": "Write", "description": "DESCRIPTION-TEXT",
+             "input_preview": '{"file_path": "/r/.env", "content": "PW=x"}'}
+    await server._permission_request(write)  # the Write tool's path and content stay out too
+    rows = [(r["step"], r["id"], r["reason"]) for r in _log_lines()]
+    assert rows == [
+        ("request received", "abcde", ""), ("dm posted", "abcde", "over the bridge"),
+        ("request received", "fghij", ""), ("posting failed", "fghij", "RequestError"),
+        ("verdict refused", "abcde", "not the responsible human"),
+        ("unknown id", "zzzzz", "allow for an id that is not open"),
+        ("not a verdict", "", "a direct message that is no yes or no with an id"),
+        ("verdict sent", "abcde", "allow by dembaca"),
+        ("request received", "klmno", ""), ("dm posted", "klmno", "over the bridge"),
+        ("closed at turn end", "klmno", "answered in the terminal"),
+        ("request received", "pqrst", ""), ("dm posted", "pqrst", "over the bridge"),
+    ]
+    lines = _log_lines()
+    assert {r["tool"] for r in lines} <= {"Bash", "Write", ""} and all(r["t"].endswith("Z") for r in lines)
+    text = permission.log_path().read_text()  # type: ignore[union-attr]
+    for hidden in ("DESCRIPTION-TEXT", "internal.example", "TOKEN-IN-COMMAND", "curl", "/r/.env", "PW=x"):
+        assert hidden not in text
+
+
+async def test_a_verdict_with_no_connection_is_logged_and_an_unwritable_log_breaks_nothing(
+        real_log: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 6: `, no connection` when Claude Code's channel is gone; a log that cannot be
+    written is a warning, never a failed relay."""
+    w = real_log
+    await _prompted(w)
+    w.conn.sent.clear()
+    server._pusher.connection = None
+    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="no abcde"))
+    assert _log_lines()[-1]["reason"] == "deny by dembaca, no connection"
+
+    def broken(*a: Any, **k: Any) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(session_file, "append_private", broken)
+    await server._permission_request(REQUEST | {"request_id": "pqrst"})
+    assert server._relay.get("pqrst") is not None  # the prompt went out all the same

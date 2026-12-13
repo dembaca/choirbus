@@ -1,12 +1,12 @@
 """Fault runs for the agent bus.
 
-This harness measures the bus itself now (`bus.bus_run`): two real
-`choirbus` processes, one posting and one receiving, through the
-Mattermost stub and the proxy. `runner.echo_run` remains the loop that proves
-the harness works where the bus does not run. See `measurands.toml` for what is
-measured and why. `natsrig` runs the same measurement for a home over NATS,
-and `coord` hard-stops the coordinator and measures the take-over (ADR-014
-phase 1).
+This harness measures the bus itself (`natsrig.nats_bus_run`): two real
+`choirbus` processes with their home over NATS, one posting and one receiving,
+through a byte proxy in front of a real nats-server. `runner.echo_run` remains
+the loop that proves the harness works where the bus does not run. See
+`measurands.toml` for what is measured and why. `coord` hard-stops the
+coordinator and measures the take-over (ADR-014 phase 1). Since 0.118.0 the
+server has no Mattermost path, so the rig has no Mattermost transport.
 """
 
 __all__ = ["bus", "cli", "coord", "measurands", "natsrig", "natsserver", "proc", "proxy", "runner"]

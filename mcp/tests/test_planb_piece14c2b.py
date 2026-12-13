@@ -13,7 +13,6 @@ against a real nats-server (the rig of test_planb_piece12.py)."""
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 from pathlib import Path
 from typing import Any
@@ -29,14 +28,13 @@ from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixt
 from test_planb_piece14 import _real
 
 from choirbus import (
-    channel, hookapi, identity, lease, natsbus, nobot, ownpost, server, session_file, unread, watermark,
+    channel, compose, hookapi, identity, lease, natsbus, ownpost, server, session_file, unread, watermark,
 )
 from choirbus import nats_port
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.model import Post, Reaction
 from choirbus.natsbus import PersonEvent, PersonMessage
 
-ALL = ",".join(str(p) for p in range(1, 14))
 HOME_ID = "h" * 26
 
 # What the Mattermost adapter would read or write: none of it for a session without a bot.
@@ -65,22 +63,21 @@ def forbid(inner: Any) -> list[str]:
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
-    nobot.reset()
+    identity.reset()
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.setattr(lease, "_beat_off", "")
     monkeypatch.setattr(lease, "_beat_warned", False)
     yield
-    nobot.reset()
+    identity.reset()
 
 
 class BotLess:
     """test_crown_nats's world with every plan B piece on, decided without a bot: no token, no
     registrar session, every Mattermost call failing (`calls`)."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, pieces: str = ALL) -> None:
-        monkeypatch.setenv("CB_PLANB_TEST", pieces)
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.world = World()
         self.port, self.inner, f = self.world.port, self.world.inner, self.world.fake
         self.fake: FakeNats = f
@@ -100,8 +97,8 @@ class BotLess:
         self.inner.registrar.session = None
         self.inner.token = None
         self.calls = forbid(self.inner)
-        nobot.hold(self.port)
-        assert identity.bot_less(self.port) and identity.key_now(self.port) == NAME_ME
+        identity.settle(self.port)  # the key and the open login asks, as the server's start does
+        assert identity.key_now(self.port) == NAME_ME
         return self
 
 
@@ -207,18 +204,6 @@ async def test_without_a_nats_name_every_route_is_a_503(bl: BotLess, serve: Any)
     assert bl.calls == []
 
 
-async def test_with_a_bot_the_answers_are_as_before(serve: Any) -> None:
-    """The token path is unchanged: no token and no decision is the plain 503, a token 200."""
-    client = HookClient()
-    client.token = None
-    _, h = await serve(client)
-    r = await h.get("/v1/me")
-    assert r.status_code == 503 and r.json() == {"error": "no bus session"}
-    client.token = "t"
-    assert (await h.get("/v1/me")).json()["user_id"] == client.me.id
-    assert hookapi.served(client) and not identity.bot_less(client)
-
-
 async def test_the_opencode_refusal_stays_for_a_session_without_a_bot(
         bl: BotLess, serve: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.18 step 6: the hooks of another OpenCode session are refused before the client."""
@@ -293,26 +278,6 @@ async def test_the_status_and_the_crown_run_without_a_token_where_mirrored(bl: B
     assert bl.calls == []
 
 
-async def test_without_the_mirror_nothing_runs_and_bus_info_says_why(
-        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """RT-6.6 step 13: piece 9 off (or not readable) for a session without a bot: no status,
-    no crown, no heartbeat (each would need Mattermost), logged once, and bus_info names it."""
-    b = await BotLess(monkeypatch, pieces=",".join(str(p) for p in range(1, 14) if p != 9)).ready()
-    with caplog.at_level(logging.WARNING, logger="choirbus.lease"):
-        await lease.set_status(b.port, "working", "proj")  # type: ignore[arg-type]
-        assert await lease.command(b.port, "tick") == ""  # type: ignore[arg-type]
-        await lease.nats_beat(b.port)  # type: ignore[arg-type]
-    assert [r.message for r in caplog.records].count(f"lease: {lease.beat_off()}") == 1
-    assert "not mirrored over NATS" in lease.beat_off()
-    assert lease.presence_shown() is None and b.calls == []
-    monkeypatch.setattr(server, "_get_client", lambda: b.port)
-    import json
-    info = json.loads(await server.bus_info())
-    assert info["bot"] is None and info["no_bot"] == nobot.STATE  # #637: the state, not the refusal
-    assert info["nats_name"] == NAME_ME and info["heartbeat_off"] == lease.beat_off()
-    assert b.calls == []
-
-
 async def test_bus_info_without_a_bot_shows_the_homes_records(bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.25, RT-6.26 step 6, RT-6.31 step 8 (#672): bus_info without a bot shows the ask
     mode, the mandate and the debug categories as the bot path does, each with its why when
@@ -320,8 +285,9 @@ async def test_bus_info_without_a_bot_shows_the_homes_records(bl: BotLess, monke
     import json
     monkeypatch.setattr(server, "_get_client", lambda: bl.port)
     monkeypatch.setattr(server, "_hello", {})  # an earlier test's announce stays in the module
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
     info = json.loads(await server.bus_info())
-    assert info["bot"] is None
+    assert "bot" not in info
     for key in ("ask_mode", "mandate", "debug"):
         assert isinstance(info.get(key), dict) and info[key], (key, info.get(key))
         assert not str(info[key].get("why", "")).startswith("not read"), (key, info[key])
@@ -393,9 +359,14 @@ async def test_the_start_cursor_without_a_bot_is_the_read_mark_of_the_nats_name(
     made: list[dict[str, Any]] = []
     port, inner, _ = make(bus=False)
 
+    async def channel_ids(_timeout: float) -> dict[str, str]:
+        return {"home": WORK}  # the directory's record of the credential (piece 1)
+
     def build(*a: Any, **kw: Any) -> FakeNats:
         made.append(kw)
-        return FakeNats(port, name=name)
+        bus = FakeNats(port, name=name)
+        bus.wait_channel_ids = channel_ids  # type: ignore[attr-defined]
+        return bus
 
     login = FakeLogin()
     name = port._name_before(login, "alice")
@@ -405,13 +376,11 @@ async def test_the_start_cursor_without_a_bot_is_the_read_mark_of_the_nats_name(
     inner.token = None
     port.bot_deferred = True
     monkeypatch.setattr(nats_port, "NatsBus", build)
-    monkeypatch.setattr(lease, "_nats_link", None)
     await port.start(login, owner="alice")
     try:
         assert made[0]["since"] == {"home": (7, 5_000)}
     finally:
         await port.stop()
-        lease.use_nats_link(None)
 
 
 async def test_the_bye_without_a_bot_goes_over_nats(bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -435,23 +404,6 @@ async def test_the_bye_without_a_bot_goes_over_nats(bl: BotLess, monkeypatch: py
     monkeypatch.setattr(bl.inner, "shutdown_sync", lambda: "no session", raising=False)
     server._cleanup_on_exit()
     assert seen == [NAME_ME] and bl.calls == []
-
-
-async def test_no_bye_over_nats_with_a_bot(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With a bot the exit handler's bye_sync posts, as before: nothing at the shutdown."""
-    port, _, _ = make()
-    posted: list[Post] = []
-
-    async def bye(*_a: Any) -> str:
-        posted.append(None)  # type: ignore[arg-type]
-        return "BYE posted"
-
-    monkeypatch.setattr(ownpost, "bye", bye)
-    monkeypatch.setattr(server, "_client", port)
-    monkeypatch.setattr(server, "_exit_handled", False)
-    monkeypatch.setattr(server, "_nats_bye_tried", False)
-    await server._bye_on_nats()
-    assert posted == []
 
 
 async def test_a_signal_without_a_bot_says_bye_over_nats(bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -505,11 +457,9 @@ async def test_real_nats_a_session_without_a_bot_has_a_hook_api(
     piece 14c-2c), the hook API answers /v1/me with the NATS name and takes the
     presence; a wrong key is a 401."""
     monkeypatch.setenv("CB_NATS_HOMES", "home guest lobby")
-    monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     port, inner = await _real(rig, monkeypatch, tmp_path, {c: list(range(1, 14)) for c in ("home", "guest", "lobby")})
     try:
-        assert await nobot.decide(port, timeout=10) == "" and nobot.held()
-        assert identity.bot_less(port)
+        identity.settle(port)
         a, h = await serve(port)
         me = await h.get("/v1/me")
         assert me.status_code == 200, me.text
@@ -554,14 +504,11 @@ async def test_a_name_that_goes_mid_route_is_a_503_never_a_stale_bot_id(
 async def test_the_counters_of_a_session_without_a_bot_are_keyed_by_its_name(
         bl: BotLess, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.9, RT-6.2 step 9 (review of #342): a stale CB_MM_BOT_USER_ID must not key the counters of
-    a session decided without a bot; before the decision, and with a bot, the env still comes first."""
+    a session without a bot (no session has one, ADR-032)."""
     from choirbus import stats
 
     monkeypatch.setenv("CB_MM_BOT_USER_ID", "u" * 26)
-    assert stats.bot_id() == NAME_ME  # held without a bot: the name nobot.hold set
-    nobot.reset()  # no decision (the key stays set): as before, the env first
-    stats.set_user(NAME_ME)
-    assert stats.bot_id() == "u" * 26
+    assert stats.bot_id() == NAME_ME  # the name identity.settle set
 
 
 def _person_post(port: Any, mm_id: str, at_ms: int) -> PostEvent:

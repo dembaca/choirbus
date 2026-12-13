@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from choirbus import client as client_mod
+from choirbus import mmjson as client_mod
 from choirbus import model, server
 from choirbus.websocket_inbox import ClassifiedEvent
 

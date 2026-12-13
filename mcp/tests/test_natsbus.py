@@ -25,7 +25,7 @@ import pytest
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError
 
-from choirbus import a2a, natsbus, planb
+from choirbus import a2a, natsbus
 from choirbus.login import NKey
 from choirbus.natsbus import (
     Event,
@@ -2769,53 +2769,6 @@ async def test_one_server_tells_a_notice() -> None:
     assert bus.notice_teller("missing") == bus.name
 
 
-def test_a_told_notice_survives_a_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.34: the consumer replays the last record per subject, so a restarted
-    server needs to know what it already told - per kind and id, so one copy does
-    not hide another."""
-    from choirbus import nats_port
-
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    now = int(time.time())
-    assert nats_port._notice_told("bot-1", "session:s1") == 0.0
-    nats_port._notice_mark("bot-1", "session:s1", now - 5)
-    assert nats_port._notice_told("bot-1", "session:s1") == now - 5
-    assert nats_port._notice_told("bot-1", "session:s2") == 0.0  # another id
-    nats_port._notice_mark("bot-1", "host_key:UA-1", now - 4)
-    assert nats_port._notice_told("bot-1", "session:s1") == now - 5  # kept, not replaced
-    assert nats_port._notice_told("bot-2", "session:s1") == 0.0  # per bot
-    # A future iat is capped at now: a skewed mark must not silence later records.
-    nats_port._notice_mark("bot-1", "session:s3", time.time() + 10_000)
-    assert nats_port._notice_told("bot-1", "session:s3") <= time.time() + 1
-
-
-def test_the_same_copy_is_one_dm() -> None:
-    """RT-6.34: (kind, id, verdict) is one DM within the block, and not after it."""
-    from choirbus import nats_port
-
-    seen: dict[tuple[str, str, str], float] = {}
-    key = ("session", "s1", "copied")
-    assert not nats_port._notice_repeat(seen, key, 100.0)
-    seen[key] = 100.0
-    assert nats_port._notice_repeat(seen, key, 100.0 + 29 * 60)
-    assert not nats_port._notice_repeat(seen, key, 100.0 + 30 * 60)
-    assert not nats_port._notice_repeat(seen, ("session", "s2", "copied"), 101.0)
-
-
-def test_the_told_marks_are_capped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A long-lived server must not grow its told marks without bound."""
-    from choirbus import nats_port
-
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    now = int(time.time())
-    for i in range(nats_port.NOTICE_KEY_MAX + 10):
-        nats_port._notice_mark("bot-1", f"session:s{i}", now - 1000 + i)
-    marks = nats_port._notice_read("bot-1")
-    assert len(marks) == nats_port.NOTICE_KEY_MAX
-    assert "session:s0" not in marks  # the oldest evicted
-    assert f"session:s{nats_port.NOTICE_KEY_MAX + 9}" in marks
-
-
 def test_a_session_part_is_validated_by_the_bus() -> None:
     """#163, RT-6.36: a part that is not 26 lower-case base32 characters is refused at start."""
     with pytest.raises(ValueError):
@@ -3050,15 +3003,10 @@ async def _planb_rec(bus: NatsBus, ch: str, seq: int, t: float, body: bytes, cse
 async def test_a_plan_b_record_switches_its_pieces_on_for_a_granted_channel() -> None:
     """RT-6.39 step 5: the record of a channel the bus has is read; one it has not gives nothing."""
     bus, _ = _unit_bus()
-    planb.attach(bus.planb_pieces)
-    try:
-        await _planb_rec(bus, "home", 1, T0, _planb_body())
-        await _planb_rec(bus, "elsewhere", 2, T0, _planb_body("elsewhere"))
-        assert planb.on(1, "home") and planb.on(3, "home") and not planb.on(2, "home")
-        assert not planb.on(1, "elsewhere")
-    finally:
-        planb.detach(bus.planb_pieces)
-    assert not planb.on(1, "home")
+    await _planb_rec(bus, "home", 1, T0, _planb_body())
+    await _planb_rec(bus, "elsewhere", 2, T0, _planb_body("elsewhere"))
+    assert bus.planb_pieces("home") == frozenset({1, 3})
+    assert bus.planb_pieces("elsewhere") == frozenset()
 
 
 @pytest.mark.parametrize("body", [
@@ -3302,8 +3250,8 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
 
 # --- #274: names without a prefix, and the reserved tokens (RT-6.36 step 8) ----------------------
 
-RESERVED = ("account", "accounts", "ask", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
-            "copied", "crown", "deliver", "directory", "dm", "hu", "import", "mattermost", "member",
+RESERVED = ("account", "accounts", "anchor", "ask", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
+            "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "mattermost", "member",
             "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x")
 
 

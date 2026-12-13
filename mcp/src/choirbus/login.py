@@ -60,7 +60,7 @@ from urllib.parse import SplitResult, unquote_plus, urlsplit
 import httpx
 import nkeys
 
-from . import keystore, owners, session_file
+from . import keystore, owners, session_file, startstage
 from .config import env
 from .sandbox import corral_sandbox
 
@@ -117,16 +117,15 @@ def shared_key() -> bool:
 def botless_expected(environ: Mapping[str, str] | None = None) -> bool:
     """Whether this session may run without a Mattermost bot, read from its settings alone,
     before any login: no bot token handed in, and its home, every guest channel and the lobby
-    listed in CB_NATS_HOMES (the pre-filter of nobot.deferrable; the decision itself needs the
-    login and comes later, nobot.decide)."""
+    listed in CB_NATS_HOMES (compose.all_channels_listed; being on the bus takes the login)."""
     from . import compose
 
     if env("CB_MM_BOT_TOKEN", environ=environ).strip():
         return False
-    # CB_MM_PROJECT_CHANNEL as client.channel_list reads it (comma-separated, a leading ~
+    # CB_AGENT_HOMES as client.channel_list reads it (comma-separated, a leading ~
     # dropped; the adapter is the composition root's alone, test_adapter_boundary)
-    project = (n.strip().lstrip("~").strip() for n in env("CB_MM_PROJECT_CHANNEL", environ=environ).split(","))
-    chans = [*(n for n in project if n), env("CB_MM_CHANNEL", "agents", environ=environ).strip().lstrip("~")]
+    project = (n.strip().lstrip("~").strip() for n in env("CB_AGENT_HOMES", environ=environ).split(","))
+    chans = [*(n for n in project if n), env("CB_AGENT_LOBBY", "agents", environ=environ).strip().lstrip("~")]
     names = [c.lower() for c in chans if c]
     listed = compose.nats_homes_from_env(environ)
     return bool(names) and all(c in listed for c in names)
@@ -173,11 +172,6 @@ class WrongHuman(LoginError):
 
 class NotifyError(LoginError):
     """The approval link could not be delivered to the human."""
-
-
-class NoBot(NotifyError):
-    """No Mattermost bot in this session: the DM is not a way to the human just now, and its
-    absence is no failure (the approval is the machine's, piece 14c-3, #427)."""
 
 
 class CoolingDown(LoginError):
@@ -304,10 +298,14 @@ def default_store() -> keystore.KeyStore:
 
 def settings_from_env() -> Settings | None:
     """The settings, or None when the login is off. Both variables unset: off,
-    silently. One without the other, or a wrong value: off, with the reason in
-    the log."""
+    with a warning. One without the other, or a wrong value: off, with the reason in
+    the log. Each reason is also a failed start stage the person is told (#825)."""
     issuer, client = env("CB_LOGIN_ISSUER").strip(), env("CB_LOGIN_CLIENT_ID").strip()
     if not issuer and not client:
+        log.warning("login is off: CB_LOGIN_ISSUER and CB_LOGIN_CLIENT_ID are not set (the console "
+                    "serves them once a join URL is in place)")
+        startstage.report("login", "no login is set up: the issuer and client id are not set",
+                          "join a console: /choirbus:join (a join URL from the console's Add agent)")
         return None
     try:
         if not issuer or not client:
@@ -318,7 +316,10 @@ def settings_from_env() -> Settings | None:
             raise ConfigError(f"{NKEY_ENV} must be one of: {', '.join(NKEY_STORES)}")
     except ConfigError as exc:
         log.error("login is off: %s", exc)
+        startstage.report("login", f"the login is off: {exc}",
+                          "correct the login settings as the text says, then restart the session")
         return None
+    startstage.clear("login")  # a set-up login: an earlier refusal of its settings is over
     return Settings(issuer=issuer.rstrip("/"), client_id=client, nkey_store=store)
 
 
@@ -345,9 +346,8 @@ class Notifier(Protocol):
         """At the start of the login: settle an ask an earlier session left open."""
         ...
 
-    async def waiting(self, grant: DeviceGrant) -> str | None:
-        """The approval link and code to the human, in a DM only; the ask in the home. Raises NotifyError.
-        "approval" when the responsible human was asked by DM (RT-6.34 step 9's `by`), else None."""
+    async def waiting(self, grant: DeviceGrant) -> None:
+        """The approval link and code to the human, at this machine. Raises NotifyError."""
         ...
 
     async def settled(self, outcome: str) -> None:
@@ -365,8 +365,8 @@ class LoginState:
 
     `state` is one of `token` (the last token request gave a token; never called `on_bus`, which is
     `bus_info`'s word for the whole session, a home granted and the bus up), `waiting` (a grant waits;
-    `by` is "link" for the device link at this machine or "approval" when the responsible human
-    was asked by DM; `left` its seconds, `link` and `code` only when they pass `pending_line`'s
+    `by` is "link": the device link at this machine (the DM that once made it "approval" is gone, 0.118.0);
+    `left` its seconds, `link` and `code` only when they pass `pending_line`'s
     check), `cooling` (no approval before `again_in` s; `why` one of COOLDOWN_WHY, `declines` in a
     row), `error` (the last failure), `starting` (a request is under way, or none ended yet) or
     `none` (no login in this session, `describe(None)`). `error` is the exception behind a
@@ -448,7 +448,7 @@ class Login:
         # wait. `_shown` keeps the line to once per login.
         self._pending: DeviceGrant | None = None
         self._pending_until = 0.0
-        self._pending_by = ""  # "link" or "approval": how the human was told (RT-6.34 step 9)
+        self._pending_by = ""  # "link": how the human was told (RT-6.34 step 9)
         self._shown = False
         # RT-6.34 step 9: what the last token request ended in, for `state()`.
         self._ok = False
@@ -757,13 +757,11 @@ class Login:
         outcome = "failed"
         try:
             try:
-                by = await self._notifier.waiting(grant)
+                await self._notifier.waiting(grant)
             except NotifyError:
                 raise
             except Exception as exc:  # noqa: BLE001 - nothing was delivered: fail closed
                 raise NotifyError(f"the approval link was not delivered ({type(exc).__name__})") from None
-            # RT-6.34 step 9: asked by DM, the human approves from there; else the link at this machine.
-            self._pending_by = "approval" if by == "approval" else "link"
             outcome = await self._poll(endpoints["token_endpoint"], device_code, interval, deadline, human)
         except ApprovalDenied as exc:
             outcome = "denied"
@@ -1045,6 +1043,7 @@ class Login:
             # Warning: Claude Code's MCP log keeps warnings and errors, and the login coming
             # up is exactly what the human waits for (#427).
             log.warning("login: ready")
+            startstage.clear("login")
         except asyncio.CancelledError:
             raise
         except LoginError as exc:
@@ -1430,7 +1429,6 @@ _REASONS = {
 }
 _WAITING = {
     "link": "waiting for the device login: the link and the code are at this machine",
-    "approval": "waiting for the responsible human's approval: the link went to them by direct message",
 }
 
 
@@ -1530,14 +1528,15 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
     settings = settings_from_env()
     if settings is None:
         return None
-    from . import nobot
-    from .login_notice import Combined, DMNotifier, Shown
+    for stage in startstage.STAGES:  # the same refusal three times in 5 minutes: no new try (#825)
+        if stage != "home" and (stop := startstage.stopped(stage)):
+            log.warning("login not started: %s: %s", stage, stop)
+            startstage.note_stop(stage, f"login not started: {stop}")
+            return None
+    from .login_notice import Shown
 
-    shown = Shown(settings.issuer)
-    # The DM and its ask stay while a bot is there or not yet decided (RT-6.34); a session
-    # that decided to hold no bot (piece 14a, `nobot.held`) has neither - the owner's
-    # decision is the approval at this machine only once no agent has a bot (piece 14c-3).
-    notifier = shown if nobot.held() else Combined(shown, DMNotifier(get_client, owners.responsible_human))
+    # The approval is at this machine only: no DM and no ask in the home (RT-6.34, ADR-032).
+    notifier = Shown(settings.issuer)
     # Outside corral an earlier version's token and key move over once (#154);
     # under corral the host's state directory is not reachable.
     _current = Login(settings, store=default_store(), notifier=notifier, migrate=not corral_sandbox())

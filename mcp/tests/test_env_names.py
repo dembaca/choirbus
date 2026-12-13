@@ -83,17 +83,16 @@ def test_empty_counts_as_set_both_ways(monkeypatch):
 
 
 def test_an_unexpanded_placeholder_counts_as_unset(monkeypatch, caplog):
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL", "${CB_MM_PROJECT_CHANNEL}")
-    assert config.lookup("CB_MM_PROJECT_CHANNEL") is None and config.env("CB_MM_PROJECT_CHANNEL") == ""
+    monkeypatch.setenv("CB_AGENT_HOMES", "${CB_AGENT_HOMES}")
+    assert config.lookup("CB_AGENT_HOMES") is None and config.env("CB_AGENT_HOMES") == ""
     config.check()
     monkeypatch.setenv("MM_PROJECT_CHANNEL", "proj")
     with pytest.raises(config.EnvRefused):  # the placeholder is no value: the old name stands alone
-        config.env("CB_MM_PROJECT_CHANNEL")
+        config.env("CB_AGENT_HOMES")
 
 
 @pytest.mark.parametrize(("new", "old", "alias"), [
     ("CB_MM_CHAT_URL", "MM_CHAT_URL", "MATTERMOST_URL"),
-    ("CB_MM_BOT_TOKEN", "MM_BOT_TOKEN", "MATTERMOST_TOKEN"),
 ])
 def test_three_names_of_one_setting(monkeypatch, caplog, new, old, alias):
     monkeypatch.setenv(alias, SECRET)
@@ -285,7 +284,9 @@ KEYS_A, KEYS_B = "kid1.AAAA", "kid2.BBBB"
 def test_record_signers_is_the_new_name_of_the_registrar_keys():
     assert config.spellings("CB_RECORD_SIGNERS") == ("CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS")
     assert config.NEW_NAME["MM_REGISTRAR_KEYS"] == "CB_RECORD_SIGNERS"
-    assert config.GRACE == frozenset() and config.REMOVED_SINCE == {"CB_RECORD_SIGNERS": "0.114.0"}
+    assert config.REMOVED_SINCE == {"CB_RECORD_SIGNERS": "0.114.0"}
+    # #815: the home list and the lobby are renamed with a grace release, until 0.120.0
+    assert config.GRACE == frozenset({"CB_AGENT_HOMES", "CB_AGENT_LOBBY"}) and config.GRACE_UNTIL == "0.120.0"
 
 
 def test_the_new_name_alone_is_read_without_a_word(monkeypatch, caplog):
@@ -393,8 +394,8 @@ def test_the_session_file_holds_both_names_and_reads_either(monkeypatch):
     data = session_file.parse(path)
     for new, value in (("CB_MM_CHAT_URL", info.url), ("CB_MM_BOT_TOKEN", SECRET),
                        ("CB_MM_BOT_USERNAME", "agent-proj"), ("CB_MM_BOT_USER_ID", "u" * 26),
-                       ("CB_MM_TEAM", "agents"), ("CB_MM_CHANNEL", "lobby"),
-                       ("CB_MM_PROJECT_CHANNEL", "home"), ("CB_SESSION_PID", str(os.getppid()))):
+                       ("CB_MM_TEAM", "agents"), ("CB_AGENT_LOBBY", "lobby"),
+                       ("CB_AGENT_HOMES", "home"), ("CB_SESSION_PID", str(os.getppid()))):
         for name in config.spellings(new):
             assert data[name] == value, name
     assert "MATTERMOST_URL" in data and "MATTERMOST_TOKEN" in data
@@ -448,10 +449,67 @@ def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
 def test_put_sets_the_new_name_and_drop_covers_every_name():
     """put: a child of this version reads the new name only, and an old one left
     beside it would disagree with it."""
-    env = {"MM_BOT_TOKEN": "stale", "MATTERMOST_TOKEN": "stale"}
-    config.put("CB_MM_BOT_TOKEN", SECRET, env)
-    assert env == {"CB_MM_BOT_TOKEN": SECRET}
+    # (not the bot token: set with a value it refuses the start since 0.118.0, ADR-032)
+    env = {"MM_CHAT_URL": "stale", "MATTERMOST_URL": "stale"}
+    config.put("CB_MM_CHAT_URL", SECRET, env)
+    assert env == {"CB_MM_CHAT_URL": SECRET}
     config.check(env)
-    env |= config.both("CB_MM_BOT_TOKEN", SECRET)
-    config.drop("MM_BOT_TOKEN", env)
+    env |= config.both("CB_MM_CHAT_URL", SECRET)
+    config.drop("MM_CHAT_URL", env)
     assert env == {}
+
+
+# --- #815: the home list and the lobby, renamed in 0.118.0, their CB_MM_ names read until 0.120.0 --
+
+@pytest.mark.parametrize(("new", "old", "refused"), [
+    ("CB_AGENT_HOMES", "CB_MM_PROJECT_CHANNEL", "MM_PROJECT_CHANNEL"),
+    ("CB_AGENT_LOBBY", "CB_MM_CHANNEL", "MM_CHANNEL"),
+])
+def test_the_renamed_home_list_and_lobby_keep_their_cb_mm_names_until_0_120_0(monkeypatch, caplog, new, old, refused):
+    monkeypatch.setattr(config, "_warned", set())
+    assert config.spellings(new) == (new, old, refused)
+    monkeypatch.setenv(old, "secret-name")
+    with caplog.at_level("WARNING"):
+        assert config.env(new) == "secret-name"   # the old name alone is read, with a notice
+    assert f"{old} is read only until 0.120.0, which refuses it: set {new} instead" in caplog.text
+    assert "secret-name" not in caplog.text
+    config.check()
+    monkeypatch.setenv(new, "other")
+    with pytest.raises(config.EnvConflict, match="are set to different values"):
+        config.env(new)
+    monkeypatch.setenv(new, "secret-name")        # equal: passes, with a notice that the old one can go
+    monkeypatch.setattr(config, "_warned", set())
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        assert config.env(new) == "secret-name"
+    assert f"{old} is read only until 0.120.0 and holds the same value as {new}" in caplog.text
+    # the `MM_` spelling was refused before the grace and stays so
+    monkeypatch.delenv(old)
+    monkeypatch.delenv(new)
+    monkeypatch.setenv(refused, "x")
+    with pytest.raises(config.EnvRefused, match=f"{refused} is no longer read since 0.106.0; set {new} instead"):
+        config.env(new)
+    assert config.known(old) and old in config.NEW_NAME
+
+
+def test_an_mm_spelling_beside_the_new_name_is_no_grace_in_python_either(monkeypatch, caplog):
+    """#815: as the shell says it: the `MM_` spelling is no longer read since 0.106.0, the grace covers
+    only the `CB_MM_` names."""
+    monkeypatch.setattr(config, "_warned", set())
+    monkeypatch.setenv("CB_AGENT_LOBBY", "lobby")
+    monkeypatch.setenv("MM_CHANNEL", "lobby")
+    with caplog.at_level("WARNING"):
+        assert config.env("CB_AGENT_LOBBY") == "lobby"
+    assert "MM_CHANNEL is no longer read since 0.106.0 and holds the same value as CB_AGENT_LOBBY" in caplog.text
+    assert "read only until" not in caplog.text
+
+
+@pytest.mark.parametrize("old", ["MM_BOT_TOKEN", "MATTERMOST_TOKEN", "MM_BOT_USER_ID", "MM_BOT_USERNAME"])
+def test_an_old_bot_name_alone_is_to_be_removed(monkeypatch, old):
+    """#831 (ADR-032): the bot's settings are gone, so an old name of one set alone says to
+    remove it, not to set the new name (which refuses the start too)."""
+    monkeypatch.setenv(old, SECRET)
+    with pytest.raises(config.EnvRefused) as exc:
+        config.check()
+    assert f"{old} is no longer read" in str(exc.value) and "remove it" in str(exc.value)
+    assert "instead" not in str(exc.value) and SECRET not in str(exc.value)

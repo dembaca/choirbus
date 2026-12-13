@@ -57,8 +57,8 @@ _source: Callable[[], tuple[str, overhead.Fixed | None]] | None = None
 
 def channel() -> str:
     """CB_MM_STATS_CHANNEL, default agents-stats; "" when switched off. Only the switch here:
-    nothing is posted to or read from that channel (#542); the login service's STATS import
-    reads it by this name (RT-6.45)."""
+    nothing is posted to or read from that channel (#542), and no login service imports from it
+    any more (RT-6.45)."""
     # Empty switches the statistics off: set-but-empty is not unset (docs/env-names.md).
     got = config.lookup("CB_MM_STATS_CHANNEL")
     name = (DEFAULT_CHANNEL if got is None else got).strip().lstrip("~")
@@ -103,17 +103,13 @@ def harness(name: str | None = None) -> str:
 
 
 def _me() -> str:
-    """The key of the counters: the env's bot id, but for a session decided without a bot the
-    name nobot.hold set (a stale CB_MM_BOT_USER_ID must not key its counters, review of #342)."""
-    from . import nobot  # nobot sets the user: imported late
-
-    if _uid and nobot.held():
-        return _uid
-    return config.env("CB_MM_BOT_USER_ID") or _uid
+    """The key of the counters: the session's NATS name, which identity.settle set (no session
+    has a Mattermost bot, so a stale CB_MM_BOT_USER_ID keys nothing, review of #342)."""
+    return _uid
 
 
 def bot_id() -> str:
-    """The bot's user id, '' when none is known yet."""
+    """The key of the counters, '' when none is known yet."""
     return _me()
 
 

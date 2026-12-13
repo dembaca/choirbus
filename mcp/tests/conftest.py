@@ -76,6 +76,16 @@ def _no_harness_session(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _forget_the_no_bot_decision():
+    """A test that decides its session runs without a bot (`identity.settle`) must not make the
+    next one bot-less: the decision is process-wide state."""
+    yield
+    from choirbus import identity
+
+    identity.reset()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_bus_env(monkeypatch, tmp_path, request):
     """Start every test from a clean bus environment and a private state dir."""
     for name in _BUS_ENV:
@@ -139,10 +149,15 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_hostjoin, "_state", _hostjoin.State())
 
     monkeypatch.setattr(_hostsettings, "_state", _hostsettings.State())
+    monkeypatch.setattr(_hostsettings, "LOOKUP_PAUSES", (0.0, 0.0))  # no waiting between tries
+    # What failed at this start (#825): none, and its file lies in the test's own state dir.
+    from choirbus import startstage as _startstage
+
+    monkeypatch.setattr(_startstage, "_entries", {})
+    monkeypatch.setattr(_startstage, "_notes", [])  # a stop noted by an earlier test is not this one's
     # The NATS link tag a started port registers for the status (RT-6.37).
     from choirbus import lease as _lease
 
-    monkeypatch.setattr(_lease, "_nats_link", None)
     # The home over NATS and its NATS side that compose registers (RT-6.38).
     monkeypatch.setattr(_lease, "_nats_home", "")
     monkeypatch.setattr(_lease, "_nats_source", None)
@@ -172,7 +187,42 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_lease, "_stepped_aside", set())
     # Plan B piece 9: the status the presence states, and the warning about piece 2.
     monkeypatch.setattr(_lease, "_shown", None)
-    monkeypatch.setattr(_lease, "_mirror_warned", set())
+    # The status is shown by the bridge in every home (ADR-032, #831): the chat fake of the test
+    # shows what the presence states, as the bridge would.
+    import fakes
+    monkeypatch.setattr(fakes, "ACTIVE", None)
+    real_mirrored = _lease.status_mirrored
+    fakes.REAL_MIRRORED = real_mirrored
+
+    def mirrored(name):
+        # With a NATS side the real rule; a test with only the chat fake has the fake show it.
+        return real_mirrored(name) if _lease._nats_source is not None else fakes.ACTIVE is not None
+
+    monkeypatch.setattr(_lease, "status_mirrored", mirrored)
+    real_show = _lease._show_by_bridge
+
+    def show(shown):
+        real_show(shown)
+        if fakes.ACTIVE is not None:
+            fakes.ACTIVE._shown_by_the_bridge(shown)
+
+    monkeypatch.setattr(_lease, "_show_by_bridge", show)
+
+    # The header line goes to the bridge in every home, which writes it (RT-6.6 step 7): a test
+    # with no NATS side of its own has the chat fake take it.
+    real_over, real_to = _lease._over_bridge, _lease._to_bridge
+
+    def over_bridge(client):
+        return real_over(client) if _lease._nats_source is not None else fakes.ACTIVE is not None
+
+    async def to_bridge(home: str, line: str) -> bool:
+        if _lease._nats_source is not None or fakes.ACTIVE is None:
+            return await real_to(home, line)
+        fakes.ACTIVE.header = line
+        return True
+
+    monkeypatch.setattr(_lease, "_over_bridge", over_bridge)
+    monkeypatch.setattr(_lease, "_to_bridge", to_bridge)
     # What the attestation code remembers per process (RT-6.24).
     from choirbus import askroute, attest, debug, lease, life, mandate, owners, receipt, usage
 
@@ -192,15 +242,12 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # The bus line each home's header was last checked for (RT-6.6 step 7), and
     # what the ask-mode reader keeps per process (RT-6.25).
     monkeypatch.setattr(lease, "_header_line", {})
-    # the custom emoji's lookup, the console link's and the old bridge's logged once (#541)
-    for name, value in (("_emoji_found", False), ("_emoji_looked", 0.0), ("_link_logged", ""),
-                        ("_old_bridge_logged", False)):
-        monkeypatch.setattr(lease, name, value)
+    # the old bridge's refusal, logged once (#541)
+    monkeypatch.setattr(lease, "_old_bridge_logged", False)
     monkeypatch.setattr(lease, "_bridge_took", {})
     monkeypatch.delenv("CB_SETTINGS_URL", raising=False)
     # The home crown_held compares CROWN_HOME with (ADR-002, #258).
     monkeypatch.setattr(lease, "_home", [""])
-    askroute._looked.clear()
     askroute._fetched.clear()
     # What the mandate reader keeps per process (RT-6.26).
     for kept in (mandate._reads, mandate._fetched, mandate._judged, mandate._noted, mandate._crowns):
@@ -240,3 +287,40 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
 # The real nats-server rig of test_natsbus.py, for the tests of the NATS adapter too
 # (test_nats_port.py); skipped without CB_TEST_NATS=1.
 from test_natsbus import rig  # noqa: E402, F401
+
+
+@pytest.fixture(autouse=True)
+def _fake_clients_have_a_nats_name(monkeypatch):
+    """TEMPORARY (stage 4, ADR-032): a session's key is its NATS name, so a FakeChat that stands
+    in for a session needs one. Stage 3's NATS fakes (nats_fakes.py) replace this shim."""
+    from choirbus import identity
+    from fakes import FakeChat
+
+    real = identity.nats_name
+
+    def nats_name(client):
+        got = real(client)
+        if got:
+            return got
+        if isinstance(client, FakeChat):
+            if hasattr(client, "nats_name_for_tests"):  # a test sets "" for a session with no name yet
+                return client.nats_name_for_tests
+            return client.me.id
+        return ""
+
+    monkeypatch.setattr(identity, "nats_name", nats_name)
+
+    real_self_name, real_self_me = identity.self_name, identity.self_me
+
+    async def self_name(client):
+        if isinstance(client, FakeChat):  # the fake's username stands for the bridge's bot of the name
+            return client.me.username
+        return await real_self_name(client)
+
+    async def self_me(client):
+        if isinstance(client, FakeChat):
+            return type(client.me)(id=client.me.id, username=client.me.username, raw=client.me.raw)
+        return await real_self_me(client)
+
+    monkeypatch.setattr(identity, "self_name", self_name)
+    monkeypatch.setattr(identity, "self_me", self_me)

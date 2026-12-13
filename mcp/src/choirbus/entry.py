@@ -13,7 +13,7 @@ import sys
 
 # The standard library only, imported and run before every other module of the package:
 # a dependency the package's pins did not bring never runs a line first (RT-6.20 step 1).
-from . import pins
+from . import pins, startstage
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -28,12 +28,20 @@ def main(argv: list[str] | None = None) -> None:
     if args[:1] == ["--host"]:
         sys.exit(fail("--host is gone with the cutover: old corral host hooks still start "
                       "this server on the host; " + sandbox.OLD_HOST_FIX))
+    # First the old corral host hooks' leftovers (RT-6.18 step 15): a bot token they wrote inside
+    # a sandbox is dropped, not refused by config.check below (#888).
+    old_host = sandbox.guard_old_host()
     try:  # two names that disagree, an old or a removed name refuse the start (docs/env-names.md)
         config.check()
     except config.EnvConflict as exc:
+        # the refusal line below is the report: one line on stderr (RT-6.49, smoke row 11)
+        startstage.report("name", str(exc),
+                          "remove or rename the setting as the text says, then restart the session",
+                          log_it=False)
         sys.exit(fail(str(exc)))
-    if line := sandbox.guard_old_host():
-        print(f"choirbus: {line}", file=sys.stderr, flush=True)
+    startstage.clear("name")
+    if old_host:
+        print(f"choirbus: {old_host}", file=sys.stderr, flush=True)
     # The console's served settings, once per start and before the server module reads any
     # setting (RT-6.48 step 8): a closed gate keeps the session off the bus, never silent.
     # The join URL and its owner (RT-6.51): from the person's join file, else CB_JOIN_URL;

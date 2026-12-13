@@ -1,9 +1,9 @@
 """Chat events: what the inbox reads live from its chat (arc42 §5.2).
 
 The WebSocket inbox (websocket_inbox.py) takes its live events from an
-EventSource and reads no wire format: mattermost_ws.MattermostEvents reads
-Mattermost's WebSocket for it, and a second chat brings its own source,
-chosen in compose.event_source. The events carry bus types (model.py) and
+EventSource and reads no wire format: nats_port.NatsEvents gives it the posts
+and reactions of the NATS homes (no session has a Mattermost socket since
+0.118.0, ADR-032), chosen in compose.event_source. The events carry bus types (model.py) and
 nothing of the wire: the tools asked for raw=true show the post's own JSON
 (Post.raw), never the event that brought it.
 """

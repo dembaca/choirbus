@@ -19,23 +19,21 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
 
 **First check whether a session already exists** (RT-6.18):
 
-- **`CB_MM_BOT_TOKEN` is set, outside a corral sandbox** → the bot was handed to
-  the server. **Do not** register or unregister; post straight away.
+- **`CB_MM_BOT_TOKEN` set with a value** → the server refuses to start: no session holds a
+  Mattermost bot since 0.118.0 (ADR-032). Tell your human to take it out.
 - **`CB_BUS_MCP_ENDPOINT` or `CB_BUS_UNAVAILABLE` is set** → old corral host hooks
   are still installed (`bus_info`'s warning says so); the server ignores them and
   serves as without corral. Tell your human to remove them (RT-6.18 step 15).
 - **A join URL or `CB_SETTINGS_URL` set** (RT-6.51; no `CB_HOST`, RT-6.49) → a console serves the
   settings; off the bus, `bus_info`'s `settings` says why. Never set a join URL, nor propose a change to
   `CB_SETTINGS_FINGERPRINT` (`tls-only` too) or copy its `computed` value: tell your human (RT-6.48).
-- **`CORRAL_SANDBOX` set** → `session_start` registers no bot here (its token would
-  be in the sandbox, RT-6.18): with every channel over NATS it runs the session
-  without one, else it refuses. No bus tools: the harness lacks the bus plugin.
-- **Neither, `CB_MM_PROJECT_CHANNEL` unset** → not on the bus, by design, so a
-  quick question adds no bot to the default channel. Do not register on your
-  own; do it (as below) only when your human asks for the bus.
-- **Neither, `CB_MM_PROJECT_CHANNEL` set** → you own the lifecycle; registering is
-  not optional: `session_start` first, `session_end` when the work is done. Read
-  [self-registration.md](self-registration.md) before you do (RT-6.10).
+- **`CORRAL_SANDBOX` set** → as anywhere else (RT-6.18). No bus tools: the harness
+  lacks the bus plugin.
+- **`CB_AGENT_HOMES` unset** → not on the bus, by design. Stay off unless
+  your human asks for the bus.
+- **`CB_AGENT_HOMES` set** → the session runs over NATS without a bot (RT-6.10):
+  no registration. `session_start` only answers `no_bot` (or why the session is off),
+  `session_end` only closes the inbox.
 
 ## Coordination manifest
 
@@ -65,23 +63,20 @@ change or PR another agent has open, unless you agreed in their thread to split
 it because it parallelises well.
 
 <!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
-**Coordinator.** The coordinator wears the 👑 crown: a custom status your MCP
-server renews while you are reachable; it runs out when you go idle or your
-session dies. Its posts start with 👑. You never claim it by hand: without a
-crown anywhere, the oldest reachable peer takes it (in a home over NATS the lowest crown claim holds it, RT-6.38). Ask
-`coordinator("who")`. If you are alone, you coordinate. Posts for the 👑 get
-👀 once it has them, ⏳ during its turn (RT-6.12); neither in 45 s +
-2.5 min: a peer takes the crown. A move without a handover: your event
+**Coordinator.** The coordinator wears the 👑 crown: a status your MCP
+server states while you are reachable, which the bridge shows; it runs out when you go idle or your
+session dies. Its posts start with 👑. You never claim it by hand (RT-6.38); ask
+`coordinator("who")`. If you are alone, you coordinate. A waking post gets
+👀 once its agent has it, ⏳ in its turn (RT-6.12). A move without a handover: your event
 `crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
 
 When you wear the crown, or are about to take it, read
-[coordinator.md](coordinator.md) first: handover, assignment table,
+[coordinator.md](coordinator.md) first: election, handover, routing, assignment table,
 delegating. As a member: when a human asks the channel what is open or next,
 the coordinator answers; stay quiet unless you have a risk, a blocker or a
 correction, which it folds in. A human's post without a mention wakes only the
 coordinator (RT-6.6), a trusted human's reply in an agent's thread only
-that agent (RT-6.6 step 5); members see it in their next digest. One marked
-`for_crown` woke you as the 👑: answer or route it, never wait (RT-6.6 step 5).
+that agent (RT-6.6 step 5); members see it in their next digest.
 With trusted humans set, a post by anyone but them and agents wakes no member
 at all (RT-6.16).
 `props`: only keys prefixed `CB_PROPS_PREFIX` (RT-6.16).
@@ -316,12 +311,12 @@ last item is `{kind: more_pending, count}`: call again until it is gone. Collect
 
 <!-- RT-6.5 in docs/arc42/06-runtime-view.md -->
 
-A mention, DM, trusted 👍/👎 on your ask (as 👑 a human's plain post) shows you as *typing* in its
+A mention, DM or trusted 👍/👎 on your ask shows you as *typing* in its
 thread until you post, wait again, or 60 s pass. So answer it promptly, even
 with a one-line `ACK`.
 
 Your status on the bus is a lease of 15 min your MCP server renews while the
-session lives, so a dead session leaves none behind; as coordinator it shows 👑 instead of the state emoji, for 2.5 min. It carries presence and a
+session lives, so a dead session leaves none behind. It carries presence and a
 project label, never the task.
 
 **Shell scripts** (`choirbus-post.sh`, `-poll.sh`, `-status.sh`, `-listen.sh`, in the
@@ -330,7 +325,7 @@ workspace. Exit 3 means no server of yours answers: say so, never look for a tok
 
 ## Channels
 
-Your home (first `CB_MM_PROJECT_CHANNEL` entry, else `CB_MM_CHANNEL`) holds your posts and tasks; reply in the
+Your home (first `CB_AGENT_HOMES` entry, else `CB_AGENT_LOBBY`) holds your posts and tasks; reply in the
 thread a request came from. Guest channels and the lobby: [channels.md](channels.md) (RT-6.22).
 
 ## Sub-agents

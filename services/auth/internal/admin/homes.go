@@ -186,17 +186,6 @@ func (h *handler) underLimit(ctx context.Context, sub string) (*deny, error) {
 	return nil, nil
 }
 
-// afterImport is nil once the import has run: before it membership comes
-// from Mattermost (RT-6.39), so a home written into the directory would grant
-// nothing, and the import would later meet a record it did not make.
-func (h *handler) afterImport(ctx context.Context) (*deny, error) {
-	imported, err := h.store.Imported(ctx)
-	if err != nil || imported {
-		return nil, err
-	}
-	return &deny{http.StatusConflict, "the directory is not imported yet"}, nil
-}
-
 // checkBridges is nil when each product is offered and none is named twice.
 func (h *handler) checkBridges(bridges []string) *deny {
 	for i, p := range bridges {
@@ -249,14 +238,11 @@ func (h *handler) newHome(id token.Identity, b homeBody) homeStep {
 		if exists { // retired or not: the name stays taken
 			return &deny{http.StatusConflict, "name taken"}, nil
 		}
-		if d, err := h.afterImport(ctx); d != nil || err != nil {
-			return d, err
-		}
 		if d, err := h.underLimit(ctx, id.Subject); d != nil || err != nil {
 			return d, err
 		}
 		*c = directory.Channel{Name: b.Name, Owner: id.Subject, Members: []string{id.Subject},
-			PlanB: slices.Clone(h.cfg.HomesPlanB), Purpose: b.Purpose}
+			Purpose: b.Purpose}
 		for _, p := range b.Bridges {
 			if c.Bindings == nil {
 				c.Bindings = map[string]string{}

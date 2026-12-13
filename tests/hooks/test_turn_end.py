@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from conftest import CHANNEL, ME, PROJECT, ROOT, TEAM, VSEG, hook_api
+from conftest import CHANNEL, ME, PROJECT, ROOT, TEAM, hook_api, presence_of
 from choirbus import hookapi, login as login_mod
 
 STOP = "hooks/stop-inbox-check.sh"
@@ -258,8 +258,8 @@ def test_listen_window_opens_in_project_channel(mm, run):
     # The runtime's 30 min default would cut the window short.
     assert "timeout 5460000" in r.reason
     assert int(until_in(r.reason) - time.time()) in range(5390, 5401)
-    status = mm.custom_status()
-    assert status["emoji"] == "ear" and status["duration"] == "date_and_time"
+    state = presence_of(run)
+    assert state["STATE"] == "listening" and int(state["LABEL"]) == int(until_in(r.reason))
 
 
 def test_channel_session_needs_no_listener(mm, run):
@@ -272,7 +272,7 @@ def test_channel_session_needs_no_listener(mm, run):
     r = run(STOP, **IN_PROJECT)
     assert r.passed
     assert window(run).get("UNTIL", "0") == "0"
-    assert mm.custom_status().get("text") == f"listening · the bus wakes me{VSEG} · ~agents"
+    assert presence_of(run)["STATE"] == "idle"  # shown as 👂 in a confirmed channel session (mcp/tests/test_lease.py)
     # MM_CHANNEL_PUSH=0 overrides: back to the listener.
     assert run(STOP, MM_CHANNEL_PUSH="0", **IN_PROJECT).blocked
 
@@ -305,7 +305,7 @@ def test_listener_never_started_goes_idle(mm, run):
     mm.own_post("IDLE done x", 1000)
     assert run(STOP, **IN_PROJECT).blocked
     assert run(STOP, **IN_PROJECT).passed
-    assert mm.custom_status()["emoji"] == "zzz" and window(run) == {}
+    assert presence_of(run)["STATE"] == "idle" and window(run) == {}
 
 
 def test_listen_window_resumes_with_rest(mm, run):
@@ -363,7 +363,7 @@ def test_window_over_goes_idle(mm, run):
     run(STOP, **IN_PROJECT)
     set_window(run, SINCE=1, UNTIL=2, STARTED=int(time.time()), ENDED="over")
     assert run(STOP, **IN_PROJECT).passed
-    assert mm.custom_status()["emoji"] == "zzz"
+    assert presence_of(run)["STATE"] == "idle"
     assert turn_state(run) == {} and window(run) == {}
 
 
@@ -719,7 +719,7 @@ def test_next_prompt_stops_the_listener(mm, run):
     assert run(PROMPT).code == 0
     assert sleeper.wait(timeout=5) != 0
     assert window(run) == {} and turn_state(run) == {}
-    assert mm.custom_status()["emoji"] == "hammer_and_wrench"
+    assert presence_of(run)["STATE"] == "working"
 
 
 def test_stopped_listener_ends_cleanly(mm, run, tmp_path):
@@ -761,13 +761,12 @@ def test_window_that_ran_out_opens_no_next_one(mm, run):
 def test_listening_status_expires_with_window(mm, run):
     """RT-6.3 step 3, RT-6.6: the 👂 status ends with the window at the latest,
     and within one lease when nobody renews it."""
-    fmt = "%Y-%m-%dT%H:%M:%SZ"
     mm.own_post("IDLE done x", 1000)
     r = run(STOP, CB_LISTEN_SEC="300", **IN_PROJECT)
-    assert time.strftime(fmt, time.gmtime(until_in(r.reason))) == mm.custom_status()["expires_at"]
+    assert int(presence_of(run)["LABEL"]) == int(until_in(r.reason))   # the window's end is the status's end
     (run.state_dir / f"listen-{ME}.env").unlink()   # next turn: a fresh default window
     r = run(STOP, **IN_PROJECT)
-    assert mm.custom_status()["expires_at"] < time.strftime(fmt, time.gmtime(until_in(r.reason)))
+    assert int(presence_of(run)["LABEL"]) == int(until_in(r.reason))
 
 
 # --- RT-6.4 -------------------------------------------------------------------
@@ -945,7 +944,7 @@ def test_an_fyi_post_waits_for_no_answer(mm, run, monkeypatch):
     import asyncio
 
     from choirbus import server
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
     from choirbus.websocket_inbox import ClassifiedEvent
 
     async def my_id(_client):

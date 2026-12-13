@@ -1,6 +1,5 @@
 """Whether this process runs inside a corral sandbox, why nothing
-self-registers there (RT-6.18), and the guard against the old host side.
-client.py re-exports the first two."""
+self-registers there (RT-6.18), and the guard against the old host side."""
 
 from __future__ import annotations
 
@@ -28,10 +27,11 @@ def corral_sandbox() -> str:
 
 
 def sandbox_refusal(marker: str) -> str:
-    """Why nothing self-registers inside a corral sandbox (RT-6.18)."""
-    return (f"self-registration refused: this runs inside a corral sandbox ({marker} is set), "
-            "where no bot is registered from inside: this session needs one, or is not decided "
-            "yet (RT-6.18). Tell your human.")
+    """Why a session in a corral sandbox is not on the bus (RT-6.18): no bot is registered from
+    inside, and the session's home, guests and lobby are not all listed in CB_NATS_HOMES."""
+    return (f"no bus here: this runs inside a corral sandbox ({marker} is set), where no bot is "
+            "registered from inside, and not every channel of this session is listed in "
+            "CB_NATS_HOMES, so it runs over no NATS bus (RT-6.18). Tell your human.")
 
 
 # The cutover (plan B piece 14d, RT-6.18 step 15): corral's host hooks of an older release

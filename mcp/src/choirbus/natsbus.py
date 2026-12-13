@@ -50,7 +50,7 @@ from typing import AbstractSet, Any, Protocol
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 
-from . import a2a, ids, planb
+from . import a2a, ids
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -109,6 +109,9 @@ DELIVER = "deliver"  # consumers.DeliverPrefix / callout.DeliverPrefix
 
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Go checkToken
 AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")  # Go consumers.agentRE
+# plan B's highest piece (1 to 15; 14, "registration ends", has none): a bridge signal's
+# `pieces` and an older login service's plan B record name pieces up to it (ADR-032).
+MAX_PIECE = 15
 # #274: an agent's name is its hash alone (no prefix by default), 25 characters: never 26,
 # the length of a Mattermost id, so a NATS name and a Mattermost id never read alike
 # (is_nats_user). Go callout.NameHashLen and the bridge's presence.LinkTag.
@@ -116,8 +119,8 @@ NAME_HASH_LEN = 25
 # The subject tokens that stand where an agent's name stands in some subject, or beside it;
 # a name equal to one (in any case) is no agent's (#274). Go callout.reservedNames.
 RESERVED_NAMES = frozenset((
-    "account", "accounts", "ask", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
-    "copied", "crown", "deliver", "directory", "dm", "hu", "import", "mattermost", "member",
+    "account", "accounts", "anchor", "ask", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
+    "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "mattermost", "member",
     "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x",
 ))
 # The login service refuses a name that starts with its person prefix while the console is on
@@ -177,6 +180,17 @@ def owner_of_token(token: str) -> str:
     """The owner a presence subject's owner token names, '' for none."""
     owner = token.replace("~", ".")
     return owner if token != NO_OWNER and "." not in token and OWNER_RE.fullmatch(owner) else ""
+
+
+def _person_record(p: str, t: list[str]) -> tuple[str, str] | None:
+    """("anchor", anchor) for `<presence>.anchor.<token>.v1` (ADR-032 point 4), ("account", id)
+    for `<presence>.account.mattermost.<id>.v1` (before 0.118.0), None for any other subject."""
+    if len(t) == 4 and t[0] == p and t[1] == "anchor" and t[3] == "v1" and owner_of_token(t[2]):
+        return "anchor", owner_of_token(t[2])
+    if len(t) == 5 and t[0] == p and t[1:3] == ["account", "mattermost"] and t[4] == "v1" \
+            and BOT_RE.fullmatch(t[3]):
+        return "account", t[3]
+    return None
 
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
 _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "([^"]*)"', re.IGNORECASE)
@@ -1403,6 +1417,9 @@ _PEOPLE_KEYS = {
     "unreaction": ({"v", "kind", "emoji", "name", "mm"}, {"ref"}),
 }
 _ACCOUNT_KEYS = {"v", "account", "anchor", "name", "approver", "token_iat", "iat", "exp"}
+# ADR-032 point 4 (#842): the login service's record of a person for the hosts, without `sub`,
+# LDAP id or any Mattermost id (`<presence>.anchor.<anchor token>.v1`).
+_ANCHOR_KEYS = {"v", "anchor", "approver", "token_iat", "iat", "exp"}
 _BRIDGE_KEYS = {"v", "home", "people", "iat", "exp"}
 # The bridge's bot prefix (RT-6.36 step 4): set while it posts each agent's copies under the
 # agent's own bot, `<bot_prefix><NATS agent name>`; a Mattermost username's first part.
@@ -1609,6 +1626,31 @@ def decode_account(data: bytes, account: str) -> AccountRecord:
     return AccountRecord(account, anchor, name, obj["approver"], float(_int(obj, "exp")))
 
 
+@dataclass(frozen=True)
+class AnchorRecord:
+    """The login service's record of a person for the hosts (ADR-032 point 4, RT-6.42 step 3):
+    whether the Keycloak token they last logged in with placed them in the approvers' group,
+    the token's issue time, and until when that counts (`exp`, server time)."""
+
+    anchor: str
+    approver: bool
+    token_iat: int
+    exp: float
+
+
+def decode_anchor(data: bytes, anchor: str) -> AnchorRecord:
+    """Strict: exactly the fields of a v1 record of `anchor` (the subject's, decoded); anything
+    else raises."""
+    obj = _obj(data)
+    _exact(obj, _ANCHOR_KEYS)
+    if obj["v"] != 1 or obj["anchor"] != anchor:
+        raise MessageError("anchor record of another anchor or version")
+    if not isinstance(obj["approver"], bool):
+        raise MessageError("approver is not a boolean")
+    _int(obj, "iat")
+    return AnchorRecord(anchor, obj["approver"], _int(obj, "token_iat"), float(_int(obj, "exp")))
+
+
 _CHANNEL_RECORD_KEYS = {"v", "agent", "channels", "iat", "exp"}
 MAX_GUESTS = 16  # the login service's callout.MaxGuests (a test ties the two)
 MAX_CHANNEL_RECORD = 1 + MAX_GUESTS + 1  # the home, the guests, the lobby: what the login service grants at most
@@ -1780,8 +1822,8 @@ def decode_bridge_signal_pieces(data: bytes, channel: str) -> tuple[float, str, 
     obj = _obj(data)
     _exact(obj, _BRIDGE_KEYS, ("bot_prefix", "pieces"))
     pieces = obj.get("pieces", [])
-    if not isinstance(pieces, list) or len(pieces) > planb.MAX_PIECE or any(
-            isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= planb.MAX_PIECE for n in pieces) \
+    if not isinstance(pieces, list) or len(pieces) > MAX_PIECE or any(
+            isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_PIECE for n in pieces) \
             or len(set(pieces)) != len(pieces):
         raise MessageError("pieces is not a list of plan B pieces")
     if obj["home"] != channel:
@@ -1825,10 +1867,10 @@ def decode_planb(data: bytes, channel: str) -> frozenset[int]:
     if obj["channel"] != channel:
         raise MessageError("record of another channel")
     pieces = obj["pieces"]
-    if not isinstance(pieces, list) or len(pieces) > planb.MAX_PIECE:
+    if not isinstance(pieces, list) or len(pieces) > MAX_PIECE:
         raise MessageError("pieces is not a short list")
     for n in pieces:
-        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= planb.MAX_PIECE:
+        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_PIECE:
             raise MessageError("a piece is not a plan B piece")
     out = frozenset(pieces)
     if len(out) != len(pieces):
@@ -2457,6 +2499,9 @@ class NatsBus:
         # RT-6.42: account -> (stream sequence, server time, record); None: a message there that
         # does not decode (a stray answer erased it): unbound and no approver, fail closed.
         self._accounts: dict[str, tuple[int, float, AccountRecord | None]] = {}
+        # ADR-032 point 4: anchor -> (stream sequence, server time, record); None: a message there
+        # that does not decode: no approver, fail closed.
+        self._anchors: dict[str, tuple[int, float, AnchorRecord | None]] = {}
         # channel -> (stream sequence, server time, exp) of the bridge's signal; exp 0: none
         self._bridge_signal: dict[str, tuple[int, float, float]] = {}
         # channel -> the bot prefix its newest signal that had one named (RT-6.36 step 4); kept
@@ -2550,8 +2595,6 @@ class NatsBus:
         for ch in self.channels:
             if not CHANNEL_RE.fullmatch(ch):
                 raise ValueError("invalid channel name")
-        planb.attach(self.planb_pieces, lambda: self._synced,  # known once the presence replay is read
-                     self.planb_held)
         _ = self.name
         retry = False
         try:
@@ -2574,7 +2617,6 @@ class NatsBus:
             self._wake.set()
 
     async def stop(self) -> None:
-        planb.detach(self.planb_pieces)
         self._stopping = True
         self._wake.set()
         self._ready.set()
@@ -3709,8 +3751,70 @@ class NatsBus:
         `approver` (RT-6.42 step 9, ADR-016 step 2 point 8); never for UNBOUND."""
         if anchor == UNBOUND:
             return False
+        got = self._anchors.get(anchor)
+        if got is not None and got[2] is not None and got[2].approver and got[2].exp > self._server_now:
+            return True  # the login service's anchor record (ADR-032 point 4)
         return any(rec is not None and rec.anchor == anchor and rec.approver and rec.exp > self._server_now
                    for _, _, rec in self._accounts.values())
+
+    def _prune_people(self, cut: float) -> None:
+        """Drop the account and anchor records older than `cut` (server time)."""
+        for account, (_, t, _r) in list(self._accounts.items()):
+            if t < cut:
+                del self._accounts[account]
+                self._last_anchor.pop(account, None)
+        for anchor, (_, t, _a) in list(self._anchors.items()):
+            if t < cut:
+                del self._anchors[anchor]
+
+    def _on_person_record(self, person: tuple[str, str], msg: Any, ack: Any) -> None:
+        kind, key = person
+        if kind == "anchor":
+            self._on_anchor_msg(key, msg, ack)
+        else:
+            self._on_account_msg(key, msg, ack)
+
+    def _on_account_msg(self, account: str, msg: Any, ack: Any) -> None:
+        """RT-6.42 step 3: the newest message counts; one that does not decode erases the record
+        (unbound, no approver) until the login service writes it again. Since 0.118.0 it writes
+        none (ADR-032 point 4); read for a login service before it."""
+        seq0, at0, _rec = self._accounts.get(account, (0, 0.0, None))
+        if (ack.time, ack.stream_seq) <= (at0, seq0):
+            return
+        try:
+            rec: AccountRecord | None = decode_account(msg.data, account)
+            assert rec is not None
+            # Never longer than a credential lives (15 min) from its write.
+            rec = dataclasses.replace(rec, exp=min(rec.exp, ack.time + ACCOUNT_MAX_SEC))
+            if rec.anchor:
+                self._last_anchor[account] = rec.anchor
+            else:
+                self._last_anchor.pop(account, None)
+        except MessageError:
+            rec = None
+            log.warning("nats bus: an account record that does not decode (seq %d): unbound",
+                        ack.stream_seq)
+        self._accounts[account] = (ack.stream_seq, ack.time, rec)
+
+    def _on_anchor_msg(self, anchor: str, msg: Any, ack: Any) -> None:
+        """ADR-032 point 4: the newest message of an anchor counts unless an older token wrote
+        it (`token_iat`); one that does not decode erases the record (no approver) until the
+        login service writes it again. Its approver flag never lasts longer than a credential
+        (15 min) from its write."""
+        seq0, at0, old = self._anchors.get(anchor, (0, 0.0, None))
+        if (ack.time, ack.stream_seq) <= (at0, seq0):
+            return
+        try:
+            rec: AnchorRecord | None = decode_anchor(msg.data, anchor)
+            assert rec is not None
+            if old is not None and rec.token_iat < old.token_iat:
+                return  # an older token's record: the newer one stays
+            rec = dataclasses.replace(rec, exp=min(rec.exp, ack.time + ACCOUNT_MAX_SEC))
+        except MessageError:
+            rec = None
+            log.warning("nats bus: an anchor record that does not decode (seq %d): no approver",
+                        ack.stream_seq)
+        self._anchors[anchor] = (ack.stream_seq, ack.time, rec)
 
     # --- receiving ----------------------------------------------------------------------
     def _handler(self, where: str) -> Callable[[Any], Awaitable[None]]:
@@ -3740,10 +3844,7 @@ class NatsBus:
             if t < cut:
                 del self._bot_records[agent]
         self._prune_attestations(cut)
-        for account, (_, t, _r) in list(self._accounts.items()):
-            if t < cut:
-                del self._accounts[account]
-                self._last_anchor.pop(account, None)
+        self._prune_people(cut)
         for ch, members in list(self._members.items()):
             for agent in list(members):
                 if members[agent][1] < cut:
@@ -4143,26 +4244,8 @@ class NatsBus:
             elif len(t) == 5 and t[0] == p and t[1] == "notice" and t[3] in NOTICE_VERDICTS \
                     and t[4] == "v1" and owner_of_token(t[2]):
                 await self._on_notice_msg(t[2], t[3], msg, ack)
-            elif len(t) == 5 and t[0] == p and t[1:3] == ["account", "mattermost"] and t[4] == "v1" \
-                    and BOT_RE.fullmatch(t[3]):
-                # RT-6.42 step 3: the newest message counts; one that does not decode erases
-                # the record (unbound, no approver) until the login service writes it again.
-                seq0, at0, _rec = self._accounts.get(t[3], (0, 0.0, None))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    try:
-                        rec: AccountRecord | None = decode_account(msg.data, t[3])
-                        assert rec is not None
-                        # Never longer than a credential lives (15 min) from its write.
-                        rec = dataclasses.replace(rec, exp=min(rec.exp, ack.time + ACCOUNT_MAX_SEC))
-                        if rec.anchor:
-                            self._last_anchor[t[3]] = rec.anchor
-                        else:
-                            self._last_anchor.pop(t[3], None)
-                    except MessageError:
-                        rec = None
-                        log.warning("nats bus: an account record that does not decode (seq %d): unbound",
-                                    ack.stream_seq)
-                    self._accounts[t[3]] = (ack.stream_seq, ack.time, rec)
+            elif (person := _person_record(p, t)) is not None:
+                self._on_person_record(person, msg, ack)
             elif len(t) == 4 and t[0] == p and t[1] == "bridge" and t[3] == "v1" and CHANNEL_RE.fullmatch(t[2]):
                 # RT-6.42 step 7: the bridge carries the channel's people while this is fresh.
                 seq0, at0, _exp = self._bridge_signal.get(t[2], (0, 0.0, 0.0))

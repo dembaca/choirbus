@@ -8,8 +8,8 @@ import time
 import httpx
 import pytest
 
-from choirbus import hookapi, lease, ownpost, release, session_file, stall, turnend, unread
-from choirbus.client import post_of
+from choirbus import hookapi, identity, lease, ownpost, release, session_file, stall, turnend, unread
+from choirbus.mmjson import post_of
 from choirbus.model import UnreadChannel
 
 from fakes import HookClient
@@ -52,18 +52,25 @@ async def api():
         await a.close()
 
 
+@pytest.fixture(autouse=True)
+def _the_session_has_its_name(monkeypatch):
+    """The key of a session is its NATS name (ADR-032): this file's fake client has one, UID."""
+    monkeypatch.setattr(identity, "nats_name", lambda client: UID)
+
+
 @pytest.fixture
 def unread_rows(monkeypatch):
     rows = []
 
-    async def channels(client, watched):
+    def queued():
+        # what waits in the inbox's queue (hookapi.queued, #812): the count of a session over NATS
         return [unread.Pending(UnreadChannel(cid), n, []) for cid, n in rows]
 
     async def detail(client, got):
         return [{"id": r.channel.channel_id, "type": "O", "pending": r.waiting,
                  "fyi": 1 if r.channel.channel_id == "chan" else 0} for r in got]
 
-    monkeypatch.setattr(unread, "channels", channels)
+    monkeypatch.setattr(hookapi, "queued", queued)
     monkeypatch.setattr(unread, "detail", detail)
     return rows
 
@@ -415,7 +422,7 @@ async def test_turn_end_asks_only_when_the_bus_changed_since_the_idle(api, unrea
     since, the turn ends without a sign-off, however long the agent worked in
     its terminal; an addressed event delivered since asks for one."""
     from choirbus import ownpost
-    from choirbus.client import post_of
+    from choirbus.mmjson import post_of
 
     h = await api(FakeClient(posts=[]))
     ownpost.record(UID, "c", post_of({"id": "i" * 26, "message": "IDLE · done: x", "create_at": 2000}))

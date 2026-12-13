@@ -10,8 +10,8 @@ import time
 
 import pytest
 
-from choirbus import a2a, asks, channel, hookapi, lease, mandate, remind, server, stall, stats, tasks
-from choirbus.client import post_of, reaction_of
+from choirbus import a2a, asks, channel, hookapi, identity, lease, mandate, remind, server, stall, stats, tasks
+from choirbus.mmjson import post_of, reaction_of
 from choirbus.model import Me, Post, RosterEntry, Thread
 from choirbus.websocket_inbox import WebSocketInbox
 
@@ -105,6 +105,13 @@ class Client:
     async def post(self, message, *, channel_id=None, root_id=None, props=None):
         self.sent.append({"message": message, "root_id": root_id, "props": props})
         return post_of({"id": pid(900 + len(self.sent)), "message": message})
+
+
+@pytest.fixture(autouse=True)
+def _the_session_has_its_name(monkeypatch):
+    """The key of a session is its NATS name (ADR-032): the coordinator of these tests has one, ME."""
+    monkeypatch.setattr(identity, "nats_name", lambda client: ME)
+    monkeypatch.setattr(stats, "_uid", ME)  # the counters' key (identity.settle sets it)
 
 
 @pytest.fixture
@@ -333,10 +340,7 @@ async def test_the_event_reaches_wait_for_events_push_and_hooks(monkeypatch):
     assert server._stall_event("Stall: 1 open") is True
     assert server._stall_waits() is True
 
-    async def no_unread(client, watched):
-        return []
-
-    monkeypatch.setattr(hookapi.unread, "channels", no_unread)
+    monkeypatch.setattr(hookapi, "queued", lambda: [])
     monkeypatch.setattr(stall, "waiting", server._stall_waits)
     code, body = await hookapi.pending(Client(), {}, {})
     assert (code, body) == (200, {"count": 1, "stall": 1})
@@ -366,8 +370,12 @@ async def test_the_heartbeat_brings_its_next_tick_forward(monkeypatch):
         await real_sleep(0)
 
     monkeypatch.setattr(lease, "command", fake_command)
+    monkeypatch.setattr(lease, "status_mirrored", lambda name: True)  # the heartbeat beats while the status is mirrored
     monkeypatch.setenv("CB_MM_BOT_USER_ID", ME)
     monkeypatch.setattr(lease, "_pause", fake_sleep)
+
+    class Client:
+        work_channel_name = "home"
 
     async def get_client():
         return Client()

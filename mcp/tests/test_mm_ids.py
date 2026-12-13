@@ -1,30 +1,21 @@
-"""Ids and names an agent or a hook passes never reach a Mattermost API path
-unchecked (#81): a bad one is refused before any request."""
+"""Ids and names an agent or a hook passes are checked before they reach a path or a record's URL
+(#81): a bad one is refused."""
 
 from __future__ import annotations
 
+
 import json
+import os
 
 import httpx
 import pytest
+from fakes import FakeChat
 
 from choirbus import hookapi, server
-from choirbus.client import InvalidId, MattermostAdapter, mm_id, mm_name
-from choirbus.model import Me
+from choirbus.ids import InvalidId, mm_id, mm_name
 
 ME = "m" * 26
 BAD = ["../users/me", "abc", "%2e%2e", "a" * 12 + "/" + "b" * 13, "A" * 26, "a" * 25 + "\n", ""]
-
-
-def _client(seen: list[str]) -> MattermostAdapter:
-    def handler(req: httpx.Request) -> httpx.Response:
-        seen.append(req.url.path)
-        return httpx.Response(200, json={})
-
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    c._me = Me(id=ME, username="agent-me")
-    return c
 
 
 def test_ids_and_names():
@@ -39,29 +30,35 @@ def test_ids_and_names():
             mm_name(bad, "channel")
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("bad", BAD[:-1])
-async def test_the_client_refuses_before_any_request(bad):
-    seen: list[str] = []
-    c = _client(seen)
-    calls = [lambda: c.thread(bad), lambda: c.reactions(bad), lambda: c.add_reaction(bad, "x"),
-             lambda: c.list_recent(channel_id=bad), lambda: c.channel_posts(bad),
-             lambda: c.post("hi", root_id=bad), lambda: c.post("hi", channel_id=bad),
-             lambda: c.get_channel(bad), lambda: c.username(bad), lambda: c.view_channel(bad),
-             lambda: c.set_presence(bad, "online"), lambda: c.direct_channel_with(bad)]
-    for call in calls:
-        with pytest.raises(InvalidId):
-            await call()
-    with pytest.raises(InvalidId):
-        await c.get_channel_id("../x")
-    assert seen == []
+class _Spy(FakeChat):
+    """Every call on the port is recorded: a refused id must reach none."""
+
+    def __getattribute__(self, name):
+        attr = super().__getattribute__(name)
+        if callable(attr) and not name.startswith("_") and name not in ("agents",):
+            seen = super().__getattribute__("seen")
+
+            def spied(*a, **k):
+                seen.append(name)
+                return attr(*a, **k)
+
+            return spied
+        return attr
+
+
+def _spy() -> _Spy:
+    chat = _Spy()
+    chat.seen = []  # type: ignore[attr-defined]
+    return chat
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("bad", [b for b in BAD[:4] if b != "abc"])  # "abc" is a name (RT-6.22)
 async def test_the_tools_refuse_a_bad_id(bad, monkeypatch):
-    seen: list[str] = []
-    monkeypatch.setattr(server, "_get_client", lambda: _client(seen))
+    """The refusal sits in the tools (server.py), before any call on the port."""
+    chat = _spy()
+    monkeypatch.setattr(server, "_get_client", lambda: chat)
+    chat.seen.clear()
     for out in (await server.get_thread(bad), await server.reply_in_thread(bad, "ACK · ok"),
                 await server.list_recent(channel_id=bad), await server.resolve_ask(bad),
                 await server.post_message("hi", channel_id=bad),
@@ -69,17 +66,28 @@ async def test_the_tools_refuse_a_bad_id(bad, monkeypatch):
                 await server.post_message("hi", to="../agent-x"),
                 await server.ask_human("ok?", human="dembaca", root_id=bad)):
         assert json.loads(out)["refused"].startswith("invalid ")
-    assert seen == []
+    # only the name check of a DM partner reaches the port (it refuses there, as the port does)
+    assert set(chat.seen) <= {"direct_channel_with_bot"} and chat.posted == []
+
+
+class _BadHome(_Spy):
+    """A host that passed a bad home id: the port's work channel is the id the way the old
+    adapter read it (mm_id on CB_MM_PROJECT_CHANNEL_ID)."""
+
+    async def work_channel_id(self) -> str:
+        return mm_id(os.environ["CB_MM_PROJECT_CHANNEL_ID"], "channel")
 
 
 @pytest.mark.asyncio
 async def test_the_hook_api_answers_400_before_any_request(monkeypatch):
-    seen: list[str] = []
-    client = _client(seen)
+    """InvalidId from the port is a 400 on both routes, and a bad channel name the key sends is
+    refused before the port is asked at all."""
+    chat = _BadHome()
+    chat.seen = []  # type: ignore[attr-defined]
     monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", "../users/me")
 
     async def get():
-        return client
+        return chat
 
     api = hookapi.HookAPI(get)
     await api.start(write_file=False)
@@ -89,6 +97,10 @@ async def test_the_hook_api_answers_400_before_any_request(monkeypatch):
             for route in ("/v1/posts", "/v1/last-post"):
                 r = await h.get(route)
                 assert (r.status_code, r.json()) == (400, {"error": "invalid channel id"})
+            chat.seen.clear()
+            r = await h.get("/v1/posts", params={"channel": "../users/me"})
+            assert (r.status_code, r.json()) == (400, {"error": "invalid channel name"})
+            assert [n for n in chat.seen if n not in ("work_channel_id",)] == []
     finally:
         await api.close()
-    assert seen == []
+    assert chat.posted == []

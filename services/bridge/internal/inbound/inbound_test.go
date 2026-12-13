@@ -29,7 +29,6 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/mmws"
-	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
 
@@ -207,13 +206,19 @@ func newLab(t *testing.T) *lab {
 	return l
 }
 
-// record publishes a login service record and waits until the bridge read it.
-// record publishes an account record, after the binding's proof the fake
-// Mattermost's account shows (#266), so that a bound record binds.
-func (l *lab) record(t *testing.T, uid, body string, want string) {
+// record publishes the identity record of the person the account logs in as
+// (sub-<name> in the fake Mattermost), exp past, and waits until the bridge
+// read it (RT-6.42 step 3, ADR-032).
+func (l *lab) record(t *testing.T, uid, anchor string, approver bool) {
 	t.Helper()
-	l.proof(t, uid, "openid", "sub-"+map[string]string{aliceID: "alice", bobID: "bob"}[uid])
-	if err := l.nc.Publish("presence.account.mattermost."+uid+".v1", []byte(body)); err != nil {
+	l.publishIdentity(t, anchor, identityBody(subOf[uid], anchor, "", approver), uid, anchor)
+}
+
+// publishIdentity publishes body on the anchor's identity subject and waits
+// until the account's bound anchor is want.
+func (l *lab) publishIdentity(t *testing.T, anchor, body, uid, want string) {
+	t.Helper()
+	if err := l.nc.Publish("presence.identity."+strings.ReplaceAll(anchor, ".", "~")+".v1", []byte(body)); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
@@ -225,23 +230,28 @@ func (l *lab) record(t *testing.T, uid, body string, want string) {
 	}
 }
 
-// proof publishes the proof of an account's binding (RT-6.42 step 3, #266).
-func (l *lab) proof(t *testing.T, uid, service, data string) {
-	t.Helper()
-	if err := l.nc.Publish("presence.account.mattermost."+uid+".auth.v1", []byte(`{"v":1,"account":"`+uid+
-		`","auth_service":"`+service+`","auth_data":"`+data+`","iat":1}`)); err != nil {
-		t.Fatal(err)
+// subOf is the auth_data the fake Mattermost shows for each account.
+var subOf = map[string]string{aliceID: "sub-alice", bobID: "sub-bob", "zzzzzzzzzzzzzzzzzzzzzzzzzz": "sub-zed"}
+
+// identityBody is an identity record (ldap_id left out when empty).
+func identityBody(sub, anchor, ldap string, approver bool) string {
+	l := ""
+	if ldap != "" {
+		l = `"ldap_id":"` + ldap + `",`
 	}
+	return fmt.Sprintf(`{"v":1,"sub":"%s","anchor":"%s",%s"approver":%v,"token_iat":1,"iat":1,"exp":2}`,
+		sub, anchor, l, approver)
 }
 
+// anchorOf is the anchor the records give the account as Mattermost shows it
+// in the fake (openid, sub-<name>).
 func anchorOf(t *testing.T, a *Accounts, uid string) string {
 	t.Helper()
-	t.Helper()
-	return a.Anchor(uid)
+	return a.Bound(uid, "openid", subOf[uid])
 }
 
 func newAccounts() *Accounts {
-	return &Accounts{Log: quiet(), Deliver: "deliver.bridge.accounts", Stream: "PRESENCE",
+	return &Accounts{Log: quiet(), Deliver: "deliver.bridge.identity", Stream: "PRESENCE",
 		Ready: make(chan struct{}), Heartbeat: 100 * time.Millisecond, Inactive: 500 * time.Millisecond}
 }
 
@@ -277,6 +287,7 @@ func newRigWith(t *testing.T, seen Seen, set func(*Bridge)) *rig {
 	pinned.Commit()
 	r.b = &Bridge{Homes: pinned, Team: "team", BusPrefix: "bus", Log: quiet(),
 		MM: client, NATS: Confirmed{NC: l.nc}, Store: l.kv, Seen: seen, Anchors: l.acc,
+		Users:  client, // the fake Mattermost shows every token how an account logs in
 		Events: r.events, Up: r.up.Load, SignalEvery: 50 * time.Millisecond, Retry: 50 * time.Millisecond}
 	if set != nil {
 		set(r.b)
@@ -337,8 +348,7 @@ func alicePost(id string, at int64) *mmws.Posted {
 // with the person's anchor last ("." as "~"), with the v1 body and no props.
 func TestAPersonsPostGoesOutOnceUnderTheAnchor(t *testing.T) {
 	r := newRig(t, nil)
-	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice.example","name":"alice",`+
-		`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice.example")
+	r.record(t, aliceID, "alice.example", true)
 	r.connect(1)
 	// an agent's post the bridge mirrored at stream sequence 41 is the root
 	if err := r.kv.Save(context.Background(), "home", 41, mirror.Post{ID: pid(0)}); err != nil {
@@ -360,28 +370,23 @@ func TestAPersonsPostGoesOutOnceUnderTheAnchor(t *testing.T) {
 	r.none(t)
 }
 
-// RT-6.42 step 2, RT-6.33 step 5, plan B piece 15: a person's post names its
-// files' Mattermost ids while the piece is on for the home and its file handler
-// is wired; otherwise only the count, even for a post that has files, so an
-// older host's strict decoder (the 0.106.0 one) never meets a list.
-func TestAPersonsFileIDsGoOutOnlyWhilePiece15IsOn(t *testing.T) {
+// RT-6.42 step 2, RT-6.33 step 5: a person's post names its files' Mattermost
+// ids while its file handler is wired; otherwise only the count, even for a post
+// that has files.
+func TestAPersonsFileIDsGoOutOnlyWithTheFileHandler(t *testing.T) {
 	for _, tc := range []struct {
-		on, handler bool
-		want        any
+		handler bool
+		want    any
 	}{
-		{true, true, []any{pid(8), pid(9)}},
-		{true, false, 2.0},
-		{false, true, 2.0},
-		{false, false, 2.0},
+		{true, []any{pid(8), pid(9)}},
+		{false, 2.0},
 	} {
-		r := newRigWith(t, nil, func(b *Bridge) {
-			b.Switches, b.FileCopies = allOn{15: tc.on}, tc.handler
-		})
+		r := newRigWith(t, nil, func(b *Bridge) { b.FileCopies = tc.handler })
 		r.connect(1)
 		r.send(alicePost(pid(1), now()))
 		_, body := r.next(t)
 		if got := fmt.Sprint(body["files"]); got != fmt.Sprint(tc.want) {
-			t.Fatalf("piece 15 %v, handler %v: files %v, want %v", tc.on, tc.handler, got, tc.want)
+			t.Fatalf("handler %v: files %v, want %v", tc.handler, got, tc.want)
 		}
 	}
 }
@@ -389,7 +394,7 @@ func TestAPersonsFileIDsGoOutOnlyWhilePiece15IsOn(t *testing.T) {
 // RT-6.42 step 2: an id no host could read never replaces the count, and the
 // body never names an empty list.
 func TestAPersonsMalformedFileIDsKeepTheCount(t *testing.T) {
-	r := newRigWith(t, nil, func(b *Bridge) { b.Switches, b.FileCopies = allOn{15: true}, true })
+	r := newRigWith(t, nil, func(b *Bridge) { b.FileCopies = true })
 	r.connect(1)
 	p := alicePost(pid(1), now())
 	p.FileIDs = []string{"short", strings.Repeat("A", 26)}
@@ -436,7 +441,7 @@ func TestWhatIsNoPersonsOwnPostIsDropped(t *testing.T) {
 }
 
 // RT-6.42 step 3 (points 3, 4, 10): without a record, with a record that
-// does not decode, or with anchor null, the account is carried under "-".
+// does not decode, the account is carried under "-".
 func TestAnUnboundAccountIsCarriedUnderTheDash(t *testing.T) {
 	r := newRig(t, nil)
 	r.connect(1)
@@ -444,21 +449,19 @@ func TestAnUnboundAccountIsCarriedUnderTheDash(t *testing.T) {
 	if subject, _ := r.next(t); subject != "bus.hu.home.-" {
 		t.Fatalf("no record: %s", subject)
 	}
-	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
-		`"approver":false,"token_iat":1,"iat":1,"exp":2}`, "alice")
+	r.record(t, aliceID, "alice", false)
 	// a stray answer erases the record: unbound again, fails closed
-	r.record(t, aliceID, `{"type":"io.nats.jetstream.api.v1.stream_msg_get_response"}`, "")
+	r.publishIdentity(t, "alice", `{"type":"io.nats.jetstream.api.v1.stream_msg_get_response"}`, aliceID, "")
 	r.send(alicePost(pid(2), now()))
 	if subject, _ := r.next(t); subject != "bus.hu.home.-" {
 		t.Fatalf("a record that does not decode: %s", subject)
 	}
-	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
-		`"approver":false,"token_iat":1,"iat":1,"exp":2}`, "alice")
-	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":null,"name":"alice",`+
-		`"approver":false,"token_iat":2,"iat":2,"exp":3}`, "")
+	r.record(t, aliceID, "alice", false)
+	// a record with a key of its own erases it as well
+	r.publishIdentity(t, "alice", `{"v":1,"sub":"sub-alice","anchor":"alice","approver":false,"token_iat":1,"iat":1,"exp":2,"name":"x"}`, aliceID, "")
 	r.send(alicePost(pid(3), now()))
 	if subject, _ := r.next(t); subject != "bus.hu.home.-" {
-		t.Fatalf("anchor null: %s", subject)
+		t.Fatalf("an unknown key: %s", subject)
 	}
 }
 
@@ -695,8 +698,7 @@ func drain(ch chan *nats.Msg) {
 // record of every account again; no home signals before it has.
 func TestAfterARestartABoundPersonKeepsTheAnchor(t *testing.T) {
 	r := newRig(t, nil)
-	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
-		`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice")
+	r.record(t, aliceID, "alice", true)
 	r.stop()               // the bridge stops ...
 	again := newAccounts() // ... and starts again, its old consumer still there
 	r.b.Anchors = again
@@ -722,14 +724,14 @@ func TestAfterARestartABoundPersonKeepsTheAnchor(t *testing.T) {
 func TestACreateOfAnExistingConsumerHandsOutNothingAgain(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
-	if err := l.nc.Publish("presence.account.mattermost."+aliceID+".v1", []byte("rec")); err != nil {
+	if err := l.nc.Publish("presence.identity.alice.v1", []byte("rec")); err != nil {
 		t.Fatal(err)
 	}
 	got := make(chan *nats.Msg, 8)
 	if _, err := l.nc.ChanSubscribe("deliver.probe", got); err != nil {
 		t.Fatal(err)
 	}
-	cfg := jetstream.ConsumerConfig{Name: "probe", FilterSubject: AccountsFilter, DeliverSubject: "deliver.probe",
+	cfg := jetstream.ConsumerConfig{Name: "probe", FilterSubject: IdentityFilter, DeliverSubject: "deliver.probe",
 		DeliverPolicy: jetstream.DeliverLastPerSubjectPolicy, AckPolicy: jetstream.AckNonePolicy,
 		InactiveThreshold: 30 * time.Second}
 	if _, err := l.js.CreatePushConsumer(ctx, "PRESENCE", cfg); err != nil {
@@ -939,9 +941,8 @@ func TestAGoneConsumerIsMadeAgain(t *testing.T) {
 	if err := l.js.DeleteConsumer(ctx, "PRESENCE", name); err != nil {
 		t.Fatal(err)
 	}
-	l.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
-		`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice")
-	if again, to := accountConsumer(t, l); again != AccountsConsumer || to == deliver {
+	l.record(t, aliceID, "alice", true)
+	if again, to := accountConsumer(t, l); again != IdentityConsumer || to == deliver {
 		t.Fatalf("consumer %q to %q after one to %q", again, to, deliver)
 	}
 }
@@ -956,7 +957,7 @@ func accountConsumer(t *testing.T, l *lab) (name, deliver string) {
 	}
 	lister := st.ListConsumers(ctx)
 	for info := range lister.Info() {
-		if info.Name == AccountsConsumer {
+		if info.Name == IdentityConsumer {
 			name, deliver = info.Name, info.Config.DeliverSubject
 		}
 	}
@@ -968,13 +969,12 @@ func accountConsumer(t *testing.T, l *lab) (name, deliver string) {
 func TestANewConsumerKeepsNoStaleAnchor(t *testing.T) {
 	l := newLab(t)
 	ctx := context.Background()
-	l.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
-		`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice")
+	l.record(t, aliceID, "alice", true)
 	st, err := l.js.Stream(ctx, "PRESENCE")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Purge(ctx, jetstream.WithPurgeSubject("presence.account.mattermost."+aliceID+".v1")); err != nil {
+	if err := st.Purge(ctx, jetstream.WithPurgeSubject("presence.identity.alice.v1")); err != nil {
 		t.Fatal(err)
 	}
 	name, deliver := accountConsumer(t, l)
@@ -986,11 +986,11 @@ func TestANewConsumerKeepsNoStaleAnchor(t *testing.T) {
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		if again, to := accountConsumer(t, l); again != "" && to != deliver && l.acc.CaughtUp() && l.acc.Anchor(aliceID) == "" {
+		if again, to := accountConsumer(t, l); again != "" && to != deliver && l.acc.CaughtUp() && anchorOf(t, l.acc, aliceID) == "" {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("after a new consumer: anchor %q, caught up %v", l.acc.Anchor(aliceID), l.acc.CaughtUp())
+			t.Fatalf("after a new consumer: anchor %q, caught up %v", anchorOf(t, l.acc, aliceID), l.acc.CaughtUp())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -1032,8 +1032,7 @@ func TestAGapInTheDeliveriesStartsOver(t *testing.T) {
 // again and reads the records.
 func TestARestartWithinTheThresholdWaitsForTheOldConsumer(t *testing.T) {
 	l := newLab(t)
-	l.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
-		`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice")
+	l.record(t, aliceID, "alice", true)
 	_, old := accountConsumer(t, l)
 	l.stop() // the bridge stops, and starts again at once
 	again := newAccounts()
@@ -1042,7 +1041,7 @@ func TestARestartWithinTheThresholdWaitsForTheOldConsumer(t *testing.T) {
 	defer cancel()
 	go func() { _ = again.Run(ctx, l.nc) }()
 	deadline := time.Now().Add(5 * time.Second)
-	for !again.CaughtUp() || again.Anchor(aliceID) != "alice" {
+	for !again.CaughtUp() || anchorOf(t, again, aliceID) != "alice" {
 		if time.Now().After(deadline) {
 			t.Fatal("the restarted bridge never read the records")
 		}
@@ -1101,8 +1100,7 @@ func TestACarriedEventIsLoggedWithoutItsText(t *testing.T) {
 	var buf syncBuf
 	r := newRig(t, nil)
 	r.b.Log = slog.New(slog.NewTextHandler(&buf, nil))
-	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice.example","name":"alice",`+
-		`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice.example")
+	r.record(t, aliceID, "alice.example", true)
 	r.connect(1)
 	r.send(alicePost(pid(1), now()))
 	r.next(t)
@@ -1152,8 +1150,7 @@ func TestARefusedPublishLogsNoCarriedLine(t *testing.T) {
 	r := newRig(t, nil)
 	r.b.Log = slog.New(slog.NewTextHandler(&buf, nil))
 	r.b.NATS = &refuser{}
-	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice.example","name":"alice",`+
-		`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice.example")
+	r.record(t, aliceID, "alice.example", true)
 	r.connect(1)
 	r.send(alicePost(pid(1), now()))
 	r.none(t)
@@ -1163,52 +1160,211 @@ func TestARefusedPublishLogsNoCarriedLine(t *testing.T) {
 	}
 }
 
-// RT-6.44: Owner reads the records the other way round, anchor to account:
-// nothing before they are read, nothing for an anchor no record binds or two
-// records bind, and a record's change moves it.
-func TestOwnerIsTheOneAccountWhoseRecordBindsTheAnchor(t *testing.T) {
-	const a1, a2 = "aaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbb"
-	rec := func(uid, anchor string) []byte {
-		return []byte(`{"v":1,"account":"` + uid + `","anchor":` + anchor + `,"name":"x",` +
-			`"approver":false,"token_iat":1,"iat":1,"exp":9999999999}`)
+// fakeUsers is a UserLister over a fixed list, paged as Mattermost pages.
+type fakeUsers struct {
+	mu    sync.Mutex
+	users []mm.User
+	pages []int // the pages asked for
+	err   error
+	hook  func() // called once per listing, before it answers (outside the lock)
+}
+
+func (f *fakeUsers) set(users ...mm.User) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.users = users
+}
+
+func (f *fakeUsers) ListUsers(_ context.Context, page, perPage int) ([]mm.User, error) {
+	f.mu.Lock()
+	hook := f.hook
+	f.hook = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pages = append(f.pages, page)
+	if f.err != nil {
+		return nil, f.err
+	}
+	lo := min(page*perPage, len(f.users))
+	hi := min(lo+perPage, len(f.users))
+	return f.users[lo:hi], nil
+}
+
+const (
+	a1 = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	a2 = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
+)
+
+// identitySubject is the subject of an anchor's identity record.
+func identitySubjectOf(anchor string) string {
+	return "presence.identity." + strings.ReplaceAll(anchor, ".", "~") + ".v1"
+}
+
+// swept makes Accounts over the given identities (anchor, sub, ldap_id) and
+// users, read and swept once.
+func swept(t *testing.T, users []mm.User, ids ...[3]string) *Accounts {
+	t.Helper()
+	acc := newAccounts()
+	for _, id := range ids {
+		acc.one(identitySubjectOf(id[0]), []byte(identityBody(id[1], id[0], id[2], true)))
+	}
+	acc.caught()
+	acc.Users = &fakeUsers{users: users}
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return acc
+}
+
+func person(id, name, service, data string) mm.User {
+	return mm.User{ID: id, Username: name, AuthService: service, AuthData: data}
+}
+
+// RT-6.42 step 3 (ADR-032): the bridge proves the binding itself: openid by
+// the record's sub, ldap by its ldap_id; a name proves nothing; two records
+// claiming one sub or ldap_id bind nobody.
+func TestBoundProvesTheBindingByTheLogin(t *testing.T) {
+	acc := swept(t, nil,
+		[3]string{"alice", "sub-alice", ""}, [3]string{"bob", "sub-bob", "ldap-bob"},
+		[3]string{"carl", "sub-dup", "ldap-dup"}, [3]string{"dora", "sub-dup", ""},
+		[3]string{"erin", "sub-erin", "ldap-dup"})
+	for _, tc := range []struct{ service, data, want string }{
+		{"openid", "sub-alice", "alice"},
+		{"ldap", "ldap-bob", "bob"},
+		{"ldap", "sub-alice", ""},    // another way of logging in
+		{"openid", "ldap-bob", ""},   // ... and the other way round
+		{"openid", "alice", ""},      // the name is no sub
+		{"openid", "", ""},           // nothing to prove
+		{"saml", "sub-alice", ""},    // an unknown service
+		{"", "sub-alice", ""},        // a password
+		{"openid", "sub-dup", ""},    // two records claim it
+		{"ldap", "ldap-dup", ""},     // ... and an ldap_id alike
+		{"openid", "sub-nobody", ""}, // no record
+	} {
+		if got := acc.Bound(a1, tc.service, tc.data); got != tc.want {
+			t.Errorf("%s %q: %q, want %q", tc.service, tc.data, got, tc.want)
+		}
+	}
+}
+
+// RT-6.42 step 3: the sweep binds an account that logs in as a record's person
+// and no bot, deactivated or guest account, never by username; Anchor and
+// Record answer nothing before the first sweep finished.
+func TestTheSweepBindsOnlyActivePeopleWhoProveIt(t *testing.T) {
+	acc := newAccounts()
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", true)))
+	acc.caught()
+	if acc.Anchor(a1) != "" {
+		t.Fatal("bound before the first sweep")
+	}
+	if _, ok := acc.Record(a1); ok {
+		t.Fatal("a record before the first sweep")
+	}
+	if acc.CaughtUp() != true {
+		t.Fatal("without an admin token the identities alone count")
+	}
+	acc.Users = &fakeUsers{users: []mm.User{
+		person(a1, "alice", "openid", "sub-alice"),
+		{ID: a2, Username: "alice2", AuthService: "openid", AuthData: "sub-alice", IsBot: true},
+		{ID: "cccccccccccccccccccccccccc", Username: "deact", AuthService: "openid", AuthData: "sub-alice", Deactivated: true},
+		{ID: "dddddddddddddddddddddddddd", Username: "guest", AuthService: "openid", AuthData: "sub-alice", Guest: true},
+		{ID: "eeeeeeeeeeeeeeeeeeeeeeeeee", Username: "alice", AuthService: "", AuthData: ""}, // the name alone
+	}}
+	if acc.CaughtUp() {
+		t.Fatal("caught up with an admin token before the first sweep")
+	}
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !acc.CaughtUp() || acc.Anchor(a1) != "alice" {
+		t.Fatalf("after the sweep: %v %q", acc.CaughtUp(), acc.Anchor(a1))
+	}
+	for _, uid := range []string{a2, "cccccccccccccccccccccccccc", "dddddddddddddddddddddddddd", "eeeeeeeeeeeeeeeeeeeeeeeeee"} {
+		if acc.Anchor(uid) != "" {
+			t.Errorf("%s is bound", uid)
+		}
+	}
+	got, ok := acc.Record(a1)
+	if !ok || got.Account != a1 || got.Anchor != "alice" || got.Name != "alice" || !got.Approver ||
+		got.TokenIat != 1 || got.Iat != 1 || got.Exp != 2 {
+		t.Fatalf("the record: %+v %v", got, ok)
+	}
+}
+
+// The sweep reads every page; a listing that fails keeps the bindings.
+func TestTheSweepPages(t *testing.T) {
+	var users []mm.User
+	for i := range sweepPage + 5 {
+		users = append(users, person(fmt.Sprintf("u%025d", i), fmt.Sprintf("n%d", i), "openid", fmt.Sprintf("s%d", i)))
 	}
 	acc := newAccounts()
-	acc.one("presence.account.mattermost."+a1+".v1", rec(a1, `"alice"`))
+	last := fmt.Sprintf("u%025d", sweepPage+4)
+	acc.one(identitySubjectOf("late"), []byte(identityBody(fmt.Sprintf("s%d", sweepPage+4), "late", "", false)))
+	acc.caught()
+	f := &fakeUsers{users: users}
+	acc.Users = f
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if acc.Anchor(last) != "late" || len(f.pages) != 2 {
+		t.Fatalf("anchor %q, pages %v", acc.Anchor(last), f.pages)
+	}
+	f.mu.Lock()
+	f.err = errors.New("down")
+	f.mu.Unlock()
+	if err := acc.sweep(context.Background()); err == nil || acc.Anchor(last) != "late" {
+		t.Fatalf("a failed sweep: %v, anchor %q", err, acc.Anchor(last))
+	}
+}
+
+// RT-6.44: Owner is the one account bound to the anchor: nothing before the
+// records are read and a sweep finished, nothing for an anchor no account is
+// bound to or two are, and a record's change moves it.
+func TestOwnerIsTheOneAccountBoundToTheAnchor(t *testing.T) {
+	acc := newAccounts()
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", false)))
+	acc.Users = &fakeUsers{users: []mm.User{person(a1, "alice", "openid", "sub-alice")}}
 	if acc.Owner("alice") != "" {
 		t.Fatal("an owner before the records are read")
 	}
 	acc.caught()
+	if acc.Owner("alice") != "" {
+		t.Fatal("an owner before the first sweep")
+	}
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if got := acc.Owner("alice"); got != a1 {
 		t.Fatalf("owner %q", got)
 	}
 	if acc.Owner("bob") != "" || acc.Owner("") != "" {
-		t.Fatal("an owner without a record")
+		t.Fatal("an owner without a binding")
 	}
-	acc.one("presence.account.mattermost."+a2+".v1", rec(a2, `"alice"`))
+	acc.Users.(*fakeUsers).set(person(a1, "alice", "openid", "sub-alice"), person(a2, "alice-too", "openid", "sub-alice"))
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if acc.Owner("alice") != "" {
-		t.Fatal("an owner although two records bind the anchor")
+		t.Fatal("an owner although two accounts are bound to the anchor")
 	}
-	acc.one("presence.account.mattermost."+a1+".v1", rec(a1, `null`))
+	acc.Users.(*fakeUsers).set(person(a2, "alice-too", "openid", "sub-alice"))
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if got := acc.Owner("alice"); got != a2 {
 		t.Fatalf("after the change: %q", got)
 	}
 }
 
 // #318 (the manage page's walk): Watch tells the home keeper when an account
-// may have become bound anew, so a person is added to their homes' channels
-// at once: at the catch-up, for a new or changed anchor and for a new or
-// changed proof; never while a new consumer stages, and never for a record or
-// a proof each login writes again as it was.
-func TestWatchTellsOfAnAccountBoundAnew(t *testing.T) {
-	const uid = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
-	rec := func(anchor string, iat int) []byte {
-		return []byte(fmt.Sprintf(`{"v":1,"account":"%s","anchor":%s,"name":"x","approver":false,`+
-			`"token_iat":%d,"iat":%d,"exp":9999999999}`, uid, anchor, iat, iat))
-	}
-	proof := func(data string, iat int) []byte {
-		return []byte(fmt.Sprintf(`{"v":1,"account":"%s","auth_service":"openid","auth_data":"%s","iat":%d}`,
-			uid, data, iat))
-	}
+// became bound anew, so a person is added to their homes' channels at once:
+// at the first sweep and for a binding new or changed; never for a sweep that
+// found everything as it was.
+func TestWatchTellsOfABindingNewOrChanged(t *testing.T) {
 	acc := newAccounts()
 	w := acc.Watch()
 	told := func() bool {
@@ -1219,154 +1375,115 @@ func TestWatchTellsOfAnAccountBoundAnew(t *testing.T) {
 			return false
 		}
 	}
-	acc.one("presence.account.mattermost."+uid+".v1", rec(`"carol"`, 1))
-	acc.one("presence.account.mattermost."+uid+".auth.v1", proof("sub-carol", 1))
-	if told() {
-		t.Fatal("told while the new consumer stages")
-	}
+	f := &fakeUsers{users: []mm.User{person(a1, "carol", "openid", "sub-carol")}}
+	acc.Users = f
+	acc.one(identitySubjectOf("carol"), []byte(identityBody("sub-carol", "carol", "", false)))
 	acc.caught()
-	if !told() {
-		t.Fatal("not told at the catch-up")
-	}
-	acc.one("presence.account.mattermost."+uid+".v1", rec(`"carol"`, 2))
-	acc.one("presence.account.mattermost."+uid+".auth.v1", proof("sub-carol", 2))
 	if told() {
-		t.Fatal("told for a record and a proof written again as they were")
+		t.Fatal("told before a sweep")
 	}
-	acc.one("presence.account.mattermost."+uid+".v1", rec(`"dave"`, 3))
+	sweep := func() {
+		if err := acc.sweep(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep()
 	if !told() {
-		t.Fatal("not told for a changed anchor")
+		t.Fatal("not told at the first sweep")
 	}
-	acc.one("presence.account.mattermost."+uid+".v1", rec(`null`, 4))
+	acc.one(identitySubjectOf("carol"), []byte(identityBody("sub-carol", "carol", "", false)))
+	sweep()
 	if told() {
-		t.Fatal("told for an account unbound")
+		t.Fatal("told for a sweep that found everything as it was")
 	}
-	acc.one("presence.account.mattermost."+uid+".auth.v1", proof("sub-dave", 5))
-	if !told() {
-		t.Fatal("not told for a changed proof")
-	}
-	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
-	acc.one("presence.account.mattermost."+other+".v1", []byte(`{"v":1,"account":"`+other+
-		`","anchor":"erin","name":"x","approver":false,"token_iat":1,"iat":1,"exp":9999999999}`))
-	if !told() {
-		t.Fatal("not told for a new account")
-	}
-	// A new consumer (as after a reconnect) reads the records again: told only
-	// when a binding differs from the records it replaces (#755's review).
-	again := func(anchor, data string) {
-		acc.mu.Lock()
-		acc.staging, acc.sproofs, acc.caughtUp = map[string]Account{}, map[string]Proof{}, false
-		acc.mu.Unlock()
-		acc.one("presence.account.mattermost."+uid+".v1", rec(anchor, 9))
-		acc.one("presence.account.mattermost."+uid+".auth.v1", proof(data, 9))
-		acc.one("presence.account.mattermost."+other+".v1", []byte(`{"v":1,"account":"`+other+
-			`","anchor":"erin","name":"x","approver":false,"token_iat":9,"iat":9,"exp":9999999999}`))
-		acc.caught()
-	}
-	again(`null`, "sub-dave")
+	f.set(person(a1, "carol", "openid", "sub-carol"), person(a2, "erin", "openid", "sub-erin"))
+	sweep()
 	if told() {
-		t.Fatal("told at a re-read that changed no binding")
+		t.Fatal("told for an account no record proves")
 	}
-	again(`"dave"`, "sub-dave")
+	acc.one(identitySubjectOf("erin"), []byte(identityBody("sub-erin", "erin", "", false)))
+	sweep()
 	if !told() {
-		t.Fatal("not told at a re-read with a binding new since the last read")
+		t.Fatal("not told for a new binding")
 	}
-	again(`"dave"`, "sub-dave2")
+	f.set(person(a1, "carol", "openid", "sub-carol"), person(a2, "erin", "ldap", "l-erin"))
+	acc.one(identitySubjectOf("erin"), []byte(identityBody("sub-erin", "erin", "l-erin", false)))
+	sweep()
 	if !told() {
-		t.Fatal("not told at a re-read with a changed proof")
-	}
-	again(`"dave"`, "sub-dave2")
-	if told() {
-		t.Fatal("told at a second re-read as the first")
+		t.Fatal("not told for a changed login")
 	}
 }
 
-// ADR-014 phase 5 piece 5: Record is the record itself, which a history answer
-// carries beside a person's post, and false for an account that is unbound or
-// has none.
-func TestRecordIsTheAccountsNewestRecord(t *testing.T) {
-	const uid = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
-	rec := []byte(`{"v":1,"account":"` + uid + `","anchor":"alice","name":"Alice",` +
-		`"approver":true,"token_iat":10,"iat":11,"exp":9999999999}`)
+// A change of the identity set asks for a sweep, the sweep loop runs it after
+// the first read and again at a change, and a stale record still names the
+// person (exp is the reader's to judge).
+func TestTheSweepLoopFollowsTheIdentities(t *testing.T) {
 	acc := newAccounts()
-	acc.one("presence.account.mattermost."+uid+".v1", rec)
-	if _, ok := acc.Record(uid); ok {
-		t.Fatal("a record before the consumer caught up")
+	acc.Debounce, acc.Every = 20*time.Millisecond, time.Hour
+	acc.Users = &fakeUsers{users: []mm.User{person(a1, "alice", "openid", "sub-alice"), person(a2, "bob", "openid", "sub-bob")}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go acc.Sweep(ctx)
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", false)))
+	acc.caught() // the first read wakes the sweep
+	wait := func(uid, want string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for acc.Anchor(uid) != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("anchor of %s: %q, want %q", uid, acc.Anchor(uid), want)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
+	wait(a1, "alice")
+	if got, ok := acc.Record(a1); !ok || got.Exp != 2 {
+		t.Fatalf("a record past its exp: %+v %v", got, ok)
+	}
+	acc.one(identitySubjectOf("bob"), []byte(identityBody("sub-bob", "bob", "", false)))
+	wait(a2, "bob")
+}
+
+// RT-6.42 step 3: a login writes the identity record again with a new iat and
+// exp, which binds no other account, so it wakes no sweep; a changed sub does.
+func TestARenewedIdentityRecordWakesNoSweep(t *testing.T) {
+	acc := newAccounts()
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", false)))
 	acc.caught()
-	got, ok := acc.Record(uid)
-	if !ok || got.Anchor != "alice" || got.Name != "Alice" || !got.Approver ||
-		got.TokenIat != 10 || got.Iat != 11 || got.Exp != 9999999999 {
-		t.Fatalf("the record: %+v %v", got, ok)
+	<-acc.kicks() // the first catch-up wakes the sweep
+	renewed := strings.Replace(identityBody("sub-alice", "alice", "", false), `"exp":2`, `"exp":99`, 1)
+	if renewed == identityBody("sub-alice", "alice", "", false) {
+		t.Fatal("the test's record carries no exp to renew")
 	}
-	if _, ok := acc.Record("bbbbbbbbbbbbbbbbbbbbbbbbbb"); ok {
-		t.Fatal("a record for an account without one")
+	acc.one(identitySubjectOf("alice"), []byte(renewed))
+	select {
+	case <-acc.kicks():
+		t.Fatal("a renewed record woke the sweep")
+	default:
 	}
-	// unbound: the record is no person's any more
-	acc.one("presence.account.mattermost."+uid+".v1",
-		[]byte(`{"v":1,"account":"`+uid+`","anchor":null,"name":"Alice","approver":true,`+
-			`"token_iat":12,"iat":12,"exp":9999999999}`))
-	if _, ok := acc.Record(uid); ok {
-		t.Fatal("an unbound account's record")
-	}
-}
-
-type allOn map[int]bool
-
-func (a allOn) On(piece int, _ string) bool { return a[piece] }
-func (allOn) CaughtUp() bool                { return true }
-
-// RT-6.11 step 7, plan B piece 6: the signal names piece 6 only while its
-// switch is on, so a host sends an ask over NATS only to a bridge that posts it.
-func TestTheSignalNamesPiece6OnlyWhileItsSwitchIsOn(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		r := newRigWith(t, nil, func(b *Bridge) { b.Switches = allOn{6: on} })
-		r.connect(1)
-		var sig map[string]any
-		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {
-			t.Fatal(err)
-		}
-		got, has := sig["pieces"]
-		if list, _ := got.([]any); has != on || (on && (len(list) != 1 || list[0] != float64(6))) {
-			t.Fatalf("on %v: signal %v", on, sig)
-		}
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-other", "alice", "", false)))
+	select {
+	case <-acc.kicks():
+	default:
+		t.Fatal("a changed sub did not wake the sweep")
 	}
 }
 
-// RT-6.42 step 13, plan B piece 7: the signal names piece 7 beside piece 6,
-// each only while its switch is on.
-func TestTheSignalNamesPiece7OnlyWhileItsSwitchIsOn(t *testing.T) {
+// RT-6.11 step 7, RT-6.42 step 13, RT-6.33, RT-6.13: the signal names pieces 6
+// and 7 (asks, replies and reactions) always, piece 8 only while the file
+// handler is wired (FileCopies) and piece 10 only while the permission handler
+// is wired (PermissionDMs), so a host before 0.118.0 still sees them.
+func TestTheSignalNamesThePiecesTheBridgeRuns(t *testing.T) {
 	for _, tc := range []struct {
-		on   allOn
-		want []any
-	}{{allOn{7: true}, []any{float64(7)}}, {allOn{6: true, 7: true}, []any{float64(6), float64(7)}}, {allOn{}, nil}} {
-		r := newRigWith(t, nil, func(b *Bridge) { b.Switches = tc.on })
-		r.connect(1)
-		var sig map[string]any
-		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {
-			t.Fatal(err)
-		}
-		got, _ := sig["pieces"].([]any)
-		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-			t.Fatalf("on %v: signal %v", tc.on, sig)
-		}
-	}
-}
-
-// RT-6.13, plan B piece 10: the signal names piece 10 only while its switch is
-// on in the home AND the permission handler is wired (PermissionDMs).
-func TestTheSignalNamesPiece10OnlyWhileSwitchAndHandlerAreOn(t *testing.T) {
-	for _, tc := range []struct {
-		on      allOn
-		handler bool
-		want    []any
+		files, permission bool
+		want              []any
 	}{
-		{allOn{10: true}, true, []any{float64(10)}},
-		{allOn{6: true, 7: true, 10: true}, true, []any{float64(6), float64(7), float64(10)}},
-		{allOn{10: true}, false, nil},
-		{allOn{}, true, nil},
+		{false, false, []any{float64(6), float64(7)}},
+		{true, false, []any{float64(6), float64(7), float64(8)}},
+		{false, true, []any{float64(6), float64(7), float64(10)}},
+		{true, true, []any{float64(6), float64(7), float64(8), float64(10)}},
 	} {
-		r := newRigWith(t, nil, func(b *Bridge) { b.Switches, b.PermissionDMs = tc.on, tc.handler })
+		r := newRigWith(t, nil, func(b *Bridge) { b.FileCopies, b.PermissionDMs = tc.files, tc.permission })
 		r.connect(1)
 		var sig map[string]any
 		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {
@@ -1374,33 +1491,7 @@ func TestTheSignalNamesPiece10OnlyWhileSwitchAndHandlerAreOn(t *testing.T) {
 		}
 		got, _ := sig["pieces"].([]any)
 		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-			t.Fatalf("on %v handler %v: signal %v", tc.on, tc.handler, sig)
-		}
-	}
-}
-
-// RT-6.33, plan B piece 8 (#411): the signal names piece 8 only while its
-// switch is on in the home AND the file handler is wired (FileCopies).
-func TestTheSignalNamesPiece8OnlyWhileSwitchAndHandlerAreOn(t *testing.T) {
-	for _, tc := range []struct {
-		on      allOn
-		handler bool
-		want    []any
-	}{
-		{allOn{8: true}, true, []any{float64(8)}},
-		{allOn{6: true, 8: true, 10: true}, true, []any{float64(6), float64(8)}},
-		{allOn{8: true}, false, nil},
-		{allOn{}, true, nil},
-	} {
-		r := newRigWith(t, nil, func(b *Bridge) { b.Switches, b.FileCopies = tc.on, tc.handler })
-		r.connect(1)
-		var sig map[string]any
-		if err := json.Unmarshal(waitSignal(t, r.sig).Data, &sig); err != nil {
-			t.Fatal(err)
-		}
-		got, _ := sig["pieces"].([]any)
-		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
-			t.Fatalf("on %v handler %v: signal %v", tc.on, tc.handler, sig)
+			t.Fatalf("files %v permission %v: signal %v", tc.files, tc.permission, sig)
 		}
 	}
 }
@@ -1410,30 +1501,14 @@ func postBy(uid, id string, at int64) *mmws.Posted {
 	return &mmws.Posted{PostID: id, UserID: uid, ChannelID: cid, Message: "go ahead", CreateAt: at, UpdateAt: at}
 }
 
-// piece4 switches plan B piece 4 on in every home.
-type piece4 struct{}
-
-func (piece4) On(piece int, _ string) bool { return piece == ProofPiece }
-func (piece4) CaughtUp() bool              { return true }
-
-// proofHome: piece 4 on, and the accounts read with a token that sees how
-// they log in (the fake Mattermost shows it to every token).
-func proofHome(b *Bridge) { b.Switches, b.Users = piece4{}, b.MM }
-
-// RT-6.42 step 3 (#266, the owner's decision of 2026-11-27), in a home with
-// plan B piece 4 on: the login service proved the binding once and published
-// its proof; the bridge binds a later post or reaction of the account by what
-// Mattermost shows of it now, read with its admin token: the same
-// auth_service and auth_data as the proof. An
-// OpenID proof and an LDAP proof bind alike; a changed auth_data, another way
+// RT-6.42 step 3 (#266, ADR-032): the bridge binds a post or reaction of the
+// account by what Mattermost shows of it now, read with its admin token: the
+// auth_service and auth_data equal to the identity record's sub (openid) or
+// ldap_id (ldap). An OpenID and an LDAP login bind alike; a changed auth_data, another way
 // of logging in, a deactivated or a guest account bind nothing: "-".
 func TestALaterPostIsBoundOnlyWhileTheAccountLogsInAsProven(t *testing.T) {
-	r := newRigWith(t, nil, proofHome)
+	r := newRig(t, nil)
 	r.connect(1)
-	rec := func(uid, anchor string) string {
-		return `{"v":1,"account":"` + uid + `","anchor":"` + anchor + `","name":"` + anchor +
-			`","approver":false,"token_iat":1,"iat":1,"exp":2}`
-	}
 	for i, tc := range []struct {
 		name         string
 		proof, shown [2]string // auth_service and auth_data: the proof's, and Mattermost's now
@@ -1451,8 +1526,16 @@ func TestALaterPostIsBoundOnlyWhileTheAccountLogsInAsProven(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			uid := strings.Repeat(string(rune('k'+i)), 26)
 			anchor := fmt.Sprintf("p%d", i)
+			// each row's own login values: two records never claim one
+			own := func(s string) string {
+				if s == "" {
+					return ""
+				}
+				return fmt.Sprintf("%s-%d", s, i)
+			}
+			proof, shown := [2]string{tc.proof[0], own(tc.proof[1])}, [2]string{tc.shown[0], own(tc.shown[1])}
 			u := map[string]any{"id": uid, "username": anchor, "is_bot": false,
-				"auth_service": tc.shown[0], "auth_data": tc.shown[1]}
+				"auth_service": shown[0], "auth_data": shown[1]}
 			if tc.deact {
 				u["delete_at"] = 1
 			}
@@ -1460,14 +1543,19 @@ func TestALaterPostIsBoundOnlyWhileTheAccountLogsInAsProven(t *testing.T) {
 				u["roles"] = "system_guest"
 			}
 			r.mm.setUser(uid, u)
-			r.proof(t, uid, tc.proof[0], tc.proof[1])
-			if err := r.nc.Publish("presence.account.mattermost."+uid+".v1", []byte(rec(uid, anchor))); err != nil {
+			sub, ldap := fmt.Sprintf("kc-%d", i), ""
+			if proof[0] == "openid" {
+				sub = proof[1]
+			} else {
+				ldap = proof[1]
+			}
+			if err := r.nc.Publish(identitySubjectOf(anchor), []byte(identityBody(sub, anchor, ldap, false))); err != nil {
 				t.Fatal(err)
 			}
 			deadline := time.Now().Add(3 * time.Second)
-			for r.acc.Bound(uid, tc.proof[0], tc.proof[1]) != anchor {
+			for r.acc.Bound(uid, proof[0], proof[1]) != anchor {
 				if time.Now().After(deadline) {
-					t.Fatal("the record and its proof were never read")
+					t.Fatal("the record was never read")
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
@@ -1483,73 +1571,50 @@ func TestALaterPostIsBoundOnlyWhileTheAccountLogsInAsProven(t *testing.T) {
 	}
 }
 
-// RT-6.42 step 3 (#266), piece 4 on: a record without a proof, or with one
-// that does not decode or names another account, binds nothing; a proof read
-// again after it binds again.
-func TestARecordWithoutAProofBindsNothing(t *testing.T) {
-	r := newRigWith(t, nil, proofHome)
+// RT-6.42 step 3 (ADR-032): an identity record whose sub is not what the
+// account logs in as binds nothing, whatever its name says; two records that
+// claim the sub bind nobody; with the one record that does, the account binds.
+func TestANameAloneBindsNothing(t *testing.T) {
+	r := newRig(t, nil)
 	r.connect(1)
-	if err := r.nc.Publish("presence.account.mattermost."+bobID+".v1", []byte(`{"v":1,"account":"`+bobID+
-		`","anchor":"bob","name":"bob","approver":true,"token_iat":1,"iat":1,"exp":2}`)); err != nil {
+	// Mattermost's account "bob" logs in as sub-bob; the record named bob has another sub
+	if err := r.nc.Publish(identitySubjectOf("bob"), []byte(identityBody("sub-other", "bob", "", true))); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.nc.Flush()
+	time.Sleep(100 * time.Millisecond)
+	r.send(postBy(bobID, pid(1), now()))
+	if subject, _ := r.next(t); subject != "bus.hu.home.-" {
+		t.Fatalf("a name alone: %s", subject)
+	}
+	// two records claim sub-bob: nobody
+	for _, anchor := range []string{"bob2", "bob3"} {
+		if err := r.nc.Publish(identitySubjectOf(anchor), []byte(identityBody("sub-bob", anchor, "", true))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := r.acc.Bound(bobID, "openid", "sub-bob"); got != "" {
+		t.Fatalf("two records claim the sub: %q", got)
+	}
+	r.send(postBy(bobID, pid(2), now()))
+	if subject, _ := r.next(t); subject != "bus.hu.home.-" {
+		t.Fatalf("a duplicate sub: %s", subject)
+	}
+	// one of them goes away (a record that does not decode): the other binds
+	if err := r.nc.Publish(identitySubjectOf("bob3"), []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
-	for anchorOf(t, r.acc, bobID) != "bob" {
+	for r.acc.Bound(bobID, "openid", "sub-bob") != "bob2" {
 		if time.Now().After(deadline) {
-			t.Fatal("the record was never read")
+			t.Fatal("the remaining record never bound")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	r.send(postBy(bobID, pid(1), now()))
-	if subject, _ := r.next(t); subject != "bus.hu.home.-" {
-		t.Fatalf("no proof: %s", subject)
-	}
-	for i, bad := range []string{
-		`{"v":1,"account":"` + aliceID + `","auth_service":"openid","auth_data":"sub-bob","iat":1}`,
-		`{"v":1,"account":"` + bobID + `","auth_service":"saml","auth_data":"sub-bob","iat":1}`,
-		`{"v":1,"account":"` + bobID + `","auth_service":"openid","auth_data":"sub-bob","iat":1,"anchor":"bob"}`,
-		`{"type":"io.nats.jetstream.api.v1.stream_msg_get_response"}`,
-	} {
-		if err := r.nc.Publish("presence.account.mattermost."+bobID+".auth.v1", []byte(bad)); err != nil {
-			t.Fatal(err)
-		}
-		_ = r.nc.Flush()
-		time.Sleep(100 * time.Millisecond)
-		if got := r.acc.Bound(bobID, "openid", "sub-bob"); got != "" {
-			t.Fatalf("proof %d binds %q", i, got)
-		}
-	}
-	r.proof(t, bobID, "openid", "sub-bob")
-	deadline = time.Now().Add(3 * time.Second)
-	for r.acc.Bound(bobID, "openid", "sub-bob") != "bob" {
-		if time.Now().After(deadline) {
-			t.Fatal("the proof was never read")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	r.send(postBy(bobID, pid(2), now()))
-	if subject, _ := r.next(t); subject != "bus.hu.home.bob" {
-		t.Fatalf("with its proof: %s", subject)
-	}
-}
-
-func TestDecodeProofIsStrict(t *testing.T) {
-	ok := `{"v":1,"account":"` + aliceID + `","auth_service":"ldap","auth_data":"0f1e","iat":5}`
-	if p, err := DecodeProof([]byte(ok)); err != nil || p.Account != aliceID || p.AuthService != "ldap" ||
-		p.AuthData != "0f1e" || p.Iat != 5 {
-		t.Fatalf("%+v %v", p, err)
-	}
-	for _, bad := range []string{"", "{}", `{"v":2,"account":"` + aliceID + `","auth_service":"ldap","auth_data":"x","iat":1}`,
-		`{"v":1,"account":"short","auth_service":"ldap","auth_data":"x","iat":1}`,
-		`{"v":1,"account":"` + aliceID + `","auth_service":"","auth_data":"x","iat":1}`,
-		`{"v":1,"account":"` + aliceID + `","auth_service":"ldap","auth_data":"","iat":1}`,
-		`{"v":1,"account":"` + aliceID + `","auth_service":"ldap","auth_data":null,"iat":1}`,
-		`{"v":1,"account":"` + aliceID + `","auth_service":"ldap","auth_data":"x"}`,
-		`{"v":1,"v":1,"account":"` + aliceID + `","auth_service":"ldap","auth_data":"x","iat":1}`,
-		ok + " {}"} {
-		if _, err := DecodeProof([]byte(bad)); err == nil {
-			t.Errorf("decoded %q", bad)
-		}
+	r.send(postBy(bobID, pid(3), now()))
+	if subject, _ := r.next(t); subject != "bus.hu.home.bob2" {
+		t.Fatalf("with the one record: %s", subject)
 	}
 }
 
@@ -1566,7 +1631,7 @@ func (a adminUsers) GetUser(ctx context.Context, id string) (mm.User, error) {
 	return u, err
 }
 
-// RT-6.42 step 3 (#266), piece 4 on: the accounts are read with the admin
+// RT-6.42 step 3 (#266): the accounts are read with the admin
 // bot's token (Bridge.Users) when there is one: the posting bot's token does
 // not see how an account logs in, and without the admin token no person of
 // such a home is bound.
@@ -1574,24 +1639,13 @@ func TestTheAccountIsReadWithTheAdminTokenForItsBinding(t *testing.T) {
 	const zedID = "zzzzzzzzzzzzzzzzzzzzzzzzzz"
 	for _, admin := range []bool{false, true} {
 		r := newRigWith(t, nil, func(b *Bridge) {
-			b.Switches = piece4{}
+			b.Users = nil
 			if admin {
 				b.Users = adminUsers{inner: b.MM, service: "openid", data: "sub-zed"}
 			}
 		})
 		r.mm.setUser(zedID, map[string]any{"id": zedID, "username": "zed", "is_bot": false}) // as the posting bot sees it
-		r.proof(t, zedID, "openid", "sub-zed")
-		if err := r.nc.Publish("presence.account.mattermost."+zedID+".v1", []byte(`{"v":1,"account":"`+zedID+
-			`","anchor":"zed","name":"zed","approver":false,"token_iat":1,"iat":1,"exp":2}`)); err != nil {
-			t.Fatal(err)
-		}
-		deadline := time.Now().Add(3 * time.Second)
-		for r.acc.Bound(zedID, "openid", "sub-zed") != "zed" {
-			if time.Now().After(deadline) {
-				t.Fatal("the record and its proof were never read")
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		r.record(t, zedID, "zed", false)
 		r.connect(1)
 		r.send(postBy(zedID, pid(1), now()))
 		want := map[bool]string{false: "bus.hu.home.-", true: "bus.hu.home.zed"}[admin]
@@ -1601,71 +1655,15 @@ func TestTheAccountIsReadWithTheAdminTokenForItsBinding(t *testing.T) {
 	}
 }
 
-// RT-6.42 step 3 (#266): with plan B piece 4 off in the home (no switches, a
-// record that switches only other pieces, or one older than two hours), the
-// bridge carries a person's post under the anchor of the account record alone,
-// as before: no proof, no admin token needed. A fresh piece 4 applies the
-// proof rules: the same account goes out under "-".
-func TestWithPiece4OffTheRecordAloneBindsAsBefore(t *testing.T) {
-	const zedID = "zzzzzzzzzzzzzzzzzzzzzzzzzz"
-	t0 := time.Now()
-	stale := &presence.Switches{}
-	stale.Observed("home", []int{4}, t0.Add(-3*time.Hour))
-	stale.Observed("other", []int{1}, t0) // the server's time has gone on
-	fresh := &presence.Switches{}
-	fresh.Observed("home", []int{4}, t0)
-	others := &presence.Switches{}
-	others.Observed("home", []int{1, 2}, t0)
-	for _, s := range []*presence.Switches{stale, fresh, others} {
-		s.Commit() // the first replay read
-	}
-	for name, tc := range map[string]struct {
-		sw   Switches
-		want string
-	}{
-		"no switches":   {nil, "bus.hu.home.zed"},
-		"other pieces":  {others, "bus.hu.home.zed"},
-		"piece 4 stale": {stale, "bus.hu.home.zed"},
-		"piece 4 on":    {fresh, "bus.hu.home.-"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := newRigWith(t, nil, func(b *Bridge) {
-				if tc.sw != nil {
-					b.Switches = tc.sw
-				}
-			})
-			// no proof, no auth fields, no admin token
-			r.mm.setUser(zedID, map[string]any{"id": zedID, "username": "zed", "is_bot": false})
-			if err := r.nc.Publish("presence.account.mattermost."+zedID+".v1", []byte(`{"v":1,"account":"`+zedID+
-				`","anchor":"zed","name":"zed","approver":false,"token_iat":1,"iat":1,"exp":2}`)); err != nil {
-				t.Fatal(err)
-			}
-			deadline := time.Now().Add(3 * time.Second)
-			for anchorOf(t, r.acc, zedID) != "zed" {
-				if time.Now().After(deadline) {
-					t.Fatal("the record was never read")
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-			r.connect(1)
-			r.send(postBy(zedID, pid(1), now()))
-			if subject, _ := r.next(t); subject != tc.want {
-				t.Fatalf("%s, want %s", subject, tc.want)
-			}
-		})
-	}
-}
-
-// RT-6.42 step 3 (#266): a home with piece 4 on while the bridge has no admin
-// token is warned of once, at the first signal, not at every post.
-func TestPiece4WithoutTheAdminTokenIsWarnedOfOnce(t *testing.T) {
+// RT-6.42 step 3 (#266): a bridge without an admin token is warned of once, at
+// the first signal, not at every post.
+func TestNoAdminTokenIsWarnedOfOnce(t *testing.T) {
 	var buf syncBuf
 	r := newRigWith(t, nil, func(b *Bridge) {
-		b.Switches = piece4{}
+		b.Users = nil
 		b.Log = slog.New(slog.NewTextHandler(&buf, nil))
 	})
-	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
-		`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice")
+	r.record(t, aliceID, "alice", true)
 	r.connect(1)
 	waitSignal(t, r.sig)
 	waitSignal(t, r.sig)
@@ -1678,33 +1676,6 @@ func TestPiece4WithoutTheAdminTokenIsWarnedOfOnce(t *testing.T) {
 	}
 }
 
-// RT-6.42 step 3 (#266): until plan B's switches are read once (the first
-// replay committed), no home carries or signals: a post of a home with piece 4
-// on would otherwise go out by the record alone, and a carried post is never
-// carried again. Once they are, the home catches up from its watermark and
-// loses nothing.
-func TestAHomeCarriesNothingBeforeTheSwitchesAreRead(t *testing.T) {
-	sw := &presence.Switches{}
-	r := newRigWith(t, nil, func(b *Bridge) { b.Switches = sw })
-	r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
-		`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice")
-	t0 := now()
-	if err := r.kv.SetWatermark(context.Background(), "home", t0-5000); err != nil {
-		t.Fatal(err)
-	}
-	r.mm.setPosts(map[string]any{"id": pid(1), "user_id": aliceID, "channel_id": cid, "message": "go",
-		"create_at": t0 - 1000, "update_at": t0 - 1000, "metadata": map[string]any{}})
-	r.connect(1)
-	r.send(alicePost(pid(2), now()))
-	r.none(t)
-	noSignal(t, r.sig)
-	sw.Commit() // the switches are read: no piece on here
-	waitSignal(t, r.sig)
-	if subject, body := r.next(t); subject != "bus.hu.home.alice" || body["mm"] != pid(1) {
-		t.Fatalf("after the switches: %s %v", subject, body)
-	}
-}
-
 // failingUsers is an admin client whose every read fails.
 type failingUsers struct{}
 
@@ -1712,48 +1683,28 @@ func (failingUsers) GetUser(context.Context, string) (mm.User, error) {
 	return mm.User{}, &mm.StatusError{Status: 500, Err: errors.New("admin token refused")}
 }
 
-// RT-6.42 step 3 (#266): with piece 4 off the bridge reads the account with
-// the posting bot's token, as before; the admin token is read only for the
-// proof check of a home with piece 4 on, so a broken admin token stops no
-// home with the piece off. With it on, the failing read stops the home (it
-// carries nothing under "-" for want of an answer).
-func TestABrokenAdminTokenStopsOnlyAHomeWithPiece4On(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		r := newRigWith(t, nil, func(b *Bridge) {
-			b.Users = failingUsers{}
-			if on {
-				b.Switches = piece4{}
-			}
-		})
-		r.record(t, aliceID, `{"v":1,"account":"`+aliceID+`","anchor":"alice","name":"alice",`+
-			`"approver":true,"token_iat":1,"iat":1,"exp":2}`, "alice")
-		r.connect(1)
-		r.send(alicePost(pid(1), now()))
-		if !on {
-			if subject, _ := r.next(t); subject != "bus.hu.home.alice" {
-				t.Fatalf("piece 4 off: %s", subject)
-			}
-			continue
-		}
-		r.none(t)
-	}
+// RT-6.42 step 3 (#266): a failing read with the admin token stops the home
+// (it carries nothing under "-" for want of an answer).
+func TestABrokenAdminTokenStopsTheHome(t *testing.T) {
+	r := newRigWith(t, nil, func(b *Bridge) { b.Users = failingUsers{} })
+	r.record(t, aliceID, "alice", true)
+	r.connect(1)
+	r.send(alicePost(pid(1), now()))
+	r.none(t)
 }
 
 // RT-6.23 step 1, RT-6.42 step 2, #528: a person's post the catch-up reads after
 // a socket gap names its files' ids by the live event's rule, the count alone
 // otherwise.
-func TestTheCatchUpCarriesFileIDsOnlyWhilePiece15IsOn(t *testing.T) {
+func TestTheCatchUpCarriesFileIDsOnlyWithTheFileHandler(t *testing.T) {
 	for _, tc := range []struct {
-		on, handler bool
-		want        any
+		handler bool
+		want    any
 	}{
-		{true, true, []any{pid(8), pid(9)}},
-		{true, false, 2.0},
-		{false, true, 2.0},
+		{true, []any{pid(8), pid(9)}},
+		{false, 2.0},
 	} {
-		r := newRigWith(t, nil, func(b *Bridge) {
-			b.Switches, b.FileCopies = allOn{15: tc.on}, tc.handler
-		})
+		r := newRigWith(t, nil, func(b *Bridge) { b.FileCopies = tc.handler })
 		r.connect(1) // first start: the watermark
 		r.none(t)
 		wm, _, _ := r.kv.Watermark(context.Background(), "home")
@@ -1764,7 +1715,86 @@ func TestTheCatchUpCarriesFileIDsOnlyWhilePiece15IsOn(t *testing.T) {
 		r.connect(2)
 		_, body := r.next(t)
 		if got := fmt.Sprint(body["files"]); body["mm"] != pid(5) || got != fmt.Sprint(tc.want) {
-			t.Fatalf("piece 15 %v, handler %v: %v, want files %v", tc.on, tc.handler, body, tc.want)
+			t.Fatalf("handler %v: %v, want files %v", tc.handler, body, tc.want)
 		}
+	}
+}
+
+// #856: a person whose identity record comes after the last sweep began is
+// pending until the next sweep ends, and their arrival asks for that sweep at
+// once (urgent), not after the debounce; an anchor the last sweep saw unbound
+// is final; without an admin token nothing is pending.
+func TestANewPersonsBindingIsPendingAndSweptAtOnce(t *testing.T) {
+	acc := newAccounts()
+	if acc.Pending("alice") {
+		t.Fatal("pending without an admin token")
+	}
+	acc.Users = &fakeUsers{users: []mm.User{person(a1, "alice", "openid", "sub-alice")}}
+	if !acc.Pending("alice") {
+		t.Fatal("not pending before the records are read")
+	}
+	acc.caught()
+	if !acc.Pending("bob") {
+		t.Fatal("not pending before the first sweep")
+	}
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if acc.Pending("alice") || acc.Pending("bob") {
+		t.Fatal("pending after a sweep that saw no record of them")
+	}
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", false)))
+	if !acc.Pending("alice") || acc.Pending("bob") {
+		t.Fatal("a new person is not pending, or another is")
+	}
+	acc.mu.Lock()
+	urgent := acc.urgent
+	acc.mu.Unlock()
+	if !urgent {
+		t.Fatal("a new person asks for no sweep at once")
+	}
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if acc.Pending("alice") || acc.Owner("alice") != a1 {
+		t.Fatalf("after the sweep: pending %v, owner %q", acc.Pending("alice"), acc.Owner("alice"))
+	}
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", true)))
+	if acc.Pending("alice") {
+		t.Fatal("a login's record of a known person made them pending")
+	}
+}
+
+// #856 (the review of #861): a person whose first record arrives while a
+// sweep lists the users stays pending after that sweep: it settles only the
+// people fresh when it began, and the newcomer's own sweep follows.
+func TestAPersonWhoArrivesMidSweepStaysPending(t *testing.T) {
+	acc := newAccounts()
+	users := &fakeUsers{users: []mm.User{person(a1, "alice", "openid", "sub-alice")}}
+	acc.Users = users
+	acc.caught()
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	acc.one(identitySubjectOf("alice"), []byte(identityBody("sub-alice", "alice", "", false)))
+	users.mu.Lock()
+	users.hook = func() {
+		acc.one(identitySubjectOf("bob"), []byte(identityBody("sub-bob", "bob", "", false)))
+	}
+	users.mu.Unlock()
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if acc.Pending("alice") || acc.Owner("alice") != a1 {
+		t.Fatal("alice, fresh at the sweep's start, is not settled")
+	}
+	if !acc.Pending("bob") {
+		t.Fatal("bob, who arrived mid-sweep, reads as final")
+	}
+	if err := acc.sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if acc.Pending("bob") {
+		t.Fatal("bob is still pending after his own sweep")
 	}
 }

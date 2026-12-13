@@ -11,7 +11,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from test_login import ISSUER, Note, Script, jwt, mk
 
-from choirbus import hookapi, hostjoin, keystore, login, nobot, server
+from choirbus import compose, hookapi, hostjoin, identity, keystore, login, server
 
 CODE = "BCDF-GHJK"
 LINK = f"{ISSUER}/device"
@@ -30,14 +30,6 @@ def _grant(**over: Any) -> login.DeviceGrant:
 def _waiting(lg: login.Login, by: str = "link") -> login.Login:
     lg._pending, lg._pending_until, lg._pending_by = _grant(), lg._now() + 600, by
     return lg
-
-
-class Asked(Note):
-    """A notifier that asked the responsible human by DM, as DMNotifier does."""
-
-    async def waiting(self, grant):
-        await super().waiting(grant)
-        return "approval"
 
 
 class Declines(Script):
@@ -93,36 +85,6 @@ def test_a_foreign_link_is_never_in_the_state():
                                             verification_uri_complete="https://evil.example/d?c=1"), 600.0
     got = login.describe(lg.state())
     assert got["state"] == "waiting" and "link" not in got and "code" not in got
-
-
-async def test_waiting_by_approval_when_the_human_was_asked_by_dm():
-    seen: list[dict[str, Any]] = []
-    lg = mk(transport=httpx.MockTransport(Script()), notifier=Asked())
-    real_poll = lg._poll
-
-    async def poll(*a: Any) -> str:
-        seen.append(login.describe(lg.state()))
-        return await real_poll(*a)
-
-    lg._poll = poll  # type: ignore[method-assign]
-    await lg.access_token()
-    assert seen[0]["state"] == "waiting" and seen[0]["by"] == "approval"
-    assert "direct message" in seen[0]["reason"]
-    assert login.describe(lg.state()) == {"state": "token", "reason": login._REASONS["token"]}
-
-
-async def test_the_dm_notifier_and_combined_say_approval():
-    from choirbus import login_notice
-
-    class Part:
-        def __init__(self, by: str | None) -> None:
-            self.by = by
-
-        async def waiting(self, grant: Any) -> str | None:
-            return self.by
-
-    assert await login_notice.Combined(Part(None), Part("approval")).waiting(_grant()) == "approval"
-    assert await login_notice.Combined(Part(None)).waiting(_grant()) is None
 
 
 async def test_a_decline_is_cooling_and_names_why_and_when():
@@ -658,15 +620,15 @@ class _NoBotClient:
 
 def test_off_the_bus_carries_the_login(monkeypatch):
     monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(login, "current", lambda: _waiting(mk(), by="approval"))
+    monkeypatch.setattr(login, "current", lambda: _waiting(mk()))
     out = json.loads(asyncio.run(server.bus_info()))
     assert out["on_bus"] is False
-    assert out["login"]["state"] == "waiting" and out["login"]["by"] == "approval"
+    assert out["login"]["state"] == "waiting" and out["login"]["by"] == "link"
     assert out["login"]["code"] == CODE
 
 
 def test_while_the_handshake_runs_the_reason_says_so(monkeypatch):
-    nobot.reset()
+    identity.reset()
     monkeypatch.setattr(server, "_client", _NoBotClient())
     monkeypatch.setattr(server, "_nats_phase", "handshake")
     out = json.loads(asyncio.run(server.bus_info()))
@@ -676,63 +638,13 @@ def test_while_the_handshake_runs_the_reason_says_so(monkeypatch):
 def test_a_home_left_out_of_nats_homes_is_named(monkeypatch):
     from choirbus import lease
 
-    nobot.reset()
+    identity.reset()
     monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(nobot, "deferrable", lambda client, environ=None: False)
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: False)
     note = "home ~home is not in CB_NATS_HOMES (other): this session stays on Mattermost"
     monkeypatch.setattr(lease, "_left_out", note)
     out = json.loads(asyncio.run(server.bus_info()))
     assert out["reason"] == note
-
-
-def test_a_missing_membership_is_named_by_the_home_alone(monkeypatch):
-    class Port:
-        NOT_READ = "the plan B records are not read"
-
-        def bot_needed(self) -> str:
-            return ("~home was not granted by the login service: this session's person is no "
-                    "member of it in its directory")
-
-    nobot.reset()
-    monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(nobot, "_port", lambda client: Port())
-    monkeypatch.setattr(nobot, "has_bot", lambda client: False)
-    try:
-        asyncio.run(nobot.decide(_NoBotClient(), timeout=0))
-        out = json.loads(asyncio.run(server.bus_info()))
-    finally:
-        nobot.reset()
-    assert out["reason"].startswith("a bot is needed (~home was not granted")
-    assert "no member" in out["reason"] and "bot token required" not in out["reason"]
-
-
-def test_a_token_held_with_the_home_not_granted_is_not_on_the_bus(monkeypatch):
-    """fcae45's read of c2685467 (RT-6.34 step 9 and its row): the login holds a token, the
-    session's home was not granted: `bus_info` reads `on_bus: false` with the reason, and the
-    login's own state is `token`, never `on_bus`."""
-    class Port:
-        NOT_READ = "the plan B records are not read"
-
-        def bot_needed(self) -> str:
-            return ("~home was not granted by the login service: this session's person is no "
-                    "member of it in its directory")
-
-    class Held:
-        def state(self) -> login.LoginState:
-            return login.LoginState("token")
-
-    nobot.reset()
-    monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(nobot, "_port", lambda client: Port())
-    monkeypatch.setattr(nobot, "has_bot", lambda client: False)
-    monkeypatch.setattr(login, "current", lambda: Held())
-    try:
-        asyncio.run(nobot.decide(_NoBotClient(), timeout=0))
-        out = json.loads(asyncio.run(server.bus_info()))
-    finally:
-        nobot.reset()
-    assert out["on_bus"] is False and "not granted" in out["reason"]
-    assert out["login"]["state"] == "token" and "on_bus" not in out["login"].values()
 
 
 # --- the hook API's login routes (RT-6.34 step 10) -------------------------------------------

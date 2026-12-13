@@ -212,7 +212,9 @@ async def test_first_approval_delivers_a_token_for_the_client(issuer):
     claims = login.payload_of(token)
     assert claims["preferred_username"] == "alice"
     assert CLIENT in (claims["aud"] if isinstance(claims["aud"], list) else [claims["aud"]])
-    assert claims["azp"] == CLIENT and claims["groups"] == ["approvers"]
+    # the test realm puts alice in the approvers and, since #860, the bus's member group
+    # (CB_AUTH_MEMBER_GROUP); the refusal without it is the login service's, tested there
+    assert claims["azp"] == CLIENT and sorted(claims["groups"]) == ["approvers", "members"]
     assert claims["iss"] == issuer and "offline_access" in claims["realm_access"]["roles"]
     assert who.events == ["waiting", "settled:approved"]
     assert stored(store, issuer)

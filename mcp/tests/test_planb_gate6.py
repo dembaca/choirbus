@@ -15,8 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 import pytest
 
-from choirbus import askroute, attest, debug, gate, lease, mandate, release, server
-from choirbus.client import MattermostAdapter
+from choirbus import askroute, attest, debug, gate, lease, mandate, records, release, server
 from choirbus.model import NoDebugEndpoint, NoMandateEndpoint
 
 from fakes import BOT, WORK
@@ -93,26 +92,31 @@ def bridge(monkeypatch):
     b.close()
 
 
+class _Reader(records.Reader):
+    """The bridge's record readers, with the URL builders beside them as the tests ask for them."""
+
+    modes_url = staticmethod(records.modes_url)
+    mandates_url = staticmethod(records.mandates_url)
+    debug_url = staticmethod(records.debug_url)
+
+
 def _adapter(token=None, register=None):
-    """A session's adapter; token None: a session without a Mattermost bot."""
-    return MattermostAdapter(base_url="https://mm.example", token=token, register_url=register)
+    """A session's record readers (a bot's token or a registrar address plays no part any more:
+    the arguments are kept so the tests read as before)."""
+    return _Reader()
 
 
 # --- where the records are read -----------------------------------------------------------
 
-@pytest.mark.parametrize("register,root", [
-    ("https://reg.example/register/v1/agents", "https://reg.example/register/v1"),
-    (None, "https://mm.example/register/v1"),
-])
-def test_unset_every_record_is_the_registrars_as_before(monkeypatch, register, root):
-    """RT-6.25, RT-6.26, RT-6.31: without CB_RECORDS_URL nothing moves."""
+def test_unset_no_record_is_read(monkeypatch):
+    """Without CB_RECORDS_URL nothing is read and no request goes anywhere: the records come from
+    the bridge only (the registrar's route went with the bot, ADR-032)."""
     monkeypatch.delenv(release.RECORDS_ENV, raising=False)
-    c = _adapter(register=register)
-    assert c.modes_url(WORK) == f"{root}/modes/{WORK}"
-    assert c.mandates_url(WORK) == f"{root}/mandates/{WORK}"
-    assert c.debug_url(WORK) == f"{root}/debug/{WORK}"
-    assert c.attestations_url(WORK) == f"{root}/attestations/{WORK}"
-    assert release.records_signer() == "the registrar"
+    c = _adapter()
+    for url in (c.modes_url, c.mandates_url, c.debug_url):
+        with pytest.raises(ValueError, match="is not set: a home's records are read from the bridge only"):
+            url(WORK)
+    assert c._client is None
 
 
 @pytest.mark.parametrize("setting", [
@@ -122,14 +126,13 @@ def test_unset_every_record_is_the_registrars_as_before(monkeypatch, register, r
 def test_with_the_setting_the_records_come_from_the_bridge(monkeypatch, setting):
     """The setting names the bridge as the release notice reads it (its base, `…/register/v1`,
     `…/agents` or the full `…/release`); the three records sit beside the release record.
-    The attestation is no record the bridge serves: it stays the registrar's."""
+    """
     monkeypatch.setenv(release.RECORDS_ENV, setting)
     c = _adapter(register="https://reg.example/register/v1/agents")
     root = "https://bridge.example/register/v1"
     assert c.modes_url(WORK) == f"{root}/modes/{WORK}"
     assert c.mandates_url(WORK) == f"{root}/mandates/{WORK}"
     assert c.debug_url(WORK) == f"{root}/debug/{WORK}"
-    assert c.attestations_url(WORK) == f"https://reg.example/register/v1/attestations/{WORK}"
     assert release.records_signer() == "the bridge"
 
 
@@ -277,27 +280,6 @@ def test_a_fragment_is_refused_and_loopback_http_allowed(monkeypatch, setting, o
             c.modes_url(WORK)
 
 
-async def test_the_attestation_still_comes_from_the_registrar(monkeypatch, bridge):
-    """With the setting set, attestation_record asks the registrar, never the bridge, and
-    its errors name the registrar."""
-    registrar = _Bridge()
-    try:
-        monkeypatch.setenv(release.RECORDS_ENV, bridge.url)
-        c = _adapter(register=registrar.url + "/register/v1/agents")
-        registrar.records[("attestations", WORK)] = "a.t.t"
-        assert await c.attestation_record(WORK) == "a.t.t"
-        assert [p for p, _ in registrar.seen] == [f"/register/v1/attestations/{WORK}"]
-        assert bridge.seen == []
-        del registrar.records[("attestations", WORK)]
-        with pytest.raises(Exception, match="^registrar has no attestation endpoint"):
-            await c.attestation_record(WORK)
-        await c.close()
-    finally:
-        registrar.close()
-
-
-# --- end to end: refresh with the setting set ------------------------------------------------
-
 class _BridgeChat(_Homes):
     """The session's port: the home's three records read by a real adapter without a
     token (from the bridge when CB_RECORDS_URL is set), the rest as the fake."""
@@ -320,7 +302,7 @@ class _BridgeChat(_Homes):
 def e2e(monkeypatch, bridge):
     monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))
     monkeypatch.setenv(release.RECORDS_ENV, bridge.url)
-    for kept in (askroute._looked, askroute._warned, askroute._fetched, askroute._noted,
+    for kept in (askroute._warned, askroute._fetched, askroute._noted,
                  mandate._reads, mandate._fetched, debug._states):
         kept.clear()
     c = _BridgeChat()

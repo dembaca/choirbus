@@ -16,19 +16,12 @@ else sends (RISK-29).
   without a shell, never a console browser that would take its stdio) and
   writes the address and the code to its stderr, which the harness keeps in
   its MCP log. Never the device code.
-* As a direct message to the responsible human (`DMNotifier`), while the session
-  has a bot. The home channel gets an ask that says only that an approval waits
-  in the DM. It is registered like an `ask_human` ask, so the reminders and the
-  open asks of the bus see it, and is settled when the approval ends. A session
-  decided to hold no bot (piece 14a) has neither: its approval is the machine's
-  only (piece 14c-3, the owner's decision "once no agent has a bot", RT-6.34).
+Since 0.118.0 that is the only way: no session has a bot, so there is no direct message and
+no ask in the home (ADR-032, B2b-3). `settle_without_bot` still closes the login asks that a
+session of 0.117.x with a bot left open under the same state key.
 
-`Combined` runs both where there is a bot: the approval goes on when at least one
-reached the human.
-
-A theft notice of the login service (a copied session or host key) is told two ways too: one
-line in the terminal of the agent that tells it (`theft_pending`, with a bot and without one,
-handed to the harness by the hook API) and, while the session has a bot, a direct message.
+A theft notice of the login service (a copied session or host key) is told as one line in the
+terminal of the agent that tells it (`theft_pending`, handed to the harness by the hook API).
 """
 
 from __future__ import annotations
@@ -42,18 +35,17 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TextIO
 from urllib.parse import urlsplit
 
-from . import a2a, asks, stats
+from . import asks
 from .login import span_text
 
 if TYPE_CHECKING:
     from .login import DeviceGrant
-    from .port import ChatPort
 
 log = logging.getLogger(__name__)
 
@@ -96,7 +88,7 @@ def open_browser(url: str) -> bool:
 class _Notifier(Protocol):
     async def start(self) -> None: ...
 
-    async def waiting(self, grant: DeviceGrant) -> str | None: ...
+    async def waiting(self, grant: DeviceGrant) -> None: ...
 
     async def settled(self, outcome: str) -> None: ...
 
@@ -154,69 +146,7 @@ class Shown:
             pass
 
 
-class Combined:
-    """Several ways to the human: the approval goes on when at least one
-    reached them; each failure is logged by its type only."""
-
-    def __init__(self, *parts: _Notifier) -> None:
-        self._parts = parts
-
-    async def start(self) -> None:
-        for part in self._parts:
-            try:
-                await part.start()
-            except Exception as exc:  # noqa: BLE001
-                log.warning("login: an earlier ask was not settled (%s)", type(exc).__name__)
-
-    async def waiting(self, grant: DeviceGrant) -> str | None:
-        """"approval" when one way asked the responsible human by DM (RT-6.34 step 9)."""
-        from .login import NoBot, NotifyError
-        reached = 0
-        by: str | None = None
-        for part in self._parts:
-            try:
-                if await part.waiting(grant) == "approval":
-                    by = "approval"
-                reached += 1
-            except NoBot:
-                # A way that does not exist now (no bot): not reached, and no warning (#427).
-                continue
-            except Exception as exc:  # noqa: BLE001 - another way may reach the human
-                log.warning("login: the approval did not go out by %s (%s)",
-                            type(part).__name__, type(exc).__name__)
-        if not reached:
-            raise NotifyError("the approval link reached no one")
-        return by
-
-    async def settled(self, outcome: str) -> None:
-        for part in self._parts:
-            try:
-                await part.settled(outcome)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("login: the ask was not settled (%s)", type(exc).__name__)
-
-    async def refused(self) -> None:
-        for part in self._parts:
-            try:
-                await part.refused()
-            except Exception as exc:  # noqa: BLE001
-                log.warning("login: the human was not told (%s)", type(exc).__name__)
-
-DM_TEXT = (
-    "Login approval for your agent {bot}: open {link}, log in and type the code {code} shown here. "
-    "Only the agent's own human can approve its login; anyone else's approval is refused and "
-    "revoked. So approve only a login you just started yourself: one started elsewhere would run in "
-    "your name. Do not forward or share the link or the code: no one else can approve it. It is "
-    "valid for {span}."
-)
-ASK_TEXT = "@{human} A login approval for this agent waits in your direct messages."
 ASK_TITLE = "A login approval waits in your direct messages"
-REFUSED_TEXT = (
-    "Login for your agent {bot} refused: the person who approved is not you. The login was "
-    "dropped. Open a new approval yourself, or tell your administrator if you did not expect this."
-)
-
-
 NOTICE_SESSION = (
     "Login of your agent {agent}: its Keycloak session was used from two networks in turn, so the "
     "bus refuses it now. If that was not you, end the session in Keycloak (account page, Sessions, "
@@ -230,10 +160,10 @@ NOTICE_HOST_KEY = (
 
 
 def settle_without_bot(key: str) -> int:
-    """A session decided without a bot (nobot.hold, plan B piece 14, RT-6.34): the login asks
+    """A session without a bot (identity.settle, RT-6.34): the login asks
     an earlier session with a bot left open under this session's key (copied with the kept
-    state at the latch, RT-6.2 step 9) are resolved in the bus record only, since this
-    session's DMNotifier settles none (no token: no reaction, no Mattermost call). Only asks
+    state at the latch, RT-6.2 step 9) are resolved in the bus record only: no reaction and no
+    Mattermost call, since this session has no token. Only asks
     titled ASK_TITLE; returns how many. Their Mattermost posts keep no done mark."""
     if not key:
         return 0
@@ -249,105 +179,6 @@ def settle_without_bot(key: str) -> int:
 def notice_text(agent: str, kind: str) -> str:
     """The theft notice to the responsible human (RT-6.34): what was used and what only they can do."""
     return (NOTICE_HOST_KEY if kind == "host_key" else NOTICE_SESSION).format(agent=agent)
-
-
-class DMNotifier:
-    def __init__(self, get_client: Callable[[], Awaitable[ChatPort | None]],
-                 human: Callable[[], str]) -> None:
-        self._get_client = get_client
-        self._human = human
-        self._ask: str = ""
-
-    async def _target(self) -> tuple[ChatPort, str, str]:
-        from .login import NotifyError
-        client = await self._get_client()
-        human = self._human().strip().lstrip("@")
-        if client is None or not human:
-            raise NotifyError("no chat or no responsible human to tell")
-        uid = await client.human_id(human)
-        if not uid:
-            raise NotifyError("the responsible human is not known in the chat")
-        return client, human, await client.direct_channel_with(uid)
-
-    async def _with_bot(self) -> ChatPort | None:
-        """The client, when this session has a Mattermost bot now; None otherwise. No bot means
-        no DM and no ask of its own: the approval is at this machine (piece 14c-3, RT-6.34), and
-        a DM attempted without a token would only log a failure (#427)."""
-        from . import nobot
-        client = await self._get_client()
-        if client is None or nobot.held() or not nobot.has_bot(client):
-            # Held: the session decided to run without a bot (piece 14a), the DM and its ask
-            # stay away as before (piece 14c-3). No bot yet: the same, quietly (#427).
-            return None
-        return client
-
-    async def waiting(self, grant: DeviceGrant) -> str | None:
-        """The DM with link and code, then the ask in the home: "approval" (RT-6.34 step 9)."""
-        from .login import NoBot
-        client = await self._with_bot()
-        if client is None:
-            # No bot (yet): no DM, no ask - the approval is the machine's (piece 14c-3, RT-6.34).
-            # NoBot says "this way does not exist now": Combined neither counts it as reached nor
-            # logs it as a failure (#427).
-            raise NoBot("no Mattermost bot in this session: the approval is at this machine only")
-        if self._ask:  # an earlier approval's ask is settled, never left open
-            await self.settled("replaced")
-        client, human, dm = await self._target()
-        me = await client.get_me()
-        link = grant.verification_uri  # the plain link: the person types the code there
-        text = DM_TEXT.format(bot=me.username, link=link, code=grant.user_code,
-                              span=span_text(grant.expires_in))
-        stats.record("post", chars=len(text), w="other")  # RT-6.9: the host's own post, not the agent's
-        await client.post(text, channel_id=dm)
-        # The home: the ask says nothing but that the approval waits in the DM.
-        # The DM is out: a failing ask must not end the approval.
-        try:
-            text = ASK_TEXT.format(human=human)
-            stats.record("post", chars=len(text), w="other")  # RT-6.34: the host's ask, not the agent's
-            post = await client.post(text, props=a2a.props(kind=a2a.ASK))
-            asks.add(me.id, post.id, human, post.id, title=ASK_TITLE)
-            self._ask = post.id
-        except Exception as exc:  # noqa: BLE001
-            log.warning("login: the ask in the home was not posted (%s)", type(exc).__name__)
-        return "approval"
-
-    async def start(self) -> None:
-        """An ask left open by a session that ended mid-approval is settled."""
-        client = await self._with_bot()
-        if client is None:  # no bot: no DM, and no ask of an earlier approval to settle
-            return
-        me = await client.get_me()
-        heads = asks.titles(me.id)
-        for post_id in asks.open_asks(me.id):
-            if heads.get(post_id) == ASK_TITLE and post_id != self._ask:
-                asks.resolve(me.id, post_id)
-                try:
-                    await client.add_reaction(post_id, a2a.done_reaction())
-                except Exception as exc:  # noqa: BLE001
-                    log.warning("login: an old ask got no mark (%s)", type(exc).__name__)
-
-    async def settled(self, outcome: str) -> None:
-        ask, self._ask = self._ask, ""
-        if not ask:
-            return
-        client = await self._with_bot()
-        if client is None:  # the bot is gone: the ask cannot be settled here
-            return
-        me = await client.get_me()
-        asks.resolve(me.id, ask)
-        try:  # the ask is closed already: a mark that cannot be set fails nothing (#470's read)
-            await client.add_reaction(ask, a2a.done_reaction())
-        except Exception as exc:  # noqa: BLE001
-            log.warning("login: the ask got no mark (%s)", type(exc).__name__)
-
-    async def refused(self) -> None:
-        if await self._with_bot() is None:  # no bot: no DM (piece 14c-3); Shown tells at the machine
-            return
-        client, _, dm = await self._target()
-        me = await client.get_me()
-        text = REFUSED_TEXT.format(bot=me.username)
-        stats.record("post", chars=len(text), w="other")  # RT-6.9: the host's own post
-        await client.post(text, channel_id=dm)
 
 
 # --- the theft notice as a terminal line (RT-6.34) ------------------------------------------

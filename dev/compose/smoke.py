@@ -184,7 +184,7 @@ def mm_posts(name: str, since_ms: int) -> list[dict]:
 
 
 def authd_log(since: str) -> str:
-    out = subprocess.run(["docker", "compose", "logs", "--no-log-prefix", "--since", since, "authd"],
+    out = subprocess.run(["docker", "compose", "-p", PROJECT, "logs", "--no-log-prefix", "--since", since, "authd"],
                          cwd=HERE, capture_output=True, text=True, check=False)
     return out.stdout + out.stderr
 
@@ -200,11 +200,8 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "XDG_CACHE_HOME": str(home / ".cache"),
         "TMPDIR": str(home / "tmp"),
         "LANG": "C.UTF-8",
-        "CB_MM_CHAT_URL": MM,
-        "CB_MM_TEAM": "agents",
-        "CB_MM_CHANNEL": "agents",
-        "CB_MM_PROJECT_CHANNEL": f"{HOME_CH},core-infra",
-        "CB_MM_BRIDGE_BOT": "choirbus-bridge",
+        "CB_AGENT_LOBBY": "agents",
+        "CB_AGENT_HOMES": f"{HOME_CH},core-infra",
         "CB_NATS_URL": NATS_URL,
         "CB_NATS_CA_FILE": str(SECRETS / "ca.pem"),
         # Every channel the session is in, the lobby included: only then may it
@@ -336,8 +333,15 @@ async def row1() -> None:
         info = await a.on_bus()
         check(row, info.get("on_bus") is True, "bus_info: on_bus", info)
         check(row, info.get("home") == HOME_CH, f"bus_info: home is {HOME_CH}", info.get("home"))
-        check(row, not info.get("warning"), "bus_info: no warning", info.get("warning"))
-        check(row, info.get("bot") in (None, ""), "bus_info: no bot (all pieces over NATS)", info.get("bot"))
+        # A fresh session first has no signal of the bridge for its people (bus_info says "people in
+        # ~x are not heard now", RT-6.42 step 12): the warning is gone once the bridge's signal is read.
+        for _ in range(30):
+            if not info.get("warning"):
+                break
+            await asyncio.sleep(1)
+            info = await a.on_bus()
+        check(row, not info.get("warning"), "bus_info: no warning once the bridge is heard", info.get("warning"))
+        check(row, "bot" not in info, "bus_info: no bot key (all pieces over NATS)", info.get("bot"))
         check(row, '"event":"issued"' in authd_log(since), "the login service logged \"event\":\"issued\"")
     finally:
         await a.__aexit__()
@@ -483,9 +487,11 @@ async def row4() -> None:
                 await h.on_bus()
                 got = await h.call("get_thread", post_id=posted["id"], raw=True)
                 back = next((p for p in _posts(got) if p.get("id") == posted["id"]), {})
+                # #856: on a failure show the whole answer (a refusal or a thread without the
+                # post), not only the post it did not find
                 check(row, fid in (back.get("file_ids") or []),
                       "a session started afterwards reads the file's id back from the history "
-                      "(fails before #528: the count alone)", back)
+                      "(fails before #528: the count alone)", back or got)
                 served = await h.call("get_file", file_id=fid)
                 check(row, isinstance(served, dict) and "row 4 file" in str(served.get("text", "")),
                       "get_file serves that file to it over the bridge", served)
@@ -495,15 +501,39 @@ async def row4() -> None:
         await a.__aexit__()
 
 
-async def refused_login(name: str, row: str, approver: str, deny: bool, what: str) -> None:
+async def refused_login(name: str, row: str, approver: str, deny: bool, what: str, why: str = "",
+                        responsible: str = "") -> None:
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2))
-    a = Agent(name, approver=approver, **({"_deny": "1"} if deny else {}))
+    env = {"_deny": "1"} if deny else {}
+    if responsible:
+        # Else the host itself refuses a person other than its responsible human (alice) before it
+        # ever calls NATS (#864): with the approver as the agent's own human, the login service decides.
+        env["CB_RESPONSIBLE_HUMAN"] = responsible
+    a = Agent(name, approver=approver, **env)
     await a.__aenter__()
     try:
         check(row, await a.approve(), f"{name}: {approver} answers the login page ({'no' if deny else 'yes'})")
+        if why:
+            # the host first reads the bus's records, then asks the login service: wait for its answer
+            for _ in range(45):
+                if why in authd_log(since):
+                    break
+                await asyncio.sleep(1)
+            await asyncio.sleep(3)
         info = await a.on_bus(timeout=25)
-        check(row, not info.get("on_bus"), f"{what}: not on the bus", info.get("reason"))
+        if why:
+            # bus_info still says on_bus (the session has its NATS name) while no home started:
+            # what shows the refusal is the start stage's line for the person
+            check(row, "did not start" in str(info.get("for_person")), f"{what}: the bus did not start",
+                  info.get("for_person"))
+        else:
+            check(row, not info.get("on_bus"), f"{what}: not on the bus", info.get("reason"))
         log = authd_log(since)
+        if why and why in log:
+            ok(row, f"{what}: the login service refused it with {why!r}")
+        elif why:
+            bad(row, f"{what}: the login service did not refuse it with {why!r}; the agent's reason was "
+                     f"{str(info.get('reason'))[:120]!r}")
         say(f"   (login service: issued={log.count(chr(34) + 'event' + chr(34) + ':' + chr(34) + 'issued')}"
             f" refused={log.count('refused')})")
     finally:
@@ -516,6 +546,13 @@ async def row5() -> None:
     await refused_login("smoke-deny", row, "alice", True, "alice presses no")
     await refused_login("smoke-mallory", row, "mallory", False,
                         "mallory (no Mattermost account) approves")
+    # ADR-032 point 3: only the bus's members (CB_AUTH_MEMBER_GROUP=members) get a credential, as an agent
+    # and as a person at the console. erin is a person of the realm in no group.
+    await refused_login("smoke-erin", row, "erin", False, "erin (outside the members group) approves",
+                        why="not a member of the bus's group", responsible="erin")
+    status, body = await asyncio.to_thread(homes_list, console_browser("erin"))
+    check(row, status == 403 and "not a member of the bus's group" in str(body),
+          "erin (outside the members group) gets no Homes page at the console", (status, str(body)[:200]))
     # An agent publishing on another agent's subject runs in row 12 (forger.py, #660).
     skip(row, "the emergency brake, a home outside CB_NATS_HOMES: need a brake file and a "
               "session started that way; next run")
@@ -573,7 +610,7 @@ async def row7() -> None:
         ia, ib = await a.on_bus(), await b.on_bus()
         if not check(row, ia.get("on_bus") and ib.get("on_bus"), "both agents on the bus", (ia, ib)):
             return
-        check(row, ia.get("bot") in (None, ""), "agent a has no bot", ia.get("bot"))
+        check(row, "bot" not in ia, "agent a has no bot", ia.get("bot"))
         tok = alice_token()
         for ch in (HOME_CH, "core-infra", "agents"):
             n = int(time.time())
@@ -881,7 +918,7 @@ def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, 
 PRIVATE_CH = "ops-private"
 # The session of a private home: its home is that channel alone, and every channel it is in is a
 # NATS home (the lobby too, as for the others).
-PRIVATE_ENV = {"CB_MM_PROJECT_CHANNEL": PRIVATE_CH, "CB_NATS_HOMES": f"{PRIVATE_CH},agents"}
+PRIVATE_ENV = {"CB_AGENT_HOMES": PRIVATE_CH, "CB_NATS_HOMES": f"{PRIVATE_CH},agents"}
 
 
 def _goal_ids(body: Any) -> dict[str, dict]:
@@ -995,7 +1032,7 @@ async def row10() -> None:
               "mallory (no operator) gets no goal from the console", (m_status, str(m_body)[:200]))
         log = authd_log(since)
         check(row, "the goal records are off" not in log, "the login service's log has no 'goal records are off' line")
-        console_log = subprocess.run(["docker", "compose", "logs", "--no-log-prefix", "--since", since, "console"],
+        console_log = subprocess.run(["docker", "compose", "-p", PROJECT, "logs", "--no-log-prefix", "--since", since, "console"],
                                      cwd=HERE, capture_output=True, text=True, check=False)
         text = (console_log.stdout + console_log.stderr).lower()
         check(row, "permissions violation" not in text, "the console's log has no refused subject", text[-300:])
@@ -1272,7 +1309,7 @@ async def _joined_on_bus(row: str, a: Agent, source: str, fingerprint: str) -> N
     join = s.get("join") or {}
     check(row, info.get("on_bus") is True, f"{a.name}: on the bus", {k: info.get(k) for k in ("on_bus", "warning")})
     check(row, info.get("home") == HOME_CH, f"{a.name}: the home is the URL's, {HOME_CH}", info.get("home"))
-    check(row, info.get("bot") in (None, ""), f"{a.name}: no bot (every channel over NATS, as served)", info.get("bot"))
+    check(row, "bot" not in info, f"{a.name}: no bot (every channel over NATS, as served)", info.get("bot"))
     check(row, s.get("source") == "console" and s.get("console") == f"{CONSOLE}/settings/v1",
           f"{a.name}: the settings come from the join URL's console", s)
     check(row, s.get("fingerprint_source") == source and s.get("computed") == fingerprint
@@ -1426,7 +1463,7 @@ async def _walk_session(row: str, name: str, cid: str, since: int, first: bool) 
         if first and not check(row, approved, f"{name}: carol approves the session's login", a.log()[-400:]):
             return
         info = await a.on_bus()
-        check(row, info.get("on_bus") is True and not info.get("bot"),
+        check(row, info.get("on_bus") is True and "bot" not in info,
               f"{name}: on the bus in the new home, without a bot",
               {k: info.get(k) for k in ("on_bus", "home", "bot", "reason")})
         if first:

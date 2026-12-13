@@ -42,7 +42,7 @@ const usageText = `usage: authd dir [settings] <command>
 commands:
   ls                                  list the channels
   show <channel>                      show a channel and its revision
-  create <channel> [--owner <sub>] [--public]
+  create <channel> [--owner <sub>] [--public] [--bridge <product>]
                                       --owner only your own sub: a home for
                                       another person is an offer (next)
   offer <channel> <name>              offer a home to a person by chat username:
@@ -64,15 +64,13 @@ commands:
   accept <channel>                    take over a home offered to you (as yourself; RT-6.50 step 6)
   decline <channel>                   turn down a home offered to you
   public <channel> on|off             make a channel public or private
-  planb <channel> <n,...|->           switch plan B pieces 1 to 15 on, the others off ("-": all off)
   members add <channel> <name>... [--sub <sub>...]
                                       add members by their chat username (the
                                       service resolves it); after --sub, by Keycloak id
   members rm <channel> <name>... [--sub <sub>...]
                                       remove members, the same way
-  import                              copy the Mattermost channels once
-  stats-import [--all]                copy the stats channel's STATS lines into the STATS
-                                      stream (repeatable); --all reads the whole channel
+  init                                mark a directory that has nothing to import (once; then
+                                      CB_AUTH_DIRECTORY_IMPORTED=true)
   pending                             list the pending name claims
   confirm <name>                      confirm a pending name claim
   drop <name>                         delete a pending name claim
@@ -119,8 +117,8 @@ func Main(args []string, lookup envname.Lookup, stdout, stderr io.Writer) int {
 
 type settings struct {
 	api, issuer, clientID, caFile string
-	json, public, all             bool
-	owner                         string
+	json, public                  bool
+	owner, bridge                 string
 	ownerSet                      bool
 	revText                       string
 	why                           string
@@ -198,9 +196,9 @@ func parseArgs(args []string, env func(string) string) (s settings, pos []string
 	s = settings{api: env("CB_AUTHD_DIR_API"), issuer: env("CB_AUTH_KEYCLOAK_ISSUER"),
 		clientID: env("CB_AUTH_KEYCLOAK_CLIENT_ID"), caFile: env("CB_AUTHD_DIR_CA_FILE")}
 	strs := map[string]*string{"api": &s.api, "issuer": &s.issuer, "client-id": &s.clientID,
-		"ca-file": &s.caFile, "owner": &s.owner, "rev": &s.revText, "why": &s.why,
+		"ca-file": &s.caFile, "owner": &s.owner, "bridge": &s.bridge, "rev": &s.revText, "why": &s.why,
 		"ask-mode": &s.askMode, "mandate": &s.mandate, "until": &s.until, "note": &s.note, "debug": &s.debug, "for": &s.forText}
-	bools := map[string]*bool{"json": &s.json, "public": &s.public, "all": &s.all, "yes": &s.yes,
+	bools := map[string]*bool{"json": &s.json, "public": &s.public, "yes": &s.yes,
 		"mandate-off": &s.mandateOff, "debug-off": &s.debugOff}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -261,7 +259,7 @@ func (c *cli) check(pos []string) error {
 		return nil
 	}
 	switch pos[0] {
-	case "ls", "import", "stats-import", "pending":
+	case "ls", "pending", "init":
 		return need(0, true)
 	case "show", "confirm", "drop", "create", "accept", "decline":
 		return need(1, true)
@@ -279,33 +277,25 @@ func (c *cli) check(pos []string) error {
 			return usageError("public wants on or off")
 		}
 	case "planb":
-		if err := need(2, true); err != nil {
-			return err
-		}
-		if _, err := planBArg(pos[2]); err != nil {
-			return err
-		}
+		return usageError("planb is removed in 0.118.0 (ADR-032): plan B is the only plan, no home has a switch")
 	case "members":
 		return checkMembers(pos)
 	case "account":
 		return c.checkAccount(pos)
 	default:
-		return usageError("unknown command " + pos[0])
+		return unknownCommand(pos[0])
 	}
 	return nil
 }
 
 // checkFlags: each flag belongs to its commands only.
 func (c *cli) checkFlags(pos []string) error {
-	if (c.s.ownerSet || c.s.public) && pos[0] != "create" {
-		return usageError("--owner and --public belong to create")
+	if (c.s.ownerSet || c.s.public || c.s.bridge != "") && pos[0] != "create" {
+		return usageError("--owner, --public and --bridge belong to create")
 	}
 	isAccount := pos[0] == "account" && len(pos) > 1 && (pos[1] == "set" || pos[1] == "rm")
 	if c.s.revSet && !isAccount {
 		return usageError("--rev belongs to account set and account rm")
-	}
-	if c.s.all && pos[0] != "stats-import" {
-		return usageError("--all belongs to stats-import")
 	}
 	if pos[0] != "members" && slices.Contains(pos, "--sub") {
 		return usageError("--sub belongs to members add and members rm")
@@ -783,7 +773,6 @@ type channel struct {
 	Public   bool              `json:"public"`
 	Members  []string          `json:"members"`
 	Bindings map[string]string `json:"bindings"`
-	PlanB    []int             `json:"planb"`
 	ChatIDs  map[string]string `json:"chat_ids"`
 }
 
@@ -791,31 +780,9 @@ type putBody struct {
 	Owner    string            `json:"owner"`
 	Public   bool              `json:"public"`
 	Bindings map[string]string `json:"bindings"`
-	// PlanB: nil leaves the key out, so the service keeps the pieces; a
-	// pointer to an empty list switches every piece off (RT-6.39 step 5).
-	PlanB *[]int `json:"planb,omitempty"`
 	// ChatIDs: nil sends null, so the service keeps them; an empty map
 	// clears them (RT-6.40 step 4).
 	ChatIDs map[string]string `json:"chat_ids"`
-}
-
-// planBArg reads `planb`'s list: "-" for none, else pieces 1 to 15,
-// comma-separated, each once (the service checks it again).
-func planBArg(s string) ([]int, error) {
-	bad := usageError("planb wants pieces 1 to 15, comma-separated, each once, or -")
-	if s == "-" {
-		return []int{}, nil
-	}
-	var out []int
-	for _, f := range strings.Split(s, ",") {
-		n, err := strconv.Atoi(strings.TrimSpace(f))
-		if err != nil || n < 1 || n > directory.MaxPiece || slices.Contains(out, n) {
-			return nil, bad
-		}
-		out = append(out, n)
-	}
-	slices.Sort(out)
-	return out, nil
 }
 
 func esc(s string) string { return url.PathEscape(s) }
@@ -865,6 +832,20 @@ func (c *cli) raw(b []byte) error {
 	return nil
 }
 
+// create makes a channel (admins): the owner and visibility from the flags, and with --bridge
+// the product's binding under the channel's own name, as a home made on the Homes page has it.
+func (c *cli) create(name string) error {
+	b := putBody{Owner: c.s.owner, Public: c.s.public}
+	if c.s.bridge != "" {
+		b.Bindings = map[string]string{c.s.bridge: name}
+	}
+	r, err := c.call("PUT", "/v1/directory/channels/"+esc(name), map[string]string{"If-None-Match": "*"}, b)
+	if err != nil {
+		return err
+	}
+	return c.printChannel(r)
+}
+
 func (c *cli) command(pos []string) error {
 	switch pos[0] {
 	case "ls":
@@ -889,12 +870,7 @@ func (c *cli) command(pos []string) error {
 		}
 		return c.printChannel(r)
 	case "create":
-		b := putBody{Owner: c.s.owner, Public: c.s.public}
-		r, err := c.call("PUT", "/v1/directory/channels/"+esc(pos[1]), map[string]string{"If-None-Match": "*"}, b)
-		if err != nil {
-			return err
-		}
-		return c.printChannel(r)
+		return c.create(pos[1])
 	case "offer", "accept", "decline", "halt", "lift", "retire", "orphaned", "agents":
 		return c.homeCall(pos)
 	case "public", "chat-id":
@@ -923,40 +899,8 @@ func (c *cli) command(pos []string) error {
 			return err
 		}
 		return c.printChannel(r)
-	case "planb":
-		pieces, err := planBArg(pos[2])
-		if err != nil {
-			return err
-		}
-		path := "/v1/directory/channels/" + esc(pos[1])
-		cur, ch, err := c.read(path)
-		if err != nil {
-			return err
-		}
-		b := putBody{Owner: ch.Owner, Public: ch.Public, Bindings: ch.Bindings, ChatIDs: ch.ChatIDs, PlanB: &pieces}
-		r, err := c.call("PUT", path, map[string]string{"If-Match": cur.etag}, b)
-		if err != nil {
-			return err
-		}
-		return c.printChannel(r)
 	case "members":
 		return c.members(pos)
-	case "import":
-		r, err := c.call("POST", "/v1/directory/import", nil, nil)
-		if err != nil {
-			return err
-		}
-		return c.printImport(r)
-	case "stats-import":
-		path := "/v1/stats/import"
-		if c.s.all { // RT-6.45: the whole channel, past the last complete run's mark
-			path += "?all=true"
-		}
-		r, err := c.call("POST", path, nil, nil)
-		if err != nil {
-			return err
-		}
-		return c.printStatsImport(r)
 	case "pending":
 		ps, r, err := c.pending()
 		if err != nil {
@@ -1016,7 +960,7 @@ func (c *cli) command(pos []string) error {
 		}
 		return fmt.Errorf("%q is not in the pending list", pos[1])
 	}
-	return nil
+	return c.last(pos)
 }
 
 type accountEntry struct {
@@ -1123,108 +1067,8 @@ func (c *cli) printChannel(r reply) error {
 	if rev == "" {
 		rev = "unknown"
 	}
-	planb := ""
-	if len(ch.PlanB) > 0 {
-		ns := make([]string, len(ch.PlanB))
-		for i, n := range ch.PlanB {
-			ns[i] = strconv.Itoa(n)
-		}
-		planb = "\tplan B " + strings.Join(ns, ",")
-	}
-	fmt.Fprintf(c.out, "%s\t%s\towner %s\t%d members: %s%s\trevision %s\n", clean(ch.Name), visibility(ch.Public),
-		ownerText(ch.Owner), len(ch.Members), strings.Join(cleanAll(ch.Members), ","), planb, rev)
-	return nil
-}
-
-func (c *cli) printImport(r reply) error {
-	if c.s.json {
-		return c.raw(r.body)
-	}
-	var rep struct {
-		Created         []string                            `json:"channels_created"`
-		Updated         []string                            `json:"channels_updated"`
-		SkippedChannels []struct{ Name, Reason string }     `json:"channels_skipped"`
-		Identities      int                                 `json:"identities"`
-		MembersAdded    int                                 `json:"members_added"`
-		PendingAdded    int                                 `json:"pending_added"`
-		SkippedAccounts []struct{ Username, Reason string } `json:"accounts_skipped"`
-		Next            string                              `json:"next"`
-	}
-	if err := json.Unmarshal(r.body, &rep); err != nil {
-		return errors.New("the API's answer is not an import report")
-	}
-	fmt.Fprintf(c.out, "channels created %d, updated %d, skipped %d\n", len(rep.Created), len(rep.Updated), len(rep.SkippedChannels))
-	fmt.Fprintf(c.out, "identities %d, members added %d, pending added %d, accounts skipped %d\n",
-		rep.Identities, rep.MembersAdded, rep.PendingAdded, len(rep.SkippedAccounts))
-	for _, s := range rep.SkippedChannels {
-		fmt.Fprintf(c.out, "skipped channel %s: %s\n", clean(s.Name), clean(s.Reason))
-	}
-	for _, s := range rep.SkippedAccounts {
-		fmt.Fprintf(c.out, "skipped account %s: %s\n", clean(s.Username), clean(s.Reason))
-	}
-	if rep.Next != "" {
-		fmt.Fprintf(c.out, "next: %s\n", clean(rep.Next))
-	}
-	return nil
-}
-
-// printStatsImport prints the STATS import's report (RT-6.45).
-func (c *cli) printStatsImport(r reply) error {
-	if c.s.json {
-		return c.raw(r.body)
-	}
-	var rep struct {
-		Read            int    `json:"read"`
-		Published       int    `json:"published"`
-		WithoutSid      int    `json:"published_without_sid"`
-		Confirmed       int    `json:"confirmed"`
-		Truncated       string `json:"truncated"`
-		NotStats        int    `json:"not_stats"`
-		SkippedInStats  int    `json:"skipped_in_stats"`
-		SkippedImported int    `json:"skipped_imported"`
-		KnownBefore     string `json:"known_before"`
-		SkippedInvalid  int    `json:"skipped_invalid"`
-		SkippedTooBig   int    `json:"skipped_too_big"`
-		SkippedName     int    `json:"skipped_name"`
-		SkippedRecent   int    `json:"skipped_recent"`
-		SkippedOverCap  int    `json:"skipped_over_cap"`
-		SkippedRoom     int    `json:"skipped_room"`
-		All             bool   `json:"all"`
-		Oldest          string `json:"oldest"`
-		Newest          string `json:"newest"`
-	}
-	if err := json.Unmarshal(r.body, &rep); err != nil {
-		return errors.New("the API's answer is not a stats import report")
-	}
-	fmt.Fprintf(c.out, "posts read %d, lines published %d (%d of them from before 0.91.0, without sid; "+
-		"%d found in STATS after the run), posts without a STATS line %d\n",
-		rep.Read, rep.Published, rep.WithoutSid, rep.Confirmed, rep.NotStats)
-	fmt.Fprintf(c.out, "skipped: already in STATS from an agent %d, already imported %d, not a valid line %d, "+
-		"too big %d, no agent name %d, too recent %d, over the cap per name %d, no room left when publishing %d\n",
-		rep.SkippedInStats, rep.SkippedImported, rep.SkippedInvalid, rep.SkippedTooBig, rep.SkippedName,
-		rep.SkippedRecent, rep.SkippedOverCap, rep.SkippedRoom)
-	if rep.Oldest != "" {
-		fmt.Fprintf(c.out, "published lines from %s to %s\n", clean(rep.Oldest), clean(rep.Newest))
-	}
-	if rep.All {
-		fmt.Fprintln(c.out, "the whole channel was read (--all)")
-	}
-	if rep.KnownBefore != "" {
-		fmt.Fprintf(c.out, "posts up to %s were gone through by an earlier complete run of the service "+
-			"and not read again (--all reads them)\n", clean(rep.KnownBefore))
-	}
-	again := "run it again"
-	if rep.All {
-		again = "run it again with --all"
-	}
-	switch rep.Truncated {
-	case "":
-	case "room":
-		fmt.Fprintln(c.out, "older lines were not published: STATS has no more room "+
-			"(it would drop its oldest lines); make room, then "+again)
-	default:
-		fmt.Fprintf(c.out, "older lines were not published (the run's bound); %s to take them\n", again)
-	}
+	fmt.Fprintf(c.out, "%s\t%s\towner %s\t%d members: %s\trevision %s\n", clean(ch.Name), visibility(ch.Public),
+		ownerText(ch.Owner), len(ch.Members), strings.Join(cleanAll(ch.Members), ","), rev)
 	return nil
 }
 
@@ -1232,9 +1076,6 @@ func (c *cli) printStatsImport(r reply) error {
 // second group after a hyphen.
 var userCodeRE = regexp.MustCompile(`^[A-Za-z0-9]{4,10}(?:-[A-Za-z0-9]{4,10})?$`)
 
-// plainLink checks a device answer: a code the person can type, and the plain verification link,
-// with no query and without the code in it. Never verification_uri_complete instead: opened with
-// that, Keycloak skips its code page, and the typed code is what stops a link someone else sends.
 func plainLink(uri, code string) error {
 	if !userCodeRE.MatchString(code) {
 		return errors.New("Keycloak gave no usable user code: the login needs a code the person types")
@@ -1256,4 +1097,30 @@ func foldCode(s string) string {
 		}
 		return -1
 	}, s)
+}
+
+// unknownCommand is the usage error for a word that is no command; the two
+// commands removed in 0.118.0 (ADR-032) say so.
+func unknownCommand(name string) error {
+	if name == "import" || name == "stats-import" {
+		return usageError(name + " is removed in 0.118.0 (ADR-032): the directory is the only source, and stats from before 0.110.0 are no longer imported")
+	}
+	return usageError("unknown command " + name)
+}
+
+// last is the commands after the big switch of command: init marks a directory
+// that has nothing to import (ADR-032 point 3).
+func (c *cli) last(pos []string) error {
+	if pos[0] != "init" {
+		return nil
+	}
+	r, err := c.call("POST", "/v1/directory/init", nil, nil)
+	if err != nil {
+		return err
+	}
+	if c.s.json {
+		return c.raw(r.body)
+	}
+	fmt.Fprintln(c.out, "the directory is marked; set CB_AUTH_DIRECTORY_IMPORTED=true and restart the login service")
+	return nil
 }

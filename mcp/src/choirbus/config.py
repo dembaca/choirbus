@@ -1,6 +1,5 @@
 """The host's settings as the harness passes them: environment variables,
-a plugin manifest's unexpanded ``${VAR}`` read as unset. client.py
-re-exports env.
+a plugin manifest's unexpanded ``${VAR}`` read as unset.
 
 From 0.103.0 the bus's own names carry the ``CB_`` prefix (docs/env-names.md,
 issue #169); since 0.106.0 (the removal release) the old names are no longer
@@ -59,7 +58,7 @@ RENAMED: dict[str, tuple[str, ...]] = {
     "CB_BUS_KEY": ("MM_BUS_KEY",),
     "CB_BUS_MCP_ENDPOINT": ("MM_BUS_MCP_ENDPOINT",),
     "CB_BUS_UNAVAILABLE": ("MM_BUS_UNAVAILABLE",),
-    "CB_MM_CHANNEL": ("MM_CHANNEL",),
+    "CB_AGENT_LOBBY": ("CB_MM_CHANNEL", "MM_CHANNEL"),
     "CB_MM_CHANNEL_ID": ("MM_CHANNEL_ID",),
     "CB_CHANNEL_PUSH": ("MM_CHANNEL_PUSH",),
     "CB_MM_CHAT_URL": ("MM_CHAT_URL", "MATTERMOST_URL"),
@@ -79,7 +78,7 @@ RENAMED: dict[str, tuple[str, ...]] = {
     "CB_NATS_URL": ("MM_NATS_URL",),
     "CB_OWNER": ("MM_OWNER",),
     "CB_MM_OWNER_USER_ID": ("MM_OWNER_USER_ID",),
-    "CB_MM_PROJECT_CHANNEL": ("MM_PROJECT_CHANNEL",),
+    "CB_AGENT_HOMES": ("CB_MM_PROJECT_CHANNEL", "MM_PROJECT_CHANNEL"),
     "CB_MM_PROJECT_CHANNEL_ID": ("MM_PROJECT_CHANNEL_ID",),
     "CB_PROPS_PREFIX": ("MM_PROPS_PREFIX",),
     "CB_REMIND_MAX_SEC": ("MM_REMIND_MAX_SEC",),
@@ -143,10 +142,11 @@ NEW_NAME: dict[str, str] = {old: new for new, olds in RENAMED.items() for old in
 # Settings renamed after 0.106.0 (docs/env-names.md, "Renamed with a grace release"): the
 # old name set alone is still read, with a notice once per process that names the release
 # that refuses it (GRACE_UNTIL); names that differ refuse as for every renamed setting.
-# Empty since 0.114.0: the one grace release (#671) is over. CB_ENV_GRACE in
+# 0.118.0 renames the home list and the lobby (#815): their `CB_MM_` names are read
+# until 0.120.0 (the `MM_` spellings stay refused, since 0.106.0). CB_ENV_GRACE in
 # cli/choirbus-lib.sh is the same set; a test holds both to it.
-GRACE: frozenset[str] = frozenset()
-GRACE_UNTIL = "0.114.0"
+GRACE: frozenset[str] = frozenset({"CB_AGENT_HOMES", "CB_AGENT_LOBBY"})
+GRACE_UNTIL = "0.120.0"
 # New name -> the release from which its old name is refused, where that is not REMOVED_IN
 # (the end of a grace release). cb_env_removed_since in cli/choirbus-lib.sh is the same map.
 REMOVED_SINCE: dict[str, str] = {"CB_RECORD_SIGNERS": "0.114.0"}
@@ -175,14 +175,14 @@ OTHER = frozenset({
     "CB_TIE", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",
     "CB_AUTO_FILE", "CB_AUTO_LOG", "CB_CREDS_FROM_FD", "CB_CROWN", "CB_CROWN_UNTIL",
     "CB_HOLD_FILE",
-    "CB_HOOK_INPUT", "CB_INBOX", "CB_LISTENING", "CB_MM_API_BODY", "CB_MM_API_STATUS",
+    "CB_HOOK_INPUT", "CB_INBOX", "CB_LISTENING",
     "CB_SIGNOFF", "CB_UPDATE",
 })
 
 
 def known(name: str) -> bool:
     """`name` is a setting of the bus (or something else in the project's table)."""
-    return (name in RENAMED or name in INTERNAL or name in OTHER
+    return (name in RENAMED or name in NEW_NAME or name in INTERNAL or name in OTHER
             or name.startswith(OTHER_PREFIXES))
 
 
@@ -205,7 +205,8 @@ def unknown_names(environ: Mapping[str, str] | None = None) -> list[str]:
     out = []
     for name in names:
         swap = ("CB_" + name[len("CB_MM_"):]) if name.startswith("CB_MM_") else "CB_MM_" + name[len("CB_"):]
-        near = [swap] if swap in RENAMED else difflib.get_close_matches(name, pool, n=1, cutoff=0.8)
+        near = ([NEW_NAME.get(swap, swap)] if swap in RENAMED or swap in NEW_NAME
+                else difflib.get_close_matches(name, pool, n=1, cutoff=0.8))
         hint = f" (did you mean {near[0]}?)" if near else ""
         out.append(f"unknown setting {name}{hint}")
     if more:
@@ -223,6 +224,16 @@ REMOVED: dict[str, str] = {
     "CB_HOST": ("CB_HOST is removed since 0.114.0 (RT-6.49): join with `" + JOIN_LINE + " '<url>'` "
                 "or set CB_JOIN_URL, and the NATS address comes from the console or by hand "
                 "(ADR-028)"),
+}
+
+# The session's own Mattermost bot, removed with ADR-032 (0.118.0, #831): a session holds no
+# bot, so a bot's token, id or name set with a value refuses the start. Set empty (an older
+# hook blanks them) it is no bot and passes.
+REMOVED_IF_SET: dict[str, str] = {
+    name: (f"{name} is removed since 0.118.0 (ADR-032): a session holds no Mattermost bot any "
+           "more, people read the agents through the bridge; take it out of the session's "
+           "environment")
+    for name in ("CB_MM_BOT_TOKEN", "CB_MM_BOT_USER_ID", "CB_MM_BOT_USERNAME")
 }
 
 # Old names whose "can go" warning this process has logged (once each).
@@ -295,7 +306,8 @@ UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"})
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:
     """The reason an old name set alone refuses the start (names only)."""
     since = REMOVED_SINCE.get(new, REMOVED_IN)
-    why = (f"{old} is no longer read since {since}, and nothing on a host replaces it: remove it" if new in UNREAD
+    why = (f"{old} is no longer read since {since}, and nothing on a host replaces it: remove it"
+           if new in UNREAD or new in REMOVED_IF_SET
            else f"{old} is no longer read since {since}; set {new} instead")
     if old in HOOK_WRITTEN and keyless_sandbox(environ):
         why += (" (an old corral host hook wrote it here, from a release before 0.103.0: remove"
@@ -330,7 +342,7 @@ def lookup(name: str, environ: Mapping[str, str] | None = None, *, quiet: bool =
         return value
     for old, _ in found[1:]:
         _warn_once(old, (f"{old} is read only until {GRACE_UNTIL} and holds the same value as {new}: remove {old}"
-                         if new in GRACE else
+                         if new in GRACE and old.startswith("CB_") else
                          f"{old} is no longer read since {REMOVED_SINCE.get(new, REMOVED_IN)}"
                          f" and holds the same value as {new}: remove {old}"))
     return value
@@ -341,7 +353,7 @@ def _old_alone(old: str, new: str, value: str, env: Mapping[str, str], quiet: bo
     INTERNAL), read with a notice (GRACE, #671), else refused (EnvRefused)."""
     if quiet or new in INTERNAL:
         return value
-    if new in GRACE:
+    if new in GRACE and old.startswith("CB_"):  # the `MM_` spellings were refused before the grace
         _warn_once(old, f"{old} is read only until {GRACE_UNTIL}, which refuses it: set {new} instead")
         return value
     raise EnvRefused(refusal(old, new, env))
@@ -357,9 +369,9 @@ def _warn_once(old: str, text: str) -> None:
 def env(name: str, default: str = "", environ: Mapping[str, str] | None = None) -> str:
     """Read a setting, treating an unexpanded ``${VAR}`` and an empty value as unset.
 
-    A plugin manifest declares env as ``"CB_MM_PROJECT_CHANNEL": "${CB_MM_PROJECT_CHANNEL}"``.
+    A plugin manifest declares env as ``"CB_AGENT_HOMES": "${CB_AGENT_HOMES}"``.
     When the variable is not set in the environment, the placeholder can arrive
-    verbatim — and a literal "${CB_MM_PROJECT_CHANNEL}" is not a channel name.
+    verbatim — and a literal "${CB_AGENT_HOMES}" is not a channel name.
     A renamed setting is read by its new name only; an old one set alone
     refuses (lookup, EnvRefused).
     """
@@ -407,7 +419,8 @@ def drop(name: str, environ: MutableMapping[str, str] | None = None) -> None:
 def check(environ: Mapping[str, str] | None = None) -> None:
     """Refuse the start on any renamed setting whose names disagree or whose
     old name is set without its new one (since 0.106.0, or REMOVED_SINCE's release), and
-    on any removed setting that is set (REMOVED: CB_HOST since 0.114.0).
+    on any removed setting that is set (REMOVED: CB_HOST since 0.114.0), and on a bot's
+    token, id or name set with a value (REMOVED_IF_SET, since 0.118.0).
 
     Raises EnvConflict (EnvRefused when every reason is an old name set alone)
     naming each such setting's names (no values); logs once for each old name
@@ -416,6 +429,7 @@ def check(environ: Mapping[str, str] | None = None) -> None:
     errors: list[EnvConflict] = []
     env = os.environ if environ is None else environ
     errors += [EnvRefused(why) for name, why in REMOVED.items() if _given(env, name) is not None]
+    errors += [EnvRefused(why) for name, why in REMOVED_IF_SET.items() if _given(env, name)]
     for new in RENAMED:
         try:
             lookup(new, environ)

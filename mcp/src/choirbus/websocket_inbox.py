@@ -1,8 +1,8 @@
 """WebSocket inbox: classify posts and wait for relevant events.
 
-The live events come from an events.EventSource (Mattermost's WebSocket,
-mattermost_ws.py, unless the inbox is handed another); the inbox reads no
-wire format and talks to the chat through the port.
+The live events come from an events.EventSource (nats_port.NatsEvents, unless the
+inbox is handed another); the inbox reads no wire format and talks to the chat
+through the port.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ class ClassifiedEvent:
     not_here: str = ""
     # RT-6.22: the post is in a guest channel (not the home, not the lobby).
     guest: bool = False
-    # RT-6.22 step 3: the post is in the lobby (CB_MM_CHANNEL), which is not the home.
+    # RT-6.22 step 3: the post is in the lobby (CB_AGENT_LOBBY), which is not the home.
     lobby: bool = False
     # RT-6.12 step 3: a post_edited that made the post name this bot. Its post
     # is behind the read watermark: it neither holds the mark nor waits by it;
@@ -278,7 +278,7 @@ class WebSocketInbox:
         return True
 
     async def _lobby_drop(self, post: Post, kind: str) -> bool:
-        """RT-6.22 step 3: a post in the lobby (CB_MM_CHANNEL, not the home) that
+        """RT-6.22 step 3: a post in the lobby (CB_AGENT_LOBBY, not the home) that
         neither names this agent, nor names everyone (@channel, @all, @here, or
         to all agents), nor answers in a thread it posted in: no event, no
         digest. Its mark moves on. Unsure about the thread: kept."""
@@ -611,8 +611,21 @@ class WebSocketInbox:
         if not edited:
             # ADR-007 step 3, amendment step 2: the 👑's receipt owed, or a watch
             # for the holder's (RT-6.12 step 7); a crown_taken naming this agent.
-            await receipt.arrived(self.client, post, self._bot_user_id, bool(queued.gated))
+            await self._receipt(queued, kind, channel_type)
         await self._put(queued)
+
+    async def _receipt(self, queued: ClassifiedEvent, kind: str, channel_type: str | None) -> None:
+        """The receipt this agent owes for a live post, or the watch of the holder's (#813)."""
+        await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated),
+                              await self._in_own_thread(queued.post, kind), kind,
+                              (channel_type or "").upper() in ("D", "G"))
+
+    async def _in_own_thread(self, post: Post, kind: str) -> bool:
+        """A reply in a thread this agent posted in (not a mention or DM, which name it): its
+        receipt is owed by this agent too (#813, RT-6.12 step 7)."""
+        if not (post.root_id and kind not in ("mention", "dm") and self.in_my_thread and self._bot_user_id):
+            return False
+        return bool(await self.in_my_thread({"post": {"root_id": post.root_id}}, self._bot_user_id))
 
     def _edit_may_wake(self, post: Post) -> bool:
         """RT-6.12 step 3: an edit wakes at most once per post, never for one
@@ -763,7 +776,6 @@ class WebSocketInbox:
                     gate.forget_reply(self._bot_user_id, root)
         if event.kind != "reaction":  # a reaction is no post: it moves no mark
             self.handled(event.post)
-        await self.view(cid)
 
     async def _departed(self, event: ClassifiedEvent) -> None:
         """RT-6.21: a mention of an agent that is gone or not in the channel.
@@ -825,6 +837,19 @@ class WebSocketInbox:
         found: dict[str, list[ClassifiedEvent]] = {}
         for e in self._waiting():
             if e.edited and not e.gated:
+                found.setdefault(e.post.channel_id, []).append(e)
+        return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
+                               [e.post for e in events]) for cid, events in found.items()]
+
+    def queued(self) -> list[unread.Pending]:
+        """What waits in the queue for the agent, per channel: the events wait_for_events would
+        hand over now (RT-6.2 step 1), not gated (RT-6.16) and none the server raises itself
+        (OWN_EVENTS: a stall has its own count). A session over NATS is counted from here, not
+        from a chat's unread counters (#812): the DM lane's DMs, mentions, replies in own
+        threads and reactions to an open ask are all queued events."""
+        found: dict[str, list[ClassifiedEvent]] = {}
+        for e in self._waiting():
+            if not e.gated and e.kind not in OWN_EVENTS:
                 found.setdefault(e.post.channel_id, []).append(e)
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]
@@ -916,17 +941,6 @@ class WebSocketInbox:
         for _, p in ready:
             if p != pid:
                 del behind[p]
-
-    async def view(self, channel_id: str) -> None:
-        """Best-effort: clear Mattermost's unread display of the channel for
-        its UI, unless an event there still waits. The bus counts nothing by it.
-        Without a bot (identity.bot_less) there is no Mattermost unread to clear (#397)."""
-        if not channel_id or self.holds(channel_id) is not False or identity.bot_less(self.client):
-            return
-        try:
-            await self.client.view_channel(channel_id)
-        except Exception as exc:  # noqa: BLE001 — cosmetic
-            log.info("could not mark %s read: %s", channel_id, exc)
 
     async def _put(self, event: ClassifiedEvent) -> None:
         """Queue an event. A post queued behind the read watermark (it was on
@@ -1077,10 +1091,7 @@ class WebSocketInbox:
     async def _hand_over(self, events: list[ClassifiedEvent]) -> None:
         """Handing an event to the agent is what "handled" means (RT-6.2): the
         read watermark passes its post, which the pending count of the Stop
-        hook and the listener then leaves out. Mattermost's display is cleaned
-        up too, for its UI (view)."""
+        hook and the listener then leaves out."""
         for event in sorted(events, key=lambda e: e.post.create_at):
             if event.kind != "reaction" and event.kind not in OWN_EVENTS:
                 self.handled(event.post)
-        for cid in dict.fromkeys(e.post.channel_id for e in events):
-            await self.view(cid)

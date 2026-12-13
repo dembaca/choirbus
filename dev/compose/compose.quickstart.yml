@@ -69,8 +69,8 @@ services:
       CB_CONSOLE_SERVE_NATS_URL: "tls://localhost:${DEV_PORT_NATS:-4222}"
       CB_CONSOLE_SERVE_MM_CHAT_URL: "https://localhost:${DEV_PORT_QS_MM:-9065}"
       CB_CONSOLE_SERVE_MM_TEAM: agents
-      CB_CONSOLE_SERVE_MM_CHANNEL: agents
-      CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL: web-app
+      CB_CONSOLE_SERVE_AGENT_LOBBY: agents
+      CB_CONSOLE_SERVE_AGENT_HOMES: web-app
       # Every channel a session is in, the lobby too: only then does it run without a bot.
       CB_CONSOLE_SERVE_NATS_HOMES: "web-app,core-infra,agents"
       CB_CONSOLE_SERVE_MM_BRIDGE_BOT: choirbus-bridge

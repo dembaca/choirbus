@@ -38,13 +38,17 @@ PKG = "choirbus"
 TAG_PKG = "mattermost_ai_agent_bus"  # the old name, on purpose
 SRC = Path(__file__).resolve().parents[1] / "src" / PKG
 TESTDATA = Path(__file__).parent / "testdata"
-FETCH = "git fetch origin tag v0.108.0 tag v0.109.0 tag v0.111.0 tag v0.112.0 --no-tags"
+FETCH = ("git fetch origin tag v0.108.0 tag v0.109.0 tag v0.111.0 tag v0.112.0 tag v0.114.0 tag v0.117.0 "
+         "--no-tags")
 
 
 def tag_pkg(tag: str) -> str:
     """The package's directory at `tag`: `choirbus` since the rename (0.111.0), before it the
     old name."""
-    return PKG if tag in RENAMED_HOSTS else TAG_PKG
+    if tag in RENAMED_HOSTS:
+        return PKG
+    parts = tag.lstrip("v").split(".")
+    return PKG if len(parts) == 3 and all(p.isdigit() for p in parts) and tuple(map(int, parts)) >= (0, 111, 0) else TAG_PKG
 
 
 def reprove(test: str) -> str:
@@ -86,8 +90,31 @@ def load(tag: str, name: str, source: str, monkeypatch: pytest.MonkeyPatch) -> M
     today = sys.modules.get(f"{PKG}.{name}")
     mod.__file__ = today.__file__ if today is not None else str(SRC / f"{name}.py")  # the package's paths
     monkeypatch.setitem(sys.modules, modname, mod)  # the dataclasses look their module up
+    _gone_siblings(tag, source, monkeypatch)
     exec(compile(source, f"{tag}:{name}.py", "exec"), mod.__dict__)  # noqa: S102 — the tag's own code
     return mod
+
+
+def _gone_siblings(tag: str, source: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A sibling the tag's module imports (`from . import x`) that today's package no longer
+    has (planb.py went with #831) is the tag's own, loaded beside it, so the old reader still
+    imports; one today's package has stays today's, as `load` says."""
+    import importlib
+
+    pkg = importlib.import_module(PKG)
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.ImportFrom) and node.level == 1 and node.module is None):
+            continue
+        for alias in node.names:
+            gone = alias.name
+            if (SRC / f"{gone}.py").exists() or hasattr(pkg, gone):
+                continue
+            src = tag_source(tag, gone)
+            if src is None:
+                continue
+            sib = load(tag, gone, src, monkeypatch)
+            monkeypatch.setitem(sys.modules, f"{PKG}.{gone}", sib)
+            monkeypatch.setattr(pkg, gone, sib, raising=False)
 
 
 def older(tag: str, current: Mapping[str, ModuleType], proven: Mapping[str, str],

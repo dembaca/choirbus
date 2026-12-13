@@ -17,7 +17,7 @@ from test_crown_nats import HOME, NAME_ME
 from test_planb_piece14c2b import HOME_ID, BotLess, forbid
 
 import test_planb_piece14c2b as p14c2b
-from choirbus import asks, identity, login_notice, model, nobot, server, stats
+from choirbus import asks, login_notice, model, server, stats, identity
 
 # test_planb_piece14c2b's fixtures: the bot-less world, the hook API, the clean state (autouse)
 bl, serve, _clean = p14c2b.bl, p14c2b.serve, p14c2b._clean
@@ -79,21 +79,6 @@ async def test_a_guest_by_name_without_a_bot_is_its_nats_id(
     assert b.calls == []
 
 
-async def test_with_a_bot_a_channel_name_is_the_adapters(bl: BotLess) -> None:
-    """With a bot the name goes to the adapter as before (its NotFound or its id)."""
-    nobot.reset()
-    asked: list[Any] = []
-
-    async def adapter(name: Any = None, team: Any = None) -> str:
-        asked.append((name, team))
-        return "c" * 26
-
-    bl.inner.get_channel_id = adapter
-    assert not identity.bot_less(bl.port)
-    assert await bl.port.get_channel_id("nope") == "c" * 26
-    assert asked == [("nope", None)]
-
-
 # --- the open login ask of an earlier session with a bot (RT-6.34) -------------------------------
 
 def _two_asks(key: str) -> None:
@@ -110,7 +95,7 @@ async def test_deciding_without_a_bot_resolves_the_old_login_ask_in_the_record(
     _two_asks(NAME_ME)
     changed: list[int] = []
     monkeypatch.setattr(asks, "on_change", lambda: changed.append(1))
-    b = await BotLess(monkeypatch).ready()  # forbid() then nobot.hold()
+    b = await BotLess(monkeypatch).ready()  # forbid() then identity.settle()
     assert asks.open_asks(NAME_ME) == [OTHER_ASK]
     assert changed  # the record on NATS is published again (NatsPort.asks_changed)
     assert stats.bot_id() == NAME_ME
@@ -128,11 +113,9 @@ async def test_no_key_or_a_bot_resolves_no_login_ask(monkeypatch: pytest.MonkeyP
     b = BotLess(monkeypatch)
     await b.world.prime()
     forbid(b.inner)
-    nobot.hold(b.port)  # a token and a session still there: not bot-less
-    assert not identity.bot_less(b.port)
     assert sorted(asks.open_asks(other)) == sorted([LOGIN_ASK, OTHER_ASK])
     _two_asks(NAME_ME)
-    nobot.reset()
+    identity.reset()
     await b.ready()
     assert asks.open_asks(NAME_ME) == [OTHER_ASK]
     assert sorted(asks.open_asks(other)) == sorted([LOGIN_ASK, OTHER_ASK])  # another key: untouched

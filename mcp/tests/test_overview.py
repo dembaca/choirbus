@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from choirbus import server
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import Channel, ChannelUser, Post
 
 from fakes import BOT, WORK, FakeChat

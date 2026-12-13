@@ -10,7 +10,7 @@ import pytest
 from fakes import BOT, WORK, FakeChat
 
 from choirbus import channel, gate, owners, server
-from choirbus.client import post_of
+from choirbus.mmjson import post_of
 from choirbus.model import RosterEntry
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
@@ -244,24 +244,6 @@ async def test_an_unbound_agent_is_foreign(native):
     assert await _foreign(descriptions=no_for, native_owners=native) == {X: ""}
 
 
-async def test_my_unbound_bot_turns_the_split_off_and_warns(monkeypatch):
-    """Registered with the shared secret: every agent a peer, as before, and
-    bus_info tells the human why."""
-    mine = DESCRIPTIONS | {BOT: UNBOUND}
-    assert await _classes(_chat(descriptions=mine, native_owners={BOT: "alice"})) == ["agent"] * len(ORDER)
-
-    class Chat(FakeChat):
-        trusted_source = "CB_TRUSTED_HUMANS"
-
-    chat = Chat(names=NAMES, trusted={ALICE: "alice"}, descriptions=mine)
-    monkeypatch.setattr(server, "_get_client", lambda: chat)
-    monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
-    out = json.loads(await server.bus_info())
-    assert "@agent-me is unbound (registered with the shared secret)" in out["warning"]
-    chat.descriptions[BOT] = MINE
-    assert "warning" not in json.loads(await server.bus_info())
-
-
 async def test_parity_without_any_owner_information():
     """Every bot readable, none with an owner (no registrar writes one): every
     agent a peer, as today."""
@@ -339,36 +321,6 @@ async def test_configured_names_none_resolved_keep_the_split_on(monkeypatch):
     assert await owners.foreign(chat, {PEER, RELAY}) == {}  # none configured: off, as before
 
 
-async def test_a_failed_lookup_of_trusted_names_is_not_remembered(monkeypatch):
-    """ADR-016 with the real adapter: a 503 while MM_TRUSTED_HUMANS is looked
-    up by name leaves no empty list cached for the session; the owner split
-    stays on with the configured names, and the next read resolves them."""
-    import httpx
-
-    from choirbus.client import MattermostAdapter
-
-    for var in ("CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_MM_OWNER_USER_ID"):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice")
-    client = MattermostAdapter(base_url="https://chat.example", token="bot")
-    down = [True]
-
-    async def api(method, path, **_):
-        if path == "/api/v4/users/username/alice":
-            if down[0]:
-                request = httpx.Request("GET", "https://chat.example" + path)
-                raise httpx.HTTPStatusError("503", request=request,
-                                            response=httpx.Response(503, request=request))
-            return {"id": ALICE, "username": "alice", "is_bot": False}
-        raise httpx.ConnectError("down")
-
-    monkeypatch.setattr(client, "_api", api)
-    monkeypatch.setattr("choirbus.client.TRUSTED_RETRY_SEC", 0)
-    assert await client.trusted_humans() == {}
-    names, _ = await owners.mine(client)
-    assert names == {"alice"}  # in doubt: the configured names, the split on
-    down[0] = False
-    assert await client.trusted_humans() == {ALICE: "alice"}
 
 
 async def test_tasks_in_doubt_count_no_root(monkeypatch):

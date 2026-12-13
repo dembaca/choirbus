@@ -4,11 +4,9 @@ import json
 import time
 from pathlib import Path
 
-import httpx
 import pytest
 
 from choirbus import asks, links, tasks
-from choirbus.client import ASK_READS, MattermostAdapter, attachment_props
 
 PL = "https://mm.example/agents/pl/"
 POST_ID = "if61sbeu1b88xf6wjpimzuh8uy"
@@ -244,53 +242,8 @@ def test_an_ask_shows_its_headline_and_reads_back_as_ask():
     assert read(other) == other
 
 
-async def test_an_own_ask_is_linked_by_its_headline_without_a_request(monkeypatch):
-    """RT-6.15 step 2, RT-6.11 step 1: the adapter takes the headline from the
-    bot's own asks file (asks-<uid>.env); an ask it does not know reads `Input`."""
-    bot = "b" * 26
-    c, sent, reads = _adapter(monkeypatch, {})
-    asks.add(bot, POST_ID, "dembaca", POST_ID, title="Merge #61?")
-    post = await c.post(f"🙋 ask {POST_ID}", channel_id="c" * 26)
-    assert sent[0]["message"] == f'🙋 [Merge #61?]({PL}{POST_ID} "ask")'
-    assert post.message == f"🙋 ask {POST_ID}"
-    # Resolved, it is no open ask, and the IDLE right after still shows its headline.
-    asks.resolve(bot, POST_ID)
-    assert asks.open_asks(bot) == [] and asks.waiting(bot) == []
-    await c.post(f"IDLE\ndone: ask {POST_ID} resolved", channel_id="c" * 26)
-    assert sent[1]["message"] == f'IDLE\ndone: [Merge #61?]({PL}{POST_ID} "ask") resolved'
-    assert reads == []
-    # An ask it does not know is read once; not found, it reads `Input`.
-    await c.post(f"x ask {'q' * 25}1", channel_id="c" * 26)
-    assert sent[2]["message"] == f'x [Input]({PL}{"q" * 25}1 "ask")'
-    assert reads == [f"{'q' * 25}1"]
 
 
-def _adapter(monkeypatch, posts):
-    """An adapter whose fake API takes posts and answers GET /api/v4/posts/<id>
-    from `posts` (a post's JSON, a Response, or an exception to raise; 404
-    otherwise). Returns it, the bodies posted and the ids read."""
-    sent, reads = [], []
-
-    def handler(req):
-        if req.method == "GET":
-            pid = req.url.path.rsplit("/", 1)[-1]
-            reads.append(pid)
-            got = posts.get(pid)
-            if isinstance(got, Exception):
-                raise got
-            if isinstance(got, httpx.Response):
-                return got
-            return httpx.Response(200, json=got) if got else httpx.Response(404, json={})
-        sent.append(json.loads(req.content))
-        return httpx.Response(201, json={"id": "n" * 26, **sent[-1]})
-
-    # The bus's own-post bookkeeping is no part of these tests (#255: it lives in
-    # compose.Remembered, which client_from_env wraps the adapter in); a bare
-    # adapter posts without it.
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", "b" * 26)
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return c, sent, reads
 
 
 def test_an_id_alone_in_a_code_span_is_linked_like_a_bare_one():
@@ -317,82 +270,12 @@ def test_an_id_alone_in_a_code_span_is_linked_like_a_bare_one():
                          post_url=PL) == [POST_ID, other]
 
 
-async def test_another_agents_ask_is_linked_by_its_headline_read_once(monkeypatch):
-    """RT-6.15 step 2: an ask the bot did not post is read once for its
-    headline, the first bold text of an ask (props a2a kind `ask`, or `🙋 @`
-    after an optional 👑), in the message and in a card's text alike; the
-    adapter remembers it, so the next post makes no request."""
-    other, crowned, own = "a1" * 13, "c3" * 13, POST_ID
-    c, sent, reads = _adapter(monkeypatch, {
-        other: {"id": other, "message": "\U0001F64B @dembaca — **Merge PR #136 now?** see below",
-                "props": {"a2a": {"kind": "ask"}}},
-        crowned: {"id": crowned, "message": "\U0001F451 \U0001F64B @dembaca — **Deploy?**"},
-    })
-    asks.add("b" * 26, own, "dembaca", own, title="Own one?")
-    props = attachment_props([("Context", f"waits on ask {other}", False)],
-                             fallback="x", urgent=False)
-    await c.post(f"IDLE\nopen: waits on dembacas Ask `{other}`, ask {crowned}, ask {own}",
-                 channel_id="c" * 26, props=props)
-    assert sent[0]["message"] == (
-        f'IDLE\nopen: waits on dembacas [Merge PR #136 now?]({PL}{other} "ask"), '
-        f'[Deploy?]({PL}{crowned} "ask"), [Own one?]({PL}{own} "ask")')
-    card = sent[0]["props"]["attachments"][0]
-    assert card["fields"][0]["value"] == f'waits on [Merge PR #136 now?]({PL}{other} "ask")'
-    assert reads == [other, crowned]  # each once; the own ask needs no request
-    await c.post(f"still ask {other}", channel_id="c" * 26)
-    assert sent[1]["message"] == f'still [Merge PR #136 now?]({PL}{other} "ask")'
-    assert reads == [other, crowned]
 
 
-async def test_a_post_that_is_no_ask_or_cannot_be_read_reads_input(monkeypatch):
-    """RT-6.15 step 2, fail open: a post that is no ask, an ask without a bold
-    title, one not visible or not found, a server error, no connection or bad
-    JSON give `Input`, and the post still goes. A definite answer is
-    remembered; an error that may pass (500, connection, bad JSON) is read
-    again in the next post."""
-    ids = [f"{i}" + "z" * 25 for i in range(7)]
-    c, sent, reads = _adapter(monkeypatch, {
-        ids[0]: {"id": ids[0], "message": "**Merge?** said someone"},
-        ids[1]: {"id": ids[1], "message": "\U0001F64B @dembaca — merge?"},
-        ids[2]: httpx.Response(403, json={}),
-        # ids[3]: not found
-        ids[4]: httpx.Response(500, text="oops"),
-        ids[5]: httpx.ConnectError("down"),
-        ids[6]: httpx.Response(200, text="not json"),
-    })
-    definite, passing = ids[:4], ids[4:]
-    for part in (definite, passing, definite, passing):
-        await c.post(" ".join(f"x ask {p}" for p in part), channel_id="c" * 26)
-        assert sent[-1]["message"] == " ".join(f'x [Input]({PL}{p} "ask")' for p in part)
-    assert reads == definite + passing + passing
 
 
-async def test_another_agents_headline_mentions_nobody(monkeypatch):
-    """RT-6.15 step 2, RT-6.11 step 1: a read headline comes from someone
-    else's post and goes into ours after its mentions were checked, so its @
-    are dropped and it notifies nobody."""
-    other = "a1" * 13
-    c, sent, _ = _adapter(monkeypatch, {other: {
-        "id": other, "message": "\U0001F64B @dembaca — **Tell @dembaca and @channel, @all?**",
-        "props": {"a2a": {"kind": "ask"}}}})
-    await c.post(f"x ask {other}", channel_id="c" * 26)
-    assert sent[0]["message"] == f'x [Tell dembaca and channel, all?]({PL}{other} "ask")'
 
 
-async def test_at_most_five_asks_are_read_per_post(monkeypatch):
-    """RT-6.15 step 2: at most client.ASK_READS reads per post; the asks past
-    them read `Input` this time and are read in a later post."""
-    assert ASK_READS == 5
-    ids = [f"{i}" + "y" * 25 for i in range(7)]
-    c, sent, reads = _adapter(monkeypatch, {
-        p: {"id": p, "message": f"🙋 @dembaca — **Q{p[0]}?**"} for p in ids})
-    await c.post(" ".join(f"x ask {p}" for p in ids), channel_id="c" * 26)
-    assert reads == ids[:5]
-    assert sent[0]["message"] == " ".join(
-        f'x [{f"Q{p[0]}?" if i < 5 else "Input"}]({PL}{p} "ask")' for i, p in enumerate(ids))
-    await c.post(" ".join(f"x ask {p}" for p in ids), channel_id="c" * 26)
-    assert reads == ids  # the five remembered, the other two read now
-    assert sent[1]["message"] == " ".join(f'x [Q{p[0]}?]({PL}{p} "ask")' for p in ids)
 
 
 def test_ask_titles_outlive_resolve_capped_at_the_newest():
@@ -407,38 +290,6 @@ def test_ask_titles_outlive_resolve_capped_at_the_newest():
     assert asks.open_asks(bot) == []
 
 
-async def test_an_asks_card_links_post_ids_and_reads_back_bare(monkeypatch):
-    """RT-6.15 step 6: the adapter treats an attachment's text like the
-    message, so a post id in an ask's context opens with one click; reading
-    gives the agent the bare id again; the card's title too (an ask's
-    question, an odd link in it written out). Field titles and the fallback
-    stay plain."""
-    sent = []
-
-    def handler(req):
-        sent.append(json.loads(req.content))
-        return httpx.Response(201, json={"id": "n" * 26, **sent[-1]})
-
-    # A bare adapter: the bus's own-post bookkeeping is compose's (#255).
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    pr = "[PR #7](https://forge.example/pull/7)"
-    props = attachment_props([("context", f"see {POST_ID}", False), ("where", pr, True)],
-                             fallback=f"ask {POST_ID}", urgent=False)
-    props["attachments"][0]["text"] = f"also {POST_ID}"
-    props["attachments"][0]["title"] = f"Merge [PR #57](https://github.com@evil.example/pull/57) after {POST_ID}?"
-    post = await c.post("\U0001F64B ask", channel_id="c" * 26, props=props)
-    card = sent[0]["props"]["attachments"][0]
-    assert card["fields"][0] == {"title": "context", "value": f"see [Post]({PL}{POST_ID})",
-                                 "short": False}
-    assert card["fields"][1]["value"] == pr
-    assert card["text"] == f"also [Post]({PL}{POST_ID})" and card["fallback"] == f"ask {POST_ID}"
-    assert "(https://github.com@evil.example/pull/57)" in card["title"] and "](https://github.com@" not in card["title"]
-    assert card["title"].endswith(f"[Post]({PL}{POST_ID})?")
-    back = post.props["attachments"][0]
-    assert back["fields"][0]["value"] == f"see {POST_ID}" and back["text"] == f"also {POST_ID}"
-    assert back["title"].endswith(f"after {POST_ID}?")
-    assert props["attachments"][0]["fields"][0]["value"] == f"see {POST_ID}"  # the caller's stays
 
 
 # The vectors the MCP server and the bridge share (#627, `tests/vectors/links.json`): `out` is

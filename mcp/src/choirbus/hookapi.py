@@ -71,10 +71,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
 HTTP/1.1 on 127.0.0.1 only, an ephemeral port, one random key per server: every
 request carries ``Authorization: Bearer <key>``, compared in constant time, or
 gets 401 (a malformed request: 400, before the key is looked at). 503 means
-no bus session: no token, and no decision to run without a Mattermost bot that
-has a NATS name (nobot.held, plan B piece 14c-2b: then every route keys by the
-NATS name, identity.py); the answer's no_bot says why when there is no bot
-(nobot.status). 502 means the chat failed. At most
+no bus session: the session has no NATS name yet (every route keys by the NATS
+name, identity.py; no session holds a Mattermost bot, ADR-032). 502 means the chat failed. At most
 MAX_CONNECTIONS connections at once and MAX_HEAVY_RUNS Mattermost-heavy requests.
 The hooks find endpoint and key in CB_BUS_ENDPOINT / CB_BUS_KEY, else in the
 discovery file ``endpoint-sid-<key>.env`` (0600) in the state dir, keyed like the
@@ -109,11 +107,11 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, nobot, ownpost, release,
-    session_file, stall, stats, tasks, turnend, unanswered, unread, usage,
+    a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, ownpost, release,
+    session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
-from .homes import guest_ids, watched_channel_ids
-from .ids import NATS_POST, InvalidId, mm_id, mm_name, post_id_arg
+from .homes import watched_channel_ids
+from .ids import NATS_POST, InvalidId, mm_name, post_id_arg
 # model.NotAllowed and model.NotFound stay qualified below: attach.NotAllowed,
 # a refused file, is a different one.
 from .model import Post, Refused
@@ -225,19 +223,18 @@ def _answers(endpoint: str, key: str) -> bool:
         conn.close()
 
 
-NEEDS_BOT = ("a DM or a Mattermost post's channel needs a Mattermost bot, and this session runs "
-             "without one (plan B piece 14c-2b, RT-6.33): upload to the home, a guest channel or "
-             "the lobby, or to a thread there")
+NEEDS_BOT = ("a DM or a Mattermost post's channel needs a Mattermost bot, and no session holds "
+             "one (ADR-032, RT-6.33): upload to the home, a guest channel or the lobby, or to a "
+             "thread there")
 NO_NAME = ("no Mattermost bot in this session and its NATS bus is not up yet, so it has no NATS "
            "name to answer for (plan B piece 14c-2b, RT-6.17): try again in a moment")
 
 
 def served(client: ChatPort) -> bool:
-    """The hook API answers for this client (RT-6.17): it holds a Mattermost token, or it
-    decided to run without a bot (identity.bot_less) and has its NATS name (identity.key_now).
-    Never a wrong key: a session without a bot whose bus is down has no name and gets 503.
-    Authentication is this server's own key either way (_authorized), never the token."""
-    return bool(client.token or (identity.bot_less(client) and identity.key_now(client)))
+    """The hook API answers for this client (RT-6.17) once it has its NATS name (identity.key_now).
+    Never a wrong key: a session whose bus is down has no name and gets 503. Authentication is
+    this server's own key (_authorized)."""
+    return bool(identity.key_now(client))
 
 
 def file_path() -> Path:
@@ -580,9 +577,8 @@ class HookAPI:
             # with the 503, so a session without a bot (plan B) does not lose the
             # approval (review of #230).
             answer: dict[str, Any] = {"error": "no bus session"}
-            if client is not None and nobot.held():
-                # Plan B piece 14c-2b: decided without a bot and the NATS bus not up (no name
-                # yet); the host process's open or failed decision went with plan B piece 14d.
+            if client is not None:
+                # Every session runs without a bot (ADR-032): the NATS bus is not up (no name yet).
                 answer["no_bot"] = NO_NAME
             if route is turn_end:
                 if line := login_line():
@@ -899,6 +895,10 @@ def _no_edits() -> list[unread.Pending]:
 # read watermark, which unread.channels reads from.
 edits: Callable[[], list[unread.Pending]] = _no_edits
 
+# Set by server.py: what waits in the inbox's queue per channel (WebSocketInbox.queued), the
+# count of a session without a bot (#812).
+queued: Callable[[], list[unread.Pending]] = _no_edits
+
 # Set by server.py: opens the inbox's WebSocket if it is not open, so a post
 # rings a waiting long poll (ADR-009 phase 2, RT-6.17 step 7). Called before a
 # check of a long poll, never raises into it.
@@ -923,12 +923,10 @@ async def counted(client: ChatPort) -> list[unread.Pending]:
     """What waits for the agent (RT-6.2 step 1): in a guest channel only a
     mention or a reply in its own thread there (RT-6.22); and the queued edits
     that made a post name it (RT-6.12 step 3), each post once."""
-    guests = await guest_ids(client)
-    if not guests:
-        rows = await unread.channels(client, await watched(client))
-    else:
-        rows = await unread.channels(client, await watched(client), guests=guests,
-                                     threads=ownpost.guest_threads(await _uid(client)))
+    # A session over NATS has no chat counters to read (#812): what waits is what the inbox
+    # queued, the events wait_for_events hands over, each post once with the edits.
+    await _uid(client)  # a name that went mid-route is a 503, never a count (RT-6.17)
+    rows = list(queued())
     have = {p.id for row in rows for p in row.posts}
     for row in edits():
         posts = [p for p in row.posts if p.id not in have]
@@ -1291,22 +1289,12 @@ async def reply_route(client: ChatPort, query: Mapping[str, str],
 
 
 async def upload_channel(client: ChatPort, cid: str) -> str:
-    """`cid` when a file may be uploaded there (RT-6.33 step 2): where the
-    bot's posts go, the home, a guest channel, the lobby (the channels the
-    bus watches) or a DM of the bot; anything else, a group too, is Forbidden."""
+    """`cid` when a file may be uploaded there (RT-6.33 step 2): the home, a guest channel
+    or the lobby (the channels the bus watches); anything else, a DM or a group, is Forbidden."""
     if cid in await watched(client):
         return cid
-    if identity.bot_less(client):  # a DM of the bot is Mattermost's (plan B piece 14c-2b)
-        raise Forbidden(f"channel {cid}: not the home, a guest channel or the lobby; {NEEDS_BOT}")
-    try:
-        found = await client.get_channel(mm_id(cid, "channel"))
-    except InvalidId:
-        raise
-    except (model.NotAllowed, model.NotFound) as exc:  # not there, or not the bot's: refused, never a 502
-        raise Forbidden(f"channel {cid}: not a channel of the bot") from exc
-    if client.dm_partner(found, await _uid(client)):
-        return cid
-    raise Forbidden("channel: only the home, a guest channel, the lobby or a DM of the bot")
+    # A DM of the bot is Mattermost's, and no session has a bot (ADR-032, B2b-3).
+    raise Forbidden(f"channel {cid}: not the home, a guest channel or the lobby; {NEEDS_BOT}")
 
 
 async def files_route(client: ChatPort, query: Mapping[str, str],
@@ -1322,18 +1310,10 @@ async def files_route(client: ChatPort, query: Mapping[str, str],
     where = {k: query.get(k, "").strip() for k in ("channel", "root", "to")}
     if sum(bool(v) for v in where.values()) > 1:
         raise BadRequest("channel, root, to: one of them")
-    bot_less = identity.bot_less(client)
-    if bot_less and (where["to"] or (where["root"] and not NATS_POST.fullmatch(where["root"]))):
-        # Plan B piece 14c-2b: a DM's channel and a Mattermost post's channel are Mattermost's.
+    if where["to"] or (where["root"] and not NATS_POST.fullmatch(where["root"])):
+        # A DM's channel and a Mattermost post's channel are Mattermost's (ADR-032: no bot).
         raise Forbidden(f"{'to' if where['to'] else 'root'}: {NEEDS_BOT}")
-    if where["to"]:
-        try:
-            cid = await client.direct_channel_with_bot(where["to"])
-        except InvalidId:
-            raise
-        except ValueError as exc:  # a person, or no such user
-            raise BadRequest(str(exc)) from exc
-    elif where["root"]:
+    if where["root"]:
         cid = await client.post_channel_id(post_id_arg(where["root"]))
     elif _UID.fullmatch(where["channel"]):
         cid = where["channel"]
@@ -1546,7 +1526,8 @@ def start_notes() -> list[str]:
     from . import config, hostsettings, lease
 
     return [*config.unknown_names(), *([n] if (n := lease.left_out_note()) else []),
-            *([n] if (n := hostsettings.note()) else []), *hostsettings.notices()]
+            *([n] if (n := hostsettings.note()) else []), *hostsettings.notices(),
+            *([n] if (n := startstage.note()) else [])]
 
 
 async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1557,6 +1538,10 @@ async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[s
 
     running = login_mod.current()
     line = running.pending_line() if running is not None else None
+    from . import compose
+
+    if (port := compose.nats_port_of(client)) is not None:
+        port.check_homes()  # #825: a channel the credential did not grant is told once
     notes = start_notes()
     # The theft warning (RT-6.34): `start=1` (a session start) every live one, else the new ones.
     extra = {**({"notes": notes} if notes else {}), **theft_fields(start=query.get("start") == "1")}
@@ -1622,7 +1607,8 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     `state` "none" without a login. Never a token."""
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
-    return 200, _for_the_person(server.login_info())
+    start = startstage.current()
+    return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {})}
 
 
 async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1633,6 +1619,7 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
     from . import login as login_mod
     from . import server
 
+    startstage.reset_stops()  # #825: asked again, so a stopped start tries again (at the next start)
     running = login_mod.current()
     if running is None:
         return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info())}

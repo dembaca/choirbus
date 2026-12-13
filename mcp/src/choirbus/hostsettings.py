@@ -35,7 +35,7 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, dnsfp, hostjoin, joinfile, keystore, release, served
+from . import config, dnsfp, hostjoin, joinfile, keystore, release, served, startstage
 
 log = logging.getLogger(__name__)
 
@@ -44,8 +44,11 @@ FINGERPRINT_ENV = "CB_SETTINGS_FINGERPRINT"
 ANSWER_ENTRY = "served_answer"
 CONFIRMED_ENTRY = "served_confirmed"
 # the five served values outside the fingerprint: followed at the next start, named in `changed`
-OTHERS = tuple(n for n in served.SERVED if n not in served.FINGERPRINTED)
+OTHERS = tuple(n for n in served.SERVED if n not in served.FINGERPRINTED and n not in served.OLD_LABELS)
 TLS_ONLY = dnsfp.TLS_ONLY
+LOOKUP_PAUSES = (1.0, 2.0)  # the TXT lookup is tried 3 times at a start: pauses between the tries
+LOOKUP_STEP = ("restart the session; the lookup is tried 3 times at each start; an operator can "
+               "check the TXT record")
 # where a fingerprint comes from, in every reason that shows one (RT-6.48 step 10)
 WHERE = ("A fingerprint comes only from your operator: the TXT record they publish at "
          "_choirbus.<the console's host>, or by another way than the console (the hand-out, a "
@@ -273,7 +276,9 @@ def _changed(values: Mapping[str, str], before: Any, names: tuple[str, ...]) -> 
     """Which of the five others changed since the last start; none without a record."""
     if not isinstance(before, dict):
         return ()
-    return tuple(n for n in names if values.get(n, "") != str(before.get(n, "")))
+    # by the host's setting, whichever label carried it: a host before 0.118.0 stored the old labels
+    # of the two renamed in #815, and a console before it still serves only those
+    return tuple(n for n in names if served.value_of(values, n) != served.value_of(before, n))
 
 
 def _save(store: keystore.HostFile, state: State, got: _Got, others: dict[str, str],
@@ -320,7 +325,7 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     before = confirmed.get("others")
     state.changed = _changed(values, before, names)
     others = {str(k): str(v) for k, v in before.items()} if isinstance(before, dict) else {}
-    others.update({n: values.get(n, "") for n in names})
+    others.update({n: served.value_of(values, n) for n in names})
     _save(store, state, got, others, corral)
 
 
@@ -366,7 +371,7 @@ def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | 
         return ""
     state.fingerprint_source = "none"
     try:
-        record = dnsfp.lookup(state.console, resolve=resolve)
+        record = _lookup(state.console, resolve)
     except served.Refused as exc:
         state.dns = {"name": dnsfp.record_name(state.console), "refused": str(exc)}
         raise
@@ -383,6 +388,18 @@ def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | 
     elif record.fingerprints:
         state.fingerprint_source, state.given = "dns", record.fingerprints
     return record.why_none()
+
+
+def _lookup(url: str, resolve: dnsfp.Resolve | None) -> dnsfp.Record:
+    """The record, tried again after LOOKUP_PAUSES when the lookup got no answer (a record
+    that answers, also 'no record', is final; at most 3 x dnsfp.TIMEOUT plus the pauses)."""
+    record = dnsfp.lookup(url, resolve=resolve)
+    for pause in LOOKUP_PAUSES:
+        if not record.failed or not record.name:
+            break
+        time.sleep(pause)
+        record = dnsfp.lookup(url, resolve=resolve)
+    return record
 
 
 BESIDE_TIMEOUT = 1.5  # the lookup beside a hand-set fingerprint only informs: kept short
@@ -520,6 +537,10 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     hostjoin.nats_home(env)
     if _state.reason:
         log.warning("served settings: %s", _state.reason)
+        failed = bool((_state.dns or {}).get("failed")) and _state.fingerprint_source == "none"
+        startstage.report("settings", _state.reason, LOOKUP_STEP if failed else HOW)
+    else:
+        startstage.clear("settings")
     for line in _state.notices:
         log.warning("served settings: %s", line)
     return _state

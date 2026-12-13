@@ -127,7 +127,7 @@ mkdir -p "$SECRETS" "$(dirname "$CONF")"
 touch .env
 for v in DEV_MM_DB_PASSWORD KC_ADMIN_PASSWORD DEV_MM_ADMIN_PASSWORD DEV_MM_ALICE_PASSWORD \
          DEV_KC_ALICE_PASSWORD DEV_KC_MALLORY_PASSWORD DEV_MM_BOB_PASSWORD DEV_KC_BOB_PASSWORD \
-         DEV_MM_CAROL_PASSWORD DEV_KC_CAROL_PASSWORD; do
+         DEV_MM_CAROL_PASSWORD DEV_KC_CAROL_PASSWORD DEV_KC_ERIN_PASSWORD; do
     if ! grep -q "^$v=" .env; then
         # Mattermost's password rules want a capital, a digit and a symbol.
         printf '%s=Aa1-%s\n' "$v" "$(openssl rand -hex 16)" >> .env
@@ -304,7 +304,7 @@ say "wrote $CONF (gitignored, keys rendered in)"
 # no token is needed to make the first one. Every call is idempotent: an
 # account, team or channel that exists is kept, a token file that exists too.
 TEAM=agents
-CHANNELS=("$HOME_CHANNEL" core-infra agents agents-stats)  # the public ones; $PRIVATE_CHANNEL is made apart
+CHANNELS=("$HOME_CHANNEL" core-infra agents)  # the public ones; $PRIVATE_CHANNEL is made apart
 bridge_bot=choirbus-bridge
 
 mm_url=http://localhost:${DEV_PORT_MM}
@@ -401,7 +401,7 @@ JSON
     # The device grant's life: the test realm's 30 s, or 600 s in the quick start profile,
     # where a person approves from a chat message (#634).
     if quickstart; then life=600; fi
-    kc update realms/bus -s "attributes.oauth2DeviceCodeLifespan=$life"
+    kc update realms/bus -s "oauth2DeviceCodeLifespan=$life"
     local uid gid
     uid=$(kc get users -r bus -q username=alice --fields id | jq -r '.[0].id')
     gid=$(kc get groups -r bus -q search=ops --fields id,name | jq -r '.[] | select(.name == "ops") | .id')
@@ -414,13 +414,28 @@ JSON
     fi
     uid=$(kc get users -r bus -q username=bob --fields id | jq -r '.[0].id')
     quiet kc update "users/$uid/groups/$gid" -r bus -n
+    # the bus's member group (CB_AUTH_MEMBER_GROUP): the realm has it; bob and carol join it here
+    local mid
+    mid=$(kc get groups -r bus -q search=members --fields id,name | jq -r '.[] | select(.name == "members") | .id')
+    quiet kc update "users/$uid/groups/$mid" -r bus -n
     # carol: no operator, member of nothing; she makes her own home on the Homes page (row 14)
     if [ -z "$(kc get users -r bus -q username=carol --fields id | jq -r '.[0].id // empty')" ]; then
         kc create users -r bus -s username=carol -s enabled=true -s emailVerified=true \
             -s email=carol@example.test -s firstName=Carol -s lastName=Person >/dev/null
         kc set-password -r bus --username carol --new-password "$DEV_KC_CAROL_PASSWORD"
     fi
-    say "Keycloak: client choirbus-console, group ops with alice and bob, carol in no group, device grants $life s"
+    uid=$(kc get users -r bus -q username=carol --fields id | jq -r '.[0].id')
+    quiet kc update "users/$uid/groups/$mid" -r bus -n
+    # erin: a person of the realm in no group, so outside the bus's member group (row 5's outsider)
+    if [ -z "$(kc get users -r bus -q username=erin --fields id | jq -r '.[0].id // empty')" ]; then
+        kc create users -r bus -s username=erin -s enabled=true -s emailVerified=true \
+            -s email=erin@example.test -s firstName=Erin -s lastName=Outsider >/dev/null
+        kc set-password -r bus --username erin --new-password "$DEV_KC_ERIN_PASSWORD"
+    fi
+    # the realm role the agents' device flow asks for (RT-6.34): without it Keycloak would refuse erin
+    # before the login service sees her token, and the group would never be what refuses her
+    quiet kc add-roles -r bus --uusername erin --rolename offline_access
+    say "Keycloak: client choirbus-console, group ops with alice and bob, carol in the members group only, erin in no group, device grants $life s"
 }
 
 # kc_sub <username>: the person's Keycloak id, the `sub` of every token of theirs.
@@ -463,28 +478,34 @@ seed_nats() {
     say "NATS: the bridge's buckets and its presence consumer"
 }
 
-# The channel directory (README): the one import from Mattermost,
-# alice's claim confirmed (a password account; her next login makes her a
-# member), and every plan B piece on in the bus's channels, so a session runs
-# bot-less over NATS. The import runs once: a directory that lists channels
-# has had it.
+# The channel directory (README): the homes are made with `authd dir create --bridge mattermost`
+# (the bridge carries them) and get the id of their Mattermost channel (`chat-id`), which the
+# bridge needs before it carries one; alice (`--owner`, an administrator's own `sub`) owns every
+# home and so is its one member. Plan B is the only plan (ADR-032): no home has a switch to set. A home that
+# exists is kept, so the seed can run again; `authd dir init` marks the directory as made on purpose.
 seed_directory() {
     for _ in $(seq 60); do
         curl -sk -o /dev/null "https://localhost:${DEV_PORT_ADMIN}/" && break
         sleep 2
     done
-    if [ "$(./dir.sh ls --json 2>/dev/null | jq 'length')" = 0 ]; then
-        ./dir.sh import 2>&1 | grep -v '^approve' >&2
-    fi
-    quiet ./dir.sh confirm alice
-    # Every channel a session is in, the stats channel too: only then does a
-    # session hold no Mattermost bot (plan B piece 14a).
-    for c in "$HOME_CHANNEL" core-infra agents agents-stats "$PRIVATE_CHANNEL"; do
-        ./dir.sh planb "$c" 1,2,3,4,5,6,7,8,9,10,11,12,13,15 2>&1 | grep -v '^approve' >&2
+    local alice_sub c id
+    alice_sub=$(kc_sub alice)
+    [ -n "$alice_sub" ] && [ "$alice_sub" != null ] || { say "no Keycloak user alice"; return 1; }
+    for c in "${CHANNELS[@]}" "$PRIVATE_CHANNEL"; do
+        if ! ./dir.sh show "$c" >/dev/null 2>&1; then
+            if [ "$c" = "$PRIVATE_CHANNEL" ]; then
+                ./dir.sh create "$c" --bridge mattermost --owner "$alice_sub" 2>&1 | grep -v '^approve' >&2
+            else
+                ./dir.sh create "$c" --public --bridge mattermost --owner "$alice_sub" 2>&1 | grep -v '^approve' >&2
+            fi
+        fi
+        id=$(api GET "/teams/name/$TEAM/channels/name/$c" | jq -r .id)
+        [ -n "$id" ] && [ "$id" != null ] || { say "no Mattermost channel $c"; return 1; }
+        quiet ./dir.sh chat-id "$c" mattermost "$id"
     done
-    # The private channel comes out of the import as private (Mattermost's type), and its one
-    # member is alice, whose confirmed claim made her a member of every channel she is in; bob is
-    # in none, so he is no member (README).
+    quiet ./dir.sh init
+    # The private channel is private in the directory, and its one member is alice; bob is in
+    # none, so he is no member (README).
     [ "$(./dir.sh ls --json 2>/dev/null | jq -r --arg c "$PRIVATE_CHANNEL" '.[] | select(.name == $c) | .public')" = false ] ||
         { say "$PRIVATE_CHANNEL is not private in the directory"; return 1; }
 }

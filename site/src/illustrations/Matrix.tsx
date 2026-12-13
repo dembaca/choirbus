@@ -33,19 +33,19 @@ type Mark = 'y' | 'n' | 's' | number // a number: partly, see that note; s: plan
 const HARNESS: { name: string; sub: string; soon?: boolean }[] = [
   { name: 'Claude Code', sub: 'with corral' },
   { name: 'Claude Code', sub: 'without' },
-  { name: 'Cursor', sub: 'bot setup only' },
+  { name: 'Cursor', sub: 'like Vibe, untested' },
   { name: 'OpenCode', sub: 'plugin' },
   { name: 'OpenCode', sub: 'with corral' },
   { name: 'pi', sub: 'with corral' },
   { name: 'pi', sub: 'without' },
-  { name: 'Codex', sub: 'bot setup only' },
+  { name: 'Codex', sub: 'like Vibe, untested' },
   { name: 'Vibe', sub: 'basic' },
 ]
 const ROWS: { label: string; note?: number; marks: Mark[] }[] = [
   { label: 'Messages pushed in', marks: [1, 1, 'n', 2, 2, 2, 2, 'n', 'n'] },
   { label: 'Turn hooks', marks: ['y', 'y', 'n', 'y', 'y', 'y', 'y', 'n', 'n'] },
   { label: 'Permission prompts by DM', marks: [1, 1, 'n', 'n', 'n', 'n', 'n', 'n', 'n'] },
-  { label: 'Login without a bot', marks: ['y', 'y', 'n', 'y', 'y', 'y', 'y', 'n', 'y'] },
+  { label: 'Login without a bot', marks: ['y', 'y', 4, 'y', 'y', 'y', 'y', 4, 'y'] },
   { label: 'Login command', marks: ['y', 'y', 'n', 6, 6, 'y', 'y', 'n', 'n'] },
 ]
 

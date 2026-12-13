@@ -8,8 +8,10 @@
 `echo-run` needs no Lab and no server: it starts a loopback echo endpoint, puts
 the proxy in front of it and measures the harness's own round trip, which proves
 the harness works where the bus does not run. `bus-run` drives the bus itself —
-two real `choirbus` processes and the Mattermost stub — and its
-report says `target: bus` rather than leaving a reader to assume otherwise.
+two real `choirbus` processes with their home over NATS (`natsrig.py`) — and its
+report says `target: bus-nats` rather than leaving a reader to assume otherwise.
+NATS is its only transport, and `coord-run`'s: since 0.118.0 the server has no
+Mattermost path (ADR-032), so the rig's Mattermost transport is gone.
 
 `bus-run`'s exit code says whether the run is trustworthy (review point 2): a
 stub call the rig could not answer, a baseline (`--fault none`) that lost a
@@ -19,12 +21,12 @@ how the failure is read. Before that `main` returned 0 unconditionally, so "20
 of 20 lost" and a brand-new unknown endpoint both stayed green.
 
 `--expect-loss` is for a fault run that is supposed to lose (follow-up review
-point 2): `--fault drop --after 1` on a sender that broke before it sent
-anything had `loss == 0`, nothing unknown and nothing unmeasured, and passed.
-The flag makes the run's own claim a thing the exit code checks, and the claim
-is "loses some and carries the rest": a run that lost everything is a path that
-carried nothing, which reads exactly like a healthy run under a lossy fault
-(review of #25).
+point 2): a fault run on a sender that broke before it sent anything had
+`loss == 0`, nothing unknown and nothing unmeasured, and passed. The flag makes
+the run's own claim a thing the exit code checks, and the claim is "loses some
+and carries the rest": a run that lost everything is a path that carried
+nothing, which reads exactly like a healthy run under a lossy fault (review of
+#25).
 """
 
 from __future__ import annotations
@@ -40,7 +42,12 @@ from pathlib import Path
 from . import measurands, runner
 from .proxy import KINDS, NATS_FAULTS, ProxyFault
 
-TRANSPORTS = ("mattermost", "nats")
+#: NATS alone: the server has no Mattermost path since 0.118.0 (ADR-032). Not argparse
+#: choices, so that `--transport mattermost` gets that sentence rather than "invalid choice".
+TRANSPORTS = ("nats",)
+NO_MATTERMOST = ("the server has no Mattermost path since 0.118.0 (ADR-032): a session "
+                 "without CB_NATS_HOMES refuses every tool, so the rig runs over NATS only "
+                 "(--transport nats)")
 
 # The exit codes: 0 a run whose numbers can be compared, 1 a run that measured
 # a broken rig, 2 the rig could not start at all (no interpreter, an import).
@@ -74,34 +81,30 @@ def main(argv: list[str] | None = None) -> int:
     echo.add_argument("--send-interval", type=float, default=0.0)
 
     bus = sub.add_parser("bus-run", help="the real MCP server, posting and receiving")
-    # `mattermost` stays the default and its path is unchanged; `nats` runs the
-    # sessions with their home over NATS (natsrig.py, ADR-014 phase 1).
-    bus.add_argument("--transport", choices=TRANSPORTS, default="mattermost")
+    # The sessions run with their home over NATS (natsrig.py, ADR-014 phase 1);
+    # the flag stays so that `--transport nats` in a script keeps working.
+    bus.add_argument("--transport", default="nats", metavar="nats",
+                     help="nats, the only one: the server has no Mattermost path since 0.118.0")
     # `none` is spelled out: a run's fault is a value the report carries, and
     # `--fault none` reads as the baseline it is rather than as a missing flag.
-    # The frame faults belong to the Mattermost transport, the windows of
-    # NATS_FAULTS to the NATS one; `all` runs the baseline and every fault of
-    # the transport in turn (NATS only).
-    bus.add_argument("--fault", choices=("none", *dict.fromkeys((*KINDS, *NATS_FAULTS)), "all"),
-                     default="none")
-    # 100 on Mattermost as before; 10 on NATS, a small run (the plan's 100 is the
-    # nightly job's, `--count 100`).
-    bus.add_argument("--count", type=int, default=None)
+    # `all` runs the baseline and every fault of NATS_FAULTS in turn.
+    bus.add_argument("--fault", choices=("none", *NATS_FAULTS, "all"), default="none")
+    # 10, a small run (the plan's 100 is the nightly job's, `--count 100`).
+    bus.add_argument("--count", type=int, default=10)
     bus.add_argument("--fault-sec", type=float, default=2.0,
                      help="NATS: how long the fault's window stays open")
     bus.add_argument("--summary", action="store_true",
                      help="after the JSON, a table per fault: p50, p95, max, loss, duplicates")
-    bus.add_argument("--every", type=int, default=1)
-    bus.add_argument("--after", type=int, default=0)
     bus.add_argument("--stall-sec", type=float, default=0.05)
-    bus.add_argument("--send-interval", type=float, default=0.0)
+    bus.add_argument("--send-interval", type=float, default=0.05)
     # The run's own claim about its fault, checked by the exit code (follow-up
     # review point 2): without it a fault that lost nothing was a green run.
     bus.add_argument("--expect-loss", action="store_true",
                      help="fail unless the fault lost some frames and carried the rest")
 
     co = sub.add_parser("coord-run", help="hard stops of the coordinator, and the take-over")
-    co.add_argument("--transport", choices=TRANSPORTS, default="nats")
+    co.add_argument("--transport", default="nats", metavar="nats",
+                    help="nats, the only one: the server has no Mattermost path since 0.118.0")
     co.add_argument("--stops", type=int, default=3, help="hard stops (the plan's 50 is the nightly job's)")
     co.add_argument("--sessions", type=int, default=3, help="sessions in the home")
     co.add_argument("--heartbeat-sec", type=float, default=30.0,
@@ -112,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
     nobot = co.add_mutually_exclusive_group()
     nobot.add_argument("--no-bot", action="store_true",
                        help="sessions without a Mattermost bot: no token, the home's plan B records "
-                            "with every piece (RT-6.18 step 13); NATS only")
+                            "with every piece (RT-6.18 step 13)")
     nobot.add_argument("--mixed", action="store_true",
                        help="every other session without a Mattermost bot (the first has one)")
 
@@ -123,54 +126,33 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{m.id:24} {m.status:20} {m.unit:8} {m.what}{tail}")
         return EXIT_OK
 
+    if args.cmd in ("bus-run", "coord-run") and args.transport not in TRANSPORTS:
+        print(f"bus-testrig: --transport {args.transport}: {NO_MATTERMOST}", file=sys.stderr)
+        return EXIT_NO_RUN
     if args.cmd == "coord-run":
         return _coord_run(args)
-    if args.cmd == "bus-run" and args.transport == "nats":
-        return _nats_run(args)
     if args.cmd == "bus-run":
-        if args.fault not in ("none", *KINDS):
-            ap.error(f"--fault {args.fault} is a fault of the NATS transport (--transport nats)")
-        if args.count is None:
-            args.count = 100
+        return _nats_run(args)
     fault = None
     if args.fault and args.fault != "none":
         fault = ProxyFault(kind=args.fault, every=args.every, after=args.after,
                            stall_sec=args.stall_sec)
     try:
-        if args.cmd == "bus-run":
-            # Imported here: the echo run must work where the bus's package is
-            # not installed, and that include is what `bus` probes for.
-            from . import bus as bus_module
-
-            run = asyncio.run(bus_module.bus_run(count=args.count, fault=fault,
-                                                send_interval=args.send_interval))
-        else:
-            run = asyncio.run(runner.echo_run(count=args.count, fault=fault,
-                                              send_interval=args.send_interval))
+        run = asyncio.run(runner.echo_run(count=args.count, fault=fault,
+                                          send_interval=args.send_interval))
     except (RuntimeError, OSError) as exc:
-        # What the run cannot catch itself: the interpreter probe or the
-        # spawn, before there is a run to report. A traceback here would bury
-        # the one sentence that says what to do.
         print(f"bus-testrig: {exc}", file=sys.stderr)
         return EXIT_NO_RUN
     run.commit = _commit()
     print(json.dumps(run.report(), indent=2, sort_keys=True))
-    if args.cmd != "bus-run":
-        return EXIT_OK
-    if args.summary:
-        print(runner.summary([run]))
-    return EXIT_BAD_RUN if _untrustworthy(run, expect_loss=args.expect_loss) else EXIT_OK
+    return EXIT_OK
 
 
 def _nats_run(args: argparse.Namespace) -> int:
-    """`bus-run --transport nats`: one fault, or with `all` the baseline and every
-    NATS fault in turn (one JSON object, or a list of them)."""
+    """`bus-run`: one fault, or with `all` the baseline and every NATS fault in turn
+    (one JSON object, or a list of them)."""
     from . import natsrig
 
-    if args.fault not in ("none", "all", *NATS_FAULTS):
-        print(f"bus-testrig: --fault {args.fault} is a frame fault of the Mattermost transport; "
-              f"on NATS: {', '.join(NATS_FAULTS)}", file=sys.stderr)
-        return EXIT_NO_RUN
     faults: list[str | None] = ([None, *NATS_FAULTS] if args.fault == "all"
                                 else [None if args.fault == "none" else args.fault])
     runs: list[runner.Run] = []
@@ -180,8 +162,8 @@ def _nats_run(args: argparse.Namespace) -> int:
     try:
         for fault in faults:
             run = asyncio.run(natsrig.nats_bus_run(
-                count=args.count or 10, fault=fault, fault_sec=args.fault_sec,
-                stall_sec=args.stall_sec, send_interval=args.send_interval or 0.05,
+                count=args.count, fault=fault, fault_sec=args.fault_sec,
+                stall_sec=args.stall_sec, send_interval=args.send_interval,
                 planb=planb))
             run.commit = _commit()
             runs.append(run)
@@ -296,10 +278,10 @@ def _untrustworthy(run: runner.Run, *, expect_loss: bool = False) -> bool:
 
     A faulted run's loss is its measurement and not a failure by itself: `drop`
     is supposed to lose. `expect_loss` is how a caller says "this fault is
-    meant to lose some and carry the rest" and has that checked — CI does it on
-    a `--every 3` step, because a fault that lost nothing was a green run for
-    nothing, and a fault that lost everything is a dead path wearing a fault's
-    name.
+    meant to lose some and carry the rest" and has that checked (CI asked it of a
+    `--every 3` drop run while the Mattermost transport existed), because a
+    fault that lost nothing was a green run for nothing, and a fault that lost
+    everything is a dead path wearing a fault's name.
     """
     if run.relay.get("failed"):
         why = next((n for n in run.notes if n.startswith("consumer reconcile")), "")

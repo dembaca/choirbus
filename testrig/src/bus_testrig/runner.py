@@ -3,8 +3,8 @@
 Two runs share this bookkeeping. `echo_run` measures the harness's own echo
 loop — a real `websockets` server, the real proxy in front of it and the
 harness's own client — and proves the harness works where the bus does not
-run. `bus.bus_run` measures the bus itself: two real MCP server processes, one
-posting and one receiving, through the stub.
+run. `natsrig.nats_bus_run` measures the bus itself: two real MCP server
+processes with their home over NATS, one posting and one receiving.
 
 The measurement is independent of when a test reads: `Sent` and `Received`
 are recorded at the moment each side acts, so a slow reader cannot inflate a

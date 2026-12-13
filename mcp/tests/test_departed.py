@@ -6,12 +6,11 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 
-import httpx
 import pytest
 
 from fakes import WORK, FakeChat, FakeEvents
 from choirbus import channel, departed, gate, server, session_file
-from choirbus.client import MattermostAdapter, post_of
+from choirbus.mmjson import post_of
 from choirbus.model import ChannelUser
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox, classify_post
 
@@ -19,6 +18,8 @@ ME, OLD, IDLE, WORKER, HUMAN = "m" * 26, "o" * 26, "i" * 26, "w" * 26, "h" * 26
 FAR, BOB = "x" * 26, "y" * 26
 PROJ, HELLO, BYE, LAST = "p" * 26, "e" * 26, "b" * 26, "l" * 26
 BASE = "https://chat.example/team/pl/"
+MEMBERS = "member:"  # a membership read of one account
+NAMED = "named"  # the lookup of bots by name
 
 
 def _status(emoji, minutes, text=""):
@@ -27,17 +28,63 @@ def _status(emoji, minutes, text=""):
                                         "expires_at": at.isoformat()})}
 
 
+class _Chat(FakeChat):
+    """The chat of these tests: the roster of the home (users: members; others: accounts outside
+    the channel, bots or a person) as the port gives it. calls: each by-name read and each
+    membership read, the costs RT-6.21 counts."""
+
+    permalink_base = BASE
+    work_channel_name = "proj"
+    project_channel_name = "proj"
+
+    def __init__(self, users: dict[str, dict], others: dict[str, dict]) -> None:
+        super().__init__(uid=ME, username="agent-me",
+                         names={ME: "agent-me", OLD: "agent-old", IDLE: "agent-idle", WORKER: "agent-w"})
+        self.users, self.others = users, others
+        self.reads: list[str] = []
+        self.fail = False
+
+    @staticmethod
+    def _user(u: dict) -> ChannelUser:
+        status = json.loads(u["props"].get("customStatus") or "{}") if u.get("props") else {}
+        return ChannelUser(id=u["id"], username=u["username"], create_at=u["create_at"], custom_status=status)
+
+    async def work_channel_id(self) -> str:
+        return PROJ
+
+    async def channel_users(self, channel_id: str) -> list[ChannelUser]:
+        return [self._user(u) for u in self.users.values()]
+
+    async def presences(self, user_ids: list[str]) -> dict[str, str]:
+        return {i: "online" for i in user_ids}
+
+    async def bots_named(self, usernames: set[str]) -> dict[str, ChannelUser]:
+        self.reads.append(NAMED)
+        every = [*self.users.values(), *self.others.values()]
+        return {u["username"]: self._user(u) for u in every
+                if u["username"] in usernames and u.get("is_bot", u["id"] != BOB)}
+
+    async def is_member(self, channel_id: str, user_id: str) -> bool:
+        self.reads.append(MEMBERS + user_id)
+        return user_id in self.users
+
+    async def whereabouts(self, channel_id: str, name: str) -> str | None:
+        return getattr(self, "where", {}).get(name)
+
+    async def post(self, message, *, channel_id=None, root_id=None, props=None, file_ids=()):
+        if self.fail:
+            raise RuntimeError("down")
+        return await super().post(message, channel_id=channel_id, root_id=root_id, props=props,
+                                  file_ids=file_ids)
+
+
 class Bus:
-    """The inbox of agent-me against a fake Mattermost: agent-old said BYE
+    """The inbox of agent-me against a fake chat: agent-old said BYE
     and has no status left,
     agent-idle is 💤 on a live lease, agent-w works. Not in the channel:
     agent-far, live with its home ~team-b, and agent-bob, a person."""
 
     def __init__(self, monkeypatch):
-        self.client = MattermostAdapter(base_url="https://chat.example", token="bot", team_name="team",
-                                       project_channel_name="proj")
-        self.posted = []
-        self.fail = False
         self.users = {
             ME: {"id": ME, "username": "agent-me", "create_at": 3, "props": _status("crown", 10)},
             OLD: {"id": OLD, "username": "agent-old", "create_at": 1, "props": {}},
@@ -49,54 +96,35 @@ class Bus:
                   "props": _status("hammer_and_wrench", 10, "on #12 · ~team-b")},
             BOB: {"id": BOB, "username": "agent-bob", "create_at": 6, "props": {}},
         }
-        self.calls = []
+        self.client = _Chat(self.users, self.others)
         now = int(time.time() * 1000)
-        self.posts = [  # newest first
-            {"id": LAST, "user_id": IDLE, "root_id": "", "message": "IDLE · waiting", "create_at": now - 5000},
-            {"id": BYE, "user_id": OLD, "root_id": HELLO, "message": "BYE · done, PR #9 open", "create_at": now - 60_000},
-            {"id": HELLO, "user_id": OLD, "root_id": "", "message": "HELLO @agent-old\ntask: x", "create_at": now - 600_000},
+        self.client.posts = [  # newest first
+            {"id": LAST, "user_id": IDLE, "root_id": "", "channel_id": PROJ, "message": "IDLE · waiting", "create_at": now - 5000},
+            {"id": BYE, "user_id": OLD, "root_id": HELLO, "channel_id": PROJ, "message": "BYE · done, PR #9 open", "create_at": now - 60_000},
+            {"id": HELLO, "user_id": OLD, "root_id": "", "channel_id": PROJ, "message": "HELLO @agent-old\ntask: x", "create_at": now - 600_000},
         ]
-
-        async def api(method, path, json=None, params=None, **_):
-            self.calls.append(path)
-            if path == "/api/v4/users/usernames":  # members or not; is_bot as Mattermost has it
-                every = list(self.users.values()) + list(self.others.values())
-                return [dict(u, is_bot=u.get("is_bot", u["id"] != BOB), delete_at=0)
-                        for u in every if u["username"] in json]
-            if path.startswith(f"/api/v4/channels/{PROJ}/members/"):
-                if path.rsplit("/", 1)[1] in self.users:
-                    return {"channel_id": PROJ, "user_id": path.rsplit("/", 1)[1]}
-                request = httpx.Request(method, "https://chat.example" + path)
-                raise httpx.HTTPStatusError("404", request=request,
-                                            response=httpx.Response(404, request=request))
-            if path == "/api/v4/users":
-                return [dict(u, delete_at=0) for u in self.users.values()]
-            if path == "/api/v4/channels/direct":
-                return {"id": "d" * 26, "type": "D"}
-            if path == "/api/v4/users/status/ids":
-                return [{"user_id": i, "status": "online"} for i in json]
-            if path == "/api/v4/users/ids":  # accounts outlive their channel membership
-                names = {ME: "agent-me", OLD: "agent-old", IDLE: "agent-idle", WORKER: "agent-w"}
-                return [{"id": i, "username": names[i]} for i in json if i in names]
-            if path == f"/api/v4/channels/{PROJ}":  # the home's id checked by its name (#258)
-                return {"id": PROJ, "name": "proj", "type": "O"}
-            if path == f"/api/v4/channels/{PROJ}/posts":
-                return {"order": [p["id"] for p in self.posts], "posts": {p["id"]: p for p in self.posts}}
-            if path.startswith("/api/v4/posts/"):
-                return {"id": path.rsplit("/", 1)[1], "channel_id": PROJ}
-            if path == "/api/v4/posts":
-                if self.fail:
-                    raise RuntimeError("down")
-                self.posted.append(json)
-                return {"id": "n" * 26, "user_id": ME, **json}
-            raise AssertionError(f"unexpected {method} {path}")
-
-        monkeypatch.setattr(self.client, "_api", api)
+        self.posts = self.client.posts
         monkeypatch.setattr(gate, "_coord", None)
         self.events = FakeEvents(connected=False)
         self.inbox = WebSocketInbox(client=self.client, watched_channel_ids={PROJ},
                                     source=self.events)
         self.inbox._bot_user_id, self.inbox._bot_username = ME, "agent-me"
+
+    @property
+    def posted(self):
+        return self.client.posted
+
+    @property
+    def calls(self):
+        return self.client.reads
+
+    @property
+    def fail(self):
+        return self.client.fail
+
+    @fail.setter
+    def fail(self, value):
+        self.client.fail = value
 
     async def arrive(self, pid, message, *, user=HUMAN, root="", props=None):
         post = post_of({"id": pid, "user_id": user, "channel_id": PROJ, "root_id": root,
@@ -205,20 +233,6 @@ async def test_gone_from_the_channel_counts_unknown_names_do_not(bus):
 
 
 @pytest.mark.asyncio
-async def test_gone_from_the_channel_found_by_its_hellos_author(bus):
-    """RT-6.21 step 3, RT-6.14 step 1: the three-line HELLO names nobody; a
-    removed member's HELLO is found by its author."""
-    _crown()
-    del bus.users[OLD]
-    bus.posts.pop(1)
-    bus.posts[-1]["message"] = "HELLO · **x**\n`bus` · `–` · Opus · member\nfor h · trusts – · can: –"
-    await bus.arrive("q" * 26, "@agent-old?")
-    [reply] = bus.posted
-    assert reply["message"].startswith("\U0001F451 agent-old is gone since ")
-    assert f"its last post: {BASE}{HELLO}." in reply["message"]
-
-
-@pytest.mark.asyncio
 async def test_only_the_coordinator_answers(bus):
     """RT-6.21 step 2: with a live 👑 elsewhere a worker's server stays out."""
     bus.users[ME]["props"] = _status("hammer_and_wrench", 10)
@@ -255,44 +269,6 @@ async def test_a_failed_answer_is_tried_again(bus):
 
 # --- not here: a live agent that is no member of the channel ----------------------------
 
-MEMBERS = f"/api/v4/channels/{PROJ}/members/"
-NAMED = "/api/v4/users/usernames"
-
-
-@pytest.mark.asyncio
-async def test_a_live_agent_not_in_the_channel_is_told_with_its_home(bus):
-    """RT-6.21 steps 3–5: a live agent that is no member of the channel gets
-    one answer in the thread, with the home its status names; the event wakes
-    the coordinator with `not_here`. It costs one read by name and one of
-    its membership."""
-    _crown()
-    e = await bus.arrive("q" * 26, "@agent-far wäre das")
-    assert e.not_here == "agent-far (~team-b)" and not e.departed
-    assert "q" * 26 in gate.absent(ME)  # for the listener and /v1/wake (RT-6.2 step 4)
-    [reply] = bus.posted
-    assert reply["root_id"] == "q" * 26
-    assert reply["message"] == ("\U0001F451 agent-far is not in ~proj (home ~team-b): "
-                                "add it to the channel, or I forward it.")
-    assert bus.calls.count(NAMED) == 1 and bus.calls.count(MEMBERS + FAR) == 1
-    [item] = await server._event_items([e])
-    assert item["not_here"] == "agent-far (~team-b)" and "departed" not in item
-    assert channel.wakes(item, coordinator=True, in_my_thread=False)
-    assert channel.notification(item)["meta"]["not_here"] == "agent-far (~team-b)"
-
-
-@pytest.mark.asyncio
-async def test_not_here_is_told_once_per_thread(bus):
-    """RT-6.21 step 4: once per thread and agent, the record departed uses;
-    mentioned again within a minute, the adapter reads nothing again."""
-    _crown()
-    await bus.arrive("q" * 26, "@agent-far?")
-    e = await bus.arrive("r" * 26, "@agent-far again?", root="q" * 26)
-    assert e.not_here and len(bus.posted) == 1
-    assert bus.calls.count(NAMED) == 1 and bus.calls.count(MEMBERS + FAR) == 1
-    await bus.arrive("s" * 26, "@agent-far?")
-    assert len(bus.posted) == 2
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["agent-w", "agent-idle"])
 async def test_a_member_gets_no_answer_and_costs_no_read(bus, name):
@@ -315,77 +291,16 @@ async def test_a_person_not_in_the_channel_is_left_to_mattermost(bus):
 
 
 @pytest.mark.asyncio
-async def test_gone_keeps_its_answer_beside_one_not_here(bus):
-    """RT-6.21 step 3: a name is gone or not here, never both. A gone agent
-    keeps the departed text, also one that left the channel and lives on
-    elsewhere; one answer holds both."""
-    _crown()
-    bus.others[OLD] = dict(bus.users.pop(OLD), is_bot=True,
-                           props=_status("hammer_and_wrench", 10, "x · ~other"))
-    e = await bus.arrive("q" * 26, "@agent-old and @agent-far?")
-    assert e.departed == "agent-old" and e.not_here == "agent-far (~team-b)"
-    [reply] = bus.posted
-    assert reply["message"].startswith("\U0001F451 agent-old is gone since ")
-    assert reply["message"].endswith(
-        f"(BYE), see its handoff: {BASE}{BYE}. I route this instead. "
-        "agent-far is not in ~proj (home ~team-b): add it to the channel, or I forward it.")
-    assert MEMBERS + OLD not in bus.calls
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("gated", ["", "untrusted"])
-async def test_the_answering_crown_types_in_the_thread(bus, monkeypatch, gated):
-    """RT-6.21 step 5, RT-6.5: the post is now the coordinator's task, so it
-    shows typing in that thread, as for a human's plain post; a gated post
-    is no task."""
-    _crown()
-    bus.events.connected = True
-    monkeypatch.setattr(server, "_get_inbox", lambda: bus.inbox)
-    e = await bus.arrive("r" * 26, "@agent-far wäre das", root="q" * 26)
-    e.gated = gated
-    await server._typing_for_task([e], await server._event_items([e]))
-    await asyncio.sleep(0)
-    bus.inbox.stop_typing()
-    typing = bus.events.typed
-    assert typing[:2] == ([] if gated else [{"channel_id": PROJ, "parent_id": "q" * 26},
-                                            {"channel_id": PROJ, "parent_id": ""}])
-
-
-@pytest.mark.asyncio
-async def test_not_here_takes_a_live_lease_and_no_membership():
-    """RT-6.21 step 3, through the port: a live bot outside the channel is not
-    here, the home left out when its status names none; a member (also one
-    beyond the roster's reach) or one without a live lease is not."""
-    def user(minutes):
-        at = datetime.now(timezone.utc) + timedelta(minutes=minutes)
-        return ChannelUser(id=FAR, username="agent-far", custom_status={
-            "emoji": "hammer_and_wrench", "text": "on #12", "duration": "date_and_time",
-            "expires_at": at.isoformat()})
-
-    client = FakeChat()
-    client.bots = {"agent-far": user(10)}
-    found = await departed.elsewhere(client, WORK, ["agent-far"])
-    assert found == [departed.Elsewhere("agent-far", "")]
-    assert departed.reply_text(found, "", client.work_channel_name) == (
-        "agent-far is not in ~agents: add it to the channel, or I forward it.")
-    client.members = [client.bots["agent-far"]]
-    assert await departed.elsewhere(client, WORK, ["agent-far"]) == []
-    client.members, client.bots = [], {"agent-far": user(-1)}
-    assert await departed.elsewhere(client, WORK, ["agent-far"]) == []
-
-
-# --- RT-6.14 step 10: a task to an agent that is not reachable --------------------
-
-@pytest.mark.asyncio
 async def test_an_outgoing_task_names_who_is_not_reachable(bus):
     got, unknown = await departed.unreachable(
         bus.client, "TASK for @agent-old, @agent-idle, @agent-w, @agent-far, @agent-nobody, @agent-me, @dembaca",
         "agent-me", PROJ)
     assert got[0].startswith("agent-old (gone since ") and "BYE" in got[0]
-    assert got[1:] == ["agent-idle (idle, until its human resumes)",
-                       "agent-far (live in ~team-b, not in this channel)"]
+    # a live bot of another home (agent-far) is no longer known: no session reads a Mattermost bot
+    assert got[1:] == ["agent-idle (idle, until its human resumes)"]
     # #402: a name no agent has is no unreachable agent, but an unknown name
-    assert unknown == ["agent-nobody (no agent of this bus by that name that I can see)"]
+    assert unknown == ["agent-far (no agent of this bus by that name that I can see)",
+                       "agent-nobody (no agent of this bus by that name that I can see)"]
 
 
 @pytest.mark.asyncio
@@ -418,24 +333,8 @@ async def test_unreadable_agents_give_no_warning(bus):
 
 
 @pytest.fixture
-def posting(bus, monkeypatch):
-    """The bus, with what a tool's post reads besides the roster: the bot, its team and channels."""
-    inner = bus.client._api
-
-    async def api(method, path, json=None, params=None, **kw):
-        if path == "/api/v4/users/me":
-            return {"id": ME, "username": "agent-me", "is_bot": True}
-        if path == "/api/v4/teams/name/team":
-            return {"id": "t" * 26, "name": "team"}
-        if path == "/api/v4/users/me/channels" or path.endswith("/channels"):
-            return []
-        if path == "/api/v4/channels/" + "d" * 26:
-            return {"id": "d" * 26, "type": "D"}
-        if "/channels/name/" in path:
-            return {"id": PROJ, "name": "proj", "type": "O"}
-        return await inner(method, path, json=json, params=params, **kw)
-
-    monkeypatch.setattr(bus.client, "_api", api)
+def posting(bus):
+    """The bus, as a tool's post reads it besides the roster."""
     return bus
 
 
@@ -477,8 +376,6 @@ async def test_a_channel_that_is_not_the_home_decides_by_its_own_roster(bus):
     async def member(channel_id, user_id):
         return channel_id != GUEST
     bus.client.is_member = member
-    got = (await departed.unreachable(bus.client, "TASK @agent-w @agent-idle", "agent-me", GUEST))[0]
-    assert got == ["agent-idle (live in another channel, not in this channel)"]
     assert (await departed.unreachable(bus.client, "TASK @agent-w @agent-idle", "agent-me", PROJ))[0] == [
         "agent-idle (idle, until its human resumes)"]
 
@@ -498,20 +395,7 @@ async def test_a_member_beyond_the_first_page_of_a_big_channel_is_reachable(bus)
     assert (await departed.unreachable(bus.client, "TASK @agent-w", "agent-me", PROJ))[0] == []
 
 
-class NatsStub:
-    """A client of a NATS home: no Mattermost bots, a port that says where a NATS name is."""
-
-    def __init__(self, where):
-        self.where = where
-
-    async def bots_named(self, names):
-        return {}
-
-    async def is_member(self, channel_id, user_id):
-        return False
-
-    async def whereabouts(self, channel_id, name):
-        return self.where.get(name)
+from fakes import NatsStub  # noqa: E402,F401
 
 
 async def test_a_nats_name_here_counts_as_present_and_one_elsewhere_is_not_here():
@@ -531,3 +415,41 @@ async def test_a_client_without_whereabouts_leaves_a_nats_name_alone():
 
     assert await departed._present(Plain({}), WORK, [name]) == []
     assert await departed.elsewhere(Plain({}), WORK, [name]) == []
+
+
+NATS_FAR = "agent-" + "b" * 25  # a NATS name (no Mattermost account), fresh in another home
+
+
+@pytest.mark.asyncio
+async def test_a_nats_agent_elsewhere_is_told_once_per_thread(bus):
+    """RT-6.21 step 4 on the NATS side: a NATS name that is fresh but no member of this home is
+    told once per thread, with the event's `not_here`; a later mention in the thread adds no
+    second answer, a new thread does."""
+    _crown()
+    bus.client.where = {NATS_FAR: "elsewhere"}
+    e = await bus.arrive("q" * 26, f"@{NATS_FAR} wäre das")
+    assert e.not_here.startswith(NATS_FAR) and not e.departed
+    [reply] = bus.posted
+    assert reply["root_id"] == "q" * 26 and f"{NATS_FAR} is not in ~proj" in reply["message"]
+    e = await bus.arrive("r" * 26, f"@{NATS_FAR} again?", root="q" * 26)
+    assert e.not_here and len(bus.posted) == 1
+    await bus.arrive("s" * 26, f"@{NATS_FAR}?")
+    assert len(bus.posted) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gated", ["", "untrusted"])
+async def test_the_answering_crown_types_in_the_thread_for_a_nats_agent(bus, monkeypatch, gated):
+    """RT-6.21 step 5, RT-6.5: the post is now the coordinator's task, so it shows typing in that
+    thread; a gated post is no task."""
+    _crown()
+    bus.client.where = {NATS_FAR: "elsewhere"}
+    bus.events.connected = True
+    monkeypatch.setattr(server, "_get_inbox", lambda: bus.inbox)
+    e = await bus.arrive("r" * 26, f"@{NATS_FAR} wäre das", root="q" * 26)
+    e.gated = gated
+    await server._typing_for_task([e], await server._event_items([e]))
+    await asyncio.sleep(0)
+    bus.inbox.stop_typing()
+    assert bus.events.typed[:2] == ([] if gated else [{"channel_id": PROJ, "parent_id": "q" * 26},
+                                                      {"channel_id": PROJ, "parent_id": ""}])

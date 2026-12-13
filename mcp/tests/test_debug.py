@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from choirbus import askroute, attest, channel, debug, gate, lease, server
-from choirbus.client import MattermostAdapter, props_view, with_debug
+from choirbus.a2a import props_view, with_debug
 from choirbus.model import Channel, NoDebugEndpoint
 
 from fakes import BOT, WORK
@@ -22,6 +22,15 @@ from test_mandate import FOREIGN, GUEST, HOLDER, HUMAN, OTHER, _event, _Homes, _
 ALL = ("wake", "identity", "sig", "asks", "calls", "props")
 DM, GROUP = "d" * 26, "e" * 26
 GONE = "z" * 26  # a bot with a description that names this session's owner, deleted: no agent
+
+
+@pytest.fixture(autouse=True)
+def _a_session_over_nats(monkeypatch):
+    """bus_info reads a session over NATS (ADR-032): a double that is no NatsPort counts as one."""
+    from choirbus import compose
+
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+
 
 
 def record(cats=ALL, *, by=HUMAN, name="dembaca", channel=WORK, until_ms=None, iat=None,
@@ -131,40 +140,8 @@ def test_a_debug_record_verifies_and_is_strict():
     assert attest.verify_debug(record(key=other), keys, channel_id=WORK) == (None, "bad signature")
 
 
-@pytest.mark.parametrize("register,url", [
-    ("https://reg.example/register/v1/agents", f"https://reg.example/register/v1/debug/{WORK}"),
-    (None, f"https://mm.example/register/v1/debug/{WORK}"),
-])
-async def test_the_fetch_finds_the_registrar_and_sends_no_token(register, url):
-    c = MattermostAdapter(base_url="https://mm.example", token="t", register_url=register)
-    seen = []
-
-    def handler(request):
-        seen.append(request)
-        return httpx.Response(200, json={"record": "a.b.c"})
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    assert await c.debug_record(WORK) == "a.b.c"
-    assert str(seen[0].url) == url and "authorization" not in seen[0].headers
 
 
-async def test_only_the_exact_404_means_off():
-    """RT-6.31 step 2: only `{"error":"no debug set"}` means off; any other 404
-    (a registrar before 0.8.0, a proxy, one more key) is no endpoint; a 400 or
-    500 is a failed read."""
-    c = MattermostAdapter(base_url="https://mm.example", token="t")
-    answers = iter([httpx.Response(404, json={"error": "no debug set"}),
-                    httpx.Response(404), httpx.Response(404, json={"error": "no mandate set"}),
-                    httpx.Response(404, json={"error": "no debug set", "hint": "x"}),
-                    httpx.Response(400, json={"error": "invalid channel id"}),
-                    httpx.Response(500)])
-    c._client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: next(answers)))
-    assert await c.debug_record(WORK) is None
-    for _ in range(3):
-        with pytest.raises(NoDebugEndpoint):
-            await c.debug_record(WORK)
-    for _ in range(2):
-        with pytest.raises(httpx.HTTPStatusError):
-            await c.debug_record(WORK)
 
 
 # --- what counts as off (steps 2 and 8) ----------------------------------------------
@@ -322,29 +299,6 @@ async def test_none_in_a_guest_channel_or_the_lobby(chat):
     assert _card(chat) is None
 
 
-@pytest.mark.parametrize("partner,shown", [
-    (HOLDER, set(ALL)),               # a peer agent (same owner)
-    (HUMAN, set(ALL)),                # a trusted human
-    (FOREIGN, {"calls", "props"}),    # another owner's agent
-    (OTHER, {"calls", "props"}),      # any other person
-    (GONE, {"calls", "props"}),       # a deleted bot, its description the owner's: no agent, no peer
-])
-async def test_a_dm_shows_only_what_the_other_side_may_see(chat, partner, shown):
-    """RT-6.31 step 6 (owner's decision of 2026-11-12): the home's setting; a
-    peer or trusted human gets every active category, anyone else only calls
-    and props; the lines come from that DM's events only, never the home's."""
-    dm = _dm(chat, partner)
-    in_dm = _post(partner, "hi", pid="q" * 26, cid=dm)
-    home = _post(HUMAN, "@agent-me home", pid="w" * 26)
-    [dm_item, home_item] = await _items(
-        _event(in_dm, "dm", channel=Channel(id=dm, type="D")), _event(home, "mention"))
-    assert "debug" not in dm_item and "debug" in home_item  # the agent's view: its home
-    await server.reply_in_thread(in_dm.id, "ACK · on it", channel_id=dm)
-    card = _card(chat)
-    assert card is not None and _labels(card["text"]) == shown
-    assert f"post {in_dm.id}" in card["text"] and home.id not in card["text"]
-
-
 async def test_no_key_signature_token_or_argument_value_shows(chat, monkeypatch):
     """RT-6.31 step 4: names and lengths of arguments only; a secret's key shows
     its length; the record, its signature and any token never."""
@@ -374,18 +328,11 @@ async def test_no_key_signature_token_or_argument_value_shows(chat, monkeypatch)
     assert '"bridge_note": "visible"' in text
 
 
-@pytest.mark.parametrize("where", ["group", "not mine", "no uid"])
-async def test_no_card_where_the_other_side_is_not_known(chat, where):
-    """RT-6.31 steps 6 and 7: a group message, a DM whose name lacks this bot,
-    and a bot whose id is not known yet get no card."""
-    cid = GROUP if where == "group" else DM
-    if where == "not mine":
-        chat.names_dm[DM] = f"{HOLDER}__{HUMAN}"
-    elif where == "no uid":
-        chat.partner[DM] = HOLDER
-    uid = "" if where == "no uid" else BOT
-    assert await server._debug_allowed(chat, cid, uid) is None
-    if uid:
+async def test_no_card_outside_the_home(chat):
+    """RT-6.31 steps 6 and 7: a group message, or a channel that is not the home (a DM has
+    no channel over NATS, ADR-032), gets no card."""
+    for cid in (GROUP, DM):
+        assert await server._debug_allowed(chat, cid, BOT) is None
         await server.post_message("STATUS · x", channel_id=cid)
         assert _card(chat) is None
 

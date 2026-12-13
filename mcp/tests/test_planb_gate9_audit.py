@@ -6,7 +6,7 @@ The session of a row is the state after the flip (plan B piece 14c-2c, which del
 `nobot.CROWN_NEEDS_BOT`, so `nobot.hold` is a decision the session may take): a real nats-server
 (CB_TEST_NATS=1, CB_NATS_SERVER or on PATH, as the rig of test_natsbus.py) whose presence
 records carry every piece for the home, the guest channel and the lobby, and a chat side that
-is the real MattermostAdapter - any method that would leave the process records the attempt
+is no Mattermost client at all since ADR-032 - a request that would leave the process records the attempt
 and raises what the token-less adapter raises - behind two wire guards: every httpx request
 to the chat URL and the WebSocket dial are recorded and refused, so a path that bypasses the
 adapter's own methods (adopt_sync, the stale-session reap, a WebSocket) cannot pass unheard.
@@ -26,7 +26,6 @@ import asyncio
 import base64
 import contextlib
 import hashlib
-import inspect
 import json
 import os
 import subprocess
@@ -59,20 +58,17 @@ from choirbus import (
     identity,
     lease,
     mandate,
-    mattermost_ws,
-    nobot,
     ownpost,
     server,
     stats,
 )
-from choirbus.client import MattermostAdapter
 from choirbus.model import FileInfo
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import Message, NatsSettings, encode
 
 HOME, GUEST, LOBBY = "home", "guest", "lobby"
 CHANNELS = (HOME, GUEST, LOBBY)
-# every piece on in every channel: planb.on reads this before any source (planb.py)
+# every plan B piece: all are on in every channel since ADR-032 (test_planb_flip_nats.py)
 PIECES = "1,2,3,4,5,6,7,8,9,10,11,12,13"
 HOME_ID, GUEST_ID, LOBBY_ID = "h" * 26, "g" * 26, "l" * 26
 FILE_ID, OTHER_FILE_ID = "f" * 26, "z" * 26
@@ -83,7 +79,7 @@ ROOT = Path(__file__).resolve().parents[2]  # the repo, for cli/'s shell clients
 
 # The shell clients of a session's shell, derived from cli/'s scripts (the guard below fails
 # when one appears without a row, or a row goes stale): the token-free clients of the hook API
-# (cb_bus) and the one baseline client that reads Mattermost directly (cb_api). lib defines
+# (cb_bus); the lib's own Mattermost REST lane (cb_api) is gone with the bot token (0.118.0). lib defines
 # the helpers; the sweep is the registration side, which goes with the shutdown.
 SHELL_EXCLUDE = frozenset(
     {"choirbus-lib.sh", "choirbus-sweep.sh"}
@@ -91,14 +87,12 @@ SHELL_EXCLUDE = frozenset(
 
 
 def shell_clients() -> list[str]:
-    """cli/'s shell clients a session's shell runs: the cb_bus and cb_api users, minus lib
+    """cli/'s shell clients a session's shell runs: the cb_bus users, minus lib
     itself and the registration side's scripts."""
     out = []
     for path in sorted((ROOT / "cli").glob("choirbus-*.sh")):
         text = path.read_text()
-        if (
-            "cb_bus " in text or "cb_bus(" in text or "cb_api " in text
-        ) and path.name not in SHELL_EXCLUDE:
+        if ("cb_bus " in text or "cb_bus(" in text) and path.name not in SHELL_EXCLUDE:
             out.append(path.name)
     return out
 
@@ -106,80 +100,14 @@ def shell_clients() -> list[str]:
 # --- the chat of the audit: the real adapter, every wire call recorded and refused ------------
 
 
-# What the audit leaves as the adapter's own: the local guards of a session without a bot
-# (they raise or short-circuit without a request, exactly as at run time: session_end's
-# nobot text, shutdown and keep without a token), the pure helpers and the reads from
-# configuration. Everything else would leave the process with a token and is wrapped: the
-# attempt is recorded, then the token-less adapter's own error is raised. adopt_sync and
-# reap_stale_sessions stay real (their own httpx clients are caught by the wire guard below,
-# so their session-file reads run as at a real start).
-_LOCAL = frozenset(
-    {
-        "from_env",
-        "close",
-        "session_end",
-        "shutdown_sync",
-        "keep_sync",
-        "adopt_sync",
-        "reap_stale_sessions",
-        "trusted_humans",
-        "with_links",
-        "dm_partner",
-        "attestations_url",
-        "modes_url",
-        "mandates_url",
-        "debug_url",
-        "forget_guests",
-    }
-)
+class AuditChat:
+    """What the audit records of Mattermost: with the adapter gone (ADR-032) a session has no
+    Mattermost client at all, so what is left to record is a request that leaves the process
+    by any other path (a shell client, a stray httpx call): `attempts` names them (the wire
+    guards below). A row fails when its work reaches Mattermost at all."""
 
-
-class AuditChat(MattermostAdapter):
-    """Mattermost as the audit needs it: the real adapter - a session without a bot behaves
-    byte for byte as at run time, the same local guards, the same errors - with every request
-    that would leave the process recorded in `attempts` and refused with the error the
-    token-less adapter raises (client.MattermostAdapter._auth_headers). A row fails when its
-    work reaches Mattermost at all; `attempts` names the methods and wire requests that did."""
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
+    def __init__(self) -> None:
         self.attempts: list[str] = []
-
-    def refused(self, name: str, async_: bool) -> Callable[..., Any]:
-        if async_:
-
-            async def fn(self: AuditChat, *args: Any, **kwargs: Any) -> Any:
-                self.attempts.append(name)
-                raise RuntimeError(
-                    self.no_bot
-                    or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)"
-                )
-        else:
-
-            def fn(self: AuditChat, *args: Any, **kwargs: Any) -> Any:
-                self.attempts.append(name)
-                raise RuntimeError(
-                    self.no_bot
-                    or "bot token required (outside a corral sandbox: session_start or CB_MM_BOT_TOKEN)"
-                )
-
-        fn.__name__ = name
-        return fn
-
-
-for _name, _member in list(vars(MattermostAdapter).items()):
-    if (
-        _name.startswith("_")
-        or _name in _LOCAL
-        or isinstance(_member, property)
-        or not callable(_member)
-    ):
-        continue
-    setattr(
-        AuditChat,
-        _name,
-        AuditChat.refused(AuditChat, _name, inspect.iscoroutinefunction(_member)),
-    )
 
 
 @pytest.fixture
@@ -451,10 +379,9 @@ async def switched(
     before its bus starts (test_planb_flip_nats.py adds what its rows read). One at a time:
     the server's module state is the session's."""
     for name, value in (
-        ("CB_PLANB_TEST", PIECES),
         ("CB_NATS_HOMES", " ".join(CHANNELS)),
         ("CB_MM_CHAT_URL", CHAT),
-        ("CB_MM_CHANNEL", LOBBY),
+        ("CB_AGENT_LOBBY", LOBBY),
         ("CB_MM_TEAM", "agents"),
         ("CB_RESPONSIBLE_HUMAN", "dembaca"),
         ("CB_TRUSTED_HUMANS", "dembaca"),
@@ -484,7 +411,7 @@ async def switched(
     files._seen.clear()
     attach._pending.clear()
 
-    # the lab's records: every piece in every channel, the directory's channel ids (piece 1),
+    # the lab's records: the directory's channel ids (piece 1),
     # and the bridge's signal naming piece 6 (asks, RT-6.42 step 7) - published once the
     # consumers exist, as consumers/manager.go shapes them, so the bus reads them at its start
     name = rig.names[who]
@@ -502,11 +429,6 @@ async def switched(
             rig.admin,
             f"$JS.API.CONSUMER.CREATE.{stream}.{cname}",
             {"stream_name": stream, "config": cfg},
-        )
-    for ch in CHANNELS:
-        await rig.admin.publish(
-            f"presence.planb.{ch}.v1",
-            json.dumps({"v": 1, "channel": ch, "pieces": list(range(1, 14))}).encode(),
         )
     await rig.admin.publish(
         f"presence.directory.{name}.v1",
@@ -541,15 +463,7 @@ async def switched(
     bridge = Bridge(rig.admin)
     await bridge.start()
 
-    chat = AuditChat(
-        base_url=CHAT,
-        token=None,
-        register_url=f"{CHAT}/register/v1/agents",
-        team_name="agents",
-        channel_name=LOBBY,
-        project_channel_name=HOME,
-        guest_channel_names=(GUEST,),
-    )
+    chat = AuditChat()
     direct: list[str] = []
     rec_server = await asyncio.start_server(
         lambda r, w: _record_chat(direct, r, w), "127.0.0.1", 0
@@ -582,25 +496,16 @@ async def switched(
     monkeypatch.setattr(httpx.Client, "send", send)
     monkeypatch.setattr(httpx.AsyncClient, "send", async_send)
 
-    async def no_ws(*args: Any, **kwargs: Any) -> Any:
-        chat.attempts.append("wire:websocket")
-        raise RuntimeError("the audit refuses the Mattermost WebSocket")
-
-    monkeypatch.setattr(mattermost_ws, "ws_connect", no_ws)
     # A shell client's own process cannot be patched: its chat URL is the recording server.
     monkeypatch.setenv("CB_MM_CHAT_URL", f"http://127.0.0.1:{rec_port}")
 
     settings = NatsSettings(
         servers=(rig.url,), home=HOME, guests=(GUEST,), lobby=True, lobby_channel=LOBBY
     )
-    port = NatsPort(chat, settings, (HOME,), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
-    port.bot_deferred = nobot.deferrable(port)
-    assert port.bot_deferred
+    port = NatsPort(settings, (HOME,), bus_options={"heartbeat_sec": 0.2})  # type: ignore[arg-type]
     lease.use_nats(HOME, port)
     server.wire_nats(port)
-    nobot.hold(
-        port
-    )  # the decision of a fully switched session, before the start: no moment
+    # the decision of a fully switched session, before the start: no moment
     # of it runs with a bot's identity, and the channel reads take the directory's ids
     try:
         await asyncio.wait_for(port.start(rig.logins[who], owner=owner), 20)
@@ -622,10 +527,6 @@ async def switched(
         lambda: all(bus.is_member(ch, bus.name) for ch in CHANNELS),
         what="the session's own memberships read back",
     )
-    assert (
-        port.bot_needed() == ""
-    )  # the 14a predicate: this session needs no Mattermost bot
-    nobot.hold(port)  # once the bus is up: the name keys the state (stats.set_user)
     client = compose.Remembered(port)  # type: ignore[arg-type]
     monkeypatch.setattr(server, "_client", client)
     compose._keep_state_key(
@@ -694,16 +595,15 @@ async def _(a: Audit) -> None:
 
 @row("session_end")
 async def _(a: Audit) -> None:
-    """Without a bot there is nothing to unregister: no Mattermost call (the adapter's own
-    local guard raises the nobot text; the tool's graceful answer is piece 14c's)."""
-    with pytest.raises(RuntimeError, match="no Mattermost bot"):
-        await server.session_end()
+    """Without a bot there is nothing to unregister (ADR-032, #831): it closes the inbox and
+    answers so, with no Mattermost call."""
+    assert json.loads(await server.session_end()) == {"ok": True, "ended": ""}
 
 
 @row("bus_info")
 async def _(a: Audit) -> None:
     out = json.loads(await server.bus_info())
-    assert out["on_bus"] is True and out["bot"] is None and out["home"] == HOME
+    assert out["on_bus"] is True and "bot" not in out and out["home"] == HOME
 
 
 @row("announce")
@@ -815,9 +715,8 @@ async def _(a: Audit) -> None:
     out = await server.get_file(file_id=OTHER_FILE_ID)
     refused = json.loads(out[0])["refused"]
     assert refused == (f"file {OTHER_FILE_ID} was not named by a post this session saw (a "
-                       "post that carries only a file count names no ids: plan B piece 15 is "
-                       "off in its home, or the bridge is older); a session without a bot reads "
-                       "no Mattermost file")
+                       "post that carries only a file count names no ids: the bridge is older, "
+                       "or its file handler is not wired); no file is read from Mattermost")
 
 
 @row("attach_to_dm")
@@ -1149,14 +1048,6 @@ async def _(a: Audit) -> None:
     assert out.returncode == 0, out.stderr
 
 
-@row("shell_unread")
-async def _(a: Audit) -> None:
-    """The baseline client exits at its token check without a request; with a bot its direct
-    api/v4 path is what gate 9 watches here (the recording server fails the row on it)."""
-    out = await asyncio.to_thread(a.shell, "choirbus-unread.sh", ["baseline"])
-    assert out.returncode == 0, out.stderr
-
-
 @row("shell_login")
 async def _(a: Audit) -> None:
     """The join command's script (RT-6.34 step 10, #772) asks only the hook API: the join's
@@ -1276,7 +1167,7 @@ def test_every_hook_api_route_has_a_row() -> None:
 
 def test_every_shell_client_has_a_row() -> None:
     """The audit's shell rows and cli/'s shell clients must agree, the list derived from the
-    scripts (cb_bus or cb_api users) so a new client cannot appear unheard."""
+    scripts (cb_bus users) so a new client cannot appear unheard."""
     clients = shell_clients()
     rows = {name for name in ROWS if name.startswith("shell_")}
     expect = {

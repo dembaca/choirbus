@@ -48,7 +48,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, attest, gate, lease, owners, planb, release, stats
+from . import a2a, attest, gate, lease, owners, release, stats
 from .ids import _ID, NATS_POST
 from .model import CrownNotKnown, Mark, NoMandateEndpoint, Post
 
@@ -141,48 +141,6 @@ def _iso(ms: int) -> str:
     return time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(ms / 1000))
 
 
-def _at(post: Post) -> int:
-    return post.edit_at or post.create_at
-
-
-async def _newest(client: ChatPort, home: str, pinned: Sequence[Post]) -> _Read:
-    """Step 2: the newest pinned post that is a mandate by a trusted human of
-    this session (by account id), top-level in the home, no webhook's, no
-    bot's, no agent's."""
-    trusted = await client.trusted_humans()
-    if not trusted:
-        return _Read(None, "no trusted humans: no mandate counts")
-    found = [(p, got) for p in pinned if (got := parse(p.message)) is not None]
-    if not found:
-        return _Read(None, "none pinned in this home")
-    agents = await client.agents({p.user_id for p, _ in found} - {""})
-    named = await client.usernames({p.user_id for p, _ in found if p.user_id in trusted})
-    ok: list[tuple[Post, tuple[str, str], str]] = []
-    for p, got in found:
-        who = trusted.get(p.user_id) or named.get(p.user_id, "")
-        if (p.channel_id != home or p.root_id or p.type or p.from_webhook or p.delete_at
-                or p.user_id not in trusted or p.user_id in agents or not who
-                or await client.bots_named({who})):
-            _note(("ignored", p.id), "mandate post %s ignored: not a trusted human's "
-                  "top-level post in the home", p.id)
-            continue
-        ok.append((p, got, who))
-    if not ok:
-        return _Read(None, "no pinned mandate by a trusted human of this session")
-    p, (name, until), who = max(ok, key=lambda o: _at(o[0]))
-    end = until_ms(_at(p), until)
-    if end is None:
-        _note(("until", p.id), "mandate post %s: until %r is no date: none holds", p.id, until)
-        return _Read(None, f"mandate post {p.id}: until is no date")
-    try:
-        home_id = await client.get_channel_id(name)
-    except Exception as exc:  # noqa: BLE001 — a renamed or missing home: no holder
-        _note(("home", name), "mandate: ~%s not found, nobody holds its crown: %s", name, exc)
-        home_id = ""
-    return _Read(Mandate(post=p.id, home=name, home_id=home_id, by=who, by_id=p.user_id,
-                         at_ms=_at(p), until_ms=end), "")
-
-
 NO_KEYS = ("no valid signing key in CB_RECORD_SIGNERS (unset or broken) and records only in this home: "
            "a pinned post mandates nothing, so none holds")
 OTHER_HOME = ("the crown of ~{home} is another home's: its holder is known here only from the "
@@ -220,29 +178,16 @@ PIECES = (4, 5)
 def switches(client: ChatPort) -> bool | None:
     """Step 10 (plan B gate 6 PR 2b): True when this session's home has plan B pieces 4 and 5
     on (records only: only the signed record mandates, no pinned post is read and the holder is
-    a NATS name), False for the old path, None while they are not known. The session's home
-    decides, also for a guest's read (as piece 4 does, nats_port._piece4). Not known: the
-    client has a NATS port (compose.nats_port_of: a home configured over NATS) and no switch
-    source is attached or it has not read the records yet (planb.known: its bus not started,
-    waiting for the login, failed, between retries, stopped, not synced); or a source is
-    attached and holds a record naming both pieces that went stale (planb.undecided); or the
-    home's name cannot be read while a source is expected. A client without a NATS port (a
-    plain Mattermost session) takes the old path, unchanged. CB_PLANB_TEST (tests only) stands
-    in for the records when it names both pieces (planb.forced)."""
-    from .compose import nats_port_of
-
-    expected = False
+    a NATS name), False for a home whose name is empty, None while it is not known. Since
+    0.118.0 every piece is on in every home (ADR-032 point 1), so every session with a home is
+    records only, a client without a NATS port (a plain Mattermost session) too: no pinned post
+    mandates anything any more. Not known (None): the home's name cannot be read."""
     try:
-        expected = nats_port_of(client) is not None
-        if expected and not planb.forced(PIECES) and not (planb.attached() and planb.known()):
-            return None
         home = client.work_channel_name.strip().lstrip("~").lower()
-        if home and planb.undecided(home, PIECES):
-            return None
-        return bool(home) and all(planb.on(p, home) for p in PIECES)
-    except Exception as exc:  # noqa: BLE001 — in doubt: not known where a source is expected
-        log.info("mandate: the plan B switches were not read (%s)", type(exc).__name__)
-        return None if expected or planb.attached() else False
+        return bool(home)
+    except Exception as exc:  # noqa: BLE001 — in doubt: not known
+        log.info("mandate: the home's name was not read (%s)", type(exc).__name__)
+        return None
 
 
 def records_only(client: ChatPort) -> bool:
@@ -315,7 +260,7 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float,
 
 async def refresh(client: ChatPort, now: float | None = None, channel: str = "") -> bool:
     """Read the home's mandate once (`channel`: a guest channel's, step 9): the
-    registrar's record with keys pinned, else its pinned posts, and keep it (or
+    registrar's record with keys pinned, else none, and keep it (or
     why none holds). Whether the read went through; never raises: a failed one
     keeps the last good result, which still ends at its expiry."""
     now = time.time() if now is None else now
@@ -333,10 +278,8 @@ async def refresh(client: ChatPort, now: float | None = None, channel: str = "")
     try:
         if signed():
             got = await _signed(client, home, old, now, "" if channel else home, only)
-        elif only:  # step 10: no pinned post is read, none holds
+        else:  # no pinned post is read any more (ADR-032, #831): without keys none holds
             got = _Read(None, NO_KEYS, at=now)
-        else:
-            got = await _newest(client, home, await client.pinned_posts(home))
     except Exception as exc:  # noqa: BLE001 — the last good read holds, to its expiry
         log.info("mandate: not read: %s", exc)
         return False

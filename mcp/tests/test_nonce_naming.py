@@ -62,7 +62,7 @@ async def _bus_start(monkeypatch: pytest.MonkeyPatch, client: str) -> str:
     `client` finishes its handshake while the start waits; the part the bus starts with."""
     inner = FakeBus(FakeRegistrar())
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), session_pending=True)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), session_pending=True)  # type: ignore[arg-type]
     started: list[str] = []
 
     async def bus_client() -> NatsPort:
@@ -74,7 +74,6 @@ async def _bus_start(monkeypatch: pytest.MonkeyPatch, client: str) -> str:
     monkeypatch.setattr(server, "_bus_client", bus_client)
     monkeypatch.setattr(server, "wire_nats", lambda _p: None)
     monkeypatch.setattr(server.compose, "start_nats", start)
-    monkeypatch.setattr(server.nobot, "held", lambda: True)
     task = asyncio.create_task(server._nats_start())
     await asyncio.sleep(0.2)
     assert started == []  # the bus waits for the handshake
@@ -118,7 +117,7 @@ async def test_a_handshake_that_never_ends_gets_an_unkept_part(monkeypatch: pyte
     assert await server._settle_session(timeout=0.1) is False
     inner = FakeBus(FakeRegistrar())
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), session_pending=True)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), session_pending=True)  # type: ignore[arg-type]
     port.settle_session(False)
     assert port._session != "k" * 26 and session_file.NONCE_RE.fullmatch(port._session)
     assert session_file._nonce_fds == {}  # nothing taken, nothing kept
@@ -226,7 +225,7 @@ async def test_a_port_started_without_a_settle_gets_an_unkept_part_of_its_own() 
     part of its own, kept nowhere, never an empty one."""
     inner = FakeBus(FakeRegistrar())
     inner.work_channel_name = "home"
-    port = NatsPort(inner, _settings(), ("home",), session_pending=True)  # type: ignore[arg-type]
+    port = NatsPort(_settings(), ("home",), session_pending=True)  # type: ignore[arg-type]
     task = asyncio.create_task(port.start(SimpleNamespace(), owner="someone"))  # type: ignore[arg-type]
     await asyncio.sleep(0)
     task.cancel()
