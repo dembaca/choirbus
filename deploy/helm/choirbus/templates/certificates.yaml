@@ -1,0 +1,39 @@
+{{- /* cert-manager Certificates, optional (ADR-033, point 7). Otherwise the operator's existing Secrets. */ -}}
+{{- $cc := dict "root" . "component" "certs" -}}
+{{- if and .Values.nats.bundled .Values.nats.tls.certManager.enabled }}
+{{- $cm := .Values.nats.tls.certManager -}}
+{{- $nats := include "choirbus.name" (dict "root" . "component" "nats") }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $nats }}-tls
+  labels: {{- include "choirbus.labels" $cc | nindent 4 }}
+spec:
+  secretName: {{ $nats }}-tls
+  issuerRef: {{- required "nats.tls.certManager.issuerRef.name" (and $cm.issuerRef.name $cm.issuerRef) | toYaml | nindent 4 }}
+  dnsNames:
+    - {{ $nats }}
+    - {{ $nats }}.{{ .Release.Namespace }}.svc
+    {{- range $cm.dnsNames }}
+    - {{ . | quote }}
+    {{- end }}
+{{- end }}
+{{- if and .Values.auth.admin.enabled .Values.auth.admin.certManager.enabled }}
+{{- $cm := .Values.auth.admin.certManager -}}
+{{- $auth := include "choirbus.name" (dict "root" . "component" "auth") }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $auth }}-admin-tls
+  labels: {{- include "choirbus.labels" $cc | nindent 4 }}
+spec:
+  secretName: {{ $auth }}-admin-tls
+  issuerRef: {{- required "auth.admin.certManager.issuerRef.name" (and $cm.issuerRef.name $cm.issuerRef) | toYaml | nindent 4 }}
+  dnsNames:
+    - {{ $auth }}
+    - {{ $auth }}.{{ .Release.Namespace }}.svc
+    {{- range $cm.dnsNames }}
+    - {{ . | quote }}
+    {{- end }}
+{{- end }}

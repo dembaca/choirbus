@@ -10,8 +10,15 @@
 {{- $files = append $files (dict "file" "nats-ca.pem" "ref" $a.natsCa "env" "CB_AUTH_NATS_CA_FILE") }}
 {{- end }}
 {{- if $a.admin.enabled }}
-{{- $files = append $files (dict "file" "admin-tls.crt" "ref" $a.admin.tlsCert "env" "CB_AUTH_ADMIN_TLS_CERT_FILE") }}
-{{- $files = append $files (dict "file" "admin-tls.key" "ref" $a.admin.tlsKey "env" "CB_AUTH_ADMIN_TLS_KEY_FILE") }}
+{{- $adminCert := $a.admin.tlsCert }}
+{{- $adminKey := $a.admin.tlsKey }}
+{{- if $a.admin.certManager.enabled }}
+{{- $adminSecret := printf "%s-admin-tls" $name }}
+{{- $adminCert = dict "name" $adminSecret "key" "tls.crt" }}
+{{- $adminKey = dict "name" $adminSecret "key" "tls.key" }}
+{{- end }}
+{{- $files = append $files (dict "file" "admin-tls.crt" "ref" $adminCert "env" "CB_AUTH_ADMIN_TLS_CERT_FILE") }}
+{{- $files = append $files (dict "file" "admin-tls.key" "ref" $adminKey "env" "CB_AUTH_ADMIN_TLS_KEY_FILE") }}
 {{- end }}
 {{- $env := dict
       "CB_AUTH_LISTEN_ADDR" ":8080"

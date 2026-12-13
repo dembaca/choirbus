@@ -14,7 +14,9 @@
 {{- end -}}
 {{- $files := list -}}
 {{- if $k.natsCa }}{{ $files = append $files (dict "file" "nats-ca.pem" "ref" $k.natsCa "env" "CB_CONSOLE_NATS_CA_FILE") }}{{ end }}
-{{- if $k.directoryCa }}{{ $files = append $files (dict "file" "directory-ca.pem" "ref" $k.directoryCa "env" "CB_CONSOLE_DIRECTORY_CA_FILE") }}{{ end }}
+{{- $dirCa := $k.directoryCa -}}
+{{- if and (not $dirCa) .Values.auth.admin.enabled .Values.auth.admin.certManager.enabled }}{{ $dirCa = dict "name" (printf "%s-admin-tls" (include "choirbus.name" (dict "root" . "component" "auth"))) "key" "ca.crt" }}{{ end }}
+{{- if $dirCa }}{{ $files = append $files (dict "file" "directory-ca.pem" "ref" $dirCa "env" "CB_CONSOLE_DIRECTORY_CA_FILE") }}{{ end }}
 {{- if or $k.metrics.seed $k.metrics.token }}
 {{- $files = append $files (dict "file" "metrics.seed" "ref" $k.metrics.seed "env" "CB_CONSOLE_METRICS_NKEY_SEED_FILE") }}
 {{- $files = append $files (dict "file" "metrics.token" "ref" $k.metrics.token "env" "CB_CONSOLE_METRICS_TOKEN_FILE") }}
