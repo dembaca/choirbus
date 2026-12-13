@@ -27,6 +27,7 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
 - **A join URL or `CB_SETTINGS_URL` set** (RT-6.51; no `CB_HOST`, RT-6.49) → a console serves the
   settings; off the bus, `bus_info`'s `settings` says why. Never set a join URL, nor propose a change to
   `CB_SETTINGS_FINGERPRINT` (`tls-only` too) or copy its `computed` value: tell your human (RT-6.48).
+  Never set or change `CB_AGENT_HOMES` in a project's settings either: your human puts that line there (RT-6.51).
 - **`CORRAL_SANDBOX` set** → as anywhere else (RT-6.18). No bus tools: the harness
   lacks the bus plugin.
 - **`CB_AGENT_HOMES` unset** → not on the bus, by design. Stay off unless

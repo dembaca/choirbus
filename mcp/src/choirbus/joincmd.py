@@ -95,10 +95,19 @@ class World:
     browser: Callable[[str], bool] = login_notice.open_browser
 
 
+DEFAULT_HOME = ("only a default for checkouts that name none: a project's own CB_AGENT_HOMES "
+                "wins, and the home grants no membership")
+
+
+def _home_shown(url: joinfile.JoinURL) -> str:
+    """The join's home as a default (ADR-028 point 1, RT-6.51 step 6); never a grant."""
+    return f"{url.home} ({DEFAULT_HOME})" if url.home else "none given: the console default home"
+
+
 def _shown(url: joinfile.JoinURL, fingerprint: str) -> str:
     return (f"Console:     {served.shown(url.console)}\n"
             f"Settings:    {served.shown(served.settings_url(url.console))}\n"
-            f"Home:        {url.home or 'none given: the console default home'}\n"
+            f"Home:        {_home_shown(url)}\n"
             f"Fingerprint: {_source(url, fingerprint)}\n\n"
             "Your agents here take their login, NATS address and record keys from this console.\n"
             "The owner is the person who approves the login below. Only their login is kept.\n")
@@ -147,7 +156,7 @@ def _write(url: joinfile.JoinURL, fingerprint: str, who: joinlogin.Who, owner: s
 
 def _confirmed(url: joinfile.JoinURL, owner: str, tty: TextIO) -> bool:
     tty.write(f"\nLogged in as {owner} · console {served.shown(url.console)} · home "
-              f"{url.home or 'the console default home'}\nJoin URL: {served.shown(url.url)}\n")
+              f"{_home_shown(url)}\nJoin URL: {served.shown(url.url)}\n")
     return _ask(tty, f"Write this, with {owner} as the owner, to {joinfile.file_path()}? "
                      f"Type {YES}: ") == YES
 

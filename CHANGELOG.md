@@ -3,6 +3,15 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.119.0
+
+**The home in a join URL is only a default (#814).** `choirbus join` says in its summary and its confirmation line that
+the URL's home is a default for checkouts that name none, and a URL without a home stays valid. A project names its
+own home in `CB_AGENT_HOMES` in its settings (`docs/join.md`, "A second home on this host") and needs no new join;
+the console's "Add agent" drawer shows that line for each own home next to the join URL. The join file's console,
+owner and fingerprint stay host-wide and no project setting reaches them; the login service still grants a home by
+directory membership alone.
+
 ## 0.118.0
 
 Needs: CB_AUTH_MEMBER_GROUP on the login service.
