@@ -131,7 +131,11 @@ type home struct {
 	caughtUp uint64
 	stopped  bool
 	logged   time.Time // the last log of its stop, for the pulse
-	wm       int64
+	// loggedErr is the text of the error that last got a line at warning level or above: the
+	// same text later goes to debug, so a home that stays without a channel warns once, not
+	// every minute (#810, as the home keeper's rule, #766). Empty while the home carries.
+	loggedErr string
+	wm        int64
 }
 
 type cachedUser struct {
@@ -298,10 +302,18 @@ func (b *Bridge) guard(h *home, err error) {
 	switch {
 	case !h.stopped:
 		b.Log.Error("inbound: a home stopped carrying people; retrying", "home", h.name, "error", err)
-		h.logged = b.Now()
+		h.logged, h.loggedErr = b.Now(), err.Error()
 	case b.Now().Sub(h.logged) >= time.Minute:
-		// a pulse while the retries keep failing, not one line per retry
-		b.Log.Warn("inbound: a home still does not carry people; retrying", "home", h.name, "error", err)
+		// a pulse while the retries keep failing, not one line per retry: a warning once for
+		// each text of the error, debug while it stays the same (#810)
+		level := slog.LevelWarn
+		if err.Error() == h.loggedErr {
+			level = slog.LevelDebug
+		} else {
+			h.loggedErr = err.Error()
+		}
+		b.Log.Log(context.Background(), level, "inbound: a home still does not carry people; retrying",
+			"home", h.name, "error", err)
 		h.logged = b.Now()
 	}
 	h.stopped, h.caughtUp = true, 0
@@ -467,7 +479,7 @@ func (b *Bridge) catchUp(ctx context.Context, h *home, conn uint64) {
 	if h.stopped {
 		b.Log.Info("inbound: carrying people", "home", h.name)
 	}
-	h.stopped, h.caughtUp = false, conn
+	h.stopped, h.caughtUp, h.loggedErr = false, conn, ""
 	b.signal(ctx, h)
 }
 
