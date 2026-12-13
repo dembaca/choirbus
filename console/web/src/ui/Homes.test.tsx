@@ -5,7 +5,7 @@ import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
 import { VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
 import { AdminLater, ADMIN_TEXT, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
-  HomeActions, HomeRow, Inbox, MemberHomes, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
+  HomeActions, HomeRow, Inbox, MemberHomes, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
 import { mockApi } from "../api/mock"
 
 type Props = { children?: ReactNode; [k: string]: unknown }
@@ -175,6 +175,22 @@ describe("the Homes page", () => {
     expect(html).toContain(">halted<")
     expect(html).not.toContain("<button")
     expect(renderToStaticMarkup(<MemberHomes names={{}} member={[]} />)).toBe("")
+  })
+
+  it("lists her own agents signed in now, saying an empty list is not none (#927)", () => {
+    const now = Date.UTC(2026, 11, 13, 12, 0, 0)
+    const html = renderToStaticMarkup(<MyAgents now={now} agents={[
+      { name: "agent-a", home: "dev", last_login: now / 1000 - 180 }, { name: "agent-b", home: "", last_login: 0 }]} />)
+    expect(html).toContain("signed in now")
+    expect(html).toContain("agent-a")
+    expect(html).toContain("home dev")
+    expect(html).toContain("last credential 3 min ago")
+    expect(html).toContain("no home")
+    expect(html).toContain("last credential unknown")
+    expect(html).not.toContain("<button")
+    expect(renderToStaticMarkup(<MyAgents agents={[]} />)).toContain("None of your agents is signed in now.")
+    expect(renderToStaticMarkup(<MyAgents agents={null} />)).toContain("Loading…")
+    expect([ago(5_000), ago(90_000), ago(2 * 3600_000)]).toEqual(["5 s ago", "2 min ago", "2 h ago"])
   })
 
   it("shows the Administration tab to an operator only, and a member the Yours page alone (#927)", () => {

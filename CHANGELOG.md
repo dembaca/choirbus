@@ -5,6 +5,8 @@ before 0.5.0 are described in the git history.
 
 ## 0.119.0
 
+Needs: an install that skipped 0.118.0 needs the nats publish rights of the login service, see the operator guide.
+
 **The turn-end IDLE request is rarer and shorter (#869).** The server asks for an `IDLE` at most once per `CB_IDLE_ASK_SEC` (default 1800 s, `0` for no interval) and not at all when the agent posted only plain replies in threads since its last one; the text is one short paragraph. OpenCode and pi follow through the same server rule; Claude Code's Stop hook still blocks (it cannot add a hint without blocking), now seldom. Codex, Cursor and Vibe have no turn hook. `BYE` is not touched. A server older than 0.119.0 answers 404 to the hook's new `POST /v1/idle-asked`, which the hook ignores.
 
 **The home in a join URL is only a default (#814).** `choirbus join` says in its summary and its confirmation line that
@@ -16,10 +18,16 @@ directory membership alone.
 
 ### Added
 
+- **A person sees her own agents** (#927, the second part): `GET /v1/my-agents` on the login service's admin API lists the
+  agents of the token's person that hold a credential now, each as name, home and the time of its last credential (the
+  unexpired trust-index records she owns; nothing else of them, never another person's, no parameter), and the console's
+  Homes page shows it as "Your agents · signed in now" to a person outside the operators group. No NATS change. The trust
+  index record gets the credential's issue time (`iat`); an older record shows "last credential unknown", and "signed in now" can include an agent stopped in the last 15 minutes. A login service before 0.119.0 has no route: the page shows no list and no error. The page's
+  homes list no longer drops `member` between the console and the browser.
 - **A member sees the homes she belongs to** (#927, the first part): `GET /v1/homes` has a `member` list (name, owner's
   `sub` and state of each home she is a member of and neither owns nor is offered; read-only, nothing else of the record,
   the owner's name alone in `names`), and the console's Homes page shows it under "Homes you belong to". The
-  Administration tab is shown to the operators only (it has no action). Her own agents follow once the source is decided.
+  Administration tab is shown to the operators only (it has no action).
 - **Trusted people by invitation, slice 1 of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the signed
   objects' encoding and the checks of their signatures (`signedobj.py`: canonical bytes, a strict reader of the eight
   kinds, a passkey's assertion, the code key and the owner-key's MAC) with the shared vectors in
@@ -52,6 +60,14 @@ directory membership alone.
   loses them; and when the Stop hook never ran and the agent shows no sign for 10 minutes, the heartbeat takes
   up the posts that came during that turn, so they get their 👀 and not only the ⏳. A new state kind
   (`receipts`) that the sweep removes with the bot's other files.
+- **Receipts: a DM, a broadcast and a mention of an absent agent** (#890, #893, RT-6.12 step 7, RT-6.21): the
+  addressee of a DM from a NATS agent (not an fyi one) sets its 👀 (and ⏳ during a turn) as a reaction on the DM lane to the
+  sender (`NatsPort.add_reaction` takes a receipt on a DM id; a DM of a relayed Mattermost bot and a group DM
+  have no route and get none); `@channel`, `@here`, `@all` and a post `to all` are receipted by each agent they
+  wake; and the server that answers a mention of an agent gone or not here puts a 👻 on the post besides its
+  note. A broadcast is receipted only in the home (not the lobby) and a 👻 is not set on a gated post or one that also
+  names an agent that is here. Not yet: a human's post with no crown holder to wake, the sender's own read of a DM's
+  receipt (no tool returns a sent DM's id) and the bridge's translation of these reactions for a person's DM.
 
 - The testrig's `coord-run` fails when any hard stop of the crown holder is not taken over within its deadline, not only when none is (#822, ADR-014 phase 4): 4 take-overs of 5 stops was a green CI step. The 30 s target at p95 stays a reported number.
 

@@ -1,6 +1,7 @@
 package directory
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -48,6 +50,9 @@ type AgentTrust struct {
 	// Exp is the credential's expiry (Unix seconds): after it the record
 	// counts for nothing.
 	Exp int64 `json:"exp"`
+	// Iat is when that credential was issued (Unix seconds), 0 for a record written before
+	// this field (#927): the person's own list of agents shows it as the last credential.
+	Iat int64 `json:"iat,omitempty"`
 }
 
 func agentTrustKey(agent string) string {
@@ -171,6 +176,41 @@ func (s *Store) trustScan(ctx context.Context, anchor string, now time.Time, pic
 	}
 	slices.Sort(out)
 	return slices.Compact(out), unreadable, nil
+}
+
+// AgentsOf lists the unexpired records whose owner is the person with anchor, newest credential
+// first (#927): her own agents that hold a credential now. Unlike TrustOpened a record that only
+// trusts her counts for nothing here, and nothing of it but the agent's name, home and issue time
+// is for her to read. A record that cannot be read is left out; a failed read of the bucket is an
+// error, no partial answer.
+func (s *Store) AgentsOf(ctx context.Context, anchor string, now time.Time) ([]AgentTrust, error) {
+	if anchor == "" {
+		return nil, nil
+	}
+	keys, err := s.keysWith(ctx, agentTrustPrefix)
+	if err != nil {
+		return nil, err
+	}
+	var out []AgentTrust
+	for _, k := range keys {
+		r, _, ok, err := s.agentTrust(ctx, k)
+		if errors.Is(err, errUnreadable) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if ok && r.Owner == anchor && r.Exp > now.Unix() {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b AgentTrust) int {
+		if a.Iat != b.Iat {
+			return cmp.Compare(b.Iat, a.Iat)
+		}
+		return strings.Compare(a.Agent, b.Agent)
+	})
+	return out, nil
 }
 
 // PruneAgentTrust purges the records expired before now and those that

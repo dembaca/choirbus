@@ -108,6 +108,7 @@ done_reaction = _symbols.done_reaction
 is_done = _symbols.is_done
 receipt_reaction = _symbols.receipt_reaction
 receipt_of = _symbols.receipt_of
+nobody_reaction = _symbols.nobody_reaction
 mandate_crown = _symbols.mandate_crown
 
 

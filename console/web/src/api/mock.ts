@@ -9,7 +9,7 @@
 // relative to that name).
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, HomesAnswer, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, HomesAnswer, MyAgent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent,
@@ -688,6 +688,9 @@ export function mockApi(): ConsoleApi {
     async thread(rootId: string, _next?: string | null): Promise<ThreadPage> {
       // One page; the server pages with a cursor, the mock has all of it.
       return { rootId, posts: threads[rootId] ?? [], next: null }
+    },
+    myAgents(): Promise<MyAgent[] | null> {
+      return Promise.resolve([{ name: "agent-dion-web", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])
     },
     homes(): Promise<HomesAnswer> {
       return Promise.resolve({

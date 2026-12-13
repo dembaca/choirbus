@@ -903,6 +903,71 @@ func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	}
 }
 
+// A person reads her own agents that hold a credential now, and no one else's (#927, RT-6.50 step 4): the owner
+// is the anchor of the token's `sub`, an agent that only trusts her is not hers, an expired
+// record is gone, and an operator's view is the same as anyone's.
+func TestMyAgentsAreOnlyHerOwnAndLive(t *testing.T) {
+	e := setupHomes(t, Config{})
+	anchorOf := func(sub string) string {
+		t.Helper()
+		id, _, ok, err := e.store.Identity(ctx(t), sub)
+		if err != nil || !ok {
+			t.Fatalf("identity of %s: %v %v", sub, ok, err)
+		}
+		return id.Anchor
+	}
+	for _, who := range []string{"carol", "bob", "dave"} {
+		e.send(t, "GET", "/v1/homes", e.console(who, false), "", 200) // the login that makes the identity
+	}
+	carol, bob := anchorOf("sub-carol"), anchorOf("sub-bob")
+	now := time.Now()
+	put := func(agent, owner string, trusted []string, exp time.Time, iat time.Time) {
+		t.Helper()
+		r := directory.AgentTrust{Agent: agent, Owner: owner, Trusted: trusted, Channels: []string{"dev"}, Home: "dev",
+			Exp: exp.Unix(), Iat: iat.Unix()}
+		if err := e.store.PutAgentTrust(ctx(t), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("agent-carol-new", carol, nil, now.Add(10*time.Minute), now.Add(-5*time.Minute))
+	put("agent-carol-old", carol, nil, now.Add(2*time.Minute), now.Add(-13*time.Minute))
+	put("agent-carol-gone", carol, nil, now.Add(-time.Minute), now.Add(-16*time.Minute))     // expired
+	put("agent-bob-1", bob, []string{carol}, now.Add(10*time.Minute), now.Add(-time.Minute)) // trusts carol only
+	type reply struct {
+		Agents []map[string]any `json:"agents"`
+	}
+	read := func(tok string) (reply, string) {
+		t.Helper()
+		out := e.send(t, "GET", "/v1/my-agents", tok, "", 200)
+		var got reply
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got, out
+	}
+	got, out := read(e.console("carol", false))
+	if len(got.Agents) != 2 || got.Agents[0]["name"] != "agent-carol-new" || got.Agents[1]["name"] != "agent-carol-old" {
+		t.Fatalf("carol's agents: %s", out)
+	}
+	for _, row := range got.Agents { // name, home, last_login: nothing of the record's other fields
+		if len(row) != 3 || row["home"] != "dev" {
+			t.Fatalf("a row carries more than name, home and last_login: %v", row)
+		}
+	}
+	if strings.Contains(out, "agent-bob") || strings.Contains(out, "agent-carol-gone") || strings.Contains(out, carol) || strings.Contains(out, bob) {
+		t.Fatalf("another's agent, an expired one or an anchor shows: %s", out)
+	}
+	if got, out := read(e.console("dave", false)); len(got.Agents) != 0 || !strings.Contains(out, `"agents":[]`) {
+		t.Fatalf("dave has no agents and gets an empty list: %s", out)
+	}
+	// an administrator's own token lists her own agents, nobody else's
+	if got, out := read(e.console("bob", true)); len(got.Agents) != 1 || got.Agents[0]["name"] != "agent-bob-1" {
+		t.Fatalf("bob (an administrator) sees: %s", out)
+	}
+	// a person with no identity yet, and no token at all
+	e.send(t, "GET", "/v1/my-agents", "", "", 401)
+}
+
 func (e *homesEnv) personVerifier(t *testing.T) PersonVerifier {
 	t.Helper()
 	pc := e.realm.Config()

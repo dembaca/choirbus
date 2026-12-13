@@ -35,7 +35,9 @@ from collections.abc import Callable, Coroutine, Iterable
 from typing import TYPE_CHECKING, Any
 
 from . import a2a, channel, gate, identity, lease, life, session_file, tasks, unread
+from .ids import dm_seq
 from .model import Mark, Post
+from .natsbus import is_nats_user
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -169,8 +171,9 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: boo
     it, by any of its names) or a reply in its own thread (`mine`, not an fyi
     post), in the home, a guest channel or the lobby; the crown holder, or the
     awaited taker (#618), for a post that wakes only the crown (`crown_owes`), and
-    neither for a human's reply in another agent's thread. A DM is none (`dm`, also
-    one that names this agent: its reaction is refused over NATS). An owed receipt is a ⏳ now while a turn runs
+    neither for a human's reply in another agent's thread. A DM (`dm`) is owed by its addressee
+    when a NATS agent sent it (#890: the reaction goes on the DM lane to that agent); a DM
+    of a Mattermost bot (relayed) or a group DM has no NATS route and is none. An owed receipt is a ⏳ now while a turn runs
     and a 👀 at the take-up. An edited post that now wakes this agent
     (RT-6.12 step 3) is receipted once like a new one (#892).
     Never raises."""
@@ -236,6 +239,13 @@ async def crown_owes(client: ChatPort, post: Post, cls: str, holder_id: str, hol
 
 
 CROWN, ADDRESSED = "crown", "addressed"
+BROADCAST = "broadcast"  # a post for all agents (`@channel`, `@here`, `@all`, `to all`): each one is woken
+
+
+def _dm_route(post: Post) -> bool:
+    """#890: a DM from a NATS agent has a reaction lane back to it; any other (a relayed bot's,
+    a group DM) has no route."""
+    return dm_seq(post.id) is not None and is_nats_user(post.user_id)
 
 
 async def _owes(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine: bool, kind: str,
@@ -243,16 +253,26 @@ async def _owes(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine:
     """What this agent owes for the post: CROWN (it wakes the crown's holder here), ADDRESSED
     (it wakes this agent as its addressee), or "" (nothing), by the rules `channel.wake_reason`
     pushes by."""
-    if not post.id or post.type or post.user_id == uid or dm or kind == "dm":
+    if not post.id or post.type or post.user_id == uid:
         return ""
     if cls in gate.AGENTS and post.kind in a2a.QUIET:
         return ""
-    if kind == "mention":
-        return ADDRESSED  # by any of the agent's names, in the home, a guest channel or the lobby
+    if dm or kind == "dm":
+        return ADDRESSED if _dm_route(post) else ""
+    if await _names_me(client, post, kind):
+        return ADDRESSED
     crown = lease.wakes_as_crown(uid) and post.channel_id == await lease.home_id(client)
     if crown and await crown_owes(client, post, cls, uid, me, post.channel_id):
         return CROWN
     return ADDRESSED if mine and await _thread_wakes(client, post, cls, uid, crown) else ""
+
+
+async def _names_me(client: ChatPort, post: Post, kind: str) -> bool:
+    """The post names this agent, by any of its names, in the home, a guest channel or the lobby
+    (`mention`), or is a broadcast in the home: it wakes every agent of the home and the lobby, but
+    only the home's agents receipt it (#893), in the lobby every agent of every project would
+    answer with a 👀."""
+    return kind == "mention" or (kind == BROADCAST and post.channel_id == await lease.home_id(client))
 
 
 async def _thread_wakes(client: ChatPort, post: Post, cls: str, uid: str, crown: bool) -> bool:
