@@ -2,22 +2,23 @@ import { useState } from "react"
 import type { ConsoleApi } from "../api/types"
 import { acceptEnvelope, removalEnvelope, renewalEnvelope, withdrawalEnvelope } from "../trust/build"
 import { createKey } from "../trust/passkey"
-import { Field, failureText, loadMember, loadOwner, nowSec, saveMember, SENT_TEXT, Step } from "./TrustParts"
+import { Field, failureText, loadKey, loadMember, nowSec, saveKey, saveMember, SENT_TEXT, Step } from "./TrustParts"
 import { HOME_NAME, namesOf } from "./Homes"
 
-type Home = { api: ConsoleApi; homes: string[] }
+type Home = { api: ConsoleApi; homes: string[]; anchor: string }
 type Send = (home: string, side: "owner" | "in", raw: Uint8Array) => Promise<void>
 
 const sender = (api: ConsoleApi): Send => (home, side, raw) =>
   api.trustSend({ home, side, envelope: new TextDecoder().decode(raw) })
 
 /** Renew or take away people's trust (ADR-024 points 6 and 7), signed with the owner's key. */
-function KeepStep({ api, homes }: Home) {
+function KeepStep({ api, homes, anchor }: Home) {
   const [home, setHome] = useState(homes[0] ?? "")
   const [who, setWho] = useState("")
   const [days, setDays] = useState("30")
   const [state, setState] = useState<string | null>(null)
-  const owner = loadOwner(home)
+  const key = loadKey(anchor)
+  const owner = key === null ? null : { anchor, cred: key.cred }
   const persons = namesOf(who)
   const n = Number(days)
   const run = async (make: (o: { anchor: string; cred: string }) => Promise<Uint8Array>): Promise<void> => {
@@ -48,21 +49,21 @@ function KeepStep({ api, homes }: Home) {
 }
 
 /** The person's side: paste the invitation and the code, make a passkey, send the acceptance. */
-function AcceptStep({ api, homes }: Home) {
+function AcceptStep({ api, homes, anchor }: Home) {
   const [home, setHome] = useState(homes[0] ?? "")
   const [invitation, setInvitation] = useState("")
   const [code, setCode] = useState("")
-  const [who, setWho] = useState("")
   const [label, setLabel] = useState("this browser")
   const [state, setState] = useState<string | null>(null)
-  const ok = HOME_NAME.test(home) && invitation.trim() !== "" && who.trim() !== "" && code.replace(/[\s-]/g, "").length === 26
+  const ok = HOME_NAME.test(home) && invitation.trim() !== "" && code.replace(/[\s-]/g, "").length === 26
   const go = async (): Promise<void> => {
     setState("Waiting for your passkey…")
     try {
-      const key = await createKey(location.hostname, who, label.trim() || "this browser")
-      const raw = await acceptEnvelope({ invitation: invitation.trim(), code, person: who.trim(), key, now: nowSec(), rp: location.hostname })
+      const key = await createKey(location.hostname, anchor, label.trim() || "this browser")
+      const raw = await acceptEnvelope({ invitation: invitation.trim(), code, person: anchor, key, now: nowSec(), rp: location.hostname })
       await sender(api)(home, "in", raw)
-      saveMember(home, { anchor: who.trim(), cred: key.cred })
+      saveKey(anchor, key)
+      saveMember(home, { anchor, cred: key.cred })
       setCode("")
       setState(SENT_TEXT + " The owner confirms you there.")
     } catch (e: unknown) { setState(failureText(e)) }
@@ -72,7 +73,6 @@ function AcceptStep({ api, homes }: Home) {
       <p className="homes-note">Paste the invitation text you were handed and the code that came another way, then make a passkey of your own.</p>
       <div className="homes-create">
         <Field label="Home"><select value={home} onChange={(e) => { setHome(e.target.value) }}>{homes.map((h) => <option key={h}>{h}</option>)}</select></Field>
-        <Field label="Your anchor"><input type="text" value={who} onChange={(e) => { setWho(e.target.value) }} /></Field>
         <Field label="Code"><input type="text" autoComplete="off" value={code} onChange={(e) => { setCode(e.target.value) }} /></Field>
         <Field label="Device label"><input type="text" value={label} onChange={(e) => { setLabel(e.target.value) }} /></Field>
       </div>
@@ -84,12 +84,12 @@ function AcceptStep({ api, homes }: Home) {
 }
 
 /** Leaving: a withdrawal signed with the key this browser made when it accepted. */
-function LeaveStep({ api, homes }: Home) {
+function LeaveStep({ api, homes, anchor }: Home) {
   const [state, setState] = useState<string | null>(null)
-  const mine = homes.filter((h) => loadMember(h) !== null)
+  const mine = homes.filter((h) => loadMember(h, anchor) !== null)
   if (mine.length === 0) return null
   const leave = async (home: string): Promise<void> => {
-    const m = loadMember(home)
+    const m = loadMember(home, anchor)
     if (m === null) return
     setState("Waiting for your passkey…")
     try {
@@ -109,6 +109,6 @@ function LeaveStep({ api, homes }: Home) {
 
 
 /** The rest of the trust actions (ADR-024, RT-6.52): keeping people's trust, accepting, leaving. */
-export function TrustPeople({ api, homes }: Home) {
-  return <><KeepStep api={api} homes={homes} /><AcceptStep api={api} homes={homes} /><LeaveStep api={api} homes={homes} /></>
+export function TrustPeople({ api, homes, anchor }: Home) {
+  return <><KeepStep api={api} homes={homes} anchor={anchor} /><AcceptStep api={api} homes={homes} anchor={anchor} /><LeaveStep api={api} homes={homes} anchor={anchor} /></>
 }

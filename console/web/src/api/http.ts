@@ -82,6 +82,7 @@ export interface WireMe {
   login_fresh_sec?: number
   /** The path of a fresh login; absent from an older server. */
   fresh_login?: string
+  anchor?: string
   /** In the operators group; absent from an older server (then true). */
   operator?: boolean
   homes?: boolean
@@ -253,6 +254,7 @@ export function httpApi(base: string): ConsoleApi {
         // a path on this origin only: no `//host` or `/\host`, which a browser reads as another
         ...(typeof me.fresh_login === "string" && /^\/(?![/\\])/.test(me.fresh_login)
           ? { freshLogin: me.fresh_login } : {}),
+        ...(typeof me.anchor === "string" && me.anchor !== "" ? { anchor: me.anchor } : {}),
         ...(typeof me.operator === "boolean" ? { operator: me.operator } : {}),
         ...(typeof me.homes === "boolean" ? { homes: me.homes } : {}),
         ...(me.join === undefined ? {} : { join: me.join }),

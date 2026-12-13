@@ -1,11 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import { TrustRefused, type AgentCard, type Operator } from "../api/types"
-import { failureText, trustHomes, TrustPanel, TrustSection, versionAtLeast, TRUST_FROM } from "./Trust"
+import { failureText, INIT_TEXT, trustHomes, trustOn, TrustPanel, TrustSection, versionAtLeast, TRUST_FROM } from "./Trust"
 
-const card = (home: string, version: string) => ({ home, version }) as AgentCard
-const me = { username: "ann", displayName: "Ann", groups: [], build: { version: null, commit: null } } as unknown as Operator
+const card = (home: string, version: string, owner = "ann") => ({ home, version, for: owner }) as AgentCard
+const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [], build: { version: null, commit: null } } as unknown as Operator
+
+afterEach(() => { vi.unstubAllGlobals() })
 
 describe("RT-6.52 the Manage page's trust actions", () => {
   it("offers them only for hosts of 0.120.0 or later", () => {
@@ -15,28 +17,43 @@ describe("RT-6.52 the Manage page's trust actions", () => {
     expect(versionAtLeast("0.119.9")).toBe(false)
     expect(versionAtLeast("")).toBe(false)
     expect(versionAtLeast("0.120.0-rc1")).toBe(false)
-    expect(trustHomes([card("a", "0.120.0"), card("b", "0.118.0")], ["a", "b", "c"])).toEqual({ ready: ["a"], old: ["b", "c"] })
-    expect(trustHomes(undefined, ["a"])).toEqual({ ready: [], old: ["a"] })
   })
 
-  it("says so for older hosts and shows the two steps for newer ones", () => {
+  it("counts only the person's own agents on a host that reads the carrier", () => {
+    const cards = [card("a", "0.120.0"), card("b", "0.118.0"), card("c", "0.121.0", "bob")]
+    expect(trustHomes(cards, ["a", "b", "c", "d"], "ann")).toEqual({ ready: ["a"], old: ["b", "c", "d"] })
+    expect(trustHomes(undefined, ["a"], "ann")).toEqual({ ready: [], old: ["a"] })
+  })
+
+  it("says so for older hosts and shows the steps for newer ones, naming the anchor and the init it needs", () => {
     const old = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("a", "0.118.0")]} homes={["a"]} />)
     expect(old).toContain(`${TRUST_FROM} or later`)
     expect(old).not.toContain("Your key at a host")
     const on = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("a", "0.120.0")]} homes={["a", "b"]} />)
-    expect(on).toContain("Your key at a host")
-    expect(on).toContain("invite a person")
-    expect(on).toContain("Not offered for b")
-    expect(on).toContain("Renew or take away")
-    expect(on).toContain("Accept an invitation")
+    for (const t of ["Your key at a host", "invite a person", "Renew or take away", "Accept an invitation", "Not offered for b", "choirbus-trust init"]) {
+      expect(on).toContain(t)
+    }
+    expect(INIT_TEXT).toContain("0.120.0")
+    expect(on).toContain("<strong>ann</strong>")
   })
 
-  it("shows the section in the Yours view to an operator with homes, and to nobody else", () => {
+  it("waits for the login's anchor and never falls back to the login name", () => {
+    const noAnchor = { ...me, anchor: undefined, username: "ann-login" }
+    const html = renderToStaticMarkup(<TrustPanel api={mockApi()} me={noAnchor} cards={[card("a", "0.120.0", "ann-login")]} homes={["a"]} />)
+    expect(html).toContain("anchor is not known yet")
+    expect(html).not.toContain("Your key at a host")
+  })
+
+  it("shows the section to an operator with homes behind the flag, and to nobody else", () => {
     const data = { owned: [{ name: "a" }], offered: [], names: {}, join: {} } as never
     const cards = [card("a", "0.120.0")]
-    expect(renderToStaticMarkup(<TrustSection api={mockApi()} me={me} cards={cards} data={data} />)).toContain("People your agents trust")
-    expect(renderToStaticMarkup(<TrustSection api={mockApi()} me={{ ...me, operator: false }} cards={cards} data={data} />)).toBe("")
-    expect(renderToStaticMarkup(<TrustSection api={mockApi()} me={me} cards={cards} data={null} />)).toBe("")
+    const show = (who: Operator, d: unknown = data) => renderToStaticMarkup(<TrustSection api={mockApi()} me={who} cards={cards} data={d as never} />)
+    expect(show(me)).toBe("") // no flag
+    vi.stubGlobal("location", { search: "?trust=1", hostname: "console.example", origin: "https://console.example" })
+    expect(trustOn()).toBe(true)
+    expect(show(me)).toContain("People your agents trust")
+    expect(show({ ...me, operator: false })).toBe("")
+    expect(show(me, null)).toBe("")
   })
 
   it("asks for a fresh login when the window is over", () => {

@@ -65,7 +65,8 @@ export async function inviteEnvelope(i: InviteIn): Promise<{ raw: Bytes; code: s
   if (!(i.days >= 1 && i.days <= TERM_MAX / 86400)) throw new SignedObjectError("term", "1 to 90 days")
   const code = randomCode()
   const salt = crypto.getRandomValues(new Uint8Array(SALT_LEN))
-  const { pub } = await deriveCodeKey(code, salt)
+  const { seed, pub } = await deriveCodeKey(code, salt)
+  seed.fill(0) // only the public half goes into the object
   const obj: Record<string, Json> = {
     v: V, kind: "invitation", signer: i.signer, signer_key: i.signerKey, person: i.person, agents: i.agents,
     homes: i.homes, classes: i.classes, until: i.now + i.days * 86400, salt: b64u(salt), code_key: b64u(pub),
@@ -130,5 +131,7 @@ export async function acceptEnvelope(i: AcceptIn): Promise<Bytes> {
   }
   checkObject(obj)
   const bytes = canonical(obj)
-  return envelope(obj, { assertion: await sign(i.rp, i.key.cred, bytes), code_sig: b64u(await signEd25519(seed, bytes)) })
+  const codeSig = b64u(await signEd25519(seed, bytes))
+  seed.fill(0)
+  return envelope(obj, { assertion: await sign(i.rp, i.key.cred, bytes), code_sig: codeSig })
 }

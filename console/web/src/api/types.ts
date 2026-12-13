@@ -64,6 +64,9 @@ export interface Operator {
   loginFreshUntil?: number
   /** The path of a fresh login (`/login?fresh=1`), where Keycloak asks for the password. */
   freshLogin?: string
+  /** The person's anchor from the login's own record (never the login name): what the Manage
+   * page's signed objects name. Absent from an older server or before that record came. */
+  anchor?: string
   /** In the operators group: only they may use the four operator views. Absent (an
    * older server, an old test's shape) is true: today's behaviour. */
   operator?: boolean

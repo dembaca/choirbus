@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { TrustRefused } from "../api/types"
 import { PasskeyError } from "../trust/passkey"
 import { SignedObjectError } from "../trust/signedobj"
@@ -15,16 +15,19 @@ export function failureText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
-/** The owner's key per home, kept in this browser only: the credential and the anchor the host pinned. */
-export interface OwnerRecord { anchor: string; cred: string }
-export const KEY = (home: string): string => `cb.trust.owner.${home}`
-export function loadOwner(home: string): OwnerRecord | null {
+/** The passkey this browser made for a person (pin form: credential id, SPKI, algorithm, label), kept per
+ * anchor: one passkey can be pinned at every host, so each owner-key reuses it unless the person asks for a
+ * new one. No private key is in it. */
+export interface StoredKey { cred: string; pub: string; alg: "ES256" | "EdDSA" | "RS256"; label: string }
+const KEY = (anchor: string): string => `cb.trust.key.${anchor}`
+export function loadKey(anchor: string): StoredKey | null {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY(home)) ?? "null") as Partial<OwnerRecord> | null
-    return v && typeof v.anchor === "string" && typeof v.cred === "string" ? { anchor: v.anchor, cred: v.cred } : null
+    const v = JSON.parse(localStorage.getItem(KEY(anchor)) ?? "null") as Partial<StoredKey> | null
+    return v && typeof v.cred === "string" && typeof v.pub === "string" && typeof v.label === "string"
+      && (v.alg === "ES256" || v.alg === "EdDSA" || v.alg === "RS256") ? { cred: v.cred, pub: v.pub, alg: v.alg, label: v.label } : null
   } catch { return null }
 }
-export const saveOwner = (home: string, r: OwnerRecord): void => { try { localStorage.setItem(KEY(home), JSON.stringify(r)) } catch { /* private mode */ } }
+export const saveKey = (anchor: string, k: StoredKey): void => { try { localStorage.setItem(KEY(anchor), JSON.stringify(k)) } catch { /* private mode */ } }
 
 export const SENT_TEXT = "Sent. Whether the host takes it is the host's word: look at it with choirbus-trust there."
 export const CODE_TEXT = "Give this code to the person another way than the text above: in person or by phone, never in a post or the same message. It is shown once and kept nowhere."
@@ -39,14 +42,24 @@ export function Step({ title, children }: { title: string; children: ReactNode }
 
 /** The key a person made when they accepted, kept in this browser per home: what a withdrawal and a new key are signed with. */
 export interface MemberRecord { anchor: string; cred: string }
-export const MEMBER_KEY = (home: string): string => `cb.trust.member.${home}`
-export function loadMember(home: string): MemberRecord | null {
+export const MEMBER_KEY = (home: string, anchor: string): string => `cb.trust.member.${anchor}.${home}`
+export function loadMember(home: string, anchor: string): MemberRecord | null {
   try {
-    const v = JSON.parse(localStorage.getItem(MEMBER_KEY(home)) ?? "null") as Partial<MemberRecord> | null
+    const v = JSON.parse(localStorage.getItem(MEMBER_KEY(home, anchor)) ?? "null") as Partial<MemberRecord> | null
     return v && typeof v.anchor === "string" && typeof v.cred === "string" ? { anchor: v.anchor, cred: v.cred } : null
   } catch { return null }
 }
 export const saveMember = (home: string, r: MemberRecord): void => {
-  try { localStorage.setItem(MEMBER_KEY(home), JSON.stringify(r)) } catch { /* private mode */ }
+  try { localStorage.setItem(MEMBER_KEY(home, r.anchor), JSON.stringify(r)) } catch { /* private mode */ }
 }
 export const nowSec = (): number => Math.floor(Date.now() / 1000)
+
+/** The clock in milliseconds, renewed every `every` ms so a notice that depends on it updates by itself. */
+export function useNow(every = 15_000): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => { setNow(Date.now()) }, every)
+    return () => { clearInterval(t) }
+  }, [every])
+  return now
+}

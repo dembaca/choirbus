@@ -590,7 +590,7 @@ export function mockApi(): ConsoleApi {
         // no image build behind the mock: the footer says n/a
         build: { version: null, revision: null },
         // a login of just now: the answer buttons show for 10 minutes, then "Log in again"
-        loginFreshUntil: Date.now() + 10 * 60_000, freshLogin: "/login?fresh=1",
+        loginFreshUntil: Date.now() + 10 * 60_000, freshLogin: "/login?fresh=1", anchor: "dion",
       })
     },
     watchFleet(onEvent: (event: FleetEvent) => void,
