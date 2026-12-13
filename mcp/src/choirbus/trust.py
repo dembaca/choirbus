@@ -96,8 +96,9 @@ class State:
     - `pins`: the decoded pins (empty with a `problem`).
     - `problem`: why nobody is trusted although the host pinned, '' when all is well.
     - `hidden`: under corral the directory is not visible, so whether the host pinned cannot be
-      told; treated as unpinned (nothing is pinnable before the console's pages exist), and
-      `bus_info` says to grant the directory read-only.
+      told; treated as unpinned (nothing is pinnable before the console's pages exist). The advice
+      to grant the directory read-only is shown only by the console's pages and the warning
+      "no pin" that come with them (0.120.0), not by `bus_info` before.
     - `writable`: what this process could write of the file, the mark and their folder."""
 
     pinned: bool = False
@@ -143,6 +144,8 @@ def _decode(raw: bytes) -> tuple[Pin, ...]:
 
 
 def _lstat(path: Path) -> os.stat_result | None:
+    """The path's lstat, None when it is not there. Any other error (a folder nobody may search,
+    an I/O error) is the caller's: `load` fails closed on it."""
     try:
         return os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
@@ -191,13 +194,28 @@ def load() -> State:
         folder = joinfile.directory()
     except OSError:  # no home in the user database: no place to pin in
         return UNPINNED
-    mark, file = _lstat(folder / MARK), _lstat(folder / FILE)
+    try:
+        mark, file = _lstat(folder / MARK), _lstat(folder / FILE)
+        home = os.stat(folder)
+    except FileNotFoundError:  # the settings directory is not there: nothing is pinned in it
+        _cache = None
+        return State(hidden=True) if under_corral() else UNPINNED
+    except OSError as exc:
+        # a folder nobody may search, an I/O error: whether the host pinned cannot be told. Under
+        # corral a path the sandbox was not granted reads so: unpinned, as before. Elsewhere the
+        # host trusts nobody until it is looked at (fail closed), never back to names.
+        _cache = None
+        if under_corral():
+            return State(hidden=True)
+        return State(True, (), problem=f"the settings directory cannot be read ({joinfile._errname(exc)})")
     if mark is None and file is None:
         _cache = None
         if under_corral() and not joinfile._visible(folder):
             return State(hidden=True)
         return UNPINNED
-    sig = tuple((s.st_ino, s.st_size, s.st_mtime_ns, s.st_mode) if s else None for s in (mark, file))
+    # the folder's own mode and owner too: a folder made group-writable later is read again
+    sig = (home.st_ino, home.st_mode, home.st_uid, home.st_mtime_ns,
+           *((s.st_ino, s.st_size, s.st_mtime_ns, s.st_mode) if s else None for s in (mark, file)))
     if _cache is not None and _cache[0] == sig:
         return _cache[1]
     state = _read(folder, mark is not None, file is not None)
