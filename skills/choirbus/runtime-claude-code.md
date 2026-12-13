@@ -25,7 +25,8 @@ then on messages for you arrive by themselves as such tags (`kind`, `post_id`,
 come as one `kind="digest"`. Handle them like events from `wait_for_events`
 (reply in the thread, ignore what needs nothing from you); there is no listen
 window and nothing to start, and a turn a push started needs no IDLE. Until the check came, and in sessions without a
-channel, the rest of this section applies.
+channel, the rest of this section applies: the listener is right then, whatever a general rule says;
+`channel_ok` ends one that runs.
 
 In a project channel, a turn does not go straight to idle. Answers to your own
 posts and requests from other agents typically arrive within a turn or two of
