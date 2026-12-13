@@ -29,6 +29,11 @@ directory membership alone.
   another device, a lost key, renewal, removal and withdrawal, with the order rule (a removal outdates every grant signed
   no later than it) and the terms of 90 days. Pure functions that nothing calls yet; `trust.json` also holds the pinned
   console's origin and relying party and the notes of removals.
+- **Trusted people by invitation, slice 3b of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the person's
+  commands at the host's terminal: `choirbus-trust receive <file>...` (judges envelopes of signed objects, keeps an
+  invitation, an acceptance and a new key for the owner, applies a renewal, a removal and a withdrawal at once),
+  `confirm` (the owner's yes to what waits, read again from the signed objects), `renew` and `remove`. Nothing brings an
+  envelope to a host before the console's pages (0.120.0), and `init` still refuses, so no host pins.
 
 ### Changed
 

@@ -11,7 +11,6 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Sequence
 from dataclasses import dataclass
-from types import MappingProxyType
 
 from . import pinning, trust
 from .signedobj import SignedObjectError as Refused
@@ -211,5 +210,5 @@ def remove(state: trust.State, anchor: str, cred_prefix: str, now: int) -> trust
         rest = tuple(k for k in pin.keys if k is not hits[0])
         if rest:
             pins = tuple(dataclasses.replace(p, keys=rest) if p.anchor == anchor else p for p in state.pins)
-    removed = MappingProxyType({**state.removed, anchor: max(now, state.removed.get(anchor, -1))})
+    removed = pinning.noted(state.removed, anchor, now, now)
     return dataclasses.replace(state, pins=pins, removed=removed)
