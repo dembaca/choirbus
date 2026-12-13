@@ -32,6 +32,16 @@ export function homeChoices(me: Operator, homes: HomesAnswer | null): Choice[] {
   return out
 }
 
+export const PROJECT_HOME_TEXT = "The join URL's home is only a default for a project that names none. For a second home on "
+  + "this machine, put this line in that project's own settings (.claude/settings.json), instead of joining again: "
+  + "it changes only that project's home, never the console, the owner or the fingerprint, and the home still lets "
+  + "in only its members."
+
+/** The one-line project setting that names a home (RT-6.51 step 6); null for the default home. */
+export function projectHomeLine(channel: string | null): string | null {
+  return channel === null ? null : `"env": { "CB_AGENT_HOMES": ${JSON.stringify(channel)} }`
+}
+
 const bare = (name: string) => name.replace(/^~/, "")
 
 /** The join URL without its `?owner=` query. */
@@ -243,6 +253,17 @@ export function Checks({ me, entry }: { me: Operator; entry: JoinEntry }) {
   )
 }
 
+function ProjectHome({ channel }: { channel: string | null }) {
+  const line = projectHomeLine(channel)
+  if (line === null) return null
+  return (
+    <div className="addagent__project">
+      <Copyable label="Copy the project setting" text={line} />
+      <p className="addagent__note">{PROJECT_HOME_TEXT}</p>
+    </div>
+  )
+}
+
 function Where({ me, choices, choice, onHome }: {
   me: Operator; choices: Choice[]; choice: Choice; onHome: (key: string) => void
 }) {
@@ -257,6 +278,7 @@ function Where({ me, choices, choice, onHome }: {
       <div>Owner <span>{me.username} (you)</span></div>
       <Copyable label="Copy the join URL" text={choice.entry.url} />
       <p className="addagent__note">Not a secret. It names this console, the home and you, and grants nothing.</p>
+      <ProjectHome channel={choice.channel} />
     </section>
   )
 }
