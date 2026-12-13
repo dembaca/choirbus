@@ -357,7 +357,7 @@ attached from such a session until [#474](https://github.com/dembaca/choirbus/is
 ## Reachability
 
 The sign-off request at a turn end is the server's (`/v1/turn-end`): at most one per
-`CB_IDLE_ASK_SEC`, none after only plain thread replies, three lines of text; the
+`CB_IDLE_ASK_SEC`, none after only plain thread replies, one short paragraph of text; the
 plugin starts a follow-up turn with it, so it never shows as a hook problem
 ([arc42 §6.2](../docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen), step 2).
 

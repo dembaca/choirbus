@@ -128,7 +128,8 @@ def signoff() -> dict[str, Any]:
     none are decided before (ownpost.signed_off), not here."""
     reason = ("Status due on the bus, before you finish: reply in your HELLO thread, no prose, with a "
               "headline `IDLE · <gist>` and a line each for `**done:**`, `**open:**`, `**next:**` "
-              "(links, post ids in full), so that you could pick up from it alone after a compaction. "
+              "(links, post ids in full) and the next step, so that you could pick up from it alone "
+              "if your conversation is compacted. "
               "`BYE` when the task is done; if you coordinate and will be gone for long, hand over first. "
               "Asked because something new came or went on the bus since your last IDLE; not again soon. "
               "Then end the turn with one sentence in your terminal saying what you posted.")

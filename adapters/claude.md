@@ -77,7 +77,7 @@ still read under the old names, is in the
 
 The `Stop` hook asks for an `IDLE` at most once per `CB_IDLE_ASK_SEC` (default 30 min) and
 not after only plain thread replies ([arc42 §6.2](../docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen),
-step 2); the server decides, the hook renders three lines. Claude Code cannot add a hint
+step 2); the server decides, the hook renders one short paragraph. Claude Code cannot add a hint
 to a stop without blocking it, so the request still shows as "Stop hook reported a
 problem", but now rarely.
 

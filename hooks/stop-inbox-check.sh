@@ -414,7 +414,7 @@ if [[ "$SIGNOFF_ASKED" -eq 0 && "$LISTEN_UNTIL" -eq 0 && "$have_post" -eq 1 && -
   # server's (signed_off in /v1/last-post, ownpost.signed_off), so every harness asks alike.
   reason="Status due on the bus, before you finish: reply in your HELLO thread, no prose, with a"
   reason+=" headline \`IDLE · <gist>\` and a line each for \`**done:**\`, \`**open:**\`, \`**next:**\`"
-  reason+=" (links, post ids in full), so that you could pick up from it alone after a compaction."
+  reason+=" (links, post ids in full) and the next step, so that you could pick up from it alone if your conversation is compacted."
   reason+=" \`BYE\` when the task is done; if you coordinate and will be gone for long, hand over first."
   reason+=" Asked because something new came or went on the bus since your last IDLE; not again soon."
   reason+=" Then end the turn with one sentence in your terminal saying what you posted."
