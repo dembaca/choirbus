@@ -42,6 +42,13 @@ directory membership alone.
 ### Changed
 
 - The crown's Mattermost election is removed (#902): since 0.118.0 every home runs over NATS and no session has a bot, so the election, the slot look, the hand-back, the take and release of a Mattermost home and their crown-log words (`election`, `slot`, `take`, `taken_over`, `two_crowns`) are gone from `lease.py` and `crownlog.py` (the NATS home's claim order, RT-6.38, is untouched; `receipt.py`'s Mattermost half and the dead handlers in `nats_port.py` follow). `coordinator.md` loses its Mattermost lines.
+- **Receipts: an edit that newly names an agent, a receipt across a restart and a turn that never ends** (#892,
+  #891, #894, RT-6.12 step 7): an edited post the inbox queues as a mention gets its 👀 once, like a new post
+  (no peer watches the 👑's receipt for it); the posts a server owes a receipt for are kept in
+  `receipts-<key>.env` and given back by the next server of the session, so a restart or `--resume` no longer
+  loses them; and when the Stop hook never ran and the agent shows no sign for 10 minutes, the heartbeat takes
+  up the posts that came during that turn, so they get their 👀 and not only the ⏳. A new state kind
+  (`receipts`) that the sweep removes with the bot's other files.
 
 - The testrig's `coord-run` fails when any hard stop of the crown holder is not taken over within its deadline, not only when none is (#822, ADR-014 phase 4): 4 take-overs of 5 stops was a green CI step. The 30 s target at p95 stays a reported number.
 
@@ -54,6 +61,10 @@ directory membership alone.
 
 ### Fixed
 
+- A crown holder busy in a long turn no longer yields the crown over its own ⏳ (#845): a person's post that came during the
+  turn got the holder's ⏳, but its server read the receipt back through the bridge's history, which shows no bot's
+  reaction, so after `CB_ACK_WAIT_SEC` and one crown beat the holder claimed again behind the others and the crown moved by
+  the claim order. The server now counts the receipts it set itself.
 - The testrig no longer counts a delivered frame as lost when the receiver read the post before the send's answer came back: the text match ignored the backticks the sender's server writes around `TASK`, so only the post id could match. It made the "told gone" step's baseline lose 1 to 3 frames of 100 now and then, and restart, stall and kill-client lose more (#875).
 
 - The reason of a crown move from a silent holder reads `silent` over NATS (#848): the presence card states `silent`
