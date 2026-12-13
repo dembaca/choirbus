@@ -37,11 +37,15 @@ export interface Prefs {
   /** The Asks page's folded groups (#800): `<asksBy>` U+001F `<group key>` to true (folded) or
    * false (open); without an entry a group is open. */
   asksFolded: Record<string, boolean>
+  /** The Asks page's filter: the open asks (default), the answered ones, or all. */
+  asksState: AskState
 }
+
+export type AskState = "open" | "answered" | "all"
 
 export const DEFAULT_PREFS: Prefs = {
   panel: null, by: "home", scope: "mine", folded: {}, range: "7d", graph: "folded",
-  goalsBy: "home", goalsFolded: {}, goalSections: {}, asksBy: "home", asksFolded: {},
+  goalsBy: "home", goalsFolded: {}, goalSections: {}, asksBy: "home", asksFolded: {}, asksState: "open",
 }
 
 const BYS: readonly string[] = ["home", "repo", "owner", "status", "none"]
@@ -84,6 +88,7 @@ export function loadPrefs(person: string | null): Prefs {
       goalSections: flags(r.goalSections),
       asksBy: goalBy(r.asksBy),
       asksFolded: flags(r.asksFolded),
+      asksState: r.asksState === "answered" || r.asksState === "all" ? r.asksState : "open",
     }
   } catch {
     return DEFAULT_PREFS

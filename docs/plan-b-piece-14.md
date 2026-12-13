@@ -7,7 +7,8 @@
 
 A plan, not a decision, for the last piece of plan B (#244; #151 step 5). The
 piece itself is specified in [ADR-014](arc42/09-architecture-decisions.md),
-phase 5 as plan B, item 14 of "The pieces, in order"; this file says how to get
+phase 5 as plan B, item 14 of "The pieces, in order" (kept in
+[adr-records/adr-014-plan-b.md](adr-records/adr-014-plan-b.md)); this file says how to get
 there and what the owner decided (the cutover below, sections 5 and 5a). Written
 2026-11-28 against `origin/main` 8b5977f7, amended the same day for the cutover. Where a fact could not be checked in the code or the docs it says
 "unverified".
