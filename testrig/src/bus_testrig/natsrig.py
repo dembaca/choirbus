@@ -238,6 +238,21 @@ def session_env(who: Identity, nats_url: str, extra: dict[str, str] | None = Non
     return env
 
 
+async def get_me_named(proc_: BusProcess, timeout: float = START_SEC) -> Any:
+    """`get_me` once the session has its NATS name. The session's identity is its NATS name (no
+    session holds a Mattermost bot since 0.118.0), and until its bus is up `get_me` fails with
+    `NoName: no NATS name yet`: that answer proves the server talks, but not the name, so it is
+    asked again every half second for `timeout` s; any other failure is raised at once."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return await proc_.call("get_me")
+        except McpError as exc:
+            if "no NATS name yet" not in str(exc) or time.monotonic() >= deadline:
+                raise
+        await asyncio.sleep(0.5)
+
+
 def nats_session(base_url: str, who: Identity, nats_url: str, *, state_dir: str | None = None,
                  extra: dict[str, str] | None = None, bot: bool = True) -> BusProcess:
     """A BusProcess that runs the shim for `who`, a session whose home is over NATS; with
@@ -783,8 +798,8 @@ async def nats_bus_run(count: int = 10, fault: str | None = None, *, fault_sec: 
         reader: asyncio.Task[None] | None = None
         window: asyncio.Task[None] | None = None
         try:
-            await sender.call("get_me")
-            await rx.proc.call("get_me")
+            await get_me_named(sender)
+            await get_me_named(rx.proc)
             missing = await admin.wait_heard([sender_id.name, receiver_id.name], START_SEC)
             if missing:
                 run.unmeasured = f"the NATS bus of {len(missing)} session(s) never started"
