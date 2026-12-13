@@ -12,6 +12,13 @@ the console's "Add agent" drawer shows that line for each own home next to the j
 owner and fingerprint stay host-wide and no project setting reaches them; the login service still grants a home by
 directory membership alone.
 
+### Added
+
+- **Trusted people by invitation, slice 1 of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the signed
+  objects' encoding and the checks of their signatures (`signedobj.py`: canonical bytes, a strict reader of the eight
+  kinds, a passkey's assertion, the code key and the owner-key's MAC) with the shared vectors in
+  `tests/vectors/signed-approval.json`. Nothing calls them yet: no host pins a key and behaviour is unchanged.
+
 ### Changed
 
 - A join in a session whose MCP server never started says so and what to check (the harness's MCP list, the plugin enabled, `uv` and `uvx` on the PATH, a cloud session's environment), instead of only that no server answers (#881, RT-6.34 step 10). The shell's explanations of a missing server and its environment warnings start with `choirbus:` instead of `mm-bus:`.
