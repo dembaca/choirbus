@@ -56,8 +56,9 @@ def _serve(answers: dict[tuple[str, str], tuple[int, dict]], seen: list[tuple[st
 
 
 def _run(tmp_path: Path, endpoint: str, *args: str, sid: str = "") -> subprocess.CompletedProcess[str]:
-    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
-           "CB_BUS_ENDPOINT": endpoint, "CB_BUS_KEY": "k" * 32}
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state")}
+    if endpoint:  # "": no endpoint at all, as a session whose server never started
+        env |= {"CB_BUS_ENDPOINT": endpoint, "CB_BUS_KEY": "k" * 32}
     if sid:
         env["CLAUDE_CODE_SESSION_ID"] = sid
     return subprocess.run(["bash", str(SCRIPT), *args], env=env, capture_output=True, text=True,
@@ -83,11 +84,20 @@ def test_a_server_that_never_started_says_what_to_check(tmp_path):
     """RT-6.34, #881: no server and no start report: the join cannot help; the output names the
     harness's MCP list, uv and, for a cloud session, the environment, and says nothing of a last
     start. The explanation carries the new `choirbus:` prefix, not `mm-bus:`."""
-    p = _run(tmp_path, "http://127.0.0.1:1", sid="never")
+    p = _run(tmp_path, "", sid="never")
     assert p.returncode == 3 and "Last start" not in p.stdout
-    assert "never started" in p.stdout and "/mcp" in p.stdout and "CB_JOIN_URL" in p.stdout
+    assert "never started" in p.stdout and "/mcp" in p.stdout and "/plugin" in p.stdout
+    assert "CB_JOIN_URL" in p.stdout
     assert "CB_NATS_URL=wss://<host>/nats" in p.stdout
     assert "mm-bus:" not in p.stderr and p.stderr.startswith("choirbus:")
+
+
+def test_a_server_that_is_there_but_does_not_answer_is_not_told_it_never_started(tmp_path):
+    """An endpoint that answers nothing (000) is a stale or dead server, not one that never
+    started: it deletes its start report after a good start, so the missing report proves nothing."""
+    p = _run(tmp_path, "http://127.0.0.1:1", sid="dead")
+    assert p.returncode == 3 and "never started" not in p.stdout
+    assert "does not answer" in p.stderr
 
 
 def test_a_server_with_a_start_report_does_not_say_it_never_started(tmp_path):

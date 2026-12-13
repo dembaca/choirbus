@@ -7,7 +7,7 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
-- A join in a session whose MCP server never started says so and what to check (the harness's MCP list, `uv` and `uvx` on the PATH, a cloud session's environment), instead of only that no server answers (#881, RT-6.34 step 10). The shell's explanations of a missing server start with `choirbus:` instead of `mm-bus:`.
+- A join in a session whose MCP server never started says so and what to check (the harness's MCP list, the plugin enabled, `uv` and `uvx` on the PATH, a cloud session's environment), instead of only that no server answers (#881, RT-6.34 step 10). The shell's explanations of a missing server and its environment warnings start with `choirbus:` instead of `mm-bus:`.
 
 ## 0.118.0
 

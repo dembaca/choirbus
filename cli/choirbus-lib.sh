@@ -77,7 +77,7 @@ cb_env_warn() {
     f="${XDG_STATE_HOME:-$HOME/.local/state}/$cb_state_name"
     { cb_state_mkdir "$f" && printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "${0##*/}" "$1" >>"$f/env-names.log"; } 2>/dev/null || true
   else
-    printf 'mm-bus: %s\n' "$1" >&2
+    printf 'choirbus: %s\n' "$1" >&2
   fi
 }
 # A keyless sandbox: the host hook started the session's MCP server and wrote
@@ -681,6 +681,8 @@ cb_bus_explain() {
     # #469: the workspace's server serves another session (cb_bus_tie_ok).
     echo "choirbus: this workspace's MCP server belongs to another session ($(cb_kv "$other" CB_TIE | cut -d: -f1)); use the bus tools of your session (RT-6.17)" >&2
   elif [[ -z "${CB_BUS_FROM:-}" ]]; then
+    # shellcheck disable=SC2034  # read by choirbus-login.sh
+    cb_bus_no_server=1  # none found at all: the login command may say it never started (#881)
     echo "choirbus: no MCP server of this session found — ${how}" >&2
   elif [[ -z "${CB_BUS_STATUS:-}" || "${CB_BUS_STATUS}" == 000 ]]; then
     echo "choirbus: the MCP server of this session does not answer (${CB_BUS_FROM}) — ${how}" >&2
