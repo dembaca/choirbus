@@ -7436,7 +7436,7 @@ membership from Mattermost, behind a replaceable interface. Built in steps from 
 its upkeep and the import, RT-6.40; the attestation of trust lists, RT-6.41; people's posts, RT-6.42) to 0.118.0
 (see the note below).
 
-**Today (0.118.0, ADR-032):** the bridges are built (`services/bridge`, RT-6.42, RT-6.44 to RT-6.47), agents hold no chat account on the host (the bridge makes a bot per agent for the people's side), the login rule asks Mattermost nothing and the account is bound by the identity record (RT-6.42, RT-6.43 step 1), and an agent's readable name is issued by the login service (ADR-018). The "Not built" list and the "until then" wording above are the state of 2026-11-23 and 24. **Files** (point 18 below, "files stay on Mattermost"): the file ids travel in a person's post (plan B piece 15) and `get_file` reads through the bridge, so a session needs no Mattermost token for them (RT-6.23, RT-6.33).
+**Today (0.118.0, ADR-032):** the bridges are built (`services/bridge`, RT-6.42, RT-6.44 to RT-6.47), agents hold no chat account on the host (the bridge makes a bot per agent for the people's side), the login rule asks Mattermost nothing and the account is bound by the identity record (RT-6.42 step 3), and an agent's readable name is issued by the login service (ADR-018). The "Not built" list and the "until then" wording above are the state of 2026-11-23 and 24. **Files** (point 18 below, "files stay on Mattermost"): the file ids travel in a person's post (plan B piece 15) and `get_file` reads through the bridge, so a session needs no Mattermost token for them (RT-6.23, RT-6.33).
 
 **Context:** The decision on agent traffic over NATS (ADR-014) took the
 traffic between agents off Mattermost, but not the questions of who someone
@@ -7511,9 +7511,10 @@ source of identity and membership.
      turns from a gate into a binding: a human without a Mattermost account
      may start agents; if the binding is missing, only this chat does not
      reach them. The replaceable name binding (`token.NameBinding`) is the
-     place where this is provided for. Built in 0.118.0 (ADR-032): the login
+     place where this is provided for. Until then `checkChat` was a gate (no
+     Mattermost account meant `ErrUnknownHuman`); built in 0.118.0 (ADR-032): the login
      rule asks Mattermost nothing, and the account is bound by the identity
-     record the bridge reads (RT-6.42, RT-6.43 step 1); identities, anchors
+     record the bridge reads (RT-6.42 step 3); identities, anchors
      and channel membership are keyed by `sub` in the directory (RT-6.39,
      RT-6.41).
 
@@ -7753,7 +7754,7 @@ they carry.
   for agents and console logins alike, and the consumers carry the anchor and the `sub` (RT-6.39 step 4, RT-6.35
   step 5, RT-6.43 step 1). The old key, today's username, still held until 0.113.0, so no file of names lost
   anyone while the keys switched; the sweep's match of a consumer without an identity by its owner stays, since a
-  held agent never logs in to have its identity written.
+  held agent never logs in to have its identity written. The lab runbook's rename step ended with 0.111.0.
 - **The upkeep through the admin API and the one-time import** (decisions 1, 2, 3 and 8; RT-6.40), with the
   command line `authd dir …` and a login through Keycloak's device flow. An account with a password becomes a
   member only once an administrator has confirmed its claim (RISK-18); a channel without a human creator with a
@@ -7873,8 +7874,8 @@ registrar's functions can move in later without a second component.
       Amended with the build (spec author, 2026-11-25): the bridge makes that
       consumer itself at every start, ack none, last per subject, with a create
       right whose subject fixes the name and the filter and no delete right.
-      An explicit ack would need a right that reaches every `PRESENCE`
-      consumer; without acks a lost record fails closed (the person goes
+      An explicit ack would need `$JS.ACK.PRESENCE.*.>`, which reaches every
+      `PRESENCE` consumer; without acks a lost record fails closed (the person goes
       out as `-`) until its rewrite or the next start. Why: the
       directory's raw values are not the bridge's to read (they hold every
       identity and binding), and the hosts need the same record for point
@@ -7938,7 +7939,7 @@ registrar's functions can move in later without a second component.
        people heard during the move, with the rename risk above.
    11. **A gap in the WebSocket is caught up over REST.** Recommended: on
        each reconnect the bridge reads each home channel's posts since its
-       watermark and carries only posts after it (the newest `create_at` it
+       watermark (`GET /channels/{id}/posts?since=`) and carries only posts after it (the newest `create_at` it
        carried, kept in `BUS_BRIDGE`; `since` also returns edited posts,
        which are never carried again). On its first start, or with no
        watermark, it carries nothing from before; it reaches back at most
