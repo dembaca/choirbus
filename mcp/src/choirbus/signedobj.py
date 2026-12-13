@@ -102,35 +102,32 @@ def unb64u(text: str) -> bytes:
 
 def canonical(obj: Any) -> bytes:
     """The canonical bytes of a JSON value: sorted keys, no spaces, UTF-8 not escaped, no NaN
-    (the card v2's rules), and only what a signed object may hold: objects, arrays, strings,
-    booleans, null and integers of at most 2^53 - 1 in size. A float is refused, not rounded."""
-    _plain(obj)
+    (the card v2's rules), and only what a signed object may hold: objects (any mapping), arrays,
+    strings, booleans, null and integers of at most 2^53 - 1 in size. A float is refused, not
+    rounded."""
     try:
-        return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        return json.dumps(_plain(obj), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                           allow_nan=False).encode("utf-8")
     except (UnicodeEncodeError, ValueError) as e:  # a lone surrogate, a NaN
         raise SignedObjectError("encoding", str(e)) from None
 
 
-def _plain(v: Any) -> None:
+def _plain(v: Any) -> Any:
+    """`v` as plain JSON values (dict, list, str, bool, None, int), or a SignedObjectError."""
     if v is None or isinstance(v, (bool, str)):
-        return
+        return v
     if isinstance(v, int):
         if abs(v) > INT_MAX:
             raise SignedObjectError("number", "an integer above 2^53 - 1")
-        return
+        return v
     if isinstance(v, float):
         raise SignedObjectError("number", "a float: integers only")
     if isinstance(v, (list, tuple)):
-        for x in v:
-            _plain(x)
-        return
+        return [_plain(x) for x in v]
     if isinstance(v, Mapping):
-        for k, x in v.items():
-            if not isinstance(k, str):
-                raise SignedObjectError("encoding", "a key that is not a string")
-            _plain(x)
-        return
+        if not all(isinstance(k, str) for k in v):
+            raise SignedObjectError("encoding", "a key that is not a string")
+        return {k: _plain(x) for k, x in v.items()}
     raise SignedObjectError("encoding", f"a {type(v).__name__} has no JSON form")
 
 
@@ -157,12 +154,12 @@ def _refuse_float(text: str) -> Any:
     raise SignedObjectError("number", f"{text}: integers only")
 
 
-def loads(raw: bytes) -> Any:
+def loads(raw: bytes, limit: int = MAX_OBJECT_BYTES) -> Any:
     """The JSON value of bytes, strictly: UTF-8 without a BOM, no duplicate key, no float, no
     NaN or Infinity, no integer above 2^53 - 1. It does not check the bytes are canonical:
     `parse` does."""
-    if not isinstance(raw, (bytes, bytearray)) or len(raw) > MAX_OBJECT_BYTES:
-        raise SignedObjectError("size", f"more than {MAX_OBJECT_BYTES} bytes")
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) > limit:
+        raise SignedObjectError("size", f"more than {limit} bytes")
     try:
         text = bytes(raw).decode("utf-8")
         value = json.loads(text, object_pairs_hook=_pairs, parse_float=_refuse_float,
