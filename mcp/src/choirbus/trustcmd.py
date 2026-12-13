@@ -173,10 +173,6 @@ def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int
                 _drop(name, inbox, base)
                 continue
             except (OSError, SignedObjectError, Refused) as exc:
-                if _is_inits(exc, name, inbox):
-                    # init's: it is judged there against the code it printed, so it is left where it lies
-                    out.write(f"{name}: an owner-key waits for `choirbus-trust init`\n")
-                    continue
                 out.write(f"{name}: refused: {exc}\n")
                 bad += 1
                 _drop(name, inbox, base, judged=not isinstance(exc, OSError))
@@ -189,11 +185,6 @@ def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int
             out.write(f"{name}: {line}\n")
             _drop(name, inbox, base)
     return 1 if bad else 0
-
-
-def _is_inits(exc: Exception, name: str, inbox: dict[str, trustinbox.Item]) -> bool:
-    """An owner-key from the inbox: `choirbus-trust init` judges it, with the code only it holds."""
-    return isinstance(exc, SignedObjectError) and exc.rule == "owner-key" and name in inbox
 
 
 def _drop(name: str, inbox: dict[str, trustinbox.Item], base: Path | None, judged: bool = True) -> None:
@@ -384,12 +375,16 @@ def _init(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
         return 1
     anchor, host, rp, origin = facts
     base = Path(args.inbox) if args.inbox else None
+    if base is not None and not base.is_dir():
+        out.write(f"choirbus-trust: {base} is no folder: name the trust inbox (a corral session's is "
+                  "<private home>/.local/state/choirbus/trust-inbox); nothing changed\n")
+        return 1
     code = _code()
     out.write(f"\nPin your first key at this host (ADR-024 point 3). In the console, open Manage and enter\n"
               f"under \"Your key at a host\":\n\n  Host name:  {host}\n  Your anchor: {anchor}\n"
               f"  Code:       {_spaced(code)}\n\nConsole: {origin}\nThe code holds for {INIT_WAIT_SEC // 60} minutes and "
               f"once; it is shown here only. Waiting for the key...\n")
-    deadline = time.time() + INIT_WAIT_SEC
+    deadline = time.monotonic() + INIT_WAIT_SEC
     try:
         while True:
             good = _judge_owner_keys(base, code, facts, state, out)
@@ -401,7 +396,7 @@ def _init(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
                 return 1
             if good:
                 return _pin_owner(good[0], facts, tty, out, base, code)
-            if time.time() >= deadline:
+            if time.monotonic() >= deadline:
                 out.write("the code has run out; nothing pinned\n")
                 return 1
             time.sleep(INIT_POLL_SEC)
@@ -429,6 +424,9 @@ def _pin_owner(found: tuple[trustinbox.Item, pinning.Checked, trust.State],
         return 1
     with trustwrite.locked():  # the state as it is now: what another run did while the prompt was open
         fresh = trustwrite.fresh_state()
+        if fresh.problem:
+            out.write(f"choirbus-trust: {fresh.problem}; nothing pinned\n")
+            return 1
         try:
             pinned = pinning.owner_key(c, code=code, login_anchor=anchor, name=anchor, rp=rp, origin=origin,
                                        state=fresh, now=int(time.time()), host=host)
