@@ -181,6 +181,11 @@ def test_an_owner_key_signed_by_another_key_than_it_names_is_refused() -> None:
     assert _rule(_first, forged) == "signature"
 
 
+def test_an_owner_key_for_an_anchor_pinned_as_a_person_is_refused() -> None:
+    state = _state(_pin(OWNER, ANN_PC))  # the host's login anchor is pinned as an ordinary person
+    assert _rule(_first, _owner_key(), state=state) == "pinned"
+
+
 def test_a_second_owner_key_needs_a_reset_first() -> None:
     first = _first(_owner_key())
     assert _rule(_first, _owner_key(OWN), state=first) == "owner-pinned"
@@ -321,15 +326,33 @@ def test_a_person_pinned_already_needs_key_added_not_a_second_acceptance() -> No
     assert _rule(pinning.acceptance, _acceptance(inv), inv, host) == "pinned"
 
 
-def test_a_removal_that_arrived_first_is_not_undone_by_an_older_acceptance() -> None:
+@pytest.mark.parametrize("removed_at", [NOW, NOW + 5, NOW + 10, NOW + 11])
+def test_a_removal_that_arrived_first_is_not_undone_by_an_older_grant(removed_at: int) -> None:
+    """Equal to the invitation's iat, between the two, equal to the acceptance's, after both: the
+    invitation (iat NOW) is no later than every one of these, so it is outdated and the acceptance
+    with it (ADR-024 point 7)."""
     inv = _inv()
-    for removed_at in (NOW + 10, NOW + 11, NOW + 5):  # equal to, after, and before the acceptance's iat
-        host = _host(removed={ANN: removed_at})
-        rule = _rule(pinning.acceptance, _acceptance(inv), inv, host) if removed_at >= NOW + 10 else None
-        if removed_at >= NOW + 10:
-            assert rule == "removed", removed_at
-    # a removal before the invitation too
-    assert _rule(pinning.invitation, _inv(), _host(removed={ANN: NOW})) == "removed"
+    assert _rule(pinning.acceptance, _acceptance(inv), inv, _host(removed={ANN: removed_at})) == "removed"
+
+
+def test_a_removal_after_the_invitation_and_before_the_acceptance_is_seen_at_the_confirmation_in_either_order() -> None:
+    """Invite at T, removal at T+5, acceptance at T+10 (the review of #926): the removal outdates the
+    invitation and the acceptance both, whichever of them reached the host first."""
+    inv = _inv()
+    pending = pinning.acceptance(_acceptance(inv), inv, _host())  # the acceptance came first
+    gone = _host(removed={ANN: NOW + 5}, now=NOW + 100)
+    assert _rule(pinning.confirm, pending, gone) == "removed"
+    assert pending.invited == NOW and pending.signed == NOW + 10
+
+
+def test_an_acceptance_of_an_invitation_that_was_never_checked_is_refused() -> None:
+    """acceptance() checks the invitation itself: a forged invitation gives no pending pin."""
+    host = _host(_pin(OWNER, OWN, owner=True), _pin(BOB, BOB_PC))
+    obj = _invitation(signer=BOB, signer_key=BOB_PC.cred)
+    forged = _signed(obj, BOB_PC)  # a pinned person who is not the owner
+    assert _rule(pinning.acceptance, _acceptance(forged), forged, host) == "signer"
+    wrong_key = _wrap(_invitation(), assertion=BOB_PC.assertion(signedobj.canonical(_invitation())))
+    assert _rule(pinning.acceptance, _acceptance(wrong_key), wrong_key, host) == "signature"
 
 
 def test_an_invitation_after_a_removal_is_a_new_start() -> None:
@@ -405,7 +428,7 @@ def test_another_device_is_pending_until_the_owner_confirms_it() -> None:
     assert [k["cred"] for k in next(p for p in host.state.pins if p.anchor == ANN).keys] == [ANN_PC.cred]  # not pinned yet
     st = pinning.confirm_key(pending, replace(host, now=NOW + 200))
     pin = next(p for p in st.pins if p.anchor == ANN)
-    assert [k["cred"] for k in pin.keys] == [ANN_PC.cred, ANN_PHONE.cred] and pin.confirmed == NOW + 200
+    assert [k["cred"] for k in pin.keys] == [ANN_PC.cred, ANN_PHONE.cred] and pin.confirmed == NOW - DAY  # a new key does not renew the pin's 90 days
 
 
 def test_a_new_key_needs_its_own_signature_and_one_not_pinned_elsewhere() -> None:
@@ -516,6 +539,17 @@ def test_a_removal_never_lowers_a_noted_iat_and_one_equal_to_it_counts_as_older(
     host = _host(_pin(OWNER, OWN, owner=True), removed={ANN: NOW + 100})
     assert pinning.removal(_removal(iat=NOW + 10), host).removed == {ANN: NOW + 100}
     assert _rule(pinning.invitation, _inv(iat=NOW + 100, exp=NOW + 100 + 3600), replace(host, now=NOW + 200)) == "removed"
+
+
+def test_the_removal_notes_stay_within_what_the_file_holds() -> None:
+    notes: Any = {f"hu:p{i}": NOW - 40 * DAY + i for i in range(trust.MAX_REMOVED)}  # all older than a month
+    out = pinning.noted(notes, "hu:new", NOW, NOW + 1)
+    assert len(out) <= trust.MAX_REMOVED and out["hu:new"] == NOW  # old notes go first; the removal acts
+    recent: Any = {f"hu:p{i}": NOW - DAY + i for i in range(trust.MAX_REMOVED)}  # none older than a month
+    out = pinning.noted(recent, "hu:new", NOW, NOW + 1)
+    assert len(out) == trust.MAX_REMOVED and out["hu:new"] == NOW and "hu:p0" not in out  # the oldest goes
+    again = pinning.noted(out, "hu:new", NOW - 5, NOW + 1)
+    assert again["hu:new"] == NOW  # a removal never lowers a noted time
 
 
 def test_the_owners_own_pin_is_never_removed_by_an_object() -> None:

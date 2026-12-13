@@ -86,6 +86,7 @@ class Pending:
     inviter_cred: str
     signed: int  # `iat` of the acceptance or `key-added`, for the removal's order
     expires: int
+    invited: int = 0  # `iat` of the invitation: a removal no earlier than it outdates the whole grant
 
 
 # --- the envelope -----------------------------------------------------------------------------
@@ -194,6 +195,8 @@ def owner_key(c: Checked, *, code: str, login_anchor: str, name: str, rp: str, o
     obj = c.obj
     if any(p.owner for p in state.pins):
         raise _refuse("owner-pinned", "this host has an owner's key; reset it at the terminal first")
+    if _pin_of(state, login_anchor) is not None:
+        raise _refuse("pinned", "this anchor is pinned already as a person; remove that pin first")
     signedobj.check_window(obj, now)
     if obj["anchor"] != login_anchor:
         raise _refuse("anchor", "not the anchor this host's own login runs as")
@@ -232,7 +235,7 @@ def acceptance(c: Checked, inv: Checked, host: Host) -> Pending:
     they know the code), within the invitation's time and no older than a removal. A host takes
     one acceptance per invitation: the caller refuses a second. The result is a pending pin."""
     _kind(c, "acceptance")
-    _kind(inv, "invitation")
+    invitation(inv, host)  # the invitation is checked here too: its signature, signer and scope
     obj, iv = c.obj, inv.obj
     st = host.state
     if obj["invitation"] != inv.digest:
@@ -252,7 +255,7 @@ def acceptance(c: Checked, inv: Checked, host: Host) -> Pending:
     signedobj.verify_ed25519(unb64u(iv["code_key"]), c.raw, unb64u(c.proofs["code_sig"]))
     return Pending(obj["signer"], key, tuple(iv["classes"]), tuple(iv["agents"]), tuple(iv["homes"]),
                    iv["until"], inv.digest, iv["signer"], iv["signer_key"], obj["iat"],
-                   iv["exp"] + PENDING_GRACE)
+                   iv["exp"] + PENDING_GRACE, iv["iat"])
 
 
 def confirm(p: Pending, host: Host) -> trust.State:
@@ -266,7 +269,9 @@ def confirm(p: Pending, host: Host) -> trust.State:
     if owner is None or not owner.owner or not owner.live(host.now) \
             or not any(k["cred"] == p.inviter_cred for k in owner.keys):
         raise _refuse("inviter", "the owner's key that signed the invitation is no longer pinned")
-    _not_removed(st, p.person, p.signed)
+    # every grant signed no later than a removal is refused (point 7), the invitation's too: a
+    # removal that came after the invitation and before the acceptance outdates both
+    _not_removed(st, p.person, min(p.signed, p.invited) if p.invited else p.signed)
     if _pin_of(st, p.person) is not None:
         raise _refuse("pinned", "this person is pinned already")
     _cred_free(st, p.key["cred"])
@@ -299,7 +304,9 @@ def key_added(c: Checked, host: Host) -> Pending:
 
 def confirm_key(p: Pending, host: Host) -> trust.State:
     """The owner's yes for a new key, after the check again: the pending key alive, the person's pin
-    still there and live, no removal since, a room for it. The pin counts as looked at now."""
+    still there and live, no removal since, a room for it. The pin keeps its last confirmation: only
+    `choirbus-trust renew`, which shows the whole pin, resets the 90 days (a console that gets a new key
+    signed must not stretch the window)."""
     st = host.state
     if host.now > p.expires:
         raise _refuse("expired", "the pending key has run out")
@@ -310,8 +317,7 @@ def confirm_key(p: Pending, host: Host) -> trust.State:
     _cred_free(st, p.key["cred"])
     if len(pin.keys) >= trust.MAX_KEYS:
         raise _refuse("keys", f"a person has at most {trust.MAX_KEYS} keys")
-    return _with(st, _replace(st, dataclasses.replace(pin, keys=(*pin.keys, dict(p.key)),
-                                                      confirmed=host.now)))
+    return _with(st, _replace(st, dataclasses.replace(pin, keys=(*pin.keys, dict(p.key)))))
 
 
 def key_removed(c: Checked, host: Host) -> trust.State:
@@ -355,8 +361,23 @@ def renewal(c: Checked, host: Host) -> trust.State:
 
 # --- point 7: removal acts at once ------------------------------------------------------------
 
-def _note(st: trust.State, anchor: str, iat: int) -> Mapping[str, int]:
-    return MappingProxyType({**st.removed, anchor: max(iat, st.removed.get(anchor, -1))})
+NOTE_KEEP = 30 * 24 * 3600  # a grant lives 7 days and waits 7 more: a note older than a month outdates none
+
+
+def noted(removed: Mapping[str, int], anchor: str, iat: int, now: int) -> Mapping[str, int]:
+    """The removal notes with this removal added (point 7). A removal always acts: when the notes would
+    pass what the file holds (`trust.MAX_REMOVED`), the notes older than a month go first, since every
+    grant they could outdate has run out, then the oldest."""
+    notes = {**removed, anchor: max(iat, removed.get(anchor, -1))}
+    if len(notes) > trust.MAX_REMOVED:
+        notes = {a: t for a, t in notes.items() if t >= now - NOTE_KEEP or a == anchor}
+    while len(notes) > trust.MAX_REMOVED:
+        del notes[min((a for a in notes if a != anchor), key=lambda a: notes[a])]
+    return MappingProxyType(notes)
+
+
+def _note(st: trust.State, anchor: str, iat: int, now: int) -> Mapping[str, int]:
+    return noted(st.removed, anchor, iat, now)
 
 
 def removal(c: Checked, host: Host) -> trust.State:
@@ -381,7 +402,7 @@ def removal(c: Checked, host: Host) -> trust.State:
                 raise _refuse("target", "no such key is pinned for this person")
             pins = tuple(p for p in st.pins if p.anchor != anchor) if not keys else _replace(
                 st, dataclasses.replace(pin, keys=keys))
-    return _with(st, pins, removed=_note(st, anchor, obj["iat"]))
+    return _with(st, pins, removed=_note(st, anchor, obj["iat"], host.now))
 
 
 def withdrawal(c: Checked, host: Host) -> trust.State:
@@ -394,7 +415,7 @@ def withdrawal(c: Checked, host: Host) -> trust.State:
     if pin.owner:
         raise _refuse("person", "the owner's own pin is removed at the terminal")
     return _with(host.state, tuple(p for p in host.state.pins if p.anchor != pin.anchor),
-                 removed=_note(host.state, pin.anchor, obj["iat"]))
+                 removed=_note(host.state, pin.anchor, obj["iat"], host.now))
 
 
 def drop_pending(pending: tuple[Pending, ...], anchor: str) -> tuple[Pending, ...]:

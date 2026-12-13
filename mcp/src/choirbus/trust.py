@@ -41,6 +41,7 @@ MARK = "trust.pinned"
 FILE_MAX = 256 * 1024
 MAX_KEYS = 8  # point 1: one to eight keys a pin
 MAX_PINS = 256
+MAX_REMOVED = 1024  # the removal notes the file holds (point 7)
 OWNER_CLASSES = ("approach", "effect", "host")
 
 _Check = signedobj.Check
@@ -121,7 +122,7 @@ UNPINNED = State()
 
 
 def _decode_removed(removed: Any) -> Mapping[str, int]:
-    if not isinstance(removed, dict) or len(removed) > MAX_PINS * 4:
+    if not isinstance(removed, dict) or len(removed) > MAX_REMOVED:
         raise signedobj.SignedObjectError("schema", "removed is a list of anchors with a time")
     for anchor, iat in removed.items():
         signedobj._str(128)(anchor)
