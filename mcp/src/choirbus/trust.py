@@ -120,6 +120,37 @@ class State:
 UNPINNED = State()
 
 
+def _decode_removed(removed: Any) -> Mapping[str, int]:
+    if not isinstance(removed, dict) or len(removed) > MAX_PINS * 4:
+        raise signedobj.SignedObjectError("schema", "removed is a list of anchors with a time")
+    for anchor, iat in removed.items():
+        signedobj._str(128)(anchor)
+        signedobj._int()(iat)
+    return MappingProxyType(dict(removed))
+
+
+def _decode_pin(p: Any) -> Pin:
+    signedobj._fit(p, _PIN)
+    creds = [k["cred"] for k in p["keys"]]
+    if len(set(creds)) != len(creds):
+        raise signedobj.SignedObjectError("schema", "a key twice for one person")
+    return Pin(p["anchor"], p["name"], p["owner"], tuple(p["keys"]), tuple(p["classes"]),
+               tuple(p["agents"]), tuple(p["homes"]), p["until"], p["confirmed"], p["invitation"])
+
+
+def _decode_pins(pins: Any) -> tuple[Pin, ...]:
+    if not isinstance(pins, list) or len(pins) > MAX_PINS:
+        raise signedobj.SignedObjectError("schema", f"at most {MAX_PINS} pins")
+    out = tuple(_decode_pin(p) for p in pins)
+    for what, values in (("a person pinned twice", [p.anchor for p in out]),
+                         ("a credential pinned for two people", [k["cred"] for p in out for k in p.keys])):
+        if len(set(values)) != len(values):
+            raise signedobj.SignedObjectError("schema", what)
+    if sum(1 for p in out if p.owner) > 1:
+        raise signedobj.SignedObjectError("schema", "more than one owner")
+    return out
+
+
 def _decode(raw: bytes) -> tuple[str, str, Mapping[str, int], tuple[Pin, ...]]:
     """(rp, origin, removed, pins) of the file's bytes; a SignedObjectError for anything else."""
     data = signedobj.loads(raw)
@@ -128,34 +159,7 @@ def _decode(raw: bytes) -> tuple[str, str, Mapping[str, int], tuple[Pin, ...]]:
         raise signedobj.SignedObjectError("schema", f"not a trust file of form {FORM}")
     signedobj._str(253, 0)(data["rp"])
     signedobj._str(256, 0)(data["origin"])
-    removed = data["removed"]
-    if not isinstance(removed, dict) or len(removed) > MAX_PINS * 4:
-        raise signedobj.SignedObjectError("schema", "removed is a list of anchors with a time")
-    for anchor, iat in removed.items():
-        signedobj._str(128)(anchor)
-        signedobj._int()(iat)
-    pins = data["pins"]
-    if not isinstance(pins, list) or len(pins) > MAX_PINS:
-        raise signedobj.SignedObjectError("schema", f"at most {MAX_PINS} pins")
-    out: list[Pin] = []
-    seen: set[str] = set()
-    for p in pins:
-        signedobj._fit(p, _PIN)
-        if p["anchor"] in seen:
-            raise signedobj.SignedObjectError("schema", "a person pinned twice")
-        seen.add(p["anchor"])
-        creds = [k["cred"] for k in p["keys"]]
-        if len(set(creds)) != len(creds):
-            raise signedobj.SignedObjectError("schema", "a key twice for one person")
-        out.append(Pin(p["anchor"], p["name"], p["owner"], tuple(p["keys"]), tuple(p["classes"]),
-                       tuple(p["agents"]), tuple(p["homes"]), p["until"], p["confirmed"],
-                       p["invitation"]))
-    creds_all = [k["cred"] for q in out for k in q.keys]
-    if len(set(creds_all)) != len(creds_all):
-        raise signedobj.SignedObjectError("schema", "a credential pinned for two people")
-    if sum(1 for q in out if q.owner) > 1:
-        raise signedobj.SignedObjectError("schema", "more than one owner")
-    return data["rp"], data["origin"], MappingProxyType(dict(removed)), tuple(out)
+    return data["rp"], data["origin"], _decode_removed(data["removed"]), _decode_pins(data["pins"])
 
 
 def encode_file(state: State) -> bytes:
