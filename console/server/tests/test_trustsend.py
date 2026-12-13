@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from console_server import auth, config, trustsend
+from console_server import answers, auth, config, trustsend
 from console_server.app import Console
 from console_server.nats_read import View
 
@@ -169,10 +169,15 @@ async def test_the_route_publishes_the_envelope_as_it_came_and_says_only_sent(
     assert "home dev side in by hu-dion: sent" in text and "owner-key" not in text
 
 
-async def test_a_refusal_by_nats_is_login_stale_and_no_connection_503_never_sent(
+async def test_a_refusal_by_nats_is_refused_or_login_stale_and_no_connection_503_never_sent(
         console, monkeypatch) -> None:
     _view, reader = wired(console, monkeypatch)
     reader.out = "refused"
+    # within the login's window: a real missing right, a new login would not help
+    assert await post(console, body()) == (403, {"state": "refused"})
+    # the window ran out between the check and the refusal: a fresh login settles it
+    calls = iter([True, False])
+    monkeypatch.setattr(answers, "login_fresh", lambda auth_time, now=None: next(calls, False))
     assert await post(console, body()) == (403, {"state": "login_stale", "login": "/login?fresh=1"})
     reader.out = "unavailable"
     assert await post(console, body()) == (503, {"state": "unavailable"})

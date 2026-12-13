@@ -463,10 +463,11 @@ class Console:
         lasts that long), twelve sends a minute per person (429). The anchor is the login's
         own record's, never the body's; the console reads no envelope and answers only
         `{"sent": true}`, with no NATS ack: whether the host takes the object is the host's
-        word (`choirbus-trust`). A publish NATS refuses is 403 `login_stale` (the carrier right ended with
-        the login's window, or none in that home: a fresh login settles the first), a
-        person outside the operators group 403 `not_operator`, no connection or a refusal that cannot be told apart 503. One INFO
-        line names home, side and anchor; never the envelope."""
+        word (`choirbus-trust`). A publish NATS refuses is 403 `login_stale` once the login's window is
+        over (the carrier right ended with it: a fresh login settles that), within it 403
+        `refused` (no right in that home: a login would not help); a person outside the
+        operators group gets 403 `not_operator`, no connection or a refusal that cannot be
+        told apart 503. One INFO line names home, side and anchor; never the envelope."""
         if not self._same_origin(headers):
             return self._trust_refused("cross_site", 403)
         person = self._operator(headers)
@@ -492,11 +493,13 @@ class Console:
         view = self._view(self._session_token(headers))
         sent = await view.trust_send(req)
         if sent == "refused":
-            # NATS says no: the carrier right ended with the login's window (the edge the
-            # freshness check above and the credential disagree on by a second), or the
-            # person has none in that home; a fresh login settles the first
-            return httpd.Response.json({"state": "login_stale", "login": FRESH_LOGIN},
-                                       status=403, headers=API_HEADERS)
+            # NATS says no. Past the login's window the carrier right ended with it: a fresh
+            # login settles that. Within it the person has no right in that home: a login
+            # would send them round in circles
+            if not answers.login_fresh(person.auth_time):
+                return httpd.Response.json({"state": "login_stale", "login": FRESH_LOGIN},
+                                           status=403, headers=API_HEADERS)
+            return self._trust_refused("refused", 403)
         if sent != "sent":
             return self._trust_refused("unavailable", 503)
         log.info("console trust: home %s side %s by %s: sent", req.home, req.side, view.anchor())

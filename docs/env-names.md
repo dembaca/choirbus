@@ -730,7 +730,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CONSOLE_STATS_STREAM` | `CB_CONSOLE_STATS_STREAM` | no | same | |
 | `CONSOLE_STATS_SUBJECT` | `CB_CONSOLE_STATS_SUBJECT` | no | same | |
 | `CB_CONSOLE_BUS_SUBJECT` | `CB_CONSOLE_BUS_SUBJECT` | no | same | new with #285 (RT-6.43 step 14): no old spelling; the bus's subject prefix for a person's answer, the login service's `CB_AUTH_SUBJECT_PREFIX`, default `bus` |
-| `CB_CONSOLE_TRUST_SUBJECT` | `CB_CONSOLE_TRUST_SUBJECT` | no | same | new with #817 slice 5 (RT-6.52 step 10b): no old spelling; the trust carrier's subject prefix for a person's signed object, the login service's `CB_AUTH_TRUST_PREFIX`, which it must equal (another one makes every send a `login_stale` refusal), default `trust` |
+| `CB_CONSOLE_TRUST_SUBJECT` | `CB_CONSOLE_TRUST_SUBJECT` | no | same | new with #817 slice 5 (RT-6.52 step 10b): no old spelling; the trust carrier's subject prefix for a person's signed object, the login service's `CB_AUTH_TRUST_PREFIX`, which it must equal (another one makes every send a `refused` one), default `trust` |
 | `CB_CONSOLE_NAME_PREFIXES` | `CB_CONSOLE_NAME_PREFIXES` | no | same, `fleet.py` | new with #467: no old spelling; the bot username prefixes the agent list strips |
 | `CONSOLE_TOKEN_ALGS` | `CB_CONSOLE_TOKEN_ALGS` | no | same | |
 | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | no | `console/server/src/console_server/config.py` | new with 0.110.0 (RT-6.48): no old spelling; served as `CB_LOGIN_ISSUER`; `https://` with a host, no user, query or fragment; never the console's own issuer, client or NATS address, no blank, backslash, control, format (a bidi mark, a zero-width space) or lone surrogate character in any served value |
