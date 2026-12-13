@@ -663,21 +663,6 @@ async def test_owed_receipts_are_kept_and_given_back_after_a_restart(chat, monke
     assert not f.exists()  # given: nothing is owed any more
 
 
-async def test_a_restarted_holder_still_counts_its_own_waits_as_a_receipt(chat, monkeypatch):
-    """#845: the ⏳ the old server set on a person's post counts for the new one too, so a holder
-    restarted in a long turn does not read silent over a receipt the bridge's history hides."""
-    monkeypatch.setattr(life, "ack_wait_sec", lambda: 0)
-    _hold()
-    life.turn(True)
-    await receipt.arrived(chat, _post(), ME, False)
-    await _settle()
-    receipt.reset()  # the server restarts
-    receipt.restore(chat, ME)
-    receipt._crown_owed.add(PID)  # the crown's post, as `arrived` marks it
-    assert not await receipt.silent_holder(chat, ME)
-    life.turn(False)
-
-
 async def test_a_restored_post_is_not_owed_twice_when_it_comes_again(chat):
     """#891: the read mark replays a post the old server did not hand over; it keeps its one
     receipt, no second ⏳."""

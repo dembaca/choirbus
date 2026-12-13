@@ -149,8 +149,6 @@ def restore(client: ChatPort, uid: str) -> None:
             # not busy: no turn of the old server runs on (a running one is `life.turn(True)` again)
             _owed.setdefault(f[0], (False, float(f[1])))
             _remember(f[0])
-            # its ⏳ or 👀 is the old server's own: the holder counts it as its receipt (#845)
-            _set_by_me.setdefault(f[0], float(f[1]))
 
 
 def _remember(pid: str) -> None:

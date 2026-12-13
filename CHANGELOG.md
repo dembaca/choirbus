@@ -63,7 +63,7 @@ directory membership alone.
 - A crown holder busy in a long turn no longer yields the crown over its own ⏳ (#845): a person's post that came during the
   turn got the holder's ⏳, but its server read the receipt back through the bridge's history, which shows no bot's
   reaction, so after `CB_ACK_WAIT_SEC` and one crown beat the holder claimed again behind the others and the crown moved by
-  the claim order. The server now counts the receipts it set itself (also across a restart, with the owed posts).
+  the claim order. The server now counts the receipts it set itself.
 - The testrig no longer counts a delivered frame as lost when the receiver read the post before the send's answer came back: the text match ignored the backticks the sender's server writes around `TASK`, so only the post id could match. It made the "told gone" step's baseline lose 1 to 3 frames of 100 now and then, and restart, stall and kill-client lose more (#875).
 
 - The reason of a crown move from a silent holder reads `silent` over NATS (#848): the presence card states `silent`
