@@ -246,3 +246,37 @@ func TestAVerifiedLoginWithNoSendRightIsNotChargedToTheSource(t *testing.T) {
 		t.Errorf("the source has %d tokens left of 30 after 20 refused sends: they were charged to it", n)
 	}
 }
+
+// The same for every refusal after the verified token and the person's bucket: a braked member (the brake is
+// read by enrolPerson, after the right) must not weigh on the console gateway's address either (the re-check
+// of #985/#987: sends 12 a minute at ten tokens a refusal would out-run the source's refill).
+func TestABrakedMembersRefusedSendsAreNotChargedToTheSource(t *testing.T) {
+	c, _ := trustLab(t)
+	setBrake(t, c.brake, "sub:sub-ann\n")
+	c.svc.limit = limited(Limit{Rate: 1, Burst: 30})
+	c.svc.senders = newSenders(Limit{})
+	host, now, tok := "198.51.100.11", time.Now(), c.sendTok("ann", nil)
+	for i := range DefaultSendBurst {
+		key := newHost()
+		srv, _ := nkeys.CreateServer()
+		pub, _ := key.PublicKey()
+		sig, _ := key.Sign([]byte("nonce-b"))
+		req, err := c.svc.request(serverRequest(t, srv, func(q *natsjwt.AuthorizationRequestClaims) {
+			q.ClientInformation.Nonce, q.ClientInformation.Host = "nonce-b", host
+			q.ConnectOptions.Nkey, q.ConnectOptions.Token = pub, tok
+			q.ConnectOptions.SignedNonce = base64.RawURLEncoding.EncodeToString(sig)
+		}), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err = c.svc.answer(ctx5(t), req, now); !errors.Is(err, ErrStopped) {
+			t.Fatalf("refusal %d: %v", i+1, err)
+		}
+	}
+	if !ownFault(chargedToPerson{ErrStopped}) || !errors.Is(chargedToPerson{ErrStopped}, ErrStopped) {
+		t.Error("a refusal after the person's bucket is charged to the source, or hides its own error")
+	}
+	if n := admits(c.svc.limit, host, now); n < 20 {
+		t.Errorf("the source has %d tokens left of 30 after %d braked sends: they were charged to it", n, DefaultSendBurst)
+	}
+}

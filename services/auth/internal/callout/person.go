@@ -731,14 +731,16 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 	// the right before anything is written (enrolPerson writes the directory entry)
 	tr, exp, err := s.trustRightOf(ctx, dir, id, now, now.Add(Lifetime).Unix(), true)
 	if err != nil {
-		return "", who, err
+		return "", who, chargedToPerson{err}
 	}
 	if len(tr.owned)+len(tr.member) == 0 {
 		return "", who, errNoSendRight
 	}
 	anchor, tok, err := s.enrolPerson(ctx, dir, id)
 	if err != nil {
-		return "", append(who, "anchor", anchor), err
+		// the brake, offline_access, a held name, an unbound anchor: all after the verified token and the
+		// person's bucket, so the person's to bear and never the console gateway's address's
+		return "", append(who, "anchor", anchor), chargedToPerson{err}
 	}
 	who = append(who, "path", "person-send", "anchor", anchor, "trust_owned", tr.owned, "trust_member", tr.member)
 	exp = min(exp, now.Add(SendCredentialLife).Unix())
@@ -764,11 +766,21 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 	return userJWT, who, nil
 }
 
-// errNoSendRight is what a verified login without the send-only right is refused with: ErrNotOperator
-// as before (the log says so), and not charged to the source (ownFault).
-var errNoSendRight = errors.Join(ErrNotOperator, errSenderRefused)
+// chargedToPerson marks a refusal of the send-only path that comes after the verified token and the
+// person's bucket: the error keeps its text and its identity (errors.Is, errors.As see through it), and
+// ownFault knows it, so the refusal weighs on the person's bucket and never on the source's (the console
+// gateway's one address, where ten requests a refusal would lock every operator's connect out).
+type chargedToPerson struct{ error }
 
-var errSenderRefused = errors.New("no right to send")
+func (c chargedToPerson) Unwrap() error { return c.error }
+
+func (chargedToPerson) Is(target error) bool { return target == errSenderRefused }
+
+var errSenderRefused = errors.New("charged to the person, not the source")
+
+// errNoSendRight is what a verified login without the send-only right is refused with: ErrNotOperator
+// as before (the log says so).
+var errNoSendRight error = chargedToPerson{ErrNotOperator}
 
 // senderPermissions: publish exactly the person's own trust subjects, subscribe to nothing.
 func senderPermissions(tr trustRight, tok string) jwt.Permissions {
