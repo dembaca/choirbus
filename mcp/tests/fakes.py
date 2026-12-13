@@ -765,3 +765,19 @@ if TYPE_CHECKING:
     def _fake_bus_is_a_bus_client(fake: FakeBus) -> BusClient:
         """What the entry points hold (compose.BusClient): both ports, one object."""
         return fake
+
+
+class NatsStub:
+    """A client of a NATS home: no Mattermost bots, a port that says where a NATS name is."""
+
+    def __init__(self, where):
+        self.where = where
+
+    async def bots_named(self, names):
+        return {}
+
+    async def is_member(self, channel_id, user_id):
+        return False
+
+    async def whereabouts(self, channel_id, name):
+        return self.where.get(name)

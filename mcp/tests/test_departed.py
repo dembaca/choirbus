@@ -499,20 +499,7 @@ async def test_a_member_beyond_the_first_page_of_a_big_channel_is_reachable(bus)
     assert (await departed.unreachable(bus.client, "TASK @agent-w", "agent-me", PROJ))[0] == []
 
 
-class NatsStub:
-    """A client of a NATS home: no Mattermost bots, a port that says where a NATS name is."""
-
-    def __init__(self, where):
-        self.where = where
-
-    async def bots_named(self, names):
-        return {}
-
-    async def is_member(self, channel_id, user_id):
-        return False
-
-    async def whereabouts(self, channel_id, name):
-        return self.where.get(name)
+from fakes import NatsStub  # noqa: E402,F401
 
 
 async def test_a_nats_name_here_counts_as_present_and_one_elsewhere_is_not_here():

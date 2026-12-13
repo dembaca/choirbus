@@ -12,8 +12,7 @@ import types
 from typing import Any
 
 import pytest
-from fakes import WORK, FakeBus
-from test_departed import NatsStub
+from fakes import WORK, FakeBus, NatsStub
 from test_nats_port import ME, make
 from test_planb_piece11 import _reads, _settle
 
