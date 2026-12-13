@@ -2,14 +2,14 @@
 
 Post props, custom status and crown, unread counters and the profile the
 registrar wrote are Mattermost's. Only the modules in ALLOWED read or write
-them, and only client.py talks HTTP (and release.py, which reads the
-bridge's release record when CB_RECORDS_URL is set: RT-6.30); the rest of
-the server gets bus types
-(model.py), a post as a Post that client.post_of built.
+them (client.py, the Mattermost adapter, is gone since 0.118.0, ADR-032: what is
+left is the NATS port and the pure readers in mmjson.py); only records.py and
+release.py talk HTTP, to the console's records (CB_RECORDS_URL: RT-6.30); the rest
+of the server gets bus types (model.py), a post as a Post that mmjson.post_of built.
 
 The modules in PORT_MODULES talk to the chat through port.ChatPort only: they
-never import client.py, and every member they use on it is the port's.
-client.MattermostAdapter implements the port, and what the port gives back is
+never import client.py (gone: a module that names it fails here), and every member they use on it is the port's.
+nats_port.NatsPort implements the port, and what the port gives back is
 a bus type, never Mattermost's JSON. The tests' FakeChat (fakes.py) has every
 port member and nothing else, each with the port's signature.
 """
@@ -113,7 +113,7 @@ def post_key_reads(source: str) -> list[str]:
 
 
 # The envelope of Mattermost's WebSocket frames, as a read: only its event
-# source (mattermost_ws.py) reads a frame; the inbox gets events (events.py).
+# source (nats_port.py and the tests' own socket double) reads a frame; the inbox gets events (events.py).
 FRAME_KEYS = {"data", "broadcast"}
 FRAME_KEYS_ALLOWED = {
     "hookapi.py": "the hook API's own request body (an upload's bytes), no frame",
@@ -197,10 +197,6 @@ def _port_members(module: str = "port.py", name: str = "ChatPort") -> set[str]:
     tree = ast.parse((SRC / module).read_text())
     port = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name)
     return {n.name for n in port.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-
-
-def _registration_members() -> set[str]:
-    return _port_members("registration.py", "RegistrationPort")
 
 
 def test_port_modules_do_not_import_the_adapter():
@@ -355,8 +351,8 @@ def test_the_symbols_guard_sees_an_import():
     assert not reaches_symbols_through_a2a("x = a2a.symbol(Mark.CROWN)\n")
 
 
-# Helpers that moved out of client.py, by their new home: the homes import no
-# client.py, and client.py re-exports each, so client.X is the moved X.
+# Helpers that moved out of client.py (deleted in stage 3 of B2b-4), by their new home:
+# the homes import no client.py.
 MOVED_HELPERS = {
     "ids": ("InvalidId", "mm_id", "mm_name"),
     "config": ("env",),

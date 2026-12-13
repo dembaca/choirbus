@@ -10,7 +10,7 @@ Who decides: the MCP server itself, at its start once its NATS bus runs (`server
 and when `session_start` is called first (`decide` there), inside a corral sandbox too.
 
 The decision is taken once and kept. What still takes the old path fails with `reason()`'s text
-(client.MattermostAdapter._auth_headers). The module goes with #831.
+(the NATS port's Mattermost-only calls). The module goes with #831.
 """
 
 from __future__ import annotations

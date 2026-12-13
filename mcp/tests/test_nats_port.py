@@ -994,7 +994,7 @@ async def test_a_persons_mattermost_event_is_dropped_while_no_channel_can_be_tol
 
 class _SlowChat:
     """A source with a stream per connection whose close takes a while (the socket's close
-    handshake, up to CLOSE_SEC) and touches only its own connection, as mattermost_ws's."""
+    handshake, up to CLOSE_SEC) and touches only its own connection."""
 
     def __init__(self) -> None:
         self.conn, self.connected = 0, False

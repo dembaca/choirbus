@@ -770,14 +770,14 @@ if TYPE_CHECKING:
 class NatsStub:
     """A client of a NATS home: no Mattermost bots, a port that says where a NATS name is."""
 
-    def __init__(self, where):
+    def __init__(self, where: Mapping[str, str | None]) -> None:
         self.where = where
 
-    async def bots_named(self, names):
+    async def bots_named(self, names: Any) -> dict[str, Any]:
         return {}
 
-    async def is_member(self, channel_id, user_id):
+    async def is_member(self, channel_id: str, user_id: str) -> bool:
         return False
 
-    async def whereabouts(self, channel_id, name):
+    async def whereabouts(self, channel_id: str, name: str) -> str | None:
         return self.where.get(name)

@@ -1077,8 +1077,7 @@ def test_every_post_of_the_server_is_counted():
     from pathlib import Path
 
     src = Path(stats.__file__).parent
-    skip = {"client.py", "port.py", "nats_port.py", "natsbus.py", "compose.py", "login.py", "stats.py",
-            "mattermost_ws.py"}
+    skip = {"port.py", "nats_port.py", "natsbus.py", "compose.py", "login.py", "stats.py"}
     missing = []
     for f in sorted(src.glob("*.py")):
         if f.name in skip:
