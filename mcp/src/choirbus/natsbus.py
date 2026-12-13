@@ -4159,17 +4159,6 @@ class NatsBus:
             self._last_gap_reconnect = time.monotonic()
             self._wake.set()
 
-    def planb_pieces(self, channel: str) -> frozenset[int]:
-        """The plan B pieces switched on for one of this bus's channels (RT-6.39 step 5)."""
-        if channel not in self.channels:
-            return frozenset()
-        got = self._planb.get(channel)
-        if got is None and not self._synced:
-            got = self._planb_prev.get(channel)  # the replay has not reached this channel yet (#244)
-        if got is None or self._iat() - got[1] >= PLANB_STALE_SEC:  # server time, carried on by the monotonic clock
-            return frozenset()  # off is fail-safe: a record no credential renewed is no longer read
-        return got[2]
-
     def planb_held(self, channel: str) -> frozenset[int]:
         """The pieces of the plan B record this bus holds for `channel`, stale or not (plan B
         piece 10, RT-6.13 step 7): a piece in a record that went stale is not known off."""
