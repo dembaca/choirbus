@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,5 +138,45 @@ func TestTheTrustStreamIsMadeAndAnUnsafeOneRefused(t *testing.T) {
 	<-done
 	if !m.TrustOn() {
 		t.Error("the carrier is off with a safe TRUST")
+	}
+}
+
+// The warning of #956's re-check: over three quarters of the stream's size a login says so, once
+// in the throttle window, and below it nothing.
+func TestAFullTrustStreamIsSaidAtALogin(t *testing.T) {
+	nc := embedded(t)
+	var logs strings.Builder
+	m, err := New(nc, Config{Bus: "bus", Presence: "presence", TrustMaxBytes: 20000,
+		Log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := m.EnsureTrust(ctx); err != nil {
+		t.Fatal(err)
+	}
+	js, _ := nc.JetStream()
+	m.warnTrustFill(ctx)
+	if strings.Contains(logs.String(), "three quarters") {
+		t.Fatalf("a warning for an empty stream: %s", logs.String())
+	}
+	body := []byte(strings.Repeat("x", 1000))
+	for i := range 16 { // 16 KB of 20 KB
+		if err := nc.Publish("trust.home.ann~k", append(body, byte(i))); err != nil { // no_ack: no PubAck
+			t.Fatal(err)
+		}
+	}
+	nc.Flush()
+	for range 50 { // the stream has stored them
+		if si, err := js.StreamInfo(TrustStream); err == nil && si.State.Bytes > 15000 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	m.warnTrustFill(ctx)
+	m.warnTrustFill(ctx)
+	if n := strings.Count(logs.String(), "over three quarters full"); n != 1 {
+		t.Fatalf("%d warnings for a stream at 80 %%, want one: %s", n, logs.String())
 	}
 }

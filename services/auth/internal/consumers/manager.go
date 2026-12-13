@@ -136,6 +136,8 @@ type Manager struct {
 	// goals consumer.
 	noTrust  atomic.Bool
 	trustLog softLog
+	// trustFullLog throttles warnTrustFill's line.
+	trustFullLog softLog
 }
 
 type agentLock struct {
@@ -806,6 +808,9 @@ func (r *reconcile) ensureOthers(ctx context.Context) (bool, error) {
 					err := m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
 					if v := verifiedOf(ctx); v != nil {
 						v.Trust = err == nil
+					}
+					if err == nil {
+						m.warnTrustFill(ctx)
 					}
 					return err
 				})
