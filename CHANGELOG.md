@@ -5,6 +5,8 @@ before 0.5.0 are described in the git history.
 
 ## 0.119.0
 
+Needs: an install that skipped 0.118.0 needs the nats publish rights of the login service, see the operator guide.
+
 **The turn-end IDLE request is rarer and shorter (#869).** The server asks for an `IDLE` at most once per `CB_IDLE_ASK_SEC` (default 1800 s, `0` for no interval) and not at all when the agent posted only plain replies in threads since its last one; the text is one short paragraph. OpenCode and pi follow through the same server rule; Claude Code's Stop hook still blocks (it cannot add a hint without blocking), now seldom. Codex, Cursor and Vibe have no turn hook. `BYE` is not touched. A server older than 0.119.0 answers 404 to the hook's new `POST /v1/idle-asked`, which the hook ignores.
 
 **The home in a join URL is only a default (#814).** `choirbus join` says in its summary and its confirmation line that
