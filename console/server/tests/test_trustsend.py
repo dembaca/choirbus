@@ -1,6 +1,6 @@
 """A person's signed object over the trust carrier (RT-6.52 step 6, ADR-024, #817 slice 5):
 the request's decoder, the carrier subject, the per-person bound and the route
-`POST /api/trust/send` with its checks. The envelope is never read here."""
+`POST /v1/trust/send` with its checks. The envelope is never read here."""
 from __future__ import annotations
 
 import asyncio
@@ -107,7 +107,7 @@ async def post(console: Console, doc: bytes | dict[str, Any], *, origin: str | N
                method: str = "POST") -> tuple[int, dict[str, Any]]:
     raw = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
     reader, writer = await asyncio.open_connection("127.0.0.1", console._http.bound_port)
-    head = f"{method} /api/trust/send HTTP/1.1\r\nHost: x\r\nContent-Type: {ctype}\r\n"
+    head = f"{method} /v1/trust/send HTTP/1.1\r\nHost: x\r\nContent-Type: {ctype}\r\n"
     head += f"Content-Length: {len(raw)}\r\n" if method == "POST" else ""
     head += f"Origin: {origin}\r\n" if origin else ""
     head += f"Sec-Fetch-Site: {site}\r\n" if site else ""
@@ -140,10 +140,10 @@ async def test_the_route_refuses_before_it_publishes(console, monkeypatch) -> No
     assert (await post(console, body(), site="cross-site"))[0] == 403
     assert (await post(console, body(), ctype="text/plain"))[0] == 415
     assert (await post(console, body(envelope="x" * 9000)))[0] == 413
-    assert (await post(console, b"x" * 9000))[0] == 413
+    assert (await post(console, b"x" * (trustsend.REQUEST_MAX + 1)))[0] == 413
     status, doc = await post(console, {"home": "dev"})
     assert status == 400 and doc["state"] == "body"
-    stale = auth.Operator(operator=False, username="dion", display="Dion", groups=(), sub="s-1",
+    stale = auth.Operator(operator=True, username="dion", display="Dion", groups=(), sub="s-1",
                           auth_time=time.time() - 601)
     monkeypatch.setattr(console, "_operator", lambda headers: stale)
     status, doc = await post(console, body())
@@ -169,10 +169,11 @@ async def test_the_route_publishes_the_envelope_as_it_came_and_says_only_sent(
     assert "home dev side in by hu-dion: sent" in text and "owner-key" not in text
 
 
-async def test_a_refusal_by_nats_is_403_and_no_connection_503_never_sent(console, monkeypatch) -> None:
+async def test_a_refusal_by_nats_is_login_stale_and_no_connection_503_never_sent(
+        console, monkeypatch) -> None:
     _view, reader = wired(console, monkeypatch)
     reader.out = "refused"
-    assert await post(console, body()) == (403, {"state": "refused"})
+    assert await post(console, body()) == (403, {"state": "login_stale", "login": "/login?fresh=1"})
     reader.out = "unavailable"
     assert await post(console, body()) == (503, {"state": "unavailable"})
     assert reader.sent == []
@@ -184,3 +185,28 @@ async def test_a_person_may_send_twelve_a_minute(console, monkeypatch) -> None:
         assert (await post(console, body()))[0] == 200
     assert (await post(console, body()))[0] == 429
     assert len(reader.sent) == 12
+
+
+async def test_a_person_outside_the_operators_is_not_operator_before_any_other_check(
+        console, monkeypatch) -> None:
+    """403 `not_operator`, not 503: before the content type, the body and the rate bound, so
+    the twelve sends are not spent and nothing is published."""
+    _view, reader = wired(console, monkeypatch)
+    other = auth.Operator(operator=False, username="dion", display="Dion", groups=(), sub="s-1",
+                          auth_time=time.time())
+    monkeypatch.setattr(console, "_operator", lambda headers: other)
+    for _ in range(14):
+        assert await post(console, body(), ctype="text/plain") == (403, {"state": "not_operator"})
+    assert reader.sent == []
+
+
+async def test_a_full_8_kib_envelope_passes_the_real_server_and_one_above_is_413(
+        console, monkeypatch) -> None:
+    """The listener's own 4 KiB cap for a POST gives way to this path's (httpd.post_limits):
+    the biggest legal request, the envelope's escapes included, reaches the handler."""
+    _view, reader = wired(console, monkeypatch)
+    big = "\n" * 4096 + "x" * 4096      # 8192 bytes, 4096 of them escaped to two in the JSON
+    status, doc = await post(console, body(envelope=big))
+    assert (status, doc) == (200, {"sent": True}) and len(reader.sent[0].envelope) == 8192
+    assert (await post(console, body(envelope="x" * 8193)))[0] == 413
+    assert (await post(console, b" " * (trustsend.REQUEST_MAX + 1)))[0] == 413

@@ -197,6 +197,7 @@ class Console:
             self._discovery = asyncio.create_task(self._discover_loop(finder),
                                                  name="console-discovery")
         self._http = httpd.Httpd(handler=self.handle,
+                                 post_limits={trustsend.PATH: trustsend.REQUEST_MAX},
                                  host=self.settings.listen_host,
                                  port=self.settings.listen_port)
         await self._http.start()
@@ -453,23 +454,26 @@ class Console:
 
     async def _trust_send(self, query: dict[str, str],
                           headers: dict[str, str]) -> httpd.Response:
-        """`POST /api/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's signed
+        """`POST /v1/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's signed
         object, published as it came under that person's own NATS credential on
         `<trust>.<home>.<anchor>` (`side` owner) or `<trust>.in.<home>.<anchor>` (`side` in).
-        The page's own fetch only (403), a session (401), JSON of at most 8.5 KiB (415, 413,
+        The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
         400), an envelope of at most 8 KiB (413, nothing published), a Keycloak login of at
         most 10 minutes (403 `login_stale`, with the path of a fresh login: the carrier right
         lasts that long), twelve sends a minute per person (429). The anchor is the login's
         own record's, never the body's; the console reads no envelope and answers only
         `{"sent": true}`, with no NATS ack: whether the host takes the object is the host's
-        word (`choirbus-trust`). A publish NATS refuses is 403 `refused` (no right in that
-        home for that side), no connection or a refusal that cannot be told apart 503. One INFO
+        word (`choirbus-trust`). A publish NATS refuses is 403 `login_stale` (the carrier right ended with
+        the login's window, or none in that home: a fresh login settles the first), a
+        person outside the operators group 403 `not_operator`, no connection or a refusal that cannot be told apart 503. One INFO
         line names home, side and anchor; never the envelope."""
         if not self._same_origin(headers):
             return self._trust_refused("cross_site", 403)
         person = self._operator(headers)
         if person is None:
             return _unauthorized()
+        if not person.operator:
+            return self._trust_refused("not_operator", 403)
         if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             return self._trust_refused("media_type", 415)
         raw = headers.get(":body", "").encode("latin-1")
@@ -488,7 +492,11 @@ class Console:
         view = self._view(self._session_token(headers))
         sent = await view.trust_send(req)
         if sent == "refused":
-            return self._trust_refused("refused", 403)
+            # NATS says no: the carrier right ended with the login's window (the edge the
+            # freshness check above and the credential disagree on by a second), or the
+            # person has none in that home; a fresh login settles the first
+            return httpd.Response.json({"state": "login_stale", "login": FRESH_LOGIN},
+                                       status=403, headers=API_HEADERS)
         if sent != "sent":
             return self._trust_refused("unavailable", 503)
         log.info("console trust: home %s side %s by %s: sent", req.home, req.side, view.anchor())

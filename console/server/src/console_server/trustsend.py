@@ -1,6 +1,6 @@
 """A person's signed object to a home's host over the trust carrier (RT-6.52 step 6, ADR-024,
 #817 slice 5): the browser posts ``{"home":"<home>","side":"owner"|"in","envelope":"<text>"}``
-to ``POST /api/trust/send``; the server publishes the envelope as it came on
+to ``POST /v1/trust/send``; the server publishes the envelope as it came on
 ``<trust>.<home>.<anchor>`` (side ``owner``) or ``<trust>.in.<home>.<anchor>`` (side ``in``)
 with the person's own NATS credential. The anchor comes from the login's own record, never
 from the browser; the console reads no envelope and signs nothing: the host checks every
@@ -17,9 +17,9 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
-PATH = "/api/trust/send"
+PATH = "/v1/trust/send"
 ENVELOPE_MAX = 8192          # bytes: the person's payload limit and the stream's max_msg_size
-REQUEST_MAX = ENVELOPE_MAX + 512   # the JSON around the envelope, with room for its escapes
+REQUEST_MAX = 2 * ENVELOPE_MAX + 512   # the JSON around the envelope: every quote or newline in it is two bytes
 PER_MINUTE = 12              # sends per person in RATE_WINDOW_SEC
 RATE_WINDOW_SEC = 60.0
 PEOPLE_MAX = 1024            # people whose times are kept (a flood clears, never grows)
