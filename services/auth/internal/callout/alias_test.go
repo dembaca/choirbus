@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -457,6 +458,10 @@ func TestTheScanEndsOnAnEmptyStream(t *testing.T) {
 	}
 }
 
+// burstLoginBudget is how long a login of the fifty may take, measured by the
+// client: the test's margin, not the callout timeout (see the test).
+const burstLoginBudget = 2 * DefaultTimeout
+
 // TestFiftyConcurrentLoginsAllGetTheirCredential: fcae45's whole read, 2 — the
 // lock and the scan must not serialize a reconnect burst past the callout
 // timeout; every login gets its credential (with or without an alias). The
@@ -464,6 +469,22 @@ func TestTheScanEndsOnAnEmptyStream(t *testing.T) {
 // so fifty distinct NATS names — not one name fifty times; the uniqueness of
 // the names they got is what the concurrent-issuance test proves, this one
 // counts how many carry a name at all.
+//
+// What the test times is the client's whole login: the wait for one of the
+// MaxPending slots (fifty over 32), the service's own work, and the client's
+// connect. The service's own deadline is the callout timeout from the moment
+// it takes the request and never past the server's expiry, so the whole is
+// not bounded by that timeout and must not be asserted against it (#910): on a
+// CI runner, under -race and on one or two cores, ten of fifty took 1.51–1.65 s
+// against 1.5 s. Measured at GOMAXPROCS=1 with -race the burst's time goes to
+// JetStream's file store (a consumer's meta file is written and renamed once
+// per consumer create, one at a time inside the server): the consumers'
+// reconcile took up to 0.5 s and the alias's scan and publish up to 0.4 s of
+// the 1.4 s worst login, the slot wait up to 0.8 s; the CPU profile is idle in
+// file syscalls, not in this service's code. burstLoginBudget is the test's
+// own margin, twice the timeout: far below what a lock that serializes the
+// burst (fifty scans one after another) would cost, so that regression still
+// fails here, as does the alias count below.
 func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	l := newLabCfg(t, nil, 0, nil)
 	adm, _ := l.admin()
@@ -490,6 +511,8 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	l.noSettle = true
 	l.chat.Channels["bob"] = []string{"home"}
 	var wg sync.WaitGroup
+	var durMu sync.Mutex
+	var durs []time.Duration
 	errs := make(chan error, 100)
 	for i := 0; i < 50; i++ {
 		wg.Add(1)
@@ -500,12 +523,19 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 				errs <- err
 				return
 			}
-			if took := time.Since(start); took > 1500*time.Millisecond {
-				errs <- fmt.Errorf("a login took %s, over the 1500 ms callout timeout", took)
+			took := time.Since(start)
+			durMu.Lock()
+			durs = append(durs, took)
+			durMu.Unlock()
+			if took > burstLoginBudget {
+				errs <- fmt.Errorf("a login took %s, over the burst budget of %s", took, burstLoginBudget)
 			}
 		}()
 	}
 	wg.Wait()
+	sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
+	t.Logf("fifty logins at once, client side: min %s, median %s, p90 %s, max %s",
+		durs[0], durs[len(durs)/2], durs[len(durs)*9/10], durs[len(durs)-1])
 	l.settle()
 	close(errs)
 	for err := range errs {

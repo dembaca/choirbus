@@ -92,8 +92,6 @@ async def test_a_move_by_the_claim_order_posts_one_line_and_tells_the_new_holder
     assert len(_moved(posts)) == 1 and len(told) == 1  # once
 
 
-@pytest.mark.xfail(strict=True, reason="#848: over NATS the presence card has no silent state, so "
-                   "a move from a silent holder reads as 'claim order' (the Mattermost status told it)")
 async def test_the_crown_beat_tells_a_move_too(w: World, told: list[dict[str, Any]],
                                               monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 5 (the checks on every crown beat), point 2: the beat that first sees the view
@@ -101,7 +99,11 @@ async def test_the_crown_beat_tells_a_move_too(w: World, told: list[dict[str, An
     posts = _posts(monkeypatch, w.port)
     await _two(w, me_first=False)
     await w.tick()
-    bot(w.inner, BOT_A, "agent-a", 2000, tag=TAG[NAME_A], state="silent · no sign since 10:00Z")
+    bot(w.inner, BOT_A, "agent-a", 2000, tag=TAG[NAME_A])
+    # over NATS the presence card states the silence (#848): no status text does
+    silent = natsbus.PresenceCard(silent=int(time.time()) - 60)
+    monkeypatch.setattr(w.fake, "card_of", lambda n: silent if n == NAME_A else natsbus.PresenceCard(),
+                        raising=False)
     w.fake.claims[HOME][NAME_A] = (50, w.fake.server_now)
     await lease.nats_beat(w.port)  # type: ignore[arg-type]
     assert [p["message"] for p in _moved(posts)] == [f"{CROWN} moved from {NAME_A} to {NAME_ME}: silent"]

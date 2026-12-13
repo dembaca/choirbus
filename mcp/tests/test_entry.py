@@ -30,7 +30,9 @@ def test_the_console_script_and_python_m_start_the_entry_point():
     # The name before the rename to Choirbus (#356) went in 0.113.0: an MCP configuration written by
     # hand names choirbus-mcp.
     # `choirbus join` is the person's command at the host's terminal (ADR-028, RT-6.51).
-    assert scripts == {"choirbus-mcp": "choirbus.entry:main", "choirbus": "choirbus.joincmd:main"}
+    # `choirbus-trust` is the person's command for the host's pins (ADR-024 point 2, RT-6.52).
+    assert scripts == {"choirbus-mcp": "choirbus.entry:main", "choirbus": "choirbus.joincmd:main",
+                       "choirbus-trust": "choirbus.trustcmd:main"}
     main = (SRC / "__main__.py").read_text()
     assert "from .entry import main" in main
 

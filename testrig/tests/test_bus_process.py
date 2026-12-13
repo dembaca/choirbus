@@ -369,6 +369,22 @@ def test_the_longest_registered_text_wins_over_a_shorter_prefix():
     assert _match_seq({"id": "x", "message": "bus-run 1\n\n_(shortened)_"}, {}, by_text) == 1
 
 
+def test_a_post_that_overtakes_its_sends_answer_is_matched_by_its_text_with_the_kind_in_backticks():
+    """#875: the roster run sends `TASK @a @b bus-run N` and the sender's server writes the bus word
+    in backticks (`TASK`). The receiver can read the post before the send's answer registers its id,
+    and then only the text can match it: a text that never matched counted that frame as lost (1 of
+    100 in the baseline, now and then). A longer seq must not map to a shorter one either."""
+    from bus_testrig.bus import _arrivals, _match_seq
+
+    sent = {f"TASK @agent-r @agent-q bus-run {n}": n for n in (5, 52, 520)}
+    delivered = "`TASK` @agent-r @agent-q bus-run 52"
+    assert _match_seq({"id": "n1:agents:105", "message": delivered}, {}, sent) == 52
+    assert _match_seq({"id": "n1:agents:7", "message": "`TASK` @agent-r @agent-q bus-run 5"}, {}, sent) == 5
+    assert _match_seq({"id": "x", "message": "`TASK` @agent-r @agent-q bus-run 9"}, {}, sent) is None
+    events = [{"kind": "mention", "post": {"id": "n1:agents:105", "message": delivered}}]
+    assert _arrivals(events, {}, sent) == [52]
+
+
 @skip_no_bus
 async def test_the_server_environment_carries_no_proxy(monkeypatch):
     """Follow-up review point 4: the stub and the proxy are loopback, and the

@@ -43,9 +43,9 @@ def test_both_names_agreeing_pass_with_one_warning_each_that_the_old_can_go(tmp_
               {"CB_MM_CHAT_URL": "https://a", "MM_CHAT_URL": "https://a", "MATTERMOST_URL": "https://a"}, tmp_path)
     assert r.returncode == 0 and r.stdout.strip() == "new=https://a old=https://a"
     assert r.stderr.splitlines() == [
-        "mm-bus: MM_CHAT_URL is no longer read since 0.106.0 and holds the same value as CB_MM_CHAT_URL:"
+        "choirbus: MM_CHAT_URL is no longer read since 0.106.0 and holds the same value as CB_MM_CHAT_URL:"
         " remove MM_CHAT_URL",
-        "mm-bus: MATTERMOST_URL is no longer read since 0.106.0 and holds the same value as CB_MM_CHAT_URL:"
+        "choirbus: MATTERMOST_URL is no longer read since 0.106.0 and holds the same value as CB_MM_CHAT_URL:"
         " remove MATTERMOST_URL"]
 
 
@@ -366,7 +366,7 @@ def test_the_keys_under_both_names_equal_say_the_old_can_go(tmp_path):
     r = _bash(SIGNERS, {"CB_RECORD_SIGNERS": "kid.key", "MM_REGISTRAR_KEYS": "kid.key"}, tmp_path)
     assert r.returncode == 0 and r.stdout.strip() == "ran new=kid.key"
     assert r.stderr.splitlines() == [
-        "mm-bus: MM_REGISTRAR_KEYS is no longer read since 0.114.0 and holds the same value as CB_RECORD_SIGNERS:"
+        "choirbus: MM_REGISTRAR_KEYS is no longer read since 0.114.0 and holds the same value as CB_RECORD_SIGNERS:"
         " remove MM_REGISTRAR_KEYS"]
 
 

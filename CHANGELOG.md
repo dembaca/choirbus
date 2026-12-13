@@ -5,6 +5,40 @@ before 0.5.0 are described in the git history.
 
 ## 0.119.0
 
+**The home in a join URL is only a default (#814).** `choirbus join` says in its summary and its confirmation line that
+the URL's home is a default for checkouts that name none, and a URL without a home stays valid. A project names its
+own home in `CB_AGENT_HOMES` in its settings (`docs/join.md`, "A second home on this host") and needs no new join;
+the console's "Add agent" drawer shows that line for each own home next to the join URL. The join file's console,
+owner and fingerprint stay host-wide and no project setting reaches them; the login service still grants a home by
+directory membership alone.
+
+### Added
+
+- **A member sees the homes she belongs to** (#927, the first part): `GET /v1/homes` has a `member` list (name, owner's
+  `sub` and state of each home she is a member of and neither owns nor is offered; read-only, nothing else of the record,
+  the owner's name alone in `names`), and the console's Homes page shows it under "Homes you belong to". The
+  Administration tab is shown to the operators only (it has no action). Her own agents follow once the source is decided.
+- **Trusted people by invitation, slice 1 of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the signed
+  objects' encoding and the checks of their signatures (`signedobj.py`: canonical bytes, a strict reader of the eight
+  kinds, a passkey's assertion, the code key and the owner-key's MAC) with the shared vectors in
+  `tests/vectors/signed-approval.json`. Nothing calls them yet: no host pins a key and behaviour is unchanged.
+- **Trusted people by invitation, slice 2 of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the host's pin
+  store and its gate. A host with `trust.json` or its mark `trust.pinned` in `~/.config/choirbus/` trusts its pins
+  alone (not `CB_TRUSTED_HUMANS`, not the login service's list), refuses every unsigned approval of an ask and every
+  unsigned permission verdict, and trusts nobody when the file cannot be read; `bus_info.trust` and the start's line
+  show it; the person's command `choirbus-trust list|reset` runs at the host's terminal. `choirbus-trust init` refuses
+  until the console's pages exist (0.120.0), so no host pins and every host runs as before.
+- **Trusted people by invitation, slice 3a of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the host's checks of
+  the signed objects (`pinning.py`): the envelope, the owner's first key, invitation, acceptance, the owner's confirmation,
+  another device, a lost key, renewal, removal and withdrawal, with the order rule (a removal outdates every grant signed
+  no later than it) and the terms of 90 days. Pure functions that nothing calls yet; `trust.json` also holds the pinned
+  console's origin and relying party and the notes of removals.
+- **Trusted people by invitation, slice 3b of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the person's
+  commands at the host's terminal: `choirbus-trust receive <file>...` (judges envelopes of signed objects, keeps an
+  invitation, an acceptance and a new key for the owner, applies a renewal, a removal and a withdrawal at once),
+  `confirm` (the owner's yes to what waits, read again from the signed objects), `renew` and `remove`. Nothing brings an
+  envelope to a host before the console's pages (0.120.0), and `init` still refuses, so no host pins.
+
 ### Changed
 
 - **Receipts: an edit that newly names an agent, a receipt across a restart and a turn that never ends** (#892,
@@ -14,6 +48,34 @@ before 0.5.0 are described in the git history.
   loses them; and when the Stop hook never ran and the agent shows no sign for 10 minutes, the heartbeat takes
   up the posts that came during that turn, so they get their 👀 and not only the ⏳. A new state kind
   (`receipts`) that the sweep removes with the bot's other files.
+
+- The testrig's `coord-run` fails when any hard stop of the crown holder is not taken over within its deadline, not only when none is (#822, ADR-014 phase 4): 4 take-overs of 5 stops was a green CI step. The 30 s target at p95 stays a reported number.
+
+- Tests after 0.118.0 (#908): the assertions that the fake Mattermost chat was never called (it is no longer given to the port, so they held always) are gone; a case with the code `not_this_channel` and an unrelated text, and one with a forged copy from a bot that is not the record's, pin what they claimed. A post naming a Mattermost channel id that is none of the session's NATS channels (a guest's id is known to no session) is refused with a text that says so instead of "does not run over NATS".
+
+- A full ask card in non-ASCII text no longer loses all four of its texts when the record is too big: the newest ask drops its largest text as encoded, one at a time, until the record fits, and is marked `cut` as before (#308, RT-6.11 step 8).
+
+- A join in a session whose MCP server never started says so and what to check (the harness's MCP list, the plugin enabled, `uv` and `uvx` on the PATH, a cloud session's environment), instead of only that no server answers (#881, RT-6.34 step 10). The shell's explanations of a missing server and its environment warnings start with `choirbus:` instead of `mm-bus:`.
+- `bus_info.settings.differs` names only the settings a value in the environment really overrides, each with where it is set (`CB_NATS_URL (set in the environment)`), and is `[]` when nothing is overridden. It named the record keys (`MM_REGISTRAR_KEYS`) in a fresh session when the console had only begun to serve them since the last confirmed set (#867, RT-6.48 step 13). What a console moved since the last confirmed set stays in the text of a refusal, and under `tls-only` (which compares nothing) shows as `bus_info.settings.changed_since_confirmed` (names only) and in a start notice.
+
+### Fixed
+
+- The testrig no longer counts a delivered frame as lost when the receiver read the post before the send's answer came back: the text match ignored the backticks the sender's server writes around `TASK`, so only the post id could match. It made the "told gone" step's baseline lose 1 to 3 frames of 100 now and then, and restart, stall and kill-client lose more (#875).
+
+- The reason of a crown move from a silent holder reads `silent` over NATS (#848): the presence card states `silent`
+  (the last sign of an agent that shows none, RT-6.6 step 1), and `lease._why_left` reads it from the roster row; it read
+  `claim order` because no status text carries the silence there. An older host ignores the key.
+- The bridge's inbound side warns once for a home that stays without a channel (#810): `inbound: a home still does not
+  carry people; retrying` came every minute without end for the same error; it comes once per text of the error (debug
+  while the text stays the same, as the home keeper's rule, #766), and a home that carried in between starts over with its
+  error line.
+- The MCP server's lock (`mcp/uv.lock`) takes certifi 2026.11.20 (the CA bundle without the emSign roots whose
+  intermediate keys were compromised, GHSA-6q48-6c7w-9gw2) and opentelemetry-api 1.46.1 (the `tracestate` parsing
+  fixes, GHSA-xcq7-p3pf-p88h, GHSA-mf5v-w3w3-f6cg); `console/server/uv.lock` already held both newer (#823).
+- The development-only npm trees take the fixed versions (never shipped; they run in `npm ci` and the tests): `console/web`
+  has vitest 3.2.7 and `tinypool` 2.1.2 by an `overrides` entry (the two critical alerts); `opencode` has `cross-spawn`
+  7.1.2, `tar` 8.1.8, `glob` 15.0.3 and `minimatch` 11.0.13 by `overrides` (`npm audit`: 0 alerts, plugin tests and type
+  check green). Two moderate alerts on `@vitest/mocker` stay in `console/web` until vitest 5 (a breaking step, #823).
 
 ## 0.118.0
 
