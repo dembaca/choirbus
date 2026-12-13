@@ -64,6 +64,8 @@ channels make them common. The owner must be settled before a second owner goes 
 
 **Status:** Decided 2026-10-29 (owner); built (0.60.0, closed out 0.64.0): RT-6.16, `owners.py`; RISK-01 (an injected peer) accepted.
 
+**Today (owner since 0.106.0, agent since 0.118.0; ADR-003, ADR-032):** an agent's owner comes from the login service's record (RT-6.24, RT-6.41), not from a registrar-written bot description, and an agent is a session logged in to the bus under a readable name (ADR-018), not a bot with the registrar's prefix. Text below that names the registrar, the bot description or the prefix describes how it was built; the rule (trust decides, never a role or a channel) is unchanged.
+
 **Built as / notes:**
 - A foreign agent's ✅ closes no ask (RT-6.11, RT-6.19).
 
@@ -126,6 +128,8 @@ server; without one nothing is gated, as today (Section 7.2).
 ## ADR-002: One home per agent, guests only talk, a crown per (agent, home)
 
 **Status:** Decided 2026-10-29 (owner); fully built (0.59.0 to 0.64.0): RT-6.6 (home, crown, roster) and RT-6.22 (guest channels, lobby, CLI by channel); RISK-04 (mixed versions) and RISK-05 (token cost) stay on watch.
+
+**Today (ADR-016, ADR-032):** a home is a record in the channel directory, which only the login service writes (RT-6.39); no registrar adds anyone to a channel. Text below that names the registrar describes how it was built.
 
 **Context:** Today one work channel holds everything: crown, tasks, sign-off,
 header, stall watch. A custom status is global per user, so the roster and
@@ -664,6 +668,12 @@ not; without one nothing is marked, as today (Section 7.2).
 ## ADR-007: A dead 👑 is found in seconds
 
 **Status:** Accepted 2026-11-04; built (0.75.0 to 0.80.0); amended 2026-11-04 (the agent's sign of life), 2026-11-24 (a silent holder keeps its crown, #64) and 2026-12-03 (#539, built in 0.110.0); RT-6.6.
+
+**Today (every home since 0.118.0, ADR-032; over NATS since 0.106.0):** who holds the crown is decided by the
+order of the crown claims on the NATS bus (RT-6.38), not by the Mattermost status lease and the slot election of
+steps 2 and 4 below; the claim over a missing receipt is gone (RT-6.6 step 10). Text below that names the
+status lease as the election's clock, the slot or the roster read as the way a successor is found describes
+how it was built and decided.
 
 **Built as / notes:**
 - Decided by a trusted human in the thread of 2026-11-04: steps 1 and 2 (the crown stays with the new holder) and step 4 (the `crown_taken` post). The sign-of-life amendment was approved by dembaca (bus ask `s5gg3y458fbnfebc5ojfa6neny`); the ping was dropped by his decision of 2026-11-10 (bus ask `pgfgcaxwpbr8mmjj34xpbnpswc`), so it was built without the ping and without the prompt rule.
@@ -1404,6 +1414,8 @@ widen it.
 
 **Status:** Proposed 2026-11-04; built in part: the tap and the options A and C (0.71.6), the context threshold (0.76.0, RT-6.6 step 9); the window thresholds, the blocked state and option B are not built; the numbers below stay proposals.
 
+**Names today:** the status line helper `bin/mm-agent-statusline.sh` and the other `mm-agent-*` scripts are `cli/choirbus-statusline.sh` and its siblings since 0.113.0 (ADR-019); the status lease of RT-6.6 is a NATS presence since 0.118.0 (RT-6.37).
+
 **Builds on:** RT-6.6 (the status lease), RT-6.10 and RT-6.17 (the status line helper and the hook API), RT-6.21 (the answer for an agent that cannot answer) and ADR-007 (who counts as reachable).
 
 **Built as / notes:**
@@ -2095,6 +2107,8 @@ follows the default branch unchecked, which the risk register records (RISK-42, 
 
 **Status:** Decided 2026-11-14 by the owner, built (0.90.0, RT-6.33); amended 2026-12-02 by the owner (the outbox).
 
+**Names today:** `mm-agent-post.sh --file` is `cli/choirbus-post.sh --file` since 0.113.0 (ADR-019).
+
 **Built as / notes:** the amendment was decided by the owner's 👍 on the ask itself (n1:ai-agent-bus-dev:6684): the `attach` tool's `path` argument reads a file the agent names only from a fresh per-session outbox in the workspace (the outbox design), instead of never reading agent-named paths.
 
 **Context:** Agents could read the files humans post (`get_file`, RT-6.23)
@@ -2248,7 +2262,7 @@ alone since 0.113.0 (`MM_NATS_SERVER` and `MM_TEST_NATS` were read until 0.112.0
 #356). Not built: the central adapter and the
 shutdown of the registrar, the pod path (point 8), role addressing, files
 and DMs over NATS, the visibility setting, the signed human-origin events
-and `MM_BUS_SIGNER_KEYS`. Amended on 2026-11-26 by the owner's one operating
+and `MM_BUS_SIGNER_KEYS` (built as `CB_RECORD_SIGNERS`, #671). Amended on 2026-11-26 by the owner's one operating
 model for the host login (decision 10, #154, the amendment at the end of
 this decision): credentials no longer
 stay on the host; the server's own login and store are built (step 2,
@@ -2594,8 +2608,8 @@ separately.
     into a key-value bucket that only the successor's service account may
     write; for a connected agent the NATS permissions make them authentic.
     A reader on the host without NATS (the installer, the host hooks) still
-    needs a signature and a pinned key. A new setting, `MM_BUS_SIGNER_KEYS`,
-    succeeds `MM_REGISTRAR_KEYS`: the public keys of the successor and of the
+    needs a signature and a pinned key. A new setting, `MM_BUS_SIGNER_KEYS`
+    (built as `CB_RECORD_SIGNERS`, #671), succeeds `MM_REGISTRAR_KEYS`: the public keys of the successor and of the
     central adapter, with an old and a new key side by side for a rotation.
     Before the registrar stops, every host pins them once, as the release
     keys are pinned (ADR-011); a host without them behaves as one without
@@ -9036,8 +9050,9 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
 - **Plan B's switches are per channel** (RT-6.40 step 4). No set for a new home
   exists: an administrator names the pieces with each channel.
 - **A mandate is removed only from inside its home.** It lasts 7 days, at most
-  30 (RT-6.26 step 3), and the bridge takes `/agent-mandate off` only from a
-  member of that channel (step 8).
+  30 (RT-6.26 step 3), and the bridge took `/agent-mandate off` only from a
+  member of that channel (step 8); since 0.115.0 the command is gone and the
+  home's owner ends it on the console's Homes page (ADR-029).
 - **The console holds every logged-in person's Keycloak token** and NATS
   credential (RISK-12). Whatever the console may do in a person's name, a
   process that takes it over may do too, for every person logged in.
@@ -11009,7 +11024,7 @@ ADR-023. No code is designed here; the build tasks are named.
 
 **Built as / notes:**
 
-- Open point: the text promises that `CB_SETTINGS_URL` is removed in 0.115.0 (point 1, CHANGELOG 0.114.0), but the code still reads it (`mcp/src/choirbus/hostsettings.py`, `URL_ENV`, with a notice at every start that says it is read only until 0.115.0). Decide: remove it, or amend the text.
+- **Not removed yet (checked 2026-12-13, release 0.119.0):** the text promises that `CB_SETTINGS_URL` is removed in 0.115.0 (point 1, CHANGELOG 0.114.0), but the code still reads it (`mcp/src/choirbus/hostsettings.py`, `URL_ENV`), and the notice it gives at every start says it is read only until 0.115.0, which is stale. Its removal is a code change not yet scheduled; until then read "one more release" in point 1 and the Breaking line below as "until the release that removes it".
 - Deviations of the build from the text, found by its cross-review: under corral a fingerprint from DNS reads no cache (a steered agent could rewrite it in the sandbox's home), so point 9's claim holds there; outside corral the cache is still read and point 9 holds only against an attacker who cannot also steer the agent (RT-6.48 step 12). Where the mark lies, a `tls-only` from the environment is refused too, since an agent may write the file the environment comes from (RT-6.51).
 - The owner's decisions are the bus thread e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev (his posts of 2026-12-09, 07:39 to 08:02), and the twelve findings of the independent review the coordinator accepted the same day; this record does not reopen them. The amendment of 2026-12-11 was accepted by the owner's 👍 on ask n1:ai-agent-bus-dev:14036.
 - Amendment of 2026-12-13 (#814, owner's decision; built 0.119.0): in point 1 the home in the join URL is only a default for checkouts that name none, not a record of where this host's agents belong. A project names its own home in `CB_AGENT_HOMES` in its settings and wins; the join says so in its summary and confirmation line, and a URL without a home stays valid. The join file's console, owner and fingerprint stay host-wide and nothing a project writes reaches them; trust is unchanged, since the login service grants a home by directory membership alone (RT-6.39). Option B (a path-to-home map in the join file) was rejected: more state, path matching under corral and worktrees.
