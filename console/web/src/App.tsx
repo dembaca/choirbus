@@ -459,7 +459,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
       {/* #283: the detail is a drawer from the right, not modal: the page
           behind stays usable, a click on another agent swaps its content */}
       {detail && (
-        <aside className="drawer" aria-label="Detail">
+        <aside className="drawer drawer--detail" aria-label="Detail">
           {threadRow
             ? <ThreadDrawer api={api} ask={threadRow} operator={me} onClose={closeDetail} onRead={onRead} onFail={fail} />
             : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats}
