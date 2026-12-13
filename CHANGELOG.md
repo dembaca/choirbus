@@ -11,6 +11,8 @@ before 0.5.0 are described in the git history.
   person like Group by; the count in the head and in the tab stays the open ones, and an ask a link points at is shown
   whatever the filter says. Until now the page showed an ask until its agent ended it, answered ones among the open.
 
+- The console's agent detail drawer follows the DG-i canvas: a white drawer of at most 620 px with a header row ("Agent · for <person>") and a bordered close button, the sections tinted on it, Today and Session side by side, the HELLO thread's chips in a 44/80 px grid. Look only; the content, the links and the keys are unchanged.
+
 ## 0.119.0
 
 Needs: an install that skipped 0.118.0 needs the nats publish rights of the login service, see the operator guide.
@@ -58,8 +60,6 @@ directory membership alone.
   envelope to a host before the console's pages (0.120.0), and `init` still refuses, so no host pins.
 
 ### Changed
-
-- The console's agent detail drawer follows the DG-i canvas: a white drawer of at most 620 px with a header row ("Agent · for <person>") and a bordered close button, the sections tinted on it, Today and Session side by side, the HELLO thread's chips in a 44/80 px grid. Look only; the content, the links and the keys are unchanged.
 
 - The start notice for `CB_SETTINGS_URL` no longer says it is read "only until 0.115.0": it is still read, and a later release removes it. Text only (ADR-028 point 1).
 
