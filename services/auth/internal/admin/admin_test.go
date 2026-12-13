@@ -377,6 +377,41 @@ func TestOwnershipComparesTheSubNotTheUserName(t *testing.T) {
 	}
 }
 
+// ADR-016, the owner's decision 3: an entry in the directory empowers nobody. The right of an
+// administrator comes from the token's group alone, so the owner of a channel and its members
+// are refused on every admin-only route, while an owner keeps what is the owner's (the members).
+func TestAnEntryInTheDirectoryMakesNobodyAnAdministrator(t *testing.T) {
+	e := setup(t, Config{Burst: 100})
+	const path = "/v1/directory/channels/home"
+	h := seed(t, e, directory.Channel{Name: "home", Owner: "sub-carol", Members: []string{"sub-bob"}})
+	tag := h.Get("ETag")
+	for name, tok := range map[string]string{"the owner": e.carol, "a member": e.bob} {
+		for _, r := range []struct{ method, path, body string }{
+			{"PUT", path, `{"owner":"sub-mal","public":true}`},
+			{"POST", "/v1/directory/init", `{}`},
+			{"GET", "/v1/directory/pending", ``},
+			{"POST", "/v1/directory/pending/home/confirm", `{}`},
+			{"DELETE", "/v1/directory/pending/home", ``},
+			{"GET", "/v1/directory/accounts/mattermost/carol", ``},
+			{"POST", "/v1/admin/homes/home/halt", `{}`},
+			{"POST", "/v1/admin/homes/home/retire", `{}`},
+			{"POST", "/v1/admin/homes/home/offer", `{}`},
+			{"GET", "/v1/admin/homes/orphaned", ``},
+		} {
+			code, body, _ := e.do(t, r.method, r.path, tok, r.body, "If-Match", tag)
+			want(t, name+" on "+r.method+" "+r.path, code, 403, body)
+		}
+	}
+	// nothing changed: the owner is still carol and the channel is still private
+	code, body, _ := e.do(t, "GET", path, e.carol, "")
+	want(t, "the channel after the refusals", code, 200, body)
+	var c directory.Channel
+	_ = json.Unmarshal([]byte(body), &c)
+	if c.Owner != "sub-carol" || c.Public || len(c.Members) != 1 || c.Members[0] != "sub-bob" {
+		t.Fatalf("a refused request changed the channel: %+v", c)
+	}
+}
+
 func TestTheAdminGroupMatchIsExact(t *testing.T) {
 	e := setup(t, Config{Burst: 100})
 	g := testrealm.Group
