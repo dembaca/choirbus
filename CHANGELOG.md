@@ -3,6 +3,13 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+- **Trusted people by invitation, slice 1 of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the signed
+  objects' encoding and the checks of their signatures (`signedobj.py`: canonical bytes, a strict reader of the eight
+  kinds, a passkey's assertion, the code key and the owner-key's MAC) with the shared vectors in
+  `tests/vectors/signed-approval.json`. Nothing calls them yet: no host pins a key and behaviour is unchanged.
+
 ## 0.118.0
 
 Needs: CB_AUTH_MEMBER_GROUP on the login service.

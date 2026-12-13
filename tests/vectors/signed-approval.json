@@ -1,0 +1,535 @@
+{
+ "about": "Shared by the Python, Go and TypeScript implementations (ADR-022 point 3, ADR-024). Generated once; the signatures are stored, not recomputed. See mcp/tests/test_signedobj.py. rp_id/origin are the console's example values.",
+ "base64url": [
+  {
+   "text": "",
+   "hex": "",
+   "accepted": true
+  },
+  {
+   "text": "AA",
+   "hex": "00",
+   "accepted": true
+  },
+  {
+   "text": "AAA",
+   "hex": "0000",
+   "accepted": true
+  },
+  {
+   "text": "AAAA",
+   "hex": "000000",
+   "accepted": true
+  },
+  {
+   "text": "_-8",
+   "hex": "ffef",
+   "accepted": true
+  },
+  {
+   "text": "AB",
+   "hex": null,
+   "accepted": false
+  },
+  {
+   "text": "AA==",
+   "hex": null,
+   "accepted": false
+  },
+  {
+   "text": "A",
+   "hex": null,
+   "accepted": false
+  },
+  {
+   "text": "+/8",
+   "hex": null,
+   "accepted": false
+  },
+  {
+   "text": "AA ",
+   "hex": null,
+   "accepted": false
+  },
+  {
+   "text": "AAAAA",
+   "hex": null,
+   "accepted": false
+  }
+ ],
+ "canonical": [
+  {
+   "why": "keys sorted, no spaces",
+   "value": {
+    "b": 1,
+    "a": [
+     true,
+     null,
+     "x"
+    ]
+   },
+   "bytes": "{\"a\":[true,null,\"x\"],\"b\":1}",
+   "accepted": true
+  },
+  {
+   "why": "UTF-8 not escaped",
+   "value": {
+    "n": "Zoë €"
+   },
+   "bytes": "{\"n\":\"Zoë €\"}",
+   "accepted": true
+  },
+  {
+   "why": "largest safe integer",
+   "value": {
+    "n": 9007199254740991
+   },
+   "bytes": "{\"n\":9007199254740991}",
+   "accepted": true
+  },
+  {
+   "why": "integer above 2^53 - 1",
+   "value": {
+    "n": 9007199254740992
+   },
+   "bytes": null,
+   "accepted": false
+  }
+ ],
+ "objects": [
+  {
+   "why": "a valid owner-key",
+   "kind": "owner-key",
+   "bytes": "{\"anchor\":\"hu:owner\",\"exp\":1800000600,\"host\":\"host-key-1\",\"iat\":1800000000,\"key\":{\"alg\":\"ES256\",\"cred\":\"Y3JlZC1FUzI1Ng\",\"label\":\"Owner YubiKey\",\"pub\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA\"},\"kind\":\"owner-key\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://console.example.org\",\"rp\":\"console.example.org\",\"v\":1}",
+   "digest": "84c529d6ba01a0614af3b9fdd6fd82eb4750870135c9eb6b13e2a7082aacc213"
+  },
+  {
+   "why": "a valid invitation",
+   "kind": "invitation",
+   "bytes": "{\"action\":\"trust\",\"agents\":[\"agent-a\"],\"class\":\"host\",\"classes\":[\"approach\",\"effect\"],\"code_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"exp\":1800604800,\"homes\":[\"home-x\"],\"iat\":1800000000,\"kind\":\"invitation\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1802592000,\"v\":1}",
+   "digest": "7c819e886992b731201773539408629e263164412d2de29e0f607b26ab7106ee"
+  },
+  {
+   "why": "a valid acceptance",
+   "kind": "acceptance",
+   "bytes": "{\"exp\":1800604800,\"iat\":1800000100,\"invitation\":\"0000000000000000000000000000000000000000000000000000000000000001\",\"key\":{\"alg\":\"EdDSA\",\"cred\":\"Y3JlZC1FZERTQQ\",\"label\":\"Phone\",\"pub\":\"MCowBQYDK2VwAyEAebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\"},\"kind\":\"acceptance\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"v\":1}",
+   "digest": "d42b3bc5cdd350b0660d4f8bee921fcbda98c8b601a5b64ca26d58608858ca6a"
+  },
+  {
+   "why": "a valid key-added",
+   "kind": "key-added",
+   "bytes": "{\"exp\":1800000600,\"iat\":1800000000,\"key\":{\"alg\":\"RS256\",\"cred\":\"Y3JlZC1SUzI1Ng\",\"label\":\"Tablet\",\"pub\":\"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApT_79C5LHpsNmq2Yvj_4d3Ljow36HB7iuHZJO9odukQuAGV3Ulk_hwRbLbLjZS2agpvb-0eixutL1ZXZsQmaQF85mYTT5uCpqhsW2aPtX72VGbK8lJ_rdZt8qm15tVzCl1kAyeaZbb7a1J2azMcBaVRuqunnNGpt0ptGwa5cCWpRWiXoGTlrunjgPdf-KJ5nuTjGb6Z0bFwbqJfdqJRqa0UPc7U9k5cNu04TPMHAgdbIIovBCPC4A4gW5gnx20y0vdDseY6U3ms6aus516T3R0jMFREHZ4DTQ7ZDLz8FoWQmRdZL2bP_fLXCiyFQP6Cei4Gpb7KRANdjXKzFTWnJOQIDAQAB\"},\"kind\":\"key-added\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}",
+   "digest": "eee317b454cfd336db2e6bd850f5011a96c362b8ee61c311bfbc6b582b319a9b"
+  },
+  {
+   "why": "a valid key-removed",
+   "kind": "key-removed",
+   "bytes": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}",
+   "digest": "d3cf0f824a1a8b7f5b375c55de41637b13d65faefac180d82534cc1d426e2bd4"
+  },
+  {
+   "why": "a valid renewal",
+   "kind": "renewal",
+   "bytes": "{\"action\":\"trust\",\"class\":\"host\",\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"renewal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"persons\":[\"hu:ann\",\"hu:bob\"],\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1802592000,\"v\":1}",
+   "digest": "7166993d880106aa83f71b4914ab656ba63313b4bf9b02bfc94ece9fe0b23bfb"
+  },
+  {
+   "why": "a valid removal",
+   "kind": "removal",
+   "bytes": "{\"action\":\"trust\",\"class\":\"host\",\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"removal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"target\":\"\",\"v\":1}",
+   "digest": "f26dade60ca63d242c789f9d0a21a51daa80f75a2e67f70e0864743dff3605e4"
+  },
+  {
+   "why": "a valid withdrawal",
+   "kind": "withdrawal",
+   "bytes": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}",
+   "digest": "1d017a128d0c1acb61367acfb9946160d763a22e3cd67c3a32418cef97d3060b"
+  }
+ ],
+ "bad_objects": [
+  {
+   "why": "a space after the colon",
+   "rule": "not-canonical",
+   "raw": "{\"exp\": 1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "keys not sorted",
+   "rule": "not-canonical",
+   "raw": "{\"v\": 1, \"kind\": \"withdrawal\", \"signer\": \"hu:ann\", \"signer_key\": \"Y3JlZC1FZERTQQ\", \"iat\": 1800000000, \"exp\": 1800000600, \"nonce\": \"AAECAwQFBgcICQoLDA0ODw\"}"
+  },
+  {
+   "why": "a duplicate key",
+   "rule": "duplicate-key",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1,\"iat\":1}"
+  },
+  {
+   "why": "a float",
+   "rule": "number",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000.0,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "an exponent",
+   "rule": "number",
+   "raw": "{\"exp\":1800000600,\"iat\":1.8e9,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "NaN",
+   "rule": "number",
+   "raw": "{\"exp\":1800000600,\"iat\":NaN,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "an integer above 2^53 - 1",
+   "rule": "number",
+   "raw": "{\"exp\":1800000600,\"iat\":9007199254740992,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "an unknown kind",
+   "rule": "kind",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"approval\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "an unknown version",
+   "rule": "version",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":2}"
+  },
+  {
+   "why": "v as true",
+   "rule": "version",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":true}"
+  },
+  {
+   "why": "an extra key",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"extra\":\"x\",\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "a missing key",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "a nonce of 15 bytes",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAAAAAAAAAAAAAAAAAAA\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "a nonce with padding",
+   "rule": "base64url",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw==\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "iat as a string",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"iat\":\"1800000000\",\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "a negative iat",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"iat\":-1,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "a byte order mark",
+   "rule": "json",
+   "raw": "﻿{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "not an object",
+   "rule": "schema",
+   "raw": "[1]"
+  },
+  {
+   "why": "not JSON",
+   "rule": "json",
+   "raw": "{"
+  },
+  {
+   "why": "a control character in a text",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:\\u0001x\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  }
+ ],
+ "assertions": [
+  {
+   "why": "a good ES256 assertion",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEYCIQDaUe1zsiw7Yi7GAvD-6zHKZqJyWJ3k3a-8mRlN3jeLewIhAMo5QptN04K1Fu81ur24nUGmKyOQ0hZwQZmmZiWJj8a4",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "ok"
+  },
+  {
+   "why": "a good EdDSA assertion",
+   "alg": "EdDSA",
+   "public": "MCowBQYDK2VwAyEAebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "ewMJPzqZddVe5tmMk7PpfolU6Htn3WYCBS0qb0qAjnJyJ00YwBNkVtB4Yj5wBDrkA2LJygMYB-NPHG6kOyI2Dw",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "ok"
+  },
+  {
+   "why": "a good RS256 assertion",
+   "alg": "RS256",
+   "public": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApT_79C5LHpsNmq2Yvj_4d3Ljow36HB7iuHZJO9odukQuAGV3Ulk_hwRbLbLjZS2agpvb-0eixutL1ZXZsQmaQF85mYTT5uCpqhsW2aPtX72VGbK8lJ_rdZt8qm15tVzCl1kAyeaZbb7a1J2azMcBaVRuqunnNGpt0ptGwa5cCWpRWiXoGTlrunjgPdf-KJ5nuTjGb6Z0bFwbqJfdqJRqa0UPc7U9k5cNu04TPMHAgdbIIovBCPC4A4gW5gnx20y0vdDseY6U3ms6aus516T3R0jMFREHZ4DTQ7ZDLz8FoWQmRdZL2bP_fLXCiyFQP6Cei4Gpb7KRANdjXKzFTWnJOQIDAQAB",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "EypqfSUWeltPPCpLt-4GlsRGUYcCcVUmbz8XpqIvSG-tvEZnjnXtP0nNC9-zHhxv8Enl-n8B4Co02fufq62KhE2wUsi_ySukku-J02aPMOErYCgT_1a-CjLxkecfQrpsr8slKBMVgbRldCkfxdNBCIVZExMkl-vOsRh832ZLWufHM5AvYBHzGiRBaMYWNfYzKc3OE36VqLvum7Uq82Hg-XDXU5NpfIr_gZarKgR5-HZ2OvFW8T95LAdJqGKLmhBmL1CCx1_SoyfGJpGc_H_yS3Y0ziIFClglD-ROyO4CGGyNcmrfOOpXpv6L__1nLY9b8JSQGNz6CNrSI8gdShzy0Q",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "ok"
+  },
+  {
+   "why": "a good assertion without UV where it is not required",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4BAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEQCIFRSeyNPujSRVuAxB_Y0IGxgm7EQfizk72EDl84DkjyeAiAsxOaZIKmqZpGyghUTCbVAAZ8CbYGI_LS_kMaXNvNLlg",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": false,
+   "rule": "ok"
+  },
+  {
+   "why": "no UV where it is required",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4BAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEQCIBDyjZhbUshCrP_GYqXMpyHCOIOYk7uz56T5dP482sF_AiAdWxWVufAxYpxsPhgTzAhIMmgg9HP_qjE7aqLVO_T74w",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "user-verification"
+  },
+  {
+   "why": "no presence",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4EAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEQCIGxznvS8jVV9BI6rF90SrTki6hGmJWUF-lAjQ5-UjKc1AiA0v9JArtAz09z8Y8IBZFLcwUewjLA62bCxM9XuAi4Y-w",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "presence"
+  },
+  {
+   "why": "another relying party",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "BEgEWSoRnfQXmiFfLO7zLBKGZFHTyLlgof9rig9ua8EFAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEYCIQCzTmwF_mUZQfkEuP-mQqWNrQBrNPDT0wcTEXZhRx9WywIhAL8ZGqtiMgoihXkDlarVohKHQNslTdngk6htWO-S8MhB",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "rp-id"
+  },
+  {
+   "why": "another origin",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vZXZpbC5leGFtcGxlLm9yZyJ9",
+   "signature": "MEQCIHdGYHdHpDYi-DPuif8Cf4aFvPDO0wd7egPlKl63lTDHAiAmTNKcJfs6C50oXTMk6KgzbF6_AW2ZMAQtyTo3AjDg5g",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "origin"
+  },
+  {
+   "why": "webauthn.create",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEUCIBqQSz32i8xQVTWbB0p6cxT1r6lIotgcZhjMSQmJ0XBiAiEAlZDABD_l7Wkub9cQkZ90jUgw-_A98A34OI6V3Kt4CAY",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "client-type"
+  },
+  {
+   "why": "signed cross-origin",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyIsImNyb3NzT3JpZ2luIjp0cnVlfQ",
+   "signature": "MEQCIEMiPgGcfA87xMONDs659a2qI7k8lDA8iZwf0sRSlnmZAiBzZ9e2RTBQFgg7wwt0_RcjuhmVZPj0WdeQPOiJSOiiwQ",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "cross-origin"
+  },
+  {
+   "why": "another challenge",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiMlNtS0VOR3djMWczM0V2WVhheGtHdzg4N3lla2ZsMVRwVTh2UDFzdnpfbyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEYCIQCmcgTUCuQZ_7hYkwGKIv0B5Oo5uRF5XZpBugFoGkHT9wIhANW01lXCB3uQzGSQXlLq6ufoR4cS4cxdewUBQeVAqp4Q",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "challenge"
+  },
+  {
+   "why": "a signature by another key",
+   "alg": "EdDSA",
+   "public": "MCowBQYDK2VwAyEAebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "x8sJipBcdLfwOuqqTpDGI2TNvZb5iMUaWE-tAO20J848xRgAPm0diX_iEAhOxc_GLDNNWT9_vltNvIj0GJUVBw",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "signature"
+  },
+  {
+   "why": "a changed signature",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEYCIQC95oPhYS3rHT3tJIcOTrwQ09vjBY-01AXXkLXMLLrW4QIhALT-S_K39y-UaLZbe0VHI4chUIIxw_Dt3Jds-DoAtiOy",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "signature"
+  },
+  {
+   "why": "ES256 as raw r||s, not DER",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "b-eQiysYwX8gtY5H4PDUNRVy2mAB2BybqXwZV6q3qguDAehqnCijB1Q7CBRxpsAIJiN2PPRh1AnF7KuQ4mLiFA",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "signature"
+  },
+  {
+   "why": "authenticator data too short",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAA",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEUCIDJf7FbAOZcV5z6s4QtQGvmiMddmk_4caarO7PCcwIFOAiEAjdb_nc5kJFb2XB24HhWBAwGVX2DEmtFcemWSH1kt8fk",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "auth-data"
+  },
+  {
+   "why": "an ES256 key pinned, an EdDSA key's SPKI given",
+   "alg": "ES256",
+   "public": "MCowBQYDK2VwAyEAebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEYCIQDaUe1zsiw7Yi7GAvD-6zHKZqJyWJ3k3a-8mRlN3jeLewIhAMo5QptN04K1Fu81ur24nUGmKyOQ0hZwQZmmZiWJj8a4",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "key"
+  },
+  {
+   "why": "the pinned algorithm is not the key's",
+   "alg": "EdDSA",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEYCIQDaUe1zsiw7Yi7GAvD-6zHKZqJyWJ3k3a-8mRlN3jeLewIhAMo5QptN04K1Fu81ur24nUGmKyOQ0hZwQZmmZiWJj8a4",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "require_uv": true,
+   "rule": "key"
+  }
+ ],
+ "code_key": [
+  {
+   "code": "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ",
+   "normalised": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+   "salt": "AAECAwQFBgcICQoLDA0ODw",
+   "seed": "TJe_sVfQBlJZ3VH8d3SNfkBpuHyPkVij9bGFTSEiaJ8",
+   "public": "LDVIOwgW8D2_G-HIGs6x6MqJ9VLd6TTmble3fQFHOeA",
+   "argon2id": {
+    "iterations": 3,
+    "memory_kib": 65536,
+    "lanes": 1,
+    "length": 32
+   }
+  }
+ ],
+ "ed25519": [
+  {
+   "why": "the code key signs an acceptance",
+   "public": "LDVIOwgW8D2_G-HIGs6x6MqJ9VLd6TTmble3fQFHOeA",
+   "message": "eyJleHAiOjE4MDA2MDQ4MDAsImlhdCI6MTgwMDAwMDEwMCwiaW52aXRhdGlvbiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJrZXkiOnsiYWxnIjoiRWREU0EiLCJjcmVkIjoiWTNKbFpDMUZaRVJUUVEiLCJsYWJlbCI6IlBob25lIiwicHViIjoiTUNvd0JRWURLMlZ3QXlFQWViVldMb19tVlBsQWVMRVM2S21McDVBZmhUcm1sYjdYNE9PUkM2MEVsbVEifSwia2luZCI6ImFjY2VwdGFuY2UiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJ2IjoxfQ",
+   "signature": "-JU8DBTfs1mVonGwHAuE6SC1tHZvY-4w8bmlwt5RTnqzJWM705Etcxsp5XpG8Mvo-HwRKbCBKaLhjaATXk0wCw",
+   "accepted": true
+  },
+  {
+   "why": "another message",
+   "public": "LDVIOwgW8D2_G-HIGs6x6MqJ9VLd6TTmble3fQFHOeA",
+   "message": "eyJleHAiOjE4MDA2MDQ4MDAsImlhdCI6MTgwMDAwMDEwMCwiaW52aXRhdGlvbiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJrZXkiOnsiYWxnIjoiRWREU0EiLCJjcmVkIjoiWTNKbFpDMUZaRVJUUVEiLCJsYWJlbCI6IlBob25lIiwicHViIjoiTUNvd0JRWURLMlZ3QXlFQWViVldMb19tVlBsQWVMRVM2S21McDVBZmhUcm1sYjdYNE9PUkM2MEVsbVEifSwia2luZCI6ImFjY2VwdGFuY2UiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJ2IjoxfSA",
+   "signature": "-JU8DBTfs1mVonGwHAuE6SC1tHZvY-4w8bmlwt5RTnqzJWM705Etcxsp5XpG8Mvo-HwRKbCBKaLhjaATXk0wCw",
+   "accepted": false
+  },
+  {
+   "why": "another key",
+   "public": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
+   "message": "eyJleHAiOjE4MDA2MDQ4MDAsImlhdCI6MTgwMDAwMDEwMCwiaW52aXRhdGlvbiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJrZXkiOnsiYWxnIjoiRWREU0EiLCJjcmVkIjoiWTNKbFpDMUZaRVJUUVEiLCJsYWJlbCI6IlBob25lIiwicHViIjoiTUNvd0JRWURLMlZ3QXlFQWViVldMb19tVlBsQWVMRVM2S21McDVBZmhUcm1sYjdYNE9PUkM2MEVsbVEifSwia2luZCI6ImFjY2VwdGFuY2UiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJ2IjoxfQ",
+   "signature": "-JU8DBTfs1mVonGwHAuE6SC1tHZvY-4w8bmlwt5RTnqzJWM705Etcxsp5XpG8Mvo-HwRKbCBKaLhjaATXk0wCw",
+   "accepted": false
+  }
+ ],
+ "mac": [
+  {
+   "why": "the MAC of an owner-key",
+   "code": "ABCD-EFGH-IJKL-MNOP",
+   "message": "eyJhbmNob3IiOiJodTpvd25lciIsImV4cCI6MTgwMDAwMDYwMCwiaG9zdCI6Imhvc3Qta2V5LTEiLCJpYXQiOjE4MDAwMDAwMDAsImtleSI6eyJhbGciOiJFUzI1NiIsImNyZWQiOiJZM0psWkMxRlV6STFOZyIsImxhYmVsIjoiT3duZXIgWXViaUtleSIsInB1YiI6Ik1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRV9yMXJtbnFEZzJZd2tIVkEtRkFWaklVU25yZTBSUHM1ZnJGckJScW82d0N2WHQtMGJ1SHVha3RRSl9PVUZpWi1ad1JjSGRQaTFMX3pPRjhUazhBN3JBIn0sImtpbmQiOiJvd25lci1rZXkiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcmlnaW4iOiJodHRwczovL2NvbnNvbGUuZXhhbXBsZS5vcmciLCJycCI6ImNvbnNvbGUuZXhhbXBsZS5vcmciLCJ2IjoxfQ",
+   "mac": "ELGfjFE1uEYvyFhEqlUePLoIzId6BuLQv2Y23DMtXus",
+   "accepted": true
+  },
+  {
+   "why": "another code",
+   "code": "ABCDEFGHIJKLMNOQ",
+   "message": "eyJhbmNob3IiOiJodTpvd25lciIsImV4cCI6MTgwMDAwMDYwMCwiaG9zdCI6Imhvc3Qta2V5LTEiLCJpYXQiOjE4MDAwMDAwMDAsImtleSI6eyJhbGciOiJFUzI1NiIsImNyZWQiOiJZM0psWkMxRlV6STFOZyIsImxhYmVsIjoiT3duZXIgWXViaUtleSIsInB1YiI6Ik1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRV9yMXJtbnFEZzJZd2tIVkEtRkFWaklVU25yZTBSUHM1ZnJGckJScW82d0N2WHQtMGJ1SHVha3RRSl9PVUZpWi1ad1JjSGRQaTFMX3pPRjhUazhBN3JBIn0sImtpbmQiOiJvd25lci1rZXkiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcmlnaW4iOiJodHRwczovL2NvbnNvbGUuZXhhbXBsZS5vcmciLCJycCI6ImNvbnNvbGUuZXhhbXBsZS5vcmciLCJ2IjoxfQ",
+   "mac": "ELGfjFE1uEYvyFhEqlUePLoIzId6BuLQv2Y23DMtXus",
+   "accepted": false
+  },
+  {
+   "why": "another message",
+   "code": "ABCDEFGHIJKLMNOP",
+   "message": "eyJhbmNob3IiOiJodTpvd25lciIsImV4cCI6MTgwMDAwMDYwMCwiaG9zdCI6Imhvc3Qta2V5LTEiLCJpYXQiOjE4MDAwMDAwMDAsImtleSI6eyJhbGciOiJFUzI1NiIsImNyZWQiOiJZM0psWkMxRlV6STFOZyIsImxhYmVsIjoiT3duZXIgWXViaUtleSIsInB1YiI6Ik1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRV9yMXJtbnFEZzJZd2tIVkEtRkFWaklVU25yZTBSUHM1ZnJGckJScW82d0N2WHQtMGJ1SHVha3RRSl9PVUZpWi1ad1JjSGRQaTFMX3pPRjhUazhBN3JBIn0sImtpbmQiOiJvd25lci1rZXkiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJvcmlnaW4iOiJodHRwczovL2NvbnNvbGUuZXhhbXBsZS5vcmciLCJycCI6ImNvbnNvbGUuZXhhbXBsZS5vcmciLCJ2IjoxfSA",
+   "mac": "ELGfjFE1uEYvyFhEqlUePLoIzId6BuLQv2Y23DMtXus",
+   "accepted": false
+  }
+ ]
+}
