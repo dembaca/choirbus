@@ -667,7 +667,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #817 (slice 2, RT-6.52): the instructions and SKILL.md name `unsigned` beside not_approver.
 # #902: coordinator.md drops the Mattermost election (the NATS claim order stays word for word).
 # #943: the Stop hook's listener reason says when a listener is right; the listener's stop text is neutral.
-_MODEL_TEXT_SHA256 = "188cc9416e39236a048287bfa2f03be35a63ad424f871459290dbd41b2d13429"
+_MODEL_TEXT_SHA256 = "58a7178c2516d473e68ae28eec834503c1cbaae3ee4082f767c367666070242c"
+# 0.119.0 (the version in the instructions, the bump).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
