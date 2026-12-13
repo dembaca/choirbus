@@ -1,4 +1,4 @@
-"""The bus as a process, and the run that measures it.
+"""The bus as a process.
 
 These tests start the real MCP server, because a fake one would hide exactly
 what this module exists to check: that the server's handshake, its tool list
@@ -23,15 +23,14 @@ from bus_testrig.bus import (
     SENDER_TOKEN,
     BusProcess,
     McpError,
-    bus_run,
     interpreter,
 )
 from bus_testrig import bus as bus_module
-from bus_testrig.proxy import GatewayProxy, ProxyFault
 from bus_testrig.stub import MattermostStub
 
-# The rig's Mattermost transport starts the server with a bot token, which refuses the start
-# since 0.118.0 (ADR-032, #831): its rows wait for B2b-4 part 2, which takes that transport out.
+# The rig's Mattermost transport is gone: since 0.118.0 the server has no Mattermost path
+# (ADR-032, #831). These rows start the server beside the stub only for its handling as a
+# process (handshake, tool list, stop, state directory, environment); the runs are natsrig's.
 
 
 def _can_import() -> bool:
@@ -301,18 +300,6 @@ def test_alive_counts_a_zombie_as_gone(monkeypatch):
 
 
 
-@skip_no_bus
-async def test_a_cut_is_marked_as_not_a_delivery_measurement():
-    """`cut` and `halfopen` close the line rather than dropping frames one by
-    one, and after a cut the bus reconnects and backfills (review point 3): what
-    the run then counts is the catch-up read, not the socket. The report says so
-    in `notes` instead of letting the number pass as a delivery loss."""
-    run = await bus_run(count=6, fault=ProxyFault(kind="cut", after=3), send_interval=0.05)
-    assert any("not a socket-delivery measurement" in note for note in run.notes), run.notes
-    half = await bus_run(count=4, fault=ProxyFault(kind="halfopen", after=2))
-    assert any("not a socket-delivery measurement" in note for note in half.notes), half.notes
-
-
 
 
 @skip_no_bus
@@ -345,7 +332,7 @@ def test_the_arrival_loop_uses_the_text_fallback():
     """The call site, driven with the answer `receive()` gets.
 
     `test_a_delivered_post_is_matched_by_id_or_by_its_text` checks the decision
-    function, and that was not enough: reverting the loop in `bus_run` to an
+    function, and that was not enough: reverting the loop in the reader to an
     id-only match kept the whole suite green (review of #25). A fallback that
     nothing calls is not a fallback, so the loop itself is what is called here,
     with a post whose id this run has not registered.
@@ -396,24 +383,3 @@ async def test_the_server_environment_carries_no_proxy(monkeypatch):
             ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")]
     assert left == [], left
     assert env["CB_MM_CHAT_URL"] == "http://127.0.0.1:1"
-
-
-
-
-@skip_no_bus
-async def test_the_baseline_runs_through_the_proxy_too(monkeypatch):
-    """Review point 4: the proxy used to be left out when `fault is None`, so
-    the baseline and the faulted run took different paths. Every run now enters
-    `GatewayProxy`, with `None` as the baseline's fault."""
-    entered: list[object] = []
-
-    class Recording(GatewayProxy):
-        def __init__(self, upstream, fault=None):
-            entered.append(fault)
-            super().__init__(upstream, fault)
-
-    monkeypatch.setattr("bus_testrig.bus.GatewayProxy", Recording)
-    await bus_run(count=2)
-    await bus_run(count=2, fault=ProxyFault(kind="drop", after=1))
-    assert len(entered) == 2, entered
-    assert entered[0] is None and isinstance(entered[1], ProxyFault), entered

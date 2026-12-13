@@ -2948,10 +2948,10 @@ decided against it (Context).
    channel with test bots in the lab Mattermost. Runs beside the build and
    does not hold it up.
    Built in part (after 0.103.0, #151 step 4c): the fault-run rig
-   `testrig/` (`testrig/README.md`) runs two real MCP servers (the plugin's entry point, `entry.py`) against a
-   Mattermost stand-in, and with `bus-run --transport nats` with their home
-   over NATS against a local nats-server whose static users carry the
-   login service's rights. Faults on NATS: the server restarted (SIGKILL,
+   `testrig/` (`testrig/README.md`) runs two real MCP servers (the plugin's entry point, `entry.py`)
+   with their home over NATS (`bus-run`) against a local nats-server whose static users carry the
+   login service's rights; its Mattermost transport went with the server's Mattermost path in
+   0.118.0, so `--transport` takes `nats` alone. Faults on NATS: the server restarted (SIGKILL,
    same store) or hung (SIGSTOP), the receiving server killed and resumed,
    the line cut, blackholed, stalled or frozen by a byte proxy. A failed
    consumer reconcile aborts that one CONNECT, and the next connection
@@ -2969,8 +2969,7 @@ decided against it (Context).
    takes its channel ids from the channel record alone (ADR-032 point 1). The rig
    also answers every request to the bridge at once with an error (it plays no bridge for
    requests), so a session falls back at once instead of waiting out a request's timeout.
-   Its sessions carry no bot token since 0.118.0 (one set refuses the start); the rows of its
-   Mattermost transport, which needs one, wait for #831's last part. Both count
+   Its sessions carry no bot token since 0.118.0 (one set refuses the start). Both count
    samples with two holders. The first runs (2026-11-29, one stop of two
    sessions each) measured one crown and a take-over of about 94 to 95 s. It runs on one machine, not in
    the Lab, and CI runs it (small on every PR, 100 messages per fault and

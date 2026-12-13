@@ -9,8 +9,7 @@ size, and does it again, `stops` times.
 **Where the time is read.** The take-over ends when a survivor's server writes
 `gained` to its crown log (`crown-<uid>.log` in its state directory, RT-6.6
 step 11, `crownlog.py`): that is the moment the bus itself says this session
-holds the crown, and it is written the same way on both transports (`nats`
-for a home over NATS, RT-6.38; `election`, `slot` or `take` on Mattermost). It
+holds the crown, written as `nats` for a home over NATS (RT-6.38). It
 starts at the kill (`BusProcess.hard_stop`, host wall clock). The crown log
 writes whole seconds, so each value is good to about one second.
 
@@ -26,10 +25,8 @@ name. A session that registers after all fails the run (`no_bot` missing from it
 count `two_crowns`: the samples, one per POLL_SEC while the run waits, in which more than one
 live session's crown log says it holds the crown.
 
-**Mattermost is not yet measured.** `--transport mattermost` runs the same steps
-against the stand-in, but the stand-in does not carry the Mattermost election
-to a crown (no `gained` line in 240 s with two sessions), so such a run ends
-with a note and no take-over. The NATS transport is the one this measures.
+**NATS only.** The server has no Mattermost path since 0.118.0 (ADR-032), so the
+rig's Mattermost transport is gone: `transport` takes `nats` alone.
 
 **Why not the claim's server time.** On NATS every session claims when it joins
 (RT-6.38: the tick claims once the bus is synced), and the crown is the first
@@ -183,14 +180,13 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
     (`takeover_s` null) and counted in `notes`; the run goes on with the next stop.
     `bots` is "all", "none" (no session has a Mattermost bot) or "mixed" (every other one has).
     """
-    if transport not in ("nats", "mattermost"):
-        raise ValueError(f"unknown transport {transport!r}")
+    if transport != "nats":
+        raise ValueError(f"unknown transport {transport!r}: the server has no Mattermost path "
+                         "since 0.118.0, the rig runs over NATS only")
     if sessions < 2:
         raise ValueError("a take-over needs at least two sessions")
     if bots not in ("all", "none", "mixed"):
         raise ValueError(f"unknown bots {bots!r}")
-    if bots != "all" and transport != "nats":
-        raise ValueError("a session without a bot needs its home over NATS (--transport nats)")
     from .stub import MattermostStub
 
     run = CoordRun(name="coord-run", count=stops, target=f"bus-{transport}",
@@ -211,28 +207,27 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
         admin: natsrig.Admin | None = None
         relay: ByteProxy | None = None
         nats_url = ""
-        if transport == "nats":
-            server = natsrig.NatsServer(pool)
-            stack.push_async_callback(server.stop)
-            await server.start()
-            admin = natsrig.Admin(server, pool)
-            stack.push_async_callback(admin.close)
-            await admin.connect()
-            await admin.streams()
-            relay = await stack.enter_async_context(
-                ByteProxy("127.0.0.1", server.port, on_connect=admin.on_connect))
-            nats_url = relay.url
-            # Every session needs the login service's records since 0.118.0 (ADR-032: the
-            # channel ids from its channel record, piece 1), with a bot or without (#831).
-            await admin.answer_requests()
-            await admin.write_planb(pool)  # before the first session reads its records
-            planb_task = asyncio.create_task(admin.play_planb(pool))
+        server = natsrig.NatsServer(pool)
+        stack.push_async_callback(server.stop)
+        await server.start()
+        admin = natsrig.Admin(server, pool)
+        stack.push_async_callback(admin.close)
+        await admin.connect()
+        await admin.streams()
+        relay = await stack.enter_async_context(
+            ByteProxy("127.0.0.1", server.port, on_connect=admin.on_connect))
+        nats_url = relay.url
+        # Every session needs the login service's records since 0.118.0 (ADR-032: the
+        # channel ids from its channel record, piece 1), with a bot or without (#831).
+        await admin.answer_requests()
+        await admin.write_planb(pool)  # before the first session reads its records
+        planb_task = asyncio.create_task(admin.play_planb(pool))
 
-            async def stop_planb() -> None:
-                planb_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await planb_task
-            stack.push_async_callback(stop_planb)
+        async def stop_planb() -> None:
+            planb_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await planb_task
+        stack.push_async_callback(stop_planb)
 
         async def stop_all() -> None:
             for s in alive:
@@ -242,10 +237,7 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
 
         async def launch(who: natsrig.Identity) -> Session:
             bot = bots == "all" or (bots == "mixed" and pool.index(who) % 2 == 0)
-            if transport == "nats":
-                proc = natsrig.nats_session(stub.url, who, nats_url, extra=extra, bot=bot)
-            else:
-                proc = BusProcess(stub.url, token=who.token, extra_env=extra)
+            proc = natsrig.nats_session(stub.url, who, nats_url, extra=extra, bot=bot)
             await proc.start()
             session = Session(who, proc, bot)
             alive.append(session)
@@ -255,7 +247,7 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
                 out = await proc.call("session_start", name=who.label)
                 if not (isinstance(out, dict) and out.get("no_bot")):
                     raise RuntimeError(f"{who.label} did not start without a bot: {str(out)[:200]}")
-            await natsrig.get_me_named(proc) if transport == "nats" else await proc.call("get_me")
+            await natsrig.get_me_named(proc)
             return session
 
         try:
@@ -266,13 +258,6 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
             for _ in range(stops):
                 if holder is None:
                     run.notes.append("no session held the crown: the run stopped there")
-                    if transport == "mattermost" and not run.stops:
-                        # Tried on 2026-11-26: two sessions on the stand-in, 240 s, no
-                        # `gained` line. The stub answers the status and roster calls
-                        # but does not carry the Mattermost election to a crown, so
-                        # the take-over on Mattermost is not yet measured.
-                        run.notes.append("the Mattermost stand-in carries no election to a "
-                                         "crown: the take-over on Mattermost is not yet measured")
                     break
                 stop = Stop(killed=holder.who.label, killed_at=await holder.proc.hard_stop(),
                             killed_bot=holder.bot)
