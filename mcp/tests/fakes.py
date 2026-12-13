@@ -18,11 +18,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
-from choirbus import owners
+from choirbus import attest, owners, profile
 from choirbus.mmjson import dm_partner, post_of, reaction_of, read_links, with_links
 from choirbus.events import ChatEvent, MembershipEvent, PostEvent, ReactionEvent
 from choirbus.ids import mm_name
@@ -309,10 +310,10 @@ class FakeChat:
         return self.descriptions.get(user_id)
 
     async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
-        """The adapter's rule (owners.decide) on `native_owners`, `descriptions`
+        """The old adapter's rule (decide, below, once owners.decide) on `native_owners`, `descriptions`
         and a valid attestation in `attestations` (RT-6.24)."""
         claim = await owners.attested(cast("ChatPort", self), user_id)
-        return owners.decide(self.native_owners.get(user_id), self.descriptions.get(user_id),
+        return decide(self.native_owners.get(user_id), self.descriptions.get(user_id),
                              user_id, claim)
 
     async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
@@ -781,3 +782,50 @@ class NatsStub:
 
     async def whereabouts(self, channel_id: str, name: str) -> str | None:
         return self.where.get(name)
+
+
+log = logging.getLogger(__name__)
+
+
+# The rule that combined a bot's native owner and its description, from the Mattermost adapter's
+# days (owners.decide, removed in 0.118.0: no production caller was left); the double keeps it.
+def decide(native: str | None, description: str | None, user_id: str = "",
+           claim: attest.Claim | None = None) -> str | None:
+    """The agent's owner, lower case, from its native owner (`native`: the
+    username the chat system keeps as the bot's owner; None when unreadable or
+    not a human) and its description (ADR-003, WP3); '' for none, None when
+    neither can be read.
+
+    The registrar's own account is never a human owner: it owns every bot it
+    did not bind, so an ``unbound`` description, and one the registrar wrote
+    without ``for @``, name no owner whatever `native` says. A native owner
+    that disagrees with ``for @`` makes no owner either (foreign), logged.
+
+    A valid attestation (`claim`, RT-6.24 step 5) replaces the description.
+    ``via: enrollment`` names the owner the registrar checked: it stands,
+    whatever `native` says. ``via: secret`` is only the caller's claim and
+    never makes an agent more trusted than without it: its owner counts only
+    where a readable native owner agrees; else no owner (foreign)."""
+    if claim is not None:
+        owner = claim.responsible
+        if claim.via == attest.ENROLLMENT or not owner:
+            return owner
+        # via secret: only a readable native owner that agrees makes it count.
+        if native is None or owner != native.lower():
+            log.info("agent %s: its attestation (via secret) claims @%s, native owner %s: "
+                     "no owner (foreign)", user_id, owner, f"@{native.lower()}" if native else "unread")
+            return ""
+        return owner
+    if native is None and description is None:
+        return None
+    claimed = profile.owner(description)
+    if native is None or profile.unbound(description):
+        return claimed
+    native = native.lower()
+    if claimed and claimed != native:
+        log.warning("agent %s: native owner @%s but description for @%s: foreign",
+                    user_id, native, claimed)
+        return ""
+    if not claimed and profile.by_registrar(description):
+        return ""  # the registrar's account owns it
+    return native

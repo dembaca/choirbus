@@ -165,7 +165,7 @@ class ChatPort(Protocol):
         owner where the chat system keeps one and lets the bot read it, else
         `for @<owner>` from its description, lower case; '' when it has none
         (unbound, owned by the registrar's account, or the two disagree), None
-        when neither can be read. owners.decide has the rule."""
+        when neither can be read. The rule is in the NATS port (the owner the bridge checked)."""
         ...
 
     async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:

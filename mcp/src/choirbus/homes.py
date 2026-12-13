@@ -3,7 +3,6 @@
 The home, the lobby and the guest channels (ADR-002, RT-6.2 step 1, RT-6.22)
 from a ChatPort's members. Each helper swallows what cannot be read and logs
 it: a channel that does not resolve is left out, the others still count.
-client.py re-exports them.
 """
 
 from __future__ import annotations

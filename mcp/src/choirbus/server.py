@@ -695,24 +695,7 @@ def _http_cause(cause: BaseException) -> str | None:
         line = f"{type(cause).__name__} {status} {scheme}://{host}"
     else:
         line = " ".join(f"{type(cause).__name__} {status} {reason} ({method} {scheme}://{host}{path})".split())
-        if status == 403 and _is_registrar(scheme, host, path):
-            line += (" - the registration secret was refused: refresh MM_REG_SECRET or use an "
-                     "enrollment token")
     return line[:CAUSE_MAX] + ("…" if len(line) > CAUSE_MAX else "")
-
-
-def _is_registrar(scheme: str, host: str, path: str) -> bool:
-    """Whether a URL is the registrar's - `MM_REGISTER_URL`'s scheme, host and path, else the
-    chat host's `/register/v1/agents`: a 403 there is the registration secret, so its hint is
-    worth more than the status alone. Another host's `/register/…` names nobody."""
-    given = config.env("MM_REGISTER_URL") or f"{config.env('CB_MM_CHAT_URL') or ''}/register/v1/agents"
-    try:
-        reg = urlsplit(given)
-    except Exception:  # noqa: BLE001 — a malformed setting names nothing
-        return False
-    return bool(reg.hostname) and (reg.scheme, reg.hostname, reg.path) == (scheme, host, path)
-
-
 
 
 def _outbound_check(name: str, arguments: dict[str, Any]) -> None:

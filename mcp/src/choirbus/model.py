@@ -1,11 +1,11 @@
 """Bus types for what Mattermost keeps in its state carriers (arc42 §5.1).
 
 Post props, custom status, channel activity (unread counters, last post) and the profile description are
-read and written in client.py, a2a.py and lease.py only; the rest of the
-server gets these values instead. A post is a Post, built by client.post_of
+read and written in mmjson.py, a2a.py and lease.py only; the rest of the
+server gets these values instead. A post is a Post, built by mmjson.post_of
 from Mattermost's JSON: the fields the bus reads, typed. The bot account, a
 channel, a channel's accounts and reactions come through the port the same
-way (Me, Channel, ChannelUser, Reaction), built in client.py.
+way (Me, Channel, ChannelUser, Reaction), built in mmjson.py and nats_port.py.
 """
 
 from __future__ import annotations

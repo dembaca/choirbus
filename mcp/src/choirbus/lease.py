@@ -1,8 +1,8 @@
 """Presence lease, coordinator crown and roster (RT-6.6 in docs/arc42/06-runtime-view.md).
 
 The MCP server keeps them. Mattermost carries them as the bot's user status and
-custom status (emoji, text, expiry), read and written here and in client.py
-only. Two files in the state dir hold the local side: presence-<uid>.env (the
+custom status (emoji, text, expiry), read and written here only (since 0.118.0 no
+host writes it: the status goes to the bridge in the presence). Two files in the state dir hold the local side: presence-<uid>.env (the
 state and label last reported, STATE / LABEL) and coord-<uid>.env (the crown
 lease CROWN_UNTIL, the home it was claimed in CROWN_HOME, a pending take,
 YIELD_UNTIL after a release); the status line (cli/choirbus-statusline.sh)
