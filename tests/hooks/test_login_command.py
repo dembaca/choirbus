@@ -76,7 +76,27 @@ def _with(tmp_path: Path, answers: dict, *args: str) -> tuple[subprocess.Complet
 def test_without_a_server_it_exits_3_with_a_plain_sentence(tmp_path):
     p = _run(tmp_path, "http://127.0.0.1:1")
     assert p.returncode == 3
-    assert p.stdout.strip() == "No MCP server of this session answers, so its login state is not known here."
+    assert p.stdout.splitlines()[0] == "No MCP server of this session answers, so its login state is not known here."
+
+
+def test_a_server_that_never_started_says_what_to_check(tmp_path):
+    """RT-6.34, #881: no server and no start report: the join cannot help; the output names the
+    harness's MCP list, uv and, for a cloud session, the environment, and says nothing of a last
+    start. The explanation carries the new `choirbus:` prefix, not `mm-bus:`."""
+    p = _run(tmp_path, "http://127.0.0.1:1", sid="never")
+    assert p.returncode == 3 and "Last start" not in p.stdout
+    assert "never started" in p.stdout and "/mcp" in p.stdout and "CB_JOIN_URL" in p.stdout
+    assert "CB_NATS_URL=wss://<host>/nats" in p.stdout
+    assert "mm-bus:" not in p.stderr and p.stderr.startswith("choirbus:")
+
+
+def test_a_server_with_a_start_report_does_not_say_it_never_started(tmp_path):
+    import time
+
+    _start_file(tmp_path, [{"stage": "login", "why": "refused", "step": "restart", "at": int(time.time()),
+                            "count": 1, "key": ""}], sid="ran")
+    p = _run(tmp_path, "http://127.0.0.1:1", sid="ran")
+    assert "Last start" in p.stdout and "never started" not in p.stdout
 
 
 def test_it_prints_only_the_named_fields(tmp_path):

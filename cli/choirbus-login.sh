@@ -69,7 +69,14 @@ status="${CB_BUS_STATUS:-}"
 if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -n "${cb_bus_session_refused:-}" ]]; then
   echo "No MCP server of this session answers, so its login state is not known here."
   cb_bus_explain
-  last_start
+  # A start report means the server ran and failed; none means it never started, and the join
+  # cannot help (#881): say what to check, a cloud session's environment included.
+  started="$(last_start)"
+  if [[ -n "$started" ]]; then
+    printf '%s\n' "$started"
+  else
+    echo "The MCP server of this session never started (no start report is left). Check the harness's MCP list (/mcp in Claude Code), that uv and uvx are on the PATH and, in a cloud session, the environment: CB_JOIN_URL, CB_RESPONSIBLE_HUMAN, CB_TRUSTED_HUMANS, and CB_NATS_URL=wss://<host>/nats behind an HTTPS proxy (README, \"A minimal environment (a cloud agent)\")."
+  fi
   exit 3
 fi
 if (( ok != 0 )) && [[ "$status" != 503 ]]; then

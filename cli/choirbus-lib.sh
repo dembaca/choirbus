@@ -676,27 +676,27 @@ cb_bus_explain() {
   local how="start the MCP server of this session: Claude Code, Cursor and OpenCode start it from their MCP config (adapters/, arc42 §7.2); the shell finds it by the session id, CLAUDE_PROJECT_DIR / CURSOR_PROJECT_DIR / CB_WORKSPACE, else from the workspace directory (RT-6.17)"
   local other
   if [[ -n "${cb_bus_session_refused:-}" ]]; then
-    echo "mm-bus: this MCP server serves an OpenCode session this shell does not name (OPENCODE_SESSION_ID unset here, or another); use the bus tools of your session (RT-6.17)" >&2
+    echo "choirbus: this MCP server serves an OpenCode session this shell does not name (OPENCODE_SESSION_ID unset here, or another); use the bus tools of your session (RT-6.17)" >&2
   elif [[ -z "${CB_BUS_FROM:-}" ]] && other="$(cb_bus_file --any-tie 2>/dev/null)"; then
     # #469: the workspace's server serves another session (cb_bus_tie_ok).
-    echo "mm-bus: this workspace's MCP server belongs to another session ($(cb_kv "$other" CB_TIE | cut -d: -f1)); use the bus tools of your session (RT-6.17)" >&2
+    echo "choirbus: this workspace's MCP server belongs to another session ($(cb_kv "$other" CB_TIE | cut -d: -f1)); use the bus tools of your session (RT-6.17)" >&2
   elif [[ -z "${CB_BUS_FROM:-}" ]]; then
-    echo "mm-bus: no MCP server of this session found — ${how}" >&2
+    echo "choirbus: no MCP server of this session found — ${how}" >&2
   elif [[ -z "${CB_BUS_STATUS:-}" || "${CB_BUS_STATUS}" == 000 ]]; then
-    echo "mm-bus: the MCP server of this session does not answer (${CB_BUS_FROM}) — ${how}" >&2
+    echo "choirbus: the MCP server of this session does not answer (${CB_BUS_FROM}) — ${how}" >&2
   elif [[ "$CB_BUS_STATUS" == 401 ]]; then
-    echo "mm-bus: the MCP server refused the key (${CB_BUS_FROM}): a stale file or another server — restart the MCP server of this session" >&2
+    echo "choirbus: the MCP server refused the key (${CB_BUS_FROM}): a stale file or another server — restart the MCP server of this session" >&2
   elif [[ "$CB_BUS_STATUS" == 503 ]]; then
     # The server says why when it knows (no_bot, plan B piece 14c-2b), else the old advice.
     local why
     why="$(jq -r '.no_bot // empty | strings' <<<"${CB_BUS_BODY:-}" 2>/dev/null)" || why=""
     if [[ -n "$why" ]]; then
-      echo "mm-bus: no bus session: ${why}" >&2
+      echo "choirbus: no bus session: ${why}" >&2
     else
-      echo "mm-bus: no bot yet: register with the MCP tool session_start first" >&2
+      echo "choirbus: no bot yet: register with the MCP tool session_start first" >&2
     fi
   else
-    echo "mm-bus: the MCP server answered HTTP ${CB_BUS_STATUS}: $(jq -r '.error // empty' <<<"${CB_BUS_BODY:-}" 2>/dev/null)" >&2
+    echo "choirbus: the MCP server answered HTTP ${CB_BUS_STATUS}: $(jq -r '.error // empty' <<<"${CB_BUS_BODY:-}" 2>/dev/null)" >&2
   fi
 }
 
