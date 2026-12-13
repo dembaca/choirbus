@@ -12,6 +12,13 @@ the console's "Add agent" drawer shows that line for each own home next to the j
 owner and fingerprint stay host-wide and no project setting reaches them; the login service still grants a home by
 directory membership alone.
 
+### Added
+
+- **Trusted people by invitation, slice 1 of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the signed
+  objects' encoding and the checks of their signatures (`signedobj.py`: canonical bytes, a strict reader of the eight
+  kinds, a passkey's assertion, the code key and the owner-key's MAC) with the shared vectors in
+  `tests/vectors/signed-approval.json`. Nothing calls them yet: no host pins a key and behaviour is unchanged.
+
 ### Changed
 
 - A full ask card in non-ASCII text no longer loses all four of its texts when the record is too big: the newest ask drops its largest text as encoded, one at a time, until the record fits, and is marked `cut` as before (#308, RT-6.11 step 8).
@@ -21,6 +28,10 @@ directory membership alone.
 
 ### Fixed
 
+- The bridge's inbound side warns once for a home that stays without a channel (#810): `inbound: a home still does not
+  carry people; retrying` came every minute without end for the same error; it comes once per text of the error (debug
+  while the text stays the same, as the home keeper's rule, #766), and a home that carried in between starts over with its
+  error line.
 - The MCP server's lock (`mcp/uv.lock`) takes certifi 2026.11.20 (the CA bundle without the emSign roots whose
   intermediate keys were compromised, GHSA-6q48-6c7w-9gw2) and opentelemetry-api 1.46.1 (the `tracestate` parsing
   fixes, GHSA-xcq7-p3pf-p88h, GHSA-mf5v-w3w3-f6cg); `console/server/uv.lock` already held both newer (#823).
