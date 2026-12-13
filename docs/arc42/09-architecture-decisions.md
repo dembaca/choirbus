@@ -13063,8 +13063,10 @@ is accepted. Everything else is a proposal for the owner to confirm.
    - A release whose `Needs:` line forbids upgrading together (for example `Needs: 0.121.0
      bridge before login service`, a made-up line) is installed in two steps: a value
      `<service>.image` overrides one service's image with a digest the operator names, and
-     the CHANGELOG entry gives the old digest (the operator reads it from the installed
-     release's chart, `helm get values --all`). The chart has no hold switch of its own.
+     the operator reads the old digest from the previous release's published chart
+     (`helm show values oci://ghcr.io/dembaca/charts/choirbus --version <old version>`);
+     the CHANGELOG carries no digest, since the publishing job cannot write one before it
+     pushes. The chart has no hold switch of its own.
    - The bundled NATS reloads its configuration without restarting the pod (a reloader
      sidecar or `SIGHUP`): more than about 30 agents reconnecting at once trip the login
      service's per-source limit (chapter 2), so a rights change must not restart NATS.
