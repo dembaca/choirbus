@@ -468,11 +468,11 @@ def use_nats(home: str, source: NatsSource | None, why: str = "") -> None:
 
 
 def left_out(home: str, homes: Iterable[str]) -> None:
-    """CB_NATS_HOMES is set but names not this session's home (#261): the session stays on
-    Mattermost and starts no NATS login. bus_info and the start line say so."""
+    """CB_NATS_HOMES is set but names not this session's home (#261): the session is off the
+    bus and starts no NATS login. bus_info and the start line say so."""
     global _left_out
     _left_out = (f"home ~{home} is not in CB_NATS_HOMES ({', '.join(sorted(homes))}): this session "
-                 "stays on Mattermost and starts no NATS login")
+                 "is off the bus and starts no NATS login")
 
 
 def left_out_note() -> str:

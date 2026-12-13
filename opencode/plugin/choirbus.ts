@@ -93,7 +93,7 @@ export type Options = {
   // false: add no MCP server (the user configures one).
   mcp?: boolean
   // The MCP server's command instead of `uv run … choirbus-mcp`,
-  // e.g. one that fetches MM_REG_SECRET itself (adapters/opencode.md).
+  // e.g. a wrapper script of your own (adapters/opencode.md).
   command?: string[]
   environment?: Record<string, string>
   // How long the server holds the long poll of /v1/wake (s, 10 to 55; default 50).

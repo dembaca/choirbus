@@ -287,7 +287,7 @@ async def test_bus_info_without_a_bot_shows_the_homes_records(bl: BotLess, monke
     monkeypatch.setattr(server, "_hello", {})  # an earlier test's announce stays in the module
     monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
     info = json.loads(await server.bus_info())
-    assert info["bot"] is None
+    assert "bot" not in info
     for key in ("ask_mode", "mandate", "debug"):
         assert isinstance(info.get(key), dict) and info[key], (key, info.get(key))
         assert not str(info[key].get("why", "")).startswith("not read"), (key, info[key])

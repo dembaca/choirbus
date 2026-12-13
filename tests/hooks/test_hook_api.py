@@ -85,18 +85,14 @@ def _curl_shim(tmp_path):
 
 def test_the_bot_token_never_shows_in_curls_argv(mm, run, tmp_path):
     """RT-6.17 step 1: the shell CLI hands the bot token to curl on stdin too
-    (cb_curl_auth), like cb_bus the key: cb_api, and choirbus-post.sh holds
-    only the hook API's key (RT-6.17)."""
+    (cb_curl_auth), like cb_bus the key, and choirbus-post.sh holds only the
+    hook API's key (RT-6.17); the lib's own Mattermost REST lane (cb_api) is gone with the
+    bot token (0.118.0)."""
     path, log = _curl_shim(tmp_path)
-    script = tmp_path / "api.sh"
-    script.write_text(f'source "{ROOT}/cli/choirbus-lib.sh"\n'
-                      'cb_api GET /api/v4/users/me; echo "status=$CB_MM_API_STATUS"\n')
-    r = run(str(script), PATH=path)
-    assert "status=200" in r.stdout   # the header got through
     r = run("cli/choirbus-post.sh", CHANNEL, "hello", PATH=path)
     assert r.code == 0 and '"message": "hello"' in r.stdout and ("POST", "/api/v4/posts") in [w[:2] for w in mm.writes]
     argv = log.read_text()
-    assert "/api/v4/users/me" in argv and "/v1/post" in argv
+    assert "/v1/post" in argv and "/api/v4/" not in argv
     assert "bot-token-for-tests" not in argv and "Bearer" not in argv
 
 

@@ -809,9 +809,9 @@ with it. They need no fallback, no refusal and no new spelling in the
 
 | Old name | Where it appears | Why it goes with the registrar |
 |---|---|---|
-| `MM_REG_SECRET` | `attest.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh`, `opencode/plugin/choirbus.ts`, `pi/choirbus.ts` | the enrollment secret a bot is registered with |
-| `MM_REG_SECRET_GOPASS` | `pi/choirbus.ts` | where the secret is read from |
-| `MM_REG_SECRET_CMD` | `pi/choirbus.ts` | the same, as a command (pi only) |
+| `MM_REG_SECRET` | `attest.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the enrollment secret a bot is registered with |
+| `MM_REG_SECRET_GOPASS` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | where the secret was read from |
+| `MM_REG_SECRET_CMD` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | the same, as a command (pi only) |
 | `MM_REG_SECRET_FD` | `cli/choirbus-lib.sh` | hands the secret to a helper on a file descriptor |
 | `MM_REGISTER` | `cli/choirbus-lib.sh` | `always` registers a bot in every session |
 | `MM_REGISTER_URL` | `compose.py`, `release.py`, `server.py`; `cli/choirbus-lib.sh` | the registrar's URL; it also serves the release record |
