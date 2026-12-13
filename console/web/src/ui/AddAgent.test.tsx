@@ -2,7 +2,7 @@ import type { ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AgentCard, HomesAnswer, Operator } from "../api/types"
-import { AddAgent, Checks, TabBody, WaitingLine, copyText, homeChoices, urlWithoutOwner, waitingFor, type Choice } from "./AddAgent"
+import { AddAgent, Checks, PROJECT_HOME_TEXT, projectHomeLine, TabBody, WaitingLine, copyText, homeChoices, urlWithoutOwner, waitingFor, type Choice } from "./AddAgent"
 
 const NOOP = () => {}
 const JOIN = {
@@ -203,5 +203,22 @@ describe("#801's read", () => {
   it("says so when the homes could not be read", () => {
     const d = renderToStaticMarkup(<AddAgent me={me()} homes={null} homesFailed home="" onClose={NOOP} />)
     expect(d).toContain("Your own homes could not be read just now")
+  })
+})
+
+describe("the project's home setting (RT-6.50 step 11, RT-6.51 step 6)", () => {
+  it("is one line naming the home, none for the default home", () => {
+    expect(projectHomeLine("alpha")).toBe('"CB_AGENT_HOMES": "alpha"')
+    expect(projectHomeLine(null)).toBeNull()
+  })
+  it("shows next to the join URL of an own home, with what it does not change", () => {
+    const d = drawer({ home: "alpha" })
+    expect(d).toContain("Copy the project setting")
+    expect(d).toContain("CB_AGENT_HOMES")
+    expect(d).toContain("never the console, the owner or the fingerprint")
+    expect(PROJECT_HOME_TEXT).toContain("only a default")
+  })
+  it("is not shown for the default home", () => {
+    expect(drawer({ home: "" })).not.toContain("Copy the project setting")
   })
 })
