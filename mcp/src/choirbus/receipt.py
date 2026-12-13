@@ -165,7 +165,6 @@ def wakes_holder(post: Post, cls: str, holder_id: str, holder_name: str, home: s
 async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: bool = False,
                   kind: str = "", dm: bool = False) -> None:
     """A live post the inbox queued (websocket_inbox._on_post), after its gate.
-    A crown_taken naming this agent goes to the lease (it yields at its tick).
     The receipt is owed by whom the post wakes, as `channel.wake_reason` pushes
     (RT-6.12 step 7, #813): the addressee of a mention (`kind`, as the inbox read
     it, by any of its names) or a reply in its own thread (`mine`, not an fyi

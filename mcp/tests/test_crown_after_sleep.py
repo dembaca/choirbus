@@ -128,10 +128,11 @@ async def test_a_failed_renewal_leaves_the_backfill_as_before(home, monkeypatch)
 
 
 async def test_a_reconnect_renews_the_crown_before_the_backfill(home, monkeypatch):
-    """RT-6.6 step 6, RT-6.12 step 3: after a sleep, the reconnect's tick renews the crown first,
-    so a trusted human's plain post in the home that the backfill finds wakes the 👑 at once
-    instead of waiting for the digest. The tick is the NATS home's (RT-6.38: it renews a held
-    crown; the election it once also made is gone, #902): here it is the renewal."""
+    """RT-6.6 step 6, RT-6.12 step 3: a reconnect after a sleep ticks once (the renewal of the
+    held crown, RT-6.38; the election it once also made is gone, #902), and a trusted human's
+    plain post in the home that the backfill finds then wakes the 👑 at once instead of waiting
+    for the digest. The test checks the tick, the held crown and the push; it does not check
+    the order of tick and backfill."""
     ticks = []
 
     async def tick(client, action, to=""):

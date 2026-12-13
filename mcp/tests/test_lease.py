@@ -544,7 +544,7 @@ def test_a_holders_receipt_marker_is_never_cut_by_the_link() -> None:
             for link in ("", TAG):
                 text = lease.status_text(head, label, ["ctx 62%", "5h 40%"], home, "v0.97.0", link=link)
                 assert len(text) <= lease.STATUS_MAX, text
-                assert lease.sets_receipts(text), text
+                assert lease.RECEIPT_MARK in text.split(" · "), text
                 assert lease.link_of(text) == link, text
                 if home:
                     assert lease.home_of(text) == home, text
