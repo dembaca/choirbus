@@ -3,9 +3,35 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## Unreleased
+## 0.118.0
+
+Needs: CB_AUTH_MEMBER_GROUP on the login service.
+Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE on the bridge, or every person goes out unbound.
+Needs: the login service at 0.118.0 before the bridge.
+Needs: the hosts at 0.118.0 right after the login service.
+Needs: the bridge at 0.118.0 before the console.
+Needs: CB_RECORDS_URL served by the console before the hosts update.
+Needs: a host with CB_MM_BOT_TOKEN no longer starts.
+
+**The core runs on NATS without Mattermost, and the login service takes only the bus's members:** plan B is the only
+plan (ADR-032), so no host holds a Mattermost bot or token, and the login service asks Mattermost nothing: identity
+comes from Keycloak and membership from the directory, with the Keycloak group of `CB_AUTH_MEMBER_GROUP` as the
+bus's members. The bridge alone binds a Mattermost account to a person, through the login service's identity
+records. A person's remark in an ask's thread is granted (ADR-031, the agent's side follows). Breaking: the
+Mattermost-only paths and their names are gone and `CB_AUTH_MEMBER_GROUP` is required (see below).
+
+**Hosts before 0.118.0** (0.117.1 and older) keep running and approving until 0.120.0, since the login service still
+writes their plan B record, but the login service no longer writes the account record they read: **mentions of people
+go out as plain text** (also the `@` of an `ask_human`, so nobody is pinged) and a bot's link to its owner stays
+unproven. Update the hosts right after the login service, in the order of
+[the operator guide's steps for 0.118.0](docs/operator-guide.md#updating-to-0180-the-core-without-mattermost-the-labs-steps).
 
 ### Breaking
+
+- **`CB_AUTH_MEMBER_GROUP` is required on the login service** (ADR-032 point 3): unset, the login
+  service does not start; set it to the Keycloak group of the bus's members before the update
+  (details under *Changed*). The Keycloak `offline_access` role and the console's `roles` scope
+  stay needed for the people's login at the console.
 
 - **A home's signed records are read from the bridge only** (ADR-032, #831, part B2b-4): the ask mode,
   the mandate, the crown and the debug setting come over HTTP from `CB_RECORDS_URL`, which the console
@@ -22,6 +48,10 @@ before 0.5.0 are described in the git history.
   `CB_MM_BOT_USER_ID` and `CB_MM_BOT_USERNAME` set with a value refuse the start (empty, they pass);
   `session_start` registers nothing (it answers `no_bot`, or why the session is off) and
   `session_end` only closes the inbox; `skills/choirbus/self-registration.md` is gone.
+  A host takes no Mattermost chat address or team any more: `CB_MM_CHAT_URL` and `CB_MM_TEAM` are ignored, not
+  refused (the console keeps serving them, since the fingerprint covers the first and hosts before 0.118.0 read both),
+  and the registrar's `MM_REG_SECRET` and `MM_REGISTER_URL` are not needed; `CB_MM_BRIDGE_BOT` is still read. A host
+  set up by hand needs ten values (operator guide, "Updating to 0.118.0").
 - **The core runs on NATS without Mattermost** (ADR-032, #828, package E #834 for the docs,
   site, test and dev): plan B is the only plan. No switch is read or written, no host holds a
   Mattermost bot or token or calls Mattermost, and the login service asks Mattermost nothing:
@@ -30,7 +60,7 @@ before 0.5.0 are described in the git history.
   bridge alone binds a Mattermost account to a person. Removed names refuse the start (the
   list is in `docs/env-names.md`). Lab steps after the release: retire the homes `nats-pilot`,
   `agents-stats` and `agent-playground`, remove the Mattermost settings of the login service
-  and the hosts. The packages A to D add their lines here.
+  and the hosts.
 
 - **The login service grants a person's remark in an ask's thread** (ADR-031, #770, part one): the
   person credential publishes `<bus>.remark.<home>.<anchor>` for the homes and within the window
@@ -64,19 +94,6 @@ before 0.5.0 are described in the git history.
   keeps no hourly sweep (old keys stay unread and can be deleted by hand). Hosts and the bridge read
   the new record in their own packages; the login service goes first, between the two people's posts
   have no binding for a few minutes. The bridge's consumer is now `bridge_identity`. `identity` and `anchor` are reserved agent names (the login service's, the MCP server's and the bridge's lists).
-
-For the release entry (`Needs:` lines go there, not here):
-
-- `Needs: CB_AUTH_MEMBER_GROUP on the login service.`
-- `Needs: CB_BRIDGE_MM_ADMIN_TOKEN_FILE set on the bridge, or every person goes out unbound.` (#840, #850: the
-  proof of the account binding is always required and the bridge lists the users with that token;
-  without it every person's post is carried under `-`.)
-- `Needs: the login service at 0.118.0 before the bridge.` (#850: the login service writes the identity
-  records and grants `bridge_identity`; without them the consumer is refused, logs every second and no
-  home carries.)
-- `Needs: the hosts at 0.118.0 together with the login service, older hosts lose the approver flag.`
-- `Needs: the bridge at 0.118.0 before the console.` (ADR-031: the bridge's copy before the
-  console's endpoint ships.)
 
 ### Changed
 
