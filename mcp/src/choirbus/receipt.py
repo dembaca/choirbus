@@ -303,15 +303,20 @@ async def _owes(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine:
         return ""
     if dm or kind == "dm":
         return ADDRESSED if _dm_route(post) else ""
-    if kind == "mention" or (kind == BROADCAST and post.channel_id == await lease.home_id(client)):
-        # by any of the agent's names, in the home, a guest channel or the lobby; a broadcast
-        # wakes every agent of the home and the lobby, but only the home's agents receipt it (#893):
-        # in the lobby every agent of every project would answer with a 👀
+    if await _names_me(client, post, kind):
         return ADDRESSED
     crown = lease.wakes_as_crown(uid) and post.channel_id == await lease.home_id(client)
     if crown and await crown_owes(client, post, cls, uid, me, post.channel_id):
         return CROWN
     return ADDRESSED if mine and await _thread_wakes(client, post, cls, uid, crown) else ""
+
+
+async def _names_me(client: ChatPort, post: Post, kind: str) -> bool:
+    """The post names this agent, by any of its names, in the home, a guest channel or the lobby
+    (`mention`), or is a broadcast in the home: it wakes every agent of the home and the lobby, but
+    only the home's agents receipt it (#893), in the lobby every agent of every project would
+    answer with a 👀."""
+    return kind == "mention" or (kind == BROADCAST and post.channel_id == await lease.home_id(client))
 
 
 async def _thread_wakes(client: ChatPort, post: Post, cls: str, uid: str, crown: bool) -> bool:

@@ -781,6 +781,14 @@ class WebSocketInbox:
         if event.kind != "reaction":  # a reaction is no post: it moves no mark
             self.handled(event.post)
 
+    async def _receipted_here(self, event: ClassifiedEvent) -> bool:
+        """This server owes the post a receipt anyway (#893): it names this agent, is a broadcast of
+        the home, or replies in a thread this agent posted in; then no 👻 says nobody will."""
+        post = event.post
+        if event.kind == "mention" or broadcast(post.message) or post.to == a2a.ALL:
+            return True
+        return await self._in_own_thread(post, event.kind)
+
     async def _departed(self, event: ClassifiedEvent) -> None:
         """RT-6.21: a mention of an agent that is gone or not in the channel.
         The one server that answers (the coordinator's) marks the event, which
@@ -800,9 +808,9 @@ class WebSocketInbox:
         with contextlib.suppress(OSError):
             gate.mark_absent(me, post.id)  # the listener wakes for it (RT-6.2 step 4)
         coros = [departed.tell(self.client, post, me, tell)] if tell else []
-        if not event.gated and event.kind != "mention" and not await departed.names_present(
+        if not event.gated and not await self._receipted_here(event) and not await departed.names_present(
                 self.client, post, self._bot_username, identity.own_names(self.client)):
-            coros.append(departed.mark(self.client, post))  # #893: nobody else receipts it
+            coros.append(departed.mark(self.client, post))  # #893: nobody receipts it
         for coro in coros:
             task = asyncio.create_task(coro)
             self._gate_tasks.add(task)
