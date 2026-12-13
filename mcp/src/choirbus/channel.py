@@ -35,6 +35,7 @@ import logging
 import os
 import re
 import secrets
+import signal
 import time
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from pathlib import Path
@@ -167,6 +168,41 @@ def confirmed_file(user_id: str) -> Path:
     """Exists while this bot's session confirmed the channel (the hooks read it), under the
     session's state key (RT-6.2 step 9: the NATS name with plan B piece 2 on)."""
     return session_file.state_dir() / f"channel-{session_file.state_key(user_id)}.env"
+
+
+def stop_listener(user_id: str) -> None:
+    """The channel is confirmed: a background listener still waiting is of no use (RT-6.12 step 1).
+    Ends it and closes its window, as the prompt hook does when the human is back. The listen
+    file is the agent's to write: only a process that runs choirbus-listen.sh is signalled, and
+    a file whose process is gone goes all the same."""
+    f = session_file.state_dir() / f"listen-{session_file.state_key(user_id)}.env"
+    try:
+        pid = next((int(ln[4:]) for ln in f.read_text().splitlines() if ln.startswith("PID=") and ln[4:].isdigit()), 0)
+    except OSError:
+        return
+    if pid > 1 and _is_listener(pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    f.unlink(missing_ok=True)
+
+
+def _listener_script() -> str:
+    """This plugin's listener, the path the Stop hook names (its `cli/`, beside this package's)."""
+    return os.path.realpath(Path(__file__).resolve().parents[3] / "cli" / "choirbus-listen.sh")
+
+
+def _is_listener(pid: int) -> bool:
+    """The process runs this plugin's `choirbus-listen.sh --until <epoch>`: the script is argv[0] or,
+    after an interpreter, argv[1]. A process that only has the name somewhere in its arguments
+    (an editor on the file) is no listener and is not signalled."""
+    try:
+        argv = _argv(pid)
+        script = _listener_script()
+        return any(os.path.realpath(a) == script for a in argv[:2]) and "--until" in argv
+    except Exception:  # noqa: BLE001 — unreadable: not signalled
+        return False
 
 
 def confirmed(user_id: str) -> bool:

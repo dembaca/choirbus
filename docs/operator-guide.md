@@ -1266,7 +1266,8 @@ on a pushed `v*` tag: it verifies the tag (`scripts/verify-release-tag.sh`: the 
 the commit on `main`), packs exactly that commit, and publishes the two tarballs it
 hashed through npm's trusted publishing, with provenance and without any npm token
 (the addition of 2026-12-03 to the console's decision, its note *Built (0.110.0):
-publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console);
+publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console), now in
+[its built reports](adr-records/adr-015-built-reports.md), block 8;
 [RT-6.20](arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin) and
 [RT-6.27](arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension) step 1). This
 is the owner's setup, once, not the operator's: it lives in GitHub's and npm's settings,
@@ -1477,17 +1478,17 @@ Install by digest, as you deploy the images.
 
 ### What you still do by hand
 
-The chart cannot do these without a NATS administrator, whom chapter 2 says to remove
-again; its install notes print them:
+Almost nothing: from 0.120.0 the login service makes the bridge's two buckets and its
+`bridge_presence` consumer at its start, as it makes the other streams, so no temporary NATS
+administrator is needed for the bridge (the manual commands of
+[chapter 6 step 2](#6-the-bridge) are for a login service before 0.120.0 only). Do not
+pre-create those buckets yourself: the bridge refuses one with another shape. With a NATS of
+your own the login service's JetStream user needs the create and info rights for them, as
+`nats-server.example.conf` lists.
 
-1. **The bridge's buckets and consumers:** `BUS_BRIDGE` and `BUS_BRIDGE_SEEN` from
-   `services/bridge/internal/store/`, its `bridge_presence` consumer on `PRESENCE` and one
-   `bridge_<home>` consumer on `BUS` per home, with a temporary administrator
-   (chapter 6 step 2). Until the bridge makes them itself (a later change), the bridge
-   carries no home without them.
-2. **The directory's import mark:** a new installation has nothing to import. Switch
-   `auth.directoryImported` to true once the login service has made its bucket, as
-   chapter 7 says.
+What is left is the directory's import mark: a new installation has nothing to import. Switch
+`auth.directoryImported` to true once the login service has made its bucket, as chapter 7
+says.
 
 ### Network policies
 
