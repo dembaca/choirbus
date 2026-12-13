@@ -3,23 +3,27 @@ point 2, RT-6.52). Only this command writes `trust.json` and its mark, in the pe
 shell on the host's side, never inside a sandbox; its yes is read from the controlling
 terminal (`/dev/tty`), never at a harness's permission prompt, from the bus or the console.
 
-Built in 0.119.0, not active: `list` shows the pins, `reset` takes them away, `receive` takes the
-envelopes of signed objects from files, `confirm` is the owner's yes to what waits, `renew` and
-`remove` change a pin at the terminal; `init` refuses until the console's pages that make the
-owner's first key exist (0.120.0, #817). Nothing brings an envelope to a host before then, so no
-host pins."""
+`list` shows the pins, `reset` takes them away, `receive` takes the envelopes of signed objects from
+files or the trust inbox, `confirm` is the owner's yes to what waits, `renew` and `remove` change a
+pin at the terminal, and `init` makes the owner's first pin (ADR-024 point 3): it prints a one-time
+code, waits for the owner-key the console's page makes with it, and pins it after the yes."""
 from __future__ import annotations
 
 import argparse
+import base64
 import os
+import re
+import secrets
+import socket
 import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TextIO
+from urllib.parse import urlsplit
 
-from . import config, joincmd, joinfile, trust, trustinbox, trustops, trustwrite
-from .served import Refused
+from . import config, joincmd, joinfile, pinning, signedobj, trust, trustinbox, trustops, trustwrite
+from .served import Refused, has_control
 from .signedobj import SignedObjectError
 
 YES = "yes"
@@ -33,7 +37,14 @@ def parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="show the pins, with each key's label and when it was confirmed")
     sub.add_parser("reset", help="take every pin and the mark away: the host then trusts by names again")
-    sub.add_parser("init", help="pin the owner's first key (not active yet)")
+    ini = sub.add_parser("init", help="pin the owner's first key: print a one-time code, wait for the "
+                                       "console's owner-key, pin it after your yes")
+    ini.add_argument("--anchor", help="your anchor, as the console's page shows it (default: the owner the "
+                                      "join file records; a held or renamed name needs this)")
+    ini.add_argument("--host-name", help="the name to print for this host (default: its host name)")
+    ini.add_argument("--inbox", nargs="?", const="", default=None, metavar="DIR",
+                     help="the trust inbox to read the owner-key from: DIR or the state directory's "
+                          "trust-inbox (a corral session's is <private home>/.local/state/choirbus/trust-inbox)")
     rec = sub.add_parser("receive", help="take envelopes of signed objects (invitations, acceptances, new keys, "
                                           "renewals, removals) from files and judge them")
     rec.add_argument("files", nargs="*")
@@ -162,6 +173,10 @@ def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int
                 _drop(name, inbox, base)
                 continue
             except (OSError, SignedObjectError, Refused) as exc:
+                if _is_inits(exc, name, inbox):
+                    # init's: it is judged there against the code it printed, so it is left where it lies
+                    out.write(f"{name}: an owner-key waits for `choirbus-trust init`\n")
+                    continue
                 out.write(f"{name}: refused: {exc}\n")
                 bad += 1
                 _drop(name, inbox, base, judged=not isinstance(exc, OSError))
@@ -174,6 +189,11 @@ def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int
             out.write(f"{name}: {line}\n")
             _drop(name, inbox, base)
     return 1 if bad else 0
+
+
+def _is_inits(exc: Exception, name: str, inbox: dict[str, trustinbox.Item]) -> bool:
+    """An owner-key from the inbox: `choirbus-trust init` judges it, with the code only it holds."""
+    return isinstance(exc, SignedObjectError) and exc.rule == "owner-key" and name in inbox
 
 
 def _drop(name: str, inbox: dict[str, trustinbox.Item], base: Path | None, judged: bool = True) -> None:
@@ -284,6 +304,144 @@ def _change(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
     return 0
 
 
+# --- init: the owner's first key (ADR-024 point 3) -----------------------------------------------
+
+INIT_WAIT_SEC = signedobj.OWNER_KEY_LIFE  # the code holds as long as an owner-key may live
+INIT_POLL_SEC = 2
+
+
+def _code() -> str:
+    """The one-time code: 16 characters of base32, 80 bits. Held in memory only."""
+    return base64.b32encode(secrets.token_bytes(10)).decode("ascii")
+
+
+def _spaced(code: str) -> str:
+    return "-".join(code[i:i + 4] for i in range(0, len(code), 4))
+
+
+def _host_name(given: str | None) -> str:
+    raw = given or socket.gethostname().split(".")[0]
+    name = re.sub(r"[^a-z0-9-]+", "-", raw.lower()).strip("-")[:64]
+    return name or "host"
+
+
+def _init_facts(args: argparse.Namespace, out: TextIO) -> tuple[str, str, str, str] | None:
+    """(anchor, host name, rp, origin) this host will accept, or None (said): the console and the
+    owner come from the join file the person's `choirbus join` wrote at this host."""
+    try:
+        rec = joinfile.read()
+    except (joinfile.Unreadable, OSError, Refused) as exc:
+        out.write(f"choirbus-trust: the join file cannot be read ({exc}); nothing changed\n")
+        return None
+    if rec is None:
+        out.write("choirbus-trust: no join file: run `choirbus join` first, the console's address and the "
+                  "owner are taken from it; nothing changed\n")
+        return None
+    anchor = (args.anchor or rec.owner).strip()
+    if not anchor or len(anchor) > 128 or has_control(anchor) or re.search(r"\s", anchor):
+        out.write("choirbus-trust: the anchor is one word of at most 128 characters; nothing changed\n")
+        return None
+    parts = urlsplit(rec.url.console)
+    return anchor, _host_name(args.host_name), parts.hostname or "", f"{parts.scheme}://{parts.netloc}"
+
+
+def _judge_owner_keys(base: Path | None, code: str, facts: tuple[str, str, str, str], state: trust.State,
+                      out: TextIO) -> list[tuple[trustinbox.Item, pinning.Checked, trust.State]]:
+    """The owner-keys in the inbox that pass every check against the code, this host's anchor,
+    name and console, and the state: each with the state it would pin. One that fails is said and
+    removed (a planted one costs a line); an envelope of another kind is not ours and stays."""
+    anchor, host, rp, origin = facts
+    good = []
+    for item in trustinbox.items(base):
+        try:
+            c = pinning.parse_envelope(item.raw)
+        except (SignedObjectError, Refused):
+            trustinbox.remove(item, base)
+            continue
+        if c.kind != "owner-key":
+            continue
+        try:
+            new = pinning.owner_key(c, code=code, login_anchor=anchor, name=anchor, rp=rp, origin=origin,
+                                    state=state, now=int(time.time()), host=host)
+        except (SignedObjectError, Refused) as exc:
+            out.write(f"an owner-key was refused: {exc}\n")
+            trustinbox.remove(item, base)
+            continue
+        good.append((item, c, new))
+    return good
+
+
+def _init(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
+    state = trust.load()
+    if state.problem:
+        out.write(f"choirbus-trust: {state.problem}; `choirbus-trust reset` first; nothing changed\n")
+        return 1
+    if any(p.owner for p in state.pins):
+        out.write("choirbus-trust: this host has an owner's key; `choirbus-trust reset` first; nothing changed\n")
+        return 1
+    facts = _init_facts(args, out)
+    if facts is None:
+        return 1
+    anchor, host, rp, origin = facts
+    base = Path(args.inbox) if args.inbox else None
+    code = _code()
+    out.write(f"\nPin your first key at this host (ADR-024 point 3). In the console, open Manage and enter\n"
+              f"under \"Your key at a host\":\n\n  Host name:  {host}\n  Your anchor: {anchor}\n"
+              f"  Code:       {_spaced(code)}\n\nConsole: {origin}\nThe code holds for {INIT_WAIT_SEC // 60} minutes and "
+              f"once; it is shown here only. Waiting for the key...\n")
+    deadline = time.time() + INIT_WAIT_SEC
+    try:
+        while True:
+            good = _judge_owner_keys(base, code, facts, state, out)
+            if len(good) > 1:  # one object per code: a second is a conflict, and neither pins
+                out.write("two owner-keys came for this code: neither is pinned, the code is spent; "
+                          "run `choirbus-trust init` again\n")
+                for item, _, _ in good:
+                    trustinbox.remove(item, base)
+                return 1
+            if good:
+                return _pin_owner(good[0], facts, tty, out, base, code)
+            if time.time() >= deadline:
+                out.write("the code has run out; nothing pinned\n")
+                return 1
+            time.sleep(INIT_POLL_SEC)
+    except KeyboardInterrupt:
+        out.write("\nstopped; nothing pinned\n")
+        return 130
+
+
+def _pin_owner(found: tuple[trustinbox.Item, pinning.Checked, trust.State],
+               facts: tuple[str, str, str, str], tty: TextIO, out: TextIO, base: Path | None, code: str) -> int:
+    item, c, new = found
+    anchor, host, rp, origin = facts
+    key = c.obj["key"]
+    out.write(f"\nAn owner-key came for this code:\n  owner {anchor} at host {host}\n  device {key['label']} "
+              f"({key['alg']}) credential {key['cred'][:16]}\n  console {origin} (relying party {rp})\n"
+              f"  all classes, all of this host's agents, 90 days from now\n")
+    try:
+        answer = joincmd._ask(tty, f"Pin this key as the owner of this host? Type {YES}: ")
+    except EOFError:
+        out.write("choirbus-trust: no answer from the terminal; nothing pinned\n")
+        return 2
+    if answer != YES:
+        out.write("choirbus-trust: not confirmed; nothing pinned, the code is spent\n")
+        trustinbox.remove(item, base)
+        return 1
+    with trustwrite.locked():  # the state as it is now: what another run did while the prompt was open
+        fresh = trustwrite.fresh_state()
+        try:
+            pinned = pinning.owner_key(c, code=code, login_anchor=anchor, name=anchor, rp=rp, origin=origin,
+                                       state=fresh, now=int(time.time()), host=host)
+        except (SignedObjectError, Refused) as exc:
+            out.write(f"choirbus-trust: {exc}; nothing pinned\n")
+            trustinbox.remove(item, base)
+            return 1
+        trustwrite.write_state(pinned)
+    trustinbox.remove(item, base)
+    out.write("Pinned. This host now trusts you by this key; `choirbus-trust list` shows it.\n")
+    return 0
+
+
 def run(argv: Sequence[str] | None, tty: TextIO, out: TextIO) -> int:
     args = parser().parse_args(argv)
     if os.environ.get("CORRAL_SANDBOX", "").strip():
@@ -300,9 +458,7 @@ def run(argv: Sequence[str] | None, tty: TextIO, out: TextIO) -> int:
         return _confirm(args, tty, out)
     if args.command in ("renew", "remove"):
         return _change(args, tty, out)
-    out.write("choirbus-trust init: not active yet. The owner's first key is made on a page of the "
-              "operator console, which is built for 0.120.0 (ADR-024 point 3, #817); nothing is written.\n")
-    return 2
+    return _init(args, tty, out)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
