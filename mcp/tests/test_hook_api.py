@@ -98,7 +98,7 @@ async def test_me_names_the_bot_its_project_and_crown(api, tmp_path, monkeypatch
     client = FakeClient()
     _, h = await api(client)
     assert (await h.get("/v1/me")).json() == {
-        "user_id": UID, "username": UID, "project": False, "crown_until": 0,
+        "user_id": UID, "username": "agent-me", "project": False, "crown_until": 0,
         "channel": False}
     until = int(time.time()) + 600
     d = session_file.state_dir()

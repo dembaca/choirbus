@@ -145,7 +145,7 @@ async def test_wake_says_what_the_listener_would(api, unread_rows, monkeypatch):
     assert got["reason"] == "digest" and "1 post(s) in the work channel since" in got["text"]
     monkeypatch.setenv("CB_LISTEN_DIGEST_SEC", "1800")
     # Named, or for all agents: at once; gated: never at once.
-    client.posts = [post("n", f"@{UID}. please look", at=now - 1000), mine]
+    client.posts = [post("n", "@agent-me. please look", at=now - 1000), mine]
     assert (await h.get(f"/v1/wake?since={since}&until={until}")).json()["reason"] == "addressed"
     (d / f"gate-{UID}.env").write_text(f"GATED=n {int(time.time())}\n")
     assert (await h.get(f"/v1/wake?since={since}&until={until}")).json()["wake"] is False

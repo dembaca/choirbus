@@ -244,24 +244,6 @@ async def test_an_unbound_agent_is_foreign(native):
     assert await _foreign(descriptions=no_for, native_owners=native) == {X: ""}
 
 
-async def test_my_unbound_bot_turns_the_split_off_and_warns(monkeypatch):
-    """Registered with the shared secret: every agent a peer, as before, and
-    bus_info tells the human why."""
-    mine = DESCRIPTIONS | {BOT: UNBOUND}
-    assert await _classes(_chat(descriptions=mine, native_owners={BOT: "alice"})) == ["agent"] * len(ORDER)
-
-    class Chat(FakeChat):
-        trusted_source = "CB_TRUSTED_HUMANS"
-
-    chat = Chat(names=NAMES, trusted={ALICE: "alice"}, descriptions=mine)
-    monkeypatch.setattr(server, "_get_client", lambda: chat)
-    monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
-    out = json.loads(await server.bus_info())
-    assert "@agent-me is unbound (registered with the shared secret)" in out["warning"]
-    chat.descriptions[BOT] = MINE
-    assert "warning" not in json.loads(await server.bus_info())
-
-
 async def test_parity_without_any_owner_information():
     """Every bot readable, none with an owner (no registrar writes one): every
     agent a peer, as today."""

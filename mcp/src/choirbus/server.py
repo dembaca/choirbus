@@ -1419,7 +1419,7 @@ async def _no_bot_info(client: BusClient, no_bot: str) -> dict[str, Any]:
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
-        **_joined_warning(sandbox.old_host_warning(), attest.keys_warning(), lease.closed_home_note()),
+        **_joined_warning(sandbox.old_host_warning(), attest.keys_warning(), *lease.nats_notes()),  # incl. the closed homes
     }
     out.update(_own_home_reason(client))
     name = identity.nats_name(client) or None  # None: the NATS bus is not up yet
