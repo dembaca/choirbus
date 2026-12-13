@@ -3,6 +3,16 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.120.0
+
+### Changed
+
+- **The console's Asks page has a filter (0.120.0).** **Show** open (the default), answered or all, remembered per
+  person like Group by; the count in the head and in the tab stays the open ones, and an ask a link points at is shown
+  whatever the filter says. Until now the page showed an ask until its agent ended it, answered ones among the open.
+
+- The console's graph strip on the Agents page fills the window down to its bottom when unfolded, and its height can be changed with a handle under the graph (a drag, the arrow and Page keys, Home and End for the smallest and tallest, a double click or Escape to fill the window again); the height is remembered per person (RT-6.43 step 12).
+
 ## 0.119.0
 
 Needs: an install that skipped 0.118.0 needs the nats publish rights of the login service, see the operator guide.
@@ -50,8 +60,6 @@ directory membership alone.
   envelope to a host before the console's pages (0.120.0), and `init` still refuses, so no host pins.
 
 ### Changed
-
-- The console's graph strip on the Agents page fills the window down to its bottom when unfolded, and its height can be changed with a handle under the graph (a drag, the arrow and Page keys, Home and End for the smallest and tallest, a double click or Escape to fill the window again); the height is remembered per person (RT-6.43 step 12).
 
 - The start notice for `CB_SETTINGS_URL` no longer says it is read "only until 0.115.0": it is still read, and a later release removes it. Text only (ADR-028 point 1).
 
