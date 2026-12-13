@@ -255,7 +255,7 @@ async def coord_run(transport: str = "nats", stops: int = 3, sessions: int = 3,
                 out = await proc.call("session_start", name=who.label)
                 if not (isinstance(out, dict) and out.get("no_bot")):
                     raise RuntimeError(f"{who.label} did not start without a bot: {str(out)[:200]}")
-            await proc.call("get_me")
+            await natsrig.get_me_named(proc) if transport == "nats" else await proc.call("get_me")
             return session
 
         try:

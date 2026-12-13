@@ -647,3 +647,51 @@ async def test_listening_reads_a_real_info_line(tmp_path):
         assert not await server._listening()
     finally:
         srv.close()
+
+
+class _Proc:
+    """A session whose `get_me` fails with NoName for `failures` calls, then answers."""
+
+    def __init__(self, failures: int, error: str = "get_me: NoName: no NATS name yet") -> None:
+        self.failures, self.error, self.calls = failures, error, 0
+
+    async def call(self, tool: str, **args):
+        from bus_testrig.bus import McpError
+
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise McpError(self.error)
+        return {"id": "a" * 25, "username": "agent-a"}
+
+
+async def test_get_me_waits_for_the_nats_name(monkeypatch):
+    """Since 0.118.0 `get_me` raises NoName while the session has no NATS name yet: the rig asks
+    again instead of failing the whole run before it sent a frame."""
+    async def quick(_s):
+        return None
+
+    monkeypatch.setattr(natsrig.asyncio, "sleep", quick)
+    p = _Proc(3)
+    assert (await natsrig.get_me_named(p, timeout=30))["username"] == "agent-a"
+    assert p.calls == 4
+
+
+async def test_get_me_gives_up_when_the_name_never_comes(monkeypatch):
+    from bus_testrig.bus import McpError
+
+    async def quick(_s):
+        return None
+
+    monkeypatch.setattr(natsrig.asyncio, "sleep", quick)
+    with pytest.raises(McpError, match="no NATS name yet"):
+        await natsrig.get_me_named(_Proc(10**6), timeout=0.05)
+
+
+async def test_get_me_raises_any_other_failure_at_once():
+    from bus_testrig.bus import McpError
+
+    p = _Proc(5, "get_me: the server is down")
+    with pytest.raises(McpError, match="the server is down"):
+        await natsrig.get_me_named(p, timeout=30)
+    assert p.calls == 1
+
