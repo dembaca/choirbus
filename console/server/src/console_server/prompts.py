@@ -65,7 +65,7 @@ def visible(text: str) -> str:
     out = []
     for ch in text:
         cat = unicodedata.category(ch)
-        if ch in "\n":
+        if ch in "\n\u200b":          # the zero-width space is how the DM defuses a mention
             out.append(ch)
         elif cat in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp") or (cat == "Zs" and ch != " "):
             out.append(f"‹U+{ord(ch):04X}›")
@@ -140,9 +140,10 @@ class PromptBook:
         self._records: dict[tuple[str, str], tuple[int, float, dict[str, Any]]] = {}
         self.refused = 0
 
-    def on_delivery(self, subject: str, data: bytes, reply: str | None, consumer: str,
-                    now: float) -> bool:
-        """One delivery of this login's prompts consumer; True when a record was taken."""
+    def on_delivery(self, subject: str, data: bytes, reply: str | None, consumer: str) -> bool:
+        """One delivery of this login's prompts consumer; True when a record was taken. It is
+        stamped with the stream's own timestamp (the delivery's reply), never a clock the console
+        has not read yet."""
         ack = parse_ack(reply, self.stream, consumer)
         if ack is None:
             return False
@@ -159,7 +160,7 @@ class PromptBook:
             return False
         if len(self._records) >= RECORDS_MAX and (token, agent) not in self._records:
             return False
-        self._records[(token, agent)] = (ack.stream_seq, now, rec)
+        self._records[(token, agent)] = (ack.stream_seq, ack.time, rec)
         return True
 
     def of(self, token: str, now: float) -> dict[str, dict[str, Any]]:

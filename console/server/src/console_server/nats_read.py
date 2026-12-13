@@ -851,7 +851,7 @@ class PersonReader:
             consumer = self._prompts.take(msg.reply)
             # decoded strictly; a record outside the bridge's bounds is dropped whole
             if consumer and view.prompt_book.on_delivery(msg.subject, msg.data, msg.reply,
-                                                         consumer, view.fleet.server_now):
+                                                         consumer):
                 view.fire()
 
         async def notice(msg: Any) -> None:

@@ -23,8 +23,8 @@ def pr(pid: str = "abcde", text: str = "Bash: ls", state: str = "open", **more) 
     return {"id": pid, "text": text, "asked": int(NOW) - 60, "state": state, **more}
 
 
-def ack(seq: int) -> str:
-    return f"$JS.ACK.PROMPTS.{CONSUMER}.1.{seq}.{seq}.1700000000000000000.0"
+def ack(seq: int, at: float = NOW) -> str:
+    return f"$JS.ACK.PROMPTS.{CONSUMER}.1.{seq}.{seq}.{int(at * 1e9)}.0"
 
 
 def test_a_good_record_decodes_and_names_its_owner_and_agent():
@@ -61,22 +61,22 @@ def test_a_subject_outside_the_shape_is_refused(subject):
 def test_the_book_keeps_the_newest_record_and_counts_refusals():
     counted: list[int] = []
     book = PromptBook(count=lambda: counted.append(1))
-    assert book.on_delivery(SUBJECT, rec(pr()), ack(5), CONSUMER, NOW)
-    assert not book.on_delivery(SUBJECT, rec(pr("abcdf")), ack(4), CONSUMER, NOW)   # older
-    assert book.on_delivery(SUBJECT, rec(pr("abcdf")), ack(6), CONSUMER, NOW)
-    assert not book.on_delivery(SUBJECT, b"x", ack(7), CONSUMER, NOW) and counted == [1]
-    assert not book.on_delivery(SUBJECT, rec(), "not.an.ack", CONSUMER, NOW)
-    assert not book.on_delivery(SUBJECT, rec(), ack(8).replace("PROMPTS", "ASKCARDS"), CONSUMER, NOW)
+    assert book.on_delivery(SUBJECT, rec(pr()), ack(5), CONSUMER)
+    assert not book.on_delivery(SUBJECT, rec(pr("abcdf")), ack(4), CONSUMER)   # older
+    assert book.on_delivery(SUBJECT, rec(pr("abcdf")), ack(6), CONSUMER)
+    assert not book.on_delivery(SUBJECT, b"x", ack(7), CONSUMER) and counted == [1]
+    assert not book.on_delivery(SUBJECT, rec(), "not.an.ack", CONSUMER)
+    assert not book.on_delivery(SUBJECT, rec(), ack(8).replace("PROMPTS", "ASKCARDS"), CONSUMER)
     assert [p["id"] for p in book.of("alice", NOW)["agent1"]["prompts"]] == ["abcdf"]
 
 
 def test_a_record_is_fresh_while_exp_is_ahead_and_it_was_stored_at_most_thirty_minutes_ago():
     book = PromptBook()
-    book.on_delivery(SUBJECT, rec(pr(), exp=int(NOW) + 60), ack(1), CONSUMER, NOW)
+    book.on_delivery(SUBJECT, rec(pr(), exp=int(NOW) + 60), ack(1), CONSUMER)
     assert "agent1" in book.of("alice", NOW + 59)
     assert "agent1" not in book.of("alice", NOW + 61)              # exp is over
     long_ = PromptBook()
-    long_.on_delivery(SUBJECT, rec(pr(), exp=int(NOW) + 7200), ack(1), CONSUMER, NOW)
+    long_.on_delivery(SUBJECT, rec(pr(), exp=int(NOW) + 7200), ack(1), CONSUMER)
     assert "agent1" in long_.of("alice", NOW + prompts.FRESH_SEC)
     assert "agent1" not in long_.of("alice", NOW + prompts.FRESH_SEC + 1)   # stored too long ago
     assert "agent1" not in book.of("bob", NOW)                      # another owner token: nothing
@@ -89,7 +89,7 @@ def _rows(book, owner="alice", token="alice"):
 
 def test_rows_show_open_prompts_first_and_only_for_the_attested_owner():
     book = PromptBook()
-    book.on_delivery(SUBJECT, rec(pr("abcde", state="answered", closed=2), pr("abcdf")), ack(1), CONSUMER, NOW)
+    book.on_delivery(SUBJECT, rec(pr("abcde", state="answered", closed=2), pr("abcdf")), ack(1), CONSUMER)
     got = _rows(book)
     assert [(r["id"], r["state"]) for r in got] == [("abcdf", "open"), ("abcde", "answered")]
     assert got[0]["agent"] == "agent1" and got[0]["home"] == "home" and "DM" in got[0]["where"]
@@ -100,7 +100,7 @@ def test_rows_show_open_prompts_first_and_only_for_the_attested_owner():
 def test_the_text_is_plain_with_visible_marks():
     assert visible("a\nb") == "a\nb"
     assert visible("x\x1b[31my") == "x‹U+001B›[31my"
-    assert visible("a‮b​c") == "a‹U+202E›b‹U+200B›c"
+    assert visible("a‮b​c") == "a‹U+202E›b​c"  # only the defusing space stays
     assert visible("tab\there") == "tab‹U+0009›here"
 
 
@@ -118,7 +118,7 @@ def _view_of(anchor: str | None):
 
 def _deliver(v, subject: str, now: float, seq: int = 1) -> None:
     v.prompt_book.on_delivery(subject, rec(pr(), iat=int(now), exp=int(now) + 600),
-                              ack(seq), CONSUMER, now)
+                              ack(seq, now), CONSUMER)
 
 
 def test_an_operator_with_a_dot_in_the_login_sees_the_prompts_of_the_own_agent_through_the_view():
@@ -144,3 +144,16 @@ def test_a_prompts_prefix_other_than_the_default_is_warned_about(caplog):
     with caplog.at_level("WARNING"):
         assert prompts.warn_prefix({"CB_AUTH_PROMPTS_PREFIX": "perm", "CB_BRIDGE_PROMPTS_PREFIX": "x"})
     assert "CB_AUTH_PROMPTS_PREFIX" in caplog.text and "CB_BRIDGE_PROMPTS_PREFIX" in caplog.text
+
+
+def test_a_record_that_arrives_before_any_presence_is_stamped_by_the_stream_not_hidden():
+    """The review of #986: stamped with a clock that reads 0.0 until the first presence delivery,
+    a record arriving first looked stale; the delivery's own timestamp is the stamp."""
+    book = PromptBook()
+    book.on_delivery(SUBJECT, rec(pr()), ack(1), CONSUMER)
+    assert "agent1" in book.of("alice", NOW + 5)
+
+
+def test_a_defused_mention_keeps_its_zero_width_space_and_other_marks_stay_visible():
+    assert visible("@\u200bchannel") == "@\u200bchannel"
+    assert visible("a\u202eb") == "a‹U+202E›b"
