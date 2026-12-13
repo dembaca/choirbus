@@ -523,6 +523,10 @@ class PresenceCard:
     # The capabilities the last announce named (names only, the HELLO's `can:`), bounded as
     # text (#352): the agent's own word, like `task`.
     capabilities: str | None = None
+    # Since when the agent shows no sign of life (the silence rule, RT-6.6 step 1), epoch seconds
+    # of its last sign; None while it is alive and for an older server (#848). Over NATS no
+    # status text carries the 💤 `silent`, so a peer reads it here, for the reason of a move.
+    silent: int | None = None
 
 
 CARD_USAGE_MAX = 80
@@ -647,11 +651,12 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         release=card_text(card.release, CARD_RELEASE_MAX) or None,
                         state=card_state(card.state), background=card_background(card.background),
                         hello=card_hello(card.hello),
-                        capabilities=card_text(card.capabilities, CARD_CAPABILITIES_MAX) or None)
+                        capabilities=card_text(card.capabilities, CARD_CAPABILITIES_MAX) or None,
+                        silent=card_epoch(card.silent) or None)
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
-              "state", "project", "since", "background", "hello", "capabilities")
+              "state", "project", "since", "background", "hello", "capabilities", "silent")
 # What the encoder makes at most, as ASK_BODY_MAX: the stream's 4096 with a margin for headers a
 # client library may add. Past it the card's text fields go, least needed first (#352); the
 # status, the names, the switches, the counts and the times always stay.

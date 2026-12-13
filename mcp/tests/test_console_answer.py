@@ -143,6 +143,28 @@ def test_a_full_non_ascii_card_sheds_one_text_at_a_time_never_all_four() -> None
     assert not plain.cut and plain.context == "a" * 900
 
 
+def _full_card(accents: int) -> OpenAsk:
+    """Every part at its bound; `accents` of the recommendation's characters are non-ASCII (é: six
+    bytes escaped, five more than ASCII): 3340 bytes with none, so 100 make exactly ASK_BODY_MAX."""
+    return _open(title="t" * 200, context="c" * 900, recommendation="é" * accents + "r" * (900 - accents),
+                 decision="d" * 400, where="w" * 200, answers=tuple(x * 120 for x in "abcd"), chosen="")
+
+
+def test_a_card_of_exactly_the_record_limit_is_not_cut_and_one_byte_more_sheds_one_text() -> None:
+    """#308: the size is measured on the escaped JSON, to the byte: a record of exactly ASK_BODY_MAX
+    keeps every part and is not marked cut; five bytes more (one more é) sheds only the largest text."""
+    exact = encode_ask_record([_full_card(100)], 1764061800)
+    assert len(exact) == natsbus.ASK_BODY_MAX
+    (whole,) = decode_ask_record(exact).asks
+    assert not whole.cut and whole.context and whole.recommendation and whole.decision and whole.where
+    over = encode_ask_record([_full_card(101)], 1764061800)
+    assert len(over) <= natsbus.ASK_BODY_MAX
+    (shed,) = decode_ask_record(over).asks
+    kept = [t for t in (shed.context, shed.recommendation, shed.decision, shed.where) if t]
+    assert shed.cut and len(kept) == 3 and not shed.recommendation  # the largest as encoded went, only it
+    assert shed.answers == whole.answers
+
+
 def test_the_card_hash_is_the_same_for_the_session_and_the_console() -> None:
     """RT-6.11 step 8: the console hashes the ask it decoded from the record, the session its own:
     one canonical form (protocol.md: sorted keys, no spaces, UTF-8), the same 64 hex characters."""
