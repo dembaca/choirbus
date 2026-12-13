@@ -6,12 +6,16 @@ package callout
 // the real server.
 
 import (
+	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	natsjwt "github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nkeys"
 
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 )
@@ -84,7 +88,7 @@ func TestTheSendOnlyCredentialHoldsExactlyTheTrustSubjectsAndLastsNoLongerThanTh
 	if uc.Limits.Payload != MaxPersonPayload {
 		t.Errorf("payload %d", uc.Limits.Payload)
 	}
-	if end := now.Add(AnswerLoginWindow).Unix(); uc.Expires > end || uc.Expires <= now.Unix() {
+	if end := now.Add(SendCredentialLife).Unix(); uc.Expires > end || uc.Expires <= now.Unix() {
 		t.Errorf("expires %d, window ends %d", uc.Expires, end)
 	}
 }
@@ -121,24 +125,80 @@ func TestAnOperatorsCredentialIsUnchangedByTheSendOnlyPath(t *testing.T) {
 	}
 }
 
-func TestTheSendOnlyLimitIsPerPerson(t *testing.T) {
+func TestTheSendOnlyLimitIsPerPersonAndLogsOncePerMinute(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	s := newSenders(Limit{})
 	for i := range DefaultSendBurst {
-		if !s.admit("sub-a", now) {
-			t.Fatalf("send %d refused inside the burst", i+1)
+		if ok, _ := s.admit("sub-a", now); !ok {
+			t.Fatalf("credential %d refused inside the burst", i+1)
 		}
 	}
-	if s.admit("sub-a", now) {
-		t.Error("a send over the burst was taken")
+	ok, logIt := s.admit("sub-a", now)
+	if ok || !logIt {
+		t.Errorf("over the burst: ok %v, log %v", ok, logIt)
 	}
-	if !s.admit("sub-b", now) {
-		t.Error("another person was held back by a's sends")
+	if ok, logIt := s.admit("sub-a", now.Add(time.Second)); ok || logIt {
+		t.Errorf("a second refusal inside a minute: ok %v, log %v", ok, logIt)
 	}
-	if !s.admit("sub-a", now.Add(10*time.Second)) { // 12 a minute: one token every 5 s
+	if ok, _ := s.admit("sub-b", now); !ok {
+		t.Error("another person was held back by a's credentials")
+	}
+	if ok, _ := s.admit("sub-a", now.Add(10*time.Second)); !ok { // 12 a minute: one token every 5 s
 		t.Error("the bucket did not refill")
 	}
-	if !newSenders(Limit{Off: true}).admit("sub-a", now) {
+	if ok, _ := newSenders(Limit{Off: true}).admit("sub-a", now); !ok {
 		t.Error("the limit is off and still refused")
+	}
+}
+
+func TestAPersonOverTheirSendLimitIsRefusedWithoutChargingTheSourceOrTheDirectory(t *testing.T) {
+	c, _ := trustLab(t)
+	c.svc.limit = limited(Limit{Rate: 1, Burst: 30})
+	c.svc.senders = newSenders(Limit{})
+	key := newHost()
+	tok := c.sendTok("ann", nil)
+	now := time.Now()
+	host := "198.51.100.9"
+	one := func() error {
+		srv, _ := nkeys.CreateServer()
+		pub, _ := key.PublicKey()
+		sig, _ := key.Sign([]byte("nonce-send"))
+		req, err := c.svc.request(serverRequest(t, srv, func(q *natsjwt.AuthorizationRequestClaims) {
+			q.ClientInformation.Nonce, q.ClientInformation.Host = "nonce-send", host
+			q.ConnectOptions.Nkey, q.ConnectOptions.Token = pub, tok
+			q.ConnectOptions.SignedNonce = base64.RawURLEncoding.EncodeToString(sig)
+		}), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = c.svc.answer(ctx5(t), req, now)
+		return err
+	}
+	for i := range DefaultSendBurst {
+		if err := one(); err != nil {
+			t.Fatalf("credential %d: %v", i+1, err)
+		}
+	}
+	if err := one(); !errors.Is(err, ErrTooManySends) {
+		t.Fatalf("over the limit: %v", err)
+	}
+	if !ownFault(ErrTooManySends) {
+		t.Error("the person's own limit is charged to the source")
+	}
+	// the source's bucket paid for the seven requests only (one token each): no failure weight on top
+	if n := admits(c.svc.limit, host, now); n < 20 {
+		t.Errorf("the source has %d tokens left of 30 after 7 requests: the refusal was charged to it", n)
+	}
+}
+
+func TestABrakedMemberIsRefusedOnTheSendOnlyPathToo(t *testing.T) {
+	c, _ := trustLab(t)
+	setBrake(t, c.brake, "sub:sub-ann\n")
+	seen := len(c.logs.String())
+	if _, err := c.operator(c.sendTok("ann", nil), newHost()); err == nil {
+		t.Fatal("a braked member got a credential")
+	}
+	if !strings.Contains(c.logs.String()[seen:], ErrStopped.Error()) {
+		t.Errorf("the log does not name the brake: %s", c.logs.String()[seen:])
 	}
 }

@@ -252,13 +252,21 @@ func (s *sources) failed(host string, now time.Time) {
 // console login is the console's server connecting for one send, so a person's sends are
 // callout requests of the gateway's one source. The source's bucket cannot tell them apart
 // (it runs before the token is known), so after the token check each person has a small
-// bucket of their own and one invited person cannot use up the gateway's for the others.
+// bucket of their own for **credentials** (each lasts SendCredentialLife, so the bucket also
+// bounds how long a person can publish), and one invited person cannot use up the gateway's
+// bucket for the others. A refusal here is the service's own word, never charged to the source.
 const (
-	// DefaultSendRate is 12 sends a minute, as the console's own limit per person, and
-	// DefaultSendBurst the most at once.
+	// DefaultSendRate is 12 credentials a minute and DefaultSendBurst the most at once.
 	DefaultSendRate  = 12.0 / 60.0
 	DefaultSendBurst = 6
+	// SendCredentialLife is how long a send-only credential lasts: one send's connection, not
+	// the 10 minutes of the login window (the credential ends with the window if that is sooner).
+	SendCredentialLife = 60 * time.Second
 )
+
+// ErrTooManySends is the answer to a person over their send-only limit. It is the service's own
+// fault line (ownFault): the source's bucket is not charged for it.
+var ErrTooManySends = errors.New("too many send-only credentials for this person, try again later")
 
 type senders struct {
 	mu  sync.Mutex
@@ -267,23 +275,25 @@ type senders struct {
 }
 
 type sendBucket struct {
-	l    *rate.Limiter
-	last time.Time
+	l      *rate.Limiter
+	last   time.Time
+	logged time.Time
 }
 
 func newSenders(cfg Limit) *senders {
 	return &senders{off: cfg.Off, by: map[string]*sendBucket{}}
 }
 
-// admit takes one token from sub's bucket: false when the person is over their limit.
-func (s *senders) admit(sub string, now time.Time) bool {
+// admit takes one token from sub's bucket: ok false when the person is over their limit, and
+// logIt true for the first refusal in limitLogEvery, so a flood fills no log.
+func (s *senders) admit(sub string, now time.Time) (ok, logIt bool) {
 	if s.off {
-		return true
+		return true, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p, ok := s.by[sub]
-	if !ok {
+	p, found := s.by[sub]
+	if !found {
 		if len(s.by) >= maxSources { // the oldest tenth go, as the source buckets do
 			all := make([]string, 0, len(s.by))
 			for k := range s.by {
@@ -298,5 +308,12 @@ func (s *senders) admit(sub string, now time.Time) bool {
 		s.by[sub] = p
 	}
 	p.last = now
-	return p.l.AllowN(now, 1)
+	if p.l.AllowN(now, 1) {
+		return true, false
+	}
+	if now.Sub(p.logged) >= limitLogEvery {
+		p.logged = now
+		return false, true
+	}
+	return false, false
 }

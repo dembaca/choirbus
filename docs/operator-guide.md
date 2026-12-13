@@ -879,9 +879,10 @@ RT-6.52). In your own shell on that host (never in a sandbox; the command refuse
    key there. Without the yes, after 10 minutes, or with two keys for one code, nothing is pinned and you start
    again. A host pins one owner: `choirbus-trust reset` first to change it.
 
-Then people (the console's Manage page, "People your agents trust"). These actions are for operators and for other members of the bus
-(a member who is no operator gets a credential that can only publish their own trust subjects and subscribes to
-nothing), and they show only with `?trust=1` on the page, until the flag is lifted:
+Then people (the console's Manage page, "People your agents trust"). These actions are for operators, and they show only with `?trust=1` on the page, until the flag is lifted.
+Other members of the bus (invited people are usually no operators) can use them once the console's route connects with
+the send-only credential the login service now gives them (they can publish their own trust subjects for a minute and
+subscribe to nothing); that console change comes separately:
 
 - **Invite.** Pick the home, the person's anchor, the days (1 to 90) and the classes, sign with your passkey
   and send. The page shows the **invitation text** and a **code**: hand the person the code another way than the

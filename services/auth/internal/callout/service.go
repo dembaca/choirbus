@@ -469,7 +469,7 @@ func (s *Service) answer(ctx context.Context, req *jwt.AuthorizationRequestClaim
 // shows as an unknown key, which a bad token shows too: that one weighs ten.)
 func ownFault(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, token.ErrDirectory)
+		errors.Is(err, token.ErrDirectory) || errors.Is(err, ErrTooManySends)
 }
 
 type afterAnswerKey struct{}

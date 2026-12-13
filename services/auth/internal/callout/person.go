@@ -711,7 +711,7 @@ func (s *Service) otherThanOperator(ctx context.Context, req *jwt.AuthorizationR
 // ask n1:ai-agent-bus-dev:17824). It may **publish those subjects and nothing else**: no
 // subscription at all (so no reply inbox either, a core publish and no JetStream ack), no
 // consumer, no person record, no answer, remark or confirmation subject. It lasts at most to the
-// end of the login window. Whoever has no such right stays refused as before (ErrNotOperator), so
+// end of the login window and SendCredentialLife (a minute), the console's connection for one send. Whoever has no such right stays refused as before (ErrNotOperator), so
 // nothing changes for anyone else. The checks before it are the operator path's.
 func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationRequestClaims, id token.Identity,
 	now time.Time, who []any, dir Persons) (string, []any, error) {
@@ -726,14 +726,20 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 	if len(tr.owned)+len(tr.member) == 0 {
 		return "", who, ErrNotOperator
 	}
+	// the person's bucket before anything is written: a flood of credentials reaches neither the
+	// directory nor the brake's log
+	if ok, logIt := s.senders.admit(id.Subject, now); !ok {
+		if logIt {
+			s.log.Info("auth callout", "event", "refused", "reason", "send-only credentials per person", "sub", id.Subject)
+		}
+		return "", append(who, "limit", "send-only per person"), ErrTooManySends
+	}
 	anchor, tok, err := s.enrolPerson(ctx, dir, id)
 	if err != nil {
 		return "", append(who, "anchor", anchor), err
 	}
 	who = append(who, "path", "person-send", "anchor", anchor, "trust_owned", tr.owned, "trust_member", tr.member)
-	if !s.senders.admit(id.Subject, now) { // the refusal is charged to the source by `answer`
-		return "", append(who, "limit", "send-only per person"), ErrTooMany
-	}
+	exp = min(exp, now.Add(SendCredentialLife).Unix())
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = s.cfg.Console.PersonPrefix + tok
 	uc.Audience = s.cfg.Account
