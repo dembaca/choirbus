@@ -1570,9 +1570,9 @@ def _nats_proxy_line() -> dict[str, list[str]]:
 @tool()
 async def bus_info() -> str:
     """This bus session at a glance: plugin/MCP version, bot, responsible and
-    trusted humans, channels (home, guests, lobby, with ids in `channels`; RT-6.22); update: a newer
+    trusted humans, channels (home, guests, lobby, by name; RT-6.22); update: a newer
     installed plugin, taking a restart (`claude --resume <id>`). ask_mode: RT-6.25. mandate: RT-6.26.
-    release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. cli: the shell clients' folder. client_session: RT-6.20.
+    release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. cli: the shell clients' folder.
     closed_homes: RT-6.50 step 8; its why is data.
     settings: RT-6.48; never copy its computed value.
 
