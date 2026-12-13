@@ -5,6 +5,8 @@ before 0.5.0 are described in the git history.
 
 ## 0.120.0
 
+Needs: the login service 0.120.0 with its nats trust rights before the hosts on 0.120.0 that pin keys.
+
 ### Added
 
 - **`choirbus-trust init`, the owner's first pin at the host (0.120.0, #817, ADR-024 point 3, RT-6.52):** it prints a host

@@ -879,6 +879,26 @@ RT-6.52). In your own shell on that host (never in a sandbox; the command refuse
    key there. Without the yes, after 10 minutes, or with two keys for one code, nothing is pinned and you start
    again. A host pins one owner: `choirbus-trust reset` first to change it.
 
+Then people (the console's Manage page, "People your agents trust"):
+
+- **Invite.** Pick the home, the person's anchor, the days (1 to 90) and the classes, sign with your passkey
+  and send. The page shows the **invitation text** and a **code**: hand the person the code another way than the
+  text (in person or by phone, never in a post or the same message). The code is shown once and kept nowhere.
+- **Accept.** The person pastes the text and types the code on their page, with their own passkey; it reaches the
+  host as a signed object. Nothing is pinned yet.
+- **Confirm.** At the host: `choirbus-trust receive --inbox [<folder>]` takes what the carrier brought into the
+  host's inbox (a corral session's folder as above), and `choirbus-trust confirm` shows each waiting pin (person,
+  device, classes, agents and homes, term) and asks one `yes` per item. Only then is the person trusted there, for
+  at most 90 days.
+- **Renew, remove, leave.** `choirbus-trust renew <anchor> [--days N]` and `remove <anchor> [--key <id>]` at the
+  host, or the page's "Renew or take away"; a person can add another key or leave from their page. A removal acts at
+  once and refuses older grants of the same person.
+
+A host before 0.120.0 does not read the carrier: it gets none of this, and the console offers the actions only for
+a home with an agent on 0.120.0 or later. What the carrier needs from NATS and the login service is chapter 2
+(the `TRUST` stream and its rights); what a pinned host closes and leaves is
+[Section 8.2](arc42/08-crosscutting-concepts.md#82-central-rights) and RISK-15.
+
 ## 11. Checking it works
 
 - Each service's `GET /healthz` answers while it runs; it says the process is up, not
