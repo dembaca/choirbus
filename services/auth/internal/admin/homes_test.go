@@ -903,7 +903,7 @@ func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	}
 }
 
-// A person reads her own agents that hold a credential now, and no one else's (#927): the owner
+// A person reads her own agents that hold a credential now, and no one else's (#927, RT-6.50 step 4): the owner
 // is the anchor of the token's `sub`, an agent that only trusts her is not hers, an expired
 // record is gone, and an operator's view is the same as anyone's.
 func TestMyAgentsAreOnlyHerOwnAndLive(t *testing.T) {

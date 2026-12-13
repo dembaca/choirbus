@@ -297,7 +297,7 @@ type myAgentRow struct {
 	LastLogin int64  `json:"last_login"` // Unix seconds, 0 when the record does not say
 }
 
-// myAgents lists the caller's own agents (#927): the unexpired trust-index records whose owner
+// myAgents lists the caller's own agents (#927, RT-6.50 step 4): the unexpired trust-index records whose owner
 // is the anchor of the verified token's `sub`, never another person's and never a parameter.
 // An agent only trusts her is no agent of hers. It lists the credentials held now (at most
 // 15 minutes old), so an empty list says "none signed in now", not "none".

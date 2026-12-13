@@ -586,6 +586,7 @@ function HomesPage({ api, me, cards, onAddAgent }: {
   const operator = me.operator !== false
   const [data, setData] = useState<HomesAnswer | null>(null)
   const [mine, setMine] = useState<MyAgent[] | null>(null)
+  const [mineGone, setMineGone] = useState(false) // the login service has no such list yet
   const [error, setError] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [agentsDrafts, setAgentsDrafts] = useState<Record<string, AgentsDraft>>({})
@@ -607,7 +608,7 @@ function HomesPage({ api, me, cards, onAddAgent }: {
   // her own agents: the operators read the Agents page; a person outside the group reads this list
   useEffect(() => {
     if (!on || operator) return
-    api.myAgents().then(setMine).catch((e: unknown) => {
+    api.myAgents().then((list) => { if (list === null) setMineGone(true); else setMine(list) }).catch((e: unknown) => {
       if (!(e instanceof SignedOutError)) setError(e instanceof Error ? e.message : String(e))
     })
   }, [on, operator, api])
@@ -666,7 +667,7 @@ function HomesPage({ api, me, cards, onAddAgent }: {
             ))}
           </YourHomes>
           {data?.member && <MemberHomes member={data.member} names={data.names} />}
-          {!operator && <MyAgents agents={mine} />}
+          {!operator && !mineGone && <MyAgents agents={mine} />}
           <p className="homes-note">{ROOM_TEXT}</p>
         </div>
       )}

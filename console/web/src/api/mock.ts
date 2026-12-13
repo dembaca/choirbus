@@ -689,7 +689,7 @@ export function mockApi(): ConsoleApi {
       // One page; the server pages with a cursor, the mock has all of it.
       return { rootId, posts: threads[rootId] ?? [], next: null }
     },
-    myAgents(): Promise<MyAgent[]> {
+    myAgents(): Promise<MyAgent[] | null> {
       return Promise.resolve([{ name: "agent-dion-web", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])
     },
     homes(): Promise<HomesAnswer> {

@@ -351,9 +351,10 @@ export function httpApi(base: string): ConsoleApi {
         ...(body.member ? { member: body.member } : {}),
       }
     },
-    async myAgents(): Promise<MyAgent[]> {
+    async myAgents(): Promise<MyAgent[] | null> {
       const path = "/v1/my-agents"
       const res = await call(`${strip}${path}`, { credentials: "same-origin" })
+      if (res.status === 404) return null // a login service before 0.119.0: no list, no banner
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
       return ((await res.json()) as { agents?: MyAgent[] }).agents ?? []

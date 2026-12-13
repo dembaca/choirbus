@@ -265,6 +265,10 @@ class Directory:
         try:
             doc = json.loads(raw) if raw else {}
         except ValueError:
+            if res.status_code == 404:
+                # a login service older than this console has no such route and answers in plain text
+                # (#927): a missing route, not an outage
+                return Answer(404, {"error": "not found"}), ""
             raise Unreachable("the login service's answer is no JSON") from None
         return Answer(res.status_code, doc), res.headers.get("etag", "")
 

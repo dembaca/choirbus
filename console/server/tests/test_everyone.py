@@ -299,7 +299,7 @@ async def test_the_homes_list_is_the_persons_own_with_add_agents(secure: Console
 
 
 async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(secure: Console) -> None:
-    """#927 (RT-6.50 step 12): the console passes the login service's list for her token, cut to
+    """#927 (RT-6.50 step 10): the console passes the login service's list for her token, cut to
     name, home and last credential; nothing she sent chooses whose agents they are."""
     cookie, authd = await homes_login(secure)
     authd.answers[("GET", "/v1/my-agents")] = (200, {"agents": [
@@ -314,6 +314,16 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
     authd.answers[("GET", "/v1/my-agents")] = (403, {"error": "no"}, {})
     status, _h, body = await get(secure, "/v1/my-agents", cookie=cookie)
     assert status == 403 and json.loads(body) == {"error": "no"}
+
+
+async def test_an_older_login_service_without_the_route_is_no_outage(secure: Console) -> None:
+    """#927: a login service before 0.119.0 answers the unknown route 404 in plain text; the
+    console passes a 404 on (the page shows no list and no banner), not a 502."""
+    cookie, _authd = await homes_login(secure)
+    secure.directory = homes.Directory(secure.settings, transport=httpx.MockTransport(
+        lambda request: httpx.Response(404, text="404 page not found\n")))
+    status, _h, body = await get(secure, "/v1/my-agents", cookie=cookie)
+    assert status == 404 and json.loads(body) == {"error": "not found"}
 
 
 async def test_my_agents_needs_a_login(secure: Console) -> None:
