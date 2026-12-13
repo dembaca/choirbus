@@ -89,7 +89,7 @@ def test_rendered_names_are_listed_in_env_names():
 def test_no_seed_or_token_value_in_the_output():
     docs = render()
     text = yaml.safe_dump(docs)
-    assert not re.search(r"\bS[UAXN][A-Z2-7]{50,}\b", text)  # an nkey seed
+    assert not re.search(r"\bS[UAXN][A-Z2-7]{50,}\b", text)  # an nkey seed (the lint values hold none)
     assert "kind: Secret\n" not in text
 
 
@@ -106,6 +106,53 @@ def test_extra_env_cannot_set_a_name_the_chart_owns():
 def test_extra_env_sets_another_name():
     env = auth_env(render("--set", "auth.extraEnv.CB_AUTH_CALLOUT_BURST=50"))
     assert env["CB_AUTH_CALLOUT_BURST"] == "50"
+
+
+def test_extra_env_cannot_set_a_chart_name_even_when_not_rendered():
+    # CB_AUTH_LOBBY is the chart's, though it renders only with auth.lobby set
+    err = fails("--set", "auth.extraEnv.CB_AUTH_LOBBY=agents")
+    assert "CB_AUTH_LOBBY" in err
+
+
+def test_the_bridge_key_is_required():
+    err = fails("--set", "auth.bridgeNkey=")
+    assert "auth.bridgeNkey" in err
+
+
+def test_the_admin_api_needs_the_administrators_group():
+    err = fails("--set", "auth.admin.enabled=true",
+                "--set", "auth.admin.tlsCert.name=c", "--set", "auth.admin.tlsCert.key=a",
+                "--set", "auth.admin.tlsKey.name=c", "--set", "auth.admin.tlsKey.key=b")
+    assert "auth.directoryAdminGroup" in err
+
+
+def test_a_digest_marker_stops_the_render():
+    err = fails("--set", "auth.image.digest=sha256:@@digest-of-auth@@")
+    assert "marker" in err
+
+
+def test_image_pull_secrets_reach_the_pods():
+    docs = render("--set", "imagePullSecrets[0].name=ghcr")
+    spec = of_kind(docs, "Deployment")["spec"]["template"]["spec"]
+    assert spec["imagePullSecrets"] == [{"name": "ghcr"}]
+
+
+def test_every_container_is_locked_down():
+    for doc in render():
+        if doc["kind"] not in ("Deployment", "StatefulSet"):
+            continue
+        spec = doc["spec"]["template"]["spec"]
+        assert spec["securityContext"]["seccompProfile"] == {"type": "RuntimeDefault"}
+        for c in spec.get("initContainers", []) + spec["containers"]:
+            sc = c["securityContext"]
+            assert sc["allowPrivilegeEscalation"] is False, c["name"]
+            assert sc["readOnlyRootFilesystem"] is True, c["name"]
+            assert sc["capabilities"] == {"drop": ["ALL"]}, c["name"]
+
+
+def test_helm_lint_passes_with_the_lint_values():
+    r = subprocess.run(["helm", "lint", str(CHART), "-f", str(LINT_VALUES)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout
 
 
 def test_the_digest_marker_is_in_the_repository_values():

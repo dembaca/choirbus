@@ -47,3 +47,32 @@ cp /in/{{ .file }} /out/{{ .file }} && chmod 0400 /out/{{ .file }}
 {{- end }}
 {{- end }}
 {{- end -}}
+
+{{/*
+The image of a component: repository@digest. A digest that is still the marker of the
+pack step (publish.yml writes the real one, ADR-033 point 9) stops the render.
+*/}}
+{{- define "choirbus.image" -}}
+{{- if contains "@@" .digest -}}
+{{- fail (printf "%s: the image digest is still a marker; set it (--set %s.image.digest=sha256:...) or install the published chart" .path .path) -}}
+{{- end -}}
+{{- printf "%s@%s" .repository .digest -}}
+{{- end -}}
+
+{{/*
+extraEnv cannot set a name the chart owns, whether or not this run renders it: takes
+{extra, owned, path}.
+*/}}
+{{- define "choirbus.guardExtra" -}}
+{{- $owned := .owned -}}
+{{- $path := .path -}}
+{{- range $k, $_ := .extra }}
+{{- if has $k $owned }}{{ fail (printf "%s.extraEnv: %s is set by the chart" $path $k) }}{{ end }}
+{{- end }}
+{{- end -}}
+
+{{- define "choirbus.pullSecrets" -}}
+{{- with .Values.imagePullSecrets }}
+imagePullSecrets: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}
