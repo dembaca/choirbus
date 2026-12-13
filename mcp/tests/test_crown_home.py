@@ -121,12 +121,6 @@ async def test_the_beat_drops_a_crown_of_another_channel_and_records_the_home(ho
     assert lease._coord(BOT).get("CROWN_UNTIL") == 0 and not lease.crown_held(BOT)
 
 
-async def test_a_claim_records_its_home(home):
-    """RT-6.6 step 2: a take writes CROWN_HOME with the crown."""
-    assert await lease.command(home, "take") == "taken"
-    assert lease.crown_home(BOT) == WORK and lease.crown_held(BOT)
-
-
 async def test_departed_answers_outside_the_home_without_the_crown(home):
     """RT-6.21, ADR-002: the departed note in B's thread is plain, in the home 👑."""
     _claim()

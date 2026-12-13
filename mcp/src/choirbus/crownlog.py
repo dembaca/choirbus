@@ -25,17 +25,17 @@ log = logging.getLogger(__name__)
 LOG_LINES = 500
 LOG_KEEP = 400
 
-# The ways a crown passes. Lost: its holder fell silent (ADR-007 amendment step 1),
-# another agent took it over for a missing receipt (ADR-007 step 4), a release, the
-# younger of two crowns, a crown claimed for another home or another holder over NATS,
-# and a lease that ran out without any of these (the beat did not renew it).
-LOST = frozenset({"silent", "taken_over", "release", "two_crowns", "home", "nats", "lapsed"})
-# Gained: a take, the tick's election, a slot after the holder went (ADR-007 step 2),
-# a takeover over a missing receipt (step 3), the claim order of a home over NATS (RT-6.38).
-GAINED = frozenset({"take", "election", "slot", "receipt", "nats"})
+# The ways a crown passes (RT-6.6 step 11). Lost: its holder fell silent (ADR-007 amendment
+# step 1), a release, a crown claimed for another home or another holder over NATS, and a lease
+# that ran out without any of these (the beat did not renew it). Gained: a takeover over a
+# missing receipt (ADR-007 step 3, until receipt.py's Mattermost half goes too, #902) and the
+# claim order of a home over NATS (RT-6.38). The words of the Mattermost election (`election`,
+# `slot`, `take`, `taken_over`, `two_crowns`) went in 0.119.0 (#902): the log is written and never
+# parsed, so an old line that holds one stays what it was, a line of text.
+LOST = frozenset({"silent", "release", "home", "nats", "lapsed"})
+GAINED = frozenset({"receipt", "nats"})
 
 _explained = True  # the last loss has its line; a gain arms the next one
-_last_lost = ""  # the way of the last loss noted in this process (crownmove's `why`, lease.py)
 
 
 def log_path() -> Path | None:
@@ -52,9 +52,9 @@ def note(event: str, way: str, by: str = "", since: float = 0.0) -> None:
     """One line: `event` lost or gained, `way` from LOST or GAINED, `by` the
     user id of the agent that took it over (only then), `since` when the agent
     showed its last sign (the silent drop). Never raises."""
-    global _explained, _last_lost
+    global _explained
     if event == "lost":
-        _explained, _last_lost = True, way
+        _explained = True
     elif event == "gained":
         _explained = False
     try:
@@ -87,11 +87,6 @@ def holding() -> bool:
     return not _explained
 
 
-def last_lost() -> str:
-    """The way of the last loss noted in this process; '' none."""
-    return _last_lost
-
-
 def lapsed() -> None:
     """The heartbeat saw the crown end: a line `lapsed` unless the loss has its own."""
     if not _explained:
@@ -100,5 +95,5 @@ def lapsed() -> None:
 
 def reset() -> None:
     """A new process's state (tests)."""
-    global _explained, _last_lost
-    _explained, _last_lost = True, ""
+    global _explained
+    _explained = True
