@@ -63,9 +63,10 @@ type Config struct {
 	Stats    string // subject prefix of the STATS lines (RT-6.43); "": DefaultStatsPrefix
 	Goals    string // subject prefix of the goal records (RT-6.46); "": DefaultGoalsPrefix
 	AskCards string // subject prefix of the ask cards (#667); "": DefaultAskCardsPrefix
+	Prompts  string // subject prefix of the permission prompts (console permission prompts); "": DefaultPromptsPrefix
 	Req      string // the request subjects' prefix (RT-6.46 checks the goals prefix against it); "": req
 	// Sizes of the streams in bytes; 0 takes the defaults.
-	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes, AskCardsMaxBytes int64
+	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes, AskCardsMaxBytes, PromptsMaxBytes int64
 	// InactiveThreshold: JetStream removes a push consumer nobody listens
 	// to after this long; 0 takes an hour.
 	InactiveThreshold time.Duration
@@ -129,6 +130,11 @@ type Manager struct {
 	// goals consumer.
 	noAskCards  atomic.Bool
 	askCardsLog softLog
+
+	// The permission prompts (console permission prompts, ADR-015 amendment):
+	// off while a PromptsStarter has not made the PROMPTS stream.
+	noPrompts  atomic.Bool
+	promptsLog softLog
 }
 
 type agentLock struct {
@@ -165,6 +171,9 @@ func (cfg *Config) defaults() {
 	if cfg.AskCards == "" {
 		cfg.AskCards = DefaultAskCardsPrefix
 	}
+	if cfg.Prompts == "" {
+		cfg.Prompts = DefaultPromptsPrefix
+	}
 	if cfg.Req == "" {
 		cfg.Req = DefaultReqPrefix
 	}
@@ -182,7 +191,7 @@ func (cfg *Config) defaults() {
 // checkPrefixes refuses a prefix that is no subject token, or that two streams share.
 func (cfg *Config) checkPrefixes() error {
 	for what, v := range map[string]string{"bus prefix": cfg.Bus, "presence prefix": cfg.Presence, "stats prefix": cfg.Stats, "goals prefix": cfg.Goals,
-		"askcards prefix": cfg.AskCards} {
+		"askcards prefix": cfg.AskCards, "prompts prefix": cfg.Prompts} {
 		if !prefixRE.MatchString(v) || v == DeliverPrefix {
 			return fmt.Errorf("consumers: %s %q: letters, digits, - and _, not %q", what, v, DeliverPrefix)
 		}
@@ -201,6 +210,9 @@ func (cfg *Config) checkPrefixes() error {
 	}
 	if slices.Contains([]string{cfg.Bus, cfg.Presence, cfg.Stats, cfg.Goals, cfg.Req}, cfg.AskCards) {
 		return errors.New("consumers: the askcards prefix must differ from the bus, the presence, the stats, the goals and the request prefix")
+	}
+	if slices.Contains([]string{cfg.Bus, cfg.Presence, cfg.Stats, cfg.Goals, cfg.Req, cfg.AskCards}, cfg.Prompts) {
+		return errors.New("consumers: the prompts prefix must differ from the bus, the presence, the stats, the goals, the askcards and the request prefix")
 	}
 	return nil
 }
@@ -271,7 +283,10 @@ func (m *Manager) EnsureStreams(ctx context.Context) error {
 	if err := m.EnsureGoals(ctx); err != nil {
 		return err
 	}
-	return m.EnsureAskCards(ctx)
+	if err := m.EnsureAskCards(ctx); err != nil {
+		return err
+	}
+	return m.EnsurePrompts(ctx)
 }
 
 // EnsureCoreStreams is EnsureStreams without GOALS and ASKCARDS, which the
@@ -1168,6 +1183,9 @@ func (m *Manager) sweptStreams() []string {
 	out := append(agentStreams(m.GoalsOn()), StatsStream)
 	if m.AskCardsOn() {
 		out = append(out, AskCardsStream)
+	}
+	if m.PromptsOn() {
+		out = append(out, PromptsStream)
 	}
 	if !m.noNotices.Load() {
 		out = append(out, notices.Stream)
