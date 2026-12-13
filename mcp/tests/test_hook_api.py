@@ -97,14 +97,9 @@ async def test_me_names_the_bot_its_project_and_crown(api, tmp_path, monkeypatch
     listener need (RT-6.6)."""
     client = FakeClient()
     _, h = await api(client)
-    monkeypatch.setattr(channel, "active", False)
     assert (await h.get("/v1/me")).json() == {
         "user_id": UID, "username": "agent-me", "project": False, "crown_until": 0,
-        "channel": False, "channel_pending": False}
-    # A channel session whose check is not answered yet says so (RT-6.12 step 1).
-    monkeypatch.setattr(channel, "active", True)
-    assert (await h.get("/v1/me")).json()["channel_pending"] is True
-    monkeypatch.setattr(channel, "active", False)
+        "channel": False}
     until = int(time.time()) + 600
     d = session_file.state_dir()
     d.mkdir(parents=True, exist_ok=True)

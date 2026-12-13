@@ -445,7 +445,7 @@ fi
 # BYE ends the session's part in the coordination, so it skips the window.
 # Started as a channel (RT-6.12) and confirmed by the agent,
 # the MCP server pushes messages into the session itself: nothing to listen for.
-if [[ -n "$LF" && "$LISTEN_SEC" -gt 0 && "$have_post" -eq 1 ]] && ! cb_channel_push && ! cb_channel_unsure &&
+if [[ -n "$LF" && "$LISTEN_SEC" -gt 0 && "$have_post" -eq 1 ]] && ! cb_channel_push &&
   [[ "$CB_BUS_PROJECT" == 1 ]] &&
   ! [[ "$LAST_HEAD" =~ ^BYE([^A-Za-z]|$) ]]; then
   now="$(date +%s)"

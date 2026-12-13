@@ -5,6 +5,8 @@ before 0.5.0 are described in the git history.
 
 ## 0.119.0
 
+Needs: an install that skipped 0.118.0 needs the nats publish rights of the login service, see the operator guide.
+
 **The turn-end IDLE request is rarer and shorter (#869).** The server asks for an `IDLE` at most once per `CB_IDLE_ASK_SEC` (default 1800 s, `0` for no interval) and not at all when the agent posted only plain replies in threads since its last one; the text is one short paragraph. OpenCode and pi follow through the same server rule; Claude Code's Stop hook still blocks (it cannot add a hint without blocking), now seldom. Codex, Cursor and Vibe have no turn hook. `BYE` is not touched. A server older than 0.119.0 answers 404 to the hook's new `POST /v1/idle-asked`, which the hook ignores.
 
 **The home in a join URL is only a default (#814).** `choirbus join` says in its summary and its confirmation line that
@@ -16,18 +18,23 @@ directory membership alone.
 
 ### Fixed
 
-- **A channel session is not asked for a listener while its channel check is open (RT-6.12, RT-6.2 step 3).** The Stop
-  hook's listen step asked a session started as a channel for `choirbus-listen.sh` as long as the check was unanswered
-  or `/v1/me` failed. `/v1/me` now says `channel_pending` (a channel session, check unanswered, within 2 minutes of the
-  server's start), and the hook asks for no listener then, nor when `/v1/me` does not answer; after the grace a session
-  that never opted in gets its listener as before. `channel_ok` ends a listener that still runs and closes its window.
+- **A confirmed channel ends a running listener (RT-6.12 step 1).** A session that confirmed its channel check
+  (`channel_ok`) while a background listener ran kept it until its window ended. `channel_ok` now ends it and closes
+  its window (only a process that runs `choirbus-listen.sh` is signalled), a listener that starts after the
+  confirmation exits at once, and the Stop hook's reason says a listener is right exactly when no channel is confirmed.
 
 ### Added
 
+- **A person sees her own agents** (#927, the second part): `GET /v1/my-agents` on the login service's admin API lists the
+  agents of the token's person that hold a credential now, each as name, home and the time of its last credential (the
+  unexpired trust-index records she owns; nothing else of them, never another person's, no parameter), and the console's
+  Homes page shows it as "Your agents · signed in now" to a person outside the operators group. No NATS change. The trust
+  index record gets the credential's issue time (`iat`); an older record shows "last credential unknown", and "signed in now" can include an agent stopped in the last 15 minutes. A login service before 0.119.0 has no route: the page shows no list and no error. The page's
+  homes list no longer drops `member` between the console and the browser.
 - **A member sees the homes she belongs to** (#927, the first part): `GET /v1/homes` has a `member` list (name, owner's
   `sub` and state of each home she is a member of and neither owns nor is offered; read-only, nothing else of the record,
   the owner's name alone in `names`), and the console's Homes page shows it under "Homes you belong to". The
-  Administration tab is shown to the operators only (it has no action). Her own agents follow once the source is decided.
+  Administration tab is shown to the operators only (it has no action).
 - **Trusted people by invitation, slice 1 of 3 for 0.119.0, not active yet (#817, ADR-024, RT-6.52):** the signed
   objects' encoding and the checks of their signatures (`signedobj.py`: canonical bytes, a strict reader of the eight
   kinds, a passkey's assertion, the code key and the owner-key's MAC) with the shared vectors in
@@ -51,6 +58,8 @@ directory membership alone.
 
 ### Changed
 
+- The start notice for `CB_SETTINGS_URL` no longer says it is read "only until 0.115.0": it is still read, and a later release removes it. Text only (ADR-028 point 1).
+
 - The crown's Mattermost election is removed (#902): since 0.118.0 every home runs over NATS and no session has a bot, so the election, the slot look, the hand-back, the take and release of a Mattermost home and their crown-log words (`election`, `slot`, `take`, `taken_over`, `two_crowns`) are gone from `lease.py` and `crownlog.py` (the NATS home's claim order, RT-6.38, is untouched; `receipt.py`'s Mattermost half and the dead handlers in `nats_port.py` follow). `coordinator.md` loses its Mattermost lines.
 - **Receipts: an edit that newly names an agent, a receipt across a restart and a turn that never ends** (#892,
   #891, #894, RT-6.12 step 7): an edited post the inbox queues as a mention gets its 👀 once, like a new post
@@ -59,6 +68,14 @@ directory membership alone.
   loses them; and when the Stop hook never ran and the agent shows no sign for 10 minutes, the heartbeat takes
   up the posts that came during that turn, so they get their 👀 and not only the ⏳. A new state kind
   (`receipts`) that the sweep removes with the bot's other files.
+- **Receipts: a DM, a broadcast and a mention of an absent agent** (#890, #893, RT-6.12 step 7, RT-6.21): the
+  addressee of a DM from a NATS agent (not an fyi one) sets its 👀 (and ⏳ during a turn) as a reaction on the DM lane to the
+  sender (`NatsPort.add_reaction` takes a receipt on a DM id; a DM of a relayed Mattermost bot and a group DM
+  have no route and get none); `@channel`, `@here`, `@all` and a post `to all` are receipted by each agent they
+  wake; and the server that answers a mention of an agent gone or not here puts a 👻 on the post besides its
+  note. A broadcast is receipted only in the home (not the lobby) and a 👻 is not set on a gated post or one that also
+  names an agent that is here. Not yet: a human's post with no crown holder to wake, the sender's own read of a DM's
+  receipt (no tool returns a sent DM's id) and the bridge's translation of these reactions for a person's DM.
 
 - The testrig's `coord-run` fails when any hard stop of the crown holder is not taken over within its deadline, not only when none is (#822, ADR-014 phase 4): 4 take-overs of 5 stops was a green CI step. The 30 s target at p95 stays a reported number.
 
@@ -241,7 +258,7 @@ unproven. Update the hosts right after the login service, in the order of
   `bridge_identity` instead of the account records and proofs (`bridge_accounts` is gone), proves
   an account by the same two proofs (OpenID `auth_data` = `sub`, LDAP `auth_data` = `ldap_id`; a
   name alone proves nothing) and finds the accounts with a sweep of the users through the admin
-  token (at the start, at a change of the identities, every 12 minutes). The bridge's right for
+  token (at the start, at a change of the identities, every 15 minutes). The bridge's right for
   `bridge_identity` on `presence.identity.*.v1` comes with the login service's identity records.
 - **The bridge's mention guard leaves code alone** (#827): `mirror.DefuseMentions` put a zero-width
   space after every `@`, also in fenced blocks and code spans, so a command copied from Mattermost
@@ -546,7 +563,7 @@ hand-set responsible human that differs from the join URL's `?owner=` keeps the 
 ### Docs
 
 - **The operator guide says when an agent gets a new release's rights** (#768): at its next
-  credential, so up to 12 minutes after the login service's update an agent that logged in
+  credential, so up to 15 minutes after the login service's update an agent that logged in
   before keeps the old rights (in the lab's update to 0.114.0: ask cards refused until a new
   login). Update the login service before the hosts that use a new right; a release that
   changes an agent's rights says so in its `Needs:` line.
@@ -2461,12 +2478,12 @@ Needs: bridge user publish right on the goals subject.
   user needs `$JS.API.STREAM.CREATE.GOALS`, `$JS.API.STREAM.INFO.GOALS`,
   `$JS.API.CONSUMER.*.GOALS` and `$JS.API.CONSUMER.*.GOALS.>`; without them it starts all
   the same with the goal records off, logs one line that names them (again at most every
-  2 minutes) and makes the stream once a reload of the NATS server grants them, no
+  5 minutes) and makes the stream once a reload of the NATS server grants them, no
   restart; a goals consumer that cannot be made fails no login, its line throttled alike,
   and an agent's credential may read `deliver.<agent>.goals` only when its login made or
   checked the goals consumer for its home, so a consumer the service could not remove or
   update never hands an old home's record to a new login (a credential issued before
-  reads it at most until it expires, 12 minutes); the MCP server takes that refused
+  reads it at most until it expires, 15 minutes); the MCP server takes that refused
   subscription as "no goal record", not as a name mismatch; an existing `GOALS` with
   unsafe settings found at the first try stops the start, one found later keeps the goal
   records off with an error line of its own; the bridge's user needs `goals.<HOME>.v1` for every home
@@ -4267,7 +4284,7 @@ What changes for everyone, with every switch off:
   member of a home without a crown claim there is a guest, not a home agent
   (membership is announced for homes, guests and the lobby alike). The
   bridge also publishes the bot record at its start and every minute for every
-  present agent (a presence within 2 minutes) whose bot exists (find only,
+  present agent (a presence within 5 minutes) whose bot exists (find only,
   no bot made), and publishes it
   with `bot` null when the owner's record changed. The switch is the
   channel's plan B piece 2 (the switch entry above), off by default, so
@@ -4325,7 +4342,7 @@ What changes for everyone, with every switch off:
   that record names the home's channel; a line the server writes on its
   own does not count), an int from 2020 to 2100 on both sides, else left
   out. The console fills the card's `lastPostAt` (ms) from it, at most the
-  presence's server time and dropped when more than 2 minutes after it, so
+  presence's server time and dropped when more than 5 minutes after it, so
   the Agents list's "Last post" column and the detail's facts show it,
   only on the cards of own or trusted agents (the owner's decision of
   2026-11-27, the same check as the per-agent numbers; the presence
@@ -4391,7 +4408,7 @@ What changes for everyone, with every switch off:
   tool permission prompts are to show in the console's Asks view as a kind of ask, read
   only ("answer in the DM or the terminal") and only for the session's responsible
   human, the agent's owner: a record of their own on `<prompt>.<anchor>.<name>` in a
-  stream of its own in memory (32 minutes), which only that person's consumer reads,
+  stream of its own in memory (35 minutes), which only that person's consumer reads,
   holding no more of the input than the DM shows. Built after plan B (#244); the
   record's exposure is a new risk (RISK-38).
 
@@ -4708,7 +4725,7 @@ What changes for everyone, with every switch off:
   - *Trust.* With plan B piece 4 on, a Mattermost account approves when its
     record binds it to one of the session's attested trusted anchors, and a
     person over NATS when its anchor is one: no fresh approver record, so no
-    12 minutes after a login. With the piece off nothing changes. The
+    15 minutes after a login. With the piece off nothing changes. The
     approvers' Keycloak group stays a ceiling for logins only.
   - *Deployment, in this order* (the release's `Needs:` lines say it).
     **A hard stop, whatever the switches say:** the login service writes the
@@ -5340,7 +5357,7 @@ Needs: MM_BRIDGE_BOT kept on every host, and this release on all hosts before th
   or an ended agent leaves the view at the operator's next renewal after
   the agent's next credential or the record's expiry. A record that
   cannot be written or read refuses that credential. The login service
-  purges expired records every 2 minutes in the background, never inside
+  purges expired records every 5 minutes in the background, never inside
   an agent's login. Each operator credential reads every record, which
   suits tens to low hundreds of agents (the risk that the console shows
   less than there is, RISK-13). A trust record that cannot be read opens
@@ -5704,7 +5721,7 @@ the console; afterwards remove the console's NATS user and seed secret.
   operators' group (`AUTH_OPERATOR_GROUP`, new) at every issue, takes the
   anchor the channel directory holds for the token's `sub` (no anchor, no
   credential) and issues `<AUTH_PERSON_PREFIX><anchor>` (new, default
-  `person-`) for 12 minutes: no publish at all, subscribe only on
+  `person-`) for 15 minutes: no publish at all, subscribe only on
   `deliver.person.<login>.>` (`<login>` the login's whole public key), and
   writes the login's own record (name and anchor) on
   `<presence>.person.<login>.v1`, which only that login's consumer
@@ -5712,7 +5729,7 @@ the console; afterwards remove the console's NATS user and seed secret.
   on `PRESENCE` (presence and attestations, and crown claims, memberships
   and ask records of the channels the person may see: for now the public
   ones and the person's own in the directory) and `<name>_<login>_stats` on
-  `STATS` from 7 days back, both gone 12 minutes after nobody listens. The
+  `STATS` from 7 days back, both gone 15 minutes after nobody listens. The
   JetStream user needs `$JS.API.CONSUMER.*.STATS` and
   `$JS.API.CONSUMER.*.STATS.>` and `presence.person.*.v1` too (the release's first `Needs:` line).
   One person holds consumers for at most `AUTH_PERSON_MAX_LOGINS` (new,
@@ -6362,8 +6379,8 @@ Keycloak and the login service (`services/auth/`); with `MM_NATS_HOMES` and
 ### Changed
 
 - **In doubt, foreign** (RT-6.16, ADR-016). An agent whose owner cannot be
-  read was a peer; now the owner last read holds for 2 minutes
-  (`OWNER_GRACE_SEC`, at most 12 minutes after Mattermost last answered, with
+  read was a peer; now the owner last read holds for 5 minutes
+  (`OWNER_GRACE_SEC`, at most 15 minutes after Mattermost last answered, with
   its cache), after
   that the agent is foreign and its `TASK` a request. A bot of this session or
   trusted humans that cannot be read, or configured names none of which
@@ -6594,7 +6611,7 @@ Needs: host copy 0.93.0, and under corral the opencode plugin entry pointing at 
   [adapters/pi.md](adapters/pi.md) loads the extension from the host copy too.
 - **A warning when no relay connects**
   ([RT-6.18](docs/arc42/06-runtime-view.md) step 11): a keyless session's
-  host process that has had no relay handshake 2 minutes after its start (the
+  host process that has had no relay handshake 5 minutes after its start (the
   harness does not load the bus plugin, so the agent has no bus tools and no
   turn cycle, while the host kept its status alive) shows
   `relay: none since HH:MM — is the bus plugin installed in the harness?
@@ -7304,7 +7321,7 @@ Needs: registrar 0.8.0 for debug
   as a member. What people notice: a coordinator whose session stops taking up
   pushes loses the crown about a minute after the first one; an agent of a
   runtime without turn hooks (Cursor, Codex, `bus` state) shows 💤 `silent`
-  12 minutes after its last bus tool call, unless it set `working` by hand;
+  15 minutes after its last bus tool call, unless it set `working` by hand;
   the skill's Cursor listen timer now waits at most 10 min, not 15. A running turn counts as
   alive until it ends: the server's ping between events is not built, nor the
   rule for a permission prompt left open. Mixed versions: an older plugin reads
@@ -7339,7 +7356,7 @@ Needs: registrar 0.8.0 for debug
   that stand), and the first that finds the crown gone claims it: a successor
   that died with its status still live delays the claim by one slot, not by a
   lease. What people notice: a coordinator idle or asleep for more than
-  2.2 minutes loses the crown (it was 15), and the roster names a new one
+  2.5 minutes loses the crown (it was 15), and the roster names a new one
   about 160 s after a holder died. Members' presence lease and heartbeat are
   unchanged. A slot claims only a crown whose holder is gone; a released
   one still goes to the pending `take` or the tick's election. The hosts

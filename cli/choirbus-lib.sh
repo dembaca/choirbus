@@ -740,7 +740,6 @@ cb_bus_me() {
   { read -r uid; read -r name; read -r project; read -r crown; read -r channel; } < <(jq -r '
     (.user_id // ""), (.username // ""), (if .project then 1 else 0 end), (.crown_until // 0),
     (if .channel then 1 else 0 end)' <<<"$CB_BUS_BODY" 2>/dev/null)
-  CB_BUS_CHANNEL_PENDING="$(jq -r 'if .channel_pending then 1 else 0 end' <<<"$CB_BUS_BODY" 2>/dev/null)" || CB_BUS_CHANNEL_PENDING=0
   [[ "${uid:-}" =~ $cb_state_key_re ]] || return 1
   cb_bus_me_id="$uid"
   [[ "$uid" =~ ^[a-z0-9]{26}$ ]] && cb_env_set CB_MM_BOT_USER_ID MM_BOT_USER_ID "$uid"
@@ -942,14 +941,6 @@ cb_channel_push() {
     return
   fi
   f="$(cb_bot_state_file channel "$(cb_state_key "${1:-}")")" && [[ -f "$f" ]]
-}
-
-# Whether this session may be a channel session whose state is not known: its channel check
-# is still pending (the server says so in /v1/me, RT-6.12 step 1), or /v1/me did not answer.
-# "Unknown" is not "no channel": the Stop hook then asks for no listener.
-cb_channel_unsure() {
-  [[ -n "${CB_BUS_CHANNEL:-}" ]] || cb_bus_me || return 0
-  [[ "${CB_BUS_CHANNEL_PENDING:-0}" == 1 ]]
 }
 
 # --- a bot kept for `claude --continue` (RT-6.10) ------------------------------
