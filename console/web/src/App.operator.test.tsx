@@ -36,7 +36,7 @@ function calls(me: Operator): string[] {
   const html = renderToStaticMarkup(<App api={spy} initialMe={me} />)
   const stops = effects.map((e) => e())
   stops.forEach((stop) => { if (typeof stop === "function") stop() })
-  expect(html).toContain("Homes")
+  expect(html).toContain("Manage")
   return seen
 }
 
