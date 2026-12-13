@@ -593,6 +593,9 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	who = append(who, "sub", id.Subject, "jti", id.ID)
 	if err := s.personAllowed(id); err != nil {
+		if errors.Is(err, ErrNotOperator) {
+			return s.authorizeSender(ctx, req, id, now, who, h.dir)
+		}
 		return "", who, err
 	}
 	anchor, tok, err := s.enrolPerson(ctx, h.dir, id)
@@ -693,4 +696,68 @@ func (s *Service) writePersonRecords(ctx context.Context, id token.Identity, per
 		s.log.Info("auth callout", "event", "identity record kept", "sub", id.Subject, "reason", skipped)
 	}
 	return nil
+}
+
+// authorizeSender is the credential of a login that is not an operator: a member of the bus
+// (CB_AUTH_MEMBER_GROUP) with a right to publish trust objects (the homes of its own agents, the
+// homes it is a member of, from a fresh login, ADR-024 amendment of 2026-12-13, decided by dembaca,
+// ask n1:ai-agent-bus-dev:17824). It may **publish those subjects and nothing else**: no
+// subscription at all (so no reply inbox either, a core publish and no JetStream ack), no
+// consumer, no person record, no answer, remark or confirmation subject. It lasts at most to the
+// end of the login window. Whoever has no such right stays refused as before (ErrNotOperator), so
+// nothing changes for anyone else. The checks before it are the operator path's.
+func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationRequestClaims, id token.Identity,
+	now time.Time, who []any, dir Persons) (string, []any, error) {
+	if !token.InGroup(id.Groups, s.cfg.MemberGroup) || !s.trustOn() {
+		return "", who, ErrNotOperator
+	}
+	// the right first, so a login without one writes nothing (enrolPerson writes the directory entry)
+	tr, exp, err := s.trustRightOf(ctx, dir, id, now, now.Add(Lifetime).Unix(), true)
+	if err != nil {
+		return "", who, err
+	}
+	if len(tr.owned)+len(tr.member) == 0 {
+		return "", who, ErrNotOperator
+	}
+	anchor, tok, err := s.enrolPerson(ctx, dir, id)
+	if err != nil {
+		return "", append(who, "anchor", anchor), err
+	}
+	who = append(who, "path", "person-send", "anchor", anchor, "trust_owned", tr.owned, "trust_member", tr.member)
+	if !s.senders.admit(id.Subject, now) { // the refusal is charged to the source by `answer`
+		return "", append(who, "limit", "send-only per person"), ErrTooMany
+	}
+	uc := jwt.NewUserClaims(req.UserNkey)
+	uc.Name = s.cfg.Console.PersonPrefix + tok
+	uc.Audience = s.cfg.Account
+	uc.IssuedAt = now.Unix()
+	uc.Expires = exp
+	uc.Permissions = senderPermissions(tr, tok)
+	uc.Limits.Subs = 1 // the server takes no lower value; Sub.Deny below refuses every subscription
+	uc.Limits.Payload = MaxPersonPayload
+	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
+	uc.Tags.Add("person-send")
+	vr := jwt.CreateValidationResults()
+	uc.Validate(vr)
+	if errs := vr.Errors(); len(errs) > 0 {
+		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
+	}
+	userJWT, err := uc.Encode(s.issuer)
+	if err != nil {
+		return "", who, err
+	}
+	return userJWT, who, nil
+}
+
+// senderPermissions: publish exactly the person's own trust subjects, subscribe to nothing.
+func senderPermissions(tr trustRight, tok string) jwt.Permissions {
+	var p jwt.Permissions
+	for _, h := range tr.owned {
+		p.Pub.Allow.Add(TrustSubject(tr.prefix, h, tok))
+	}
+	for _, h := range tr.member {
+		p.Pub.Allow.Add(TrustInSubject(tr.prefix, h, tok))
+	}
+	p.Sub.Deny.Add(">")
+	return p
 }

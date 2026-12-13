@@ -9,6 +9,12 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
 
 ### Added
 
+- **A send-only credential for members who are no operators (0.120.0, #817, ADR-024 amendment of 2026-12-13, decided by
+  dembaca, ask n1:ai-agent-bus-dev:17824, RT-6.52 step 10a):** the login service gives a member of the bus with a right
+  to publish trust objects, but outside the operators' group, a console credential that publishes exactly their own trust
+  subjects, subscribes to nothing, has no person record or consumers and ends with the login window; each person has a
+  bucket of 12 sends a minute. A login without such a right is refused as before. The console's trust actions work for
+  such members too (the console's server connects for one send), still behind `?trust=1`.
 - **`choirbus-trust init`, the owner's first pin at the host (0.120.0, #817, ADR-024 point 3, RT-6.52):** it prints a host
   name, the anchor and a one-time code (16 characters, 10 minutes, once, held in memory only), waits for the console's
   `owner-key` in the trust inbox, judges it against the code, the anchor, the console and the host name it printed (a

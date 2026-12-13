@@ -9705,6 +9705,24 @@ built.
    - **Section 8.2 changes with the build, not before:** this ADR changes no
      code. RISK-15 names now what pinning will close and what it leaves.
 
+**Amendment 2026-12-13 (decided by dembaca, ask n1:ai-agent-bus-dev:17824): a send-only
+credential for members who are no operators.** The carrier (point 8) was open only to a
+console login that holds an operator's credential, so the invited person, who is
+usually no operator, could not send an acceptance. Now a member of the bus who is
+no operator and has a right to publish trust objects (the homes of their own
+agents, the homes they are a member of, from a fresh login) gets a **send-only
+credential**: it may publish exactly the person's own trust subjects of point 8, **subscribes to
+nothing** (no reply inbox, so a core publish and no JetStream acknowledgement), has no person
+record and no consumers, carries a tag of its own, and ends with the login window
+(at most 10 minutes). The checks before it are the operator path's. A login with no
+such right stays refused as before. Each person has a bucket of their own after the
+token check (12 sends a minute, a burst of 6) beside the callout's limit per source,
+so one person cannot use up the console gateway's bucket for the others. What it changes
+in this ADR's model: nothing at the host (a host judges objects by its pins and by its
+code, whoever carried them) and one thing at the login service, a second kind of
+console credential that can send and cannot read. What it adds to the risks: a member
+can fill their own subject (bounded by the stream's limits, point 8), as an operator can.
+
 **What Design 4c and the build take from this (named, not designed):**
 
 - **Design 4c** (ADR-025):

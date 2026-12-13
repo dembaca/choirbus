@@ -247,3 +247,56 @@ func (s *sources) failed(host string, now time.Time) {
 	n := min(FailureWeight-1, src.l.Burst())
 	src.l.ReserveN(now, n) // not cancelled: the debt is the weight
 }
+
+// The send-only credential's limit per person (ADR-024 amendment 2026-12-13): a non-operator's
+// console login is the console's server connecting for one send, so a person's sends are
+// callout requests of the gateway's one source. The source's bucket cannot tell them apart
+// (it runs before the token is known), so after the token check each person has a small
+// bucket of their own and one invited person cannot use up the gateway's for the others.
+const (
+	// DefaultSendRate is 12 sends a minute, as the console's own limit per person, and
+	// DefaultSendBurst the most at once.
+	DefaultSendRate  = 12.0 / 60.0
+	DefaultSendBurst = 6
+)
+
+type senders struct {
+	mu  sync.Mutex
+	off bool
+	by  map[string]*sendBucket
+}
+
+type sendBucket struct {
+	l    *rate.Limiter
+	last time.Time
+}
+
+func newSenders(cfg Limit) *senders {
+	return &senders{off: cfg.Off, by: map[string]*sendBucket{}}
+}
+
+// admit takes one token from sub's bucket: false when the person is over their limit.
+func (s *senders) admit(sub string, now time.Time) bool {
+	if s.off {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.by[sub]
+	if !ok {
+		if len(s.by) >= maxSources { // the oldest tenth go, as the source buckets do
+			all := make([]string, 0, len(s.by))
+			for k := range s.by {
+				all = append(all, k)
+			}
+			slices.SortFunc(all, func(a, b string) int { return s.by[a].last.Compare(s.by[b].last) })
+			for _, k := range all[:min(evictBatch, len(all))] {
+				delete(s.by, k)
+			}
+		}
+		p = &sendBucket{l: rate.NewLimiter(rate.Limit(DefaultSendRate), DefaultSendBurst)}
+		s.by[sub] = p
+	}
+	p.last = now
+	return p.l.AllowN(now, 1)
+}
