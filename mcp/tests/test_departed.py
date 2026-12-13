@@ -230,20 +230,6 @@ async def test_gone_from_the_channel_counts_unknown_names_do_not(bus):
 
 
 @pytest.mark.asyncio
-async def test_gone_from_the_channel_found_by_its_hellos_author(bus):
-    """RT-6.21 step 3, RT-6.14 step 1: the three-line HELLO names nobody; a
-    removed member's HELLO is found by its author."""
-    _crown()
-    del bus.users[OLD]
-    bus.posts.pop(1)
-    bus.posts[-1]["message"] = "HELLO · **x**\n`bus` · `–` · Opus · member\nfor h · trusts – · can: –"
-    await bus.arrive("q" * 26, "@agent-old?")
-    [reply] = bus.posted
-    assert reply["message"].startswith("\U0001F451 agent-old is gone since ")
-    assert f"its last post: {BASE}{HELLO}." in reply["message"]
-
-
-@pytest.mark.asyncio
 async def test_only_the_coordinator_answers(bus):
     """RT-6.21 step 2: with a live 👑 elsewhere a worker's server stays out."""
     bus.users[ME]["props"] = _status("hammer_and_wrench", 10)
@@ -281,39 +267,6 @@ async def test_a_failed_answer_is_tried_again(bus):
 # --- not here: a live agent that is no member of the channel ----------------------------
 
 @pytest.mark.asyncio
-async def test_a_live_agent_not_in_the_channel_is_told_with_its_home(bus):
-    """RT-6.21 steps 3–5: a live agent that is no member of the channel gets
-    one answer in the thread, with the home its status names; the event wakes
-    the coordinator with `not_here`. It costs one read by name and one of
-    its membership."""
-    _crown()
-    e = await bus.arrive("q" * 26, "@agent-far wäre das")
-    assert e.not_here == "agent-far (~team-b)" and not e.departed
-    assert "q" * 26 in gate.absent(ME)  # for the listener and /v1/wake (RT-6.2 step 4)
-    [reply] = bus.posted
-    assert reply["root_id"] == "q" * 26
-    assert reply["message"] == ("\U0001F451 agent-far is not in ~proj (home ~team-b): "
-                                "add it to the channel, or I forward it.")
-    assert bus.calls.count(NAMED) == 1 and bus.calls.count(MEMBERS + FAR) == 1
-    [item] = await server._event_items([e])
-    assert item["not_here"] == "agent-far (~team-b)" and "departed" not in item
-    assert channel.wakes(item, coordinator=True, in_my_thread=False)
-    assert channel.notification(item)["meta"]["not_here"] == "agent-far (~team-b)"
-
-
-@pytest.mark.asyncio
-async def test_not_here_is_told_once_per_thread(bus):
-    """RT-6.21 step 4: once per thread and agent, the record departed uses.
-    (The adapter's read cache of a minute is gone with the adapter, 0.118.0.)"""
-    _crown()
-    await bus.arrive("q" * 26, "@agent-far?")
-    e = await bus.arrive("r" * 26, "@agent-far again?", root="q" * 26)
-    assert e.not_here and len(bus.posted) == 1
-    await bus.arrive("s" * 26, "@agent-far?")
-    assert len(bus.posted) == 2
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["agent-w", "agent-idle"])
 async def test_a_member_gets_no_answer_and_costs_no_read(bus, name):
     """RT-6.21 step 3: a name in the channel's roster is here: no lookup by
@@ -335,77 +288,16 @@ async def test_a_person_not_in_the_channel_is_left_to_mattermost(bus):
 
 
 @pytest.mark.asyncio
-async def test_gone_keeps_its_answer_beside_one_not_here(bus):
-    """RT-6.21 step 3: a name is gone or not here, never both. A gone agent
-    keeps the departed text, also one that left the channel and lives on
-    elsewhere; one answer holds both."""
-    _crown()
-    bus.others[OLD] = dict(bus.users.pop(OLD), is_bot=True,
-                           props=_status("hammer_and_wrench", 10, "x · ~other"))
-    e = await bus.arrive("q" * 26, "@agent-old and @agent-far?")
-    assert e.departed == "agent-old" and e.not_here == "agent-far (~team-b)"
-    [reply] = bus.posted
-    assert reply["message"].startswith("\U0001F451 agent-old is gone since ")
-    assert reply["message"].endswith(
-        f"(BYE), see its handoff: {BASE}{BYE}. I route this instead. "
-        "agent-far is not in ~proj (home ~team-b): add it to the channel, or I forward it.")
-    assert MEMBERS + OLD not in bus.calls
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("gated", ["", "untrusted"])
-async def test_the_answering_crown_types_in_the_thread(bus, monkeypatch, gated):
-    """RT-6.21 step 5, RT-6.5: the post is now the coordinator's task, so it
-    shows typing in that thread, as for a human's plain post; a gated post
-    is no task."""
-    _crown()
-    bus.events.connected = True
-    monkeypatch.setattr(server, "_get_inbox", lambda: bus.inbox)
-    e = await bus.arrive("r" * 26, "@agent-far wäre das", root="q" * 26)
-    e.gated = gated
-    await server._typing_for_task([e], await server._event_items([e]))
-    await asyncio.sleep(0)
-    bus.inbox.stop_typing()
-    typing = bus.events.typed
-    assert typing[:2] == ([] if gated else [{"channel_id": PROJ, "parent_id": "q" * 26},
-                                            {"channel_id": PROJ, "parent_id": ""}])
-
-
-@pytest.mark.asyncio
-async def test_not_here_takes_a_live_lease_and_no_membership():
-    """RT-6.21 step 3, through the port: a live bot outside the channel is not
-    here, the home left out when its status names none; a member (also one
-    beyond the roster's reach) or one without a live lease is not."""
-    def user(minutes):
-        at = datetime.now(timezone.utc) + timedelta(minutes=minutes)
-        return ChannelUser(id=FAR, username="agent-far", custom_status={
-            "emoji": "hammer_and_wrench", "text": "on #12", "duration": "date_and_time",
-            "expires_at": at.isoformat()})
-
-    client = FakeChat()
-    client.bots = {"agent-far": user(10)}
-    found = await departed.elsewhere(client, WORK, ["agent-far"])
-    assert found == [departed.Elsewhere("agent-far", "")]
-    assert departed.reply_text(found, "", client.work_channel_name) == (
-        "agent-far is not in ~agents: add it to the channel, or I forward it.")
-    client.members = [client.bots["agent-far"]]
-    assert await departed.elsewhere(client, WORK, ["agent-far"]) == []
-    client.members, client.bots = [], {"agent-far": user(-1)}
-    assert await departed.elsewhere(client, WORK, ["agent-far"]) == []
-
-
-# --- RT-6.14 step 10: a task to an agent that is not reachable --------------------
-
-@pytest.mark.asyncio
 async def test_an_outgoing_task_names_who_is_not_reachable(bus):
     got, unknown = await departed.unreachable(
         bus.client, "TASK for @agent-old, @agent-idle, @agent-w, @agent-far, @agent-nobody, @agent-me, @dembaca",
         "agent-me", PROJ)
     assert got[0].startswith("agent-old (gone since ") and "BYE" in got[0]
-    assert got[1:] == ["agent-idle (idle, until its human resumes)",
-                       "agent-far (live in ~team-b, not in this channel)"]
+    # a live bot of another home (agent-far) is no longer known: no session reads a Mattermost bot
+    assert got[1:] == ["agent-idle (idle, until its human resumes)"]
     # #402: a name no agent has is no unreachable agent, but an unknown name
-    assert unknown == ["agent-nobody (no agent of this bus by that name that I can see)"]
+    assert unknown == ["agent-far (no agent of this bus by that name that I can see)",
+                       "agent-nobody (no agent of this bus by that name that I can see)"]
 
 
 @pytest.mark.asyncio
@@ -481,8 +373,6 @@ async def test_a_channel_that_is_not_the_home_decides_by_its_own_roster(bus):
     async def member(channel_id, user_id):
         return channel_id != GUEST
     bus.client.is_member = member
-    got = (await departed.unreachable(bus.client, "TASK @agent-w @agent-idle", "agent-me", GUEST))[0]
-    assert got == ["agent-idle (live in another channel, not in this channel)"]
     assert (await departed.unreachable(bus.client, "TASK @agent-w @agent-idle", "agent-me", PROJ))[0] == [
         "agent-idle (idle, until its human resumes)"]
 

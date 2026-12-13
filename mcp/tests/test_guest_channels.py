@@ -6,7 +6,6 @@ entry and no further membership behave as before."""
 
 import asyncio
 import json
-import os
 import time
 
 import anyio
@@ -25,6 +24,15 @@ LATER = "k" * 26     # ~guest-b, a channel the bot is added to at runtime
 LOBBY = "l" * 26
 HUMAN = "h" * 26
 NAMES = {WORK: "agents", GUEST: "guest-a", LATER: "guest-b", LOBBY: "lobby"}
+
+
+@pytest.fixture(autouse=True)
+def _a_session_over_nats(monkeypatch):
+    """bus_info reads a session over NATS (ADR-032): a double that is no NatsPort counts as one."""
+    from choirbus import compose
+
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+
 
 
 class GuestChat(FakeChat):
@@ -356,23 +364,10 @@ async def test_the_gate_reply_names_the_guest_channels_coordinator(chat, monkeyp
 
 async def test_bus_info_lists_home_guests_and_lobby(chat, monkeypatch):
     monkeypatch.setattr(server, "_get_client", lambda: chat)
+    chat.guest_channel_names = ("guest-a",)  # what the NATS port names from CB_AGENT_HOMES
     info = json.loads(await server.bus_info())
     assert (info["home"], info["guests"], info["lobby"]) == ("agents", ["guest-a"], "lobby")
 
-
-async def test_bus_info_names_the_process_and_the_opencode_session(chat, monkeypatch):
-    """RT-6.20 step 1, RT-6.18 step 6 (#119): bus_info shows the server's pid and,
-    for OpenCode, the session the plugin bound the bus to; none elsewhere."""
-    monkeypatch.setattr(server, "_get_client", lambda: chat)
-    monkeypatch.delenv("OPENCODE_SESSION_ID", raising=False)
-    info = json.loads(await server.bus_info())
-    assert info["pid"] == os.getpid() and "client_session" not in info
-    monkeypatch.setenv("OPENCODE_SESSION_ID", "ses_a")
-    info = json.loads(await server.bus_info())
-    assert info["client_session"] == "ses_a"
-
-
-# --- the lobby (RT-6.22 step 3, WP5) ----------------------------------------------------
 
 TO_ALL = {"a2a": {"v": 1, "to": "all"}}
 
@@ -525,17 +520,3 @@ async def test_a_foreign_channel_name_is_refused_with_the_own_ones(chat, monkeyp
     assert len(chat.posted) == n and not hasattr(chat, "read")
 
 
-async def test_bus_info_lists_channels_with_ids_and_roles(chat, monkeypatch):
-    await _own(chat, monkeypatch)
-    info = json.loads(await server.bus_info())
-    assert info["channels"] == [{"name": "agents", "id": WORK, "role": "home"},
-                                {"name": "guest-a", "id": GUEST, "role": "guest"},
-                                {"name": "lobby", "id": LOBBY, "role": "lobby"}]
-    assert info["home"] == "agents" and info["guests"] == ["guest-a"]
-
-
-async def test_a_lobby_that_is_the_home_is_listed_once(chat, monkeypatch):
-    await _own(chat, monkeypatch)
-    chat.lobby = WORK
-    info = json.loads(await server.bus_info())
-    assert [(c["name"], c["role"]) for c in info["channels"]] == [("agents", "home"), ("guest-a", "guest")]

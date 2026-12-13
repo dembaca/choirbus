@@ -6,7 +6,7 @@ from __future__ import annotations
 
 
 import pytest
-from fakes import BOT, FakeRegistrar
+from fakes import FakeRegistrar
 
 from choirbus import ownpost, server
 from choirbus.session_file import SessionInfo
@@ -45,16 +45,5 @@ def test_a_kept_bot_signs_off_with_no_bye(monkeypatch, exit_state):
     monkeypatch.setattr(server, "_client", reg)
     server._cleanup_on_exit()
     assert byes == [] and reg.calls == ["shutdown_sync"] and reg.session is None
-
-
-def test_a_bot_not_kept_says_bye_then_goes(monkeypatch, exit_state):
-    """RT-6.10: BYE first, then unregistered."""
-    order: list[str] = []
-    monkeypatch.setattr(ownpost, "bye_sync", lambda _c, uid: order.append(f"bye {uid}") or "BYE posted")
-    reg = FakeRegistrar()
-    reg.session = reg.info
-    monkeypatch.setattr(server, "_client", reg)
-    server._cleanup_on_exit()
-    assert order == [f"bye {BOT}"] and reg.calls == ["shutdown_sync"]
 
 

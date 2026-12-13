@@ -27,6 +27,15 @@ LOBBY = "l" * 26
 CROWN = "\U0001F451"
 
 
+@pytest.fixture(autouse=True)
+def _a_session_over_nats(monkeypatch):
+    """bus_info reads a session over NATS (ADR-032): a double that is no NatsPort counts as one."""
+    from choirbus import compose
+
+    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+
+
+
 def _claim(home: str | None = WORK, uid: str = BOT) -> None:
     """A live crown, claimed in `home` (None: a file from before #258, no CROWN_HOME)."""
     lease._save_coord(uid, int(time.time()) + 600, 0, 0, home)

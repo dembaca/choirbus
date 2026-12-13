@@ -60,7 +60,7 @@ async def test_a_post_elsewhere_leaves_it_as_it_was(client):
 
 @pytest.mark.asyncio
 async def test_no_key_no_file(client):
-    client.port.bot_id = ""  # the session has no key to keep its state under
+    client.port.nats_name_for_tests = ""  # the session has no NATS name yet: no key to keep its state under
     await client.post("HELLO @agent-me")
     assert not ownpost.path(UID).exists()
 

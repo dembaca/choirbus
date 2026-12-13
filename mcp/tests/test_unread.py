@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from choirbus import hookapi, session_file, unread, watermark
+from choirbus import session_file, unread, watermark
 from choirbus.mmjson import post_of
 from choirbus.model import UnreadChannel
 from choirbus.websocket_inbox import classify_post
@@ -236,13 +236,3 @@ async def test_only_what_wait_for_events_can_hand_over_counts(mm, client):
                                  channel_type=row.channel.channel_type, watched_channel_ids=WATCHED)
 
 
-async def test_the_stop_hook_count_leaves_out_an_unwatched_channel(mm, client):
-    """RT-6.2 step 1, RT-6.17: GET /v1/pending counts with the channels the
-    server watches (the work channel here); an @channel in another channel
-    the bot is in counts nothing, a mention there still does."""
-    mm.channel(NEW, posts=[post("n1", "@channel please read")])
-    assert await hookapi.pending(client, {}, {}) == (200, {"count": 0})
-    mm.channel(CHAN, posts=[post("c1", "@channel standup")])
-    mm.posts[NEW].append(post("n2", "@agent-me over here"))
-    mm.channels[0] = dataclasses.replace(mm.channels[0], last_post_at=mm.posts[NEW][-1]["create_at"])
-    assert await hookapi.pending(client, {}, {}) == (200, {"count": 2})

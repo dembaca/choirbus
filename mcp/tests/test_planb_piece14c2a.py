@@ -229,7 +229,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("attest.py", "start"): "the registrar's attestation of the bot (needs its token)",
     ("lease.py", "_crown_taken"): "the crown_taken post of Mattermost's election (no NATS home)",
     ("login_notice.py", "*"): "the login approval's DM and ask: piece 14c-3",
-    ("server.py", "get_me"): "the get_me tool's raw=true: users/me as is",
 }
 
 
