@@ -4612,7 +4612,7 @@ The console is the operators' view of the bus itself.
    picks one with the toggle, which this browser keeps. A footer names the
    console's release version and source commit, both from the image build
    (#182). A click on an agent (a row of the list or the graph) opens its
-   detail as a drawer from the right, about half the
+   detail as a white drawer from the right (at most 620 px, a header row with the close button, its sections tinted on it), about half the
    width and the whole width on a narrow window, starting below the top
    bar at its real height (the bar wraps on a narrow window, #367); it is not modal, so the
    page behind stays usable. The open agent is part of the address
