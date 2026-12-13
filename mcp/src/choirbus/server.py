@@ -1592,7 +1592,10 @@ async def bus_info() -> str:
         client = _get_client()
     except RuntimeError as e:
         exc = e
-    if client is not None and compose.all_channels_listed(client):
+    # On the bus once the credential's channel record came: until then (a login the service refused
+    # or holds connects and waits for it, RT-6.48 step 20) bus_info is the quick off-bus answer, with
+    # the start stage's report in for_person, never a wait for the bus's reads.
+    if client is not None and compose.all_channels_listed(client) and _on_the_bus(client):
         return _out("bus_info", await _no_bot_info(client, identity.NO_BOT_STATE))
     if exc is None:  # a client with no NATS side: it is not on the bus (ADR-032)
         exc = RuntimeError(NO_REGISTRATION)

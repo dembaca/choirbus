@@ -41,4 +41,4 @@ def test_while_the_no_bot_decision_is_open_it_says_the_login_is_awaited(monkeypa
     finally:
         identity.reset()
     assert out["on_bus"] is False
-    assert out["reason"].startswith("the NATS bus is not up yet")
+    assert out["reason"].startswith("waiting for the NATS login")
