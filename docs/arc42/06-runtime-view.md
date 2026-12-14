@@ -2009,7 +2009,12 @@ The rule that an operator reads the guest channels of agents that trust them onl
     `GET /v1/groups?by=home|repo|owner|status|none&scope=mine|trusting|everyone`
     answers from the session's own reading (steps 6 and 8) what the start page
     shows, so the browser counts nothing over the presence cards: per group the
-    agents' names (the rows are drawn from the fleet stream's cards), the state
+    agents' names (the rows are drawn from the fleet stream's cards; in the home
+    grouping also `guests`, the agents of the scope that visit that channel beside
+    their own home, listed after the channel's own agents with a door-and-arrow mark
+    (`GuestIcon`, "guest, home ~y") and never counted in its numbers: a channel with
+    guests and no agent at home is a group of its own, with none counted; a guest never
+    holds a channel's crown, so a row carries one mark only, a channel with guests is never folded into the quiet row; a search keeps a group whose only hit is a guest and shows that guest row; the arrow keys walk the agents' home rows only; the other groupings stay as they were), the state
     counts by status group (`waiting`, `working`, `listening`/`online`/`bus`,
     `idle`/`away`/`silent`, `offline`, else `other`; a card's state word as
     ADR-015 point 5 orders it: `offline`, then `waiting` while one of the agent's
