@@ -161,6 +161,13 @@ type PersonTrustHomes interface {
 	TrustHomes(ctx context.Context, sub string) (owned, member []string, err error)
 }
 
+// PersonPromptsConsumers makes a login's prompts consumer (console permission prompts,
+// ADR-015 amendment) and says whether this login made or checked it. A Consumers that offers
+// no such method gives no login the prompts.
+type PersonPromptsConsumers interface {
+	EnsurePersonPrompts(ctx context.Context, person string, id consumers.Identity, login string) (bool, error)
+}
+
 type personHooks struct {
 	verifier PersonVerifier
 	dir      Persons
@@ -396,11 +403,12 @@ type PersonRecord struct {
 // without it), denies the credential deliver.person.<login>.goals: a goals consumer it could
 // not remove or update may still carry a home the person has left (RT-6.46 step 4). Its
 // askcards consumer (#667), for the channels it sees, is denied alike as
-// deliver.person.<login>.askcards. The denies are part of the credential, so this runs before
+// deliver.person.<login>.askcards, and its prompts consumer (console permission prompts, ADR-015
+// amendment) as deliver.person.<login>.prompts. The denies are part of the credential, so this runs before
 // it is encoded.
 func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, person string, id consumers.Identity, login string,
 	channels, readable []string) error {
-	goals, cards := false, false
+	goals, cards, prompts := false, false, false
 	if c := s.consumerHook(); c != nil {
 		pc, ok := c.(PersonConsumers)
 		if !ok {
@@ -416,6 +424,12 @@ func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, perso
 		if cards, err = personAskCards(ctx, c, person, id, login, channels); err != nil {
 			return fmt.Errorf("consumers could not be made: %w", err)
 		}
+		if prompts, err = personPrompts(ctx, c, person, id, login); err != nil {
+			return fmt.Errorf("consumers could not be made: %w", err)
+		}
+	}
+	if !prompts {
+		uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "prompts"))
 	}
 	if !goals {
 		uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "goals"))
@@ -443,6 +457,16 @@ func personAskCards(ctx context.Context, c Consumers, person string, id consumer
 		return false, nil
 	}
 	return pa.EnsurePersonAskCards(ctx, person, id, login, channels)
+}
+
+// personPrompts makes the login's prompts consumer (console permission prompts) from the
+// login's own anchor when c offers it (PersonPromptsConsumers).
+func personPrompts(ctx context.Context, c Consumers, person string, id consumers.Identity, login string) (bool, error) {
+	pp, ok := c.(PersonPromptsConsumers)
+	if !ok {
+		return false, nil
+	}
+	return pp.EnsurePersonPrompts(ctx, person, id, login)
 }
 
 // visibleAndReadable reads the channels the person may see and, of them, those whose goal

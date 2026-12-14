@@ -2616,3 +2616,23 @@ async def test_the_bridges_copies_and_reactions_wake_no_one() -> None:
     assert got == ["d" * 26, (ALICE_BOT, OTHER)]
     # a reaction event without its channel is kept: no Mattermost to ask where its post is
     assert not await port.skip(react(ALICE_BOT, ""))
+
+
+async def test_a_slow_history_ends_list_recent_with_what_it_has(monkeypatch) -> None:
+    """RT-6.2 step 1: `list_recent` walks windows of 1, 3 and 14 days; a bridge that stalls in a
+    wider one ends the read at LIST_RECENT_SEC with the narrower window's posts and `partial_read`,
+    instead of running until the harness cuts the call."""
+    port, _, _ = make()
+    calls = []
+
+    async def walk(channel, *, since_ms, per_page, pages=5, **kw):
+        calls.append(since_ms)
+        if len(calls) == 1:
+            return ["one"], False  # fewer than per_page: the next window is read
+        await asyncio.sleep(30)  # the bridge stalls
+        return ["never"], False
+
+    monkeypatch.setattr(port, "_history_walk", walk)
+    monkeypatch.setattr(nats_port, "LIST_RECENT_SEC", 0.2)
+    assert await port._history_recent("home", 5) == ["one"]
+    assert port.partial_read and len(calls) == 2

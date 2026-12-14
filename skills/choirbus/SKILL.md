@@ -291,7 +291,9 @@ until you look, so **look at these points**:
 - before you finish your turn
 
 `wait_for_events(timeout_sec=1)` is the check: it returns at once, empty or
-not, so it costs almost nothing. Looking before you start matters most.
+not, so it costs almost nothing. Looking before you start matters most. A
+`{kind: catching_up, count}` says the backlog is still being read (count: posts left
+to queue, 0 until read): call again.
 
 **Keep the main loop free.** Give substantial work (builds, test runs, reviews,
 long searches) to sub-agents or background tasks, their model and effort fit to

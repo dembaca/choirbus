@@ -64,9 +64,10 @@ type Config struct {
 	Goals    string // subject prefix of the goal records (RT-6.46); "": DefaultGoalsPrefix
 	AskCards string // subject prefix of the ask cards (#667); "": DefaultAskCardsPrefix
 	Trust    string // subject prefix of the trust objects (ADR-024); "": DefaultTrustPrefix
+	Prompts  string // subject prefix of the permission prompts (console permission prompts); "": DefaultPromptsPrefix
 	Req      string // the request subjects' prefix (RT-6.46 checks the goals prefix against it); "": req
 	// Sizes of the streams in bytes; 0 takes the defaults.
-	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes, AskCardsMaxBytes, TrustMaxBytes int64
+	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes, AskCardsMaxBytes, TrustMaxBytes, PromptsMaxBytes int64
 	// InactiveThreshold: JetStream removes a push consumer nobody listens
 	// to after this long; 0 takes an hour.
 	InactiveThreshold time.Duration
@@ -138,6 +139,11 @@ type Manager struct {
 	trustLog softLog
 	// trustFullLog throttles warnTrustFill's line.
 	trustFullLog softLog
+
+	// The permission prompts (console permission prompts, ADR-015 amendment):
+	// off while a PromptsStarter has not made the PROMPTS stream.
+	noPrompts  atomic.Bool
+	promptsLog softLog
 }
 
 type agentLock struct {
@@ -177,6 +183,9 @@ func (cfg *Config) defaults() {
 	if cfg.Trust == "" {
 		cfg.Trust = DefaultTrustPrefix
 	}
+	if cfg.Prompts == "" {
+		cfg.Prompts = DefaultPromptsPrefix
+	}
 	if cfg.Req == "" {
 		cfg.Req = DefaultReqPrefix
 	}
@@ -194,7 +203,7 @@ func (cfg *Config) defaults() {
 // checkPrefixes refuses a prefix that is no subject token, or that two streams share.
 func (cfg *Config) checkPrefixes() error {
 	for what, v := range map[string]string{"bus prefix": cfg.Bus, "presence prefix": cfg.Presence, "stats prefix": cfg.Stats, "goals prefix": cfg.Goals,
-		"askcards prefix": cfg.AskCards, "trust prefix": cfg.Trust} {
+		"askcards prefix": cfg.AskCards, "trust prefix": cfg.Trust, "prompts prefix": cfg.Prompts} {
 		if !prefixRE.MatchString(v) || v == DeliverPrefix {
 			return fmt.Errorf("consumers: %s %q: letters, digits, - and _, not %q", what, v, DeliverPrefix)
 		}
@@ -216,6 +225,9 @@ func (cfg *Config) checkPrefixes() error {
 	}
 	if slices.Contains([]string{cfg.Bus, cfg.Presence, cfg.Stats, cfg.Goals, cfg.Req, cfg.AskCards}, cfg.Trust) {
 		return errors.New("consumers: the trust prefix must differ from the bus, the presence, the stats, the goals, the request and the askcards prefix")
+	}
+	if slices.Contains([]string{cfg.Bus, cfg.Presence, cfg.Stats, cfg.Goals, cfg.Req, cfg.AskCards, cfg.Trust}, cfg.Prompts) {
+		return errors.New("consumers: the prompts prefix must differ from the bus, the presence, the stats, the goals, the askcards, the trust and the request prefix")
 	}
 	return nil
 }
@@ -276,7 +288,7 @@ func isAPI(err error, code int) bool {
 	return errors.As(err, &e) && e.ErrCode == code
 }
 
-// EnsureStreams creates the streams BUS, PRESENCE, STATS, GOALS, ASKCARDS and TRUST
+// EnsureStreams creates the streams BUS, PRESENCE, STATS, GOALS, ASKCARDS, TRUST and PROMPTS
 // when they are missing. A stream that exists is read back and refused with
 // ErrUnsafeStream when a safety setting differs.
 func (m *Manager) EnsureStreams(ctx context.Context) error {
@@ -289,11 +301,14 @@ func (m *Manager) EnsureStreams(ctx context.Context) error {
 	if err := m.EnsureAskCards(ctx); err != nil {
 		return err
 	}
-	return m.EnsureTrust(ctx)
+	if err := m.EnsureTrust(ctx); err != nil {
+		return err
+	}
+	return m.EnsurePrompts(ctx)
 }
 
-// EnsureCoreStreams is EnsureStreams without GOALS, ASKCARDS and TRUST, which the
-// login service makes with a GoalsStarter, an AskCardsStarter and a TrustStarter: a
+// EnsureCoreStreams is EnsureStreams without GOALS, ASKCARDS, TRUST and PROMPTS, which the
+// login service makes with a GoalsStarter, an AskCardsStarter, a TrustStarter and a PromptsStarter: a
 // server without their rights does not stop the start (RT-6.46, #667, ADR-024).
 func (m *Manager) EnsureCoreStreams(ctx context.Context) error {
 	for _, s := range []struct{ name, cfg, subject string }{
@@ -1234,6 +1249,9 @@ func (m *Manager) sweptStreams() []string {
 	out := append(agentStreams(m.GoalsOn(), m.TrustOn()), StatsStream)
 	if m.AskCardsOn() {
 		out = append(out, AskCardsStream)
+	}
+	if m.PromptsOn() {
+		out = append(out, PromptsStream)
 	}
 	if !m.noNotices.Load() {
 		out = append(out, notices.Stream)

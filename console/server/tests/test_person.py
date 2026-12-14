@@ -161,6 +161,7 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
             f"deliver.person.{login}.presence", f"deliver.person.{login}.stats",
             f"deliver.person.{login}.goals",  # #326: the goals consumer's, by the login alone too
             f"deliver.person.{login}.askcards",  # #667: the ask cards consumer's
+            f"deliver.person.{login}.prompts",  # RT-6.43: the permission prompts consumer's
             f"deliver.person.{login}.notices"}
         assert r.record_subject == f"presence.person.{login}.v1"
         assert r.name is None and view.bus()["name"] is None
@@ -984,3 +985,30 @@ async def test_healthz_is_ready_when_nats_answers() -> None:
         assert status == 200                     # NATS down is no restart
     finally:
         await c.stop()
+
+
+async def test_a_prompt_record_reaches_the_book_through_the_subscription_callback() -> None:
+    """RT-6.43 step 15: the callback of the login's prompts subscription (JetStream reply, the
+    first consumer pinned, a delivery without metadata dropped) puts a record into the session's
+    book and wakes the readers; the review of #986 found this path calling `server_now` as a
+    function, which no test of the book or the view alone reaches."""
+    dialer = Dialer()
+    r, view = reader_with(dialer, renew=None)
+    r.start()
+    try:
+        await until(lambda: r.state.startswith("waiting: for the login"))
+        cb = dialer.conns[0].subs[r.deliver_prompts]
+        now = int(time.time())
+        body = json.dumps({"v": 1, "iat": now, "exp": now + 900, "prompts": [
+            {"id": "abcde", "text": "Bash: ls", "asked": now - 5, "state": "open"}]}).encode()
+        pack = f"$JS.ACK.PROMPTS.{{}}.1.1.1.{now * 10**9}.0"
+        wake = asyncio.Event()
+        view.wakes.add(wake)
+        await cb(SimpleNamespace(subject="prompt.ann~k.agent-a", data=body, reply=None))   # no metadata
+        assert len(view.prompt_book) == 0 and not wake.is_set()
+        await cb(SimpleNamespace(subject="prompt.ann~k.agent-a", data=body, reply=pack.format("own")))
+        assert len(view.prompt_book) == 1 and wake.is_set()
+        await cb(SimpleNamespace(subject="prompt.ann~k.agent-b", data=body, reply=pack.format("other")))
+        assert len(view.prompt_book) == 1                  # another consumer's delivery: dropped
+    finally:
+        await r.aclose()

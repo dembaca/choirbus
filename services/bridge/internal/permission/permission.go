@@ -137,15 +137,18 @@ type Handler struct {
 	Presence  Presence // nil: every request is refused
 	Attest    Attest   // nil: every request is refused
 	Publisher Publisher
-	BusPrefix string           // "bus"
-	Now       func() time.Time // time.Now when nil
-	Tick      time.Duration    // how often Run looks for due polls; 1 s when zero
+	BusPrefix string // "bus"
+	// PromptsPrefix is the prompt records' subject prefix (CB_BRIDGE_PROMPTS_PREFIX); "": none are written.
+	PromptsPrefix string
+	Now           func() time.Time // time.Now when nil
+	Tick          time.Duration    // how often Run looks for due polls; 1 s when zero
 
 	mu      sync.Mutex
 	open    map[key]*prompt
 	anchors map[string]cachedAnchor
 	logged  map[string]time.Time
 	rates   map[string][]time.Time
+	recs    map[string]*agentRecord
 }
 
 type key struct{ agent, id string }
@@ -164,6 +167,9 @@ type prompt struct {
 	pending                               bool // reserved, not posted yet
 	seenPosts, seenReactions              map[string]bool
 	warnedAnchor                          bool
+	text                                  string // the DM text cut for the record (RT-6.43)
+	cut                                   bool
+	answered                              bool // an answer was carried
 }
 
 type payload struct {
@@ -278,6 +284,7 @@ func (h *Handler) prompt(ctx context.Context, agent string, p payload, att prese
 	if err != nil {
 		return nil, err
 	}
+	dmText := body // link-guarded and mention-defused: what the DM says, and all the record keeps
 	if p.To == nil || !anchorRE.MatchString(*p.To) {
 		return nil, errors.New("to is no anchor")
 	}
@@ -324,6 +331,7 @@ func (h *Handler) prompt(ctx context.Context, agent string, p payload, att prese
 	h.mu.Lock()
 	pr.home, pr.post, pr.dm, pr.account, pr.anchor, pr.name = p.Channel, post, dm, account, to, rec.Name
 	pr.poster, pr.createAt, pr.pending = poster, createAt, false
+	h.shownLocked(agent, pr, to, dmText)
 	pr.next = h.now()
 	h.mu.Unlock()
 	return result(struct {
@@ -441,6 +449,7 @@ func (h *Handler) expireLocked() {
 	for k, p := range h.open {
 		if now.Sub(p.opened) >= Lifetime {
 			delete(h.open, k)
+			h.archiveLocked(k, p, stateOnLeaving(p, "expired"))
 		}
 	}
 }
@@ -461,7 +470,7 @@ func (h *Handler) note(ctx context.Context, agent string, p payload) ([]requests
 	poster, dm, root := pr.poster, pr.dm, pr.post
 	h.mu.Unlock()
 	if p.Close != nil && *p.Close {
-		defer h.forget(k, pr)
+		defer h.finish(k, pr)
 	}
 	if _, err := poster.Create(ctx, dm, body, root, nil); err != nil {
 		return nil, fmt.Errorf("the note: %w", err)

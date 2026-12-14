@@ -157,6 +157,36 @@ def test_two_owner_keys_for_one_code_are_a_conflict_and_neither_pins(host) -> No
     assert not _files(inbox)
 
 
+def test_two_envelopes_of_one_key_are_one_key_and_it_pins(host) -> None:
+    """Two valid signatures over the same object (ECDSA signs anew each time; an agent that reads
+    the inbox can also flip s): one key, so no conflict that spends the code."""
+    d, inbox, _ = host
+    obj = dict(_key().obj)
+    raw = signedobj.canonical(obj)
+    for _ in range(2):
+        trustinbox.put(pinning.make_envelope(obj, {"assertion": OWN.assertion(raw),
+                                                  "mac": signedobj.b64u(signedobj.owner_key_mac(CODE, raw))}), inbox)
+    assert len(_files(inbox)) == 2
+    code, out, _ = _init(inbox)
+    assert code == 0, out
+    assert "two owner-keys" not in out and trust.load().pinned and not _files(inbox)
+
+
+def test_a_second_key_that_comes_while_the_prompt_is_open_is_a_conflict(host, monkeypatch) -> None:
+    d, inbox, _ = host
+    _put(inbox, _key())
+    real = trustcmd.joincmd._ask
+
+    def ask(tty, text):  # the person submits a second key in the console while the prompt waits
+        _put(inbox, _key(dev=ANN_PC, **_times(life=500)))
+        return real(tty, text)
+
+    monkeypatch.setattr(trustcmd.joincmd, "_ask", ask)
+    code, out, _ = _init(inbox)
+    assert code == 1 and "two owner-keys" in out and not trust.load().pinned
+    assert not _files(inbox)
+
+
 def test_a_replay_after_the_pin_and_a_second_init_pin_nothing(host) -> None:
     d, inbox, _ = host
     c = _key()
