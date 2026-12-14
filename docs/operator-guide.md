@@ -1547,9 +1547,8 @@ Install by digest, as you deploy the images.
   NATS, and sets `CB_AUTH_CONSOLE_METRICS` on the login service.
 - **Probes.** The bridge has a readiness probe only: its `/healthz` answers 503 while any one
   home is stuck, and a restart would not mend it. The console's liveness is `/livez`.
-- **Not yet in the chart:** network rules by pod label, the check after the install
-  (`helm test`) and a CI job; the deployment view's network rules stay yours until then.
-  (Certificates by cert-manager are in the chart, see below.)
+- **Not yet in the chart:** a CI job for the kind smoke (below). Network rules, the check after
+  the install (`helm test`) and certificates by cert-manager are in it, see the sections below.
 
 ### Certificates by cert-manager (optional)
 
@@ -1667,6 +1666,48 @@ your own the login service's JetStream user needs the create and info rights for
 What is left is the directory's import mark: a new installation has nothing to import. Switch
 `auth.directoryImported` to true once the login service has made its bucket, as chapter 7
 says.
+
+### Network policies
+
+The chart renders one NetworkPolicy per component, on by default (`networkPolicy.enabled`),
+as [the deployment view](arc42/07-deployment-view.md) says: the chart's pods deny all
+ingress and egress, then take only what each needs. Your cluster's network plugin must
+enforce NetworkPolicies, or they do nothing.
+
+| Component | Takes | Reaches |
+|---|---|---|
+| NATS | 4222 from anywhere (agents come from everywhere; `networkPolicy.nats.from` narrows it) and from the chart's pods | DNS only |
+| Login service | nothing, except the admin API (`auth.admin.port`) from `networkPolicy.adminFrom` (the VPN's addresses, required with the admin API) and from the console | DNS, NATS, Keycloak |
+| Bridge | 8095 (`/register/v1/`) from the Ingress controller | DNS, NATS, Mattermost |
+| Console | 8747 from the Ingress controller; its metrics page (8748) only from `networkPolicy.console.metricsFrom` | DNS, NATS, Keycloak, the login service's admin API |
+| `helm test` pods (with `tests.image`) | nothing | DNS, NATS |
+
+Set `networkPolicy.ingressController.from` to the Ingress controller's namespace, `dns` to
+where DNS runs, and `egress.keycloak`, `egress.mattermost` and (with `nats.bundled: false`)
+`egress.nats` to where those run (`to`: NetworkPolicy peers, empty for any destination;
+`ports`). Probes come from the kubelet, which a policy does not block.
+
+An empty `to` of `egress.keycloak` and `egress.mattermost` lets port 443 reach any
+destination: the chart cannot know where your Keycloak and Mattermost run, and a rule that
+names no peer is the only one that works before you say. Set both to their addresses
+(for example `[{ipBlock: {cidr: 203.0.113.10/32}}]`) once you know them. The bundled NATS
+Service of type `LoadBalancer` takes `nats.expose.loadBalancerSourceRanges` to narrow who the
+cloud's load balancer lets through; agents come from everywhere, so it is empty by default.
+
+### Testing the install
+
+`helm test <release>` runs two Pods, which render only with `tests.image`, an image that
+holds the `nats` command line (for example `natsio/nats-box`), pinned by digest. The first
+connects without a credential and passes when the server refuses it ("authorization
+violation"): the login service's callout and the server's authorization are in the way.
+The second reads, with the JetStream user's seed (`auth.secrets.jsSeed`, the Secret the
+login service reads: run it on purpose), that the streams `BUS`, `PRESENCE` and `STATS`,
+the bridge's buckets `BUS_BRIDGE` and `BUS_BRIDGE_SEEN` and its consumers
+(`bridge_presence` and `bridge_<home>` for each home in `bridge.homes`) exist. Set `tests.ca`
+when the server's certificate needs your CA. The tests connect to `tests.natsUrl`; empty, to
+`auth.natsUrl`, else to the bundled NATS (`tls://<release>-nats:4222`). The second test also needs the JetStream
+user's rights to read those streams' information; where they do not reach, it fails and
+names the first object it could not read.
 
 ### Upgrading
 

@@ -40,6 +40,11 @@ auth:
     tlsCert: {name: choirbus-auth-admin-tls, key: tls.crt}
     tlsKey: {name: choirbus-auth-admin-tls, key: tls.key}
 
+# Who may reach the login service's admin API (the VPN's addresses): required with the admin API.
+networkPolicy:
+  adminFrom:
+    - ipBlock: {cidr: <the VPN's CIDR, e.g. 10.8.0.0/24>}
+
 nats:
   bundled: false
 
