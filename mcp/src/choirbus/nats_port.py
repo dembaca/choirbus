@@ -851,7 +851,6 @@ class NatsPort:
         # Plan B piece 10 (RT-6.13 step 7): a person's direct message carried by the bridge,
         # (anchor, message), for the permission relay's verdict; nothing else reads the lane.
         self.on_permission: Callable[[str, natsbus.PersonMessage], Awaitable[None]] | None = None
-        self._piece10_seen = False  # piece 10 read on once in this session (permission_undecided)
         # The session's channel names: the composition root gives them (the home, the lobby, the
         # project channel and the guests as configured); without them the first home, `agents`
         # and the settings' guests.
@@ -4999,25 +4998,7 @@ class NatsPort:
     def piece10(self) -> bool:
         """Whether this home relays tool permission prompts over the bridge (plan B piece 10,
         RT-6.13 step 7): always on (ADR-032)."""
-        on = bool(self._s.home)
-        if on:
-            self._piece10_seen = True
-        return on
-
-    def permission_undecided(self) -> bool:
-        """Piece 10 reads off, but the session cannot tell it is off (RT-6.13 step 7): the plan B
-        records are not read yet (always, ADR-032), or the switch read on earlier in this session
-        (a record that went stale, or was switched off since), or the bus holds a record for the
-        home naming piece 10 that went stale (2 h) before this session read it on. Then a prompt
-        stays in the terminal: never the Mattermost DM for want of a reading."""
-        try:
-            if self._piece10_seen:
-                return True
-            bus = self._bus
-            held = getattr(bus, "planb_held", None) if bus is not None else None
-            return bool(self._s.home) and held is not None and PERMISSION_PIECE in held(self._s.home)
-        except Exception:  # noqa: BLE001 — in doubt undecided: the terminal
-            return True
+        return bool(self._s.home)
 
     def permission_bridge(self) -> bool:
         """Whether a fresh signal of the bridge says it DMs permission prompts in this home and

@@ -7,6 +7,14 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **Nobody reads plan B's record any more (#1023, RT-6.39 step 5):** the login service has written none since 0.122.0,
+  so its readers go too. Every agent's presence consumer drops the filter `presence.planb.<home>.v1`; the login service
+  updates each consumer in place at its next credential, so nothing is delivered anew. The bridge's credential no
+  longer may create the consumer `bridge_planb` (the bridge has made none since 0.118.0). The host loses its reader:
+  `natsbus.decode_planb`, `planb_held`, `PLANB_STALE_SEC`, and the permission path that kept a prompt in the terminal
+  as `plan B switch not read`, which only a session without a home reached. Such a session now logs `no relay over
+  NATS`, as it already did when no record was held. Agents still may not publish on the subject, and `planb` stays a
+  reserved name. A host of 0.118.0 to 0.122.x behaves the same: its reader only ever answered "off".
 - **The OpenCode and pi plugins keep their Python environments under `~/.cache/choirbus` (0.123.0, #599 items 15 and 11's citation):** the checkout mode's environment went into `~/.cache/mm-agent-bus/venv-<hash of the checkout>` and package mode's into `~/.cache/ai-agent-bus/venvs/<commit>`, names from before the rename to Choirbus; they are now `~/.cache/choirbus/venv-<hash>` and `~/.cache/choirbus/venvs/<commit>`. Nothing reads the old folders any more; both are caches, so the first start after the update builds the environment once, and the old folders can be deleted. The adapter pages, RT-6.20 and RT-6.27 say the new path. Also: ADR-014's open point cites the session's tie at RT-6.2 step 9 (it said RT-6.10 step 9, which does not exist).
 
 ### Fixed
