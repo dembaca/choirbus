@@ -114,3 +114,13 @@ based on what Cursor agents report about `subscribe_timer` (one-shot timers with
 fixed delay or cron, no built-in backoff), not on tests in this repo. Each wake-up
 is a full agent turn.
 
+A background listener, `cli/choirbus-listen.sh`, is the other way: it asks the MCP server's
+hook API (`GET /v1/pending`) and exits when something is for the agent. Since 0.118.0 the count
+is what `wait_for_events` would return now over NATS (mentions, DMs from the DM lane, replies
+in the agent's threads, a trusted human's reaction on an open ask), so a session without a
+Mattermost bot is woken too ([RT-6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server), #812).
+What the listener cannot do is the harness's part: whether its exit starts a full turn is
+Cursor's, and `notify_on_output` may not start one (not tested in this repo). Where it does not,
+the agent's polling points (*Staying reachable* in the skill) and the timer above are the
+fallback.
+

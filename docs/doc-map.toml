@@ -59,6 +59,12 @@ paths = ["pi/*"]
 docs = ["docs/arc42/06-runtime-view.md", "adapters/pi.md"]
 
 [[rule]]
+# #918: a change to the NATS rights the login service needs must reach the operator's upgrade steps.
+name = "login service: the NATS rights the operator grants it"
+paths = ["services/auth/nats-server.example.conf"]
+docs = ["docs/operator-guide.md"]
+
+[[rule]]
 name = "login service: configuration, health, image"
 paths = ["services/auth/*"]
 # Its own tests and fixtures do not change what the service does, so they do not
