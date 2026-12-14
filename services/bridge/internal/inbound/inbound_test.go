@@ -1829,3 +1829,37 @@ func TestAHomeThatStaysStoppedWarnsOncePerErrorText(t *testing.T) {
 		t.Fatalf("%d error lines for a home that carried and stopped, want 1:\n%s", n, buf.String())
 	}
 }
+
+// ADR-016 decision 4, RT-6.42 step 15: a home that is not public takes nothing from an open channel,
+// also while the id is cached and the events are live; it is carried again once the channel is private,
+// and a privacy change Mattermost announces is read at once.
+func TestAHomeThatIsNotPublicTakesNothingFromAnOpenChannel(t *testing.T) {
+	var open atomic.Bool
+	open.Store(true)
+	r := newRigWith(t, nil, func(b *Bridge) {
+		set := homes.Directory(func(context.Context, string) (string, error) { return cid, nil }).WithOpen(
+			func(context.Context, string) (bool, error) { return open.Load(), nil })
+		set.Begin()
+		set.Observe(homes.Record{V: 1, Channel: "home", State: homes.Active, Public: false,
+			Bindings: map[string]string{homes.Product: "home"}, ChatIDs: map[string]string{homes.Product: cid}})
+		set.Commit()
+		b.Homes = set
+	})
+	r.record(t, aliceID, "alice.example", true)
+	r.connect(1) // the catch-up resolves the channel: refused, nothing is bound
+	r.send(alicePost(pid(1), now()))
+	r.none(t) // the open channel's post is not carried
+	// the channel is made private in Mattermost: the announcement drops the reading, the next catch-up carries
+	open.Store(false)
+	r.send(&mmws.Posted{PostID: pid(2), UserID: botID, ChannelID: cid, Type: "system_change_chan_privacy"})
+	r.connect(2)
+	r.send(alicePost(pid(3), now()))
+	if subject, _ := r.next(t); subject != "bus.hu.home.alice~example" {
+		t.Fatalf("subject %s", subject)
+	}
+	// and made open again while the id is cached: the live event is refused at once
+	open.Store(true)
+	r.send(&mmws.Posted{PostID: pid(4), UserID: botID, ChannelID: cid, Type: "system_change_chan_privacy"})
+	r.send(alicePost(pid(5), now()))
+	r.none(t)
+}

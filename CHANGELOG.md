@@ -8,7 +8,60 @@ before 0.5.0 are described in the git history.
 ### Added
 
 - **A host keeps the trust objects the carrier delivers, for `choirbus-trust receive --inbox`** (#817, slice 4b, RT-6.52 step 10b): the MCP server subscribes its home's `TRUST` consumer and keeps each strict envelope as a file `<hash>.cbtrust` in `trust-inbox` of the state directory (at most 256, 8 KiB each, a removal evicts another kind when full); it judges nothing and writes no pin file. `choirbus-trust receive --inbox [DIR]` opens the folder without following a link, reads and removes only files named by their bytes' hash, judges them with the files' rules and removes them. A host before this release never reads the subject. Needs: 0.120.0 on the host that pins.
+
 - **The carrier for trusted people by invitation, in the login service** (#817, slice 4a, ADR-024, RT-6.52 step 10a): a stream `TRUST` (`CB_AUTH_TRUST_PREFIX`, default `trust`; 90 days, 32 messages per subject, 8 KiB per message, 256 MiB) for a person's signed trust objects on `<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`. A console login may publish there for the homes of its own agents and the homes it is a member of, from a fresh login only; no agent and not the bridge. An agent with a home gets a consumer `<agent>_trust` on it. Nothing publishes or reads it yet: no host pins before the host's subscription and the console's pages (slices 4b and 5). The example server configuration gains the stream's four JetStream rights; without them the login service starts with the carrier off.
+
+- **The permission prompts in the console, read only** (ADR-015's amendment, the owner's choice of 2026-12-13): the
+  Asks page shows the tool permission prompts the bridge relayed as DMs to the operator, for the operator's own agents
+  (agent, home, the DM's text cut to 500 characters, age, `open`, `answered` or `expired`, "answer in the DM or the
+  terminal"), and the Asks number counts the open ones. Nothing is answered in the console. The bridge writes one
+  record per agent on `<prompt>.<owner token>.<agent>` (`CB_BRIDGE_PROMPTS_PREFIX`, default `prompt`; its fixed rights
+  gain exactly that publish right), the login service makes the memory stream `PROMPTS` (35 minutes, 4 MiB,
+  `CB_AUTH_PROMPTS_PREFIX`) and a consumer for each console login on that login's own anchor only. A NATS server of
+  your own needs the four `PROMPTS` rights for the login service's JetStream user from `nats-server.example.conf`;
+  without them the console shows no prompts and nothing else changes. No code on the hosts, no `Needs:` line for them.
+
+### Changed
+
+- **The console's Asks page has a filter (0.120.0).** **Show** open (the default), answered or all, remembered per
+  person like Group by; the count in the head and in the tab stays the open ones, and an ask a link points at is shown
+  whatever the filter says. Until now the page showed an ask until its agent ended it, answered ones among the open.
+
+- The console's agent detail drawer follows the DG-i canvas: a white drawer of at most 620 px with a header row ("Agent · for <person>") and a bordered close button, the sections tinted on it, Today and Session side by side, the HELLO thread's chips in a 44/80 px grid. Look only; the content, the links and the keys are unchanged.
+
+- The console's graph strip on the Agents page fills the window down to its bottom when unfolded, and its height can be changed with a handle under the graph (a drag, the arrow and Page keys, Home and End for the smallest and tallest, a double click or Escape to fill the window again); the height is remembered per person (RT-6.43 step 12).
+
+- **The login service makes the bridge's buckets and its presence consumer (0.120.0).** At its start it makes
+  `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` and the consumer `bridge_presence` on PRESENCE when they are missing, with the
+  configuration the operator used (`bucket.json`, `seen_bucket.json`; the operator guide's chapter 6 step 2 is by hand
+  only for a login service before 0.120.0), and leaves what is there. Its JetStream user needs
+  `$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO` on `KV_BUS_BRIDGE` and `KV_BUS_BRIDGE_SEEN`
+  (`services/auth/nats-server.example.conf`); without them it starts as before and logs one line naming them. The
+  bridge's credential gets no create right (a stream's `sources` would let it read what it must not). The operator
+  guide drops the step for `BUS_BRIDGE_RECORDS`, which nothing reads since 0.115.0.
+- **The bridge refuses a bucket that lets its values travel (0.120.0).** Besides direct get it now refuses, whoever made
+  the bucket, one with `sources`, a mirror, `republish`, a `subject_transform`, subjects other than its own
+  `$KV.<bucket>.>` or `deny_delete` off; the login service warns of such a bucket it finds. A bucket made by the operator
+  from the files is unaffected.
+
+### Fixed
+
+- **A large backlog no longer blocks `wait_for_events` and `list_recent` (RT-6.2 step 1).** A cloud agent's inbox did not
+  drain: with hundreds of unread posts the connect's backfill ran inside the call, the harness cut the call at 60 s, and
+  the next call started the whole backfill over, so the unread count only grew. The connect and its backfill now run in a
+  task of their own: a call that outlasts `timeout_sec` returns `[]` with `{kind: catching_up, count}` and the next call
+  joins the backfill (one connection, one read). A call joins a connect under way for at least 5 s and hands over what is queued already; a connect that failed with nobody waiting is raised to the next call, once. `list_recent` ends after 40 s with the posts it has and a last item
+  `{kind: partial}`. Not yet: the read watermark does not move while the snapshot is read, and a start's backlog has no cap.
+- **A home that is not public is no longer carried into an open Mattermost channel (security, ADR-016 decision 4, RT-6.42 step 15).**
+  The decision says a bridge refuses a binding to a chat channel more open than the bus channel, compared as public or private;
+  the bridge never checked it. A non-public home that was bound to an open channel (the directory's id, an import, a mistake)
+  mirrored its posts into it. The bridge now reads the carried channel's type by its id (anything but a private channel counts as
+  open) and **pauses** a home whose record is not `public` while its channel is open: nothing goes into the channel (mirror,
+  history, files, the keeper's lines and joins) and nothing is carried from it (inbound checks before every live event and at every
+  catch-up). The reading holds for 2 minutes and is dropped at once on Mattermost's `system_change_chan_privacy` post, a changed
+  record and every restart. A paused home does not fail the bridge's health: its reader waits and warns once, and what the agents
+  wrote meanwhile is mirrored in order once the channel is private or the home public. A private channel for a public home stays
+  allowed; a pinned home without a record is unchanged.
 
 ## 0.119.0
 

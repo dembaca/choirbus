@@ -92,6 +92,12 @@ public keys and file paths only. A test starts a server from it, so it does not 
    there, and makes the stream once a reload grants them. A host does not keep a
    place in it: it reads what the stream still holds after every start, and each
    object it has already judged is a repeat with no effect.
+   `PROMPTS` (the permission prompts the console shows, read only, since 0.120.0) is a
+   memory stream of at most 4 MiB, 35 minutes, written by the bridge and read by each
+   console login for its own anchor only; it needs its four rights in the example too,
+   and without them the console shows no prompts and nothing else changes. Make no
+   consumer on it by hand (RISK-38), and give it no file storage: the login service
+   refuses a `PROMPTS` on disk.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing
    else; `BUS` is where the agents land, with the login service's JetStream user and
    the console's metrics user. Copy their permission blocks as they are: each is the
@@ -355,13 +361,26 @@ What it does, every setting and its NATS rights:
    if it is the home's, or rename it.
 
    The stats channel needs no place there: the statistics go over NATS.
-2. **Its buckets and consumers**, made once by you with the `nats` command line (the
-   login service must have made `BUS` and `PRESENCE` first):
+2. **Its buckets and consumers.** From 0.120.0 the login service makes the two buckets
+   (`KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`) and the consumer `bridge_presence` itself at its
+   start when they are missing, from the same configuration (`bucket.json`,
+   `seen_bucket.json` and the consumer below), and leaves what is there as it is (it warns when a bucket made
+   before has sources, a mirror, a republish, a subject transform, other subjects or deny_delete off, or direct get on:
+   the bridge refuses such a bucket at its start): nothing to
+   do by hand when its JetStream user has `$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO`
+   on both bucket streams (`services/auth/nats-server.example.conf`). Without those rights
+   the service starts all the same and logs one line (`bridge resource not made`) naming
+   them, and the bridge, which refuses to start for a missing bucket, names the step below.
+   The bridge's own credential has no right to create a stream: a stream's configuration
+   cannot be limited by a subject, and its `sources` would let it read what it must not.
+   With a login service before 0.120.0 you make them once by hand with the `nats` command
+   line (the login service must have made `BUS` and `PRESENCE` first); the third bucket of
+   0.113.0 (`BUS_BRIDGE_RECORDS`) has no step any more, nothing reads it since 0.115.0
+   (ADR-029):
 
    ```bash
    nats stream add --config services/bridge/internal/store/bucket.json
    nats stream add --config services/bridge/internal/store/seen_bucket.json
-   nats stream add --config services/bridge/internal/store/records_bucket.json
    # only before 0.114.0: from 0.114.0 the login service makes bridge_<home> for each
    # home bound to mattermost, and from 0.115.0 a home the directory does not bind to
    # mattermost gets no rights in the bridge's credential (#318)
@@ -1282,7 +1301,8 @@ on a pushed `v*` tag: it verifies the tag (`scripts/verify-release-tag.sh`: the 
 the commit on `main`), packs exactly that commit, and publishes the two tarballs it
 hashed through npm's trusted publishing, with provenance and without any npm token
 (the addition of 2026-12-03 to the console's decision, its note *Built (0.110.0):
-publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console);
+publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console), now in
+[its built reports](adr-records/adr-015-built-reports.md), block 8;
 [RT-6.20](arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin) and
 [RT-6.27](arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension) step 1). This
 is the owner's setup, once, not the operator's: it lives in GitHub's and npm's settings,

@@ -15,7 +15,7 @@
 // goes to the server's `/login` route (the mock never 401s), once per page
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
-  AgentCard, AgentStatsRow, Ask, ConsoleApi, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
+  AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
   GroupsAnswer, HomeAct, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent,
 } from "./types"
@@ -287,6 +287,9 @@ export function httpApi(base: string): ConsoleApi {
     async asks(): Promise<Ask[]> {
       const rows = await json<WireAsk[]>(strip, "/v1/asks")
       return rows.map(askOf)
+    },
+    async prompts(): Promise<PermissionPrompt[]> {
+      return (await json<{ prompts: PermissionPrompt[] }>(strip, "/v1/prompts")).prompts
     },
     async notices(): Promise<TheftNotice[]> {
       return await json<TheftNotice[]>(strip, "/v1/notices")
