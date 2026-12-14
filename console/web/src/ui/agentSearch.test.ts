@@ -8,11 +8,11 @@ function card(over: Partial<AgentCard>): AgentCard {
   return {
     name: "n".repeat(25), displayName: "agent-one", statedName: null, alias: null, home: "home", guests: [], for: "alice",
     project: "", branch: null, task: "", pr: null, harness: "claude-code", model: "claude-sonnet-5-5",
-    version: "v0.119.0 unchecked", ...over,
+    version: "0.119.0", ...over,
   } as AgentCard
 }
 
-describe("the Agents page search: version, harness and model terms (0.120.0)", () => {
+describe("the Agents page search: version, harness and model terms (0.120.0, RT-6.43)", () => {
   const a = card({})
   it("compares a version numerically with each operator", () => {
     expect(matches(a, "version<=0.119.0")).toBe(true)
@@ -23,6 +23,7 @@ describe("the Agents page search: version, harness and model terms (0.120.0)", (
     expect(matches(a, "version>0.9.0")).toBe(true) // numeric, not text: 119 > 9
     expect(matches(a, "version<0.120.0")).toBe(true)
     expect(matches(a, "version<=v0.119.0")).toBe(true) // a leading v is allowed
+    expect(matches(card({ version: "v0.119.0 unchecked" }), "version=0.119.0")).toBe(true)
   })
 
   it("never matches a version comparison for an unknown version", () => {
@@ -73,9 +74,17 @@ describe("the Agents page search: version, harness and model terms (0.120.0)", (
     expect(matches(card({ task: "colour:red wanted" }), "colour:red")).toBe(true)
   })
 
-  it("escapes regular-expression characters in a wildcard pattern", () => {
+  it("takes regular-expression characters literally", () => {
     expect(wildcard("a.c*", "a.cde")).toBe(true)
     expect(wildcard("a.c*", "abcde")).toBe(false)
     expect(wildcard("(x)*", "(x)y")).toBe(true)
+  })
+
+  it("stays linear: many pieces against the longest model text return at once", () => {
+    const t0 = Date.now()
+    expect(wildcard("*a".repeat(20) + "*b", "a".repeat(64))).toBe(false)
+    expect(wildcard("*-".repeat(30) + "*x", "-".repeat(64))).toBe(false)
+    expect(wildcard("*a".repeat(20), "a".repeat(64))).toBe(true)
+    expect(Date.now() - t0).toBeLessThan(200)
   })
 })

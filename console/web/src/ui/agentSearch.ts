@@ -1,8 +1,9 @@
-// The Agents page's search box: plain words, plus three kinds of term (0.120.0).
+// The Agents page's search box: plain words, plus three kinds of term (0.120.0, RT-6.43).
 //   version<=0.119.0   a numeric x.y.z comparison (<, <=, =, >=, >); an agent whose version
 //                      is not stated or not x.y.z never matches one
 //   harness:claude     the harness id or its label, as a substring
-//   model:sonnet*      the model, case-insensitive; `*` is a wildcard, none means a substring
+//   model:sonnet*      the model, case-insensitive; the pieces between `*` in this order, anywhere in it
+//                      (no `*`: a substring)
 // Every term and every word must hold (AND). A malformed term counts as a plain word, so it
 // filters; it never raises an error.
 import type { AgentCard } from "../api/types"
@@ -28,12 +29,18 @@ function holds(op: Cmp, c: number): boolean {
   return op === "<" ? c < 0 : op === "<=" ? c <= 0 : op === "=" ? c === 0 : op === ">=" ? c >= 0 : c > 0
 }
 
-/** `pattern` against `text`, both lower case: `*` matches any run, no `*` is a substring. */
+/** `pattern` against `text`, both lower case: the pieces between the `*` must occur in this order,
+ * anywhere in the text (so `sonnet*` and `sonnet` alike hold for "claude-sonnet-5"); no `*` is a
+ * substring. Linear: no regular expression, so a long pattern cannot hang the page. */
 export function wildcard(pattern: string, text: string): boolean {
-  const parts = pattern.split("*")
-  if (parts.length === 1) return text.includes(pattern)
-  const re = new RegExp(parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*"))
-  return re.test(text)
+  let at = 0
+  for (const part of pattern.split("*")) {
+    if (part === "") continue
+    const i = text.indexOf(part, at)
+    if (i < 0) return false
+    at = i + part.length
+  }
+  return true
 }
 
 /** Whether one term of the search holds for the card; `plain` judges a plain word. */
