@@ -387,3 +387,18 @@ def test_the_cb_mm_names_of_the_home_list_and_the_lobby_are_read_until_0_120_0(t
     assert "web-app" not in r.stderr
     r = _bash('source "$1"; ' + show, {"MM_CHANNEL": "lobby"}, tmp_path)
     assert r.returncode == 2 and "MM_CHANNEL is no longer read since 0.106.0; set CB_AGENT_LOBBY instead" in r.stderr
+
+
+@pytest.mark.parametrize("env, want", [
+    ({}, "agent-"),
+    ({"MM_AGENT_PREFIX": "ai-"}, "ai-"),
+    ({"CB_MM_BOT_USERNAME": "bot-mac-1", "MM_REG_BOT_NAME": "mac-1"}, "agent-"),
+    ({"MM_AGENT_PREFIX": "ai-", "CB_MM_BOT_USERNAME": "bot-mac-1", "MM_REG_BOT_NAME": "mac-1"}, "ai-"),
+])
+def test_the_agent_prefix_is_the_servers(tmp_path, env, want):
+    """#1014: cb_agent_prefix and session_file.agent_prefix give the same prefix: MM_AGENT_PREFIX,
+    else agent-; a stale bot username in the environment names no prefix (RT-6.17)."""
+    from choirbus import session_file
+
+    r = _bash('source "$1"; cb_agent_prefix', env, tmp_path)
+    assert r.returncode == 0 and r.stdout == want == session_file.agent_prefix(env)

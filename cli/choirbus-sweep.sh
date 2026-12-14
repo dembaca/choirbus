@@ -146,8 +146,20 @@ not_a_session() {
   is_state_file "$1" || [[ "$(basename "$1")" =~ $ENDPOINT_RE ]] || is_name_state_file "$1"
 }
 
-# The registrar's username prefix (arc42 §7.1): this shell's own bot tells it,
-# else the first session file that does, else the default "agent-".
+# The registrar's username prefix (arc42 §7.1): MM_AGENT_PREFIX, else the first old session
+# file whose registrar bot tells it (its username minus the name it was registered with),
+# else the default "agent-". A session holds no bot since 0.118.0 (ADR-032), so only files
+# of older releases name one.
+cb_old_file_prefix() {
+  local user="${CB_MM_BOT_USERNAME:-}" name="${MM_REG_BOT_NAME:-}"
+  if [[ -n "${MM_AGENT_PREFIX:-}" ]]; then
+    printf '%s' "$MM_AGENT_PREFIX"
+  elif [[ -n "$name" && "$user" == *"$name" && ${#user} -gt ${#name} ]]; then
+    printf '%s' "${user%"$name"}"
+  else
+    printf 'agent-'
+  fi
+}
 PREFIX="$(cb_agent_prefix)"
 if [[ -z "${MM_AGENT_PREFIX:-}" && -z "${MM_REG_BOT_NAME:-}" ]]; then
   shopt -s nullglob
@@ -157,7 +169,7 @@ if [[ -z "${MM_AGENT_PREFIX:-}" && -z "${MM_REG_BOT_NAME:-}" ]]; then
     [[ -n "$(field "$f" MM_AGENT_PREFIX)$(field "$f" MM_REG_BOT_NAME)" ]] || continue
     PREFIX="$(MM_AGENT_PREFIX="$(field "$f" MM_AGENT_PREFIX)" \
       CB_MM_BOT_USERNAME="$(field "$f" CB_MM_BOT_USERNAME MM_BOT_USERNAME)" \
-      MM_REG_BOT_NAME="$(field "$f" MM_REG_BOT_NAME)" cb_agent_prefix)"
+      MM_REG_BOT_NAME="$(field "$f" MM_REG_BOT_NAME)" cb_old_file_prefix)"
     break
   done
   shopt -u nullglob
