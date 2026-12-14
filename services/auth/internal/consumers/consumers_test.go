@@ -662,7 +662,7 @@ func TestThePromptsStreamDefinition(t *testing.T) {
 
 // The PROMPTS prefix must differ from every other one.
 func TestThePromptsPrefixMustDiffer(t *testing.T) {
-	for _, p := range []string{"bus", "presence", "stats", "goals", "req", "askcards", DeliverPrefix, "a.b", "a*"} {
+	for _, p := range []string{"bus", "presence", "stats", "goals", "req", "askcards", "trust", DeliverPrefix, "a.b", "a*"} {
 		if _, err := New(nil, Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: "goals", Req: "req", Prompts: p}); err == nil {
 			t.Errorf("prompts prefix %q accepted", p)
 		}
