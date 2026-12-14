@@ -4,6 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
 )
 
 // The trust objects' carrier (ADR-024, ADR-022 point 4) starts like the ask
@@ -48,4 +52,30 @@ func (s TrustStarter) Start(ctx context.Context) (<-chan struct{}, error) {
 // login, any other failure is logged, throttled, and the next login tries again.
 func (m *Manager) trustSoft(ctx context.Context, agent string, step func(context.Context) error) error {
 	return m.soft(ctx, &m.trustLog, "a trust consumer not made or removed; the next login tries again", agent, step)
+}
+
+// trustFillWarn is how full the stream may get before a login says so: three quarters of its
+// size. When it is full the oldest message of the whole stream goes (ADR-024 point 8), so a flood
+// by members of many homes could push out an owner's removal that an absent host has not read.
+const trustFillWarn = 0.75
+
+// warnTrustFill is the throttled line (at most one every notices.OffLogEvery) that TRUST is more
+// than three quarters full, said at an agent's login that made its trust consumer: the stream's
+// bytes and size, and where to look. A stream that cannot be read says nothing; the login goes on.
+func (m *Manager) warnTrustFill(ctx context.Context) {
+	si, err := m.js.StreamInfo(TrustStream, nats.Context(ctx))
+	if err != nil || si.Config.MaxBytes <= 0 || float64(si.State.Bytes) < trustFillWarn*float64(si.Config.MaxBytes) {
+		return
+	}
+	m.trustFullLog.mu.Lock()
+	now := m.cfg.Now()
+	if !m.trustFullLog.logged.IsZero() && now.Sub(m.trustFullLog.logged) < notices.OffLogEvery {
+		m.trustFullLog.mu.Unlock()
+		return
+	}
+	m.trustFullLog.logged = now
+	m.trustFullLog.mu.Unlock()
+	m.log.Warn("consumers", "event", "the trust stream is over three quarters full",
+		"bytes", si.State.Bytes, "max_bytes", si.Config.MaxBytes, "messages", si.State.Msgs,
+		"hint", "nats stream info "+TrustStream+": a full stream drops its oldest message, also a removal an absent host has not read yet; see who publishes")
 }

@@ -12,7 +12,7 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllGlobals() })
 
-describe("RT-6.52 step 10b: which key signs and where a new key goes", () => {
+describe("RT-6.52 step 10c: which key signs and where a new key goes", () => {
   it("accepting an invitation leaves the owner's stored key alone and keeps its own as the member record", () => {
     saveKey("ann", key("owner-key"))
     recordAcceptance("ann", "web", key("accepted-key"))

@@ -161,7 +161,7 @@ export function TrustPanel({ api, me, cards, homes, member = [] }: {
 
 /** "People your agents trust" in the Yours view (the canvas), behind the flag: an operator's own homes and
  * the homes they are a member of; a person outside the operators group only the member's side, and only
- * when they are a member somewhere (RT-6.52 steps 10a and 10b: the send-only credential). */
+ * when they are a member somewhere (RT-6.52 steps 10a and 10c: the send-only credential). */
 export function TrustSection({ api, me, cards, data }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null
 }) {

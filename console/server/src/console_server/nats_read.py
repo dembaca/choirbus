@@ -62,7 +62,7 @@ import hmac
 from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER, connect_reason, parse_ack
 
-from . import answers, askcards, config, goals, groups, notices, trustsend
+from . import answers, askcards, config, goals, groups, notices, prompts, trustsend
 from .auth import Refused, Tokens
 from .fleet import ASK_EXPIRED_SEC, Fleet
 from .stats_view import StatsBook
@@ -255,6 +255,7 @@ class View:
         self.goal_book = goals.GoalBook()
         # the full ask cards of the asks in the records (#667 part 2, RT-6.43 steps 6 and 14)
         self.card_book = askcards.CardBook()
+        self.prompt_book = prompts.PromptBook()
         self.fleet.card_lookup = self.card_book.card
         self.wakes: set[asyncio.Event] = set()
         self.reader: PersonReader | None = None
@@ -464,6 +465,21 @@ class View:
                                       self.fleet.own_or_trusted(anchor))
         return self.fleet.graph(anchor, allowed)
 
+    def prompts(self) -> dict[str, Any]:
+        """`/v1/prompts` (RT-6.43, the permission prompts, read only): the prompts of the
+        operator's own agents the bridge relayed as DMs to this operator, from this login's own
+        prompts consumer; an agent whose fresh attestation does not name this operator as its
+        owner shows none. Nothing is answered here."""
+        anchor = self.anchor()
+        # the login's own record's anchor is already in subject form ("." as "~"), as the
+        # records' subjects name it: taken as it is, as Fleet.own takes it
+        token = anchor if anchor and anchor != NO_OWNER else ""
+        own = self.fleet.own(token)      # only agents whose FRESH attestation names this anchor
+        return {"prompts": prompts.rows(
+            self.prompt_book, token=token, now=self.fleet.server_now,
+            owner_of=lambda a: token if a in own else "", home_of=self.fleet.home_of,
+            name_of=self.fleet.shown_name), "state": self.bus()["state"]}
+
     def goals(self, by: str, scope: str) -> dict[str, Any]:
         """`/v1/goals` (#326, RT-6.43 step 13): the goal records of the homes this login may
         see — the channels its presence consumer delivers (Fleet.channels), the login
@@ -671,6 +687,8 @@ class PersonReader(_Publisher):
         self.deliver_goals = f"{base}.goals"
         # #667: the login's askcards consumer, once the login service makes one
         self.deliver_askcards = f"{base}.askcards"
+        # the login's prompts consumer (RT-6.43, the permission prompts, read only)
+        self.deliver_prompts = f"{base}.prompts"
         self.deliver_notices = f"{base}.notices"
         self.record_subject = f"{settings.presence_subject}.{PERSON}.{self.login}.v1"
         self.name: str | None = None            # from the login's own record
@@ -690,6 +708,8 @@ class PersonReader(_Publisher):
         self._goals = Dedupe()
         self._askcards = Dedupe()
         self._askcards_logged = False
+        self._prompts = Dedupe()
+        self._prompts_logged = False
         self._notices = Dedupe()
         self._started = time.time()
 
@@ -949,6 +969,13 @@ class PersonReader(_Publisher):
                                                        consumer):
                 view.fire()
 
+        async def prompt_records(msg: Any) -> None:
+            consumer = self._prompts.take(msg.reply)
+            # decoded strictly; a record outside the bridge's bounds is dropped whole
+            if consumer and view.prompt_book.on_delivery(msg.subject, msg.data, msg.reply,
+                                                         consumer):
+                view.fire()
+
         async def notice(msg: Any) -> None:
             # the theft notices of the own anchor (RT-6.34), from the notices bucket
             consumer = self._notices.take(msg.reply)
@@ -965,6 +992,12 @@ class PersonReader(_Publisher):
             if not self._askcards_logged:
                 self._askcards_logged = True
                 log.warning("console: no ask cards subscription (%s): the records' wording", exc)
+        try:
+            await nc.subscribe(self.deliver_prompts, cb=prompt_records)
+        except Exception as exc:   # a login service before the prompt records: none are shown
+            if not self._prompts_logged:
+                self._prompts_logged = True
+                log.warning("console: no prompts subscription (%s): no permission prompts shown", exc)
         await nc.subscribe(self.deliver_notices, cb=notice)
         await nc.flush()
 

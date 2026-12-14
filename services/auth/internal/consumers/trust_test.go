@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 )
 
 // The TRUST stream's creation request says what ADR-024 says: its own subjects,
-// file storage, 90 days, 64 per subject, 9216 bytes a message, 64 MiB with the
+// file storage, 90 days, 32 per subject, 8192 bytes a message, 256 MiB with the
 // oldest discarded.
 func TestTheTrustStreamDefinition(t *testing.T) {
 	var got map[string]any
@@ -22,8 +23,8 @@ func TestTheTrustStreamDefinition(t *testing.T) {
 	}
 	for k, want := range map[string]any{
 		"name": "TRUST", "storage": "file", "retention": "limits", "discard": "old", "no_ack": true,
-		"max_age": float64(90 * 24 * time.Hour), "max_bytes": float64(64 << 20), "max_msg_size": float64(9216),
-		"max_msgs_per_subject": float64(64), "num_replicas": float64(1), "deny_delete": true, "deny_purge": true,
+		"max_age": float64(90 * 24 * time.Hour), "max_bytes": float64(256 << 20), "max_msg_size": float64(8192),
+		"max_msgs_per_subject": float64(32), "num_replicas": float64(1), "deny_delete": true, "deny_purge": true,
 	} {
 		if got[k] != want {
 			t.Errorf("%s = %v, want %v", k, got[k], want)
@@ -39,7 +40,7 @@ func TestTheTrustStreamDefinition(t *testing.T) {
 
 // The TRUST prefix must differ from every other one.
 func TestTheTrustPrefixMustDiffer(t *testing.T) {
-	for _, p := range []string{"bus", "presence", "stats", "goals", "req", "askcards", DeliverPrefix, "a.b", "a*"} {
+	for _, p := range []string{"bus", "presence", "stats", "goals", "req", "askcards", "prompt", DeliverPrefix, "a.b", "a*"} {
 		if _, err := New(nil, Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: "goals", Req: "req", AskCards: "askcards", Trust: p}); err == nil {
 			t.Errorf("trust prefix %q accepted", p)
 		}
@@ -108,7 +109,7 @@ func TestTheTrustStreamIsMadeAndAnUnsafeOneRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := info.Config
-	if c.MaxAge != TrustMaxAge || c.MaxMsgsPerSubject != 64 || c.MaxMsgSize != 9216 || c.MaxBytes != 64<<20 ||
+	if c.MaxAge != TrustMaxAge || c.MaxMsgsPerSubject != 32 || c.MaxMsgSize != 8192 || c.MaxBytes != 256<<20 ||
 		c.Storage != nats.FileStorage || !slices.Equal(c.Subjects, []string{"trust.>"}) {
 		t.Errorf("TRUST made with %+v", c)
 	}
@@ -137,5 +138,45 @@ func TestTheTrustStreamIsMadeAndAnUnsafeOneRefused(t *testing.T) {
 	<-done
 	if !m.TrustOn() {
 		t.Error("the carrier is off with a safe TRUST")
+	}
+}
+
+// The warning of #956's re-check: over three quarters of the stream's size a login says so, once
+// in the throttle window, and below it nothing.
+func TestAFullTrustStreamIsSaidAtALogin(t *testing.T) {
+	nc := embedded(t)
+	var logs strings.Builder
+	m, err := New(nc, Config{Bus: "bus", Presence: "presence", TrustMaxBytes: 20000,
+		Log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := m.EnsureTrust(ctx); err != nil {
+		t.Fatal(err)
+	}
+	js, _ := nc.JetStream()
+	m.warnTrustFill(ctx)
+	if strings.Contains(logs.String(), "three quarters") {
+		t.Fatalf("a warning for an empty stream: %s", logs.String())
+	}
+	body := []byte(strings.Repeat("x", 1000))
+	for i := range 16 { // 16 KB of 20 KB
+		if err := nc.Publish("trust.home.ann~k", append(body, byte(i))); err != nil { // no_ack: no PubAck
+			t.Fatal(err)
+		}
+	}
+	nc.Flush()
+	for range 50 { // the stream has stored them
+		if si, err := js.StreamInfo(TrustStream); err == nil && si.State.Bytes > 15000 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	m.warnTrustFill(ctx)
+	m.warnTrustFill(ctx)
+	if n := strings.Count(logs.String(), "over three quarters full"); n != 1 {
+		t.Fatalf("%d warnings for a stream at 80 %%, want one: %s", n, logs.String())
 	}
 }

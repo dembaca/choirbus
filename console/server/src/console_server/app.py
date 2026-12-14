@@ -37,7 +37,7 @@ from urllib.parse import quote, urlsplit
 from choirbus.natsbus import NO_OWNER
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
+from . import (answers, askcards, auth, prompts, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
                served, stats_view, telemetry, trustsend)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -171,7 +171,7 @@ class Console:
             MY_AGENTS_PATH: self._my_agents}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
         self.trust_bounds = trustsend.Bounds()  # RT-6.52 step 6: per person
-        # the Homes page's calls to the login service as the person (RT-6.50); off
+        # the Manage page's calls to the login service as the person (RT-6.50); off
         # without its address
         self.directory = homes.Directory(settings) if settings.directory_api else None
         self._act_rate: dict[str, deque[float]] = {}  # person → their acts' times
@@ -912,6 +912,14 @@ class Console:
                             getattr(answer, "status", 200))
         return answer
 
+    @staticmethod
+    async def _read_payload(view: Any, path: str, span: str) -> Any:
+        """The body of one of the operator's read-only lists (RT-6.43 steps 6, 8 and 15)."""
+        if path == "/v1/stats":
+            return await view.stats.reports_async(span)
+        reads = {"/v1/asks": view.asks, "/v1/prompts": view.prompts, "/v1/notices": view.notices}
+        return reads.get(path, view.agent_stats)()
+
     async def _route(self, path: str, query: dict[str, str],
                      headers: dict[str, str]) -> httpd.Response | httpd.SSE:
         s = self.settings
@@ -966,13 +974,13 @@ class Console:
                  "login_fresh_sec": answers.login_fresh_sec(operator.auth_time),
                  "fresh_login": FRESH_LOGIN,
                  # in the operators group: today's views ("Administration" until that
-                 # tab is designed, ask n1:ai-agent-bus-dev:12489); else the Homes page
+                 # tab is designed, ask n1:ai-agent-bus-dev:12489); else the Manage page
                  # alone. A hint for the page; every route checks again
                  "operator": operator.operator,
                  # the person's anchor from the login's own record (never the login name): what
                  # the Manage page's signed objects name; absent until that record arrived
                  **_anchor_field(view),
-                 # the Homes page (RT-6.50): on when the login service's address is set
+                 # the Manage page (RT-6.50): on when the login service's address is set
                  "homes": bool(s.directory_api),
                  # "Add agent" (ADR-028 point 6, #799): the join URL's form for this person,
                  # with their username as ?owner= and the TXT record's name; never a
@@ -981,7 +989,7 @@ class Console:
                 headers=API_HEADERS)
         if path == "/v1/fleet":
             return self._stream(self._session_token(headers))
-        if path in ("/v1/asks", "/v1/notices", "/v1/stats", "/v1/agent-stats"):
+        if path in ("/v1/asks", "/v1/prompts", "/v1/notices", "/v1/stats", "/v1/agent-stats"):
             if refused := self._not_operator(headers):
                 return refused
             # RT-6.43 steps 6 and 8, #201: read-only, from the agents' own records
@@ -994,10 +1002,7 @@ class Console:
                 return httpd.Response.text("range: one of " + ", ".join(stats_view.RANGES), 400)
             # the year's counting runs in a worker thread (100k lines take seconds)
             # /v1/notices: the theft notices about the operator's own anchor only (RT-6.34)
-            payload = (view.asks() if path == "/v1/asks"
-                       else view.notices() if path == "/v1/notices"
-                       else await view.stats.reports_async(span) if path == "/v1/stats"
-                       else view.agent_stats())
+            payload = await self._read_payload(view, path, span)
             return httpd.Response.json(payload, headers=API_HEADERS)
         if path in ("/v1/groups", "/v1/goals"):
             if refused := self._not_operator(headers):
@@ -1473,6 +1478,7 @@ async def serve(settings: config.Settings) -> None:
     console = Console(settings)
     logging.basicConfig(level=logging.INFO)
     askcards.warn_prefix(os.environ)
+    prompts.warn_prefix(os.environ)
     await console.start()
     log.info("console: http://%s:%d %s", settings.listen_host,
              console._http.bound_port if console._http else settings.listen_port,
