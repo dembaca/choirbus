@@ -529,3 +529,43 @@ async def test_the_old_holder_is_told_the_move_to_the_awake_one_not_to_the_idle_
     w.fake.claims[HOME][NAME_A] = (21, w.fake.server_now)  # agent-a yields too
     await lease.nats_beat(w.port)  # type: ignore[arg-type]
     assert [(e["to_me"], e["from"], e["to"]) for e in told] == [(False, NAME_ME, NAME_B)]
+
+
+async def test_a_silent_holder_in_its_grace_is_remembered_so_the_lines_agree(
+        w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1037: a silent holder keeps the crown one crown lease (#64), so it is no holder the claims
+    only pass through, unlike a 💤 idle one: the awake session remembers it, and its line names it,
+    as the silent one's own line did."""
+    posts = _posts(monkeypatch, w.port)
+    await _three(w, {NAME_B: 5, NAME_A: 6, NAME_ME: 7})
+    await lease.set_status(w.port, "working")  # type: ignore[arg-type]
+    await w.tick()
+    assert w.view().holder == NAME_B  # type: ignore[union-attr]
+    silent = natsbus.PresenceCard(state="working", silent=int(time.time()) - 60)
+    monkeypatch.setattr(w.fake, "card_of", lambda n: silent if n == NAME_A else natsbus.PresenceCard(),
+                        raising=False)
+    w.fake.claims[HOME][NAME_B] = (20, w.fake.server_now)  # agent-b yields to agent-a, silent
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert w.view().holder == NAME_A and posts == []  # type: ignore[union-attr]
+    w.fake.claims[HOME][NAME_A] = (21, w.fake.server_now)  # its grace over, agent-a yields
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert [p["message"] for p in _moved(posts)] == [f"{CROWN} moved from {NAME_A} to {NAME_ME}: silent"]
+
+
+async def test_a_non_holder_reads_the_roster_only_when_the_holder_changed(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1037: at each crown beat a session that does not hold reads no roster while the holder it
+    saw last still holds; a new holder is read once."""
+    await _two(w, me_first=False)
+    await w.tick()
+    reads: list[int] = []
+    kept = lease._rows
+
+    async def rows(*a: Any, **k: Any) -> Any:
+        reads.append(1)
+        return await kept(*a, **k)
+
+    monkeypatch.setattr(lease, "_rows", rows)
+    for _ in range(3):
+        await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert reads == []
