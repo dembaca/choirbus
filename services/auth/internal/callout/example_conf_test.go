@@ -724,6 +724,9 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			// the trust objects' carrier (ADR-024): each agent's consumer on it
 			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.TrustStream, "$JS.API.STREAM.INFO."+consumers.TrustStream,
 				"$JS.API.CONSUMER.*."+consumers.TrustStream, "$JS.API.CONSUMER.*."+consumers.TrustStream+".>",
+				// the bridge's two buckets (0.120.0), which the service makes when missing
+				"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE",
+				"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE_SEEN", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN",
 				"presence.person.*.v1")
 			// the permission prompts (console permission prompts), which the
 			// bridge writes, and each console login's consumer on them

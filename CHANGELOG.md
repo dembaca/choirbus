@@ -29,6 +29,19 @@ before 0.5.0 are described in the git history.
 
 - The console's graph strip on the Agents page fills the window down to its bottom when unfolded, and its height can be changed with a handle under the graph (a drag, the arrow and Page keys, Home and End for the smallest and tallest, a double click or Escape to fill the window again); the height is remembered per person (RT-6.43 step 12).
 
+- **The login service makes the bridge's buckets and its presence consumer (0.120.0).** At its start it makes
+  `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` and the consumer `bridge_presence` on PRESENCE when they are missing, with the
+  configuration the operator used (`bucket.json`, `seen_bucket.json`; the operator guide's chapter 6 step 2 is by hand
+  only for a login service before 0.120.0), and leaves what is there. Its JetStream user needs
+  `$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO` on `KV_BUS_BRIDGE` and `KV_BUS_BRIDGE_SEEN`
+  (`services/auth/nats-server.example.conf`); without them it starts as before and logs one line naming them. The
+  bridge's credential gets no create right (a stream's `sources` would let it read what it must not). The operator
+  guide drops the step for `BUS_BRIDGE_RECORDS`, which nothing reads since 0.115.0.
+- **The bridge refuses a bucket that lets its values travel (0.120.0).** Besides direct get it now refuses, whoever made
+  the bucket, one with `sources`, a mirror, `republish`, a `subject_transform`, subjects other than its own
+  `$KV.<bucket>.>` or `deny_delete` off; the login service warns of such a bucket it finds. A bucket made by the operator
+  from the files is unaffected.
+
 ### Fixed
 
 - **A large backlog no longer blocks `wait_for_events` and `list_recent` (RT-6.2 step 1).** A cloud agent's inbox did not

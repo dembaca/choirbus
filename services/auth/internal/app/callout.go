@@ -435,6 +435,11 @@ func startStreams(ctx, startCtx context.Context, mgr *consumers.Manager, log *sl
 	if err := mgr.EnsureCoreStreams(startCtx); err != nil {
 		return nil, fmt.Errorf("streams: %w", err)
 	}
+	// The bridge's buckets and presence consumer (0.120.0), within a time of their own so a missing
+	// right (no answer) does not use up the start's: never fails the start.
+	bridgeCtx, bridgeCancel := context.WithTimeout(ctx, 20*time.Second)
+	mgr.EnsureBridgeResources(bridgeCtx)
+	bridgeCancel()
 	runCtx, stopAll := context.WithCancel(ctx)
 	starters := []func(context.Context) (<-chan struct{}, error){
 		consumers.GoalsStarter{M: mgr, Log: log}.Start,

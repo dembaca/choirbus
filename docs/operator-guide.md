@@ -361,13 +361,26 @@ What it does, every setting and its NATS rights:
    if it is the home's, or rename it.
 
    The stats channel needs no place there: the statistics go over NATS.
-2. **Its buckets and consumers**, made once by you with the `nats` command line (the
-   login service must have made `BUS` and `PRESENCE` first):
+2. **Its buckets and consumers.** From 0.120.0 the login service makes the two buckets
+   (`KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`) and the consumer `bridge_presence` itself at its
+   start when they are missing, from the same configuration (`bucket.json`,
+   `seen_bucket.json` and the consumer below), and leaves what is there as it is (it warns when a bucket made
+   before has sources, a mirror, a republish, a subject transform, other subjects or deny_delete off, or direct get on:
+   the bridge refuses such a bucket at its start): nothing to
+   do by hand when its JetStream user has `$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO`
+   on both bucket streams (`services/auth/nats-server.example.conf`). Without those rights
+   the service starts all the same and logs one line (`bridge resource not made`) naming
+   them, and the bridge, which refuses to start for a missing bucket, names the step below.
+   The bridge's own credential has no right to create a stream: a stream's configuration
+   cannot be limited by a subject, and its `sources` would let it read what it must not.
+   With a login service before 0.120.0 you make them once by hand with the `nats` command
+   line (the login service must have made `BUS` and `PRESENCE` first); the third bucket of
+   0.113.0 (`BUS_BRIDGE_RECORDS`) has no step any more, nothing reads it since 0.115.0
+   (ADR-029):
 
    ```bash
    nats stream add --config services/bridge/internal/store/bucket.json
    nats stream add --config services/bridge/internal/store/seen_bucket.json
-   nats stream add --config services/bridge/internal/store/records_bucket.json
    # only before 0.114.0: from 0.114.0 the login service makes bridge_<home> for each
    # home bound to mattermost, and from 0.115.0 a home the directory does not bind to
    # mattermost gets no rights in the bridge's credential (#318)
