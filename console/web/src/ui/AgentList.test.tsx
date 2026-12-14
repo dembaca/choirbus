@@ -292,7 +292,7 @@ describe("the agents list (#283)", () => {
     expect(html).toContain('<span class="chip chip--pr">#84</span>')
   })
 
-  it("carries no explaining text block under the list, only the repo note", async () => {
+  it("carries no explaining text block under the list", async () => {
     const html = await list({})
     expect(html).not.toContain("Live from the agents")
     expect(html).not.toContain(NO_STATS_ROW)

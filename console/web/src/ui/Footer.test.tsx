@@ -12,7 +12,7 @@ describe("the footer's version (#182)", () => {
     expect(html).toContain('title="28d6475a0c3e9b1f2d4a6c8e0b2d4f6a8c0e2b4d"')
   })
 
-  it("names the console's one write, no longer read-only (RT-6.34)", () => {
+  it("does not repeat the console one write or read-only in the footer (RT-6.34)", () => {
     const html = renderToStaticMarkup(<Footer build={null} />)
     expect(html).not.toContain("its one write")
     expect(html).not.toContain("read-only")
