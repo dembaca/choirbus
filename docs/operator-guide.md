@@ -1679,7 +1679,8 @@ The second reads, with the JetStream user's seed (`auth.secrets.jsSeed`, the Sec
 login service reads: run it on purpose), that the streams `BUS`, `PRESENCE` and `STATS`,
 the bridge's buckets `BUS_BRIDGE` and `BUS_BRIDGE_SEEN` and its consumers
 (`bridge_presence` and `bridge_<home>` for each home in `bridge.homes`) exist. Set `tests.ca`
-when the server's certificate needs your CA. The second test also needs the JetStream
+when the server's certificate needs your CA. The tests connect to `tests.natsUrl`; empty, to
+`auth.natsUrl`, else to the bundled NATS (`tls://<release>-nats:4222`). The second test also needs the JetStream
 user's rights to read those streams' information; where they do not reach, it fails and
 names the first object it could not read.
 

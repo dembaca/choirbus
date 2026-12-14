@@ -627,6 +627,14 @@ def test_the_test_image_is_pinned_by_digest():
     assert "tests.image: an image must be pinned by digest" in fails("--set", "tests.image=nats-box:latest")
 
 
+def test_the_test_pods_connect_to_the_bundled_nats_by_default():
+    pods = [d for d in render("--set", f"tests.image={TEST_IMAGE}", "--set", "auth.natsUrl=") if d["kind"] == "Pod"]
+    assert pods and all("tls://t-nats:4222" in yaml.safe_dump(p) for p in pods)
+    own = [d for d in render("--set", f"tests.image={TEST_IMAGE}", "--set", "tests.natsUrl=tls://other.example.test:4222")
+           if d["kind"] == "Pod"]
+    assert own and all("tls://other.example.test:4222" in yaml.safe_dump(p) for p in own)
+
+
 def test_the_two_test_pods_are_helm_test_hooks():
     pods = {p["metadata"]["name"]: p for p in _test_pods()}
     assert sorted(pods) == ["t-test-jetstream-objects", "t-test-refuses-no-credential"]

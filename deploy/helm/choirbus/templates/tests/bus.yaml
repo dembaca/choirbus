@@ -59,7 +59,7 @@ spec:
 */ -}}
 {{- if .Values.tests.image }}
 {{- $t := .Values.tests -}}
-{{- $url := required "auth.natsUrl: the NATS address the tests connect to" .Values.auth.natsUrl -}}
+{{- $url := default (default (ternary (printf "tls://%s-nats:4222" .Release.Name) "" .Values.nats.bundled) .Values.auth.natsUrl) $t.natsUrl | required "tests.natsUrl: the NATS address the tests connect to (the bundled NATS and auth.natsUrl are the defaults)" -}}
 {{- $c := dict "root" . "component" "test" }}
 
 {{- $tls := ternary "--tlsca /ca/ca.pem" "" (not (empty $t.ca)) }}

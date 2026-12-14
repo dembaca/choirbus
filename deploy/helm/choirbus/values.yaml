@@ -259,7 +259,9 @@ networkPolicy:
 # the bridge's buckets and its consumers exist. They render only with an image that holds the
 # nats CLI (e.g. natsio/nats-box), pinned by digest: name@sha256:... . The second reads the
 # JetStream user's seed (auth.secrets.jsSeed) like the login service does. ca: an existing Secret
-# with the CA the server's certificate needs, {name, key}.
+# with the CA the server's certificate needs, {name, key}. natsUrl: the address the tests connect to;
+# empty: auth.natsUrl, else the bundled NATS's service (tls://<release>-nats:4222).
 tests:
   image: ""
+  natsUrl: ""
   ca: {}
