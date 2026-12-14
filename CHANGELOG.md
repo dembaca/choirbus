@@ -5,6 +5,28 @@ before 0.5.0 are described in the git history.
 
 ## 0.121.0
 
+Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.
+
+### Breaking
+
+- **The login service refuses a `CB_AUTH_REQUEST_TIMEOUT` above 1.8 s** (#1006): it does not start, and the
+  error names the reason. nats-server sends a client its first PING 2 s after its CONNECT (plus up to 20 %),
+  also while the auth callout still decides, and a Go client (the bridge, the console) reads that PING before
+  its PONG as a failed connect: `nats: expected 'PONG', got 'PING'`. The default of 1.5 s is unchanged; before,
+  up to 10 s was accepted. Leave the NATS server's `ping_interval` unset or at 2 s or above for the same reason
+  (README, operator guide step 6, the example server configuration). nats-server can turn the short first PING
+  off only for a server built into a program, not in its configuration file.
+
+### Added
+
+- **A member's Homes page shows her agents by their readable name (0.121.0, login service and console, RT-6.50 steps 4 and 10, RT-6.43 step 3):** `GET /v1/my-agents` adds `alias` to each row, the readable name the agent's credential attests (ADR-018; the credential's own name is a hash on NATS). The trust index record gets the same optional key at each credential issue. The console passes `alias` on when it is of the alias's form and the page shows it as the row's name with the credential's name beside it; with none it shows the name alone as before. A record written before this version has no alias until the agent's next login, so right after the rollout the list shows names only. Older readers ignore the new key (only the login service reads the record), so there is no `Needs:`.
+- **A histogram of how long people took to answer an ask, on the Stats page (RT-6.9 step 1, RT-6.43 step 8):** every STATS
+  line carries `ask_waits`, six counts of the answered asks by wait (under 1 min, 1-5 min, 5-15 min, 15-60 min, 1-4 h,
+  over 4 h; each ask once, an ask without an answer in none), and the asks card draws one bar per bucket for the chosen
+  range, the range before as a muted second bar, and a bar for the asks still open; each bar's label states its counts.
+  Lines from hosts before this version carry no buckets: the card says n/a for them, never 0, and a range that mixes both
+  adds up only the lines that carry them. An older console ignores the new key.
+
 ### Fixed
 
 - **The console's signed objects are read once before they are checked (0.121.0, console, ADR-024, RT-6.52):** `encode` in `console/web/src/trust/signedobj.ts` took each value of an object twice, once to check it and once to write it, so an object whose property changed between the two reads could be checked as one thing and signed as another. It now takes one snapshot, checks that and writes that; a test pins it with a getter that changes its value on the second read. The bytes and the vectors are unchanged.

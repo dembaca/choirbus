@@ -925,6 +925,9 @@ func TestMyAgentsAreOnlyHerOwnAndLive(t *testing.T) {
 		t.Helper()
 		r := directory.AgentTrust{Agent: agent, Owner: owner, Trusted: trusted, Channels: []string{"dev"}, Home: "dev",
 			Exp: exp.Unix(), Iat: iat.Unix()}
+		if agent == "agent-carol-new" {
+			r.Alias = "carol-choirbus-new1" // the readable name the credential's attestation had (0.121.0)
+		}
 		if err := e.store.PutAgentTrust(ctx(t), r); err != nil {
 			t.Fatal(err)
 		}
@@ -949,10 +952,14 @@ func TestMyAgentsAreOnlyHerOwnAndLive(t *testing.T) {
 	if len(got.Agents) != 2 || got.Agents[0]["name"] != "agent-carol-new" || got.Agents[1]["name"] != "agent-carol-old" {
 		t.Fatalf("carol's agents: %s", out)
 	}
-	for _, row := range got.Agents { // name, home, last_login: nothing of the record's other fields
-		if len(row) != 3 || row["home"] != "dev" {
-			t.Fatalf("a row carries more than name, home and last_login: %v", row)
+	for _, row := range got.Agents { // name, alias (when it has one), home, last_login: nothing of the record's other fields
+		_, hasAlias := row["alias"]
+		if len(row) != 3+btoi(hasAlias) || row["home"] != "dev" {
+			t.Fatalf("a row carries more than name, alias, home and last_login: %v", row)
 		}
+	}
+	if got.Agents[0]["alias"] != "carol-choirbus-new1" || got.Agents[1]["alias"] != nil { // an older record has none: the key is left out
+		t.Fatalf("the alias: %v / %v", got.Agents[0], got.Agents[1])
 	}
 	if strings.Contains(out, "agent-bob") || strings.Contains(out, "agent-carol-gone") || strings.Contains(out, carol) || strings.Contains(out, bob) {
 		t.Fatalf("another's agent, an expired one or an anchor shows: %s", out)
@@ -1050,4 +1057,11 @@ func TestHomeListNamesTheCallersOwnAnchor(t *testing.T) {
 	if b, _ := anchorField(e.console("carol", false)); b == a || b == "" {
 		t.Fatalf("two logins were told the same anchor: %q %q", a, b)
 	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

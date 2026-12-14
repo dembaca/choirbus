@@ -53,6 +53,11 @@ type AgentTrust struct {
 	// Iat is when that credential was issued (Unix seconds), 0 for a record written before
 	// this field (#927): the person's own list of agents shows it as the last credential.
 	Iat int64 `json:"iat,omitempty"`
+	// Alias is the agent's readable name as that credential's attestation states it (the
+	// login service's own, ADR-018): the person's list of agents shows it beside the name,
+	// which on NATS is a hash. "" for a record written before this field or for an agent that
+	// got none; the next credential brings it. No reader needs it to read the record.
+	Alias string `json:"alias,omitempty"`
 }
 
 func agentTrustKey(agent string) string {

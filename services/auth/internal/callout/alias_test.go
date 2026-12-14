@@ -682,3 +682,33 @@ func TestTheAccountIndexRefusalSaysWhatIsWrong(t *testing.T) {
 		t.Errorf("other: %v", err)
 	}
 }
+
+// TestTheIndexedRecordCarriesTheAttestedAlias: the person's list of agents (`/v1/my-agents`)
+// reads the readable name from the trust record, so the record holds the alias the same
+// credential's attestation states, and none when that states none.
+func TestTheIndexedRecordCarriesTheAttestedAlias(t *testing.T) {
+	l := newLab(t)
+	f := &fakeAlias{}
+	ix := &fakeIndex{}
+	l.svc.SetAttester(f)
+	l.svc.SetTrustIndex(ix)
+	a, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home", Project: "ai-agent-bus"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, att := f.last(t)
+	if att.Alias == "" || len(ix.got) != 1 || ix.got[0].Alias != att.Alias || ix.got[0].Agent != a.name {
+		t.Errorf("record %+v, attestation alias %q", ix.got, att.Alias)
+	}
+	// An attester that reads nothing issues no alias: the record has none and the login goes on.
+	l2 := newLab(t)
+	ix2 := &fakeIndex{}
+	l2.svc.SetAttester(&fakeAttester{})
+	l2.svc.SetTrustIndex(ix2)
+	if _, err := l2.connect("alice", l2.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(ix2.got) != 1 || ix2.got[0].Alias != "" {
+		t.Errorf("record without an alias: %+v", ix2.got)
+	}
+}

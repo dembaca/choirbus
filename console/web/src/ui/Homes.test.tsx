@@ -183,6 +183,7 @@ describe("the Homes page", () => {
     const now = Date.UTC(2026, 11, 13, 12, 0, 0)
     const html = renderToStaticMarkup(<MyAgents now={now} agents={[
       { name: "agent-a", home: "dev", last_login: now / 1000 - 180 }, { name: "agent-b", home: "", last_login: 0 }]} />)
+    expect(html).not.toContain("homes-note\">agent-a<") // no alias: the credential's name is the row's name, once
     expect(html).toContain("signed in now")
     expect(html).toContain("agent-a")
     expect(html).toContain("home dev")
@@ -190,6 +191,11 @@ describe("the Homes page", () => {
     expect(html).toContain("no home")
     expect(html).toContain("last credential unknown")
     expect(html).not.toContain("<button")
+    // 0.121.0: the readable name is the row's name, the credential's name (a hash on NATS) a note beside it
+    const named = renderToStaticMarkup(<MyAgents now={now} agents={[
+      { name: "6azqzimfxo5vukhafoldadqxj", alias: "dem-bus-6azq", home: "dev", last_login: now / 1000 - 60 }]} />)
+    expect(named).toContain('homes-row__name">dem-bus-6azq<')
+    expect(named).toContain('homes-note">6azqzimfxo5vukhafoldadqxj<')
     expect(renderToStaticMarkup(<MyAgents agents={[]} />)).toContain("None of your agents is signed in now.")
     expect(renderToStaticMarkup(<MyAgents agents={null} />)).toContain("Loading…")
     expect([ago(5_000), ago(90_000), ago(2 * 3600_000)]).toEqual(["5 s ago", "2 min ago", "2 h ago"])

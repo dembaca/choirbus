@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react"
 import type { Activity, ConsoleApi, RangeKey, Report, ReportStack, TokenCategory } from "../api/types"
 import "./Stats.css"
+import { WaitHistogram } from "./WaitHistogram"
 
 type Fail = (what: string, error: unknown) => void
 
@@ -192,6 +193,7 @@ export function AsksCard({ now, before }: { now: Report; before?: Report }) {
         </tbody>
       </table>
       </div>
+      <WaitHistogram now={now} before={before} />
       <p className="stats-card__note">An ask that expired without an answer counts as asked, not as answered.</p>
     </section>
   )

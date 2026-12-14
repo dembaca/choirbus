@@ -291,12 +291,16 @@ const tasksOf = (name: string): TaskRow[] => {
   return all[name] ?? []
 }
 
+// The wait buckets the server labels (stats.ASK_WAIT_LABELS), with the mock's answers per bucket.
+const WAIT_BUCKETS = ["under 1 min", "1-5 min", "5-15 min", "15-60 min", "1-4 h", "over 4 h"]
+
 const asksReport = (id: string, window: string, n: number, unavailable?: string): Report => ({
   id, title: "asks to humans", window,
   ...(unavailable ? { unavailable } : {}),
   fields: unavailable ? [
     "asks", "answered", "answered share", "mean wait for an answer", "longest wait for an answer",
-    "still open at the part's end", "age of the oldest line",
+    "still open at the part's end", ...WAIT_BUCKETS.map((w) => `answered in ${w}`), "answered with a wait time",
+    "age of the oldest line",
   ].map((label) => ({ label, value: null, unit: "count" as const })) : [
     { label: "asks", value: n, unit: "count" },
     { label: "answered", value: n - 1, unit: "count" },
@@ -304,6 +308,9 @@ const asksReport = (id: string, window: string, n: number, unavailable?: string)
     { label: "mean wait for an answer", value: 630, unit: "s" },
     { label: "longest wait for an answer", value: 2280, unit: "s" },
     { label: "still open at the part's end", value: 1, unit: "count" },
+    ...[3, 6, 5, 3, 1, 0].map((v, i) => ({ label: `answered in ${WAIT_BUCKETS[i]}`, value: id === "asks" ? v : Math.max(0, v - 1),
+      unit: "count" as const })),
+    { label: "answered with a wait time", value: n - 1, unit: "count" },
     { label: "age of the oldest line", value: 5 * 86400, unit: "s" },
   ],
 })
@@ -708,7 +715,7 @@ export function mockApi(): ConsoleApi {
       return { rootId, posts: threads[rootId] ?? [], next: null }
     },
     myAgents(): Promise<MyAgent[] | null> {
-      return Promise.resolve([{ name: "agent-dion-web", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])
+      return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])
     },
     homes(): Promise<HomesAnswer> {
       return Promise.resolve({
