@@ -32,7 +32,7 @@ case "$typed" in
 esac
 # The hook has 5 s (hooks.json); every call to the server fits in 4.
 cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 4 ))"
-cb_bus_uid || cb_bus_me || exit 0   # the session's key keys the turn and listen state
+cb_state_key >/dev/null 2>&1 || cb_bus_me || exit 0   # the session's key keys the turn and listen state
 
 # The turn begins: tell the server first, before anything else may use up the
 # 5 s. Its sign-of-life rule (RT-6.6 step 1) counts a turn only from here; a

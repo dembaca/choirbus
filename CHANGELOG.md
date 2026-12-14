@@ -3,6 +3,21 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.123.0
+
+### Changed
+
+- **The shell's leftover readers of a bot's id are gone (#1026, after #1014):** no session holds a Mattermost bot since
+  0.118.0 (ADR-032) and the endpoint file names none since 0.122.0, so `cb_bus_uid`, the status line's crown by a bot
+  id (it showed none for a session of this release anyway), `choirbus-status.sh`'s check that the server serves the
+  bot `CB_MM_BOT_USER_ID` names, and `cb_state_key`'s fallback to that variable are out; `cb_bus_me` no longer exports
+  a bot id. The prompt hook (`hooks/turn-status.sh`) now takes the key of a server's endpoint file (`CB_STATE_KEY`,
+  while its process runs) before it asks `/v1/me`, so it still clears the turn and listen files of a server that does
+  not answer: before, it did that only for an endpoint file that named a bot id, which no server of 0.118.0 or later
+  writes. Kept: the sweep's reads of the session files and endpoint files of releases before 0.118.0 (it keeps the
+  state of their bots), `cb_restore_claims`, the old-name table, and `session_file._has_session`, which spares a
+  copied name's marker while an old file still names its bot.
+
 ## 0.122.0
 
 Needs: hosts at 0.118.0 or newer, CB_MM_PROJECT_CHANNEL and CB_MM_CHANNEL unset.

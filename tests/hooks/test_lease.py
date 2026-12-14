@@ -63,15 +63,6 @@ def test_with_the_server_it_keeps_the_crown(mm, run):
     assert (run.state_dir / f"coord-{ME}.env").read_text().startswith("CROWN_UNTIL=")
 
 
-def test_another_sessions_server_is_not_asked(mm, run):
-    """RT-6.6, RT-6.17: a server that serves another bot than MM_BOT_USER_ID
-    names is never asked: nothing changes (exit 1)."""
-    live_crown(run)
-    with hook_api(server_env(mm, run)) as bus:
-        r = run(STATUS, "working", "proj", CB_MM_BOT_USER_ID="z" * 26, bus=None, **bus)
-        assert r.code == 1 and "another bot" in r.stderr and mm.writes == []
-
-
 def test_by_hand_without_a_server_it_says_what_to_do(mm, run):
     """RT-6.17 error handling: no token in an agent's shell, so without its
     session's MCP server the script changes nothing, names what to start

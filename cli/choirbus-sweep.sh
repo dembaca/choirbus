@@ -256,8 +256,8 @@ shopt -u nullglob
 
 # --- 2. state files of bots without a session ---------------------------------
 # Bots that still have a session file (live, or kept after a failed unregister)
-# keep their state; so does this shell's own bot.
-KEEP_UIDS=" ${CB_MM_BOT_USER_ID:-} "
+# keep their state: a file of a release before 0.118.0, since no session holds a bot now.
+KEEP_UIDS=" "
 shopt -s nullglob
 every_dir '*.env'
 for f in ${FOUND+"${FOUND[@]}"}; do

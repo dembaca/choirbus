@@ -30,7 +30,9 @@ def test_agent_managed_session_is_found_by_session_id(run):
     (d / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
     r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-1"}),
             CB_MM_BOT_USERNAME=None, CB_MM_BOT_USER_ID=None)
-    assert r.stdout == "👑 @agent-y-2" and "secret" not in r.stdout
+    # The name of an old session file, but no crown: it was found by the bot id of that file,
+    # which no session holds since 0.118.0 (ADR-032, #1026).
+    assert r.stdout == "@agent-y-2" and "secret" not in r.stdout
 
 
 NATS_NAME = "4qeallt2fxkt3ke2psfo5k2zs"

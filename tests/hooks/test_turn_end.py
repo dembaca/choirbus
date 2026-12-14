@@ -144,14 +144,14 @@ def test_a_channel_tag_counts_only_under_the_plugin_s_name(mm, run):
 
 def test_the_turn_is_reported_before_anything_else(run):
     """RT-6.6 step 1 (#64): the server counts a turn only from the prompt hook's working.
-    It goes first, right after the bot's id, so that nothing before it (the listener, the
+    It goes first, right after the session's key, so that nothing before it (the listener, the
     counters) can use up the hook's 5 s and leave a running turn unknown."""
     lines = (ROOT / PROMPT).read_text().splitlines()
     code = [n for n, ln in enumerate(lines) if ln.strip() and not ln.lstrip().startswith("#")]
-    first_call = next(n for n in code if "cb_bus_uid" in lines[n])
+    first_call = next(n for n in code if "cb_state_key" in lines[n])
     presence = next(n for n in code if "POST /v1/presence" in lines[n])
     assert [n for n in code if first_call < n < presence] == []
-    assert all("cb_stat" not in lines[n] and "kill" not in lines[n] for n in code if n < presence)
+    assert all("cb_stat " not in lines[n] and "kill" not in lines[n] for n in code if n < presence)
 
 
 def last_post(run, msg: str, at: int = 1000, hello: str = "h1") -> None:

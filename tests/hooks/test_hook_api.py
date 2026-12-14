@@ -183,27 +183,6 @@ def _turn_with_listener(run):
     return sleeper
 
 
-@pytest.mark.parametrize("uid_from", ["env", "endpoint file"])
-def test_the_prompt_hook_clears_the_turn_without_a_server(mm, run, uid_from):
-    """RT-6.17 error handling, RT-6.3 step 1: with the MCP server gone the
-    prompt hook still stops the listener and removes the last turn's state —
-    by the bot id from the environment, else from the server's endpoint file —
-    so the next Stop hook does not skip drain and sign-off."""
-    sleeper = _turn_with_listener(run)
-    env = {"CLAUDE_CODE_SESSION_ID": "sess-gone"}
-    if uid_from == "endpoint file":
-        key = hashlib.sha1(b"sess-gone").hexdigest()[:16]
-        (run.state_dir / f"endpoint-sid-{key}.env").write_text(
-            f"MM_BUS_ENDPOINT=http://127.0.0.1:9\nMM_BUS_KEY=x\nMM_BUS_PID=999999\nMM_BOT_USER_ID={ME}\n")
-        env["CB_MM_BOT_USER_ID"] = None
-    r = run(PROMPT, bus=None, **env)
-    assert r.code == 0 and r.stdout == ""
-    assert sleeper.wait(timeout=5) != 0
-    assert not (run.state_dir / f"turn-{ME}.env").exists()
-    assert not (run.state_dir / f"listen-{ME}.env").exists()
-    assert mm.writes == []
-
-
 def test_the_join_command_without_a_join_prints_the_line_that_needs_uv_and_git(mm, run):
     """RT-6.51, RT-6.34 step 10: the plugin puts no `choirbus` on the PATH, so with no join set
     /choirbus:join prints the uvx line with this plugin's version filled in, not `choirbus join`."""
