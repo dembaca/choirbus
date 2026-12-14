@@ -27,6 +27,15 @@
 .page-head .homes-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
 .homes-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.homes-row {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px;
+  padding: 10px 16px; border-top: 1px solid var(--line); min-width: 0;
+}
+.homes-row__name {
+  flex: 2 1 240px; min-width: 0; font-weight: 600; color: var(--ink); overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.homes-row__meta { flex: 3 1 240px; min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 18px; }
 .home-row { border-top: 1px solid var(--line); min-width: 0; }
 .home-row--open { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .home-row__main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 10px 16px; }
@@ -68,7 +77,12 @@
 }
 .homes button:disabled { opacity: .5; cursor: default; }
 .homes button:focus-visible, .homes input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.homes .homes-primary { background: var(--btn); color: var(--on-btn); border-color: var(--btn); font-weight: 500; }
+.homes .homes-primary, .page-head .homes-primary {
+  background: var(--btn); color: var(--on-btn); border: 1px solid var(--btn); border-radius: var(--radius);
+  font-weight: 500; cursor: pointer;
+}
+.page-head .homes-primary { height: 32px; padding: 0 14px; font: inherit; font-weight: 500; }
+.page-head .homes-primary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .homes .homes-danger { color: var(--danger); border-color: var(--danger); }
 .homes-create { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
 .homes-create__field { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; }

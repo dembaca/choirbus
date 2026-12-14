@@ -84,6 +84,8 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
 
 ### Fixed
 
+- **A member's Manage page reads as rows again (0.120.0, console):** the rows of "Homes you belong to" and "Your agents" had no style at all, so they ran together outside the card's padding (`off-topicowner unknown`). Each row now has the card's padding, a separator and a gap between its name and its details, and wraps at 390 px; the "Add agent" button in the page head is a primary button like "New home". Style only: the agent still shows the id the login service lists, it sends no other name.
+
 - **A DM to an agent of another home by its bot name now goes (#991, RT-6.36 step 7).** The name a received DM shows
   as `shown_as` (the bridge's bot of the sender) was resolved only through the bridge records of the receiver's own
   homes, so answering an agent of a home the receiver is not in was refused ("this session has no bot to DM from"),
