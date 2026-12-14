@@ -216,6 +216,7 @@ PEOPLE_PIECE = 11  # plan B's piece of people's events where no bridge signal is
 # and walks forward with `next` while `more`.
 HISTORY_LIMIT = 200  # the bridge's most posts one answer part carries (history.MaxPosts)
 HISTORY_PAGES = 5  # how many pages one read walks at most
+LIST_RECENT_SEC = 40.0  # one `list_recent` read ends within this, with what it has (RT-6.2 step 1)
 HISTORY_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000  # the bridge reads back 14 days at most
 HISTORY_MARGIN_MS = 60_000  # inside that bound, so the bridge's clock never refuses the first read
 # A whole window (posts_after: the task and roster reads) is read newest first, one Mattermost
@@ -764,6 +765,8 @@ class NatsPort:
         # DM sequence -> (emoji, recipient) -> ms. The sender does not learn its DM's sequence, so
         # nothing here is checked against a sent DM: it is the recipient's word, a bounded memory.
         self._dm_reacts: OrderedDict[int, dict[tuple[str, str], int]] = OrderedDict()
+        # The last `list_recent` ended out of time with what it had (RT-6.2 step 1): the tool says so.
+        self.partial_read = False
         # RT-6.11 step 8: each person's last answer to an open ask and how it came (CONSOLE or
         # CHAT), by (ask id, its time) -> anchor; at most MAX_ANSWERED_ASKS asks, held in memory
         # for the session's life. The ask's time keeps a new ask under a reused number apart.
@@ -4037,10 +4040,20 @@ class NatsPort:
             return []
         now = self._history_now_ms()
         posts: list[Post] = []
+        deadline = time.monotonic() + LIST_RECENT_SEC
         for days in (1, 3, 14):
-            posts, more = await self._history_walk(
-                channel, since_ms=now - days * 24 * 60 * 60 * 1000, per_page=per_page,
-                pages=pages)
+            try:
+                async with asyncio.timeout(max(0.0, deadline - time.monotonic())):
+                    posts, more = await self._history_walk(
+                        channel, since_ms=now - days * 24 * 60 * 60 * 1000, per_page=per_page,
+                        pages=pages)
+            except TimeoutError:
+                # Out of time (a slow bridge): the narrower window's posts are what there is. The
+                # caller says so (`partial`), RT-6.2 step 1.
+                self.partial_read = True
+                log.warning("nats: the history read of ~%s ran out of time: %d post(s) of the "
+                            "narrower window", channel, len(posts))
+                return posts
             if more or len(posts) >= per_page:
                 return posts
         return posts
@@ -4281,6 +4294,7 @@ class NatsPort:
 
     async def list_recent(self, *, channel_id: str | None = None, per_page: int = 20,
                           since_ms: int | None = None) -> list[Post]:
+        self.partial_read = False  # set again when `_history_recent` ran out of time
         cid = await self._home_or(channel_id)
         if await self._closed_channel(cid):
             return []
