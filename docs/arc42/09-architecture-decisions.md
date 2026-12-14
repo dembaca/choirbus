@@ -249,7 +249,7 @@ impact classes with the classes of what an agent asks for.
 - Phase 2 (RT-6.25 step 8): with the registrar's keys pinned, the signed record is the only source and source (a) switches nothing; without pinned keys source (a) holds.
 - The `delegated` mode and its dependency on ADR-004 and the signed owner attestation (#83, RT-6.24) are obsolete: ADR-004 was never built and the registrar is gone, so the mode is not planned; the audit rule of ADR-004 step 7 stays the reference.
 
-**Today (since 0.115.0, ADR-029):** the `/agent-ask-mode` slash command and the registrar record are gone. The home's owner sets the ask mode on the console's Homes page, the login service keeps it in the home's directory record, and the bridge signs the record the hosts read. Text below that names the command describes how the mode was set before.
+**Today (since 0.115.0, ADR-029):** the `/agent-ask-mode` slash command and the registrar record are gone. The home's owner sets the ask mode on the console's Manage page, the login service keeps it in the home's directory record, and the bridge signs the record the hosts read. Text below that names the command describes how the mode was set before.
 
 **Context:** The more agents run, the more asks reach the human, and progress
 stalls: one human answers every `ask_human` (RT-6.11), one at a time. Most of
@@ -380,7 +380,7 @@ coordinator's own asks go to the human (or the delegate), not to itself.
 - Phase 1: the pinned post, with RT-6.16, RT-6.14 and RT-6.22 changed as step 12 names. Phase 2: the registrar's signed `/agent-mandate` record (RT-6.26 step 8), the only source with pinned keys; it depends on the registrar's signing (#83, RT-6.24), as the ask modes' phase 2 (ADR-005) did.
 - Decides point 3 of #141 and settles its point 4; its points 6 and 8 bear on it.
 
-**Today (since 0.115.0, ADR-029):** the `/agent-mandate` slash command is gone. The home's owner sets and ends the mandate (which home's 👑, until when, a note) on the console's Homes page; the login service keeps it in the directory record and the bridge signs the record the hosts read. Text below that names the command describes how the mandate was set before.
+**Today (since 0.115.0, ADR-029):** the `/agent-mandate` slash command is gone. The home's owner sets and ends the mandate (which home's 👑, until when, a note) on the console's Manage page; the login service keeps it in the directory record and the bridge signs the record the hosts read. Text below that names the command describes how the mandate was set before.
 
 **Context:** A human asked one home's coordinator to act for them across
 the project channels: see that every agent has work, find issues that could
@@ -1862,7 +1862,7 @@ that is never released is bounded by `wait` and by the plugin's abort.
 - Asked for by a trusted human on 2026-11-09 (thread `csrm6xg5bprsibw48k7qgydogw` in the home): the scope (only MCP debugging), the categories with `props` and without `delegation`, switching additively, and the display as an attachment were settled there. The owner decided the DMs on 2026-11-12 (*DMs* below); the open questions were answered as recommended (*Open questions*).
 - Builds on RT-6.2 and RT-6.12 (what wakes an agent), RT-6.11 (asks), RT-6.14 (the props a server writes), RT-6.16 (author classes and the gate), RT-6.21 (absent agents), RT-6.24 (attestation), RT-6.25 step 8 and RT-6.26 step 8 (the registrar's signed records), and on ADR-005 phase 2 (a home setting by `/agent-*` command).
 
-**Today (since 0.115.0, ADR-029):** the `/agent-debug` slash command is gone. The home's owner switches the debug categories, with their end, on the console's Homes page; the login service keeps them in the directory record and the bridge signs the record the hosts read. Text below that names the command describes how it was switched before.
+**Today (since 0.115.0, ADR-029):** the `/agent-debug` slash command is gone. The home's owner switches the debug categories, with their end, on the console's Manage page; the login service keeps them in the directory record and the bridge signs the record the hosts read. Text below that names the command describes how it was switched before.
 
 **Context:** Testing trust, mandates and work on someone's behalf on the bus
 raises questions nobody in the chat can answer today: why did the 👑 wake for
@@ -4595,7 +4595,7 @@ already carries under the agent's own name.
 **Addition, 2026-11-28: permission prompts in the console, read only, for the
 responsible human alone** (the owner's decision on 2026-11-28, ask
 `s184ounnnpghpgsfas1dpxnxia`; decided, not built: the build comes after plan
-B, #244). Today a tool permission prompt reaches the session's responsible
+B, #244; built for 0.120.0 as the change of 2026-12-13 below says, with the bridge as the writer). Today a tool permission prompt reaches the session's responsible
 human only as a DM, from the session or, with the bridge's part of plan B on
 (piece 10), from the central bridge, and the terminal answers too (the
 permission relay, RT-6.13); the ask record leaves prompts out, so the console
@@ -4714,6 +4714,32 @@ server's new login gets each record's last message again; whether a prompt the
 relay did not send (no bridge for piece 10, the plan B switch not read) is
 shown with "answer in the terminal"; and the bounds of 8 prompts, 1,000
 characters and 4 MiB, to be measured at the build.
+
+*Changed on 2026-12-13: the bridge writes the record, and it is built (the owner's choice "in 0.120.0",
+ask n1:ai-agent-bus-dev:18208, read only).* Plan B is the only plan (ADR-032): every prompt of a session on
+NATS goes through the bridge, which already holds, for the DM, the agent, the agent's attested owner, the text
+and the time, and sees the verdict and the expiry. So the bridge, not the agent's MCP server, publishes the
+record, and the sections above that name the MCP server as the writer, `Needs:` for hosts and the agents' publish
+right no longer apply. What stays as decided: the stream `PROMPTS` (the login service's, memory, 35 minutes, one
+message per subject, 4 KiB, 4 MiB, an existing one on disk or with other settings refused, the four rights in
+`nats-server.example.conf`, without them no prompt is shown and no login is refused), the subject
+`<prompt>.<owner token>.<agent>` with the prefix `prompt` (`CB_AUTH_PROMPTS_PREFIX`, the bridge's
+`CB_BRIDGE_PROMPTS_PREFIX`), a consumer of its own for each console login filtered on that person's anchor token
+and none for an anchor with no token, the owner alone (a prompt that went to a trusted human other than the owner
+is not on the record), the console's second check against the agent's attestation, plain text with visible marks,
+no answering. What changes: (1) **the writer** is the bridge, whose fixed rights gain exactly one publish right,
+`<prompt>.*.*` (no agent and no person credential may touch the prefix; a test pins it); (2) **the text**: the
+bridge has the DM's text, not the tool and its input apart, so the record carries that text **cut to 500
+characters** (with `cut` set), which is the shortening of tool inputs before they go on NATS: a long command or
+a file's content never reaches the bus whole, and the DM stays the place to read it in full; (3) **the state**:
+each prompt is `open`, `answered` (the bridge carried a verdict, or the agent closed it at the turn's end) or
+`expired` (24 hours), and a closed prompt stays on the record for 30 minutes, so the Asks page can show what
+was answered; the record is written at each change and again every 10 minutes while a prompt is open, valid for
+30 minutes, and written once empty when nothing is left. What this gives up, besides the amendment's list: a
+prompt answered in the terminal shows `open` until the turn ends (the bridge sees the terminal's answer only
+then); the text the bridge cut is only in the DM; the NATS server's memory holds up to 500 characters of a tool
+call for up to 35 minutes (RISK-38). Where the console's filter "open or answered" and the Asks number of the
+top bar count them: they count the open ones with the asks.
 
 *The Progress view and the goal record (the addition of 2026-11-28, #326;
 record, page and the person consumer built, 0.108.0).* The console's fourth view draws the goals
@@ -4886,7 +4912,10 @@ agent opens the same detail drawer as the list, which lies over the graph.
 The drawing libraries (React Flow and dagre, point 14) are a chunk of their
 own, imported the first time the strip unfolds, never at the page's load;
 whether the strip is open is remembered per person in the browser, like the
-panel "At a glance". **The server filters by the scope**:
+panel "At a glance". **Amended for 0.120.0 (the owner's wish of 2026-12-13):**
+unfolded, the strip fills the window down to its bottom (a sticky box, its height from its
+own top edge on screen), and a handle under the graph changes its height, kept per person
+like the open state; RT-6.43 step 12. **The server filters by the scope**:
 `GET /v1/graph?scope=mine|trusting|everyone` ("mine" without it, another
 value a 400) takes the scope by the same rule as `GET /v1/groups` (one
 function for both, from the login's own record's anchor) and answers only
@@ -5663,7 +5692,7 @@ an ask's thread (ADR-031 point 8). Points 1 to 9 of the decision, the answer to 
    - Never a direct message: no read's filter names a `dm` subject.
 2. **The path: a read the login service makes for that login, on request.**
    - The console asks the login service over its HTTP API as the person, with the access
-     token of their own login (as the Homes page's calls, RT-6.50), naming the login and
+     token of their own login (as the Manage page's calls, RT-6.50), naming the login and
      the root's NATS id; the login service checks the token as the person path does, the
      operators' group included, that the login is a live login of that `sub` (its
      presence consumer's metadata), the home's visibility (point 1) and the bounds
@@ -5782,7 +5811,7 @@ an ask's thread (ADR-031 point 8). Points 1 to 9 of the decision, the answer to 
   are not a member of (`Answerable`, the homes of agents that trust them), and the ask's
   thread is what the answer and the remark rest on. Open point 1.
 - **People who are no operators** (a home's members, its owner). Not here: they hold no
-  NATS credential today; it is the Homes page's next step (ADR-023), decided on its own.
+  NATS credential today; it is the Manage page's next step (ADR-023), decided on its own.
 - **A consumer filtered to one thread.** Not possible: the root is in the body, not the
   subject.
 
@@ -5829,7 +5858,7 @@ fails; the read adds no write, so each test also tries to read past the rule):
 **What the build changes (named, not designed):**
 
 - **The login service** (`internal/consumers/person.go`, an HTTP route beside the
-  Homes page's, `internal/directory/persons.go`'s `Visible`): the read and its checks,
+  Manage page's, `internal/directory/persons.go`'s `Visible`): the read and its checks,
   the read's consumer, its deletion and its rate limit, the bounds, the log line. Its
   JetStream user's rights already cover making and deleting consumers on `BUS`
   (`$JS.API.CONSUMER.*.BUS` and `.BUS.>` in `nats-server.example.conf`); it needs no
@@ -5875,7 +5904,7 @@ fails; the read adds no write, so each test also tries to read past the rule):
    reads a minute per person, 16 threads of 1000 posts for 5 minutes per session, a
    re-read every 15 s.
 4. People who are no operators reading their homes' threads: not now (recommended),
-   with the Homes page's next step.
+   with the Manage page's next step.
 
 ## ADR-016: The bus without a chat as its source
 
@@ -7483,7 +7512,7 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
 - **A mandate is removed only from inside its home.** It lasts 7 days, at most
   30 (RT-6.26 step 3), and the bridge took `/agent-mandate off` only from a
   member of that channel (step 8); since 0.115.0 the command is gone and the
-  home's owner ends it on the console's Homes page (ADR-029).
+  home's owner ends it on the console's Manage page (ADR-029).
 - **The console holds every logged-in person's Keycloak token** and NATS
   credential (RISK-12). Whatever the console may do in a person's name, a
   process that takes it over may do too, for every person logged in.
@@ -7651,7 +7680,7 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
 
 6. **A removal that a room act would hold back ends instead.** A halt, a
    retirement, an unbound bridge or a removed member would each stop a trusted
-   human's `/agent-mandate off` (a command gone since 0.115.0: the owner ends a mandate on the console's Homes page, ADR-029) from reaching the bridge, and a mandate lasts up
+   human's `/agent-mandate off` (a command gone since 0.115.0: the owner ends a mandate on the console's Manage page, ADR-029) from reaching the bridge, and a mandate lasts up
    to 30 days (RT-6.26 steps 3 and 8): the withheld revocation that ADR-020
    point 4 makes a security case. So the room act ends what it would hold back:
    - **A mandate ends** when its home is halted or retired, when its bridge is
@@ -7921,12 +7950,23 @@ built.
        never at a harness's permission prompt, by a bus answer or from the
        console.
    - **The checker.** The MCP server reads the file at start and on change.
-     - Under corral that server runs in the sandbox. The file, the mark, the
-       server's code and the settings it starts with then lie on the host's
-       side, mounted read-only in the sandbox, and `choirbus-trust` runs on the
-       host's side, never in it.
-     - Where the server's code is writable from the sandbox, RISK-37's case
-       applies: the host itself, which ADR-020 point 5 leaves out of scope.
+     - Under corral that server runs in the sandbox. The file, the mark and
+       the settings it starts with lie on the host's side, in
+       `~/.config/choirbus`, mounted read-only in the sandbox (one
+       `providers.paths.ro` grant), and `choirbus-trust` runs on the host's
+       side, never in it.
+     - **The server's code is not on that side** (amended 2026-12-13, slice 6
+       of #817). The text first said it would be mounted read-only too; with corral 0.26.0 that cannot be
+       done: Claude Code's plugin tree lies in the sandbox's private home,
+       corral never replaces a real directory there, and no mount runs the
+       host's read-only copy in its place. The code is writable from the
+       sandbox, so RISK-37's case applies: the host itself, which ADR-020
+       point 5 leaves out of scope. Closing it takes a corral feature (a
+       read-only mount of the host's plugin tree); until then the pins stop
+       the bus from making someone trusted, and not a sandbox from
+       changing its own server. A server an agent rewrote can mark any
+       event `from_trusted_human` or `mandated` for every session in that
+       sandbox home, so the pins do not protect those sessions (RISK-37).
    - **Without a sandbox** the agent runs as the person and could write the file
      or run the command. Only the harness's permission prompt stands in between:
      - on a pinned host, a verdict for that is of class `host`, so it approves
@@ -8196,8 +8236,8 @@ built.
   - `choirbus-trust` (`init`, `list`, `confirm`, `renew`, `remove`, `reset`)
     on the host's side, `trust.json` and its mark, and the MCP server's read of
     them, which fails closed;
-  - under corral, the read-only mounts of the file, the mark and the server's
-    code and settings;
+  - under corral, the read-only mount of the file, the mark and the settings
+    (the code's mount is not possible, point 2);
   - the console's pages to invite, accept, add a key, renew and remove;
   - the carrier: one subject per host that only a person's console login
     publishes on, kept long enough for a host that was away;
@@ -9459,7 +9499,7 @@ ADR-023. No code is designed here; the build tasks are named.
 - Deviations of the build from the text, found by its cross-review: under corral a fingerprint from DNS reads no cache (a steered agent could rewrite it in the sandbox's home), so point 9's claim holds there; outside corral the cache is still read and point 9 holds only against an attacker who cannot also steer the agent (RT-6.48 step 12). Where the mark lies, a `tls-only` from the environment is refused too, since an agent may write the file the environment comes from (RT-6.51).
 - The owner's decisions are the bus thread e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev (his posts of 2026-12-09, 07:39 to 08:02), and the twelve findings of the independent review the coordinator accepted the same day; this record does not reopen them. The amendment of 2026-12-11 was accepted by the owner's 👍 on ask n1:ai-agent-bus-dev:14036.
 - Amendment of 2026-12-13 (#814, owner's decision; built 0.119.0): in point 1 the home in the join URL is only a default for checkouts that name none, not a record of where this host's agents belong. A project names its own home in `CB_AGENT_HOMES` in its settings and wins; the join says so in its summary and confirmation line, and a URL without a home stays valid. The join file's console, owner and fingerprint stay host-wide and nothing a project writes reaches them; trust is unchanged, since the login service grants a home by directory membership alone (RT-6.39). Option B (a path-to-home map in the join file) was rejected: more state, path matching under corral and worktrees.
-- Built since 0.117.0 beyond the text: an "Add agent" drawer on the Agents and the Homes page with the steps per harness (#799).
+- Built since 0.117.0 beyond the text: an "Add agent" drawer on the Agents and the Manage page with the steps per harness (#799).
 
 **Context:**
 
@@ -9996,7 +10036,7 @@ stand. No code is designed here; the build tasks are named.
   - **`?owner=` narrows, never grants.** It no longer pre-fills a typed owner:
     a login by anyone but the user it names is refused before the yes, with
     both names, and its refresh token revoked. The console's "Add agents" puts
-    the Homes page's own user there (point 6), so a URL made for one person
+    the Manage page's own user there (point 6), so a URL made for one person
     does not become another's agent by mistake. Without `?owner=` the login
     alone decides, and the yes names the user.
   - **The join file records the login, not a typed name:** `owner` (the
@@ -10202,7 +10242,7 @@ stand. No code is designed here; the build tasks are named.
     `choirbus join` with the read-only grant has no such gap: the join file
     wins over the environment, and no sandbox writes it.
   - **The URL's `?owner=` comes from the console.** On the environment path, a
-    taken-over console's Homes page could make join URLs that name another
+    taken-over console's Manage page could make join URLs that name another
     person; whoever sets such a URL without reading the name would make that
     person the expected owner, and that person would still need the waiting
     code, which there stays out of the model (above) and which a steered agent
@@ -10319,7 +10359,7 @@ the way to ADR-025, which it does not change.
    tokens, the POST routes, the three stores' write paths). The signed reads, their
    claims and the bridge's key stay; the hosts read as today.
 2. **Who sets, where.**
-   - **The home's owner, for their own home, in the console** (the Homes page, an
+   - **The home's owner, for their own home, in the console** (the Manage page, an
      "Agents" section): the ask mode, the mandate (which home's 👑, until, note) and the
      debug categories with their end. The console writes with the person's own token
      over the admin API it already uses (`CB_CONSOLE_DIRECTORY_API`); the login service
@@ -11227,7 +11267,7 @@ besides what is needed to use the bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`).
   Since the cutover of 2026-11-28 every home is meant to have pieces 1 to 13 on. A home
   without them is no longer a choice, only a trap: on 2026-12-12 the homes `masterplan` and
   `vtpm-mds` (directory records from before `CB_AUTH_HOMES_PLANB`, no pieces) looked healthy
-  on the console's Homes page, the login service granted them, and a session without a bot
+  on the console's Manage page, the login service granted them, and a session without a bot
   needed a bot it could not have and signed off and on about 20 times in five minutes,
   without a word to the person (#825).
 - **The hosts still carry Mattermost under NATS.** A first scan of `release/0.118.0` outside

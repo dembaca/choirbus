@@ -153,6 +153,21 @@ type PersonAskCardsConsumers interface {
 	EnsurePersonAskCards(ctx context.Context, person string, id consumers.Identity, login string, channels []string) (bool, error)
 }
 
+// PersonTrustHomes is what a Persons offers beyond Persons to give a person the right to
+// publish trust objects (ADR-024, RT-6.52): the homes of the agents that are theirs, and the
+// homes whose directory record names them a member. A directory without it grants no trust
+// right (fail closed).
+type PersonTrustHomes interface {
+	TrustHomes(ctx context.Context, sub string) (owned, member []string, err error)
+}
+
+// PersonPromptsConsumers makes a login's prompts consumer (console permission prompts,
+// ADR-015 amendment) and says whether this login made or checked it. A Consumers that offers
+// no such method gives no login the prompts.
+type PersonPromptsConsumers interface {
+	EnsurePersonPrompts(ctx context.Context, person string, id consumers.Identity, login string) (bool, error)
+}
+
 type personHooks struct {
 	verifier PersonVerifier
 	dir      Persons
@@ -251,12 +266,8 @@ const (
 // log, once per issue.
 func (s *Service) answerRight(id token.Identity, homes []string, now time.Time) (granted []string, exp, until int64) {
 	exp = now.Add(Lifetime).Unix()
-	if id.AuthTime.IsZero() {
-		s.log.Warn("auth callout", "event", "console token without auth_time: no answer right", "sub", id.Subject)
-		return nil, exp, 0
-	}
-	end := id.AuthTime.Add(AnswerLoginWindow)
-	if now.Sub(id.AuthTime) < -AnswerLoginSkew || !now.Before(end) {
+	end, ok := s.loginWindow(id, now)
+	if !ok {
 		return nil, exp, 0
 	}
 	granted = slices.DeleteFunc(slices.Clone(homes), func(h string) bool { return checkToken(h) != nil })
@@ -266,6 +277,31 @@ func (s *Service) answerRight(id token.Identity, homes []string, now time.Time) 
 	exp = min(exp, end.Unix())
 	return granted, exp, exp
 }
+
+// loginWindow is the end of the fresh-login window the answer right and the trust right share
+// (RT-6.43 step 2): ok only for a token with `auth_time` less than AnswerLoginWindow old and at
+// most AnswerLoginSkew ahead of now. A token without `auth_time` never has one (fail closed) and
+// says so in the log.
+func (s *Service) loginWindow(id token.Identity, now time.Time) (end time.Time, ok bool) {
+	if id.AuthTime.IsZero() {
+		s.log.Warn("auth callout", "event", "console token without auth_time: no answer right", "sub", id.Subject)
+		return time.Time{}, false
+	}
+	end = id.AuthTime.Add(AnswerLoginWindow)
+	if now.Sub(id.AuthTime) < -AnswerLoginSkew || !now.Before(end) {
+		return time.Time{}, false
+	}
+	return end, true
+}
+
+// TrustSubject is the subject the owner of an agent in home publishes a trust object on:
+// <trust>.<home>.<anchor token>, the sender the last token (ADR-024, RT-6.52).
+func TrustSubject(trust, home, tok string) string { return trust + "." + home + "." + tok }
+
+// TrustInSubject is the subject a member of a home publishes on: <trust>.in.<home>.<anchor token>,
+// again with the sender as the last token and the right only for one's own anchor, so each person
+// displaces only their own messages on it (the stream keeps 64 per subject).
+func TrustInSubject(trust, home, tok string) string { return trust + ".in." + home + "." + tok }
 
 // AnswerSubject is the subject a person with the anchor token tok answers on
 // in home.
@@ -279,18 +315,68 @@ func RemarkSubject(bus, home, tok string) string {
 	return bus + "." + RemarkToken + "." + home + "." + tok
 }
 
+// trustOn says whether the TRUST stream is there (the consumer management's TrustOn): until
+// it is, or without consumer management, no credential carries a trust right.
+func (s *Service) trustOn() bool {
+	t, ok := s.consumerHook().(interface{ TrustOn() bool })
+	return ok && t.TrustOn()
+}
+
+// trustRight is the homes a person may publish trust objects in (ADR-024, RT-6.52): on the
+// owner's subject of each of owned, on the member's subject of each of member, prefix the
+// stream's subject prefix. Empty when the Persons offers no PersonTrustHomes, the login is not
+// fresh, or the TRUST stream is off.
+type trustRight struct {
+	prefix        string
+	owned, member []string
+}
+
+// trustRightOf reads the person's homes and applies the answer right's window: the right is
+// there only for a fresh login, and the credential expires with the window when it is. exp is
+// the credential's expiry so far; the new one and the right's homes come back. The stream not
+// being there (trustOn false) grants nothing.
+func (s *Service) trustRightOf(ctx context.Context, dir Persons, id token.Identity, now time.Time, exp int64,
+	trustOn bool) (tr trustRight, newExp int64, err error) {
+	th, ok := dir.(PersonTrustHomes)
+	if !ok || !trustOn {
+		return trustRight{}, exp, nil
+	}
+	owned, member, err := th.TrustHomes(ctx, id.Subject)
+	if err != nil {
+		return trustRight{}, exp, fmt.Errorf("%w: trust homes: %v", token.ErrDirectory, err)
+	}
+	keep := func(hs []string) []string {
+		return slices.DeleteFunc(slices.Clone(hs), func(h string) bool { return checkToken(h) != nil })
+	}
+	owned, member = keep(owned), keep(member)
+	if len(owned)+len(member) == 0 {
+		return trustRight{}, exp, nil
+	}
+	end, ok := s.loginWindow(id, now)
+	if !ok {
+		return trustRight{}, exp, nil
+	}
+	return trustRight{prefix: s.cfg.Subjects.Trust, owned: owned, member: member}, min(exp, end.Unix()), nil
+}
+
 // personPermissions: publish only the login's own confirmation subject
 // (RT-6.34) and an answer under the person's own anchor in each of homes
 // (issue 285; channel tokens, no wildcard); an allow list, so every other
 // subject is refused, and no deny, which would win over it. Subscribe only on
 // the login's deliver subjects.
-func personPermissions(bus, tok, login string, homes []string) jwt.Permissions {
+func personPermissions(bus, tok, login string, homes []string, tr trustRight) jwt.Permissions {
 	var p jwt.Permissions
 	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
 	for _, h := range homes {
 		if checkToken(h) == nil {
 			p.Pub.Allow.Add(AnswerSubject(bus, h, tok), RemarkSubject(bus, h, tok))
 		}
+	}
+	for _, h := range tr.owned {
+		p.Pub.Allow.Add(TrustSubject(tr.prefix, h, tok))
+	}
+	for _, h := range tr.member {
+		p.Pub.Allow.Add(TrustInSubject(tr.prefix, h, tok))
 	}
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
 	return p
@@ -317,11 +403,12 @@ type PersonRecord struct {
 // without it), denies the credential deliver.person.<login>.goals: a goals consumer it could
 // not remove or update may still carry a home the person has left (RT-6.46 step 4). Its
 // askcards consumer (#667), for the channels it sees, is denied alike as
-// deliver.person.<login>.askcards. The denies are part of the credential, so this runs before
+// deliver.person.<login>.askcards, and its prompts consumer (console permission prompts, ADR-015
+// amendment) as deliver.person.<login>.prompts. The denies are part of the credential, so this runs before
 // it is encoded.
 func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, person string, id consumers.Identity, login string,
 	channels, readable []string) error {
-	goals, cards := false, false
+	goals, cards, prompts := false, false, false
 	if c := s.consumerHook(); c != nil {
 		pc, ok := c.(PersonConsumers)
 		if !ok {
@@ -337,6 +424,12 @@ func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, perso
 		if cards, err = personAskCards(ctx, c, person, id, login, channels); err != nil {
 			return fmt.Errorf("consumers could not be made: %w", err)
 		}
+		if prompts, err = personPrompts(ctx, c, person, id, login); err != nil {
+			return fmt.Errorf("consumers could not be made: %w", err)
+		}
+	}
+	if !prompts {
+		uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "prompts"))
 	}
 	if !goals {
 		uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "goals"))
@@ -364,6 +457,16 @@ func personAskCards(ctx context.Context, c Consumers, person string, id consumer
 		return false, nil
 	}
 	return pa.EnsurePersonAskCards(ctx, person, id, login, channels)
+}
+
+// personPrompts makes the login's prompts consumer (console permission prompts) from the
+// login's own anchor when c offers it (PersonPromptsConsumers).
+func personPrompts(ctx context.Context, c Consumers, person string, id consumers.Identity, login string) (bool, error) {
+	pp, ok := c.(PersonPromptsConsumers)
+	if !ok {
+		return false, nil
+	}
+	return pp.EnsurePersonPrompts(ctx, person, id, login)
 }
 
 // visibleAndReadable reads the channels the person may see and, of them, those whose goal
@@ -537,13 +640,20 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	// Only from a fresh Keycloak login, and never past its window (#628).
 	homes, exp, answerUntil := s.answerRight(id, homes, now)
 	who = append(who, "answer_homes", homes, "answer_until", answerUntil)
+	// The right to publish trust objects (ADR-024, RT-6.52): the same fresh login, the homes of
+	// the person's own agents and the homes they are a member of.
+	trust, exp, err := s.trustRightOf(ctx, h.dir, id, now, exp, s.trustOn())
+	if err != nil {
+		return "", who, err
+	}
+	who = append(who, "trust_owned", trust.owned, "trust_member", trust.member)
 
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = exp
-	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, homes)
+	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, homes, trust)
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes, an
 	// answer of at most MaxAnswer or a remark of at most MaxPersonPayload
@@ -572,28 +682,39 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, err
 	}
-	if at, _ := s.attestHooks(); at != nil {
-		body, _ := json.Marshal(PersonRecord{V: 1, Name: person, Anchor: tok, IAT: now.Unix(), Exp: uc.Expires,
-			AnswerUntil: answerUntil})
-		if err := at.Publish(ctx, consumers.PersonRecordSubject(s.cfg.Subjects.Presence, login), body); err != nil {
-			return "", who, fmt.Errorf("the login's record: %w", err)
-		}
-		// A console login writes the identity record as an agent's login does
-		// (RT-6.42 step 3, ADR-032 point 4), under the same guard. A console
-		// token that says nothing about the approvers' group (no group set, no
-		// group claim) keeps the flag of the newest token's record.
-		guard, _ := s.anchorHook().(TokenGuard)
-		var approver *bool
-		if id.ApproverKnown {
-			approver = &id.Approver
-		}
-		skipped, err := s.identityRecord(ctx, at, guard, id, approver, anchor, now.Unix(), uc.Expires)
-		if err != nil {
-			return "", who, fmt.Errorf("identity record: %w", err)
-		}
-		if skipped != "" {
-			s.log.Info("auth callout", "event", "identity record kept", "sub", id.Subject, "reason", skipped)
-		}
+	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, answerUntil); err != nil {
+		return "", who, err
 	}
 	return userJWT, who, nil
+}
+
+// writePersonRecords writes the login's own record and the identity record when an attester is
+// set (RT-6.42 step 3, ADR-032 point 4).
+func (s *Service) writePersonRecords(ctx context.Context, id token.Identity, person, tok, login, anchor string, now time.Time,
+	exp, answerUntil int64) error {
+	at, _ := s.attestHooks()
+	if at == nil {
+		return nil
+	}
+	body, _ := json.Marshal(PersonRecord{V: 1, Name: person, Anchor: tok, IAT: now.Unix(), Exp: exp, AnswerUntil: answerUntil})
+	if err := at.Publish(ctx, consumers.PersonRecordSubject(s.cfg.Subjects.Presence, login), body); err != nil {
+		return fmt.Errorf("the login's record: %w", err)
+	}
+	// A console login writes the identity record as an agent's login does
+	// (RT-6.42 step 3, ADR-032 point 4), under the same guard. A console
+	// token that says nothing about the approvers' group (no group set, no
+	// group claim) keeps the flag of the newest token's record.
+	guard, _ := s.anchorHook().(TokenGuard)
+	var approver *bool
+	if id.ApproverKnown {
+		approver = &id.Approver
+	}
+	skipped, err := s.identityRecord(ctx, at, guard, id, approver, anchor, now.Unix(), exp)
+	if err != nil {
+		return fmt.Errorf("identity record: %w", err)
+	}
+	if skipped != "" {
+		s.log.Info("auth callout", "event", "identity record kept", "sub", id.Subject, "reason", skipped)
+	}
+	return nil
 }

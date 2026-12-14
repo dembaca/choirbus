@@ -25,7 +25,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-ADR = ROOT / "docs" / "arc42" / "09-architecture-decisions.md"
+# the addition was moved, word for word, out of the ADR (#839, #975)
+ADR = ROOT / "docs" / "adr-records" / "adr-015-stage-1-plan.md"
 PROTOCOL = ROOT / "docs" / "protocol.md"
 ADDITION = "**Addition, proposed on 2026-11-25: the rest of stage 1.**"
 SECTION = "## Over NATS: the console's asks and STATS lines"

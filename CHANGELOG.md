@@ -15,6 +15,26 @@ before 0.5.0 are described in the git history.
   install it, how to move an existing install onto it and what you still do by hand. Nothing on the hosts changes, no
   `Needs:` line.
 
+
+- **`choirbus-trust init`, the owner's first pin at the host (0.120.0, #817, ADR-024 point 3, RT-6.52):** it prints a host
+  name, the anchor and a one-time code (16 characters, 10 minutes, once, held in memory only), waits for the console's
+  `owner-key` in the trust inbox, judges it against the code, the anchor, the console and the host name it printed (a
+  new check in `pinning.owner_key`), and pins it after a typed `yes` at the terminal. Two keys for one code pin neither, also when the second comes while the prompt is open; two envelopes of the same key count as one.
+
+- **A host keeps the trust objects the carrier delivers, for `choirbus-trust receive --inbox`** (#817, slice 4b, RT-6.52 step 10b): the MCP server subscribes its home's `TRUST` consumer and keeps each strict envelope as a file `<hash>.cbtrust` in `trust-inbox` of the state directory (at most 256, 8 KiB each, a removal evicts another kind when full); it judges nothing and writes no pin file. `choirbus-trust receive --inbox [DIR]` opens the folder without following a link, reads and removes only files named by their bytes' hash, judges them with the files' rules and removes them. A host before this release never reads the subject. Needs: 0.120.0 on the host that pins.
+
+- **The carrier for trusted people by invitation, in the login service** (#817, slice 4a, ADR-024, RT-6.52 step 10a): a stream `TRUST` (`CB_AUTH_TRUST_PREFIX`, default `trust`; 90 days, 32 messages per subject, 8 KiB per message, 256 MiB) for a person's signed trust objects on `<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`. A console login may publish there for the homes of its own agents and the homes it is a member of, from a fresh login only; no agent and not the bridge. An agent with a home gets a consumer `<agent>_trust` on it. Nothing publishes or reads it yet: no host pins before the host's subscription and the console's pages (slices 4b and 5). The example server configuration gains the stream's four JetStream rights; without them the login service starts with the carrier off.
+
+- **The permission prompts in the console, read only** (ADR-015's amendment, the owner's choice of 2026-12-13): the
+  Asks page shows the tool permission prompts the bridge relayed as DMs to the operator, for the operator's own agents
+  (agent, home, the DM's text cut to 500 characters, age, `open`, `answered` or `expired`, "answer in the DM or the
+  terminal"), and the Asks number counts the open ones. Nothing is answered in the console. The bridge writes one
+  record per agent on `<prompt>.<owner token>.<agent>` (`CB_BRIDGE_PROMPTS_PREFIX`, default `prompt`; its fixed rights
+  gain exactly that publish right), the login service makes the memory stream `PROMPTS` (35 minutes, 4 MiB,
+  `CB_AUTH_PROMPTS_PREFIX`) and a consumer for each console login on that login's own anchor only. A NATS server of
+  your own needs the four `PROMPTS` rights for the login service's JetStream user from `nats-server.example.conf`;
+  without them the console shows no prompts and nothing else changes. No code on the hosts, no `Needs:` line for them.
+
 ### Changed
 
 - **The console's Asks page has a filter (0.120.0).** **Show** open (the default), answered or all, remembered per
@@ -22,6 +42,49 @@ before 0.5.0 are described in the git history.
   whatever the filter says. Until now the page showed an ask until its agent ended it, answered ones among the open.
 
 - The console's agent detail drawer follows the DG-i canvas: a white drawer of at most 620 px with a header row ("Agent · for <person>") and a bordered close button, the sections tinted on it, Today and Session side by side, the HELLO thread's chips in a 44/80 px grid. Look only; the content, the links and the keys are unchanged.
+
+- The console's graph strip on the Agents page fills the window down to its bottom when unfolded, and its height can be changed with a handle under the graph (a drag, the arrow and Page keys, Home and End for the smallest and tallest, a double click or Escape to fill the window again); the height is remembered per person (RT-6.43 step 12).
+
+- **The login service makes the bridge's buckets and its presence consumer (0.120.0).** At its start it makes
+  `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` and the consumer `bridge_presence` on PRESENCE when they are missing, with the
+  configuration the operator used (`bucket.json`, `seen_bucket.json`; the operator guide's chapter 6 step 2 is by hand
+  only for a login service before 0.120.0), and leaves what is there. Its JetStream user needs
+  `$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO` on `KV_BUS_BRIDGE` and `KV_BUS_BRIDGE_SEEN`
+  (`services/auth/nats-server.example.conf`); without them it starts as before and logs one line naming them. The
+  bridge's credential gets no create right (a stream's `sources` would let it read what it must not). The operator
+  guide drops the step for `BUS_BRIDGE_RECORDS`, which nothing reads since 0.115.0.
+- **The bridge refuses a bucket that lets its values travel (0.120.0).** Besides direct get it now refuses, whoever made
+  the bucket, one with `sources`, a mirror, `republish`, a `subject_transform`, subjects other than its own
+  `$KV.<bucket>.>` or `deny_delete` off; the login service warns of such a bucket it finds. A bucket made by the operator
+  from the files is unaffected.
+
+### Fixed
+
+- **A large backlog no longer blocks `wait_for_events` and `list_recent` (RT-6.2 step 1).** A cloud agent's inbox did not
+  drain: with hundreds of unread posts the connect's backfill ran inside the call, the harness cut the call at 60 s, and
+  the next call started the whole backfill over, so the unread count only grew. The connect and its backfill now run in a
+  task of their own: a call that outlasts `timeout_sec` returns `[]` with `{kind: catching_up, count}` and the next call
+  joins the backfill (one connection, one read). A call joins a connect under way for at least 5 s and hands over what is queued already; a connect that failed with nobody waiting is raised to the next call, once. `list_recent` ends after 40 s with the posts it has and a last item
+  `{kind: partial}`. Not yet: the read watermark does not move while the snapshot is read, and a start's backlog has no cap.
+- **A home that is not public is no longer carried into an open Mattermost channel (security, ADR-016 decision 4, RT-6.42 step 15).**
+  The decision says a bridge refuses a binding to a chat channel more open than the bus channel, compared as public or private;
+  the bridge never checked it. A non-public home that was bound to an open channel (the directory's id, an import, a mistake)
+  mirrored its posts into it. The bridge now reads the carried channel's type by its id (anything but a private channel counts as
+  open) and **pauses** a home whose record is not `public` while its channel is open: nothing goes into the channel (mirror,
+  history, files, the keeper's lines and joins) and nothing is carried from it (inbound checks before every live event and at every
+  catch-up). The reading holds for 2 minutes and is dropped at once on Mattermost's `system_change_chan_privacy` post, a changed
+  record and every restart. A paused home does not fail the bridge's health: its reader waits and warns once, and what the agents
+  wrote meanwhile is mirrored in order once the channel is private or the home public. A private channel for a public home stays
+  allowed; a pinned home without a record is unchanged.
+- **The console publishes a person's signed object on the trust carrier** (#817, slice 5, step 3, ADR-024, RT-6.52 step 10c): `POST /v1/trust/send` takes `{home, side, envelope}` and publishes the envelope as it came, under the person's own NATS credential, on `<trust>.<home>.<anchor>` (`owner`) or `<trust>.in.<home>.<anchor>` (`in`), the anchor from the login's own record. An envelope of at most 8 KiB (this path alone takes a POST up to 16.5 KiB), a login of the last 10 minutes, twelve a minute per person, operators only (403 `not_operator`; NATS refusing is `login_stale` after the window, `refused` within it); the answer is only `{"sent": true}`. `CB_CONSOLE_TRUST_SUBJECT` (default `trust`) names the prefix. No page calls it yet.
+
+- **The Manage page's Yours view makes the owner's key and the invitation** (#817, slice 5, step 4, ADR-024, RT-6.52 step 10c): the person makes a passkey in the browser and pins it at a host with the host's one-time code (a MAC over the object), or signs an invitation with it; the invitation's code is made in the page (Argon2id by `hash-wasm`, one WebAssembly module), shown once and kept nowhere. Both go out through `POST /v1/trust/send`, and only for homes with an agent of the person's own on a host of 0.120.0 or later, behind `?trust=1` until `choirbus-trust init` exists; the anchor comes from `/v1/me` (the login's own record), the passkey is kept per anchor and reused at every host; a login older than 10 minutes asks for a new one first. The console's `Content-Security-Policy` gains `script-src 'self' 'wasm-unsafe-eval'` for that module (no `unsafe-eval`, no inline script).
+- **The Manage page hands an invitation over, accepts it, renews, takes away and withdraws** (#817, slice 5, step 5, ADR-024, RT-6.52 step 10c): after "Sign and send" the owner gets the invitation's text and, separately, its code; the person pastes both into "Accept an invitation" (their own passkey, the code checked in the page, never sent), and the owner can renew or take away people's trust and a person can withdraw, each signed in the browser and sent through `POST /v1/trust/send`. "Add another key" makes a second passkey and sends a `key-added` signed by the key the browser holds and by the new one; the host keeps it pending until its owner confirms it. Review fixes of the final security pass: accepting an invitation no longer replaces the owner's stored key (it is kept only as the member record), a new key is signed in with the key of the home's own side, the owner-key's anchor field is read-only and an owned home is offered on the owner side only.
+
+- **The Manage page's send works for members who are no operators** (#817, slice 5, step 6, ADR-024 amendment of 2026-12-13, RT-6.52 steps 10a and 10c): a person outside the operators group sends their acceptance, new key or withdrawal over the login service's send-only credential, one connection for each send (connect with the login's access token, publish, flush, close; one key a session), where `POST /v1/trust/send` used to answer 403 `not_operator`. Only for a home the login service's `GET /v1/homes` lists for them (any other is 403 `refused` before a connection is made); their anchor for the subject comes from the same answer (`anchor`), asked again at most once a minute, and `/v1/me` carries it from there; the page shows them the member's side only, when they belong to a home.
+
+- **The console's "Homes" tab is "Manage", before Stats, and the signed objects exist in TypeScript** (#817, slice 5, step 1 and 2, ADR-024, RT-6.52 step 6). The tab order is Agents, Asks, Progress, Manage, Stats (Stats always last, a test pins it); the view id stays `homes`, so every address keeps working. `console/web/src/trust/signedobj.ts` is the twin of `signedobj.py`: canonical bytes, a strict reader, the kinds, the code key (Argon2id by `hash-wasm`, pinned to 4.12.0 (4.13.0 rebuilt its WASM binaries, which cannot be audited), new in the console's bundle), the owner-key MAC and a passkey's assertion by WebCrypto, run against `tests/vectors/signed-approval.json`. No page uses it yet.
+
 
 ## 0.119.0
 

@@ -75,7 +75,29 @@ public keys and file paths only. A test starts a server from it, so it does not 
    raised` and starts all the same. `ASKCARDS` (the full ask cards, since 0.113.0,
    #667) keeps at most 64 MiB; without its four rights in the example the login
    service starts with the ask cards off and makes the stream once a reload grants
-   them.
+   them. `TRUST` (the carrier of a person's signed trust objects to an agent's host,
+   ADR-024, RT-6.52; `CB_AUTH_TRUST_PREFIX`, default `trust`) keeps at most 90 days,
+   32 messages per subject (`<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`,
+   so one subject per sender and home, the oldest of that subject discarded first),
+   8 KiB per message and 256 MiB in all; a stream that keeps more or longer is refused.
+   **Watch its size**: the login service logs `the trust stream is over three quarters full`
+   (at most every five minutes, at an agent's login); then look at `nats stream info TRUST`
+   and at who publishes. When it is full the oldest message of the whole stream goes, and the members
+   together could push out another owner's removal that an absent host has not read yet;
+   with 32 messages of 8 KiB a sender and home fill 256 KiB, so about a thousand of them
+   would be needed.
+   Its four rights in the example (`$JS.API.STREAM.CREATE.TRUST`, `.INFO.TRUST`,
+   `$JS.API.CONSUMER.*.TRUST` and `.>`) are the ask cards' kind: without them the
+   login service starts with the carrier off, grants no person a right to publish
+   there, and makes the stream once a reload grants them. A host does not keep a
+   place in it: it reads what the stream still holds after every start, and each
+   object it has already judged is a repeat with no effect.
+   `PROMPTS` (the permission prompts the console shows, read only, since 0.120.0) is a
+   memory stream of at most 4 MiB, 35 minutes, written by the bridge and read by each
+   console login for its own anchor only; it needs its four rights in the example too,
+   and without them the console shows no prompts and nothing else changes. Make no
+   consumer on it by hand (RISK-38), and give it no file storage: the login service
+   refuses a `PROMPTS` on disk.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing
    else; `BUS` is where the agents land, with the login service's JetStream user and
    the console's metrics user. Copy their permission blocks as they are: each is the
@@ -312,7 +334,7 @@ What it does, every setting and its NATS rights:
 [`services/bridge/README.md`](../services/bridge/README.md). The steps:
 
 1. **Its homes.** Since 0.114.0 the bridge carries every home the channel directory
-   binds to `mattermost` (`authd dir` or the console's Homes page), unless halted or
+   binds to `mattermost` (`authd dir` or the console's Manage page), unless halted or
    retired, once the directory holds its Mattermost channel's id (`chat_ids`; an
    existing home needs `authd dir chat-id <home> mattermost <id>` once if it has none).
    It reads the login service's home records and needs no restart for a new home
@@ -339,13 +361,26 @@ What it does, every setting and its NATS rights:
    if it is the home's, or rename it.
 
    The stats channel needs no place there: the statistics go over NATS.
-2. **Its buckets and consumers**, made once by you with the `nats` command line (the
-   login service must have made `BUS` and `PRESENCE` first):
+2. **Its buckets and consumers.** From 0.120.0 the login service makes the two buckets
+   (`KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`) and the consumer `bridge_presence` itself at its
+   start when they are missing, from the same configuration (`bucket.json`,
+   `seen_bucket.json` and the consumer below), and leaves what is there as it is (it warns when a bucket made
+   before has sources, a mirror, a republish, a subject transform, other subjects or deny_delete off, or direct get on:
+   the bridge refuses such a bucket at its start): nothing to
+   do by hand when its JetStream user has `$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO`
+   on both bucket streams (`services/auth/nats-server.example.conf`). Without those rights
+   the service starts all the same and logs one line (`bridge resource not made`) naming
+   them, and the bridge, which refuses to start for a missing bucket, names the step below.
+   The bridge's own credential has no right to create a stream: a stream's configuration
+   cannot be limited by a subject, and its `sources` would let it read what it must not.
+   With a login service before 0.120.0 you make them once by hand with the `nats` command
+   line (the login service must have made `BUS` and `PRESENCE` first); the third bucket of
+   0.113.0 (`BUS_BRIDGE_RECORDS`) has no step any more, nothing reads it since 0.115.0
+   (ADR-029):
 
    ```bash
    nats stream add --config services/bridge/internal/store/bucket.json
    nats stream add --config services/bridge/internal/store/seen_bucket.json
-   nats stream add --config services/bridge/internal/store/records_bucket.json
    # only before 0.114.0: from 0.114.0 the login service makes bridge_<home> for each
    # home bound to mattermost, and from 0.115.0 a home the directory does not bind to
    # mattermost gets no rights in the bridge's credential (#318)
@@ -412,7 +447,7 @@ What it does, every setting and its NATS rights:
 5. **The agent settings come from the console** (since 0.115.0,
    [ADR-029](arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)).
    A home's owner sets its ask mode, mandate and debug categories in the console (the
-   Homes page); you set them for any home with `authd dir agents <home>` (chapter 7).
+   Manage page); you set them for any home with `authd dir agents <home>` (chapter 7).
    The login service keeps them in the directory and publishes them in the home's
    record, and the bridge signs its records from them: there is no slash command, no
    command listener and no token to set. Update the bridge before the login service: a
@@ -486,7 +521,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    running without a bot, in any order of updates.
 3. **A person's own homes.** After the import every person may make homes of their own
    ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
-   on the console's Homes page (chapter 8) or over the admin API with their own token,
+   on the console's Manage page (chapter 8) or over the admin API with their own token,
    and keep their members, halt, retire and hand them over; no administrator is needed.
    A console token counts only for a person under the bus's own login rule: one the
    directory knows, whose chat name it binds to them. Set the limits on the login
@@ -550,7 +585,7 @@ administrators' group to let them keep members. Point it at the admin listener w
 ## 8. The console (optional)
 
 The console, logged in through its own Keycloak client. **Every person** of the realm
-logs in and gets the Homes page for their own homes, with "Add agent" for the join
+logs in and gets the Manage page for their own homes, with "Add agent" for the join
 URL (a drawer, also on the Agents page for an operator, since 0.117.0) ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)
 steps 10 and 11). The login service decides each of their acts and takes them only
 from a person under the bus's own login rule. **The operators group** keeps the views of
@@ -569,7 +604,7 @@ no longer refuses a login outside the group.
 | `CB_CONSOLE_ISSUER`, `CB_CONSOLE_CLIENT_ID` | the realm and the console's client |
 | `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: only its members see the views of the bus |
 | `CB_CONSOLE_NATS_URL`, `CB_CONSOLE_NATS_CA_FILE` | the NATS server and your CA |
-| `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API (`CB_AUTH_ADMIN_LISTEN_ADDR`, as `authd dir`'s `CB_AUTHD_DIR_API`) and its CA: the Homes page's calls go there as the person; unset, the page is off |
+| `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API (`CB_AUTH_ADMIN_LISTEN_ADDR`, as `authd dir`'s `CB_AUTHD_DIR_API`) and its CA: the Manage page's calls go there as the person; unset, the page is off |
 
 The login service needs `CB_AUTH_CONSOLE_CLIENT_ID` and `CB_AUTH_OPERATOR_GROUP` for
 it. The console has no static NATS user: a leftover `CB_CONSOLE_NATS_SEED_FILE`
@@ -658,7 +693,7 @@ Where a console serves the settings (the next section), from 0.114.0 one join UR
 `https://console.example.test/join/payments-dev?owner=<their username>`: the console's
 address, the person's home and, to pre-fill it, their username. It is no secret and holds
 no token. A person who logs in to the console gets it themselves, for each of their own
-homes and the default home, in the "Add agent" drawer (the Homes page, and the Agents page for an operator; chapter 8), and a
+homes and the default home, in the "Add agent" drawer (the Manage page, and the Agents page for an operator; chapter 8), and a
 browser that opens it gets a page that says how to use it. The person runs `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` in their own shell on the host (the release the console pins, as the drawer shows it; the plugin puts no `choirbus` on the PATH), never
 through an agent, logs in there, which makes them the owner (before 0.116.0 they typed it), and grants `~/.config/choirbus`
 read-only under corral ([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url)).
@@ -848,6 +883,21 @@ else of the table above but what the console leaves out.
    without the mark in it; elsewhere its person sets `tls-only` by hand or with `choirbus join`. Never set
    `tls-only` on an agent's word.
 
+### Pinning your key at a host: `choirbus-trust init` (0.120.0)
+
+A host trusts people by key only after its owner pinned their own key there (ADR-024 point 3,
+RT-6.52). In your own shell on that host (never in a sandbox; the command refuses there), after
+`choirbus join`:
+
+1. `choirbus-trust init` (a corral session's inbox: `--inbox <private home>/.local/state/choirbus/trust-inbox`,
+   see the corral adapter). It prints a **host name**, **your anchor** (the owner of the join file; a held
+   or renamed name is passed as `--anchor <the anchor the console shows>`) and a **code** of 16 characters,
+   good for 10 minutes and once, shown only there, then waits.
+2. In the console, on the Manage page's "Your key at a host", enter the three and make a passkey.
+3. The host shows what it would pin and asks for `yes` at your terminal; only then is your key the owner's
+   key there. Without the yes, after 10 minutes, or with two keys for one code, nothing is pinned and you start
+   again. A host pins one owner: `choirbus-trust reset` first to change it.
+
 ## 11. Checking it works
 
 - Each service's `GET /healthz` answers while it runs; it says the process is up, not
@@ -939,7 +989,7 @@ steps in this order; each says how to check it.
    - **Before updating it, check that every person whose agents log in has a home:** an agent's
      login that is granted no home at all is refused (`login: no home granted; …`) before anything
      is written. `authd dir ls` shows each home's members; a person with none makes one on the
-     console's Homes page or is added to one.
+     console's Manage page or is added to one.
    - Check: its log shows the start without a refusal; a person outside the group is refused
      with `login: not a member of the bus's group`.
 4. **The bridge** (chapter 6):
@@ -995,7 +1045,7 @@ steps in this order; each says how to check it.
    - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
      next step (`for_person`).
 8. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
-   on the console's Homes page or with `authd dir retire <home> --yes`. They leave every served
+   on the console's Manage page or with `authd dir retire <home> --yes`. They leave every served
    list, and the bridge archives their channels. Check `authd dir ls`: none left.
 9. **Offboarding changes.** A person deactivated, made a guest or unbound only in Mattermost is
    no longer refused at the next login. Disable them in Keycloak, or take them out of the member

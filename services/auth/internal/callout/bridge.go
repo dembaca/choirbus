@@ -186,6 +186,12 @@ func (s Subjects) bridgePermissions(carried []string) jwt.Permissions {
 			"$JS.ACK."+consumers.BusStream+"."+consumers.BridgeConsumerName(h)+".>",
 			"$JS.API.CONSUMER.INFO."+consumers.BusStream+"."+consumers.BridgeConsumerName(h))
 	}
+	// one prompt record per agent, <prompt>.<owner>.<agent> (console permission prompts, ADR-015 amendment)
+	prompts := s.Prompts
+	if prompts == "" {
+		prompts = consumers.DefaultPromptsPrefix
+	}
+	p.Pub.Allow.Add(prompts + ".*.*")
 	p.Sub.Allow.Add(BridgeInbox+".>", DeliverPrefix+".bridge.>", s.Req+".>")
 	p.Pub.Deny.Add(s.Prefix + "." + AnswerToken + ".>")
 	p.Pub.Deny.Add(s.Prefix + "." + RemarkToken + ".>") // a person's remark (#770, ADR-031 point 2)

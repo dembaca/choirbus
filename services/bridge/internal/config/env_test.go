@@ -253,9 +253,9 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(doc), "\n### The bridge (37)\n")
+	_, section, ok := strings.Cut(string(doc), "\n### The bridge (38)\n")
 	if !ok {
-		t.Fatal("docs/env-names.md has no section \"The bridge (37)\"")
+		t.Fatal("docs/env-names.md has no section \"The bridge (38)\"")
 	}
 	section, _, _ = strings.Cut(section, "\n### ")
 	row := regexp.MustCompile("(?m)^\\| `([A-Z0-9_]+)` \\| `(CB_[A-Z0-9_]+)` \\|")
@@ -263,8 +263,8 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	for _, m := range row.FindAllStringSubmatch(section, -1) {
 		want[m[1]] = m[2]
 	}
-	if len(want) != 37 {
-		t.Fatalf("the doc's bridge table has %d rows, want 37: %v", len(want), want)
+	if len(want) != 38 {
+		t.Fatalf("the doc's bridge table has %d rows, want 38: %v", len(want), want)
 	}
 	var looked []string
 	if _, err := Load(NewEnv(func(n string) (string, bool) { looked = append(looked, n); return "", false }, nil)); err == nil {
@@ -284,5 +284,25 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Load reads %v\nthe doc says %v", got, want)
+	}
+}
+
+// RT-6.43: the permission prompt records' prefix defaults to prompt and must be a token of its own.
+func TestThePromptsPrefixDefaultsAndMustBeATokenOfItsOwn(t *testing.T) {
+	c, err := Load(mapEnv(loadable(), nil))
+	if err != nil || c.PromptsPrefix != "prompt" {
+		t.Fatalf("default: %q, %v", c.PromptsPrefix, err)
+	}
+	for _, bad := range []string{"bus", "goals", "has.dot", "$SYS", "_INBOX", "a b"} {
+		env := loadable()
+		env["CB_BRIDGE_PROMPTS_PREFIX"] = bad
+		if _, err := Load(mapEnv(env, nil)); err == nil || !strings.Contains(err.Error(), "CB_BRIDGE_PROMPTS_PREFIX") {
+			t.Errorf("%q accepted or the error does not name the setting: %v", bad, err)
+		}
+	}
+	env := loadable()
+	env["CB_BRIDGE_PROMPTS_PREFIX"] = "perm"
+	if c, err := Load(mapEnv(env, nil)); err != nil || c.PromptsPrefix != "perm" {
+		t.Fatalf("set: %q, %v", c.PromptsPrefix, err)
 	}
 }

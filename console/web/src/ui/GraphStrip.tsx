@@ -1,7 +1,7 @@
-import { lazy, Suspense } from "react"
+import { lazy, Suspense, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from "react"
 import { ChevronRight } from "lucide-react"
 import type { GroupsAnswer } from "../api/types"
-import type { Prefs } from "../prefs"
+import { GRAPH_HEIGHT, graphHeightOf, type Prefs } from "../prefs"
 import type { GraphProps } from "./GraphView"
 import { GraphIcon } from "./icons"
 import "./GraphStrip.css"
@@ -24,16 +24,106 @@ export function graphPatch(open: boolean): Pick<Prefs, "graph"> {
   return { graph: open ? "open" : "folded" }
 }
 
+/** The remembered height a drag or a key press makes (prefs.ts, per person), or null to go
+ * back to filling the window. */
+export function graphHeightPatch(px: number | null): Pick<Prefs, "graphHeight"> {
+  return { graphHeight: px === null ? null : graphHeightOf(px) }
+}
+
+/** A dragged or keyed height held within the bounds the prefs keep: a graph neither
+ * smaller than it can be read nor taller than any window. */
+export function clampGraphHeight(px: number): number {
+  return Math.min(GRAPH_HEIGHT.max, Math.max(GRAPH_HEIGHT.min, Math.round(px)))
+}
+
+/** The step of an arrow key on the height handle, of a shifted one, and of PageUp and PageDown. */
+export const GRAPH_STEP = { key: 24, shift: 96, page: 96 } as const
+
+/** Keeps the handle's `aria-valuenow` the graph's height now, also while it fills the window
+ * (the height is CSS's then, not the prefs'): once at mount and whenever the graph's box changes
+ * size. It writes the attribute on the element and never state, so the page does not
+ * re-render. It renders only a mark to find the strip by. */
+function HeightNow() {
+  const mark = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const strip = mark.current?.closest<HTMLElement>(".graph-strip") ?? null
+    const body = strip?.querySelector<HTMLElement>(".graph-strip__body") ?? null
+    const grip = strip?.querySelector<HTMLElement>(".graph-strip__grip") ?? null
+    if (!body || !grip) return
+    const now = () => { grip.setAttribute("aria-valuenow", String(Math.round(body.getBoundingClientRect().height))) }
+    now()
+    if (typeof ResizeObserver === "undefined") return
+    const watch = new ResizeObserver(now)
+    watch.observe(body)
+    return () => { watch.disconnect() }
+  }, [])
+  return <i ref={mark} hidden aria-hidden="true" />
+}
+
 /** The graph as a strip at the right edge of the Agents page (#353, the owner's
  * design note of 2026-11-28): folded, a narrow unlabeled strip with one icon;
  * a click unfolds the graph from the right, 400 to 460 px wide, with the
  * people, channels and agents of the list's scope and search. A click on an
  * agent opens the detail drawer, which lies over the graph. Not in the menu:
  * the strip belongs to the Agents page. */
-export function GraphStrip({ open, onToggle, ...graph }: GraphProps & {
+export function GraphStrip({ open, onToggle, height = null, onHeight, ...graph }: GraphProps & {
   open: boolean
   onToggle: (open: boolean) => void
+  /** The height the operator dragged the graph to (px), null: it fills the window's height. */
+  height?: number | null
+  /** The height to remember after a drag or a key press; null: back to filling the window. */
+  onHeight?: (px: number | null) => void
 }) {
+  const shown = height
+  // The drag works on the elements themselves, not on state: the page does not re-render
+  // at every pointer move, and the prefs get the height once, when the drag ends.
+  const bodyOf = (grip: HTMLElement): HTMLElement | null => grip.previousElementSibling as HTMLElement | null
+  const stripOf = (grip: HTMLElement): HTMLElement | null => grip.closest(".graph-strip")
+  const startDrag = (e: PointerEvent<HTMLDivElement>) => {
+    const body = bodyOf(e.currentTarget)
+    if (!onHeight || !body) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    e.currentTarget.dataset.drag = `${e.clientY}:${body.getBoundingClientRect().height}`
+    delete e.currentTarget.dataset.height
+    stripOf(e.currentTarget)?.classList.add("graph-strip--sized")
+  }
+  const moveDrag = (e: PointerEvent<HTMLDivElement>) => {
+    const [from, base] = (e.currentTarget.dataset.drag ?? "").split(":").map(Number)
+    const body = bodyOf(e.currentTarget)
+    if (from === undefined || base === undefined || Number.isNaN(from) || !body) return
+    const px = clampGraphHeight(base + e.clientY - from)
+    body.style.height = `${px}px`
+    e.currentTarget.dataset.height = String(px)
+  }
+  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.dataset.drag) return
+    const px = Number(e.currentTarget.dataset.height)
+    delete e.currentTarget.dataset.drag
+    delete e.currentTarget.dataset.height
+    if (Number.isFinite(px) && px > 0) onHeight?.(px)
+    else if (shown === null) stripOf(e.currentTarget)?.classList.remove("graph-strip--sized")
+  }
+  const fill = (grip: HTMLElement) => {   // back to filling the window
+    const body = bodyOf(grip)
+    if (body) body.style.height = ""
+    stripOf(grip)?.classList.remove("graph-strip--sized")
+    onHeight?.(null)
+  }
+  const keyed = (e: KeyboardEvent<HTMLDivElement>) => {
+    const body = bodyOf(e.currentTarget)
+    if (!onHeight || !body) return
+    const step = e.shiftKey ? GRAPH_STEP.shift : GRAPH_STEP.key
+    const now = shown ?? body.getBoundingClientRect().height
+    if (e.key === "ArrowDown") onHeight(clampGraphHeight(now + step))
+    else if (e.key === "ArrowUp") onHeight(clampGraphHeight(now - step))
+    else if (e.key === "PageDown") onHeight(clampGraphHeight(now + GRAPH_STEP.page))
+    else if (e.key === "PageUp") onHeight(clampGraphHeight(now - GRAPH_STEP.page))
+    else if (e.key === "Home") onHeight(GRAPH_HEIGHT.min)
+    else if (e.key === "End") onHeight(GRAPH_HEIGHT.max)
+    else if (e.key === "Escape") fill(e.currentTarget)
+    else return
+    e.preventDefault()
+  }
   if (!open) {
     return (
       <aside className="graph-strip graph-strip--folded" aria-label="Graph, folded">
@@ -45,7 +135,7 @@ export function GraphStrip({ open, onToggle, ...graph }: GraphProps & {
     )
   }
   return (
-    <aside className="graph-strip" aria-label="Graph">
+    <aside className={"graph-strip" + (shown !== null ? " graph-strip--sized" : "")} aria-label="Graph">
       <div className="graph-strip__head">
         <h2>Graph</h2>
         <button type="button" className="graph-strip__toggle" aria-expanded={true}
@@ -56,9 +146,20 @@ export function GraphStrip({ open, onToggle, ...graph }: GraphProps & {
       <p className="hint graph-strip__hint">
         People, homes and agents of the list beside it. A click on an agent opens its detail.
       </p>
-      <Suspense fallback={<p className="hint">loading the graph…</p>}>
-        <GraphView {...graph} />
-      </Suspense>
+      <HeightNow />
+      <div className="graph-strip__body" style={shown !== null ? { height: shown } : undefined}>
+        <Suspense fallback={<p className="hint">loading the graph…</p>}>
+          <GraphView {...graph} />
+        </Suspense>
+      </div>
+      {onHeight && (
+        <div className="graph-strip__grip" role="separator" aria-orientation="horizontal" tabIndex={0}
+          aria-label="Graph height" aria-valuemin={GRAPH_HEIGHT.min} aria-valuemax={GRAPH_HEIGHT.max}
+          aria-valuenow={shown ?? undefined}
+          title="Drag to change the height; arrow and Page keys too, Home the smallest, End the tallest; a double click or Escape fills the window"
+          onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
+          onKeyDown={keyed} onDoubleClick={(e) => fill(e.currentTarget)} />
+      )}
     </aside>
   )
 }

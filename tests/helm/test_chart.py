@@ -736,6 +736,12 @@ def test_a_digest_that_is_not_sha256_hex_stops_the_render():
         assert "auth.image" in err and "pinned by digest" in err
 
 
+def test_an_init_image_that_is_only_a_digest_stops_the_render():
+    # the check is anchored at the start: a bare "@sha256:<64 hex>" names no repository
+    err = fails("--set", "secretMounts.initImage=@sha256:" + "a" * 64)
+    assert "secretMounts.initImage" in err and "pinned by digest" in err
+
+
 def test_extra_env_names_must_be_plain_names():
     # a trailing space would render unquoted after the chart's own entry and win; a newline
     # would inject YAML
