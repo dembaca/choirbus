@@ -43,7 +43,8 @@ func (m *Manager) TrustOn() bool { return !m.noTrust.Load() }
 func (s TrustStarter) Start(ctx context.Context) (<-chan struct{}, error) {
 	return streamStarter{
 		what: "the trust objects", stream: TrustStream, off: &s.M.noTrust, ensure: s.M.EnsureTrust,
-		need: "the host consumers' rights $JS.API.CONSUMER.*." + TrustStream + " and $JS.API.CONSUMER.*." + TrustStream + ".>",
+		bytes: orDefault(s.M.cfg.TrustMaxBytes, DefaultTrustMaxBytes),
+		need:  "the host consumers' rights $JS.API.CONSUMER.*." + TrustStream + " and $JS.API.CONSUMER.*." + TrustStream + ".>",
 	}.start(ctx, s.M, s.Log, s.Try, s.Wait, s.LogEvery)
 }
 

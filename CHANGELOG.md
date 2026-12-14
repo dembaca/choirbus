@@ -51,6 +51,7 @@ Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.
 ### Fixed
 
 - **The console's signed objects are read once before they are checked (0.121.0, console, ADR-024, RT-6.52):** `encode` in `console/web/src/trust/signedobj.ts` took each value of an object twice, once to check it and once to write it, so an object whose property changed between the two reads could be checked as one thing and signed as another. It now takes one snapshot, checks that and writes that; a test pins it with a getter that changes its value on the second read. The bytes and the vectors are unchanged.
+- **The login service starts when the NATS server has no room for an optional stream (0.121.0, login service, #1017):** the lab's rollout of 0.120.0 stopped on `stream PROMPTS: jetstream 500/10028: insufficient memory resources available`, since only a missing right (no answer) kept a stream off. Now JetStream's answers that the server's store or the account's limits have no room (10002, 10023, 10027, 10028, 10047, 10120, 10122) do the same for `GOALS`, `ASKCARDS`, `TRUST` and `PROMPTS`: the service starts with that stream's records off, logs one throttled line naming what the server needs (the stream's size in `max_memory_store` or `max_file_store`, or the account's limit), and makes the stream once there is room, without a restart. `PROMPTS` needs 4 MiB in the memory store (operator guide step 3). An unsafe existing stream still stops the start, and so does `BUS`, `PRESENCE` or `STATS` without room.
 
 ## 0.120.0
 

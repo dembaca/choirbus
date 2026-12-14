@@ -15,14 +15,17 @@ import (
 )
 
 // streamStarter is the start of a stream the logins go on without (GOALS,
-// RT-6.46; ASKCARDS, #667), like the theft notices' store (RT-6.35 step 6):
-// off until the stream is there, tried again in the background while
-// JetStream gives no answer (the sign of a missing right), the stream taken
-// once a reload grants the rights, without a restart.
+// RT-6.46; ASKCARDS, #667; TRUST, ADR-024; PROMPTS, RT-6.43), like the theft
+// notices' store (RT-6.35 step 6): off until the stream is there, tried again
+// in the background while JetStream gives no answer (the sign of a missing
+// right) or has no room for it (noRoom, #1017), the stream taken once a reload
+// grants the rights or the room, without a restart.
 type streamStarter struct {
 	what   string       // the lines' subject: "the goal records"
 	stream string       // the stream's name
 	need   string       // the consumers' rights, named in the line that it is off
+	bytes  int64        // the stream's max_bytes, named in the line that it has no room
+	memory bool         // the stream is kept in memory, not on file
 	off    *atomic.Bool // the Manager's switch: true while the stream is not there
 	ensure func(context.Context) error
 
@@ -54,7 +57,7 @@ func (s streamStarter) start(ctx context.Context, m *Manager, log *slog.Logger, 
 		close(done)
 		return done, nil
 	}
-	if errors.Is(err, ErrUnsafeStream) || ctx.Err() != nil || !noAnswer(err) {
+	if errors.Is(err, ErrUnsafeStream) || ctx.Err() != nil || !noAnswer(err) && !noRoom(err) {
 		return nil, err
 	}
 	s.offLine(err)
@@ -66,6 +69,66 @@ func (s streamStarter) start(ctx context.Context, m *Manager, log *slog.Logger, 
 // dropped by the server, so it only times out.
 func noAnswer(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoResponders)
+}
+
+// The JetStream API's answers that the server or the account has no room for a
+// stream (nats-server's errors.json, v2.15.3): an operator mends them (a
+// larger store, a higher account limit) and the next try makes the stream.
+const (
+	errAccountResources = 10002 // JSAccountResourcesExceededErr: resource limits exceeded for account
+	errNoResources      = 10023 // JSInsufficientResourcesErr: insufficient resources
+	errMaxStreams       = 10027 // JSMaximumStreamsLimitErr: maximum number of streams reached
+	errNoMemory         = 10028 // JSMemoryResourcesExceededErr: insufficient memory resources available
+	errNoStorage        = 10047 // JSStorageResourcesExceededErr: insufficient storage resources available
+	errNoLimits         = 10120 // JSNoLimitsErr: no JetStream default or applicable tiered limit present
+	errStreamMaxBytes   = 10122 // JSStreamMaxStreamBytesExceeded: stream max bytes exceeds account limit max stream bytes
+)
+
+// noRoom says JetStream answered that it has no room for the stream (#1017):
+// its store, or the account's JetStream limits, are too small for it.
+func noRoom(err error) bool {
+	var e *apiError
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.ErrCode {
+	case errAccountResources, errNoResources, errMaxStreams, errNoMemory, errNoStorage, errNoLimits, errStreamMaxBytes:
+		return true
+	}
+	return false
+}
+
+// roomHint is what an operator gives the server so the stream fits.
+func (s streamStarter) roomHint(err error) string {
+	var e *apiError
+	errors.As(err, &e)
+	switch e.ErrCode {
+	case errMaxStreams:
+		return "the account's JetStream allows no more streams: raise its max_streams"
+	case errStreamMaxBytes:
+		return fmt.Sprintf("the account's JetStream limits do not allow it: a stream of %s needs max_bytes of at least that", mib(s.bytes))
+	case errNoLimits:
+		return "the account has no JetStream limits for it: give the account JetStream (max_mem and max_file)"
+	}
+	store, server, account := "on file", "max_file_store", "max_file"
+	if s.memory {
+		store, server, account = "in memory", "max_memory_store", "max_mem"
+	}
+	return fmt.Sprintf("the NATS server has no room for it: it keeps up to %s %s, so give JetStream that much free in %s (and in the account's %s where it sets one)",
+		mib(s.bytes), store, server, account)
+}
+
+// mib is a size in MiB, as the operator guide names the streams' sizes.
+func mib(b int64) string {
+	return fmt.Sprintf("%d MiB", b>>20)
+}
+
+// orDefault is v, or d when v is not set (<= 0): a stream's max_bytes.
+func orDefault(v, d int64) int64 {
+	if v <= 0 {
+		return d
+	}
+	return v
 }
 
 func (s streamStarter) once(ctx context.Context) error {
@@ -119,7 +182,11 @@ func (s streamStarter) offLine(err error) {
 			"; an operator must mend or remove the " + s.stream + " stream")
 		return
 	}
-	s.log.Warn(s.what + " are off: " + err.Error() + "; " + s.need + "; trying again")
+	need := s.need
+	if noRoom(err) {
+		need = s.roomHint(err)
+	}
+	s.log.Warn(s.what + " are off: " + err.Error() + "; " + need + "; trying again")
 }
 
 // softLog throttles the lines of a soft step's failures (goalsSoft,
