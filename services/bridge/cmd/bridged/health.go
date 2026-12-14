@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
 // failing is a part of the bridge that is not answering while it says why. Its
@@ -29,6 +31,15 @@ type health struct {
 	// (RT-6.42 step 14): named in the body, never a reason for a 503
 	mu      sync.Mutex
 	unnoted map[string]bool
+}
+
+// useRequests names the request scaffold in the probe. A scaffold that is off (a nil handler) stays
+// a nil interface: a nil *requests.Handler in `failing` would be non-nil, and the probe would panic
+// reading its failure.
+func (h *health) useRequests(rq *requests.Handler) {
+	if rq != nil {
+		h.requests = rq
+	}
 }
 
 // answersMissing is a home's FilterCheck's callback: whether its consumer
