@@ -5681,7 +5681,8 @@ an ask's thread (ADR-031 point 8). Points 1 to 9 of the decision, the answer to 
 
 1. **Who reads which threads.**
    - An operator only (RT-6.43 step 1): no one else holds a NATS credential of the
-     person path (RT-6.43 step 2).
+     person path that reads (RT-6.43 step 2); the send-only credential of RT-6.52 step 10a
+     reads nothing.
    - Only in a channel of `directory.Persons.Visible` for that person, read anew at every
      thread read, not only at the credential's renewal, so a trust record that ends or a
      membership that goes closes the read at once.
