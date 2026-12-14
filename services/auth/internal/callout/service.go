@@ -288,7 +288,6 @@ type Service struct {
 	nmu        sync.Mutex           // guards notices
 	notices    map[string]time.Time // notice key -> when it was published
 	persons    personHooks          // the console's path (person.go); unset: none issued
-	planb      planBHook            // plan B's switches (planb.go); unset: no record is written
 }
 
 // SetAnchors sets where anchors come from. nil (the default) takes the
@@ -363,7 +362,7 @@ const Subject = "$SYS.REQ.USER.AUTH"
 func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 	sub, err := nc.QueueSubscribe(Subject, "authd", func(m *nats.Msg) {
 		// Counted before the answer can be sent, so whoever waits after a
-		// login finds its request and what that leaves for later.
+		// login finds its request.
 		s.bg.add()
 		go func() {
 			defer s.bg.done()
@@ -384,12 +383,10 @@ func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 	}
 	<-ctx.Done()
 	err = sub.Drain()
-	// A plan B record still being written goes on for a moment (its own
-	// context ends in planBWriteTimeout); one that does not finish heals at
-	// the next credential.
+	// A request still in work ends within its own timeout.
 	select {
 	case <-s.bg.idle():
-	case <-time.After(planBWriteTimeout + time.Second):
+	case <-time.After(s.cfg.Timeout + time.Second):
 	}
 	return err
 }
@@ -408,13 +405,8 @@ func (s *Service) handle(ctx context.Context, m *nats.Msg) {
 	}
 	who := []any{"server_id", req.Server.ID, "client_host", req.ClientInformation.Host, "user_nkey", req.UserNkey}
 
-	serve := ctx
-	later := &afterAnswer{}
-	ctx, cancel := context.WithDeadline(context.WithValue(ctx, afterAnswerKey{}, later), deadline(now, s.cfg.Timeout, req.Expires))
+	ctx, cancel := context.WithDeadline(ctx, deadline(now, s.cfg.Timeout, req.Expires))
 	defer cancel()
-	// What may follow the answer (plan B's records) runs with its own short
-	// context once it is sent, whatever way handle ends.
-	defer later.run(serve, &s.bg)
 	userJWT, more, err := s.answer(ctx, req, now)
 	who = append(who, more...)
 
@@ -473,32 +465,7 @@ func ownFault(err error) bool {
 		errors.Is(err, token.ErrDirectory) || errors.Is(err, ErrTooManySends) || errors.Is(err, errSenderRefused)
 }
 
-type afterAnswerKey struct{}
-
-// planBWriteTimeout bounds the plan B records written after an answer.
-const planBWriteTimeout = 3 * time.Second
-
-// afterAnswer collects what authorize leaves until the answer is sent.
-type afterAnswer struct{ fns []func(context.Context) }
-
-func (a *afterAnswer) add(f func(context.Context)) { a.fns = append(a.fns, f) }
-
-// run starts each in the background with a context of its own, so the
-// credential waits for none of them.
-func (a *afterAnswer) run(parent context.Context, bg *background) {
-	for _, f := range a.fns {
-		bg.add()
-		go func() {
-			defer bg.done()
-			c, cancel := context.WithTimeout(context.WithoutCancel(parent), planBWriteTimeout)
-			defer cancel()
-			f(c)
-		}()
-	}
-}
-
-// background counts the requests in work and what they start after their
-// answer. Unlike a sync.WaitGroup it may be waited on while work is still
+// background counts the requests in work. Unlike a sync.WaitGroup it may be waited on while work is still
 // being added: a WaitGroup's Add from zero must not run beside a Wait, and
 // Serve's end does just that, as does whoever waits after a login.
 type background struct {
@@ -713,15 +680,6 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		if skipped != "" {
 			s.log.Info("auth callout", "event", "identity record kept", "sub", id.Subject, "reason", skipped)
 		}
-	}
-	// Plan B's record for hosts before 0.118.0 (RT-6.39 step 5): written
-	// beside the credential, never a reason to refuse it.
-	// With the answer's own deadline, handle runs it after the answer is
-	// sent; a direct caller gets it at once.
-	if later, ok := ctx.Value(afterAnswerKey{}).(*afterAnswer); ok {
-		later.add(func(c context.Context) { s.publishPlanB(c, agent, channels, now) })
-	} else {
-		s.publishPlanB(ctx, agent, channels, now)
 	}
 	return userJWT, who, nil
 }

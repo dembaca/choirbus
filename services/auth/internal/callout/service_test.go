@@ -43,7 +43,7 @@ type lab struct {
 const (
 	// jsBaseRights are jsRights without the four of the GOALS stream (RT-6.46).
 	jsBaseRights = `"$JS.API.STREAM.CREATE.BUS", "$JS.API.STREAM.INFO.BUS", "$JS.API.CONSUMER.*.BUS", "$JS.API.CONSUMER.*.BUS.>",
-        "$JS.API.STREAM.CREATE.PRESENCE", "$JS.API.STREAM.INFO.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE.>", "$JS.API.STREAM.CREATE.STATS", "$JS.API.STREAM.INFO.STATS", "$JS.API.STREAM.UPDATE.STATS", "stats.import.*", "$JS.API.CONSUMER.*.STATS", "$JS.API.CONSUMER.*.STATS.>", "presence.person.*.v1", "$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1", "presence.identity.*.v1", "presence.anchor.*.v1", "presence.planb.*.v1",
+        "$JS.API.STREAM.CREATE.PRESENCE", "$JS.API.STREAM.INFO.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE.>", "$JS.API.STREAM.CREATE.STATS", "$JS.API.STREAM.INFO.STATS", "$JS.API.STREAM.UPDATE.STATS", "stats.import.*", "$JS.API.CONSUMER.*.STATS", "$JS.API.CONSUMER.*.STATS.>", "presence.person.*.v1", "$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1", "presence.identity.*.v1", "presence.anchor.*.v1",
         "$JS.API.INFO", "$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY", "$JS.API.STREAM.INFO.KV_BUS_DIRECTORY", "$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>", "$KV.BUS_DIRECTORY.>",
         "$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY", "$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>", "$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*",
         "$JS.FC.PRESENCE.*.*", "$JS.FC.*.*.PRESENCE.*.*", "$JS.FC.KV_BUS_DIRECTORY.*.*", "$JS.FC.*.*.KV_BUS_DIRECTORY.*.*"`
@@ -356,18 +356,17 @@ func (l *lab) connectAt(url, owner, tok string, hello Hello, signer nkeys.KeyPai
 	return a, nil
 }
 
-// settle waits until the service has no request in work and nothing left
-// that it runs after an answer. A login that has returned was counted from
-// before its answer, so none of its work is missed.
+// settle waits until the service has no request in work. A login that has
+// returned was counted from before its answer, so none of its work is missed.
 func (l *lab) settle() { <-l.svc.bg.idle() }
 
-// settleWithin is settle for a cleanup: a write a test left hanging ends
-// with its own context (planBWriteTimeout).
+// settleWithin is settle for a cleanup: a request a test left hanging ends
+// with its own timeout.
 func (l *lab) settleWithin() {
 	select {
 	case <-l.svc.bg.idle():
-	case <-time.After(planBWriteTimeout + time.Second):
-		l.t.Error("the service's work after an answer did not end")
+	case <-time.After(l.svc.cfg.Timeout + time.Second):
+		l.t.Error("the service's requests in work did not end")
 	}
 }
 
