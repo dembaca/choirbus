@@ -1547,9 +1547,42 @@ Install by digest, as you deploy the images.
   NATS, and sets `CB_AUTH_CONSOLE_METRICS` on the login service.
 - **Probes.** The bridge has a readiness probe only: its `/healthz` answers 503 while any one
   home is stuck, and a restart would not mend it. The console's liveness is `/livez`.
-- **Not yet in the chart:** network rules by pod label, certificates by cert-manager, the
-  check after the install (`helm test`) and a CI job; the deployment view's network rules
-  stay yours until then.
+- **Not yet in the chart:** network rules by pod label, the check after the install
+  (`helm test`) and a CI job; the deployment view's network rules stay yours until then.
+  (Certificates by cert-manager are in the chart, see below.)
+
+### Certificates by cert-manager (optional)
+
+Instead of Secrets you made, `nats.tls.certManager.enabled` and
+`auth.admin.certManager.enabled` make the chart render a cert-manager `Certificate` (cert-manager
+must be in the cluster; name your `issuerRef` and the host names agents and people use in
+`dnsNames`, beside the Service's own). The Secret it makes replaces `nats.tls.secretName` and the
+admin API's certificate and key, and its `ca.crt` is the console's `directoryCa` unless you set one.
+Hosts pin your CA with `CB_NATS_CA_FILE`: with cert-manager that is the issuer's CA.
+
+**Renewal.** The bundled NATS reloads its configuration and the certificate without a restart
+while the reloader runs (the reloader watches both files; without it the pod restarts only on a
+configuration change, not on a renewed certificate, so restart it yourself). The login service
+reads the admin API's certificate at its start only: after a renewal, restart it
+(`kubectl rollout restart deployment/<release>-auth`); the chart does not do it for you.
+
+### A lab or a pre-release installation
+
+A release's images exist only from its signed tag. To try a release branch, install the chart
+from the repository's directory and name the images of the builds on `main`: the digests are in
+each build's job summary, or `docker buildx imagetools inspect ghcr.io/dembaca/choirbus-auth:main`
+(`choirbus-bridge`, `choirbus-console` alike):
+
+```bash
+helm install choirbus ./deploy/helm/choirbus -f lab-values.yaml \
+  --set auth.image.digest=sha256:<auth> --set bridge.image.digest=sha256:<bridge> \
+  --set console.image.digest=sha256:<console> \
+  --set 'imagePullSecrets[0].name=ghcr-pull'
+```
+
+The images of `main` carry `ci-<short sha>` as their version, not the release's; the pull secret
+is a Secret of type `kubernetes.io/dockerconfigjson` for GHCR until the owner makes the packages
+public. The lab's values set `secretMounts.initImage` and `nats.reloader.image` like any other.
 
 ### What you still do by hand
 

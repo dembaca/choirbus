@@ -505,6 +505,54 @@ def test_console_extra_env_digest_marker_and_default_nats():
     assert env["CB_CONSOLE_NATS_URL"] == "tls://t-nats:4222"
 
 
+# --- certificates by cert-manager (optional) ---------------------------------------------
+
+CM_NATS = ["--set", "nats.tls.certManager.enabled=true", "--set", "nats.tls.certManager.issuerRef.name=ca",
+           "--set", "nats.tls.secretName="]
+ADMIN = ["--set", "auth.admin.enabled=true", "--set", "auth.directoryAdminGroup=admins",
+         "--set", "auth.admin.certManager.enabled=true", "--set", "auth.admin.certManager.issuerRef.name=ca"]
+
+
+def certificates(docs):
+    return {d["metadata"]["name"]: d for d in docs if d["kind"] == "Certificate"}
+
+
+def test_no_certificate_without_cert_manager():
+    assert not certificates(render())
+
+
+def test_nats_certificate_is_the_secret_the_pod_mounts():
+    docs = render(*CM_NATS)
+    certs = certificates(docs)
+    cert = certs["t-nats-tls"]
+    assert cert["spec"]["secretName"] == "t-nats-tls"
+    assert "t-nats.default.svc" in cert["spec"]["dnsNames"]
+    vols = of_kind(docs, "StatefulSet", "nats")["spec"]["template"]["spec"]["volumes"]
+    assert {v["name"]: v for v in vols}["tls"]["secret"]["secretName"] == "t-nats-tls"
+
+
+def test_cert_manager_needs_an_issuer():
+    err = fails("--set", "nats.tls.certManager.enabled=true", "--set", "nats.tls.secretName=")
+    assert "issuerRef.name" in err
+
+
+def test_the_reloader_watches_the_certificate_too():
+    c = of_kind(render(*CM_NATS), "StatefulSet", "nats")["spec"]["template"]["spec"]["containers"][1]
+    assert c["args"].count("-config") == 3 and "/etc/nats/tls/tls.crt" in c["args"]
+    assert {"name": "tls", "mountPath": "/etc/nats/tls", "readOnly": True} in c["volumeMounts"]
+
+
+def test_admin_certificate_feeds_the_login_service_and_the_console_ca():
+    docs = render(*ADMIN, "--set", "networkPolicy.adminFrom=null", *CONSOLE,
+                  "--set", "console.directoryApi=https://t-auth:8443")
+    assert "t-auth-admin-tls" in certificates(docs)
+    projected = of_kind(docs, "Deployment", "auth")["spec"]["template"]["spec"]["volumes"][0]["projected"]["sources"]
+    secrets = {(s["secret"]["name"], s["secret"]["items"][0]["key"]) for s in projected}
+    assert ("t-auth-admin-tls", "tls.crt") in secrets and ("t-auth-admin-tls", "tls.key") in secrets
+    console = of_kind(docs, "Deployment", "console")["spec"]["template"]["spec"]["volumes"][1]["projected"]["sources"]
+    assert {(s["secret"]["name"], s["secret"]["items"][0]["key"]) for s in console} >= {("t-auth-admin-tls", "ca.crt")}
+
+
 def test_the_init_image_must_be_pinned_by_digest():
     err = fails("--set", "secretMounts.initImage=busybox:latest")
     assert "secretMounts.initImage" in err and "pinned by digest" in err

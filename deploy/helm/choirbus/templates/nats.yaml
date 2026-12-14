@@ -90,13 +90,15 @@ spec:
         {{- if $reloader }}
         - name: reloader
           image: {{ $reloader | quote }}
-          args: ["-pid", "/var/run/nats/nats.pid", "-config", "/etc/nats-config/nats-server.conf"]
+          # Watches the configuration and the certificate: a renewal reloads the server.
+          args: ["-pid", "/var/run/nats/nats.pid", "-config", "/etc/nats-config/nats-server.conf", "-config", "/etc/nats/tls/{{ $n.tls.certKey }}", "-config", "/etc/nats/tls/{{ $n.tls.keyKey }}"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: config, mountPath: /etc/nats-config, readOnly: true}
+            - {name: tls, mountPath: /etc/nats/tls, readOnly: true}
             - {name: run, mountPath: /var/run/nats}
         {{- end }}
       volumes:
@@ -104,7 +106,7 @@ spec:
           configMap: {name: {{ $name }}}
         - name: tls
           secret:
-            secretName: {{ required "nats.tls.secretName: an existing Secret with the server's certificate and key" $n.tls.secretName | quote }}
+            secretName: {{ if $n.tls.certManager.enabled }}{{ printf "%s-tls" $name | quote }}{{ else }}{{ required "nats.tls.secretName: an existing Secret with the server's certificate and key (or nats.tls.certManager.enabled)" $n.tls.secretName | quote }}{{ end }}
             defaultMode: 0440
         - name: run
           emptyDir: {}

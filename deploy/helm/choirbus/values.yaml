@@ -61,6 +61,13 @@ auth:
     port: 8443
     tlsCert: {}
     tlsKey: {}
+    # Or a cert-manager Certificate (the Secret it makes is tlsCert and tlsKey, and its
+    # ca.crt is the console's directoryCa unless that is set). The login service reads
+    # the certificate at its start: a renewal needs a restart of it.
+    certManager:
+      enabled: false
+      issuerRef: {name: "", kind: Issuer, group: cert-manager.io}
+      dnsNames: []
 
   # A setting the chart does not model. A name the chart owns is refused (ADR-033, point 10).
   extraEnv: {}
@@ -89,6 +96,13 @@ nats:
     secretName: ""
     certKey: tls.crt
     keyKey: tls.key
+    # A cert-manager Certificate the chart renders (needs cert-manager in the cluster); the
+    # Secret it makes is used in place of secretName. dnsNames: the host names agents use,
+    # beside the Service's own.
+    certManager:
+      enabled: false
+      issuerRef: {name: "", kind: Issuer, group: cert-manager.io}
+      dnsNames: []
   storage:
     size: 10Gi
     storageClassName: ""
