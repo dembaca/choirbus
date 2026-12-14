@@ -315,9 +315,9 @@ def test_reset_needs_the_typed_yes_from_the_terminal(folder: Path) -> None:
     assert code == 0 and "Removed" in out and not trust.pinned()
 
 
-def test_init_is_not_active_and_writes_nothing(folder: Path) -> None:
+def test_init_without_a_join_file_says_so_and_writes_nothing(folder: Path) -> None:
     code, out, _ = _run(["init"])
-    assert code == 2 and "not active yet" in out and not list(folder.iterdir())
+    assert code == 1 and "choirbus join" in out and not list(folder.iterdir())
 
 
 def test_the_command_never_runs_inside_the_sandbox(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
