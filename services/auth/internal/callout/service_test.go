@@ -238,7 +238,7 @@ authorization {
 	// #1002: a login here may take up to the service's timeout (2.8 s in some labs, for
 	// -race), past the server's first PING to a client (2 to 2.4 s after its CONNECT),
 	// which nats.go would read in place of its PONG. The first PING waits for the ping
-	// interval instead (TestALoginSlowerThanTheFirstPingStillConnectsInTheLab).
+	// interval instead (TestTheLabServerSendsNoShortFirstPing).
 	opts.DisableShortFirstPing = true
 	srv, err := server.NewServer(opts)
 	if err != nil {
