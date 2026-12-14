@@ -56,8 +56,7 @@ record that cannot be read. The upgrade order that avoids it is in the
   the attestation
   (`presence.attest.<agent>.v1`, `natsbus.decode_attestation`), the channel record
   (`presence.directory.<agent>.v1`, `decode_channel_record_full`), the account
-  record (`presence.account.mattermost.<account>`, `decode_account`), the plan B
-  switches (`presence.planb.<channel>.v1`, `decode_planb`) and the notices
+  record (`presence.account.mattermost.<account>`, `decode_account`) and the notices
   (`presence.notice.<owner anchor>.<verdict>.v1`, `decode_notice`). The login
   service writes them, not the bridge.
 - **A request answer's result per kind** (a history read, a file, a goal): the

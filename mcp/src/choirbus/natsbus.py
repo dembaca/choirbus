@@ -95,7 +95,6 @@ OPEN_SYNC_SEC = 10
 # At most one reconnect per flush timeout within this interval: a server that answers
 # every agent slowly must not make every agent reconnect at once.
 FLUSH_RECONNECT_SEC = 30.0
-PLANB_STALE_SEC = 7200.0  # a plan B record older than two republish periods (callout.PlanBRepublish, 1 h) counts as off
 MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presence are gone
 MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the stream keeps 24 h)
 MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
@@ -1870,26 +1869,6 @@ def decode_goal(data: bytes) -> dict[str, Any]:
     return rec
 
 
-def decode_planb(data: bytes, channel: str) -> frozenset[int]:
-    """Strict: the login service's v1 record of the plan B pieces switched on for `channel`."""
-    obj = _obj(data)
-    _exact(obj, {"v", "channel", "pieces"})
-    if _int(obj, "v") != 1:
-        raise MessageError("not a v1 record")
-    if obj["channel"] != channel:
-        raise MessageError("record of another channel")
-    pieces = obj["pieces"]
-    if not isinstance(pieces, list) or len(pieces) > MAX_PIECE:
-        raise MessageError("pieces is not a short list")
-    for n in pieces:
-        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_PIECE:
-            raise MessageError("a piece is not a plan B piece")
-    out = frozenset(pieces)
-    if len(out) != len(pieces):
-        raise MessageError("a piece twice")
-    return out
-
-
 # --- JetStream metadata and gaps -----------------------------------------------------
 
 @dataclass(frozen=True)
@@ -2520,13 +2499,9 @@ class NatsBus:
         # when a later signal has none or the signal runs out: the copies made stay in the channel
         self._bridge_prefix: dict[str, str] = {}
         self._bridge_pieces: dict[str, frozenset[int]] = {}  # channel -> plan B pieces its signal names
-        # channel -> (stream sequence, server time, pieces) of the plan B switches (RT-6.39 step 5)
-        self._planb: dict[str, tuple[int, float, frozenset[int]]] = {}
         # home -> (stream sequence, server time, record) of the goal records (RT-6.46), as the
         # goals consumer delivers them: last per subject, so a new session reads the current one
         self._goal: dict[str, tuple[int, float, dict[str, Any]]] = {}
-        # the map before the presence consumer was made anew: read while the replay runs (#244)
-        self._planb_prev: dict[str, tuple[int, float, frozenset[int]]] = {}
         # RT-6.39 step 6: the channel record of this credential (stream sequence, server time,
         # channel -> Mattermost id); None until one was read.
         self._chan_record: tuple[int, float, dict[str, str]] | None = None
@@ -4172,12 +4147,6 @@ class NatsBus:
             self._last_gap_reconnect = time.monotonic()
             self._wake.set()
 
-    def planb_held(self, channel: str) -> frozenset[int]:
-        """The pieces of the plan B record this bus holds for `channel`, stale or not (plan B
-        piece 10, RT-6.13 step 7): a piece in a record that went stale is not known off."""
-        got = self._planb.get(channel) or self._planb_prev.get(channel)
-        return got[2] if got is not None else frozenset()
-
     async def _on_presence_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, PRESENCE_STREAM, f"{self.name}_presence")
         if ack is None:
@@ -4191,17 +4160,11 @@ class NatsBus:
             self._claims.clear()
             self._claim_at.clear()
             self._claim_flags.clear()
-            # the consumer delivers the last record per subject again: until it has, the old
-            # records stay readable, or every piece would flap to Mattermost (#244)
-            # (a second recreation before the replay is complete keeps what the first left)
-            self._planb_prev = {**self._planb_prev, **self._planb}
-            self._planb = {}
             self._synced = False  # until a delivery with pending 0: the replay is not read yet
         self._presence_cseq = ack.consumer_seq
         if ack.pending == 0:
             self._synced = True
             self._presence_read = True
-            self._planb_prev = {}  # the replay is complete: a channel without a record reads off
         t = msg.subject.split(".")
         p = self._s.presence
         try:
@@ -4275,16 +4238,6 @@ class NatsBus:
                         log.warning("nats bus: a bridge signal that does not decode (seq %d): people on "
                                     "Mattermost", ack.stream_seq)
                     self._bridge_signal[t[2]] = (ack.stream_seq, ack.time, exp)
-            elif len(t) == 4 and t[0] == p and t[1] == "planb" and t[3] == "v1" and CHANNEL_RE.fullmatch(t[2]):
-                seq0, at0, _pb = self._planb.get(t[2], (0, 0.0, frozenset()))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    try:
-                        pieces = decode_planb(msg.data, t[2])
-                    except MessageError:
-                        pieces = frozenset()
-                        log.warning("nats bus: a plan B record that does not decode (seq %d): its pieces off",
-                                    ack.stream_seq)
-                    self._planb[t[2]] = (ack.stream_seq, ack.time, pieces)
             elif len(t) == 4 and t[0] == p and t[1] in ("directory", "homestate") and t[2] == self.name \
                     and t[3] == "v1":
                 self._on_own_record(t[1], msg.data, ack)

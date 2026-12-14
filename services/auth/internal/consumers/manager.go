@@ -418,8 +418,7 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 				filters: []string{m.cfg.Bus + ".hu." + ch + ".*", m.cfg.Bus + ".ans." + ch + ".*",
 					m.cfg.Bus + ".remark." + ch + ".*"}}) // a person's remark in an ask's thread (#770, ADR-031 point 3)
 		filters = append(filters, m.cfg.Presence+".crown."+ch+".*", m.cfg.Presence+".member."+ch+".*",
-			m.cfg.Presence+".bridge."+ch+".v1", // whether the bridge carries the channel's people
-			m.cfg.Presence+".planb."+ch+".v1")  // the plan B pieces switched on there (RT-6.39 step 5)
+			m.cfg.Presence+".bridge."+ch+".v1") // whether the bridge carries the channel's people
 	}
 	// the agent's own channel record: the chat's ids of its channels (RT-6.39 step 6), and
 	// beside it why an asked-for home was not granted, when it is halted or retired (RT-6.50

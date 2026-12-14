@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -108,6 +109,9 @@ type handler struct {
 func New(cfg Config, verifier Verifier, store *directory.Store) (http.Handler, error) {
 	if strings.Trim(cfg.AdminGroup, "/ ") == "" {
 		return nil, errors.New("admin: the admin group must be set")
+	}
+	if err := token.CheckGroup(cfg.AdminGroup); err != nil {
+		return nil, fmt.Errorf("admin: the admin group: %w", err)
 	}
 	if strings.Trim(cfg.MemberGroup, "/ ") == "" {
 		return nil, errors.New("admin: the bus's member group must be set")
@@ -390,8 +394,7 @@ func (h *handler) enrol(ctx context.Context, id token.Identity) (string, error) 
 }
 
 func (h *handler) isAdmin(id token.Identity) bool {
-	want := strings.TrimPrefix(h.cfg.AdminGroup, "/")
-	return slices.ContainsFunc(id.Groups, func(g string) bool { return strings.TrimPrefix(g, "/") == want })
+	return token.InGroup(id.Groups, h.cfg.AdminGroup) // the approvers' rule (#376)
 }
 
 // decode reads the JSON body strictly; it answers and returns false on error.
