@@ -133,7 +133,6 @@ func TestTheBridgePermissionsArePinned(t *testing.T) {
 	for _, want := range []string{"bus.hu.dev.*", "presence.bridge.dev.v1", "goals.dev.v1",
 		"$JS.ACK.BUS.bridge_dev.>", "$JS.API.CONSUMER.INFO.BUS.bridge_dev",
 		"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1",
-		"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1",
 		"$KV.BUS_BRIDGE.>", "$KV.BUS_BRIDGE_SEEN.>",
 		"bridge.members.mattermost.*", "bridge.chatid.mattermost.*", "deliver.*.req.*"} {
 		if !slices.Contains(p.Pub.Allow, want) {
@@ -182,7 +181,6 @@ func TestTheBridgePermissionsArePinned(t *testing.T) {
 		if strings.HasPrefix(r, "$JS.API.CONSUMER.CREATE") && !slices.Contains([]string{
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*",
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_identity.presence.identity.*.v1",
-			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1",
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_members.presence.member.*.*",
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1",
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1"}, r) {

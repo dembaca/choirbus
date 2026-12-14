@@ -4114,11 +4114,6 @@ async def _permission_request(params: dict[str, Any]) -> None:
         if port is not None and port.piece10():
             await _permission_over_nats(port, params, rid, tool)
             return
-        if port is not None and port.permission_undecided():
-            # RT-6.13 step 7: a switch that cannot be told off keeps the terminal, never Mattermost.
-            log.info("permission prompt %s stays in the terminal: plan B's switch is not read", rid)
-            permission.note("not relayed", rid, tool, "plan B switch not read")
-            return
         # No NATS side to relay it (or the bridge's piece 10 is off): the terminal stays, never
         # Mattermost (RT-6.13 step 7, ADR-032: no session has a bot to DM with).
         log.info("permission prompt %s stays in the terminal: no relay over NATS", rid)

@@ -301,8 +301,8 @@ target of 30 s. The run exits 1 when any hard stop was not taken over within `--
 
 `coord-run --no-bot` runs the same stops with sessions that have no Mattermost bot (plan B
 piece 14, RT-6.18 step 13): no token, no registrar, and the admin writes what the login
-service writes for a fully switched home (`Admin.play_planb`, again every 600 s): the
-home's plan B record with pieces 1 to 13, each agent's channel record and its attestation
+service writes for a fully switched home (`Admin.play_planb`, again every 600 s): each
+agent's channel record and its attestation (no plan B record since 0.123.0, #1023)
 (with piece 4 on, a claimant without one does not stand, and every session would see only
 itself as the holder). Each session's `session_start` decides no bot from those records
 (`CB_PLANB_TEST` would not do, the decision ignores it), and its crown log is keyed by its

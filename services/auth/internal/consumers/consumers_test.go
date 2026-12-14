@@ -423,9 +423,9 @@ func TestNoAgentConsumerDeliversAnAskRecord(t *testing.T) {
 	}
 }
 
-// RT-6.39 step 5: an agent's presence consumer delivers the plan B record of
-// each of its channels and of no other channel.
-func TestAnAgentReadsThePlanBRecordsOfItsOwnChannelsOnly(t *testing.T) {
+// RT-6.39 step 5, #1023: since 0.123.0 an agent's presence consumer delivers no
+// plan B record, of its own channels or any other (none is written since 0.122.0).
+func TestAnAgentReadsNoPlanBRecord(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	gets := func(s string) bool {
 		for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true) {
@@ -437,8 +437,8 @@ func TestAnAgentReadsThePlanBRecordsOfItsOwnChannelsOnly(t *testing.T) {
 		}
 		return false
 	}
-	for s, want := range map[string]bool{"presence.planb.home.v1": true, "presence.planb.ga.v1": true,
-		"presence.planb.secret.v1": false, "presence.planb.home.v2": false} {
+	for s, want := range map[string]bool{"presence.planb.home.v1": false, "presence.planb.ga.v1": false,
+		"presence.planb.secret.v1": false, "presence.bridge.home.v1": true} {
 		if got := gets(s); got != want {
 			t.Errorf("%s: delivered %v, want %v", s, got, want)
 		}

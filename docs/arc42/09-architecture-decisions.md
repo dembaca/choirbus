@@ -2981,8 +2981,8 @@ decided against it (Context).
    the acceptance stays a reported number, `takeover_p95`. `coord-run --no-bot` runs the same
    stops with sessions that hold no Mattermost token (RT-6.18 step 13), `--mixed`
    with every other session holding its bot. Every run, the delivery runs
-   included, writes what the login service would (the plan B record with every
-   piece, the channel records and the attestations): since 0.118.0 a session
+   included, writes what the login service would (the channel records and the
+   attestations; the plan B record no longer since 0.123.0, #1023): since 0.118.0 a session
    takes its channel ids from the channel record alone (ADR-032 point 1). The rig
    also answers every request to the bridge at once with an error (it plays no bridge for
    requests), so a session falls back at once instead of waiting out a request's timeout.
