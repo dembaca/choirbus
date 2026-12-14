@@ -420,12 +420,13 @@ export function presenceQueue(send: (state: string) => Promise<unknown>): (state
 // The MCP server's Python environment (RT-6.20 step 1, RT-6.27 step 1): uv
 // keeps a project's in <project>/.venv, which a read-only tree refuses (a
 // corral read grant on a checkout, or the host copy), so it goes into
-// the user's cache, one per tree (by its real path: one per release of the
+// the user's cache (`choirbus`, as `mm-agent-bus` was named before 0.123.0 and nothing reads that
+// folder now), one per tree (by its real path: one per release of the
 // host copy). The tree stays untouched: with --locked uv only reads uv.lock,
 // and the project goes in as an editable install that points at its sources.
 export function venvDir(env: Env, root: string): string {
   const cache = env.XDG_CACHE_HOME || join(env.HOME || homedir(), ".cache")
-  return join(cache, "mm-agent-bus", `venv-${sha16(real(root) || root)}`)
+  return join(cache, "choirbus", `venv-${sha16(real(root) || root)}`)
 }
 
 // Package mode (ADR-015 point 3; RT-6.20 step 1, RT-6.27 step 1): the package's
@@ -491,7 +492,7 @@ export function readPackage(dir: string): Pkg | string | null {
 export function packageVenv(env: Env, commit: string): string {
   const abs = (p: string | undefined) => (p && isAbsolute(p) ? p : "")
   const cache = abs(env.XDG_CACHE_HOME) || join(abs(env.HOME) || homedir(), ".cache")
-  return join(cache, "ai-agent-bus", "venvs", commit)
+  return join(cache, "choirbus", "venvs", commit)
 }
 
 // The UV_* variables a uv call of the package keeps, the same set as start.py's

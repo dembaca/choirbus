@@ -155,7 +155,7 @@
   "services/auth/internal/notices/notices.go::checkBucket": [17],
   "services/auth/internal/notices/notices.go::keep": [18],
   "services/auth/internal/token/config.go::withDefaults": [17],
-  "services/bridge/cmd/bridged/main.go::run": [32],
+  "services/bridge/cmd/bridged/main.go::run": [24],
   "services/bridge/internal/agentbots/agentbots.go::client": [31],
   "services/bridge/internal/agentbots/agentbots.go::setUp": [23],
   "services/bridge/internal/config/config.go::Load": [51],
