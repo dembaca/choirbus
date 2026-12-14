@@ -5,6 +5,8 @@ before 0.5.0 are described in the git history.
 
 ## 0.120.0
 
+Needs: the login service 0.120.0 with its nats trust rights before the hosts on 0.120.0 that pin keys.
+
 ### Added
 
 - **The Agents page lists an agent that visits a channel under that channel too, with a guest mark** (the owner's request and choice, ask n1:ai-agent-bus-dev:18966; RT-6.43 step 11): in the home grouping each agent stays under its home and now also shows under every channel it is a guest of (`guests` of a group of `GET /v1/groups`), after that channel's own agents, with a door-and-arrow icon (`GuestIcon`, "guest, home ~y"). A group's counts stay its home's agents, a guest holds no crown there, a channel with guests never folds into the quiet row, a search finds a guest under the channel it visits, and the other groupings and the graph are unchanged.
