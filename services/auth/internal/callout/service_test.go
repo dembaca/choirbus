@@ -52,8 +52,10 @@ const (
 	jsAskCardsRights = `"$JS.API.STREAM.CREATE.ASKCARDS", "$JS.API.STREAM.INFO.ASKCARDS", "$JS.API.CONSUMER.*.ASKCARDS", "$JS.API.CONSUMER.*.ASKCARDS.>"`
 	// jsBridgeRights are the four of the bridge's two buckets (0.120.0).
 	jsBridgeRights = `"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE", "$JS.API.STREAM.CREATE.KV_BUS_BRIDGE_SEEN", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN"`
-	jsRights       = jsBaseRights + ", " + jsGoalsRights + ", " + jsAskCardsRights + ", " + jsBridgeRights
-	jsNoticeRights = `"$JS.API.STREAM.CREATE.KV_BUS_NOTICES", "$JS.API.STREAM.INFO.KV_BUS_NOTICES", "$JS.API.DIRECT.GET.KV_BUS_NOTICES.>",
+	// jsPromptsRights are the four of the PROMPTS stream (console permission prompts).
+	jsPromptsRights = `"$JS.API.STREAM.CREATE.PROMPTS", "$JS.API.STREAM.INFO.PROMPTS", "$JS.API.CONSUMER.*.PROMPTS", "$JS.API.CONSUMER.*.PROMPTS.>"`
+	jsRights        = jsBaseRights + ", " + jsGoalsRights + ", " + jsAskCardsRights + ", " + jsPromptsRights + ", " + jsBridgeRights
+	jsNoticeRights  = `"$JS.API.STREAM.CREATE.KV_BUS_NOTICES", "$JS.API.STREAM.INFO.KV_BUS_NOTICES", "$JS.API.DIRECT.GET.KV_BUS_NOTICES.>",
         "$KV.BUS_NOTICES.>", "$JS.API.CONSUMER.*.KV_BUS_NOTICES", "$JS.API.CONSUMER.*.KV_BUS_NOTICES.>", "$JS.FC.KV_BUS_NOTICES.*.*", "$JS.FC.*.*.KV_BUS_NOTICES.*.*"`
 	jsNoticeSubscribe = `"_INBOX.>", "notice.confirm.*.*"`
 )

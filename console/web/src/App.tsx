@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type {
-  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, TheftNotice,
+  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, PermissionPrompt, TheftNotice,
 } from "./api/types"
 import { AGENT_STATES } from "./api/types"
 import { SignedOutError, Unavailable, signedOutState, startLogin, watchSignedOut } from "./api/http"
@@ -9,11 +9,12 @@ import { Footer } from "./ui/Footer"
 import { AgentList } from "./ui/AgentList"
 import { Asks } from "./ui/Asks"
 import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
+import { PermissionPrompts, openPrompts } from "./ui/PermissionPrompts"
 import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
-import { GraphStrip, graphPatch, listedMark } from "./ui/GraphStrip"
+import { GraphStrip, graphHeightPatch, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
 import { Progress } from "./ui/Progress"
 import { Homes } from "./ui/Homes"
@@ -101,6 +102,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const [asks, setAsks] = useState<Ask[]>([])
   // The theft notices about the operator's own login key (RT-6.34), read with the asks.
   const [notices, setNotices] = useState<TheftNotice[]>([])
+  // The permission prompts of the operator's own agents, read only (RT-6.43)
+  const [prompts, setPrompts] = useState<PermissionPrompt[]>([])
   /** The fleet stream's first snapshot came: the cards are the whole fleet. */
   const [fleetSeen, setFleetSeen] = useState(false)
   const [me, setMe] = useState<Operator | null>(initialMe)
@@ -207,6 +210,12 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     } catch { /* none shown until the next read; an older server has no /v1/notices */ }
   }, [api])
   usePolled(readsOn, loadNotices, 30_000)
+  const loadPrompts = useCallback(async () => {
+    try {
+      setPrompts(await api.prompts())
+    } catch { /* none shown until the next read; an older server has no /v1/prompts */ }
+  }, [api])
+  usePolled(readsOn, loadPrompts, 30_000)
   // The owner's "Seen" (RT-6.34): taken off the list at once, then read again; a refusal is
   // said and the next read shows the notice again.
   const seeNotice = useCallback(async (id: string) => {
@@ -401,8 +410,10 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     return () => { window.removeEventListener("keydown", key) }
   }, [detail, agent, view, closeDetail, go])
 
-  const open = asks.filter(isOpen).length
-  const forMe = asks.filter((a) => a.forMe && isOpen(a)).length
+  // the permission prompts count beside the asks: they wait on the operator too
+  const waitingPrompts = openPrompts(prompts).length
+  const open = asks.filter(isOpen).length + waitingPrompts
+  const forMe = asks.filter((a) => a.forMe && isOpen(a)).length + waitingPrompts
   const warnings = openNotices(notices).length
 
   return (
@@ -440,13 +451,14 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 {/* #353: the graph of the list's scope and search, folded at
                     start; its libraries load when it unfolds */}
                 <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
+                  height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
                   selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
-              notices={<Notices notices={notices} onSeen={seeNotice} />}
+              notices={<><Notices notices={notices} onSeen={seeNotice} /><PermissionPrompts prompts={prompts} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
               prefs={prefs} onPrefs={setPrefs} />}

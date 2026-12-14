@@ -5,6 +5,18 @@ before 0.5.0 are described in the git history.
 
 ## 0.120.0
 
+### Added
+
+- **The permission prompts in the console, read only** (ADR-015's amendment, the owner's choice of 2026-12-13): the
+  Asks page shows the tool permission prompts the bridge relayed as DMs to the operator, for the operator's own agents
+  (agent, home, the DM's text cut to 500 characters, age, `open`, `answered` or `expired`, "answer in the DM or the
+  terminal"), and the Asks number counts the open ones. Nothing is answered in the console. The bridge writes one
+  record per agent on `<prompt>.<owner token>.<agent>` (`CB_BRIDGE_PROMPTS_PREFIX`, default `prompt`; its fixed rights
+  gain exactly that publish right), the login service makes the memory stream `PROMPTS` (35 minutes, 4 MiB,
+  `CB_AUTH_PROMPTS_PREFIX`) and a consumer for each console login on that login's own anchor only. A NATS server of
+  your own needs the four `PROMPTS` rights for the login service's JetStream user from `nats-server.example.conf`;
+  without them the console shows no prompts and nothing else changes. No code on the hosts, no `Needs:` line for them.
+
 ### Changed
 
 - **The console's Asks page has a filter (0.120.0).** **Show** open (the default), answered or all, remembered per
@@ -12,6 +24,8 @@ before 0.5.0 are described in the git history.
   whatever the filter says. Until now the page showed an ask until its agent ended it, answered ones among the open.
 
 - The console's agent detail drawer follows the DG-i canvas: a white drawer of at most 620 px with a header row ("Agent · for <person>") and a bordered close button, the sections tinted on it, Today and Session side by side, the HELLO thread's chips in a 44/80 px grid. Look only; the content, the links and the keys are unchanged.
+
+- The console's graph strip on the Agents page fills the window down to its bottom when unfolded, and its height can be changed with a handle under the graph (a drag, the arrow and Page keys, Home and End for the smallest and tallest, a double click or Escape to fill the window again); the height is remembered per person (RT-6.43 step 12).
 
 - **The login service makes the bridge's buckets and its presence consumer (0.120.0).** At its start it makes
   `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` and the consumer `bridge_presence` on PRESENCE when they are missing, with the

@@ -21,6 +21,7 @@ import (
 //	bot record        <presence>.bot.<agent>.v1              (the bridge's alone, RT-6.44 step 3: no agent may publish it)
 //	stats line        <stats>.<sender>                       (a part of its STATS line, stream STATS; RT-6.43)
 //	goal record       <goals>.<home>.v1                       (its home's, stream GOALS, read only; RT-6.46)
+//	prompt record     (none: only the bridge publishes <prompt>.<owner>.<agent>; no agent or person reads or writes under <prompt>.>)
 //	ask card          <askcards>.<home>.<sender>.<ask seq>    (its open asks' full cards, only in its home, stream ASKCARDS; #667, RT-6.43)
 //	request           <req>.<kind>.<agent>                    (history, file or header; never kept; ADR-014 phase 5)
 //	console answer    <prefix>.ans.<home>.<anchor>            (a person's answer to an ask, issue 285: no agent may publish it)
@@ -65,6 +66,12 @@ type Subjects struct {
 	// alone, and reads none; the console reads them through a person's
 	// askcards consumer.
 	AskCards string
+	// Prompts is the permission prompts' subject prefix (CB_AUTH_PROMPTS_PREFIX,
+	// console permission prompts, ADR-015 amendment), a setting like Prefix.
+	// Only the bridge publishes <prompt>.<owner>.<agent> (bridgePermissions);
+	// no agent or person credential may publish or subscribe under it, and a
+	// person reads it through its own prompts consumer's deliver subject.
+	Prompts string
 }
 
 // token is a NATS subject token the bus uses: no wildcards, no dots, no
