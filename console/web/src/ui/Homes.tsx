@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import type { AgentCard, AgentsBy, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
+import { TrustSection } from "./Trust"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
@@ -666,6 +667,7 @@ function HomesPage({ api, me, cards, onAddAgent }: {
               </HomeRow>
             ))}
           </YourHomes>
+          <TrustSection api={api} me={me} cards={cards} data={data} />
           {data?.member && <MemberHomes member={data.member} names={data.names} />}
           {!operator && !mineGone && <MyAgents agents={mine} />}
           <p className="homes-note">{ROOM_TEXT}</p>

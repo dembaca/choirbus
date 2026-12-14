@@ -9,7 +9,7 @@
 // relative to that name).
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, HomesAnswer, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, HomesAnswer, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent,
@@ -590,7 +590,7 @@ export function mockApi(): ConsoleApi {
         // no image build behind the mock: the footer says n/a
         build: { version: null, revision: null },
         // a login of just now: the answer buttons show for 10 minutes, then "Log in again"
-        loginFreshUntil: Date.now() + 10 * 60_000, freshLogin: "/login?fresh=1",
+        loginFreshUntil: Date.now() + 10 * 60_000, freshLogin: "/login?fresh=1", anchor: "dion",
       })
     },
     watchFleet(onEvent: (event: FleetEvent) => void,
@@ -724,6 +724,9 @@ export function mockApi(): ConsoleApi {
       })
     },
     homesAct(_body: HomeAct): Promise<void> {
+      return Promise.resolve()
+    },
+    trustSend(_body: TrustSend): Promise<void> {
       return Promise.resolve()
     },
   }

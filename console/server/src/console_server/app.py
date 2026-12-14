@@ -104,13 +104,21 @@ API_HEADERS = (("Cache-Control", "no-store"),
 STATIC_HEADERS = (("X-Content-Type-Options", "nosniff"),
                   ("Referrer-Policy", "same-origin"),
                   ("Content-Security-Policy",
-                   "default-src 'self'; img-src 'self' data:;"
-                   " font-src 'self' data:; base-uri 'none';"
+                   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval';"
+                   " img-src 'self' data:; font-src 'self' data:; base-uri 'none';"
                    " frame-ancestors 'none'"))
+# `wasm-unsafe-eval` is for the one WebAssembly module of the Manage page (Argon2id, hash-wasm):
+# it compiles that module and allows no eval and no inline or foreign script (RT-6.52)
 # #182: Vite's hashed files never change under their name; the rest
 # (index.html, the fallback, the favicon) is revalidated on each load
 CACHE_HASHED = (("Cache-Control", "public, max-age=31536000, immutable"),)
 CACHE_REVALIDATE = (("Cache-Control", "no-cache"),)
+
+
+def _anchor_field(view: View) -> dict[str, str]:
+    """`/v1/me`'s `anchor`: the login's own record's, left out until it arrived."""
+    anchor = view.anchor()
+    return {"anchor": anchor} if anchor else {}
 
 
 class Console:
@@ -872,6 +880,9 @@ class Console:
                  # tab is designed, ask n1:ai-agent-bus-dev:12489); else the Manage page
                  # alone. A hint for the page; every route checks again
                  "operator": operator.operator,
+                 # the person's anchor from the login's own record (never the login name): what
+                 # the Manage page's signed objects name; absent until that record arrived
+                 **_anchor_field(view),
                  # the Manage page (RT-6.50): on when the login service's address is set
                  "homes": bool(s.directory_api),
                  # "Add agent" (ADR-028 point 6, #799): the join URL's form for this person,

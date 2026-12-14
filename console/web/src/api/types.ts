@@ -64,6 +64,9 @@ export interface Operator {
   loginFreshUntil?: number
   /** The path of a fresh login (`/login?fresh=1`), where Keycloak asks for the password. */
   freshLogin?: string
+  /** The person's anchor from the login's own record (never the login name): what the Manage
+   * page's signed objects name. Absent from an older server or before that record came. */
+  anchor?: string
   /** In the operators group: only they may use the four operator views. Absent (an
    * older server, an old test's shape) is true: today's behaviour. */
   operator?: boolean
@@ -729,6 +732,21 @@ export interface ConsoleApi {
   myAgents(): Promise<MyAgent[] | null>
   /** `POST /v1/homes/act`; throws an Error with the server's `error` text when refused. */
   homesAct(body: HomeAct): Promise<void>
+  /** `POST /v1/trust/send` (RT-6.52 step 10c): one signed envelope to a home's trust subject,
+   * published under the person's own login; throws TrustRefused when nothing was sent. */
+  trustSend(body: TrustSend): Promise<void>
+}
+
+/** What `POST /v1/trust/send` takes: the home, the side (`owner`: the owner's own objects,
+ * `in`: what a person sends in) and the envelope's canonical JSON text (at most 8 KiB). */
+export interface TrustSend { home: string; side: "owner" | "in"; envelope: string }
+
+/** Why the server sent nothing (`login_stale`: a fresh login first, `login` names its path). */
+export class TrustRefused extends Error {
+  constructor(readonly state: string, readonly status: number, readonly login: string | null = null) {
+    super(`nothing was sent: ${state}`)
+    this.name = "TrustRefused"
+  }
 }
 
 /** A NATS post id, `n1:<channel>:<n>` (the shape of `ids.NATS_POST` in the MCP
