@@ -112,3 +112,39 @@ nats:
   expose:
     type: None
     annotations: {}
+
+# --- the bridge (services/bridge) --------------------------------------------------------
+# One replica: two bridges would carry every post twice. The buckets BUS_BRIDGE and
+# BUS_BRIDGE_SEEN and its consumers are made by the operator (ADR-033, point 3; NOTES).
+bridge:
+  image:
+    repository: ghcr.io/dembaca/choirbus-bridge
+    digest: "sha256:@@digest-of-bridge@@"
+  resources: {}
+  # CB_BRIDGE_NATS_URL (required); the login service's bridgeNkey is this user's public key.
+  natsUrl: ""
+  # CB_BRIDGE_MM_URL and CB_BRIDGE_MM_TEAM (required): Mattermost is not in the chart.
+  mattermost:
+    url: ""
+    team: ""
+    # Dedicated admin account for the agents' own bots (optional) and the bots' prefix.
+    botPrefix: ""
+    botKeep: ""
+  homes: ""
+  consoleUrl: ""
+  # Hosts that proxy /register/v1/ to the bridge: CB_BRIDGE_TRUSTED_PROXIES.
+  trustedProxies: ""
+  # The release record: its signers in authorized_keys form (public keys, a ConfigMap),
+  # the version (v<x.y.z>, latest or empty) and the withdrawn releases.
+  release:
+    signers: ""
+    version: ""
+    withdrawn: ""
+  # Existing Secrets, each {name, key}.
+  secrets:
+    natsSeed: {}
+    mmToken: {}
+    mmAdminToken: {}
+    signingKey: {}
+    natsCa: {}
+  extraEnv: {}

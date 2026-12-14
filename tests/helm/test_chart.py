@@ -102,7 +102,7 @@ def test_no_seed_or_token_value_in_the_output():
 
 def test_required_values_name_what_is_missing():
     err = fails("--set", "secretMounts.initImage=x", "--set", "nats.bundled=false", values=None)
-    assert "auth.natsUrl" in err
+    assert "natsUrl" in err
 
 
 def test_extra_env_cannot_set_a_name_the_chart_owns():
@@ -224,7 +224,7 @@ def test_no_nats_when_not_bundled():
 
 def test_login_service_restarts_after_a_changed_nats_config():
     def hash_of(*extra):
-        d = of_kind(render(*extra), "Deployment")
+        d = of_kind(render(*extra), "Deployment", "auth")
         return d["spec"]["template"]["metadata"]["annotations"]["checksum/nats-config"]
     assert hash_of() != hash_of("--set", "nats.limits.maxConnections=10")
 
@@ -330,6 +330,73 @@ def _check_with_nats_server(tmp_path: Path, with_metrics: bool) -> subprocess.Co
 def test_nats_server_accepts_the_rendered_conf(tmp_path, with_metrics):
     r = _check_with_nats_server(tmp_path, with_metrics)
     assert r.returncode == 0, r.stderr + r.stdout
+
+
+# --- the bridge (slice 3) ---------------------------------------------------------------
+
+
+def test_bridge_is_one_replica_recreate_and_not_root():
+    d = of_kind(render(), "Deployment", "bridge")
+    assert d["spec"]["replicas"] == 1 and d["spec"]["strategy"] == {"type": "Recreate"}
+    sc = d["spec"]["template"]["spec"]["securityContext"]
+    assert sc["runAsNonRoot"] and sc["fsGroup"] == 65532
+    script = d["spec"]["template"]["spec"]["initContainers"][0]["args"][0]
+    assert "chown" not in script and script.count("chmod 0400") == 2
+
+
+def test_bridge_names_are_listed_in_env_names():
+    listed = (ROOT / "docs" / "env-names.md").read_text()
+    env = env_of(render("--set", "bridge.secrets.signingKey.name=k",
+                        "--set", "bridge.secrets.signingKey.key=signing",
+                        "--set", "bridge.release.signers=ssh-ed25519 AAAA",
+                        "--set", "bridge.release.version=latest",
+                        "--set", "bridge.consoleUrl=https://console.example.test",
+                        "--set", "bridge.trustedProxies=10.0.0.0/8"), "bridge")
+    for name in env:
+        assert f"`{name}`" in listed, name
+    assert env["CB_BRIDGE_SIGNING_KEY_FILE"] == "/run/choirbus/signing.key"
+    assert env["CB_BRIDGE_RELEASE_SIGNERS_FILE"] == "/etc/choirbus/release-signers"
+
+
+def test_bridge_removed_names_are_never_rendered():
+    env = env_of(render(), "bridge")
+    assert not [n for n in env if "COMMAND" in n or n == "CB_BRIDGE_RECORDS_BUCKET"]
+
+
+def test_bridge_requires_mattermost_and_names_what_is_missing():
+    err = fails("--set", "bridge.mattermost.url=")
+    assert "bridge.mattermost.url" in err
+
+
+def test_bridge_extra_env_cannot_override_a_chart_name():
+    err = fails("--set", "bridge.extraEnv.CB_BRIDGE_MM_URL=x")
+    assert "CB_BRIDGE_MM_URL" in err
+
+
+def test_bridge_has_no_nats_static_user_in_the_conf():
+    assert "bridge" not in " ".join(
+        ln for ln in nats_conf().splitlines() if "nkey:" in ln
+    )
+
+
+def test_bridge_has_no_liveness_probe_a_stuck_home_must_not_restart_it():
+    c = of_kind(render(), "Deployment", "bridge")["spec"]["template"]["spec"]["containers"][0]
+    assert "livenessProbe" not in c and c["readinessProbe"]["httpGet"]["path"] == "/healthz"
+
+
+def test_bridge_extra_env_cannot_set_an_unrendered_chart_name():
+    err = fails("--set", "bridge.extraEnv.CB_BRIDGE_CONSOLE_URL=https://x.example.test")
+    assert "CB_BRIDGE_CONSOLE_URL" in err
+
+
+def test_bridge_digest_marker_and_pull_secrets():
+    assert "marker" in fails("--set", "bridge.image.digest=sha256:@@digest-of-bridge@@")
+    spec = of_kind(render("--set", "imagePullSecrets[0].name=ghcr"), "Deployment", "bridge")["spec"]["template"]["spec"]
+    assert spec["imagePullSecrets"] == [{"name": "ghcr"}]
+
+
+def test_bridge_uses_the_bundled_nats_by_default():
+    assert env_of(render("--set", "bridge.natsUrl="), "bridge")["CB_BRIDGE_NATS_URL"] == "tls://t-nats:4222"
 
 
 def test_the_init_image_must_be_pinned_by_digest():
