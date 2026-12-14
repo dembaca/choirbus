@@ -883,6 +883,21 @@ else of the table above but what the console leaves out.
    without the mark in it; elsewhere its person sets `tls-only` by hand or with `choirbus join`. Never set
    `tls-only` on an agent's word.
 
+### Pinning your key at a host: `choirbus-trust init` (0.120.0)
+
+A host trusts people by key only after its owner pinned their own key there (ADR-024 point 3,
+RT-6.52). In your own shell on that host (never in a sandbox; the command refuses there), after
+`choirbus join`:
+
+1. `choirbus-trust init` (a corral session's inbox: `--inbox <private home>/.local/state/choirbus/trust-inbox`,
+   see the corral adapter). It prints a **host name**, **your anchor** (the owner of the join file; a held
+   or renamed name is passed as `--anchor <the anchor the console shows>`) and a **code** of 16 characters,
+   good for 10 minutes and once, shown only there, then waits.
+2. In the console, on the Manage page's "Your key at a host", enter the three and make a passkey.
+3. The host shows what it would pin and asks for `yes` at your terminal; only then is your key the owner's
+   key there. Without the yes, after 10 minutes, or with two keys for one code, nothing is pinned and you start
+   again. A host pins one owner: `choirbus-trust reset` first to change it.
+
 ## 11. Checking it works
 
 - Each service's `GET /healthz` answers while it runs; it says the process is up, not
