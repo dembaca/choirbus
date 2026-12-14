@@ -5,10 +5,8 @@ in their environment, so every hook test checks that they need none."""
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
-import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -169,18 +167,6 @@ def test_a_slow_server_costs_each_hook_at_most_its_budget(mm, run):
         t = time.monotonic()
         r = run(STOP, bus=None, CB_BUS_MAX_TIME="20", **ep, **IN_PROJECT)
         assert r.code == 0 and r.stdout == "" and time.monotonic() - t < 9.5
-
-
-# --- the prompt hook's local steps need no server (RT-6.17 error handling) ------
-
-def _turn_with_listener(run):
-    d = run.state_dir
-    d.mkdir(parents=True, exist_ok=True)
-    sleeper = subprocess.Popen(["sleep", "30"])
-    (d / f"turn-{ME}.env").write_text("DRAINS=1\nSIGNOFF_ASKED=1\nBY_BUS=0\n")
-    (d / f"listen-{ME}.env").write_text(
-        f"UNTIL={int(time.time()) + 300}\nSINCE=0\nASKED_AT=0\nSTARTED=1\nPID={sleeper.pid}\nENDED=\n")
-    return sleeper
 
 
 def test_the_join_command_without_a_join_prints_the_line_that_needs_uv_and_git(mm, run):
