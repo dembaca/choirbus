@@ -77,13 +77,6 @@ REACH_CACHE_SEC = 5.0               # /healthz asks NATS at most this often
 # own homes, which the login service makes (RT-6.50)
 HOMES_PATH = "/v1/homes"
 MY_AGENTS_PATH = "/v1/my-agents"
-# An agent's readable name as the login service forms it (ADR-018): the console shows what fits.
-ALIAS_FORM = re.compile(r"[a-z][a-z0-9._-]{1,31}")
-
-
-def _alias_field(alias: object) -> dict[str, str]:
-    """`{"alias": a}` for a readable name of the login service's form, else nothing."""
-    return {"alias": alias} if isinstance(alias, str) and ALIAS_FORM.fullmatch(alias) else {}
 HOMES_ACT_PATH = "/v1/homes/act"
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer", HOMES_ACT_PATH,
               trustsend.PATH)
@@ -122,6 +115,15 @@ STATIC_HEADERS = (("X-Content-Type-Options", "nosniff"),
 # (index.html, the fallback, the favicon) is revalidated on each load
 CACHE_HASHED = (("Cache-Control", "public, max-age=31536000, immutable"),)
 CACHE_REVALIDATE = (("Cache-Control", "no-cache"),)
+
+
+# An agent's readable name as the login service forms it (ADR-018): the console shows what fits.
+ALIAS_FORM = re.compile(r"[a-z][a-z0-9._-]{1,31}")
+
+
+def _alias_field(alias: object) -> dict[str, str]:
+    """`{"alias": a}` for a readable name of the login service's form, else nothing."""
+    return {"alias": alias} if isinstance(alias, str) and ALIAS_FORM.fullmatch(alias) else {}
 
 
 def _anchor_field(view: View) -> dict[str, str]:
