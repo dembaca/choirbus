@@ -7,6 +7,7 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **A member's Homes page shows her agents by their readable name (0.121.0, login service and console, RT-6.50 steps 4 and 10, RT-6.43 step 3):** `GET /v1/my-agents` adds `alias` to each row, the readable name the agent's credential attests (ADR-018; the credential's own name is a hash on NATS). The trust index record gets the same optional key at each credential issue. The console passes `alias` on when it is of the alias's form and the page shows it as the row's name with the credential's name beside it; with none it shows the name alone as before. A record written before this version has no alias until the agent's next login, so right after the rollout the list shows names only. Older readers ignore the new key (only the login service reads the record), so there is no `Needs:`.
 - **A histogram of how long people took to answer an ask, on the Stats page (RT-6.9 step 1, RT-6.43 step 8):** every STATS
   line carries `ask_waits`, six counts of the answered asks by wait (under 1 min, 1-5 min, 5-15 min, 15-60 min, 1-4 h,
   over 4 h; each ask once, an ask without an answer in none), and the asks card draws one bar per bucket for the chosen

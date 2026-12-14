@@ -715,7 +715,7 @@ export function mockApi(): ConsoleApi {
       return { rootId, posts: threads[rootId] ?? [], next: null }
     },
     myAgents(): Promise<MyAgent[] | null> {
-      return Promise.resolve([{ name: "agent-dion-web", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])
+      return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])
     },
     homes(): Promise<HomesAnswer> {
       return Promise.resolve({
