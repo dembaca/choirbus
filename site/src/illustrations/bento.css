@@ -49,6 +49,7 @@
   position: absolute;
   left: 24px;
   top: 8px;
+  max-width: calc(100% - 48px); /* a gutter each side: never wider than the tile's picture */
   box-sizing: border-box;
   padding: 14px 16px;
   border-radius: 12px;
