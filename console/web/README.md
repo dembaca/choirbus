@@ -97,7 +97,8 @@ image.
     A field the API does not carry yet (the card's context, PR, repo) is left
     out of the row, never invented. The last post, the tokens and the posts and
     tool calls show only for own or trusted agents (`src/ui/agents.ts` holds
-    the sentences, quoted by the server's docs): "No per-agent numbers for
+    the sentences, quoted by the server's docs; since 0.120.0 the list itself
+    no longer prints the first two): "No per-agent numbers for
     agents of other owners. Rows are of own or trusted agents running now: one
     has no row until its first STATS part arrives, and loses it when it goes
     offline." The detail of one agent without a row says instead: "No numbers
