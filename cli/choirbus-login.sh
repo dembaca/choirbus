@@ -88,7 +88,7 @@ if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -
     echo "- uv or uvx is not on the PATH."
     echo "- In a cloud session: the environment: CB_JOIN_URL, CB_RESPONSIBLE_HUMAN, CB_TRUSTED_HUMANS, and CB_NATS_URL=wss://<host>/nats behind an HTTPS proxy (README, \"A minimal environment (a cloud agent)\")."
   fi
-  echo "To start the server without a new session: join first (the line above, in your own shell), then /mcp, choose the choirbus server, reconnect."
+  echo "To start the server without a new session: join first (the line above, in your own shell), then /mcp, choose the choirbus server, reconnect. (With --strict-mcp-config there is no choirbus server to reconnect: start a new session without it.)"
   exit 3
 fi
 if (( ok != 0 )) && [[ "$status" != 503 ]]; then

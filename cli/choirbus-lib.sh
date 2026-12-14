@@ -709,7 +709,7 @@ cb_bus_explain() {
 cb_passwd_home() {
   local u h
   u="$(id -un 2>/dev/null)" || return 1
-  [[ "$u" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  [[ "$u" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1  # a letter or digit first: never `~-` ($OLDPWD)
   h="$(eval "printf '%s' ~$u")"
   [[ "$h" == /* ]] && printf '%s' "$h"
 }
@@ -725,7 +725,10 @@ cb_join_line() {
 # What the join file says, read directly (RT-6.34 step 10: no server answers): `choirbus join` writes
 # ~/.config/choirbus/join.json, form 1. Data only, never run: the file must be this user's plain file
 # that nobody else may write, at most 4096 bytes; the console, the home and the owner are cut to one
-# printable line of at most 300 characters. Never writes it, never takes a URL from the prompt.
+# printable line of at most 300 characters (control and format characters dropped). The checks mirror
+# joinfile.read and parse_url (the server's own); a file refused here is one the server refuses too.
+# The shell checks "not a link" and then jq opens the path (the server opens it with O_NOFOLLOW): harmless
+# for a display, only the user could swap it. Never writes it, never takes a URL from the prompt.
 cb_join_file_lines() {
   local h dir f line console home owner
   line="$(cb_join_line)"
@@ -754,8 +757,9 @@ cb_join_file_lines() {
     echo "Join with, in your own shell on this host: ${line}"
     return 0
   fi
-  if [[ ! -f "$f" || ! -O "$f" ]] || [[ -n "$(find "$f" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
-      || [[ -n "$(find "$dir" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
+  # the folder may be a link (dotfile managers), as _check_dir allows: find -H and -O look at its target
+  if [[ ! -f "$f" || ! -O "$f" || ! -O "$dir" ]] || [[ -n "$(find -H "$f" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
+      || [[ -n "$(find -H "$dir" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
       || (( $(wc -c <"$f" 2>/dev/null || echo 99999) > 4096 )); then
     echo "Join: the join file is not this user's plain file, or others may write it, or it is over 4096 bytes: the server refuses it."
     echo "Join with, in your own shell on this host: ${line}"
@@ -763,11 +767,13 @@ cb_join_file_lines() {
   fi
   local rec
   rec="$(jq -r '
-    def clean: strings | gsub("[[:cntrl:]]"; "") | .[0:300];
+    def clean: strings | gsub("[\\p{Cc}\\p{Cf}]"; "") | .[0:300];
+    # parse_url: https, a host of ASCII labels or an IP literal and an optional port, path segments
+    # before /join, a home of the channel form, at most ?owner=<a login> as the query; the host is lower-cased
     select(.form == 1 and (.url | type) == "string" and (.owner | type) == "string"
            and (.owner | test("^[A-Za-z0-9][A-Za-z0-9._@-]{0,254}$")))
-    | (.url | capture("^(?<console>https://[^?#]*?)/join(?:/(?<home>[A-Za-z0-9._~-]+))?(?:\\?owner=[^&#]*)?$")) as $u
-    | ($u.console | clean), (($u.home // "") | clean), (.owner | clean)' "$f" 2>/dev/null)" || rec=""
+    | (.url | capture("^https://(?<host>[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\\[[0-9A-Fa-f:.]+\\])(?<port>:[0-9]+)?(?<prefix>(?:/(?![.]{1,2}(?:/|$))[A-Za-z0-9._~-]+)*)/join(?:/(?<home>[a-z0-9][a-z0-9_-]{0,63}))?(?:\\?owner=(?<hint>[A-Za-z0-9][A-Za-z0-9._@-]{0,254}))?$")) as $u
+    | ("https://" + ($u.host | ascii_downcase) + ($u.port // "") + $u.prefix | clean), (($u.home // "") | clean), (.owner | clean)' "$f" 2>/dev/null)" || rec=""
   if [[ -z "$rec" ]]; then
     echo "Join: the join file is not of its form: the server refuses it."
     echo "Join with, in your own shell on this host: ${line}"

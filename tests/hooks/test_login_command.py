@@ -322,6 +322,11 @@ def test_a_join_file_shows_its_console_home_and_owner_as_data(tmp_path):
     ("not json", 0o600, 0o700),
     ({**GOOD, "url": "http://console.example/join"}, 0o600, 0o700),            # not https
     ({**GOOD, "owner": 7}, 0o600, 0o700),
+    ({**GOOD, "url": "https://pat@console.example/join"}, 0o600, 0o700),     # a user part
+    ({**GOOD, "url": "https://console.example/join/Dev"}, 0o600, 0o700),     # a home in capitals
+    ({**GOOD, "url": "https://consol%65.example/join"}, 0o600, 0o700),       # a percent sign
+    ({**GOOD, "url": "https://console.example/join?x=1"}, 0o600, 0o700),     # another query
+    ({**GOOD, "url": "https://console.example/join#fp"}, 0o600, 0o700),      # a fragment
     ({**GOOD, "owner": "pat.k\x1b[31m"}, 0o600, 0o700),                       # an owner no login has
     (GOOD, 0o666, 0o700),                                                     # others may write it
     (GOOD, 0o600, 0o777),                                                     # or its folder
@@ -365,7 +370,7 @@ def test_without_a_server_it_reads_the_join_file_and_names_the_causes_and_the_re
     assert out.index("Join:") < out.index("never started")  # the join first, then why
     for cause in ("--strict-mcp-config", "/plugin", "$HOME", "providers.paths.ro", "uv or uvx"):
         assert cause in out
-    assert out.rstrip().endswith("then /mcp, choose the choirbus server, reconnect.")
+    assert "--strict-mcp-config there is no choirbus server to reconnect: start a new session without it" in out
     # the person's own server reads the file at the next start: the line to restart without a new session
     assert "To start the server without a new session: join first" in out
 
@@ -378,5 +383,24 @@ def test_a_start_report_keeps_its_line_and_the_restart_hint(tmp_path):
     p = _run(tmp_path, "http://127.0.0.1:1", sid="rep")
     assert p.returncode == 3
     assert "Last start (10 min ago): settings: refused. Next: join again." in p.stdout
-    assert "--strict-mcp-config" not in p.stdout  # a start report means it ran and failed
-    assert p.stdout.rstrip().endswith("reconnect.")
+    assert "Most likely causes" not in p.stdout  # a start report means it ran and failed
+    assert "then /mcp, choose the choirbus server, reconnect." in p.stdout
+
+
+def test_a_linked_folder_is_allowed_as_the_server_allows_it(tmp_path):
+    real = tmp_path / "dotfiles" / "choirbus"
+    real.mkdir(parents=True)
+    real.chmod(0o700)
+    (real / "join.json").write_text(json.dumps(GOOD))
+    (real / "join.json").chmod(0o600)
+    cfg = tmp_path / "home" / ".config"
+    cfg.mkdir(parents=True)
+    (cfg / "choirbus").symlink_to(real)
+    out = _join_lines(tmp_path / "home")
+    assert "Join: from the join file" in out and "Console: https://console.example" in out
+
+
+def test_the_host_is_shown_lower_case_and_a_format_character_is_dropped(tmp_path):
+    _join_file(tmp_path, {**GOOD, "url": "https://Console.Example:8443/bus/join/dev"})
+    out = _join_lines(tmp_path)
+    assert "Console: https://console.example:8443/bus" in out and "Home: dev" in out
