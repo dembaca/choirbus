@@ -3185,6 +3185,10 @@ class NatsBus:
         for ch in list(self._memberships):
             try:
                 await self._publish(f"{self._s.presence}.member.{ch}.{self.name}", encode_claim())
+                # Recorded here as well: the echo of the presence consumer comes later, and
+                # the connect-time crown tick (RT-6.6 step 6) runs before it. The echo, newer
+                # by the server's clock, replaces this record (#378).
+                self._members.setdefault(ch, {}).setdefault(self.name, (0, self._server_now))
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 — the next renewal tries again
