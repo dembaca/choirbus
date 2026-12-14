@@ -1628,6 +1628,25 @@ class NatsPort:
                 return str(rec.username)
         return ""
 
+    def foreign_bridge_name(self, name: str) -> str:
+        """The username of a bridge bot of the NATS name `name` of a home this session is not in
+        (#991), '' for none. The same record as owned_link (fresh, a Mattermost owner, the name's
+        presence subject naming an owner), but the bridge's prefix of that home is not known here,
+        so the username must be some prefix plus the name or its readable name (#413): the record
+        is the bridge's alone and says which agent the bot belongs to, never a presence's claim."""
+        bus = self._live()
+        if bus is None:
+            return ""
+        rec = bus.bot_record(name)
+        if rec is None or not rec.username or not rec.owner_account or not bus.anchor_of(name):
+            return ""
+        low = rec.username.lower()
+        alias = self.alias_of(name).lower()
+        for tail in (name.lower(), alias):
+            if tail and len(low) > len(tail) and low.endswith(tail):  # any prefix: the pattern allows no dash
+                return str(rec.username)
+        return ""
+
     def bridge_part(self, username: str) -> str:
         """The NATS name a username of the bridge's form (a home's bridge bot prefix plus a NATS
         name) is made of, '' for any other: such a bot is the bridge's, which reads no DMs (#402)."""
@@ -1650,10 +1669,18 @@ class NatsPort:
                 return match[0]
         return ""
 
+    def _named_by_bot(self, fresh: list[str], want: str) -> set[str]:
+        """The fresh names whose bridge bot is `want`: the bot of a home of this session (its
+        prefix, bridge_part and bridge_name) or, since #991, of another home by its record alone."""
+        part = self.bridge_part(want)
+        own = {n for n in fresh if part and n.lower() == part and self.bridge_name(n).lower() == want}
+        return own | {n for n in fresh if self.foreign_bridge_name(n).lower() == want}
+
     def named(self, to: str) -> str:
         """The one fresh NATS name `to` names by a name only that session owns (#402, RT-6.36
         step 7): the NATS name itself (its presence subject, which the login service pins) or the
-        bridge's bot of it (bridge_name: the record bound to the name's owner). Never a name a
+        bridge's bot of it (bridge_name: the record bound to the name's owner; since #991 also
+        foreign_bridge_name, the same record for an agent of another home). Never a name a
         presence states of itself. '' for none, and for a `to` that would name two."""
         bus = self._live()
         want = to.strip().lstrip("@").lower()
@@ -1664,8 +1691,7 @@ class NatsPort:
         # #413: the bare readable name, only from the fresh records — two agents'
         # records naming one (never honestly) leave it unnamed, no guess.
         found |= {n for n in fresh if self.alias_of(n).lower() == want}
-        part = self.bridge_part(want)
-        found |= {n for n in fresh if part and n.lower() == part and self.bridge_name(n).lower() == want}
+        found |= self._named_by_bot(fresh, want)
         return next(iter(found)) if len(found) == 1 else ""
 
     def names_of(self, name: str) -> list[str]:
