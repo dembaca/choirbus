@@ -7964,7 +7964,9 @@ built.
        point 5 leaves out of scope. Closing it takes a corral feature (a
        read-only mount of the host's plugin tree); until then the pins stop
        the bus from making someone trusted, and not a sandbox from
-       changing its own server.
+       changing its own server. A server an agent rewrote can mark any
+       event `from_trusted_human` or `mandated` for every session in that
+       sandbox home, so the pins do not protect those sessions (RISK-37).
    - **Without a sandbox** the agent runs as the person and could write the file
      or run the command. Only the harness's permission prompt stands in between:
      - on a pinned host, a verdict for that is of class `host`, so it approves
