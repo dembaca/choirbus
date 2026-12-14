@@ -3,7 +3,7 @@
 End-to-end checks against a live installation. A current Choirbus session runs over
 NATS with a Keycloak login and holds no Mattermost bot: its check is
 [*Over NATS*](#over-nats) below. The first two sections check the setup with a
-registrar bot ([the legacy page](legacy-bot-setup.md)) against a real Mattermost and
+registrar bot (release 0.120.0's `docs/legacy-bot-setup.md`) against a real Mattermost and
 [registrar](https://github.com/dembaca/mattermost-agent-registrar): register an
 ephemeral bot, post, get addressed, unregister.
 

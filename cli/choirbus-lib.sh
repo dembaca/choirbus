@@ -417,10 +417,9 @@ cb_load_env_file() {
         cb_env_set CB_AGENT_LOBBY CB_MM_CHANNEL MM_CHANNEL "$val"; continue ;;
       CB_AGENT_HOMES|CB_MM_PROJECT_CHANNEL|MM_PROJECT_CHANNEL)
         cb_env_set CB_AGENT_HOMES CB_MM_PROJECT_CHANNEL MM_PROJECT_CHANNEL "$val"; continue ;;
-      CB_MM_CHAT_URL|CB_MM_BOT_USERNAME|CB_MM_BOT_USER_ID|CB_MM_BOT_TOKEN|CB_MM_TEAM)
+      CB_MM_CHAT_URL|CB_MM_BOT_USERNAME|CB_MM_BOT_USER_ID|CB_MM_TEAM)
         new="$key" old="MM_${key#CB_MM_}" ;;
       MM_CHAT_URL|MATTERMOST_URL) new=CB_MM_CHAT_URL old=MM_CHAT_URL ;;
-      MM_BOT_TOKEN|MATTERMOST_TOKEN) new=CB_MM_BOT_TOKEN old=MM_BOT_TOKEN ;;
       MM_BOT_USERNAME|MM_BOT_USER_ID|MM_TEAM) new="CB_${key}" old="$key" ;;
       MM_REG_BOT_NAME|MM_AGENT_PREFIX|MM_BOT_ATTESTATION)
         export "$key=$val"; continue ;;
@@ -428,7 +427,6 @@ cb_load_env_file() {
     esac
     case "$new" in
       CB_MM_CHAT_URL) cb_env_set "$new" "$old" MATTERMOST_URL "$val" ;;
-      CB_MM_BOT_TOKEN) cb_env_set "$new" "$old" MATTERMOST_TOKEN "$val" ;;
       *) cb_env_set "$new" "$old" "$val" ;;
     esac
   done <"$f"
@@ -1028,7 +1026,7 @@ cb_channel_push() {
 }
 
 # --- a bot kept for `claude --continue` (RT-6.10) ------------------------------
-# The MCP server's exit handler keeps the bot of a Claude session that may be
+# A release before 0.121.0: the MCP server's exit handler kept the bot of a Claude session that may be
 # resumed: its session file stays in the state dir, marked
 # CB_SERVER_ENDED=<epoch s>, CB_KEPT_WORKDIR=<key of the real workdir> and
 # CB_KEPT_CLAUDE_SID=<key of the Claude session id>, and its state directory

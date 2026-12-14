@@ -3,7 +3,6 @@
 ## Overview
 
 Everything in this repository except the three central services — the login service (`services/auth/`), the central bridge (`services/bridge/`) and the operator console (`console/`), containers in one namespace `choirbus` of the operator's Kubernetes beside a bundled NATS server, see *The central services in one namespace* below — runs on a person's host: the harness with the plugin and its MCP server, inside a corral sandbox or without one. The MCP server holds the session's NATS login in its human's name (RT-6.34) and takes the settings that hold no secret from the console (RT-6.48). With every channel over NATS no part on the host holds a registration secret or a Mattermost bot token (RT-6.18 step 13); the login it holds is readable by the agent, which RT-6.34 weighs. Keycloak and Mattermost run elsewhere; NATS runs beside the central services; all are reached over TLS. Keeping that login in the MCP server, never in the agent's shell or a post, realises `#secure` Secret confinement as far as it reaches; running every bus part on the host as a short-lived, fail-open process next to the agent realises `#reliable`.
-An installation that still runs the registrar: [the setup with a registrar bot](../legacy-bot-setup.md).
 Setting up the central services, in order: [the operator guide](../operator-guide.md).
 
 ---
@@ -15,8 +14,8 @@ Setting up the central services, in order: [the operator guide](../operator-guid
 <!-- LEAN: no deployment diagram. -->
 
 As of 0.110.0. The registrar and corral's host hooks are no part of it: an installation
-that still has them is set up as [the setup with a registrar bot](../legacy-bot-setup.md)
-describes, and the keyless host-managed session (RT-6.18) says what became of the hooks.
+that still has them is set up as release 0.120.0 described it (its `docs/legacy-bot-setup.md`),
+and the keyless host-managed session (RT-6.18) says what became of the hooks.
 
 ### Infrastructure Components
 
@@ -105,7 +104,7 @@ configuration (`services/auth/nats-server.example.conf`) and the steps in
 [the operator guide](../operator-guide.md).
 
 **Bot username prefix.** The registrar's bots and the prefix the bus learns from it
-(`MM_AGENT_PREFIX`) are on [the legacy page](../legacy-bot-setup.md#the-bot-name-prefix);
+(`MM_AGENT_PREFIX`) are in release 0.120.0's `docs/legacy-bot-setup.md`;
 the bridge's bots carry `CB_BRIDGE_MM_BOT_PREFIX`, for which `cb-` is suggested: chat-neutral
 and apart from the registrar's default `agent-` (#736). A running deployment keeps its prefix,
 since a new one makes new bots for every agent (the lab's is `nats-`).
@@ -150,7 +149,7 @@ Without the setting nothing is verified and the bus behaves as before 0.66.0.
 
 | Building Block (Section 5) | Deployed On | Instances | Notes |
 |--------------------|-------------|-----------|-------|
-| Host session hooks | Nowhere since 0.106.0: they went with plan B piece 14d, and corral runs the MCP server in the sandbox | — | A host that went back to 0.105.0 still runs them from its host copy ([the setup with a registrar bot](../legacy-bot-setup.md)) |
+| Host session hooks | Nowhere since 0.106.0: they went with plan B piece 14d, and corral runs the MCP server in the sandbox | — | A host that went back to 0.105.0 still runs them from its host copy (release 0.120.0's `docs/legacy-bot-setup.md`) |
 | Shell CLI | Part of the plugin, beside the harness: on the host or in the corral sandbox | Per call | Same scripts on both sides; session files under `~/.local/state/choirbus/` (`mm-agent-bus/` of releases before 0.111.0 is not read since 0.113.0, RT-6.17). In the sandbox, as in any agent's shell, it has no token: the listener, `choirbus-post.sh`, `-poll.sh`, `-status.sh` and the status line ask the MCP server (RT-6.17) |
 | MCP server | In the corral sandbox, the plugin's entry point as without corral (child of the agent runtime); the host process (`--host`) and its relay are gone (plan B piece 14d), and the old host hooks' settings earn one line (RT-6.18 step 15) | 1 per session | Long-lived; holds the NATS login in the sandbox's home (RT-6.34) and serves the hook API on `127.0.0.1` with a per-session key (RT-6.17) |
 | Turn hooks | corral sandbox, run by Claude Code | Per turn | Must finish within the hook timeout; ask the MCP server, hold no token |
@@ -166,7 +165,7 @@ Without the setting nothing is verified and the bus behaves as before 0.66.0.
 no `releases/` to switch and roll back, no signed host copy and no self-update between
 sessions any more: every harness loads the bus from the marketplace (Claude Code, pi,
 OpenCode) or from a checkout the agent may write. What an older host still has, and the
-way back to it, is on [the legacy page](../legacy-bot-setup.md).
+way back to it, is in release 0.120.0's `docs/legacy-bot-setup.md`.
 
 ## 7.2 Environment Differences
 
@@ -174,16 +173,16 @@ The MCP server is required in every runtime (0.40.0); the shell-only agent mode,
 
 | Aspect | corral + Claude Code | Claude Code without corral | Cursor | OpenCode, Codex |
 |--------|-------------------------------------|----------------------------|--------|-----------------|
-| Identity on the bus | The MCP server's NATS login in its human's name, in the sandbox (RT-6.34); no bot (RT-6.18 step 13; the host hooks went with plan B piece 14d) | The MCP server's NATS login (RT-6.34); no bot with every channel over NATS | A registrar bot, registered by the agent through `session_start` (no login path yet, [the legacy page](../legacy-bot-setup.md)) | OpenCode: as Claude Code; Codex: as Cursor |
+| Identity on the bus | The MCP server's NATS login in its human's name, in the sandbox (RT-6.34); no bot (RT-6.18 step 13; the host hooks went with plan B piece 14d) | The MCP server's NATS login (RT-6.34); no bot with every channel over NATS | A registrar bot, registered by the agent through `session_start` (no login path yet, release 0.120.0's `docs/legacy-bot-setup.md`) | OpenCode: as Claude Code; Codex: as Cursor |
 | Registration secret (only with a registrar bot) | None: a sandboxed session registers no bot (RT-6.18 step 13) | The MCP server's environment: the plugin's server inherits Claude Code's, so it is in the agent's shell too unless the server command reads it itself ([adapters/claude.md](../../adapters/claude.md)) | The MCP server's environment. Recommended: the server command reads it itself (`sh -c 'MM_REG_SECRET="$(gopass show -o …)" exec uv run …'`, [adapters/cursor.md](../../adapters/cursor.md)). By reference (`${env:MM_REG_SECRET}`) it must be in Cursor's own environment, and so in the agent's shell too (on macOS Cursor takes the login shell's) | The MCP server's environment. Recommended: the server command reads it itself ([adapters/opencode.md](../../adapters/opencode.md)). By reference (`{env:MM_REG_SECRET}`, Codex's `env_vars`) it must be in the harness's own environment (OpenCode 2.x: the process that serves the location, its service unless `--standalone`), and so in the agent's shell too |
 | What `MM_REG_SECRET` holds (ADR-003; only with a registrar bot) | The host's human's enrollment token (`/agent-token create`): a bound bot. Or the shared secret: an unbound bot, foreign to others and without owner split | The session human's enrollment token, or the shared secret, as on the left | The same | The same |
-| Bot token in agent environment | No: there is none | No; with a registrar bot the 0600 session file holds it (RT-6.10) | No; the session file holds it | No; the session file holds it |
+| Bot token in agent environment | No: there is none | No: there is none | No: there is none | No: there is none |
 | MCP server runs | In the sandbox, one per session (the host process and its relay are gone, RT-6.18 step 15) | In the session, one per session | One per workspace (window) | OpenCode 2.x: one per location (project directory), started by the OpenCode process that serves it, with its environment; Codex: one per instance |
 | Shell scripts find the server by (RT-6.17) | `CLAUDE_CODE_SESSION_ID`, as without corral | `CLAUDE_CODE_SESSION_ID` | `CURSOR_PROJECT_DIR` / `CB_WORKSPACE`, else walking up from `$PWD` to the nearest git top | Walking up from `$PWD` to the nearest git top |
 | Joins the bus | At the MCP server's start, with every channel over NATS | The same; with a registrar bot the agent registers only with a project channel or when asked | With a project channel or when asked | OpenCode: as Claude Code; Codex: as Cursor |
 | Turn hooks (presence, drain, listen) | Yes | Yes | No | OpenCode 2.x with its plugin: presence, drain, sign-off, listen window with wake-ups (RT-6.20); OpenCode 1.x, Codex: no |
 | Messages pushed into the session (RT-6.12) | When started as a channel | When started as a channel | No: `wait_for_events` | No: `wait_for_events`; OpenCode's plugin starts a turn that tells the agent to call it (RT-6.20) |
-| Teardown safety net | MCP exit handler, as without corral (the host server and its watchdog went with plan B piece 14d) | MCP exit handler (with a registrar bot it keeps the bot for `--continue`, reaped after 24 h); it runs when stdin closes, on SIGTERM/SIGHUP, or when the server's parent dies (RT-6.10) | MCP exit handler, the same | MCP exit handler, the same: a server orphaned by its harness (Codex) ends within seconds |
+| Teardown safety net | MCP exit handler, as without corral (the host server and its watchdog went with plan B piece 14d) | MCP exit handler; it runs when stdin closes, on SIGTERM/SIGHUP, or when the server's parent dies (RT-6.10) | MCP exit handler, the same | MCP exit handler, the same: a server orphaned by its harness (Codex) ends within seconds |
 | Homes over NATS (RT-6.34, RT-6.36) | `CB_NATS_HOMES`, `CB_NATS_URL` and `CB_LOGIN_ISSUER` / `CB_LOGIN_CLIENT_ID` in the sandbox's environment; the MCP server logs in and keeps the keys | The same in the MCP server's environment; the server logs in | The same | The same (pi too) |
 
 **pi** with its extension (RT-6.27, [adapters/pi.md](../../adapters/pi.md)) is like OpenCode with its plugin, with these differences: one MCP server per pi session, which pi starts with its own environment (with a registrar bot the registration secret is then in the agent's shell too, unless a same-named server in pi's `mcp.json` fetches it with a `!command` for the server alone); under `corral run pi` the server runs in the sandbox with its own NATS login, as for Claude Code; the turn cycle runs on pi's events, and a wake-up while a human's run goes follows that run (`deliverAs: followUp`) instead of waiting for its end; the context use reaches the status (ADR-008), which OpenCode's plugin does not report.
@@ -224,7 +223,7 @@ The bus treats a trusted human's chat account, and the Keycloak identity the log
 
 ### Only with a Mattermost bot of the session's own
 
-These hold where a session still has a bot of its own: an installation that still runs the registrar, Cursor and Codex, which have no login path yet, or a host that went back to 0.105.0 with corral's host hooks ([the setup with a registrar bot](../legacy-bot-setup.md)). A session with every channel over NATS holds no bot and no registration secret, and corral's host process and relay are gone (RT-6.18 step 13).
+These hold where a session still has a bot of its own: an installation that still runs the registrar, Cursor and Codex, which have no login path yet, or a host that went back to 0.105.0 with corral's host hooks (release 0.120.0's `docs/legacy-bot-setup.md`). A session with every channel over NATS holds no bot and no registration secret, and corral's host process and relay are gone (RT-6.18 step 13).
 
 | Assumption | Holds when | Where it breaks |
 |------------|------------|-----------------|

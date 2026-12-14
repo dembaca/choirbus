@@ -12,7 +12,7 @@ from choirbus import ownpost, server
 from choirbus.session_file import SessionInfo
 
 KEPT = SessionInfo(url="https://mm.example", name="agent-old", username="agent-agent-old",
-                   user_id="k" * 26, bot_token="t")
+                   user_id="k" * 26)
 
 
 @pytest.fixture

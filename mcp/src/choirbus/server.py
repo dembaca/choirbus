@@ -531,11 +531,6 @@ async def _start_hook_api() -> hookapi.HookAPI | None:
     return api
 
 
-# The bot was handed in (CB_MM_BOT_TOKEN, a bot made by hand, README): the
-# lifecycle tools and their text would only cost context in every turn (RT-6.1).
-# Inside a corral sandbox the old host hooks' token never counts: the guard at
-# the start dropped it (sandbox.guard_old_host, RT-6.18 step 15).
-HOST_MANAGED = bool(config.env("CB_MM_BOT_TOKEN"))
 # A corral sandbox (RT-6.18): this server never self-registers there.
 SANDBOX = corral_sandbox()
 # The human started Claude Code with this server as a channel (RT-6.12): bus
@@ -1214,16 +1209,8 @@ async def _key_on_roots(session: Any) -> None:
         return
     path = next((p for r in getattr(result, "roots", [])
                  if (p := session_file.root_path(str(r.uri)))), None)
-    old = session_file.session_file_path()
     if path is None or not session_file.set_roots_dir(path):
         return
-    new = session_file.session_file_path()
-    token = config.env("CB_MM_BOT_TOKEN")
-    try:  # a bot registered before the roots came: its file moves along
-        if token and not new.exists() and config.value(session_file.parse(old), "CB_MM_BOT_TOKEN") == token:
-            os.replace(old, new)
-    except OSError as exc:
-        log.info("session file not moved: %s", exc)
     if _hook_api is not None:
         _hook_api.rekey()
     log.info("workspace from the client's roots: %s", path)
@@ -4348,8 +4335,7 @@ def _tools() -> tuple[Callable[..., Any], ...]:
     adds (the host's session pair, the channel's push check)."""
     tools: tuple[Callable[..., Any], ...] = (bus_info, announce, get_me, post_message, reply_in_thread, ask_human,
              resolve_ask, coordinator, get_thread, get_file, attach_text, list_recent, wait_for_events)
-    if not HOST_MANAGED:
-        tools += (session_start, session_end)
+    tools += (session_start, session_end)
     if PUSH:
         tools += (channel_ok,)
     return tools
@@ -4512,11 +4498,7 @@ def _install_exit_handlers() -> None:
 
 
 def _hide_lifecycle_tools() -> None:
-    """A bot handed in: the agent must not register or unregister, so it is not
-    offered the tools to (RT-6.1)."""
-    if HOST_MANAGED:
-        for name in ("session_start", "session_end"):
-            mcp.remove_tool(name)
+    """Without a channel there is nothing for `channel_ok` to confirm (RT-6.12)."""
     if not PUSH:  # nothing to confirm without a channel (RT-6.12)
         mcp.remove_tool("channel_ok")
 
