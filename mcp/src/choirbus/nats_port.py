@@ -1643,7 +1643,7 @@ class NatsPort:
         low = rec.username.lower()
         alias = self.alias_of(name).lower()
         for tail in (name.lower(), alias):
-            if tail and len(low) > len(tail) + 1 and low.endswith("-" + tail):  # a prefix ends in "-"
+            if tail and len(low) > len(tail) and low.endswith(tail):  # any prefix: the pattern allows no dash
                 return str(rec.username)
         return ""
 

@@ -410,9 +410,8 @@ async def test_a_dm_by_the_bot_name_of_an_agent_of_another_home_reaches_it(
     await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-" + AGENT_A))
     assert port.named("leit-" + AGENT_A) == ""  # it is not the bot of agent-a either
     assert port.named("leit-" + FOREIGN) == ""
-    # a username without the dash before the name, and a stale record, name nobody
-    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit" + FOREIGN))
-    assert port.named("leit" + FOREIGN) == ""
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-" + FOREIGN))
+    # a stale record names nobody
     await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-" + FOREIGN, exp=int(T0)))
     assert port.named("leit-" + FOREIGN) == ""
     # a valid record again; a presence stating that bot name of itself changes nothing
@@ -423,6 +422,10 @@ async def test_a_dm_by_the_bot_name_of_an_agent_of_another_home_reaches_it(
     await _msg(bus, f"presence.attest.{FOREIGN}.v1", _attest_body(FOREIGN, "bob-shop-c3d4"))
     await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-bob-shop-c3d4"))
     assert port.named("leit-bob-shop-c3d4") == FOREIGN
+    # a prefix without a dash (the pattern allows "leit"): the readable form still resolves
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leitbob-shop-c3d4"))
+    assert port.named("leitbob-shop-c3d4") == FOREIGN
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-bob-shop-c3d4"))
     # another agent's record with that username does not end in its own name: it names nobody new
     other = "e" * 25
     await _msg(bus, f"presence.alice.{other}", encode_presence("online"))
