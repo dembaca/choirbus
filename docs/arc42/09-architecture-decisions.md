@@ -4595,7 +4595,7 @@ already carries under the agent's own name.
 **Addition, 2026-11-28: permission prompts in the console, read only, for the
 responsible human alone** (the owner's decision on 2026-11-28, ask
 `s184ounnnpghpgsfas1dpxnxia`; decided, not built: the build comes after plan
-B, #244). Today a tool permission prompt reaches the session's responsible
+B, #244; built for 0.120.0 as the change of 2026-12-13 below says, with the bridge as the writer). Today a tool permission prompt reaches the session's responsible
 human only as a DM, from the session or, with the bridge's part of plan B on
 (piece 10), from the central bridge, and the terminal answers too (the
 permission relay, RT-6.13); the ask record leaves prompts out, so the console
@@ -4714,6 +4714,32 @@ server's new login gets each record's last message again; whether a prompt the
 relay did not send (no bridge for piece 10, the plan B switch not read) is
 shown with "answer in the terminal"; and the bounds of 8 prompts, 1,000
 characters and 4 MiB, to be measured at the build.
+
+*Changed on 2026-12-13: the bridge writes the record, and it is built (the owner's choice "in 0.120.0",
+ask n1:ai-agent-bus-dev:18208, read only).* Plan B is the only plan (ADR-032): every prompt of a session on
+NATS goes through the bridge, which already holds, for the DM, the agent, the agent's attested owner, the text
+and the time, and sees the verdict and the expiry. So the bridge, not the agent's MCP server, publishes the
+record, and the sections above that name the MCP server as the writer, `Needs:` for hosts and the agents' publish
+right no longer apply. What stays as decided: the stream `PROMPTS` (the login service's, memory, 35 minutes, one
+message per subject, 4 KiB, 4 MiB, an existing one on disk or with other settings refused, the four rights in
+`nats-server.example.conf`, without them no prompt is shown and no login is refused), the subject
+`<prompt>.<owner token>.<agent>` with the prefix `prompt` (`CB_AUTH_PROMPTS_PREFIX`, the bridge's
+`CB_BRIDGE_PROMPTS_PREFIX`), a consumer of its own for each console login filtered on that person's anchor token
+and none for an anchor with no token, the owner alone (a prompt that went to a trusted human other than the owner
+is not on the record), the console's second check against the agent's attestation, plain text with visible marks,
+no answering. What changes: (1) **the writer** is the bridge, whose fixed rights gain exactly one publish right,
+`<prompt>.*.*` (no agent and no person credential may touch the prefix; a test pins it); (2) **the text**: the
+bridge has the DM's text, not the tool and its input apart, so the record carries that text **cut to 500
+characters** (with `cut` set), which is the shortening of tool inputs before they go on NATS: a long command or
+a file's content never reaches the bus whole, and the DM stays the place to read it in full; (3) **the state**:
+each prompt is `open`, `answered` (the bridge carried a verdict, or the agent closed it at the turn's end) or
+`expired` (24 hours), and a closed prompt stays on the record for 30 minutes, so the Asks page can show what
+was answered; the record is written at each change and again every 10 minutes while a prompt is open, valid for
+30 minutes, and written once empty when nothing is left. What this gives up, besides the amendment's list: a
+prompt answered in the terminal shows `open` until the turn ends (the bridge sees the terminal's answer only
+then); the text the bridge cut is only in the DM; the NATS server's memory holds up to 500 characters of a tool
+call for up to 35 minutes (RISK-38). Where the console's filter "open or answered" and the Asks number of the
+top bar count them: they count the open ones with the asks.
 
 *The Progress view and the goal record (the addition of 2026-11-28, #326;
 record, page and the person consumer built, 0.108.0).* The console's fourth view draws the goals

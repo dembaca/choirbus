@@ -92,6 +92,12 @@ public keys and file paths only. A test starts a server from it, so it does not 
    there, and makes the stream once a reload grants them. A host does not keep a
    place in it: it reads what the stream still holds after every start, and each
    object it has already judged is a repeat with no effect.
+   `PROMPTS` (the permission prompts the console shows, read only, since 0.120.0) is a
+   memory stream of at most 4 MiB, 35 minutes, written by the bridge and read by each
+   console login for its own anchor only; it needs its four rights in the example too,
+   and without them the console shows no prompts and nothing else changes. Make no
+   consumer on it by hand (RISK-38), and give it no file storage: the login service
+   refuses a `PROMPTS` on disk.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing
    else; `BUS` is where the agents land, with the login service's JetStream user and
    the console's metrics user. Copy their permission blocks as they are: each is the

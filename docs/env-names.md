@@ -575,7 +575,7 @@ name with `MM_` for `CB_`):
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
   (the registrar's release record).
 
-### The login service and authd (62)
+### The login service and authd (63)
 
 All in `services/auth/`. Its binary `authd` runs the service; its directory
 commands read the two `AUTHD_` names and two of the service's names (noted).
@@ -622,6 +622,7 @@ server's setting, listed with it above, which the login service no longer reads
 | `CB_AUTH_CALLOUT_RATE` | `CB_AUTH_CALLOUT_RATE` | no | `internal/app/callout.go`, `internal/callout/limit.go` | new with #652: no old spelling; the auth callout's requests per second and source (an IPv4 address, an IPv6 /64), default 1; `0` turns the limit off |
 | `CB_AUTH_ASKCARDS_PREFIX` | `CB_AUTH_ASKCARDS_PREFIX` | no | `internal/app/callout.go`, `internal/callout/perms.go`, `internal/consumers/streams.go`; `console/server` (`askcards.py`: a warning at start) | new with #667: no old spelling; only the default works for the console and the agents, which read `askcards` alone; the ask cards' subject prefix (stream `ASKCARDS`, `<askcards>.<home>.<agent>.<ask seq>`), default `askcards`; must differ from the subject, presence, stats, goals and request prefixes |
 | `CB_AUTH_TRUST_PREFIX` | `CB_AUTH_TRUST_PREFIX` | no | `internal/app/callout.go`, `internal/callout/config.go`, `internal/consumers/streams.go` | new with the trust objects' carrier (ADR-024): no old spelling; the trust objects' subject prefix (stream `TRUST`, `<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`), default `trust`; must differ from the subject, presence, stats, goals, request and askcards prefixes |
+| `CB_AUTH_PROMPTS_PREFIX` | `CB_AUTH_PROMPTS_PREFIX` | no | `internal/app/callout.go`, `internal/callout/perms.go`, `internal/consumers/streams.go` | new with the console's permission prompts (RT-6.43): no old spelling; the subject prefix of the prompt records the bridge writes, default `prompt`; the bridge's `CB_BRIDGE_PROMPTS_PREFIX` names the same |
 | `AUTH_LISTEN_ADDR` | `CB_AUTH_LISTEN_ADDR` | no | `internal/config/config.go` | |
 | `AUTH_LOBBY` | `CB_AUTH_LOBBY` | no | `internal/app/callout.go`; a comment in `natsbus.py` | the lobby on NATS; must equal the sessions' `CB_MM_CHANNEL`. A session without a bot gets the lobby only from here: unset, the hello's lobby is not granted, the login service logs `CB_AUTH_LOBBY is unset` (or `names another lobby`), and the session's no-bot reason names the ungranted lobby (#428) |
 | `AUTH_LOG_LEVEL` | `CB_AUTH_LOG_LEVEL` | no | `internal/config/config.go` | |
@@ -655,7 +656,7 @@ server's setting, listed with it above, which the login service no longer reads
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (37)
+### The bridge (38)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
@@ -698,6 +699,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_MODE_COMMAND_TOKEN_FILE` | `CB_BRIDGE_MODE_COMMAND_TOKEN_FILE` | yes | same | was: the mode command's tokens; removed in 0.115.0 with the slash commands (ADR-029): set, it refuses the bridge's start in one line naming the console (`config.Gone`); still a known name |
 | `CB_BRIDGE_RECORDS_BUCKET` | `CB_BRIDGE_RECORDS_BUCKET` | no | `internal/config/config.go` | was: the commands' records bucket, default `BUS_BRIDGE_RECORDS`; removed in 0.115.0 with the slash commands (ADR-029): set, it refuses the bridge's start in one line naming the console (`config.Gone`); still a known name |
 | `CB_BRIDGE_SIGNING_KEY_FILE` | `CB_BRIDGE_SIGNING_KEY_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | base64 or base64url of a 32-byte seed, 0600; since 0.115.0 set alone it turns the mode, mandate, debug and crown records on (ADR-029) |
+| `CB_BRIDGE_PROMPTS_PREFIX` | `CB_BRIDGE_PROMPTS_PREFIX` | no | `internal/config/config.go`, `cmd/bridged/main.go` | new with the console's permission prompts (RT-6.43): no old spelling; the subject prefix of the prompt records, default `prompt`; the login service's `CB_AUTH_PROMPTS_PREFIX` names the same |
 | `CB_BRIDGE_TRUSTED_PROXIES` | `CB_BRIDGE_TRUSTED_PROXIES` | no | `internal/config/config.go`, `internal/commands` | IPs or CIDRs, comma-separated; only their `X-Forwarded-For` counts for the read buckets, empty: the peer's address |
 | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | the release record's signers in authorized_keys form; unset: the registrar's exact 404 |
 | `CB_BRIDGE_RELEASE_VERSION` | `CB_BRIDGE_RELEASE_VERSION` | no | same | `v<x.y.z>` (each number at most six digits since 0.110.0), `latest`, or empty (keys only) |

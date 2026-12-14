@@ -157,6 +157,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 			Goals:    get("CB_AUTH_GOALS_PREFIX"),
 			AskCards: get("CB_AUTH_ASKCARDS_PREFIX"),
 			Trust:    get("CB_AUTH_TRUST_PREFIX"),
+			Prompts:  get("CB_AUTH_PROMPTS_PREFIX"),
 			Req:      get("CB_AUTH_REQ_PREFIX"),
 		},
 		// The central bridge's key: it logs in through the callout (#318).
@@ -439,6 +440,7 @@ func startStreams(ctx, startCtx context.Context, mgr *consumers.Manager, log *sl
 		consumers.GoalsStarter{M: mgr, Log: log}.Start,
 		consumers.AskCardsStarter{M: mgr, Log: log}.Start,
 		consumers.TrustStarter{M: mgr, Log: log}.Start,
+		consumers.PromptsStarter{M: mgr, Log: log}.Start,
 	}
 	var dones []<-chan struct{}
 	stop = func() {
@@ -514,7 +516,8 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	defer jsnc.Close()
 	mgr, err := consumers.New(jsnc, consumers.Config{Bus: s.Callout.Subjects.Prefix, Presence: s.Callout.Subjects.Presence,
-		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, AskCards: s.Callout.Subjects.AskCards, Trust: s.Callout.Subjects.Trust, Req: s.Callout.Subjects.Req,
+		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, AskCards: s.Callout.Subjects.AskCards, Trust: s.Callout.Subjects.Trust,
+		Prompts: s.Callout.Subjects.Prompts, Req: s.Callout.Subjects.Req,
 		Log: log})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
