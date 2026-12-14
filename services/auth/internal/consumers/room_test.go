@@ -58,6 +58,7 @@ func TestTheNoRoomLineNamesWhatTheServerNeeds(t *testing.T) {
 		{goals, errAccountResources, []string{"1024 MiB on file", "max_file_store"}},
 		{prompts, errMaxStreams, []string{"max_streams"}},
 		{goals, errStreamMaxBytes, []string{"1024 MiB", "max_bytes"}},
+		{goals, errNoLimits, []string{"no JetStream limits", "max_mem", "max_file"}},
 	} {
 		got := c.s.roomHint(streamErr(c.s.stream, &apiError{Code: 500, ErrCode: c.code}))
 		for _, w := range c.want {

@@ -105,8 +105,10 @@ func (s streamStarter) roomHint(err error) string {
 	switch e.ErrCode {
 	case errMaxStreams:
 		return "the account's JetStream allows no more streams: raise its max_streams"
-	case errStreamMaxBytes, errNoLimits:
+	case errStreamMaxBytes:
 		return fmt.Sprintf("the account's JetStream limits do not allow it: a stream of %s needs max_bytes of at least that", mib(s.bytes))
+	case errNoLimits:
+		return "the account has no JetStream limits for it: give the account JetStream (max_mem and max_file)"
 	}
 	store, server, account := "on file", "max_file_store", "max_file"
 	if s.memory {
