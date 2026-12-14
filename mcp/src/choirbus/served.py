@@ -61,7 +61,7 @@ def value_of(values: Mapping[str, Any], name: str) -> str:
 
 
 # what a console may serve, in the ADR table's order (the answer's order); the two old labels
-# last: a console of 0.118.0 serves both until 0.120.0, an older host reads only those
+# last: a console of 0.118.0 serves both until 0.122.0, an older host reads only those
 SERVED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL", KEYS,
           "CB_MM_CHAT_URL", "CB_MM_TEAM", "CB_AGENT_LOBBY", "CB_AGENT_HOMES",
           "CB_NATS_HOMES", "CB_MM_BRIDGE_BOT", *OLD_LABELS)

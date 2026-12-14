@@ -54,10 +54,11 @@ PROVEN = {
         # `silent`, a key an older reader ignores; #308: `_shed_card` changed; #902: natsbus lost
         # `link_bot` and `planb_pieces` (no caller); the tags pass again; #817 slice 4b: natsbus gained the
         # trust consumer's handler (`_on_trust_msg`, RT-6.52 step 10b), which no older reader reaches by
-        # name: the tags pass, only the digest moves
-        "3e0bba3344a5b58fcd0ffdd55a52a7228a458a85cae5f858750160743dc44e11",
+        # name: the tags pass, only the digest moves; #1013 (0.121.0): the dead bot-token code left the
+        # modules this walk reaches (attest.py's message too), no reader's behaviour: the tags pass again
+        "a71ed496b5d1019b7f7b6a292fcd025e353363cc3eac64426f4e3a1e336a51c4",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
-        "c7f70b803d5980a6cc632633e6793db92c829dee91a4dcde43ec66b1bb80ebf4",
+        "7b145a7d2e66238782c03cee139664c6fb2e5846404380a48f5b473088ffe2d8",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":
