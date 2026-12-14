@@ -17,6 +17,8 @@ type tokenIat struct {
 }
 
 // ownKey: a record has a positive issue time; an empty value would reset the replay guard (#247).
+func (*tokenIat) strict() {}
+
 func (t *tokenIat) ownKey(string) bool { return t.Iat > 0 }
 
 // maxTokenIatTries bounds the compare-and-set loop against a writer that is

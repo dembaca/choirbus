@@ -37,15 +37,15 @@ func TestAValueThatIsNoRecordOfItsKeyIsRefused(t *testing.T) {
 	}
 	// an identity, a pending claim and the token replay guard
 	put(identityPrefix+"sub-a", forged)
-	if _, _, _, err := s.Identity(ctx(t), "sub-a"); !errors.Is(err, ErrNotRecord) {
+	if _, _, _, err := s.Identity(ctx(t), "sub-a"); err == nil { // refused by its unknown fields
 		t.Fatalf("an identity: %v", err)
 	}
 	put(pendingKey("ann"), forged)
-	if _, err := s.ListPending(ctx(t)); !errors.Is(err, ErrNotRecord) {
-		t.Fatalf("a pending claim: %v", err)
+	if got, err := s.ListPending(ctx(t)); err != nil || len(got) != 0 { // a listing skips it
+		t.Fatalf("a pending claim: %v, %v", got, err)
 	}
 	put(tokenIatPrefix+"sub-b", forged)
-	if _, err := s.NewestToken(ctx(t), "sub-b", 1_800_000_000, false); !errors.Is(err, ErrNotRecord) {
+	if _, err := s.NewestToken(ctx(t), "sub-b", 1_800_000_000, false); err == nil {
 		t.Fatalf("the token replay guard: %v", err)
 	}
 	// a trust record at the key of another agent, and the forged answer: unreadable, they open nothing
@@ -55,5 +55,39 @@ func TestAValueThatIsNoRecordOfItsKeyIsRefused(t *testing.T) {
 	put(agentTrustPrefix+hex.EncodeToString([]byte("bob")), forged)
 	if _, _, ok, err := s.agentTrust(ctx(t), agentTrustPrefix+hex.EncodeToString([]byte("bob"))); !errors.Is(err, errUnreadable) || !ok {
 		t.Fatalf("an overwritten trust record: ok %v, %v", ok, err)
+	}
+}
+
+// #247: one forged key must not stop a listing (it would stop every console login and the
+// homes watcher); a real record of another kind, pushed by a consumer the bridge creates,
+// is refused for the records whose fields are all known (the identity, the replay guard).
+func TestAForgedKeyDoesNotStopAListingAndAPushedRecordIsRefused(t *testing.T) {
+	s, _ := open(t)
+	put := func(key, val string) {
+		t.Helper()
+		if _, err := s.kv.Put(ctx(t), key, []byte(val)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.PutChannel(ctx(t), Channel{Name: "real", Owner: "sub-x", Members: []string{"sub-x"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	put(channelPrefix+"zzz", forged)
+	put(pendingKey("ann"), forged)
+	got, err := s.ListChannels(ctx(t))
+	if err != nil || len(got) != 1 || got[0].Name != "real" {
+		t.Fatalf("channels: %v, %v", got, err)
+	}
+	if pend, err := s.PendingEntries(ctx(t)); err != nil || len(pend) != 0 {
+		t.Fatalf("pending: %v, %v", pend, err)
+	}
+	pushed := `{"v":1,"sub":"sub-a","anchor":"anc","approver":true,"token_iat":1,"iat":2,"exp":3}`
+	put(identityPrefix+"sub-a", pushed)
+	if _, _, _, err := s.Identity(ctx(t), "sub-a"); err == nil {
+		t.Fatal("a pushed identity record was read as an identity")
+	}
+	put(tokenIatPrefix+"sub-b", pushed)
+	if _, err := s.NewestToken(ctx(t), "sub-b", 1_800_000_000, false); err == nil {
+		t.Fatal("a pushed identity record was read as the replay guard")
 	}
 }
