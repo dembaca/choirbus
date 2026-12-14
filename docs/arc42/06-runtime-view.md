@@ -2012,8 +2012,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     their own home, listed after the channel's own agents with a door-and-arrow mark
     (`GuestIcon`, "guest, home ~y") and never counted in its numbers: a channel with
     guests and no agent at home is a group of its own, with none counted; a guest never
-    holds a channel's crown, so a row carries one mark only, and the other groupings
-    and the search stay as they were), the state
+    holds a channel's crown, so a row carries one mark only, a channel with guests is never folded into the quiet row; a search keeps a group whose only hit is a guest and shows that guest row; the arrow keys walk the agents' home rows only; the other groupings stay as they were), the state
     counts by status group (`waiting`, `working`, `listening`/`online`/`bus`,
     `idle`/`away`/`silent`, `offline`, else `other`; a card's state word as
     ADR-015 point 5 orders it: `offline`, then `waiting` while one of the agent's

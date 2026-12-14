@@ -108,6 +108,17 @@ describe("the agents list (#283)", () => {
     expect(home).not.toContain('class="guest"')
   })
 
+  it("never folds a channel with a visiting guest into the quiet row, and a search finds the guest there", async () => {
+    const { cards } = await fleet()
+    const guestOnly = cards.flatMap((c) => c.guests).find((ch) => !cards.some((c) => c.home === ch))
+    const visitor = cards.find((c) => guestOnly !== undefined && c.guests.includes(guestOnly))
+    if (guestOnly === undefined || visitor === undefined) throw new Error("the fixture has no visited-only channel")
+    const html = await list({ scope: "everyone" })
+    expect(html).toContain(guestOnly)                 // a group of its own, not in "quiet homes"
+    const found = await list({ query: visitor.displayName, scope: "everyone" })
+    expect(found).toContain('class="guest"')
+  })
+
   it("draws one row per agent in three columns, a group per home with the server's numbers", async () => {
     const { cards, asks } = await fleet()
     const html = await list({ scope: "everyone", prefs: { folded: Object.fromEntries(

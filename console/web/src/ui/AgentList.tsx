@@ -111,6 +111,16 @@ function cardsOf(names: string[] | undefined, byName: ReadonlyMap<string, AgentC
   return (names ?? []).flatMap((n) => byName.get(n) ?? []).filter((c) => matches(c, query))
 }
 
+/** A group that folds into the quiet row: in Everyone, nobody reachable, no open ask, no
+ * guest visiting (a channel only visited has none of its own, but not a quiet home), and no
+ * fold the operator set. */
+function isAsleep(group: Group, prefs: Prefs, searching: boolean): boolean {
+  return prefs.scope === "everyone" && !searching && group.reachable === 0
+    && group.asksOpen === 0 && (group.guests ?? []).length === 0
+    && (prefs.by === "home" || prefs.by === "repo" || prefs.by === "owner")
+    && prefs.folded[`${prefs.by}:${group.key}`] === undefined
+}
+
 /** Where each group ("g:<key>") and agent ("a:<name>") stands in the list shown. */
 export function rankOf(items: Shown[]): Map<string, number> {
   const rank = new Map<string, number>()
@@ -205,10 +215,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
     const item: Shown = { group, cards: members, guests: visiting,
       // a search shows its hits: no group hides them
       folded: !searching && isFolded(prefs, group.key, group.asksForYou > 0) }
-    const asleep = prefs.scope === "everyone" && !searching && group.reachable === 0
-      && group.asksOpen === 0 && (prefs.by === "home" || prefs.by === "repo" || prefs.by === "owner")
-      && prefs.folded[`${prefs.by}:${group.key}`] === undefined
-    ;(asleep ? quiet : shown).push(item)
+    ;(isAsleep(group, prefs, searching) ? quiet : shown).push(item)
   }
   if (held) {
     shown = holdOrder(shown, held)
