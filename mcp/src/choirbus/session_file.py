@@ -556,22 +556,24 @@ def _journaled_elsewhere(claim: str, marker: Path | None) -> bool:
 _claimed: dict[int, str] = {}
 
 
-def _claim_owner(claim: str) -> str | None:
-    """The name whose marker says it made `claim` (CB_CLAIM=<claim>, written before the rename,
-    _move): the taker, which holds key-<name>.lock for its whole run. None for a claim no marker
-    names (one from before this line): the pid alone then decides."""
-    for marker in state_dir().glob("copied-*.env"):
-        if not marker.is_symlink() and f"CB_CLAIM={claim}" in _marker_lines(marker):
-            return marker.name.removeprefix("copied-").removesuffix(".env")
-    return None
+def _claim_owners(claim: str) -> list[str]:
+    """The names whose markers say they made `claim` (CB_CLAIM=<claim>, written before the rename,
+    _move_own): the takers, each holding key-<name>.lock for its whole run. More than one when a
+    line outlived its claim (a take-along leaves it) and a later taker's pid came round again. Empty
+    for a claim no marker names (one from before this line): the pid alone then decides."""
+    return [m.name.removeprefix("copied-").removesuffix(".env") for m in sorted(state_dir().glob("copied-*.env"))
+            if not m.is_symlink() and f"CB_CLAIM={claim}" in _marker_lines(m)]
 
 
 def _lock_held(name: str) -> bool:
     """Whether a process holds key-<name>.lock now (a process holds it for its whole run). A lock
     that is not there is not held; one that cannot be looked at counts as held, so a claim is
     never taken along on a doubt."""
-    if name in _claimed.values():
-        return False  # this process holds it itself (_claim): the taker is dead, it is being finished
+    if name in _claimed.values() or name in _key_fds:
+        # This process holds it itself, as a predecessor it finishes (_claim) or as its own name (a quick
+        # --resume gets the name of a killed taker again): a second handle would meet its own flock as
+        # busy, or on an emulated flock (NFS) take it and drop the real one with its close.
+        return False
     path = state_dir() / f"key-{name}.lock"
     try:
         fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
@@ -590,10 +592,10 @@ def _lock_held(name: str) -> bool:
 def _claim_alive(claim: str, pid: str) -> bool:
     """Whether the taker that made `claim` still works on it. Not by its pid alone, which a
     process that has nothing to do with it may have got since (#341): a claim the taker's marker
-    names is alive while that name's key-<name>.lock is held; one no marker names (from before
-    CB_CLAIM) falls back to the pid."""
-    owner = _claim_owner(claim)
-    return _lock_held(owner) if owner is not None else _pid_alive(pid)
+    names is alive while one of those names' key-<name>.lock is held; one no marker names (from before
+    CB_CLAIM, or whose line could not be written) falls back to the pid."""
+    owners = _claim_owners(claim)
+    return any(_lock_held(o) for o in owners) if owners else _pid_alive(pid)
 
 
 def _append_bytes(path: Path, data: bytes) -> None:
