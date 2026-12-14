@@ -108,6 +108,9 @@ class Settings:
     # the bus's subject prefix (the login service's CB_AUTH_SUBJECT_PREFIX): a
     # person's answer to an ask goes out on <bus>.ans.<home>.<anchor> (RT-6.43 step 14)
     bus_subject: str = "bus"
+    # the trust carrier's prefix (the login service's CB_AUTH_TRUST_PREFIX): a person's signed
+    # object goes out on <trust>.<home>.<anchor> / <trust>.in.<home>.<anchor> (RT-6.52 step 6)
+    trust_subject: str = "trust"
     # the bot username prefixes the agent list strips for its short names (#467);
     # none by default: names are shown whole
     name_prefixes: tuple[str, ...] = ()
@@ -145,7 +148,7 @@ class Settings:
     marketplace_repo: str = ""
     marketplace_name: str = "choirbus"
     # the login service's admin API (its CB_AUTH_ADMIN_LISTEN_ADDR, as `authd dir`'s
-    # CB_AUTHD_DIR_API): the Homes page's calls go there as the person (RT-6.50);
+    # CB_AUTHD_DIR_API): the Manage page's calls go there as the person (RT-6.50);
     # "" turns the page off. Its CA when the listener's certificate is not one the
     # system trusts
     directory_api: str = ""
@@ -216,6 +219,7 @@ def find() -> Settings:
         stats_subject=given_or("CB_CONSOLE_STATS_SUBJECT", "stats"),
         stats_stream=given_or("CB_CONSOLE_STATS_STREAM", "STATS"),
         bus_subject=given_or("CB_CONSOLE_BUS_SUBJECT", "bus"),
+        trust_subject=given_or("CB_CONSOLE_TRUST_SUBJECT", "trust"),
         name_prefixes=_listed(given("CB_CONSOLE_NAME_PREFIXES")),
         web_dir=given("CB_CONSOLE_WEB_DIR"),
         metrics_nkey_file=given("CB_CONSOLE_METRICS_NKEY_SEED_FILE"),
@@ -498,13 +502,17 @@ def _check_subjects(s: Settings) -> None:
     prefixes none of the others (the bus prefix carries a person's answer, RT-6.43 step 14)."""
     for names, what in (((s.presence_subject, s.presence_stream), "CB_CONSOLE_PRESENCE_SUBJECT/STREAM"),
                         ((s.stats_subject, s.stats_stream), "CB_CONSOLE_STATS_SUBJECT/STREAM"),
-                        ((s.bus_subject,), "CB_CONSOLE_BUS_SUBJECT")):
+                        ((s.bus_subject,), "CB_CONSOLE_BUS_SUBJECT"),
+                        ((s.trust_subject,), "CB_CONSOLE_TRUST_SUBJECT")):
         if any(not name or any(c in name for c in ". *>") for name in names):
             raise ConfigError(f"{what}: one plain token")
     if s.stats_subject in (s.presence_subject, "deliver"):
         raise ConfigError("CB_CONSOLE_STATS_SUBJECT: not the presence prefix, not deliver")
     if s.bus_subject in (s.presence_subject, s.stats_subject, "deliver", "notice"):
         raise ConfigError("CB_CONSOLE_BUS_SUBJECT: not the presence or stats prefix,"
+                          " not deliver or notice")
+    if s.trust_subject in (s.presence_subject, s.stats_subject, s.bus_subject, "deliver", "notice"):
+        raise ConfigError("CB_CONSOLE_TRUST_SUBJECT: not the presence, stats or bus prefix,"
                           " not deliver or notice")
 
 

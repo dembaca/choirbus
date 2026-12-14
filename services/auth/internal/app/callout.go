@@ -156,6 +156,8 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 			Stats:    get("CB_AUTH_STATS_PREFIX"),
 			Goals:    get("CB_AUTH_GOALS_PREFIX"),
 			AskCards: get("CB_AUTH_ASKCARDS_PREFIX"),
+			Trust:    get("CB_AUTH_TRUST_PREFIX"),
+			Prompts:  get("CB_AUTH_PROMPTS_PREFIX"),
 			Req:      get("CB_AUTH_REQ_PREFIX"),
 		},
 		// The central bridge's key: it logs in through the callout (#318).
@@ -423,20 +425,27 @@ func WarnLobbyUnset(s Settings, log *slog.Logger) {
 		"falls back to a Mattermost bot", "setting", "CB_AUTH_LOBBY")
 }
 
-// startStreams makes the core streams and starts the goal records (RT-6.46) and the ask cards
-// (#667): without the GOALS or the ASKCARDS stream's rights (a server not updated yet) the
-// service starts all the same, that stream's records off with one throttled line, and makes the
-// stream once a reload grants them; an existing GOALS or ASKCARDS with unsafe settings found at
-// the first try stops the start, one found later keeps them off. stop ends both starters and
-// waits for them.
+// startStreams makes the core streams and starts the goal records (RT-6.46), the ask cards
+// (#667) and the trust objects' carrier (ADR-024): without the GOALS, ASKCARDS or TRUST
+// stream's rights (a server not updated yet) the service starts all the same, that stream's
+// records off with one throttled line, and makes the stream once a reload grants them; an
+// existing one of them with unsafe settings found at the first try stops the start, one
+// found later keeps them off. stop ends all starters and waits for them.
 func startStreams(ctx, startCtx context.Context, mgr *consumers.Manager, log *slog.Logger) (stop func(), err error) {
 	if err := mgr.EnsureCoreStreams(startCtx); err != nil {
 		return nil, fmt.Errorf("streams: %w", err)
 	}
+	// The bridge's buckets and presence consumer (0.120.0), within a time of their own so a missing
+	// right (no answer) does not use up the start's: never fails the start.
+	bridgeCtx, bridgeCancel := context.WithTimeout(ctx, 20*time.Second)
+	mgr.EnsureBridgeResources(bridgeCtx)
+	bridgeCancel()
 	runCtx, stopAll := context.WithCancel(ctx)
 	starters := []func(context.Context) (<-chan struct{}, error){
 		consumers.GoalsStarter{M: mgr, Log: log}.Start,
 		consumers.AskCardsStarter{M: mgr, Log: log}.Start,
+		consumers.TrustStarter{M: mgr, Log: log}.Start,
+		consumers.PromptsStarter{M: mgr, Log: log}.Start,
 	}
 	var dones []<-chan struct{}
 	stop = func() {
@@ -512,7 +521,8 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	}
 	defer jsnc.Close()
 	mgr, err := consumers.New(jsnc, consumers.Config{Bus: s.Callout.Subjects.Prefix, Presence: s.Callout.Subjects.Presence,
-		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, AskCards: s.Callout.Subjects.AskCards, Req: s.Callout.Subjects.Req,
+		Stats: s.Callout.Subjects.Stats, Goals: s.Callout.Subjects.Goals, AskCards: s.Callout.Subjects.AskCards, Trust: s.Callout.Subjects.Trust,
+		Prompts: s.Callout.Subjects.Prompts, Req: s.Callout.Subjects.Req,
 		Log: log})
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)

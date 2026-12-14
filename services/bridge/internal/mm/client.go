@@ -134,6 +134,23 @@ func (c *Client) ChannelIDByName(ctx context.Context, team, name string) (string
 	return ch.ID, nil
 }
 
+// ChannelOpen says whether the channel with this id is open to the team: anything but a private
+// channel (type P) counts as open, an unknown type too, so a surprise fails closed (ADR-016 decision
+// 4, RT-6.42 step 15).
+func (c *Client) ChannelOpen(ctx context.Context, id string) (bool, error) {
+	var ch struct {
+		ID   string `json:"id"`
+		Type string `json:"type"`
+	}
+	if err := c.do(ctx, "GET", "/api/v4/channels/"+url.PathEscape(id), nil, &ch); err != nil {
+		return false, fmt.Errorf("mattermost: channel %s: %w", id, err)
+	}
+	if ch.ID == "" {
+		return false, fmt.Errorf("mattermost: no channel %s", id)
+	}
+	return ch.Type != "P", nil
+}
+
 // User is one of a home's members, as the roster needs it.
 type User struct {
 	ID       string

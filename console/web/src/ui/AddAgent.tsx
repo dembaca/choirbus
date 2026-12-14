@@ -4,7 +4,7 @@ import type { AgentCard, ConsoleApi, HomesAnswer, JoinEntry, Operator } from "..
 import "./AddAgent.css"
 
 export const DOCS_JOIN = "https://github.com/dembaca/choirbus/blob/main/docs/join.md"
-export const NO_HOME_TEXT = "No home to add agents to yet: make one on the Homes page."
+export const NO_HOME_TEXT = "No home to add agents to yet: make one on the Manage page."
 export const NO_MARKETPLACE_TEXT = "This console serves no marketplace: that installs the repository's newest code, "
   + "not a checked release (docs/join.md)."
 export const JOIN_TEXT = "It checks this console's settings against the fingerprint, then logs you in at your terminal: "

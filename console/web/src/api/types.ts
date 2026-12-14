@@ -64,10 +64,13 @@ export interface Operator {
   loginFreshUntil?: number
   /** The path of a fresh login (`/login?fresh=1`), where Keycloak asks for the password. */
   freshLogin?: string
+  /** The person's anchor from the login's own record (never the login name): what the Manage
+   * page's signed objects name. Absent from an older server or before that record came. */
+  anchor?: string
   /** In the operators group: only they may use the four operator views. Absent (an
    * older server, an old test's shape) is true: today's behaviour. */
   operator?: boolean
-  /** Whether the Homes page is on (`GET /v1/homes` answers 501 when not). */
+  /** Whether the Manage page is on (`GET /v1/homes` answers 501 when not). */
   homes?: boolean
   /** "Add agents" for the console's default home, or null/absent. */
   join?: JoinInfo | null
@@ -292,6 +295,23 @@ export interface TheftNotice {
 /** `POST /v1/notices/confirm?id=`: `confirmed` once the record came back confirmed, `sent`
  * when the login service has not written it yet; both take the notice off the list. */
 export type NoticeSeen = "confirmed" | "sent"
+
+/** `GET /v1/prompts` (RT-6.43, the permission prompts, read only): a tool permission prompt the
+ * bridge relayed as a DM to the operator, for one of the operator's own agents. `text` is the DM's
+ * text cut to 500 characters (`cut` says so), shown as plain text; `asked` and `closed` are Unix
+ * seconds. Nothing is answered through the console. */
+export interface PermissionPrompt {
+  agent: string
+  name: string
+  home: string
+  id: string
+  text: string
+  cut: boolean
+  asked: number
+  state: "open" | "answered" | "expired"
+  closed: number
+  where: string
+}
 
 export interface Ask {
   /** The ask's post id: its Mattermost id, or for an ask over NATS (plan B
@@ -686,6 +706,8 @@ export interface ConsoleApi {
   watchFleet(onEvent: (event: FleetEvent) => void,
              onState?: (state: ConnState) => void): () => void
   asks(): Promise<Ask[]>
+  /** `GET /v1/prompts`: the operator's own agents' permission prompts, read only (RT-6.43). */
+  prompts(): Promise<PermissionPrompt[]>
   /** `GET /v1/notices`: the theft notices about the operator's own login key (RT-6.34). */
   notices(): Promise<TheftNotice[]>
   /** `POST /v1/notices/confirm?id=`: the owner's "Seen" on one of them (RT-6.34), the
@@ -710,6 +732,21 @@ export interface ConsoleApi {
   myAgents(): Promise<MyAgent[] | null>
   /** `POST /v1/homes/act`; throws an Error with the server's `error` text when refused. */
   homesAct(body: HomeAct): Promise<void>
+  /** `POST /v1/trust/send` (RT-6.52 step 10c): one signed envelope to a home's trust subject,
+   * published under the person's own login; throws TrustRefused when nothing was sent. */
+  trustSend(body: TrustSend): Promise<void>
+}
+
+/** What `POST /v1/trust/send` takes: the home, the side (`owner`: the owner's own objects,
+ * `in`: what a person sends in) and the envelope's canonical JSON text (at most 8 KiB). */
+export interface TrustSend { home: string; side: "owner" | "in"; envelope: string }
+
+/** Why the server sent nothing (`login_stale`: a fresh login first, `login` names its path). */
+export class TrustRefused extends Error {
+  constructor(readonly state: string, readonly status: number, readonly login: string | null = null) {
+    super(`nothing was sent: ${state}`)
+    this.name = "TrustRefused"
+  }
 }
 
 /** A NATS post id, `n1:<channel>:<n>` (the shape of `ids.NATS_POST` in the MCP

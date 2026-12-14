@@ -80,7 +80,7 @@ func PersonGoalsName(person, login string) string {
 }
 
 // PersonDeliver is the deliver subject of one of a login's consumers
-// ("presence", "stats", "notices", "goals" or "askcards"): deliver.person.<login>.<what>.
+// ("presence", "stats", "notices", "goals", "askcards" or "prompts"): deliver.person.<login>.<what>.
 func PersonDeliver(login, what string) string {
 	return DeliverPrefix + "." + PersonDeliverToken + "." + login + "." + what
 }
@@ -216,6 +216,68 @@ func (m *Manager) EnsurePersonAskCards(ctx context.Context, person string, id Id
 		stream: AskCardsStream, what: "askcards", on: m.AskCardsOn, soft: m.askCardsSoft, history: AskCardsMaxAge,
 		filter: func(ch string) string { return m.cfg.AskCards + "." + ch + ".*.*" },
 	}, person, id, login, channels)
+}
+
+// PersonPromptsName is the login's prompts consumer, on PROMPTS (console
+// permission prompts, ADR-015 amendment). Service-side only, like the others.
+func PersonPromptsName(person, login string) string {
+	return person + "_" + login + "_prompts"
+}
+
+// PromptsHistory is how far back a login's prompts consumer starts: the whole stream.
+const PromptsHistory = PromptsMaxAge
+
+// PersonPromptsFilter is the one subject a login's prompts consumer reads:
+// <prompt>.<the login's own anchor token>.*. Never a wildcard anchor; "" for an
+// anchor that is no subject token ("-" or empty), which gets no consumer.
+func PersonPromptsFilter(prefix, anchor string) string {
+	tok := ownerToken(anchor)
+	if anchor == "" || tok == "-" {
+		return ""
+	}
+	return prefix + "." + tok + ".*"
+}
+
+// EnsurePersonPrompts makes or keeps the login's prompts consumer on PROMPTS
+// (console permission prompts, ADR-015 amendment, RT-6.43): exactly one filter,
+// <prompt>.<this login's own anchor token>.*, taken from the login's own record
+// (id.Anchor), never from a request; from the start of the stream (35 minutes),
+// delivered on deliver.person.<login>.prompts. It says whether this login made
+// or checked it with no error swallowed: only then may the credential read that
+// subject (callout). None without the PROMPTS stream (PromptsOn) or for an
+// anchor whose token is "-" or empty, where an existing consumer of this
+// person's own is deleted; a consumer of that name that is someone else's
+// refuses the login, any other failure is logged (promptsSoft).
+func (m *Manager) EnsurePersonPrompts(ctx context.Context, person string, id Identity, login string) (bool, error) {
+	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
+		return false, fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
+	}
+	if !m.PromptsOn() {
+		return false, nil
+	}
+	defer m.lock("person\x00" + person)()
+	name := PersonPromptsName(person, login)
+	filter := PersonPromptsFilter(m.cfg.Prompts, id.Anchor)
+	if filter == "" {
+		return false, m.promptsSoft(ctx, person, func(ctx context.Context) error {
+			return m.dropPersonConsumer(ctx, PromptsStream, name, person)
+		})
+	}
+	start := m.cfg.Now().Add(-PromptsHistory)
+	cfg := &nats.ConsumerConfig{
+		Durable: name, DeliverSubject: PersonDeliver(login, "prompts"),
+		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverByStartTimePolicy, OptStartTime: &start,
+		FilterSubjects: []string{filter}, InactiveThreshold: PersonInactiveThreshold,
+		Metadata:      id.into(map[string]string{metaPerson: person, metaPersonLogin: login}),
+		MemoryStorage: true,
+	}
+	verified := false
+	err := m.promptsSoft(ctx, person, func(ctx context.Context) error {
+		err := m.ensurePersonConsumer(ctx, PromptsStream, cfg, person)
+		verified = err == nil
+		return err
+	})
+	return verified, err
 }
 
 // personRecords is one of a login's consumers made per channel it is handed

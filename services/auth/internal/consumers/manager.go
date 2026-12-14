@@ -63,9 +63,11 @@ type Config struct {
 	Stats    string // subject prefix of the STATS lines (RT-6.43); "": DefaultStatsPrefix
 	Goals    string // subject prefix of the goal records (RT-6.46); "": DefaultGoalsPrefix
 	AskCards string // subject prefix of the ask cards (#667); "": DefaultAskCardsPrefix
+	Trust    string // subject prefix of the trust objects (ADR-024); "": DefaultTrustPrefix
+	Prompts  string // subject prefix of the permission prompts (console permission prompts); "": DefaultPromptsPrefix
 	Req      string // the request subjects' prefix (RT-6.46 checks the goals prefix against it); "": req
 	// Sizes of the streams in bytes; 0 takes the defaults.
-	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes, AskCardsMaxBytes int64
+	BusMaxBytes, PresenceMaxBytes, StatsMaxBytes, GoalsMaxBytes, AskCardsMaxBytes, TrustMaxBytes, PromptsMaxBytes int64
 	// InactiveThreshold: JetStream removes a push consumer nobody listens
 	// to after this long; 0 takes an hour.
 	InactiveThreshold time.Duration
@@ -129,6 +131,19 @@ type Manager struct {
 	// goals consumer.
 	noAskCards  atomic.Bool
 	askCardsLog softLog
+
+	// The trust objects' carrier (ADR-024): off while a TrustStarter has not made
+	// the TRUST stream; an agent's trust consumer that fails is logged like a
+	// goals consumer.
+	noTrust  atomic.Bool
+	trustLog softLog
+	// trustFullLog throttles warnTrustFill's line.
+	trustFullLog softLog
+
+	// The permission prompts (console permission prompts, ADR-015 amendment):
+	// off while a PromptsStarter has not made the PROMPTS stream.
+	noPrompts  atomic.Bool
+	promptsLog softLog
 }
 
 type agentLock struct {
@@ -165,6 +180,12 @@ func (cfg *Config) defaults() {
 	if cfg.AskCards == "" {
 		cfg.AskCards = DefaultAskCardsPrefix
 	}
+	if cfg.Trust == "" {
+		cfg.Trust = DefaultTrustPrefix
+	}
+	if cfg.Prompts == "" {
+		cfg.Prompts = DefaultPromptsPrefix
+	}
 	if cfg.Req == "" {
 		cfg.Req = DefaultReqPrefix
 	}
@@ -182,7 +203,7 @@ func (cfg *Config) defaults() {
 // checkPrefixes refuses a prefix that is no subject token, or that two streams share.
 func (cfg *Config) checkPrefixes() error {
 	for what, v := range map[string]string{"bus prefix": cfg.Bus, "presence prefix": cfg.Presence, "stats prefix": cfg.Stats, "goals prefix": cfg.Goals,
-		"askcards prefix": cfg.AskCards} {
+		"askcards prefix": cfg.AskCards, "trust prefix": cfg.Trust, "prompts prefix": cfg.Prompts} {
 		if !prefixRE.MatchString(v) || v == DeliverPrefix {
 			return fmt.Errorf("consumers: %s %q: letters, digits, - and _, not %q", what, v, DeliverPrefix)
 		}
@@ -201,6 +222,12 @@ func (cfg *Config) checkPrefixes() error {
 	}
 	if slices.Contains([]string{cfg.Bus, cfg.Presence, cfg.Stats, cfg.Goals, cfg.Req}, cfg.AskCards) {
 		return errors.New("consumers: the askcards prefix must differ from the bus, the presence, the stats, the goals and the request prefix")
+	}
+	if slices.Contains([]string{cfg.Bus, cfg.Presence, cfg.Stats, cfg.Goals, cfg.Req, cfg.AskCards}, cfg.Trust) {
+		return errors.New("consumers: the trust prefix must differ from the bus, the presence, the stats, the goals, the request and the askcards prefix")
+	}
+	if slices.Contains([]string{cfg.Bus, cfg.Presence, cfg.Stats, cfg.Goals, cfg.Req, cfg.AskCards, cfg.Trust}, cfg.Prompts) {
+		return errors.New("consumers: the prompts prefix must differ from the bus, the presence, the stats, the goals, the askcards, the trust and the request prefix")
 	}
 	return nil
 }
@@ -261,7 +288,7 @@ func isAPI(err error, code int) bool {
 	return errors.As(err, &e) && e.ErrCode == code
 }
 
-// EnsureStreams creates the streams BUS, PRESENCE, STATS, GOALS and ASKCARDS
+// EnsureStreams creates the streams BUS, PRESENCE, STATS, GOALS, ASKCARDS, TRUST and PROMPTS
 // when they are missing. A stream that exists is read back and refused with
 // ErrUnsafeStream when a safety setting differs.
 func (m *Manager) EnsureStreams(ctx context.Context) error {
@@ -271,12 +298,18 @@ func (m *Manager) EnsureStreams(ctx context.Context) error {
 	if err := m.EnsureGoals(ctx); err != nil {
 		return err
 	}
-	return m.EnsureAskCards(ctx)
+	if err := m.EnsureAskCards(ctx); err != nil {
+		return err
+	}
+	if err := m.EnsureTrust(ctx); err != nil {
+		return err
+	}
+	return m.EnsurePrompts(ctx)
 }
 
-// EnsureCoreStreams is EnsureStreams without GOALS and ASKCARDS, which the
-// login service makes with a GoalsStarter and an AskCardsStarter: a server
-// without their rights does not stop the start (RT-6.46, #667).
+// EnsureCoreStreams is EnsureStreams without GOALS, ASKCARDS, TRUST and PROMPTS, which the
+// login service makes with a GoalsStarter, an AskCardsStarter, a TrustStarter and a PromptsStarter: a
+// server without their rights does not stop the start (RT-6.46, #667, ADR-024).
 func (m *Manager) EnsureCoreStreams(ctx context.Context) error {
 	for _, s := range []struct{ name, cfg, subject string }{
 		{BusStream, BusStreamJSON(m.cfg.Bus, m.cfg.BusMaxBytes), m.cfg.Bus + ".>"},
@@ -346,6 +379,7 @@ type spec struct {
 	hu                    bool   // a channel's people (RT-6.42): no since key, made with its channel consumer
 	presence              bool
 	goals                 bool // the home's goal record (RT-6.46)
+	trust                 bool // the home's trust objects (ADR-024)
 	filters               []string
 }
 
@@ -399,6 +433,15 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 		out = append(out, spec{stream: GoalsStream, name: agent + "_goals", goals: true,
 			deliver: DeliverPrefix + "." + agent + ".goals",
 			filters: []string{m.cfg.Goals + "." + home + ".v1"}})
+	}
+	if home != "" && slices.Contains(channels, home) && m.TrustOn() {
+		// The home's trust objects (ADR-024): the owner's and an invitee's, one
+		// subject per person's anchor. From the start of the stream: the host reads
+		// the whole retained history at each start, a replay is harmless. None while
+		// the TRUST stream is not there (TrustStarter).
+		out = append(out, spec{stream: TrustStream, name: agent + "_trust", trust: true,
+			deliver: DeliverPrefix + "." + agent + ".trust",
+			filters: []string{m.cfg.Trust + "." + home + ".*", m.cfg.Trust + ".in." + home + ".*"}})
 	}
 	out = append(out,
 		// The direct-message lane carries the agents' DMs and, since plan B piece 10 (RT-6.13),
@@ -458,6 +501,9 @@ func (m *Manager) config(w spec, agent string, o owned, channels []string) *nats
 	}
 	if w.presence || w.goals {
 		c.DeliverPolicy = nats.DeliverLastPerSubjectPolicy
+	}
+	if w.trust {
+		c.DeliverPolicy = nats.DeliverAllPolicy
 	}
 	return c
 }
@@ -691,7 +737,7 @@ func (r *reconcile) plan(ctx context.Context, anchor, home string) error {
 	if pres != nil && !pres.Ts.IsZero() {
 		r.stamp = pres.Ts.UTC().Format(time.RFC3339Nano) // the server's time of this login
 	}
-	r.prev = m.previous(ctx, r.agent, pres, r.goalsOn)
+	r.prev = m.previous(ctx, r.agent, pres, r.goalsOn, m.TrustOn())
 	r.both = r.bothChannels()
 	r.presence = r.want[len(r.want)-1]
 	return nil
@@ -745,6 +791,8 @@ func (r *reconcile) remove(ctx context.Context, c named) error {
 	var err error
 	if c.stream == GoalsStream { // a missing right on GOALS does not fail the login (RT-6.46)
 		err = m.goalsSoft(ctx, r.agent, del)
+	} else if c.stream == TrustStream {
+		err = m.trustSoft(ctx, r.agent, del)
 	} else {
 		err = del(ctx)
 	}
@@ -770,6 +818,18 @@ func (r *reconcile) ensureOthers(ctx context.Context) (bool, error) {
 					return err
 				})
 			}
+			if w.trust { // a missing right on TRUST does not fail the login (ADR-024)
+				return m.trustSoft(ctx, r.agent, func(ctx context.Context) error {
+					err := m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
+					if v := verifiedOf(ctx); v != nil {
+						v.Trust = err == nil
+					}
+					if err == nil {
+						m.warnTrustFill(ctx)
+					}
+					return err
+				})
+			}
 			return m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
 		})
 	}
@@ -783,7 +843,7 @@ type named struct{ stream, name string }
 // channel consumers its presence consumer records, or, when that is missing
 // or records nothing, the ones found by a bounded scan of the names. Callers
 // check each one's metadata.
-func (m *Manager) previous(ctx context.Context, agent string, pres *consumerInfo, goals bool) []named {
+func (m *Manager) previous(ctx context.Context, agent string, pres *consumerInfo, goals, trust bool) []named {
 	if pres != nil {
 		if chs, ok := pres.Config.Metadata[metaChannels]; ok {
 			var out []named
@@ -794,10 +854,13 @@ func (m *Manager) previous(ctx context.Context, agent string, pres *consumerInfo
 			if goals {
 				out = append(out, named{GoalsStream, agent + "_goals"})
 			}
+			if trust {
+				out = append(out, named{TrustStream, agent + "_trust"})
+			}
 			return append(out, named{PresenceStream, agent + "_presence"})
 		}
 	}
-	return m.scan(ctx, agent, goals)
+	return m.scan(ctx, agent, goals, trust)
 }
 
 func splitChannels(s string) []string {
@@ -813,9 +876,9 @@ func splitChannels(s string) []string {
 // scan is the fallback: the consumers of the streams whose name starts with
 // the agent's (candidates only: they are checked by their metadata), looking
 // at no more than maxScanned names of a stream.
-func (m *Manager) scan(ctx context.Context, agent string, goals bool) []named {
+func (m *Manager) scan(ctx context.Context, agent string, goals, trust bool) []named {
 	var out []named
-	for _, st := range agentStreams(goals) {
+	for _, st := range agentStreams(goals, trust) {
 		var names []string
 		var truncated bool
 		list := func(ctx context.Context) (err error) {
@@ -824,6 +887,10 @@ func (m *Manager) scan(ctx context.Context, agent string, goals bool) []named {
 		}
 		if st == GoalsStream { // within half the time left, its failure throttled (RT-6.46)
 			if err := m.goalsSoft(ctx, agent, list); err != nil || names == nil {
+				continue
+			}
+		} else if st == TrustStream { // likewise (ADR-024)
+			if err := m.trustSoft(ctx, agent, list); err != nil || names == nil {
 				continue
 			}
 		} else if err := list(ctx); err != nil {
@@ -900,6 +967,13 @@ func (m *Manager) updateFilters(ctx context.Context, w spec, agent string, ci *c
 	return false
 }
 
+// startsOver says whether a new session of the agent's name makes this consumer anew: the presence
+// one and those that read last per subject or from the stream's start again (the goals, the trust
+// objects).
+func (w spec) startsOver(freshSession bool) bool {
+	return (w.presence || w.goals || w.trust) && freshSession
+}
+
 func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owner owned, chans []string, starts map[string]uint64,
 	stamp string, freshSession bool) error {
 	if err := ctx.Err(); err != nil {
@@ -913,8 +987,9 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	seq, restart := starts[key]
 	restart = restart && key != ""
 	// A new session of the same name starts over both: the presence replay and the
-	// home's goal record, which is kept last per subject too (RT-6.46 step 4).
-	fresh := (w.presence || w.goals) && freshSession
+	// home's goal record, which is kept last per subject too (RT-6.46 step 4), and the home's
+	// trust objects, read from the stream's start again (ADR-024).
+	fresh := w.startsOver(freshSession)
 	ci, err := m.info(ctx, w.stream, w.name)
 	if err != nil {
 		return err
@@ -962,12 +1037,16 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 }
 
 // agentStreams are the streams that hold agents' consumers: GOALS only while
-// it is there (goals: GoalsOn as the caller read it).
-func agentStreams(goals bool) []string {
+// it is there (goals: GoalsOn as the caller read it), TRUST likewise (trust: TrustOn).
+func agentStreams(goals, trust bool) []string {
+	out := []string{BusStream, PresenceStream}
 	if goals {
-		return []string{BusStream, PresenceStream, GoalsStream}
+		out = append(out, GoalsStream)
 	}
-	return []string{BusStream, PresenceStream}
+	if trust {
+		out = append(out, TrustStream)
+	}
+	return out
 }
 
 // parallel runs the jobs at once and returns the first error.
@@ -1091,7 +1170,7 @@ func (m *Manager) RemoveBefore(ctx context.Context, agent string, before time.Ti
 		}
 	}
 	n := 0
-	for _, c := range m.previous(ctx, agent, pres, m.GoalsOn()) {
+	for _, c := range m.previous(ctx, agent, pres, m.GoalsOn(), m.TrustOn()) {
 		ok := false
 		del := func(ctx context.Context) (err error) {
 			ok, err = m.deleteOwned(ctx, c.stream, c.name, agent, before)
@@ -1100,6 +1179,8 @@ func (m *Manager) RemoveBefore(ctx context.Context, agent string, before time.Ti
 		var err error
 		if c.stream == GoalsStream { // a missing right on GOALS does not stop the sign-off (RT-6.46)
 			err = m.goalsSoft(ctx, agent, del)
+		} else if c.stream == TrustStream {
+			err = m.trustSoft(ctx, agent, del)
 		} else {
 			err = del(ctx)
 		}
@@ -1116,7 +1197,7 @@ func (m *Manager) RemoveBefore(ctx context.Context, agent string, before time.Ti
 
 // RemoveOwner deletes the consumers of every agent of an owner.
 func (m *Manager) RemoveOwner(ctx context.Context, owner string) error {
-	return m.sweep(ctx, agentStreams(m.GoalsOn()), func(md map[string]string) string {
+	return m.sweep(ctx, agentStreams(m.GoalsOn(), m.TrustOn()), func(md map[string]string) string {
 		if md[metaAgent] != "" && strings.EqualFold(md[metaOwner], owner) {
 			return "owner"
 		}
@@ -1165,9 +1246,12 @@ func brakeHolds(b BrakeCheck, md map[string]string) string {
 // consumers: STATS, ASKCARDS while it is there, and the notices bucket while
 // it is open.
 func (m *Manager) sweptStreams() []string {
-	out := append(agentStreams(m.GoalsOn()), StatsStream)
+	out := append(agentStreams(m.GoalsOn(), m.TrustOn()), StatsStream)
 	if m.AskCardsOn() {
 		out = append(out, AskCardsStream)
+	}
+	if m.PromptsOn() {
+		out = append(out, PromptsStream)
 	}
 	if !m.noNotices.Load() {
 		out = append(out, notices.Stream)
@@ -1195,6 +1279,8 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 		m.cfg.Bus + ".remark." + channel + ".*": true,
 		m.cfg.Goals + "." + channel + ".v1":     true,
 		m.cfg.AskCards + "." + channel + ".*.*": true,
+		m.cfg.Trust + "." + channel + ".*":      true,
+		m.cfg.Trust + ".in." + channel + ".*":   true,
 	}
 	// By filter only, never by name: a channel name may hold `_`, so the
 	// consumer of home `a_ch_dev` also ends in `_ch_dev` (review
