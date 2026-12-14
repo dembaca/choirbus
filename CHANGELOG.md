@@ -3,6 +3,20 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.121.0
+
+Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.
+
+### Breaking
+
+- **The login service refuses a `CB_AUTH_REQUEST_TIMEOUT` above 1.8 s** (#1006): it does not start, and the
+  error names the reason. nats-server sends a client its first PING 2 s after its CONNECT (plus up to 20 %),
+  also while the auth callout still decides, and a Go client (the bridge, the console) reads that PING before
+  its PONG as a failed connect: `nats: expected 'PONG', got 'PING'`. The default of 1.5 s is unchanged; before,
+  up to 10 s was accepted. Leave the NATS server's `ping_interval` unset or at 2 s or above for the same reason
+  (README, operator guide step 6, the example server configuration). nats-server can turn the short first PING
+  off only for a server built into a program, not in its configuration file.
+
 ## 0.120.0
 
 Needs: the login service 0.120.0 with its nats trust rights before the hosts on 0.120.0 that pin keys.
