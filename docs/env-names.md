@@ -184,8 +184,8 @@ The set is `config.GRACE` (and `GRACE_UNTIL`) in the MCP server, the same as
 `CB_ENV_GRACE` and `CB_ENV_GRACE_UNTIL` in `cli/choirbus-lib.sh`; tests hold
 them to one another. **Since 0.118.0 it holds the home list and the lobby** (#815):
 `CB_AGENT_HOMES` (was `CB_MM_PROJECT_CHANNEL`) and `CB_AGENT_LOBBY` (was `CB_MM_CHANNEL`).
-Their `CB_MM_` names are read until 0.120.0, which refuses them; the `MM_` spellings stay
-refused since 0.106.0, the grace never covers them. A console serves both labels until 0.120.0,
+Their `CB_MM_` names are read until 0.122.0, which refuses them; the `MM_` spellings stay
+refused since 0.106.0, the grace never covers them. A console serves both labels until 0.122.0,
 and the host applies either under the new name. The set was empty from 0.114.0 to 0.117.x: its
 former setting's grace release, 0.113.0, was over. `MM_REGISTRAR_KEYS` (now `CB_RECORD_SIGNERS`) and the
 console's `CB_CONSOLE_SERVE_REGISTRAR_KEYS` (now
@@ -428,7 +428,7 @@ each component's pull request renames its own reads.
 | `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | `sandbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-statusline.sh` | internal |
 | `MM_BUS_UNAVAILABLE` | `CB_BUS_UNAVAILABLE` | no | `sandbox.py` (the guard, RT-6.18 step 15); | internal |
 | `MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name; renamed in 0.118.0 (#815): `CB_MM_CHANNEL` is read until 0.120.0 with a notice ([Renamed with a grace release](#renamed-with-a-grace-release)), `MM_CHANNEL` stays refused since 0.106.0; a console serves it under both labels until then |
-| `CB_MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the lobby: read until 0.120.0 with a notice, then refused; the same setting as the row above |
+| `CB_MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the lobby: read until 0.122.0 with a notice, then refused; the same setting as the row above |
 | `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | `homes.py`; `cli/choirbus-lib.sh` | |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `cli/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
 | `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `compose.py`, `release.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `testrig/src/bus_testrig/bus.py` | |
@@ -451,7 +451,7 @@ each component's pull request renames its own reads.
 | `MM_OWNER` | `CB_OWNER` | no | `attest.py`, `compose.py`, `owners.py`, `permission.py`; `cli/choirbus-lib.sh` | human names; the NATS side reads them too |
 | `MM_OWNER_USER_ID` | `CB_MM_OWNER_USER_ID` | yes | `owners.py`, `permission.py` | a Mattermost user id |
 | `MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `config.py`, `port.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh` | the session's homes, a list: the first entry is the home, the others are guest homes; renamed in 0.118.0 (#815): `CB_MM_PROJECT_CHANNEL` is read until 0.120.0 with a notice, `MM_PROJECT_CHANNEL` stays refused since 0.106.0; a console serves it under both labels until then |
-| `CB_MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the homes: read until 0.120.0 with a notice, then refused; the same setting as the row above |
+| `CB_MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the homes: read until 0.122.0 with a notice, then refused; the same setting as the row above |
 | `MM_PROJECT_CHANNEL_ID` | `CB_MM_PROJECT_CHANNEL_ID` | yes | `homes.py`, `hookapi.py`; `cli/choirbus-lib.sh` | |
 | `MM_PROPS_PREFIX` | `CB_PROPS_PREFIX` | no | `a2a.py`, `compose.py`, `nats_port.py`, `natsbus.py`, `server.py`; `services/bridge/internal/config/config.go`, `services/bridge/internal/message/message.go`, `services/bridge/internal/mirror/mirror.go`, `services/bridge/internal/reader/reader.go` | one setting of the whole bus: the NATS messages carry the same keys |
 | `MM_REMIND_MAX_SEC` | `CB_REMIND_MAX_SEC` | no | `remind.py`, `stall.py` | |
@@ -742,8 +742,8 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | no | same | served as the label `MM_REGISTRAR_KEYS`, which hosts apply as `CB_RECORD_SIGNERS`; every entry a key, parsed as the hosts parse `CB_RECORD_SIGNERS`; renamed in 0.113.0 (#671), the old name read in 0.113.0 with a notice and refused since 0.114.0 |
 | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_CONSOLE_SERVE_MM_CHAT_URL` | yes | same | served as `CB_MM_CHAT_URL`; `https://`, as the issuer |
 | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_CONSOLE_SERVE_MM_TEAM` | yes | same | served as `CB_MM_TEAM` |
-| `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_CONSOLE_SERVE_AGENT_LOBBY` | yes | same | served as `CB_AGENT_LOBBY` and, until 0.120.0, as `CB_MM_CHANNEL` for hosts before 0.118.0; the old name is read until 0.120.0 with a notice |
-| `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_CONSOLE_SERVE_AGENT_HOMES` | yes | same | served as `CB_AGENT_HOMES` and, until 0.120.0, as `CB_MM_PROJECT_CHANNEL` for hosts before 0.118.0; the old name is read until 0.120.0 with a notice |
+| `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_CONSOLE_SERVE_AGENT_LOBBY` | yes | same | served as `CB_AGENT_LOBBY` and, until 0.122.0, as `CB_MM_CHANNEL` for hosts before 0.118.0; the old name is read until 0.122.0 with a notice |
+| `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_CONSOLE_SERVE_AGENT_HOMES` | yes | same | served as `CB_AGENT_HOMES` and, until 0.122.0, as `CB_MM_PROJECT_CHANNEL` for hosts before 0.118.0; the old name is read until 0.122.0 with a notice |
 | `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_CONSOLE_SERVE_NATS_HOMES` | no | same | served as `CB_NATS_HOMES` |
 | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | yes | same | served as `CB_MM_BRIDGE_BOT` |
 | `CB_CONSOLE_TRUSTED_PROXIES` | `CB_CONSOLE_TRUSTED_PROXIES` | no | same, `served.py` | new with 0.110.0: IPs or CIDRs, comma-separated, as `CB_BRIDGE_TRUSTED_PROXIES`; only their `X-Forwarded-For` gives `/settings/v1` a per-client bucket, empty: the global bucket alone |

@@ -660,7 +660,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #813 (RT-6.12 step 7): SKILL.md says a waking post gets its 👀 once its agent has it.
 # #831 (package C): the OpenCode plugin says "your bus name changed" (it names no bot any more).
 # #815: the home list and the lobby are CB_AGENT_HOMES and CB_AGENT_LOBBY in the skill and the MCP
-# instructions (the old CB_MM_ names are read until 0.120.0).
+# instructions (the old CB_MM_ names are read until 0.122.0).
 # #831 (B2b-4 stage 2 follow-up): get_me says raw (users/me) is refused (no session has a bot).
 # #817 (slice 2, RT-6.52): the instructions and SKILL.md name `unsigned` beside not_approver.
 # #902: coordinator.md drops the Mattermost election (the NATS claim order stays word for word).

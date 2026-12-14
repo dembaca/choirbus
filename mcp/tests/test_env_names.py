@@ -284,8 +284,8 @@ def test_record_signers_is_the_new_name_of_the_registrar_keys():
     assert config.spellings("CB_RECORD_SIGNERS") == ("CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS")
     assert config.NEW_NAME["MM_REGISTRAR_KEYS"] == "CB_RECORD_SIGNERS"
     assert config.REMOVED_SINCE == {"CB_RECORD_SIGNERS": "0.114.0"}
-    # #815: the home list and the lobby are renamed with a grace release, until 0.120.0
-    assert config.GRACE == frozenset({"CB_AGENT_HOMES", "CB_AGENT_LOBBY"}) and config.GRACE_UNTIL == "0.120.0"
+    # #815: the home list and the lobby are renamed with a grace release, until 0.122.0
+    assert config.GRACE == frozenset({"CB_AGENT_HOMES", "CB_AGENT_LOBBY"}) and config.GRACE_UNTIL == "0.122.0"
 
 
 def test_the_new_name_alone_is_read_without_a_word(monkeypatch, caplog):
@@ -422,7 +422,7 @@ def test_put_sets_the_new_name_and_drop_covers_every_name():
     assert env == {}
 
 
-# --- #815: the home list and the lobby, renamed in 0.118.0, their CB_MM_ names read until 0.120.0 --
+# --- #815: the home list and the lobby, renamed in 0.118.0, their CB_MM_ names read until 0.122.0 --
 
 @pytest.mark.parametrize(("new", "old", "refused"), [
     ("CB_AGENT_HOMES", "CB_MM_PROJECT_CHANNEL", "MM_PROJECT_CHANNEL"),
@@ -434,7 +434,7 @@ def test_the_renamed_home_list_and_lobby_keep_their_cb_mm_names_until_0_120_0(mo
     monkeypatch.setenv(old, "secret-name")
     with caplog.at_level("WARNING"):
         assert config.env(new) == "secret-name"   # the old name alone is read, with a notice
-    assert f"{old} is read only until 0.120.0, which refuses it: set {new} instead" in caplog.text
+    assert f"{old} is read only until 0.122.0, which refuses it: set {new} instead" in caplog.text
     assert "secret-name" not in caplog.text
     config.check()
     monkeypatch.setenv(new, "other")
@@ -445,7 +445,7 @@ def test_the_renamed_home_list_and_lobby_keep_their_cb_mm_names_until_0_120_0(mo
     caplog.clear()
     with caplog.at_level("WARNING"):
         assert config.env(new) == "secret-name"
-    assert f"{old} is read only until 0.120.0 and holds the same value as {new}" in caplog.text
+    assert f"{old} is read only until 0.122.0 and holds the same value as {new}" in caplog.text
     # the `MM_` spelling was refused before the grace and stays so
     monkeypatch.delenv(old)
     monkeypatch.delenv(new)

@@ -42,7 +42,7 @@ CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
 # notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it). Since 0.118.0 (#815)
 # the home list and the lobby: their `CB_MM_` names, never the `MM_` ones refused since 0.106.0.
 CB_ENV_GRACE=" CB_AGENT_HOMES CB_AGENT_LOBBY "
-CB_ENV_GRACE_UNTIL=0.120.0
+CB_ENV_GRACE_UNTIL=0.122.0
 # NEW=VERSION: the release from which the old name of NEW is refused, where that is not 0.106.0
 # (config.REMOVED_SINCE, the same; a test holds both to it).
 cb_env_removed_since=" CB_RECORD_SIGNERS=0.114.0 "
