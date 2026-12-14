@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## 0.123.0
 
+### Breaking
+
+- **The login service refuses a malformed approvers' or admin group, and one group rule for both (#376, RT-6.42 step 3):** `CB_AUTH_APPROVER_GROUP` and `CB_AUTH_DIRECTORY_ADMIN_GROUP` of `/`, with a trailing `/` or with white space refuse the start (`token.CheckGroup`); such a value used to mean "nobody", silently. The directory admin check no longer strips any leading `/` from any path: it follows the approvers' rule, so a top-level group matches with or without its `/` and a subgroup only by its full path (`/p/X` is not `X`). **Breaking:** the admin check used to strip a leading `/` from any path, so an admin group written `team/admins` matched the claim `/team/admins`; now it does not, and nothing refuses the start. Write a subgroup as the group mapper writes it, with its leading `/` (`/team/admins`), before updating.
+
 ### Changed
 
 - **Nobody reads plan B's record any more (#1023, RT-6.39 step 5):** the login service has written none since 0.122.0,

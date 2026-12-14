@@ -13,9 +13,11 @@ package token
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/MicahParks/keyfunc/v3"
 	"github.com/golang-jwt/jwt/v5"
@@ -103,6 +105,9 @@ type Verifier struct {
 // New returns a verifier; ctx ends its JWKS refresh in the background.
 func New(ctx context.Context, cfg Config) (*Verifier, error) {
 	cfg, err := cfg.withDefaults()
+	if err == nil {
+		err = CheckGroup(cfg.ApproverGroup) // #376: a group that matches no claim is no setting
+	}
 	if err != nil {
 		return nil, errors.Join(errors.New("token"), err)
 	}
@@ -226,6 +231,21 @@ func sameApproverGroup(claim, want string) bool {
 // group, a subgroup by its full path. An empty want is in no group: nobody is a member of "".
 func InGroup(groups []string, want string) bool {
 	return slices.ContainsFunc(groups, func(g string) bool { return sameApproverGroup(g, want) })
+}
+
+// CheckGroup refuses a configured group name that can never match a claim and
+// would so silently mean "nobody": "/" alone, a trailing "/", or any white space
+// (#376). An empty name is not checked here (each setting says what empty means).
+func CheckGroup(name string) error {
+	switch {
+	case name == "":
+		return nil
+	case name == "/" || strings.HasSuffix(name, "/"):
+		return fmt.Errorf("group %q: it must not be \"/\" or end in \"/\"", name)
+	case strings.IndexFunc(name, unicode.IsSpace) >= 0:
+		return fmt.Errorf("group %q: it must not hold white space", name)
+	}
+	return nil
 }
 
 // topLevelGroup is a top-level group's short name for "/X"; any other string
