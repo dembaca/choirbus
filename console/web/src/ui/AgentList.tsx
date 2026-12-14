@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 import { since } from "../clock"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
-  NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, agentName, harnessAndModel, harnessLabel, readableName, rowTokensToday,
+  NO_LAST_POST, agentName, harnessAndModel, harnessLabel, readableName, rowTokensToday,
   stateClass, stateText, todayText, tokenCount, tokensToday,
   type ShownName,
 } from "./agents"
@@ -299,13 +299,6 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
         )}
         <RepoNote by={prefs.by} />
       </section>
-      <p className="hint agents__note">
-        Live from the agents' presence on the bus; a row changes in place. Task,
-        model and branch are what each agent states about itself. {NO_LAST_POST}
-        {" "}Tokens of today are input-token equivalents, as on the stats page, the raw count
-        in the tooltip. A group's add up the agents you may see numbers of;
-        the group says how many that are when some are left out. {NO_STATS_ROW} {STATS_ROWS_NOTE}
-      </p>
     </>
   )
 }

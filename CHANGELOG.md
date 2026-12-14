@@ -42,6 +42,8 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
 
 ### Changed
 
+- **The console says less (0.120.0, console text only):** the footer no longer says "pilot" and "its one write"; the Agents page lost its explaining block under the list; the Asks header is one short sentence ("answer here or in the chat; an answer here counts as yours"); the Stats page lost two sentences that were no longer true (the STATS-lines remark and "the exact words show on hovering a bar").
+
 - **The console's Asks page has a filter (0.120.0).** **Show** open (the default), answered or all, remembered per
   person like Group by; the count in the head and in the tab stays the open ones, and an ask a link points at is shown
   whatever the filter says. Until now the page showed an ask until its agent ended it, answered ones among the open.

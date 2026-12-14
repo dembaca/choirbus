@@ -4,7 +4,7 @@ import type { AgentCard, AgentStatsRow, Ask, GroupBy, GroupsAnswer, Scope } from
 import { mockApi, mockGroups } from "../api/mock"
 import { DEFAULT_PREFS, type Prefs } from "../prefs"
 import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, HOLD_IDLE_MS, holdOrder, matches, orderHold, quietLabel, rankOf, type Shown } from "./AgentList"
-import { NO_AGENT_ROW, NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, statsByAgent } from "./agents"
+import { NO_AGENT_ROW, NO_LAST_POST, NO_STATS_ROW, statsByAgent } from "./agents"
 import { Detail } from "./Detail"
 import { sourceText } from "../sourceText"
 
@@ -292,11 +292,10 @@ describe("the agents list (#283)", () => {
     expect(html).toContain('<span class="chip chip--pr">#84</span>')
   })
 
-  it("says plainly where the per-agent numbers come from, never as silence (#201)", async () => {
+  it("carries no explaining text block under the list, only the repo note", async () => {
     const html = await list({})
-    expect(html).toContain(NO_STATS_ROW)
-    expect(html).toContain(STATS_ROWS_NOTE)
-    expect(html).toContain(NO_LAST_POST)
+    expect(html).not.toContain("Live from the agents")
+    expect(html).not.toContain(NO_STATS_ROW)
   })
 })
 

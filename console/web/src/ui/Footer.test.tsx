@@ -14,7 +14,7 @@ describe("the footer's version (#182)", () => {
 
   it("names the console's one write, no longer read-only (RT-6.34)", () => {
     const html = renderToStaticMarkup(<Footer build={null} />)
-    expect(html).toContain("its one write: “Seen” on a login warning")
+    expect(html).not.toContain("its one write")
     expect(html).not.toContain("read-only")
   })
 
