@@ -16,8 +16,7 @@
 # server (its hook API, RT-6.17): it hands the state over, and the server keeps
 # the crown and renews the lease. There is no token in an agent's shell, so
 # without a reachable server of this session it changes nothing and says what
-# to do (exit 3); a server that serves another bot than CB_MM_BOT_USER_ID names is
-# never asked (exit 1). offline is the server's to set when the session ends.
+# to do (exit 3). offline is the server's to set when the session ends.
 #
 set -uo pipefail
 
@@ -47,9 +46,6 @@ else
   body="$(jq -nc --arg s "$STATE" --arg l "$LABEL" '{state: $s, label: $l}')"
 fi
 
-# This session's MCP server (cb_bus_file): only when it serves the bot
-# CB_MM_BOT_USER_ID names, if one is named.
-OWN="${CB_MM_BOT_USER_ID:-}"
 if [[ "$STATE" == offline ]]; then
   echo "choirbus-status.sh: offline is set by the MCP server when the session ends (session_end)" >&2
   exit 2
@@ -57,10 +53,6 @@ fi
 if ! cb_bus_me; then
   cb_bus_explain
   exit 3
-fi
-if [[ -n "$OWN" && "$OWN" != "$CB_MM_BOT_USER_ID" ]]; then
-  echo "choirbus-status.sh: the MCP server found (${CB_BUS_FROM}) serves another bot than CB_MM_BOT_USER_ID: not asked" >&2
-  exit 1
 fi
 cb_bus POST /v1/presence "$body" || { cb_bus_explain; exit 1; }
 exit 0

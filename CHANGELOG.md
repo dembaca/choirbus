@@ -31,6 +31,16 @@ before 0.5.0 are described in the git history.
   NATS`, as it already did when no record was held. Agents still may not publish on the subject, and `planb` stays a
   reserved name. A host of 0.118.0 to 0.122.x behaves the same: its reader only ever answered "off".
 - **The OpenCode and pi plugins keep their Python environments under `~/.cache/choirbus` (0.123.0, #599 items 15 and 11's citation):** the checkout mode's environment went into `~/.cache/mm-agent-bus/venv-<hash of the checkout>` and package mode's into `~/.cache/ai-agent-bus/venvs/<commit>`, names from before the rename to Choirbus; they are now `~/.cache/choirbus/venv-<hash>` and `~/.cache/choirbus/venvs/<commit>`. Nothing reads the old folders any more; both are caches, so the first start after the update builds the environment once, and the old folders can be deleted. The adapter pages, RT-6.20 and RT-6.27 say the new path. Also: ADR-014's open point cites the session's tie at RT-6.2 step 9 (it said RT-6.10 step 9, which does not exist).
+- **The shell's leftover readers of a bot's id are gone (#1026, after #1014):** no session holds a Mattermost bot since
+  0.118.0 (ADR-032) and the endpoint file names none since 0.122.0, so `cb_bus_uid`, the status line's crown by a bot
+  id (it showed none for a session of this release anyway), `choirbus-status.sh`'s check that the server serves the
+  bot `CB_MM_BOT_USER_ID` names, and `cb_state_key`'s fallback to that variable are out; `cb_bus_me` no longer exports
+  a bot id. The prompt hook (`hooks/turn-status.sh`) now takes the key of a server's endpoint file (`CB_STATE_KEY`,
+  while its process runs) before it asks `/v1/me`, so it still clears the turn and listen files of a server that does
+  not answer: before, it did that only for an endpoint file that named a bot id, which no server of 0.118.0 or later
+  writes. Kept: the sweep's reads of the session files and endpoint files of releases before 0.118.0 (it keeps the
+  state of their bots), `cb_restore_claims`, the old-name table, and `session_file._has_session`, which spares a
+  copied name's marker while an old file still names its bot.
 
 ### Fixed
 

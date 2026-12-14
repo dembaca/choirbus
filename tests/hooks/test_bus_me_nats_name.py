@@ -1,8 +1,8 @@
 """RT-6.17, RT-6.2 step 9 (plan B piece 14c-2b): a session without a Mattermost bot answers
 /v1/me with its NATS name. cb_bus_me in cli/choirbus-lib.sh takes it (a state key,
 cb_state_key_re) so the hooks are not quiet, keys the turn and listen files by it, and never
-exports it as CB_MM_BOT_USER_ID: cb_bus_uid and cli/choirbus-statusline.sh read that variable
-as a bot id and ignore a NATS name. A 503 names the server's reason (no_bot)."""
+exports it as CB_MM_BOT_USER_ID: cli/choirbus-statusline.sh would read that variable as a bot
+id (it reads none since 0.123.0, #1026). A 503 names the server's reason (no_bot)."""
 import json
 import os
 import subprocess
@@ -39,14 +39,6 @@ def test_me_still_refuses_junk(tmp_path):
             assert _lib("cb_bus_me", _me_env(tmp_path, srv)).returncode == 1, junk
         finally:
             srv.shutdown()
-
-
-def test_mm_bus_uid_ignores_a_nats_name(tmp_path):
-    """The prompt hook's local step takes a bot id only: a NATS name in the variable or the
-    endpoint file is no bot id (the hook then asks /v1/me)."""
-    env = _key_env(tmp_path, f"CB_BUS_ENDPOINT=http://127.0.0.1:1\nCB_BUS_KEY=k\nCB_MM_BOT_USER_ID={NATS25}\n",
-                   CB_MM_BOT_USER_ID=NATS25)
-    assert _lib("cb_bus_uid", env).returncode == 1
 
 
 def test_the_status_line_takes_no_nats_name_for_a_bot_id(tmp_path):

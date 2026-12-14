@@ -39,14 +39,12 @@ CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")" && pwd)/choirbus-li
 # every state folder (cb_state_pick, #356).
 STATE="$(cb_state_dir)" || STATE=""  # refused (cb_state_ok): nothing is written
 name="${CB_MM_BOT_USERNAME:-}"
-uid="${CB_MM_BOT_USER_ID:-}"
 sid="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null || true)"
 sid="${sid:-${CLAUDE_CODE_SESSION_ID:-}}"
 if [[ -z "$name" && -n "$sid" ]]; then
   key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
   if f="$(cb_state_pick "mcp-sid-${key}.env")"; then
     name="$(cb_kv "$f" CB_MM_BOT_USERNAME MM_BOT_USERNAME)"
-    uid="$(cb_kv "$f" CB_MM_BOT_USER_ID MM_BOT_USER_ID)"
   fi
 fi
 # A session without a Mattermost bot (every channel over NATS, RT-6.18 step 13)
@@ -115,23 +113,9 @@ fi
 source "$(cd "$(dirname "$0")" && pwd)/choirbus-symbols.sh"
 crown=""
 if [[ -n "$nats_key" && -z "${CB_BUS_MCP_ENDPOINT:-}" ]]; then
-  # The NATS name keys the crown's state file of a session without a bot; only the
-  # one read above from the endpoint file, never CB_MM_BOT_USER_ID (a bot id there).
+  # The NATS name keys the crown's state file; only the one read above from the endpoint file.
   coord="$(cb_bot_state_file coord "$nats_key" 2>/dev/null)" || coord=/dev/null
   until_="$(sed -n 's/^CROWN_UNTIL=//p' "$coord" 2>/dev/null | head -1)"
-  [[ "$until_" =~ ^[0-9]+$ ]] && (( until_ > $(date +%s) )) && crown="$CB_CROWN "
-elif [[ "$uid" =~ ^[a-z0-9]{26}$ ]]; then
-  if [[ -n "${CB_BUS_MCP_ENDPOINT:-}" ]]; then
-    # shellcheck source=choirbus-lib.sh
-    source "$(cd "$(dirname "$0")" && pwd)/choirbus-lib.sh"
-    until_=""
-    if CB_BUS_MAX_TIME=1 cb_bus GET /v1/me; then
-      until_="$(jq -r '.crown_until // 0' <<<"$CB_BUS_BODY" 2>/dev/null)"
-    fi
-  else
-    coord="$(cb_bot_state_file coord "$(cb_state_key "$uid")" 2>/dev/null)" || coord=/dev/null
-    until_="$(sed -n 's/^CROWN_UNTIL=//p' "$coord" 2>/dev/null | head -1)"
-  fi
   [[ "$until_" =~ ^[0-9]+$ ]] && (( until_ > $(date +%s) )) && crown="$CB_CROWN "
 fi
 printf '%s@%s' "$crown" "$name"
