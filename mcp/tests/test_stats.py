@@ -245,6 +245,43 @@ def test_asks_are_counted_with_their_waits_and_what_stays_open():
     assert "q1" not in json.dumps(s)  # counts and seconds only
 
 
+def test_the_answered_asks_fall_into_wait_buckets_each_once():
+    """RT-6.9 step 1: `ask_waits` counts the answered asks per wait bucket (under 1 min, 1-5 min,
+    5-15 min, 15-60 min, 1-4 h, over 4 h; the lower edge belongs to the higher bucket); an ask
+    answered twice counts once, an ask without an answer is in none."""
+    now = int(time.time())
+    waits = {"a": 0, "b": 59, "c": 60, "d": 299, "e": 300, "f": 899, "g": 900, "h": 3599, "i": 3600,
+             "j": 14399, "k": 14400, "l": 99999}
+    _write_events(
+        *({"k": "ask", "t": now - 200000, "id": q} for q in [*waits, "open"]),
+        *({"k": "answer", "t": now - 100000, "id": q, "wait": w} for q, w in waits.items()),
+        {"k": "answer", "t": now - 90000, "id": "a", "wait": 99999},   # a second answer: not counted
+    )
+    s = stats.summary("0.120.0")
+    assert s["ask_waits"] == [2, 2, 2, 2, 2, 2] and sum(s["ask_waits"]) == s["asks_answered"] == 12
+    assert s["asks_open"] == 1
+
+
+def test_the_wait_buckets_are_a_line_key_of_six_numbers():
+    base = {"v": "0.120.0", "sid": "3f9a1c2b7d4e", "rt": "claude-code", "kind": "session"}
+    ok = json.dumps(base | {"ask_waits": [1, 0, 2, 0, 0, 3]}).encode()
+    assert stats.decode_line(ok)["ask_waits"] == [1, 0, 2, 0, 0, 3]
+    for bad in ([1, 2], [1] * 7, [1, 0, 0, 0, 0, -1], [1, 0, 0, 0, 0, 1.5], [True] * 6, 5, {"a": 1}):
+        with pytest.raises(stats.LineError):
+            stats.decode_line(json.dumps(base | {"ask_waits": bad}).encode())
+
+
+def test_the_asks_summary_adds_the_wait_buckets_of_the_lines_that_carry_them():
+    """RT-6.43 step 8: lines before the buckets give None (n/a), never zeros; a mix sums only
+    those that carry them and says how many answered asks those hold (`waits_of`)."""
+    old = {"min": 60, "asks": 3, "asks_answered": 2, "ask_wait_sec": 10, "ask_wait_max_sec": 9,
+           "asks_open": 1, "ask_open_sec": 5, "ask_open_max_sec": 5}
+    new = old | {"ask_waits": [1, 0, 1, 0, 0, 0]}
+    assert stats.asks_summary([old])["waits"] is None
+    mixed = stats.asks_summary([old, new, new])
+    assert mixed["waits"] == [2, 0, 2, 0, 0, 0] and mixed["waits_of"] == 4 and mixed["answered"] == 6
+
+
 @pytest.mark.parametrize("client,label", [
     ("claude-code", "claude-code"), ("Claude-Code", "claude-code"), ("cursor-vscode", "cursor"),
     ("opencode", "opencode"), ("codex-mcp-client", "codex"), ("codex", "codex"),
@@ -953,7 +990,8 @@ def test_the_largest_line_with_the_traffic_stays_within_the_limit():
             "inject": dict.fromkeys(stats.INJECT_KINDS, big),
             "wakes": dict.fromkeys(stats.WAKE_REASONS, 10**12), "blocks": dict.fromkeys(stats.BLOCK_KINDS, 10**12)}
     body = stats.nats_body(line | {k: 10**12 for k, label in stats.LINE_KEYS.items()
-                                   if k not in line and k not in ("final", "part", "posts", "compact", "tok", "post_hours")})
+                                   if k not in line and k not in ("final", "part", "posts", "compact", "tok", "post_hours", "ask_waits")}
+                                       | {"ask_waits": [10**12] * 6})
     assert body is not None and len(body) <= stats.NATS_BODY_MAX
 
 
@@ -1018,7 +1056,8 @@ def test_the_hours_give_way_so_the_part_still_fits():
             "inject": dict.fromkeys(stats.INJECT_KINDS, big),
             "wakes": dict.fromkeys(stats.WAKE_REASONS, 10**12), "blocks": dict.fromkeys(stats.BLOCK_KINDS, 10**12)}
     line |= {k: 10**12 for k in stats.LINE_KEYS
-             if k not in line and k not in ("final", "part", "posts", "compact", "tok", "post_hours")}
+             if k not in line and k not in ("final", "part", "posts", "compact", "tok", "post_hours", "ask_waits")}
+    line["ask_waits"] = [10**12] * 6
     hours = {str(H + i): dict.fromkeys(stats.POST_WORDS, 999) for i in range(24)}
     line["post_hours"] = dict(hours)
     stats._fit(line)

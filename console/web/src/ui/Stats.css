@@ -56,6 +56,10 @@
 .stats-bars__fill { display: block; height: 8px; }
 .stats-bars__fill--share { background: var(--accent); }
 .stats-bars__fill--traffic { background: var(--task); }
+/* The wait histogram: the range's bar above the muted bar of the range before. */
+.stats-bars__track--double { height: 14px; background: transparent; display: grid; gap: 2px; align-content: center; }
+.stats-bars__track--double .stats-bars__fill { height: 6px; }
+.stats-bars__fill--before { background: var(--muted); opacity: .5; }
 .stats-bars__value { text-align: right; }
 
 /* the asks table */

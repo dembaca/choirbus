@@ -195,7 +195,27 @@ def _turns(events: list[dict[str, Any]]) -> tuple[list[tuple[bool, int]], dict[s
     return out, began
 
 
-def _asks(events: list[dict[str, Any]], now: float) -> dict[str, int]:
+# The wait-time histogram of the asks to humans (RT-6.9 step 1, RT-6.43 step 8): the seconds an
+# answered ask waited fall into one of these buckets, upper edges exclusive (under 1 min, 1-5 min,
+# 5-15 min, 15-60 min, 1-4 h, over 4 h). The edges live here only; `ask_waits` on the line has
+# one count per bucket, the console labels them from ASK_WAIT_LABELS.
+ASK_WAIT_EDGES = (60, 300, 900, 3600, 14400)
+ASK_WAIT_LABELS = ("under 1 min", "1-5 min", "5-15 min", "15-60 min", "1-4 h", "over 4 h")
+
+
+def _wait_bucket(sec: int) -> int:
+    return sum(1 for edge in ASK_WAIT_EDGES if sec >= edge)
+
+
+def _wait_counts(waits: Iterable[int]) -> list[int]:
+    """The answered asks' waits in seconds as one count per bucket."""
+    counts = [0] * len(ASK_WAIT_LABELS)
+    for w in waits:
+        counts[_wait_bucket(w)] += 1
+    return counts
+
+
+def _asks(events: list[dict[str, Any]], now: float) -> dict[str, Any]:
     """Asks posted, answered (waits), still unanswered at session end (RT-6.9),
     and the reminders sent (RT-6.19). A question to the 👑 (`coord`) is no
     wait for a human: it counts in _settled only."""
@@ -214,6 +234,8 @@ def _asks(events: list[dict[str, Any]], now: float) -> dict[str, int]:
         "asks_answered": len(waits),
         "ask_wait_sec": sum(waits.values()),
         "ask_wait_max_sec": max(waits.values(), default=0),
+        # Each answered ask once, in its bucket; an expired ask is no answer and is in none.
+        "ask_waits": _wait_counts(waits.values()),
         "asks_open": len(open_at),
         "ask_open_sec": sum(max(0, round(now - t)) for t in open_at),
         "ask_open_max_sec": max(0, round(now - min(open_at))) if open_at else 0,
@@ -749,6 +771,7 @@ LINE_KEYS: dict[str, str] = {
     "tools": "tool results", "posts": "posts", "compact": "compaction handoffs",
     "static": "fixed text", "skill": "skill size", "asks": "asks", "asks_answered": "asks answered",
     "ask_wait_sec": "answer wait", "ask_wait_max_sec": "longest answer wait",
+    "ask_waits": "answers by wait time",
     "asks_open": "asks open", "ask_open_sec": "open ask time", "ask_open_max_sec": "longest open ask",
     "ask_reminders": "ask reminders", "asks_idle": "answers while idle", "saved_n": "waits saved",
     "saved_sec": "waiting saved", "saved_max_sec": "longest wait saved",
@@ -872,9 +895,21 @@ def _tok(v: object) -> bool:
     return True
 
 
+def _waits(v: object) -> bool:
+    """`ask_waits`: exactly one count per wait bucket (ASK_WAIT_LABELS)."""
+    return isinstance(v, list) and len(v) == len(ASK_WAIT_LABELS) and all(_num(x) for x in v)
+
+
+# The keys whose value is one fixed shape: a pair, an object of numbers, the bucket counts.
+_SHAPES: dict[str, Callable[[object], bool]] = {
+    "posts": _pair, "compact": _pair, "polls": _pair, "wakes": _nums, "blocks": _nums, "ask_waits": _waits,
+}
+
+
 def _typed(key: str, v: object) -> bool:
     """The type the allow list gives `key` (protocol.md): the four strings by their pattern,
     `final` a boolean, `part` an integer, `posts`, `compact` and `polls` a pair of numbers,
+    `ask_waits` a list of six numbers (ASK_WAIT_LABELS),
     `wakes` and `blocks` objects of numbers, `tools`, `post_words`, `inbound` and `inject`
     objects of pairs, `post_hours` an object of objects of numbers, `tok` its fixed shape, every other listed key one number; each number
     0 to NUM_MAX."""
@@ -885,10 +920,9 @@ def _typed(key: str, v: object) -> bool:
         return isinstance(v, bool)
     if key == "part":
         return isinstance(v, int) and _num(v)
-    if key in ("posts", "compact", "polls"):
-        return _pair(v)
-    if key in ("wakes", "blocks"):
-        return _nums(v)
+    shape = _SHAPES.get(key)
+    if shape is not None:
+        return shape(v)
     if key in ("tools", "post_words", "inbound", "inject"):
         return isinstance(v, dict) and all(_pair(x) for x in v.values())
     if key == "post_hours":
@@ -1183,7 +1217,12 @@ def _asks_of(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
         "open_max_sec": max(r.get("ask_open_max_sec") or 0 for r in rows),
     }
     h = a["hours"]
+    carried = [r["ask_waits"] for r in rows if isinstance(r.get("ask_waits"), list)]
     return a | {
+        # The answered asks per wait bucket, from the lines that carry it (older publishers
+        # carry none: None, never zeros), and how many of the answered those lines hold.
+        "waits": [sum(w[i] for w in carried) for i in range(len(ASK_WAIT_LABELS))] if carried else None,
+        "waits_of": _sum(rows, lambda r: r.get("asks_answered") if isinstance(r.get("ask_waits"), list) else 0),
         "asks_per_h": _tenth(a["asks"], h),
         "answered_pct": _pct(a["answered"], a["asks"]),
         "mean_wait_sec": _per(a["wait_sec"], a["answered"]),
