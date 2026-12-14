@@ -50,6 +50,12 @@ def test_the_charts_version_and_app_version_are_the_releases() -> None:
     assert doc_check.chart_version_errors(ok, "0.120.0") == []
     assert doc_check.chart_version_errors(ok, "0.119.0") == [
         "version 0.120.0, plugin is 0.119.0", "appVersion 0.120.0, plugin is 0.119.0"]
+    # on a release branch before the bump: the plugin is still the last release, the CHANGELOG opens the next
+    assert doc_check.chart_version_errors(ok, "0.119.0", "0.120.0") == []
+    assert doc_check.chart_version_errors(ok, "0.119.0", "0.121.0") == [
+        "version 0.120.0, plugin is 0.119.0", "appVersion 0.120.0, plugin is 0.119.0"]
+    assert doc_check.opening_version("# Changelog\n\n## 0.120.0\n\n## 0.119.0\n") == "0.120.0"
+    assert doc_check.opening_version("# Changelog\n") == ""
     assert doc_check.chart_version_errors("name: choirbus\n", "0.120.0") == [
         "version missing, plugin is 0.120.0", "appVersion missing, plugin is 0.120.0"]
 

@@ -514,14 +514,22 @@ def helm_name_errors(page: dict[str, set[str]], read: dict[str, str]) -> list[tu
             for name, path in sorted(read.items()) if name in legacy]
 
 
-def chart_version_errors(text: str, version: str) -> list[str]:
-    """The chart's `version` and `appVersion` are the release's version (ADR-033 point 9)."""
+def chart_version_errors(text: str, version: str, opening: str = "") -> list[str]:
+    """The chart's `version` and `appVersion` are the release's version (ADR-033 point 9): the
+    plugin's, or, on a release branch before the version bump, the one the newest CHANGELOG
+    entry opens (`opening`)."""
     out = []
     for key in ("version", "appVersion"):
         m = re.search(rf'^{key}:\s*"?([^"\s#]+)"?', text, re.MULTILINE)
-        if not m or m.group(1) != version:
+        if not m or m.group(1) not in (version, opening):
             out.append(f"{key} {m.group(1) if m else 'missing'}, plugin is {version}")
     return out
+
+
+def opening_version(changelog: str) -> str:
+    """The version of the newest `## x.y.z` entry of the CHANGELOG ('' when there is none)."""
+    m = re.search(r"^##\s+\[?(\d+\.\d+\.\d+)\]?(\s|$)", changelog, re.MULTILINE)
+    return m.group(1) if m else ""
 
 
 # --- versions -------------------------------------------------------------------
@@ -529,7 +537,8 @@ def chart_version_errors(text: str, version: str) -> list[str]:
 def check_versions() -> None:
     version = json.loads(PLUGIN.read_text())["version"]
     if CHART.is_file():
-        for what in chart_version_errors(CHART.read_text(), version):
+        opening = opening_version(CHANGELOG.read_text()) if CHANGELOG.exists() else ""
+        for what in chart_version_errors(CHART.read_text(), version, opening):
             error(CHART, None, what)
     pyproject = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
     if pyproject != version:
