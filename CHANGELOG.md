@@ -3,6 +3,19 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.123.0
+
+### Changed
+
+- **Nobody reads plan B's record any more (#1023, RT-6.39 step 5):** the login service has written none since 0.122.0,
+  so its readers go too. Every agent's presence consumer drops the filter `presence.planb.<home>.v1`; the login service
+  updates each consumer in place at its next credential, so nothing is delivered anew. The bridge's credential no
+  longer may create the consumer `bridge_planb` (the bridge has made none since 0.118.0). The host loses its reader:
+  `natsbus.decode_planb`, `planb_held`, `PLANB_STALE_SEC`, and the permission path that kept a prompt in the terminal
+  as `plan B switch not read`, which only a session without a home reached. Such a session now logs `no relay over
+  NATS`, as it already did when no record was held. Agents still may not publish on the subject, and `planb` stays a
+  reserved name. A host of 0.118.0 to 0.122.x behaves the same: its reader only ever answered "off".
+
 ## 0.122.0
 
 Needs: hosts at 0.118.0 or newer, CB_MM_PROJECT_CHANNEL and CB_MM_CHANNEL unset.

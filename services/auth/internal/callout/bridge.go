@@ -167,7 +167,6 @@ func (s Subjects) bridgePermissions(carried []string) jwt.Permissions {
 	for _, c := range [][2]string{
 		{"bridge_crown", pres + ".crown.*.*"},
 		{"bridge_identity", pres + ".identity.*.v1"},
-		{"bridge_planb", pres + ".planb.*.v1"},
 		{"bridge_members", pres + ".member.*.*"},
 		{"bridge_attest", pres + ".attest.*.v1"},
 		{"bridge_homes", pres + ".home.*.v1"},
