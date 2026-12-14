@@ -41,7 +41,7 @@
   "mcp/src/choirbus/gate.py::_read_root": [16],
   "mcp/src/choirbus/hookapi.py::_agent_threads": [18],
   "mcp/src/choirbus/hookapi.py::_long_poll": [20],
-  "mcp/src/choirbus/hookapi.py::_respond": [29],
+  "mcp/src/choirbus/hookapi.py::_respond": [26],
   "mcp/src/choirbus/hookapi.py::stat": [26],
   "mcp/src/choirbus/keystore.py::_choose_recorded": [19],
   "mcp/src/choirbus/lease.py::_command_nats": [32],
