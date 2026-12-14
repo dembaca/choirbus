@@ -40,6 +40,10 @@ func safe(name string) map[string]any {
 		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(AskCardsMaxAge), float64(1), []any{"askcards.>"}
 		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(64<<20), float64(20480), "file"
 	}
+	if name == TrustStream {
+		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(TrustMaxAge), float64(32), []any{"trust.>"}
+		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(256<<20), float64(8192), "file"
+	}
 	if name == PromptsStream {
 		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(PromptsMaxAge), float64(1), []any{"prompt.>"}
 		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(4<<20), float64(4096), "memory"
@@ -55,7 +59,7 @@ func with(name string, edit func(map[string]any)) map[string]any {
 
 func TestCheckStream(t *testing.T) {
 	subject := map[string]string{BusStream: "bus.>", PresenceStream: "presence.>", StatsStream: "stats.>", GoalsStream: "goals.>",
-		AskCardsStream: "askcards.>", PromptsStream: "prompt.>"}
+		AskCardsStream: "askcards.>", TrustStream: "trust.>", PromptsStream: "prompt.>"}
 	for name, c := range map[string]struct {
 		stream string
 		got    map[string]any
@@ -150,6 +154,20 @@ func TestCheckStream(t *testing.T) {
 		"PROMPTS larger messages":   {PromptsStream, with(PromptsStream, func(g map[string]any) { g["max_msg_size"] = float64(8192) }), true},
 		"PROMPTS other subject":     {PromptsStream, with(PromptsStream, func(g map[string]any) { g["subjects"] = []any{"askcards.>"} }), true},
 		"ASKCARDS discards new":     {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["discard"] = "new" }), true},
+		// The trust objects (ADR-024): 90 days, 32 per subject, pinned as created.
+		"TRUST safe":             {TrustStream, safe(TrustStream), false},
+		"TRUST max_age 30 days":  {TrustStream, with(TrustStream, func(g map[string]any) { g["max_age"] = float64(30 * 24 * time.Hour) }), false},
+		"TRUST max_age 91 days":  {TrustStream, with(TrustStream, func(g map[string]any) { g["max_age"] = float64(91 * 24 * time.Hour) }), true},
+		"TRUST max_age none":     {TrustStream, with(TrustStream, func(g map[string]any) { g["max_age"] = float64(0) }), true},
+		"TRUST keeps 8":          {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msgs_per_subject"] = float64(8) }), false},
+		"TRUST keeps 33":         {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msgs_per_subject"] = float64(33) }), true},
+		"TRUST keeps all":        {TrustStream, with(TrustStream, func(g map[string]any) { delete(g, "max_msgs_per_subject") }), true},
+		"TRUST larger messages":  {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msg_size"] = float64(65536) }), true},
+		"TRUST smaller messages": {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msg_size"] = float64(4096) }), true},
+		"TRUST in memory":        {TrustStream, with(TrustStream, func(g map[string]any) { g["storage"] = "memory" }), true},
+		"TRUST other subject":    {TrustStream, with(TrustStream, func(g map[string]any) { g["subjects"] = []any{"presence.>"} }), true},
+		"TRUST acknowledges":     {TrustStream, with(TrustStream, func(g map[string]any) { g["no_ack"] = false }), true},
+		"TRUST allows purges":    {TrustStream, with(TrustStream, func(g map[string]any) { g["deny_purge"] = false }), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := checkStream(c.stream, subject[c.stream], c.got)
@@ -168,6 +186,7 @@ func TestTheCreationRequestsPassTheCheck(t *testing.T) {
 		StatsStream:    {StatsStreamJSON("stats", 0), "stats.>"},
 		GoalsStream:    {GoalsStreamJSON("goals", 0), "goals.>"},
 		AskCardsStream: {AskCardsStreamJSON("askcards", 0), "askcards.>"},
+		TrustStream:    {TrustStreamJSON("trust", 0), "trust.>"},
 		PromptsStream:  {PromptsStreamJSON("prompt", 0), "prompt.>"},
 	} {
 		var got map[string]any
@@ -643,7 +662,7 @@ func TestThePromptsStreamDefinition(t *testing.T) {
 
 // The PROMPTS prefix must differ from every other one.
 func TestThePromptsPrefixMustDiffer(t *testing.T) {
-	for _, p := range []string{"bus", "presence", "stats", "goals", "req", "askcards", DeliverPrefix, "a.b", "a*"} {
+	for _, p := range []string{"bus", "presence", "stats", "goals", "req", "askcards", "trust", DeliverPrefix, "a.b", "a*"} {
 		if _, err := New(nil, Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: "goals", Req: "req", Prompts: p}); err == nil {
 			t.Errorf("prompts prefix %q accepted", p)
 		}

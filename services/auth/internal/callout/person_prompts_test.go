@@ -116,7 +116,7 @@ func TestThePromptsPrefixIsChecked(t *testing.T) {
 	if err := ok.check(); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"bus", "presence", "stats", "req", "goals", "askcards", DeliverPrefix, inboxPrefix, "a.b", "a*"} {
+	for _, bad := range []string{"bus", "presence", "stats", "req", "goals", "askcards", "trust", DeliverPrefix, inboxPrefix, "a.b", "a*"} {
 		c := ok
 		c.Subjects.Prompts = bad
 		if err := c.check(); err == nil {

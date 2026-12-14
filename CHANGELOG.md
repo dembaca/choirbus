@@ -7,6 +7,8 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
+- **The carrier for trusted people by invitation, in the login service** (#817, slice 4a, ADR-024, RT-6.52 step 10a): a stream `TRUST` (`CB_AUTH_TRUST_PREFIX`, default `trust`; 90 days, 32 messages per subject, 8 KiB per message, 256 MiB) for a person's signed trust objects on `<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`. A console login may publish there for the homes of its own agents and the homes it is a member of, from a fresh login only; no agent and not the bridge. An agent with a home gets a consumer `<agent>_trust` on it. Nothing publishes or reads it yet: no host pins before the host's subscription and the console's pages (slices 4b and 5). The example server configuration gains the stream's four JetStream rights; without them the login service starts with the carrier off.
+
 - **The permission prompts in the console, read only** (ADR-015's amendment, the owner's choice of 2026-12-13): the
   Asks page shows the tool permission prompts the bridge relayed as DMs to the operator, for the operator's own agents
   (agent, home, the DM's text cut to 500 characters, age, `open`, `answered` or `expired`, "answer in the DM or the
@@ -39,6 +41,25 @@ before 0.5.0 are described in the git history.
   the bucket, one with `sources`, a mirror, `republish`, a `subject_transform`, subjects other than its own
   `$KV.<bucket>.>` or `deny_delete` off; the login service warns of such a bucket it finds. A bucket made by the operator
   from the files is unaffected.
+
+### Fixed
+
+- **A large backlog no longer blocks `wait_for_events` and `list_recent` (RT-6.2 step 1).** A cloud agent's inbox did not
+  drain: with hundreds of unread posts the connect's backfill ran inside the call, the harness cut the call at 60 s, and
+  the next call started the whole backfill over, so the unread count only grew. The connect and its backfill now run in a
+  task of their own: a call that outlasts `timeout_sec` returns `[]` with `{kind: catching_up, count}` and the next call
+  joins the backfill (one connection, one read). A call joins a connect under way for at least 5 s and hands over what is queued already; a connect that failed with nobody waiting is raised to the next call, once. `list_recent` ends after 40 s with the posts it has and a last item
+  `{kind: partial}`. Not yet: the read watermark does not move while the snapshot is read, and a start's backlog has no cap.
+- **A home that is not public is no longer carried into an open Mattermost channel (security, ADR-016 decision 4, RT-6.42 step 15).**
+  The decision says a bridge refuses a binding to a chat channel more open than the bus channel, compared as public or private;
+  the bridge never checked it. A non-public home that was bound to an open channel (the directory's id, an import, a mistake)
+  mirrored its posts into it. The bridge now reads the carried channel's type by its id (anything but a private channel counts as
+  open) and **pauses** a home whose record is not `public` while its channel is open: nothing goes into the channel (mirror,
+  history, files, the keeper's lines and joins) and nothing is carried from it (inbound checks before every live event and at every
+  catch-up). The reading holds for 2 minutes and is dropped at once on Mattermost's `system_change_chan_privacy` post, a changed
+  record and every restart. A paused home does not fail the bridge's health: its reader waits and warns once, and what the agents
+  wrote meanwhile is mirrored in order once the channel is private or the home public. A private channel for a public home stays
+  allowed; a pinned home without a record is unchanged.
 
 ## 0.119.0
 
@@ -123,12 +144,6 @@ directory membership alone.
 
 ### Fixed
 
-- **A large backlog no longer blocks `wait_for_events` and `list_recent` (RT-6.2 step 1).** A cloud agent's inbox did not
-  drain: with hundreds of unread posts the connect's backfill ran inside the call, the harness cut the call at 60 s, and
-  the next call started the whole backfill over, so the unread count only grew. The connect and its backfill now run in a
-  task of their own: a call that outlasts `timeout_sec` returns `[]` with `{kind: catching_up, count}` and the next call
-  joins the backfill (one connection, one read). A call joins a connect under way for at least 5 s and hands over what is queued already; a connect that failed with nobody waiting is raised to the next call, once. `list_recent` ends after 40 s with the posts it has and a last item
-  `{kind: partial}`. Not yet: the read watermark does not move while the snapshot is read, and a start's backlog has no cap.
 - A crown holder busy in a long turn no longer yields the crown over its own ⏳ (#845): a person's post that came during the
   turn got the holder's ⏳, but its server read the receipt back through the bridge's history, which shows no bot's
   reaction, so after `CB_ACK_WAIT_SEC` and one crown beat the holder claimed again behind the others and the crown moved by
