@@ -410,10 +410,21 @@ async def test_a_dm_by_the_bot_name_of_an_agent_of_another_home_reaches_it(
     await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-" + AGENT_A))
     assert port.named("leit-" + AGENT_A) == ""  # it is not the bot of agent-a either
     assert port.named("leit-" + FOREIGN) == ""
-    # a gone bot or a record without an owner account names nobody
-    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(
-        FOREIGN, username="leit-" + FOREIGN, owner_account=None))
+    # a username without the dash before the name, and a stale record, name nobody
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit" + FOREIGN))
+    assert port.named("leit" + FOREIGN) == ""
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-" + FOREIGN, exp=int(T0)))
     assert port.named("leit-" + FOREIGN) == ""
-    # a presence stating the bot name of itself changes nothing
+    # a valid record again; a presence stating that bot name of itself changes nothing
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-" + FOREIGN))
     await _msg(bus, f"presence.alice.{AGENT_B}", encode_presence("online", "", "leit-" + FOREIGN))
-    assert port.named("leit-" + FOREIGN) == ""
+    assert port.named("leit-" + FOREIGN) == FOREIGN
+    # the readable name of the foreign agent: its attest record, then the bridge's bot of that name
+    await _msg(bus, f"presence.attest.{FOREIGN}.v1", _attest_body(FOREIGN, "bob-shop-c3d4"))
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-bob-shop-c3d4"))
+    assert port.named("leit-bob-shop-c3d4") == FOREIGN
+    # another agent's record with that username does not end in its own name: it names nobody new
+    other = "e" * 25
+    await _msg(bus, f"presence.alice.{other}", encode_presence("online"))
+    await _msg(bus, f"presence.bot.{other}.v1", _bot_body(other, username="leit-bob-shop-c3d4"))
+    assert port.named("leit-bob-shop-c3d4") == FOREIGN

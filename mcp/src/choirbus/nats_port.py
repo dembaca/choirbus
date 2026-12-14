@@ -1643,7 +1643,7 @@ class NatsPort:
         low = rec.username.lower()
         alias = self.alias_of(name).lower()
         for tail in (name.lower(), alias):
-            if tail and len(low) > len(tail) and low.endswith(tail):
+            if tail and len(low) > len(tail) + 1 and low.endswith("-" + tail):  # a prefix ends in "-"
                 return str(rec.username)
         return ""
 
@@ -1679,7 +1679,8 @@ class NatsPort:
     def named(self, to: str) -> str:
         """The one fresh NATS name `to` names by a name only that session owns (#402, RT-6.36
         step 7): the NATS name itself (its presence subject, which the login service pins) or the
-        bridge's bot of it (bridge_name: the record bound to the name's owner). Never a name a
+        bridge's bot of it (bridge_name: the record bound to the name's owner; since #991 also
+        foreign_bridge_name, the same record for an agent of another home). Never a name a
         presence states of itself. '' for none, and for a `to` that would name two."""
         bus = self._live()
         want = to.strip().lstrip("@").lower()
