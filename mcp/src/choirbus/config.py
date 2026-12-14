@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 # The person's join command that needs uv and git: the plugin puts no `choirbus` on the PATH
 # (ADR-028, RT-6.51).
-JOIN_LINE = f"uvx --from 'git+https://github.com/dembaca/choirbus@v{__version__}#subdirectory=mcp' choirbus join"
+JOIN_LINE = f"uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v{__version__}#subdirectory=mcp' choirbus join"
 
 _PLACEHOLDER_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 

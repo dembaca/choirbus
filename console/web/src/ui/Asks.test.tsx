@@ -190,10 +190,10 @@ describe("Asks (#285)", () => {
     expect(html.match(/<button type="button" disabled/g)?.length).toBe(3)
   })
 
-  it("says where an ask is answered here and that it goes out under the operator's name", () => {
+  it("says in one short sentence where an ask is answered and that it counts as the operator's", () => {
     const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onThread={() => {}} />)
-    expect(html).toContain("answer here where an ask shows its buttons")
-    expect(html).toContain("goes out under your own")
+    expect(html).toContain("answer here or in the chat; an answer here counts as yours.")
+    expect(html).not.toContain("0.111.0")
     expect(html).not.toContain("answering here comes with its own build")
   })
 })

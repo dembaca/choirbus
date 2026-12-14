@@ -694,7 +694,7 @@ Where a console serves the settings (the next section), from 0.114.0 one join UR
 address, the person's home and, to pre-fill it, their username. It is no secret and holds
 no token. A person who logs in to the console gets it themselves, for each of their own
 homes and the default home, in the "Add agent" drawer (the Manage page, and the Agents page for an operator; chapter 8), and a
-browser that opens it gets a page that says how to use it. The person runs `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` in their own shell on the host (the release the console pins, as the drawer shows it; the plugin puts no `choirbus` on the PATH), never
+browser that opens it gets a page that says how to use it. The person runs `uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` in their own shell on the host (the release the console pins, as the drawer shows it; the plugin puts no `choirbus` on the PATH), never
 through an agent, logs in there, which makes them the owner (before 0.116.0 they typed it), and grants `~/.config/choirbus`
 read-only under corral ([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url)).
 The fingerprint comes from your TXT record (the next section, step 5); where you publish
@@ -897,6 +897,31 @@ RT-6.52). In your own shell on that host (never in a sandbox; the command refuse
 3. The host shows what it would pin and asks for `yes` at your terminal; only then is your key the owner's
    key there. Without the yes, after 10 minutes, or with two keys for one code, nothing is pinned and you start
    again. A host pins one owner: `choirbus-trust reset` first to change it.
+
+Then people (the console's Manage page, "People your agents trust"). They show only with `?trust=1` on the page, until
+the flag is lifted. An operator sees all of them; a person outside the operators group (the invited person,
+usually) sees only the member's side (accept, another key, leave), and only once the login service lists them as a member of a home, sent with the login service's send-only
+credential, which can publish only their own trust subjects, for a minute, and subscribe to nothing ([RT-6.52 step 10c](arc42/06-runtime-view.md#652-trusted-people-by-invitation-the-signed-objects)):
+
+- **Invite.** Pick the home, the person's anchor, the days (1 to 90) and the classes, sign with your passkey
+  and send. The page shows the **invitation text** and a **code**: hand the person the code another way than the
+  text (in person or by phone, never in a post or the same message). The code is shown once and kept nowhere.
+- **Accept.** The person pastes the text and types the code on their page, with their own passkey; it reaches the
+  host as a signed object. Nothing is pinned yet.
+- **Confirm.** At the host: `choirbus-trust receive --inbox [<folder>]` takes what the carrier brought into the
+  host's inbox (a corral session's folder as above), and `choirbus-trust confirm` shows each waiting pin (person,
+  device, classes, agents and homes, term) and asks one `yes` per item. Only then is the person trusted there, for
+  at most 90 days.
+- **Renew, remove, leave.** `choirbus-trust renew <anchor> [--days N]` and `remove <anchor> [--key <id>]` at the
+  host, or the page's "Renew or take away"; a person can add another key or leave from their page. A removal made at the host's terminal (`choirbus-trust remove`) acts at
+  once; one made on the page acts when the host next runs `receive --inbox` (a host that was offline reads it from
+  the stream, which keeps at most 90 days), so run it after a removal you need now. A removal refuses older grants
+  of the same person.
+
+A host before 0.120.0 does not read the carrier: it gets none of this, and the console offers the actions only for
+a home with an agent on 0.120.0 or later. What the carrier needs from NATS and the login service is chapter 2
+(the `TRUST` stream and its rights); what a pinned host closes and leaves is
+[Section 8.2](arc42/08-crosscutting-concepts.md#82-central-rights) and RISK-15.
 
 ## 11. Checking it works
 

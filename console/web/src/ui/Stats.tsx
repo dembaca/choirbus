@@ -43,7 +43,7 @@ export function Stats({ api, onFail, range, onRange }: {
       <div className="page-head__title">
         <h1>Stats</h1>
         <span className="page-head__sub">
-          {named} · counts and seconds from the agents' STATS lines; n/a where a line has no value
+          {named}
         </span>
       </div>
       <div className="stats-range" role="group" aria-label="Time range">
@@ -335,7 +335,7 @@ export function ActivityChart({ activity }: { activity: Activity }) {
       )}
       <p className="stats-card__note">
         Every post of an agent starts with a bus word. A bar counts the agents' own posts by that word;
-        people's posts are not in it. The exact words show on hovering a bar.
+        people's posts are not in it.
       </p>
     </div>
   )

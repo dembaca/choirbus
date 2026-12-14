@@ -240,7 +240,7 @@ def test_join_urls_are_the_hosts_and_the_pinned_command() -> None:
     assert made.url == "https://console.example/bus/join/dev?owner=alice"
     assert made.record == "_choirbus.console.example"
     cmds = join.command(made, "v0.114.0", "dembaca/choirbus")
-    assert cmds[0] == ("uvx --from 'git+https://github.com/dembaca/choirbus@v0.114.0"
+    assert cmds[0] == ("uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v0.114.0"
                        "#subdirectory=mcp' choirbus join '" + made.url + "'")
     assert cmds[1] == "choirbus join '" + made.url + "'"
     assert len(join.command(made, "v0.113.0", "dembaca/choirbus")) == 1   # no join there yet
