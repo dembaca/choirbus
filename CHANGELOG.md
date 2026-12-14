@@ -11,6 +11,7 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **Text leftovers of three closed issues (#918, #822, #812):** the operator guide's step for the login service's NATS rights says to apply them the way the NATS server takes a permission change (a restart drops sessions briefly, they reconnect), and a change to `services/auth/nats-server.example.conf` now asks for the operator guide in `docs/doc-map.toml`; the testrig's README and the release-branch clause in CLAUDE.md say that `coord-run` fails when any stop is not taken over; the Cursor adapter page says what the background listener does with the NATS inbox and what stays the harness's.
 - **Nobody reads plan B's record any more (#1023, RT-6.39 step 5):** the login service has written none since 0.122.0,
   so its readers go too. Every agent's presence consumer drops the filter `presence.planb.<home>.v1`; the login service
   updates each consumer in place at its next credential, so nothing is delivered anew. The bridge's credential no
