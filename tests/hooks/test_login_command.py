@@ -374,9 +374,9 @@ def test_a_start_report_keeps_its_line_and_the_restart_hint(tmp_path):
     import time
 
     _start_file(tmp_path, [{"stage": "settings", "why": "refused", "step": "join again",
-                            "at": int(time.time()) - 60, "count": 1, "key": ""}], sid="rep")
+                            "at": int(time.time()) - 600, "count": 1, "key": ""}], sid="rep")
     p = _run(tmp_path, "http://127.0.0.1:1", sid="rep")
     assert p.returncode == 3
-    assert "Last start (60 s ago): settings: refused. Next: join again." in p.stdout
+    assert "Last start (10 min ago): settings: refused. Next: join again." in p.stdout
     assert "--strict-mcp-config" not in p.stdout  # a start report means it ran and failed
     assert p.stdout.rstrip().endswith("reconnect.")
