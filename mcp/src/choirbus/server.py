@@ -2398,6 +2398,19 @@ async def _dm_away(client: ChatPort, name: str) -> bool:
     return bool(await look(name)) if look is not None else False
 
 
+async def _join_named(client: ChatPort, channel_id: str, channel_name: str, to: str) -> tuple[str, str]:
+    """post_message(channel=…) without a channel_id or a DM: the channel joined (RT-6.22), as (id, refusal)."""
+    if not (channel_name.strip() and not channel_id and not to.strip()):
+        return channel_id, ""
+    try:
+        return await _join_by_name(client, channel_name), ""
+    except InvalidId as exc:
+        return channel_id, str(exc)
+    except Exception as exc:  # noqa: BLE001 — no such channel in the team
+        return channel_id, (f"no channel ~{channel_name.strip()} to post in: "
+                            f"{type(exc).__name__}; channels are never created")
+
+
 async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "",
                       root_id: str = "", to: str = "", kind: str = "", *,
                       channel_name: str = "", props: dict[str, Any] | None = None,
@@ -2425,14 +2438,9 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     channel_id, bad = await _channel_arg(client, channel_id)
     if bad:
         return _refusal(bad)
-    if channel_name.strip() and not channel_id and not to.strip():
-        try:
-            channel_id = await _join_by_name(client, channel_name)
-        except InvalidId as exc:
-            return _refusal(str(exc))
-        except Exception as exc:  # noqa: BLE001 — no such channel in the team
-            return _refusal(f"no channel ~{channel_name.strip()} to post in: "
-                            f"{type(exc).__name__}; channels are never created")
+    channel_id, bad = await _join_named(client, channel_id, channel_name, to)
+    if bad:
+        return _refusal(bad)
     everyone = to.strip().lower() == a2a.ALL
     dm_to = "" if everyone else to.strip()
     # Plan B piece 3 (#244): a DM to an agent goes over NATS where both homes run agent DMs
@@ -2568,6 +2576,14 @@ async def reply_in_thread(
                                                       files=files))
 
 
+def _thread_root_bad(root_id: str) -> str:
+    """Why a reply's root_id cannot take a reply, else ''."""
+    if dm_seq(root_id):
+        # A NATS direct message has no thread: its answer is a DM to its sender (RT-6.36 step 7).
+        return _DM_NO_THREAD + ", nothing sent"
+    return _bad_id(post=root_id or "-")
+
+
 async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
                        channel_id: str = "", to: str = "", kind: str = "",
                        props: dict[str, Any] | None = None, *,
@@ -2588,10 +2604,7 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
     extra, bad = a2a.user_props(props)
     if bad:
         return _refusal(bad)
-    if dm_seq(root_id):
-        # A NATS direct message has no thread: its answer is a DM to its sender (RT-6.36 step 7).
-        return _refusal(_DM_NO_THREAD + ", nothing sent")
-    if bad := _bad_id(post=root_id or "-"):
+    if bad := _thread_root_bad(root_id):
         return _refusal(bad)
     client = client or _get_client()
     channel_id, bad = await _channel_arg(client, channel_id)
@@ -2832,10 +2845,8 @@ async def ask_human(
     (their own settings or action): it goes to them, never via the 👑.
     """
     _done_typing()
-    if bad := _remnant({"need": need, "context": context, "recommendation": recommendation,
-                        "decision": decision, "where": where, "answers": answers or []}, _ASK_ARGS):
-        return _refused("ask_human", bad)
-    if bad := _bad_id(post=root_id):
+    if bad := _ask_args_bad(root_id, dict(need=need, context=context, recommendation=recommendation,
+                                           decision=decision, where=where, answers=answers)):
         return _refused("ask_human", bad)
     client = _get_client()
     me = await identity.self_me(client)
@@ -3129,6 +3140,22 @@ async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> st
 askroute.fallback = _ask_fallback
 
 
+def _resolve_args_bad(post_id: str, note: str) -> str:
+    """Why resolve_ask's arguments are refused (a bad id, tool-call markup in the note), else ''."""
+    return _bad_id(post=post_id or "-") or _remnant({"note": note}, ("post_id", "note"))
+
+
+def _ask_args_bad(root_id: str, texts: dict[str, Any]) -> str:
+    """Why ask_human's arguments are refused (tool-call markup in a text, a bad root id), else ''."""
+    return _remnant(texts, _ASK_ARGS) or _bad_id(post=root_id)
+
+
+async def _withdraw_queued(post_id: str) -> str:
+    me = await identity.self_me(_get_client())
+    return _out("resolve_ask", {"ask": post_id, "queued": True,
+                                "was_open": asks.claim(me.id, post_id) is not None})
+
+
 @tool()
 async def resolve_ask(post_id: str, note: str = "") -> str:
     """Close an ask once it is answered or no longer needed (RT-6.11).
@@ -3138,13 +3165,9 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
     (its id `q-…` from ask_human) is withdrawn.
     """
     _done_typing()
-    if bad := _remnant({"note": note}, ("post_id", "note")):
-        return _refused("resolve_ask", bad)
     if post_id.startswith("q-"):  # RT-6.11 step 2: withdraw a queued ask
-        me = await identity.self_me(_get_client())
-        return _out("resolve_ask", {"ask": post_id, "queued": True,
-                                    "was_open": asks.claim(me.id, post_id) is not None})
-    if bad := _bad_id(post=post_id or "-"):
+        return await _withdraw_queued(post_id)
+    if bad := _resolve_args_bad(post_id, note):
         return _refused("resolve_ask", bad)
     client = _get_client()
     me = await identity.self_me(client)
