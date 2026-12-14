@@ -84,6 +84,8 @@ var renamed = map[string][]string{
 	"CB_AUTH_ASKCARDS_PREFIX": nil,
 	// New with the trust objects' carrier (ADR-024): no old spelling.
 	"CB_AUTH_TRUST_PREFIX": nil,
+	// New with the console's permission prompts (ADR-015 amendment): no old spelling.
+	"CB_AUTH_PROMPTS_PREFIX": nil,
 	// New with a person's own homes (ADR-023): no old spelling.
 	"CB_AUTH_HOMES_PER_PERSON":   nil,
 	"CB_AUTH_HOMES_RETIRED_TERM": nil,

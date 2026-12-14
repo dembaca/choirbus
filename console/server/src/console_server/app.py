@@ -36,7 +36,7 @@ from urllib.parse import quote, urlsplit
 
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
+from . import (answers, askcards, auth, prompts, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
                served, stats_view, telemetry)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -748,6 +748,14 @@ class Console:
                             getattr(answer, "status", 200))
         return answer
 
+    @staticmethod
+    async def _read_payload(view: Any, path: str, span: str) -> Any:
+        """The body of one of the operator's read-only lists (RT-6.43 steps 6, 8 and 15)."""
+        if path == "/v1/stats":
+            return await view.stats.reports_async(span)
+        reads = {"/v1/asks": view.asks, "/v1/prompts": view.prompts, "/v1/notices": view.notices}
+        return reads.get(path, view.agent_stats)()
+
     async def _route(self, path: str, query: dict[str, str],
                      headers: dict[str, str]) -> httpd.Response | httpd.SSE:
         s = self.settings
@@ -813,7 +821,7 @@ class Console:
                 headers=API_HEADERS)
         if path == "/v1/fleet":
             return self._stream(self._session_token(headers))
-        if path in ("/v1/asks", "/v1/notices", "/v1/stats", "/v1/agent-stats"):
+        if path in ("/v1/asks", "/v1/prompts", "/v1/notices", "/v1/stats", "/v1/agent-stats"):
             if refused := self._not_operator(headers):
                 return refused
             # RT-6.43 steps 6 and 8, #201: read-only, from the agents' own records
@@ -826,10 +834,7 @@ class Console:
                 return httpd.Response.text("range: one of " + ", ".join(stats_view.RANGES), 400)
             # the year's counting runs in a worker thread (100k lines take seconds)
             # /v1/notices: the theft notices about the operator's own anchor only (RT-6.34)
-            payload = (view.asks() if path == "/v1/asks"
-                       else view.notices() if path == "/v1/notices"
-                       else await view.stats.reports_async(span) if path == "/v1/stats"
-                       else view.agent_stats())
+            payload = await self._read_payload(view, path, span)
             return httpd.Response.json(payload, headers=API_HEADERS)
         if path in ("/v1/groups", "/v1/goals"):
             if refused := self._not_operator(headers):
@@ -1301,6 +1306,7 @@ async def serve(settings: config.Settings) -> None:
     console = Console(settings)
     logging.basicConfig(level=logging.INFO)
     askcards.warn_prefix(os.environ)
+    prompts.warn_prefix(os.environ)
     await console.start()
     log.info("console: http://%s:%d %s", settings.listen_host,
              console._http.bound_port if console._http else settings.listen_port,
