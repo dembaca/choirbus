@@ -67,6 +67,16 @@ ACTIVITY_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 
+def _wait_fields(a: dict[str, Any]) -> list[dict[str, Any]]:
+    """The wait-time histogram of the asks report (RT-6.43 step 8): one field per bucket,
+    n/a (None) while no line of the range carries the counts, never zeros."""
+    waits = a.get("waits") or [None] * len(stats.ASK_WAIT_LABELS)
+    return [{"label": f"answered in {label}", "unit": "count", "value": waits[i]}
+            for i, label in enumerate(stats.ASK_WAIT_LABELS)] + [
+        {"label": "answered with a wait time", "unit": "count",
+         "value": a.get("waits_of") if a.get("waits") is not None else None}]
+
+
 @dataclass
 class StatsBook:
     """The STATS lines of the last 365 days, by server time, decoded strictly."""
@@ -182,6 +192,7 @@ class StatsBook:
                 {"label": "mean wait for an answer", "unit": "s", "value": a.get("mean_wait_sec")},
                 {"label": "longest wait for an answer", "unit": "s", "value": a.get("max_wait_sec")},
                 {"label": "still open at the part's end", "unit": "count", "value": a.get("open")},
+                *_wait_fields(a),
                 {**oldest, "value": None} if rid == "asks-before" and before_na else oldest]})
         t = _safe(stats.traffic_summary, week) or {}
         ovh, coord = t.get("overhead") or [None, None], t.get("coordination") or [None, None]
