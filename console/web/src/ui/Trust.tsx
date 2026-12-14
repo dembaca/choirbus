@@ -157,7 +157,7 @@ export function TrustPanel({ api, me, cards, homes, member = [] }: {
 }
 
 /** "People your agents trust" in the Yours view (the canvas): an operator's own homes, behind the flag;
- * the route is for operators (RT-6.52 step 10b), so nobody else is shown an action it would refuse. */
+ * the route is for operators (RT-6.52 step 10c), so nobody else is shown an action it would refuse. */
 export function TrustSection({ api, me, cards, data }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null
 }) {
