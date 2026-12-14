@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { DEFAULT_PREFS, isFolded, linkedPrefs, loadPrefs, picked, savePrefs, type Prefs } from "./prefs"
+import { DEFAULT_PREFS, GRAPH_HEIGHT, graphHeightOf, isFolded, linkedPrefs, loadPrefs, picked, savePrefs, type Prefs } from "./prefs"
 import { foldPatch } from "./ui/AgentList"
 import { agentOf, asPlace, deepLinkOf, neighbour, placeOfSearch, searchOf } from "./nav"
 
@@ -20,11 +20,11 @@ describe("what the console remembers per person (#283)", () => {
   afterEach(() => { vi.unstubAllGlobals() })
 
   it("keeps the panel, the grouping, the folded groups and the scope per person", () => {
-    savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded",
+    savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded", graphHeight: null,
       goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false },
       asksBy: "owner", asksFolded: { "owner\u001fcarol": true }, asksState: "answered" })
     expect(loadPrefs("dion")).toEqual({ panel: "folded", by: "owner", scope: "everyone",
-      folded: { "owner:carol": false }, range: "7d", graph: "folded",
+      folded: { "owner:carol": false }, range: "7d", graph: "folded", graphHeight: null,
       goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false },
       asksBy: "owner", asksFolded: { "owner\u001fcarol": true }, asksState: "answered" })
     expect(loadPrefs("carol")).toEqual(DEFAULT_PREFS)  // another person on the same browser
@@ -69,6 +69,21 @@ describe("what the console remembers per person (#283)", () => {
     expect(loadPrefs("x").range).toBe("7d")
     window.localStorage.setItem("choirbus.console.x", JSON.stringify({ range: 7 }))
     expect(loadPrefs("x").range).toBe("7d")
+  })
+
+  it("remembers the height the graph was dragged to, whole px within the bounds, else null (#353)", () => {
+    expect(DEFAULT_PREFS.graphHeight).toBeNull()
+    savePrefs("dion", { ...DEFAULT_PREFS, graph: "open", graphHeight: 512 })
+    expect(loadPrefs("dion").graphHeight).toBe(512)
+    expect(loadPrefs("carol").graphHeight).toBeNull()  // another person on the same browser
+    expect(graphHeightOf(511.6)).toBe(512)
+    for (const bad of ["tall", NaN, Infinity, -1, 0, GRAPH_HEIGHT.min - 1, GRAPH_HEIGHT.max + 1, null, undefined, {}]) {
+      expect(graphHeightOf(bad), String(bad)).toBeNull()
+      window.localStorage.setItem("choirbus.console.x", JSON.stringify({ graphHeight: bad }))
+      expect(loadPrefs("x").graphHeight).toBeNull()
+    }
+    expect(graphHeightOf(GRAPH_HEIGHT.min)).toBe(GRAPH_HEIGHT.min)
+    expect(graphHeightOf(GRAPH_HEIGHT.max)).toBe(GRAPH_HEIGHT.max)
   })
 
   it("remembers the graph strip per person, folded at start and for any other word (#353)", () => {

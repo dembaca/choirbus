@@ -911,3 +911,31 @@ func TestKeeperLeavesAReservedNameAlone(t *testing.T) {
 		t.Fatalf("looked after a home named presence: created %v reported %v", f.created, f.reported)
 	}
 }
+
+// ADR-016 decision 4: the keeper posts no line and adds no people into an open channel of a home that is not public.
+func TestKeeperPostsNothingIntoAnOpenChannelOfAHomeThatIsNotPublic(t *testing.T) {
+	f := newFakes()
+	f.people = []string{"anchor1"}
+	f.own("anchor1", "u1")
+	open := true
+	s := caught(bound("a", Active, mmID))
+	s.WithOpen(func(context.Context, string) (bool, error) { return open, nil })
+	k := f.keeper(s, nil)
+	ctx := context.Background()
+	k.Once(ctx)
+	s.Observe(halted("a", "owner", "maintenance", 100))
+	k.Once(ctx)
+	if len(f.lines) != 0 {
+		t.Fatalf("a halt line into an open channel of a home that is not public: %v", f.lines)
+	}
+	if _, err := k.join(ctx, "a", mmID); !errors.Is(err, ErrOpenChannel) {
+		t.Fatalf("people joined into an open channel: %v", err)
+	}
+	// the channel is private (or the reading ran out): the keeper writes again
+	open = false
+	s.ChannelChanged(mmID)
+	k.line(ctx, "a", mmID, "x")
+	if len(f.lines) != 1 {
+		t.Fatalf("no line after the channel became private: %v", f.lines)
+	}
+}

@@ -55,7 +55,7 @@ reloader, the test pods), so a tag that is pushed again cannot change what runs 
 seeds. Takes {ref, path}; stops the render naming the value.
 */}}
 {{- define "choirbus.pinned" -}}
-{{- if not (regexMatch "@sha256:[0-9a-f]{64}$" (toString .ref)) -}}
+{{- if not (regexMatch "^.+@sha256:[0-9a-f]{64}$" (toString .ref)) -}}
 {{- fail (printf "%s: an image must be pinned by digest, ending in @sha256: and 64 hex digits; got %q" .path (toString .ref)) -}}
 {{- end -}}
 {{- .ref -}}

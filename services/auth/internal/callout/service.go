@@ -226,10 +226,12 @@ func (s *Service) logHold(by string, id token.Identity, anchor string) {
 
 // reconcile makes the agent's consumers and, when this login did not make or check its goals
 // consumer (a goals consumer it could not remove or update may still carry another home's
-// record), denies the credential deliver.<agent>.goals (RT-6.46 step 4).
+// record), denies the credential deliver.<agent>.goals (RT-6.46 step 4), and likewise
+// deliver.<agent>.trust when it did not make or check the trust consumer (ADR-024).
 func (s *Service) reconcile(ctx context.Context, uc *jwt.UserClaims, agent, owner string, id consumers.Identity,
 	channels []string, home string, since map[string]uint64) error {
 	goals := false
+	ctx, verified := consumers.WithVerified(ctx)
 	if c := s.consumerHook(); c != nil {
 		var err error
 		if goals, err = c.ReconcileGoals(ctx, agent, owner, id, channels, home, since); err != nil {
@@ -238,6 +240,9 @@ func (s *Service) reconcile(ctx context.Context, uc *jwt.UserClaims, agent, owne
 	}
 	if !goals {
 		denyGoals(&uc.Permissions, agent)
+	}
+	if !verified.Trust {
+		denyTrust(&uc.Permissions, agent)
 	}
 	return nil
 }

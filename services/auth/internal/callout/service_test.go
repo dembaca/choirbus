@@ -50,8 +50,14 @@ const (
 	jsGoalsRights = `"$JS.API.STREAM.CREATE.GOALS", "$JS.API.STREAM.INFO.GOALS", "$JS.API.CONSUMER.*.GOALS", "$JS.API.CONSUMER.*.GOALS.>"`
 	// jsAskCardsRights are the four of the ASKCARDS stream (#667).
 	jsAskCardsRights = `"$JS.API.STREAM.CREATE.ASKCARDS", "$JS.API.STREAM.INFO.ASKCARDS", "$JS.API.CONSUMER.*.ASKCARDS", "$JS.API.CONSUMER.*.ASKCARDS.>"`
-	jsRights         = jsBaseRights + ", " + jsGoalsRights + ", " + jsAskCardsRights
-	jsNoticeRights   = `"$JS.API.STREAM.CREATE.KV_BUS_NOTICES", "$JS.API.STREAM.INFO.KV_BUS_NOTICES", "$JS.API.DIRECT.GET.KV_BUS_NOTICES.>",
+	// jsTrustRights are the four of the TRUST stream (ADR-024).
+	jsTrustRights = `"$JS.API.STREAM.CREATE.TRUST", "$JS.API.STREAM.INFO.TRUST", "$JS.API.CONSUMER.*.TRUST", "$JS.API.CONSUMER.*.TRUST.>"`
+	// jsPromptsRights are the four of the PROMPTS stream (console permission prompts).
+	jsPromptsRights = `"$JS.API.STREAM.CREATE.PROMPTS", "$JS.API.STREAM.INFO.PROMPTS", "$JS.API.CONSUMER.*.PROMPTS", "$JS.API.CONSUMER.*.PROMPTS.>"`
+	// jsBridgeRights are the four of the bridge's two buckets (0.120.0).
+	jsBridgeRights = `"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE", "$JS.API.STREAM.CREATE.KV_BUS_BRIDGE_SEEN", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN"`
+	jsRights       = jsBaseRights + ", " + jsGoalsRights + ", " + jsAskCardsRights + ", " + jsTrustRights + ", " + jsPromptsRights + ", " + jsBridgeRights
+	jsNoticeRights = `"$JS.API.STREAM.CREATE.KV_BUS_NOTICES", "$JS.API.STREAM.INFO.KV_BUS_NOTICES", "$JS.API.DIRECT.GET.KV_BUS_NOTICES.>",
         "$KV.BUS_NOTICES.>", "$JS.API.CONSUMER.*.KV_BUS_NOTICES", "$JS.API.CONSUMER.*.KV_BUS_NOTICES.>", "$JS.FC.KV_BUS_NOTICES.*.*", "$JS.FC.*.*.KV_BUS_NOTICES.*.*"`
 	jsNoticeSubscribe = `"_INBOX.>", "notice.confirm.*.*"`
 )

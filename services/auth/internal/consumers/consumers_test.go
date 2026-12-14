@@ -40,6 +40,14 @@ func safe(name string) map[string]any {
 		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(AskCardsMaxAge), float64(1), []any{"askcards.>"}
 		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(64<<20), float64(20480), "file"
 	}
+	if name == TrustStream {
+		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(TrustMaxAge), float64(32), []any{"trust.>"}
+		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(256<<20), float64(8192), "file"
+	}
+	if name == PromptsStream {
+		g["max_age"], g["max_msgs_per_subject"], g["subjects"] = float64(PromptsMaxAge), float64(1), []any{"prompt.>"}
+		g["max_bytes"], g["max_msg_size"], g["storage"] = float64(4<<20), float64(4096), "memory"
+	}
 	return g
 }
 
@@ -51,7 +59,7 @@ func with(name string, edit func(map[string]any)) map[string]any {
 
 func TestCheckStream(t *testing.T) {
 	subject := map[string]string{BusStream: "bus.>", PresenceStream: "presence.>", StatsStream: "stats.>", GoalsStream: "goals.>",
-		AskCardsStream: "askcards.>"}
+		AskCardsStream: "askcards.>", TrustStream: "trust.>", PromptsStream: "prompt.>"}
 	for name, c := range map[string]struct {
 		stream string
 		got    map[string]any
@@ -138,7 +146,28 @@ func TestCheckStream(t *testing.T) {
 		"ASKCARDS other subject":    {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["subjects"] = []any{"presence.>"} }), true},
 		"ASKCARDS acknowledges":     {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["no_ack"] = false }), true},
 		"ASKCARDS allows purges":    {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["deny_purge"] = false }), true},
+		"PROMPTS safe":              {PromptsStream, safe(PromptsStream), false},
+		"PROMPTS on file":           {PromptsStream, with(PromptsStream, func(g map[string]any) { g["storage"] = "file" }), true},
+		"PROMPTS max_age 36 min":    {PromptsStream, with(PromptsStream, func(g map[string]any) { g["max_age"] = float64(36 * time.Minute) }), true},
+		"PROMPTS max_age 10 min":    {PromptsStream, with(PromptsStream, func(g map[string]any) { g["max_age"] = float64(10 * time.Minute) }), false},
+		"PROMPTS keeps 2":           {PromptsStream, with(PromptsStream, func(g map[string]any) { g["max_msgs_per_subject"] = float64(2) }), true},
+		"PROMPTS larger messages":   {PromptsStream, with(PromptsStream, func(g map[string]any) { g["max_msg_size"] = float64(8192) }), true},
+		"PROMPTS other subject":     {PromptsStream, with(PromptsStream, func(g map[string]any) { g["subjects"] = []any{"askcards.>"} }), true},
 		"ASKCARDS discards new":     {AskCardsStream, with(AskCardsStream, func(g map[string]any) { g["discard"] = "new" }), true},
+		// The trust objects (ADR-024): 90 days, 32 per subject, pinned as created.
+		"TRUST safe":             {TrustStream, safe(TrustStream), false},
+		"TRUST max_age 30 days":  {TrustStream, with(TrustStream, func(g map[string]any) { g["max_age"] = float64(30 * 24 * time.Hour) }), false},
+		"TRUST max_age 91 days":  {TrustStream, with(TrustStream, func(g map[string]any) { g["max_age"] = float64(91 * 24 * time.Hour) }), true},
+		"TRUST max_age none":     {TrustStream, with(TrustStream, func(g map[string]any) { g["max_age"] = float64(0) }), true},
+		"TRUST keeps 8":          {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msgs_per_subject"] = float64(8) }), false},
+		"TRUST keeps 33":         {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msgs_per_subject"] = float64(33) }), true},
+		"TRUST keeps all":        {TrustStream, with(TrustStream, func(g map[string]any) { delete(g, "max_msgs_per_subject") }), true},
+		"TRUST larger messages":  {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msg_size"] = float64(65536) }), true},
+		"TRUST smaller messages": {TrustStream, with(TrustStream, func(g map[string]any) { g["max_msg_size"] = float64(4096) }), true},
+		"TRUST in memory":        {TrustStream, with(TrustStream, func(g map[string]any) { g["storage"] = "memory" }), true},
+		"TRUST other subject":    {TrustStream, with(TrustStream, func(g map[string]any) { g["subjects"] = []any{"presence.>"} }), true},
+		"TRUST acknowledges":     {TrustStream, with(TrustStream, func(g map[string]any) { g["no_ack"] = false }), true},
+		"TRUST allows purges":    {TrustStream, with(TrustStream, func(g map[string]any) { g["deny_purge"] = false }), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := checkStream(c.stream, subject[c.stream], c.got)
@@ -157,6 +186,8 @@ func TestTheCreationRequestsPassTheCheck(t *testing.T) {
 		StatsStream:    {StatsStreamJSON("stats", 0), "stats.>"},
 		GoalsStream:    {GoalsStreamJSON("goals", 0), "goals.>"},
 		AskCardsStream: {AskCardsStreamJSON("askcards", 0), "askcards.>"},
+		TrustStream:    {TrustStreamJSON("trust", 0), "trust.>"},
+		PromptsStream:  {PromptsStreamJSON("prompt", 0), "prompt.>"},
 	} {
 		var got map[string]any
 		if err := json.Unmarshal([]byte(c.json), &got); err != nil {
@@ -604,5 +635,57 @@ func TestAPersonReadsTheNoticesOfItsOwnAnchorOnly(t *testing.T) {
 				t.Errorf("agent filter %q", f)
 			}
 		}
+	}
+}
+
+// The PROMPTS stream's creation request (console permission prompts, ADR-015 amendment): its
+// own subjects, memory storage, 35 minutes, 4 MiB with the oldest discarded, 4 KiB a message,
+// one record per subject.
+func TestThePromptsStreamDefinition(t *testing.T) {
+	var got map[string]any
+	if err := json.Unmarshal([]byte(PromptsStreamJSON("pr", 0)), &got); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]any{
+		"name": "PROMPTS", "storage": "memory", "retention": "limits", "discard": "old", "no_ack": true,
+		"max_age": float64(35 * time.Minute), "max_bytes": float64(4 << 20), "max_msg_size": float64(4096),
+		"max_msgs_per_subject": float64(1), "num_replicas": float64(1), "deny_delete": true, "deny_purge": true,
+	} {
+		if got[k] != want {
+			t.Errorf("%s = %v, want %v", k, got[k], want)
+		}
+	}
+	if subs, _ := got["subjects"].([]any); len(subs) != 1 || subs[0] != "pr.>" {
+		t.Errorf("subjects %v", got["subjects"])
+	}
+}
+
+// The PROMPTS prefix must differ from every other one.
+func TestThePromptsPrefixMustDiffer(t *testing.T) {
+	for _, p := range []string{"bus", "presence", "stats", "goals", "req", "askcards", "trust", DeliverPrefix, "a.b", "a*"} {
+		if _, err := New(nil, Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: "goals", Req: "req", Prompts: p}); err == nil {
+			t.Errorf("prompts prefix %q accepted", p)
+		}
+	}
+	cfg := Config{Bus: "bus", Presence: "presence"}
+	cfg.defaults()
+	if cfg.Prompts != DefaultPromptsPrefix || cfg.checkPrefixes() != nil {
+		t.Errorf("the default prompts prefix %q: %v", cfg.Prompts, cfg.checkPrefixes())
+	}
+}
+
+// A login's prompts filter is its own anchor's token alone; none for "-" or empty.
+func TestThePromptsFilterIsTheLoginsOwnAnchorToken(t *testing.T) {
+	for anchor, want := range map[string]string{"alice": "prompt.alice.*", "andreas.dembach": "prompt.andreas~dembach.*",
+		"-": "", "": "", "Bad Name": "", "a>b": "", "*": ""} {
+		if got := PersonPromptsFilter("prompt", anchor); got != want {
+			t.Errorf("anchor %q: filter %q, want %q", anchor, got, want)
+		}
+	}
+	if PersonPromptsFilter("prompt", "ann") == PersonPromptsFilter("prompt", "bob") {
+		t.Error("two anchors share a filter")
+	}
+	if PersonPromptsName("p", "l1") == PersonPromptsName("p", "l2") {
+		t.Error("two logins share a consumer name")
 	}
 }

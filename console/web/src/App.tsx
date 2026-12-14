@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import type {
-  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, TheftNotice,
+  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, PermissionPrompt, TheftNotice,
 } from "./api/types"
 import { AGENT_STATES } from "./api/types"
 import { SignedOutError, Unavailable, signedOutState, startLogin, watchSignedOut } from "./api/http"
@@ -9,11 +9,12 @@ import { Footer } from "./ui/Footer"
 import { AgentList } from "./ui/AgentList"
 import { Asks } from "./ui/Asks"
 import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
+import { PermissionPrompts, openPrompts } from "./ui/PermissionPrompts"
 import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
-import { GraphStrip, graphPatch, listedMark } from "./ui/GraphStrip"
+import { GraphStrip, graphHeightPatch, graphPatch, listedMark } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
 import { Progress } from "./ui/Progress"
 import { Homes } from "./ui/Homes"
@@ -71,8 +72,8 @@ const SYNC_GIVE_UP_MS = 120_000
 export function isOperator(me: Operator): boolean { return me.operator !== false }
 
 /** Who the console is for once `/v1/me` answered (RT-6.43 step 1): an operator reads the
- * bus (`readsOn`); a person outside the group gets the Homes page alone (`homesOnly`). The
- * view shown: Homes for such a person whatever the address says, the Agents page until
+ * bus (`readsOn`); a person outside the group gets the Manage page alone (`homesOnly`). The
+ * view shown: Manage for such a person whatever the address says, the Agents page until
  * `/v1/me` answered. */
 export function roleOf(me: Operator | null, asked: View): { readsOn: boolean; homesOnly: boolean; view: View } {
   if (me === null) return { readsOn: false, homesOnly: false, view: "agents" }
@@ -101,6 +102,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const [asks, setAsks] = useState<Ask[]>([])
   // The theft notices about the operator's own login key (RT-6.34), read with the asks.
   const [notices, setNotices] = useState<TheftNotice[]>([])
+  // The permission prompts of the operator's own agents, read only (RT-6.43)
+  const [prompts, setPrompts] = useState<PermissionPrompt[]>([])
   /** The fleet stream's first snapshot came: the cards are the whole fleet. */
   const [fleetSeen, setFleetSeen] = useState(false)
   const [me, setMe] = useState<Operator | null>(initialMe)
@@ -108,7 +111,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // also the address (nav.ts); the cards and asks are looked up live
   const [place, setPlace] = useState<Place>(loadedPlace)
   // The operator reads (fleet, asks, notices, stats, groups) start only once `me` says so;
-  // a person outside the operators group is on Homes whatever the address says.
+  // a person outside the operators group is on Manage whatever the address says.
   const { readsOn, homesOnly, view } = roleOf(me, place.view)
   const [conn, setConn] = useState<ConnState>("connecting")
   const [notice, setNotice] = useState<string | null>(null)
@@ -207,6 +210,12 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     } catch { /* none shown until the next read; an older server has no /v1/notices */ }
   }, [api])
   usePolled(readsOn, loadNotices, 30_000)
+  const loadPrompts = useCallback(async () => {
+    try {
+      setPrompts(await api.prompts())
+    } catch { /* none shown until the next read; an older server has no /v1/prompts */ }
+  }, [api])
+  usePolled(readsOn, loadPrompts, 30_000)
   // The owner's "Seen" (RT-6.34): taken off the list at once, then read again; a refusal is
   // said and the next read shows the notice again.
   const seeNotice = useCallback(async (id: string) => {
@@ -401,8 +410,10 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     return () => { window.removeEventListener("keydown", key) }
   }, [detail, agent, view, closeDetail, go])
 
-  const open = asks.filter(isOpen).length
-  const forMe = asks.filter((a) => a.forMe && isOpen(a)).length
+  // the permission prompts count beside the asks: they wait on the operator too
+  const waitingPrompts = openPrompts(prompts).length
+  const open = asks.filter(isOpen).length + waitingPrompts
+  const forMe = asks.filter((a) => a.forMe && isOpen(a)).length + waitingPrompts
   const warnings = openNotices(notices).length
 
   return (
@@ -440,13 +451,14 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 {/* #353: the graph of the list's scope and search, folded at
                     start; its libraries load when it unfolds */}
                 <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
+                  height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
                   selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
-              notices={<Notices notices={notices} onSeen={seeNotice} />}
+              notices={<><Notices notices={notices} onSeen={seeNotice} /><PermissionPrompts prompts={prompts} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
               prefs={prefs} onPrefs={setPrefs} />}

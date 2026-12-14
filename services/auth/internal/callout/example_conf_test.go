@@ -321,7 +321,7 @@ func TestOnlyTheLoginServicesJetStreamUserAnswersFlowControl(t *testing.T) {
 		"$JS.FC._." + accountHash("BUS") + ".PRESENCE.c.Ab3x.more",
 		"$JS.ACK.PRESENCE.bye.1.1.1.1.0", "$JS.ACK._." + accountHash("BUS") + ".PRESENCE.bye.1.1.1.1.0",
 		"$JS.API._." + accountHash("BUS") + ".PRESENCE.c.Ab3x", "$KV._." + accountHash("BUS") + ".PRESENCE.c.Ab3x"}
-	for _, s := range []string{consumers.BusStream, consumers.StatsStream, consumers.GoalsStream, consumers.AskCardsStream, "KV_OTHER"} {
+	for _, s := range []string{consumers.BusStream, consumers.StatsStream, consumers.GoalsStream, consumers.AskCardsStream, consumers.TrustStream, consumers.PromptsStream, "KV_OTHER"} {
 		refused = append(refused, fcV1(s), fcV2(s))
 	}
 	for _, p := range want {
@@ -720,8 +720,18 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			// the ask cards (#667), which the agents write, and each console
 			// login's consumer on them
 			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.AskCardsStream, "$JS.API.STREAM.INFO."+consumers.AskCardsStream,
-				"$JS.API.CONSUMER.*."+consumers.AskCardsStream, "$JS.API.CONSUMER.*."+consumers.AskCardsStream+".>",
+				"$JS.API.CONSUMER.*."+consumers.AskCardsStream, "$JS.API.CONSUMER.*."+consumers.AskCardsStream+".>")
+			// the trust objects' carrier (ADR-024): each agent's consumer on it
+			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.TrustStream, "$JS.API.STREAM.INFO."+consumers.TrustStream,
+				"$JS.API.CONSUMER.*."+consumers.TrustStream, "$JS.API.CONSUMER.*."+consumers.TrustStream+".>",
+				// the bridge's two buckets (0.120.0), which the service makes when missing
+				"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE",
+				"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE_SEEN", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN",
 				"presence.person.*.v1")
+			// the permission prompts (console permission prompts), which the
+			// bridge writes, and each console login's consumer on them
+			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.PromptsStream, "$JS.API.STREAM.INFO."+consumers.PromptsStream,
+				"$JS.API.CONSUMER.*."+consumers.PromptsStream, "$JS.API.CONSUMER.*."+consumers.PromptsStream+".>")
 			kv := "KV_" + directory.DefaultBucket
 			pub = append(pub, "$JS.API.INFO", "$JS.API.STREAM.CREATE."+kv, "$JS.API.STREAM.INFO."+kv,
 				"$JS.API.DIRECT.GET."+kv+".>", "$KV."+directory.DefaultBucket+".>",
@@ -826,7 +836,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The GOALS stream (RT-6.46) and the ASKCARDS stream (#667) are made with
+	// The GOALS stream (RT-6.46) the ASKCARDS stream (#667) and the TRUST stream (ADR-024) are made with
 	// the example's rights too (EnsureStreams above).
 	for range 2 { // made, then found
 		dir, err := directory.Open(ctx5(t), js, "", false)
