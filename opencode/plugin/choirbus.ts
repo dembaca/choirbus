@@ -278,7 +278,7 @@ function joinCommand(j: any): string {
   const line = joinField(j, "line")
   if (line) return line
   const ver = /choirbus@v([0-9][0-9.]*)#/.exec(joinField(j, "note"))?.[1] ?? "<version>"
-  return `uvx --from 'git+https://github.com/dembaca/choirbus@v${ver}#subdirectory=mcp' choirbus join '<url>'`
+  return `uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v${ver}#subdirectory=mcp' choirbus join '<url>'`
 }
 
 // The join lines, before the login state; none when `join` is no object.
