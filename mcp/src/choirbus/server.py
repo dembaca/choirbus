@@ -3320,7 +3320,8 @@ async def list_recent(
     """List recent posts in a channel (oldest→newest).
 
     Slim posts as get_thread's, each with its `reactions`; an ask adds `ask_card`.
-    raw=true for everything.
+    raw=true for everything. A slow bridge ends the read after about 40 s with what it has:
+    the last item is then {kind: partial, text}; ask again or read a thread (RT-6.2 step 1).
 
     channel_id: the id, or the ~name of your home, a guest channel or the lobby
     """
@@ -3333,8 +3334,12 @@ async def list_recent(
         per_page=per_page,
         since_ms=since_ms or None,
     )
-    return _out("list_recent", [p.json() for p in posts] if raw
-                else await slim.posts(client, posts, drop_system=True))
+    items = ([p.json() for p in posts] if raw
+             else await slim.posts(client, posts, drop_system=True))
+    if getattr(client, "partial_read", False) is True:  # RT-6.2 step 1: the read ran out of time
+        items = [*items, {"kind": "partial", "text": "the bridge answered too slowly: these are the "
+                          "posts of the narrower window only; ask again or use get_thread"}]
+    return _out("list_recent", items)
 
 
 # RT-6.11: a polled answer is no channel tag, so auto mode does not credit it.
@@ -3373,7 +3378,11 @@ async def wait_for_events(
     shows you as typing in its thread until
     you post, wait again, or CB_MM_TYPING_SEC (default 60) runs out. Holding the crown you may get
     {kind: stall}: the bus is stuck, its text lists what is open (RT-6.19,
-    coordinator.md). Keep timeout_sec below the
+    coordinator.md). A start with a large backlog may need longer than timeout_sec to
+    catch up: then the result is `[]` plus {kind: catching_up, count} (the posts not
+    queued yet; 0 while they are still being read), the catch-up goes on in the background and your next call joins it,
+    so call again; nothing is lost (RT-6.2 step 1). A call that has to connect may last up to 5 s
+    even with a shorter timeout_sec, to get through a short backfill. Keep timeout_sec below the
     runtime's background limit (Claude Code: ~120 s) and call it in the
     foreground; a newer call supersedes one still pending, which returns [].
     With an ask waiting on a human in a channel session the result ends with
@@ -3408,6 +3417,7 @@ async def wait_for_events(
             _note_inbound(_inbound_class(e, item), body, len(_dump(item)) - body)
     except Exception as exc:  # noqa: BLE001 — a counter never fails the call
         log.warning("poll not counted: %s", type(exc).__name__)
+    payload.extend(_catching_up_item(inbox, events))
     more = getattr(inbox, "pending", 0)
     if events and more:
         # More than max_events were queued; mentions and DMs came first.
@@ -3415,6 +3425,14 @@ async def wait_for_events(
     if _confirmed is not None and (uid := await _my_id(_get_client())) and any(time.time() - at < asks.APPROVAL_SEC for _, at, _, _ in asks.waiting(uid)):
         payload.append({"kind": "hint", "text": ASK_PUSH_HINT})
     return _out("wait_for_events", payload)
+
+
+def _catching_up_item(inbox: Any, events: list[Any]) -> list[dict[str, Any]]:
+    """RT-6.2 step 1: the call ended with no event because the connect's backfill still runs: the
+    posts of its snapshot not queued yet (0 while it is read). The next call joins it."""
+    if events or not getattr(inbox, "catching_up", False):
+        return []
+    return [{"kind": "catching_up", "count": inbox.catch_up_count}]
 
 
 def _note_heard(events: list[Any], items: list[dict[str, Any]], *, pushed: bool = False) -> None:

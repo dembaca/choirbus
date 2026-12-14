@@ -76,6 +76,56 @@ func TestTrustOpensTheAgentsChannelsToTheTrustedOperatorOnly(t *testing.T) {
 	}
 }
 
+// ADR-016 point 4, the owner's visibility rule: an operator sees the channels of the agents that
+// trust them directly, "not over several steps: someone trusted by a human I trust sees nothing
+// because of that". The chain ann trusts ben, ben trusts cat: cat sees ben's channel and nothing of
+// ann's, and ben's trust in cat gives ann nothing back.
+func TestATrustChainOpensNothingOverTwoSteps(t *testing.T) {
+	s, _ := open(t)
+	now := time.Unix(1_800_000_000, 0)
+	p := Persons{Store: s, Now: func() time.Time { return now }}
+	for sub, name := range map[string]string{"sub-ann": "ann.k", "sub-ben": "ben.k", "sub-cat": "cat.k"} {
+		if _, err := s.Login(ctx(t), sub, name, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exp := now.Add(15 * time.Minute).Unix()
+	// ann's agent trusts ben; ben's agent trusts cat
+	if err := s.PutAgentTrust(ctx(t), AgentTrust{Agent: "agent-ann1", Owner: "ann.k", Trusted: []string{"ben.k"},
+		Channels: []string{"annhome"}, Home: "annhome", Exp: exp}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutAgentTrust(ctx(t), AgentTrust{Agent: "agent-ben1", Owner: "ben.k", Trusted: []string{"cat.k"},
+		Channels: []string{"benhome"}, Home: "benhome", Exp: exp}); err != nil {
+		t.Fatal(err)
+	}
+	visible := func(sub string) []string {
+		t.Helper()
+		got, err := p.Visible(ctx(t), sub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := visible("sub-ben"); !slices.Equal(got, []string{"annhome", "benhome"}) {
+		t.Fatalf("ben (trusted by ann, owner of his own agent) sees %v", got)
+	}
+	if got := visible("sub-cat"); !slices.Equal(got, []string{"benhome"}) {
+		t.Fatalf("cat (trusted by ben, who is trusted by ann) sees %v: the second step opened ann's channel", got)
+	}
+	if got := visible("sub-ann"); !slices.Equal(got, []string{"annhome"}) {
+		t.Fatalf("ann sees %v: ben's trust in cat, or hers in ben, opened something back", got)
+	}
+	// the same holds for the homes a person may answer in (RT-6.43 step 5)
+	for sub, want := range map[string][]string{
+		"sub-ann": {"annhome"}, "sub-ben": {"annhome", "benhome"}, "sub-cat": {"benhome"},
+	} {
+		if got, err := p.Answerable(ctx(t), sub); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("%s may answer in %v, %v; want %v", sub, got, err, want)
+		}
+	}
+}
+
 // Expired records are deleted by the sweep, unexpired ones stay; a record
 // without agent or owner is refused.
 func TestThePruneDropsOnlyExpiredRecords(t *testing.T) {

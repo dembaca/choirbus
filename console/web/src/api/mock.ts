@@ -9,7 +9,7 @@
 // relative to that name).
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, HomesAnswer, MyAgent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, HomesAnswer, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent,
@@ -649,6 +649,18 @@ export function mockApi(): ConsoleApi {
         // an answer given in this mock (answerAsk) stands until the page reloads
         ...(answeredHere.has(a.id) ? { end: "answered", chosen: answeredHere.get(a.id) ?? null,
                                         consoleAnswer: false } : {}) }))
+    },
+    async prompts(): Promise<PermissionPrompt[]> {
+      // One open prompt of the operator's own agent and one answered a while ago (RT-6.43)
+      const at = Math.floor(now() / 1000)
+      return [
+        { agent: LIVE_ASKER, name: short(LIVE_ASKER), home: "web-app", id: "abcde", state: "open",
+          text: "Bash: git push origin feat/helm-chart", cut: false, asked: at - 4 * 60, closed: 0,
+          where: "answer in the DM or the terminal; it may already be answered there" },
+        { agent: LIVE_ASKER, name: short(LIVE_ASKER), home: "web-app", id: "abcdf", state: "answered",
+          text: "Write: docs/operator-guide.md", cut: true, asked: at - 20 * 60, closed: at - 19 * 60,
+          where: "answer in the DM or the terminal; it may already be answered there" },
+      ]
     },
     async notices(): Promise<TheftNotice[]> {
       // One copied session key of the operator's, an hour old (RT-6.34): it stays until "Seen"
