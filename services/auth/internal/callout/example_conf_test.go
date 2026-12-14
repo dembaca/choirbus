@@ -740,8 +740,6 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				"$JS.API.CONSUMER.CREATE."+kv, "$JS.API.CONSUMER.CREATE."+kv+".>", "$JS.API.CONSUMER.DELETE."+kv+".*", "$JS.FC."+kv+".*.*", "$JS.FC.*.*."+kv+".*.*",
 				"$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1",
 				"presence.identity.*.v1", "presence.anchor.*.v1",
-				// plan B's switches per channel (RT-6.39 step 5)
-				"presence.planb.*.v1",
 				// each agent's channel record (RT-6.39 step 6)
 				"presence.directory.*.v1",
 				// each agent's home state record (RT-6.50 step 8), each channel's

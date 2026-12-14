@@ -105,8 +105,13 @@ def canonical(obj: Any) -> bytes:
     (the card v2's rules), and only what a signed object may hold: objects (any mapping), arrays,
     strings, booleans, null and integers of at most 2^53 - 1 in size. A float is refused, not
     rounded."""
+    return _dump(_plain(obj))
+
+
+def _dump(plain: Any) -> bytes:
+    """The canonical bytes of values `_plain` made."""
     try:
-        return json.dumps(_plain(obj), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        return json.dumps(plain, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                           allow_nan=False).encode("utf-8")
     except (UnicodeEncodeError, ValueError) as e:  # a lone surrogate, a NaN
         raise SignedObjectError("encoding", str(e)) from None
@@ -125,9 +130,10 @@ def _plain(v: Any) -> Any:
     if isinstance(v, (list, tuple)):
         return [_plain(x) for x in v]
     if isinstance(v, Mapping):
-        if not all(isinstance(k, str) for k in v):
+        items = list(v.items())  # one read of the mapping: the keys are checked from the same pairs
+        if not all(isinstance(k, str) for k, _ in items):
             raise SignedObjectError("encoding", "a key that is not a string")
-        return {k: _plain(x) for k, x in v.items()}
+        return {k: _plain(x) for k, x in items}
     raise SignedObjectError("encoding", f"a {type(v).__name__} has no JSON form")
 
 
@@ -338,9 +344,13 @@ def check_object(obj: Any) -> str:
 
 
 def encode(obj: Mapping[str, Any]) -> bytes:
-    """The canonical bytes of an object of a known kind, checked as `parse` checks."""
-    check_object(dict(obj))
-    return canonical(obj)
+    """The canonical bytes of an object of a known kind, checked as `parse` checks. The mapping
+    is read once (`_plain` takes each value a single time): what is checked is what is written,
+    even for a mapping whose values change between two reads (the console's `encode` does the
+    same, #1008)."""
+    snapshot = _plain(obj)
+    check_object(snapshot)
+    return _dump(snapshot)
 
 
 def parse(raw: bytes) -> tuple[str, dict[str, Any]]:

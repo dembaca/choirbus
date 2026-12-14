@@ -84,7 +84,6 @@ def _posted(pid, message, where=GUEST, root="", props=None):
 @pytest.fixture
 def chat(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
     lease._TYPES.clear()
     return GuestChat(username="agent-me")
 

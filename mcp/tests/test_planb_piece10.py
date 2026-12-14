@@ -395,7 +395,6 @@ def _log_lines() -> list[dict[str, Any]]:
 @pytest.fixture
 def real_log(world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> World:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", "b" * 26)
     session_file.state_dir().mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(permission, "note", _REAL_NOTE)
     return world

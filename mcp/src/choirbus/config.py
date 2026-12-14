@@ -16,7 +16,9 @@ spelling wins, never a refusal. ``RENAMED`` stays as the list of the refused
 old names. A setting renamed later may get a grace release (GRACE: its old name
 still read for one release, with a notice, refused from GRACE_UNTIL on); GRACE is empty
 now: ``MM_REGISTRAR_KEYS`` became ``CB_RECORD_SIGNERS`` in 0.113.0 (#671) and is refused
-since 0.114.0 (REMOVED_SINCE) like every other old name. The registrar's
+since 0.114.0, ``CB_MM_PROJECT_CHANNEL`` and ``CB_MM_CHANNEL`` became ``CB_AGENT_HOMES`` and
+``CB_AGENT_LOBBY`` in 0.118.0 (#815) and are refused since 0.122.0 (REMOVED_SINCE), like
+every other old name. The registrar's
 other names (``MM_REG_*``, ``MM_REGISTER_URL``, ``MM_AGENT_PREFIX``,
 ``MM_BOT_ATTESTATION``) are not renamed and read as they are.
 """
@@ -58,6 +60,7 @@ RENAMED: dict[str, tuple[str, ...]] = {
     "CB_BUS_KEY": ("MM_BUS_KEY",),
     "CB_BUS_MCP_ENDPOINT": ("MM_BUS_MCP_ENDPOINT",),
     "CB_BUS_UNAVAILABLE": ("MM_BUS_UNAVAILABLE",),
+    # Renamed in 0.118.0 (#815); the CB_MM_ name refused since 0.122.0 (REMOVED_SINCE).
     "CB_AGENT_LOBBY": ("CB_MM_CHANNEL", "MM_CHANNEL"),
     "CB_MM_CHANNEL_ID": ("MM_CHANNEL_ID",),
     "CB_CHANNEL_PUSH": ("MM_CHANNEL_PUSH",),
@@ -78,6 +81,7 @@ RENAMED: dict[str, tuple[str, ...]] = {
     "CB_NATS_URL": ("MM_NATS_URL",),
     "CB_OWNER": ("MM_OWNER",),
     "CB_MM_OWNER_USER_ID": ("MM_OWNER_USER_ID",),
+    # Renamed in 0.118.0 (#815); the CB_MM_ name refused since 0.122.0 (REMOVED_SINCE).
     "CB_AGENT_HOMES": ("CB_MM_PROJECT_CHANNEL", "MM_PROJECT_CHANNEL"),
     "CB_MM_PROJECT_CHANNEL_ID": ("MM_PROJECT_CHANNEL_ID",),
     "CB_PROPS_PREFIX": ("MM_PROPS_PREFIX",),
@@ -142,14 +146,15 @@ NEW_NAME: dict[str, str] = {old: new for new, olds in RENAMED.items() for old in
 # Settings renamed after 0.106.0 (docs/env-names.md, "Renamed with a grace release"): the
 # old name set alone is still read, with a notice once per process that names the release
 # that refuses it (GRACE_UNTIL); names that differ refuse as for every renamed setting.
-# 0.118.0 renames the home list and the lobby (#815): their `CB_MM_` names are read
-# until 0.122.0 (the `MM_` spellings stay refused, since 0.106.0). CB_ENV_GRACE in
-# cli/choirbus-lib.sh is the same set; a test holds both to it.
-GRACE: frozenset[str] = frozenset({"CB_AGENT_HOMES", "CB_AGENT_LOBBY"})
+# Empty since 0.122.0: the grace of the home list and the lobby (#815, 0.118.0 to 0.121.x)
+# is over. CB_ENV_GRACE in cli/choirbus-lib.sh is the same set; a test holds both to it.
+GRACE: frozenset[str] = frozenset()
 GRACE_UNTIL = "0.122.0"
-# New name -> the release from which its old name is refused, where that is not REMOVED_IN
-# (the end of a grace release). cb_env_removed_since in cli/choirbus-lib.sh is the same map.
-REMOVED_SINCE: dict[str, str] = {"CB_RECORD_SIGNERS": "0.114.0"}
+# Old name -> the release from which it is refused, where that is not REMOVED_IN (the end of
+# a grace release; the `MM_` spellings of #815's two stay at REMOVED_IN). cb_env_removed_since
+# in cli/choirbus-lib.sh is the same map.
+REMOVED_SINCE: dict[str, str] = {"MM_REGISTRAR_KEYS": "0.114.0",
+                                 "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0"}
 
 # Values the bus sets for itself (docs/env-names.md, "Values the bus writes for
 # itself"): an older writer of the bus may still hand them over under the old
@@ -306,7 +311,7 @@ UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"})
 
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:
     """The reason an old name set alone refuses the start (names only)."""
-    since = REMOVED_SINCE.get(new, REMOVED_IN)
+    since = REMOVED_SINCE.get(old, REMOVED_IN)
     why = (f"{old} is no longer read since {since}, and nothing on a host replaces it: remove it"
            if new in UNREAD or new in REMOVED_IF_SET
            else f"{old} is no longer read since {since}; set {new} instead")
@@ -344,7 +349,7 @@ def lookup(name: str, environ: Mapping[str, str] | None = None, *, quiet: bool =
     for old, _ in found[1:]:
         _warn_once(old, (f"{old} is read only until {GRACE_UNTIL} and holds the same value as {new}: remove {old}"
                          if new in GRACE and old.startswith("CB_") else
-                         f"{old} is no longer read since {REMOVED_SINCE.get(new, REMOVED_IN)}"
+                         f"{old} is no longer read since {REMOVED_SINCE.get(old, REMOVED_IN)}"
                          f" and holds the same value as {new}: remove {old}"))
     return value
 

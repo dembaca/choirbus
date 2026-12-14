@@ -215,7 +215,7 @@ def test_a_value_the_bus_writes_for_itself_is_still_read_under_its_old_name(monk
 def test_a_mapping_the_bus_wrote_is_read_quietly(caplog):
     """quiet: a session file's keys are the bus's record, never an operator's setting."""
     assert config.lookup("CB_MM_BOT_USERNAME", {"MM_BOT_USERNAME": "agent-x"}, quiet=True) == "agent-x"
-    assert session_file.agent_prefix({"MM_BOT_USERNAME": "team-x", "MM_REG_BOT_NAME": "x"}) == "team-"
+    assert session_file.agent_prefix({"MM_BOT_USERNAME": "team-x", "MM_REG_BOT_NAME": "x"}) == "agent-"
     assert _warnings(caplog) == []
 
 
@@ -283,9 +283,10 @@ KEYS_A, KEYS_B = "kid1.AAAA", "kid2.BBBB"
 def test_record_signers_is_the_new_name_of_the_registrar_keys():
     assert config.spellings("CB_RECORD_SIGNERS") == ("CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS")
     assert config.NEW_NAME["MM_REGISTRAR_KEYS"] == "CB_RECORD_SIGNERS"
-    assert config.REMOVED_SINCE == {"CB_RECORD_SIGNERS": "0.114.0"}
-    # #815: the home list and the lobby are renamed with a grace release, until 0.122.0
-    assert config.GRACE == frozenset({"CB_AGENT_HOMES", "CB_AGENT_LOBBY"}) and config.GRACE_UNTIL == "0.122.0"
+    # #815: the home list and the lobby had a grace release, from 0.118.0 to 0.121.x
+    assert config.REMOVED_SINCE == {"MM_REGISTRAR_KEYS": "0.114.0",
+                                    "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0"}
+    assert config.GRACE == frozenset() and config.GRACE_UNTIL == "0.122.0"
 
 
 def test_the_new_name_alone_is_read_without_a_word(monkeypatch, caplog):
@@ -422,31 +423,32 @@ def test_put_sets_the_new_name_and_drop_covers_every_name():
     assert env == {}
 
 
-# --- #815: the home list and the lobby, renamed in 0.118.0, their CB_MM_ names read until 0.122.0 --
+# --- #815: the home list and the lobby, renamed in 0.118.0, their CB_MM_ names refused since 0.122.0 --
 
 @pytest.mark.parametrize(("new", "old", "refused"), [
     ("CB_AGENT_HOMES", "CB_MM_PROJECT_CHANNEL", "MM_PROJECT_CHANNEL"),
     ("CB_AGENT_LOBBY", "CB_MM_CHANNEL", "MM_CHANNEL"),
 ])
-def test_the_renamed_home_list_and_lobby_keep_their_cb_mm_names_until_0_120_0(monkeypatch, caplog, new, old, refused):
+def test_the_cb_mm_names_of_the_home_list_and_lobby_are_refused_since_0_122_0(monkeypatch, caplog, new, old, refused):
+    """#815: their grace release (read with a notice, 0.118.0 to 0.121.x) is over: the CB_MM_ name alone
+    refuses the start, naming 0.122.0; the MM_ spelling still names 0.106.0; never a value."""
     monkeypatch.setattr(config, "_warned", set())
     assert config.spellings(new) == (new, old, refused)
     monkeypatch.setenv(old, "secret-name")
-    with caplog.at_level("WARNING"):
-        assert config.env(new) == "secret-name"   # the old name alone is read, with a notice
-    assert f"{old} is read only until 0.122.0, which refuses it: set {new} instead" in caplog.text
-    assert "secret-name" not in caplog.text
-    config.check()
+    with pytest.raises(config.EnvRefused) as e:
+        config.env(new)
+    assert str(e.value) == f"{old} is no longer read since 0.122.0; set {new} instead"
+    with pytest.raises(config.EnvRefused, match=f"{old} is no longer read since 0.122.0"):
+        config.check()
     monkeypatch.setenv(new, "other")
     with pytest.raises(config.EnvConflict, match="are set to different values"):
         config.env(new)
     monkeypatch.setenv(new, "secret-name")        # equal: passes, with a notice that the old one can go
-    monkeypatch.setattr(config, "_warned", set())
     caplog.clear()
     with caplog.at_level("WARNING"):
         assert config.env(new) == "secret-name"
-    assert f"{old} is read only until 0.122.0 and holds the same value as {new}" in caplog.text
-    # the `MM_` spelling was refused before the grace and stays so
+    assert f"{old} is no longer read since 0.122.0 and holds the same value as {new}: remove {old}" in caplog.text
+    assert "secret-name" not in caplog.text and "read only until" not in caplog.text
     monkeypatch.delenv(old)
     monkeypatch.delenv(new)
     monkeypatch.setenv(refused, "x")
@@ -456,8 +458,8 @@ def test_the_renamed_home_list_and_lobby_keep_their_cb_mm_names_until_0_120_0(mo
 
 
 def test_an_mm_spelling_beside_the_new_name_is_no_grace_in_python_either(monkeypatch, caplog):
-    """#815: as the shell says it: the `MM_` spelling is no longer read since 0.106.0, the grace covers
-    only the `CB_MM_` names."""
+    """#815: as the shell says it: the `MM_` spelling is no longer read since 0.106.0, not since the
+    release that ended the `CB_MM_` names' grace."""
     monkeypatch.setattr(config, "_warned", set())
     monkeypatch.setenv("CB_AGENT_LOBBY", "lobby")
     monkeypatch.setenv("MM_CHANNEL", "lobby")

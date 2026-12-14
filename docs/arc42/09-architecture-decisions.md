@@ -8263,7 +8263,7 @@ not read yet (point 8). The stream's size and its 75 % warning are the bound (RI
     file, the code key's derivation and the owner-key's MAC included; the
     console's encoder takes one snapshot of an object (each value once), checks
     that snapshot and writes that snapshot, so what is checked is what is
-    signed (0.121.0);
+    signed (0.121.0; `signedobj.encode` of the MCP server the same from 0.122.0);
   - `choirbus-trust` (`init`, `list`, `confirm`, `renew`, `remove`, `reset`)
     on the host's side, `trust.json` and its mark, and the MCP server's read of
     them, which fails closed;
@@ -11341,7 +11341,9 @@ besides what is needed to use the bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`).
    - A person's post id, which the bridge gives with the person's event, is opaque to the
      host: it is passed back as a reply's or a reaction's target and never looked up.
    - The names that say Mattermost but mean the bus get bus names, with the old name as a
-     fallback for a while: the homes (#815, `CB_AGENT_HOMES`) and the lobby.
+     fallback for a while: the homes (#815, `CB_AGENT_HOMES`) and the lobby. That while was
+     0.118.0 to 0.121.x; since 0.122.0 the old names refuse the start, the console's own
+     included, and the console serves their old labels no more (#1016).
 3. **Identity from Keycloak, membership from the directory.** The login rule no longer asks
    Mattermost: an identity the realm vouches for, under the directory's membership, is
    enough. The login service has no Mattermost address and no Mattermost token

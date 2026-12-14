@@ -146,7 +146,6 @@ def _crown(uid=ME):
 @pytest.fixture
 def bus(monkeypatch):
     monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", PROJ)
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", ME)
     b = Bus(monkeypatch)
     monkeypatch.setattr(server, "_get_client", lambda: b.client)
     return b

@@ -33,7 +33,6 @@ class _Chat(FakeChat):
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     # The bookkeeping is the bus's, not the chat's (#255): as client_from_env wraps the port,
     # these tests read through the same wrapper.
     return compose.Remembered(_Chat())

@@ -113,10 +113,10 @@ async def test_a_rekey_keeps_the_file_named_until_the_exit_can_remove_it(started
     left: list[list[Path]] = []
     real = api._write_file
 
-    def write_after_exit(uid: str | None = None) -> None:
+    def write_after_exit() -> None:
         server._cleanup_on_exit()  # the signal, before the new file is written
         left.append(sorted(session_file.state_dir().glob("endpoint-*")))
-        real(uid)
+        real()
 
     try:
         monkeypatch.setattr(api, "_write_file", write_after_exit)
@@ -145,8 +145,8 @@ async def test_a_rekey_names_both_files_while_both_are_on_disk(started, monkeypa
     left: list[list[Path]] = []
     real = api._write_file
 
-    def write_file_then_exit(uid: str | None = None) -> None:
-        real(uid)  # the new file is there, the old one not yet removed
+    def write_file_then_exit() -> None:
+        real()  # the new file is there, the old one not yet removed
         server._cleanup_on_exit()  # the signal, in that moment
         left.append(sorted(session_file.state_dir().glob("endpoint-*")))
 

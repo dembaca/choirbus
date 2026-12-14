@@ -567,29 +567,19 @@ async def test_presence_takes_a_short_label_and_a_near_until(api, monkeypatch):
     assert len(runs) == 1
 
 
-async def test_the_file_learns_the_bot_id(api, monkeypatch):
-    """RT-6.17 step 2, error handling: the endpoint file names the bot's id
-    (not secret) once the server knows it, so the prompt hook can clear the
-    turn state and stop the listener without the server."""
+async def test_the_file_names_no_bot_id(api, monkeypatch):
+    """RT-6.17 step 2: no session holds a Mattermost bot (ADR-032), so the endpoint file names
+    none, before or after /v1/me; a bot id in the shell's environment (refused at start) is not
+    copied into it either."""
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-uid")
+    monkeypatch.setenv("CB_MM_BOT_USER_ID", OTHER)
     a, h = await api(FakeClient(), write_file=True)
     f = hookapi.file_path()
     assert "CB_MM_BOT_USER_ID" not in session_file.parse(f)
     assert (await h.get("/v1/me")).status_code == 200
-    assert session_file.parse(f)["CB_MM_BOT_USER_ID"] == UID
+    assert "CB_MM_BOT_USER_ID" not in session_file.parse(f)
     assert session_file.parse(f)["CB_BUS_KEY"] == a.key
     assert stat.S_IMODE(os.stat(f).st_mode) == 0o600
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", OTHER)
-    # a looks gone to b (`claude --continue`), so b takes the session's file over.
-    monkeypatch.setattr(hookapi, "_answers", lambda endpoint, key: False)
-    b, _ = await api(FakeClient(), write_file=True)
-    assert session_file.parse(f)["CB_MM_BOT_USER_ID"] == OTHER
-    await h.get("/v1/me")   # a's file is b's now: a leaves it alone
-    assert session_file.parse(f) == {"CB_BUS_ENDPOINT": b.endpoint, "CB_BUS_KEY": b.key,
-                                     "CB_BUS_PID": str(os.getpid()), "CB_MM_BOT_USER_ID": OTHER,
-                                     "MM_BUS_ENDPOINT": b.endpoint, "MM_BUS_KEY": b.key,
-                                     "MM_BUS_PID": str(os.getpid()), "MM_BOT_USER_ID": OTHER,
-                                     "CB_TIE": session_file.tie()}
 
 
 async def test_the_file_names_the_session_it_serves(api, monkeypatch):
@@ -623,8 +613,7 @@ async def test_the_file_names_the_state_key_for_the_sweep(api, monkeypatch):
     assert "CB_STATE_KEY" not in session_file.parse(f)
     session_file.use_nats_name("g" * 25, "home")
     assert session_file.parse(f)["CB_STATE_KEY"] == "g" * 25
-    assert (await h.get("/v1/me")).status_code == 200   # the bot id arrives: the key stays
-    assert session_file.parse(f)["CB_MM_BOT_USER_ID"] == UID
+    assert (await h.get("/v1/me")).status_code == 200   # the key stays
     assert session_file.parse(f)["CB_STATE_KEY"] == "g" * 25
 
 

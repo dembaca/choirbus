@@ -227,13 +227,12 @@ def _other_session(name, *, pid, age_sec, extra=""):
 
 # --- any registrar prefix (arc42 §7.1) ---------------------------------------
 
-def test_agent_prefix_is_learned_from_the_registration():
-    """MM_AGENT_PREFIX wins; else the username minus the registered name; else agent-."""
+def test_agent_prefix_is_the_set_one_or_agent():
+    """MM_AGENT_PREFIX wins, else agent-: no bot username is read since 0.122.0 (a session holds
+    no bot, ADR-032; the sweep derives a prefix from an old session file on its own)."""
     ap = session_file.agent_prefix
     assert ap({}) == "agent-"
-    assert ap({"CB_MM_BOT_USERNAME": "bot-mac-1", "MM_REG_BOT_NAME": "mac-1"}) == "bot-"
-    assert ap({"CB_MM_BOT_USERNAME": "bot-mac-1", "MM_REG_BOT_NAME": "other"}) == "agent-"
-    assert ap({"CB_MM_BOT_USERNAME": "mac-1", "MM_REG_BOT_NAME": "mac-1"}) == "agent-"
+    assert ap({"CB_MM_BOT_USERNAME": "bot-mac-1", "MM_REG_BOT_NAME": "mac-1"}) == "agent-"
     assert ap({"MM_AGENT_PREFIX": "ai-", "CB_MM_BOT_USERNAME": "bot-mac-1",
                "MM_REG_BOT_NAME": "mac-1"}) == "ai-"
 
@@ -241,7 +240,7 @@ def test_agent_prefix_is_learned_from_the_registration():
 def test_agent_prefix_reads_the_environment(monkeypatch):
     monkeypatch.setenv("CB_MM_BOT_USERNAME", "bot-mac-1")
     monkeypatch.setenv("MM_REG_BOT_NAME", "mac-1")
-    assert session_file.agent_prefix() == "bot-"
+    assert session_file.agent_prefix() == "agent-"
     monkeypatch.setenv("MM_AGENT_PREFIX", "ai-")
     assert session_file.agent_prefix() == "ai-"
 

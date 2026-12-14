@@ -47,7 +47,7 @@ func TestTheHomesRunWithTheExamplesRights(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	log := slogTo(&syncBuffer{})
-	go (&homes.Watcher{Source: dir, Pub: NATSPlanB{NC: nc}, Rooms: mgr, Presence: "presence", Log: log}).Run(ctx)
+	go (&homes.Watcher{Source: dir, Pub: NATSPublisher{NC: nc}, Rooms: mgr, Presence: "presence", Log: log}).Run(ctx)
 	go func() { _ = (&homes.Server{Dir: dir, Log: log}).Serve(ctx, nc) }()
 	if _, err := dir.PutChannel(ctx5(t), directory.Channel{Name: "dev", Owner: "sub-ann", Members: []string{"sub-ann"},
 		Bindings: map[string]string{"mattermost": "dev"}}, 0); err != nil {

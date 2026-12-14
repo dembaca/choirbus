@@ -117,7 +117,6 @@ def _the_session_has_its_name(monkeypatch):
 @pytest.fixture
 def bus(monkeypatch):
     monkeypatch.setenv("MM_AGENT_PREFIX", "agent-")
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", ME)
     client = Client()
     roster = {"agent-coord": "listening", "agent-bob": "listening", "agent-eve": "listening"}
 
@@ -371,7 +370,6 @@ async def test_the_heartbeat_brings_its_next_tick_forward(monkeypatch):
 
     monkeypatch.setattr(lease, "command", fake_command)
     monkeypatch.setattr(lease, "status_mirrored", lambda name: True)  # the heartbeat beats while the status is mirrored
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", ME)
     monkeypatch.setattr(lease, "_pause", fake_sleep)
 
     class Client:
