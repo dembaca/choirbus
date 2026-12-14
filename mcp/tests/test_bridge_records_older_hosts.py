@@ -55,10 +55,13 @@ PROVEN = {
         # `link_bot` and `planb_pieces` (no caller); the tags pass again; #817 slice 4b: natsbus gained the
         # trust consumer's handler (`_on_trust_msg`, RT-6.52 step 10b), which no older reader reaches by
         # name: the tags pass, only the digest moves; #1013 (0.121.0): the dead bot-token code left the
-        # modules this walk reaches (attest.py's message too), no reader's behaviour: the tags pass again
-        "a71ed496b5d1019b7f7b6a292fcd025e353363cc3eac64426f4e3a1e336a51c4",
+        # modules this walk reaches (attest.py's message too), no reader's behaviour: the tags pass again;
+        # #1016 (0.122.0): config's #815 grace ended (REMOVED_SINCE keyed by the old name), which this
+        # walk reaches; no reader's behaviour: the tags pass again
+        "4719ffa1347c4d7a48f9922945ea10a680fe49022327b9e84a25aae829a4de79",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
-        "7b145a7d2e66238782c03cee139664c6fb2e5846404380a48f5b473088ffe2d8",
+        # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
+        "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

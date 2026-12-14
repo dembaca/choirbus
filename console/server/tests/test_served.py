@@ -81,7 +81,11 @@ def no_cors(headers: dict[str, Any]) -> bool:
 # --- the settings ---------------------------------------------------------------
 
 def test_the_serve_settings_are_the_adr_table_by_the_hosts_names() -> None:
-    assert tuple(h for h, _c in config.SERVE) == host_served.SERVED
+    # the host still reads the two old labels from a console before 0.122.0 (#815); this one
+    # serves them no more
+    assert tuple(h for h, _c in config.SERVE) == tuple(
+        n for n in host_served.SERVED if n not in host_served.OLD_LABELS)
+    assert not {h for h, _c in config.SERVE} & set(host_served.OLD_LABELS)
     assert all(c.startswith("CB_CONSOLE_SERVE_") for _h, c in config.SERVE)
     assert set(GOOD) == {c for _h, c in config.SERVE}
 
@@ -89,8 +93,8 @@ def test_the_serve_settings_are_the_adr_table_by_the_hosts_names() -> None:
 @pytest.mark.parametrize("name", sorted(GOOD))
 async def test_each_row_is_served_when_set_and_absent_when_unset(
         monkeypatch: pytest.MonkeyPatch, name: str) -> None:
-    # one setting may serve more than one label: the two renamed in 0.118.0 serve their old
-    # labels beside the new ones until 0.122.0 (#815)
+    # one label per setting: the two renamed in 0.118.0 served their old labels too until
+    # 0.121.x (#815), not since 0.122.0
     labels = tuple(h for h, c in config.SERVE if c == name)
     alone = find(monkeypatch, **{name: GOOD[name]})
     assert alone.served == tuple((h, GOOD[name]) for h in labels)
@@ -110,23 +114,25 @@ async def test_each_row_is_served_when_set_and_absent_when_unset(
         await c.stop()
 
 
-def test_the_old_serve_names_of_the_two_renamed_are_read_until_0_120_0(
+def test_the_old_serve_names_of_the_two_renamed_are_refused_since_0_122_0(
         monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    """#815: CB_CONSOLE_SERVE_MM_CHANNEL and CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL alone are read, with
-    a notice; both names with different values refuse the start; equal ones pass."""
-    config._WARNED.clear()
-    alone = find(monkeypatch, CB_CONSOLE_SERVE_MM_CHANNEL="lobby-old", CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL="home-old")
-    assert dict(alone.served) == {"CB_AGENT_LOBBY": "lobby-old", "CB_MM_CHANNEL": "lobby-old",
-                                  "CB_AGENT_HOMES": "home-old", "CB_MM_PROJECT_CHANNEL": "home-old"}
-    assert "CB_CONSOLE_SERVE_MM_CHANNEL is read only until 0.122.0" in caplog.text
-    assert "lobby-old" not in caplog.text  # never a value
-    same = find(monkeypatch, CB_CONSOLE_SERVE_AGENT_LOBBY="lobby-old")
-    assert dict(same.served)["CB_AGENT_LOBBY"] == "lobby-old"
+    """#815: CB_CONSOLE_SERVE_MM_CHANNEL and CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL, read with a notice
+    from 0.118.0 to 0.121.x, refuse the start alone since 0.122.0, naming the new name, never the
+    value; beside an equal new one they pass with a notice that they can go; the old labels
+    CB_MM_CHANNEL and CB_MM_PROJECT_CHANNEL are never served."""
+    for old, new in (("CB_CONSOLE_SERVE_MM_CHANNEL", "CB_CONSOLE_SERVE_AGENT_LOBBY"),
+                     ("CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL", "CB_CONSOLE_SERVE_AGENT_HOMES")):
+        with pytest.raises(config.ConfigError) as e:
+            find(monkeypatch, **{old: "home-old"})
+        assert str(e.value) == f"{old} is no longer read since 0.122.0; set {new} instead"
+        monkeypatch.delenv(old)
     config._WARNED.clear()
     caplog.clear()
-    find(monkeypatch, CB_CONSOLE_SERVE_AGENT_LOBBY="lobby-old", CB_CONSOLE_SERVE_MM_CHANNEL="lobby-old")
-    assert ("CB_CONSOLE_SERVE_MM_CHANNEL is read only until 0.122.0 and holds the same value as "
-            "CB_CONSOLE_SERVE_AGENT_LOBBY: remove CB_CONSOLE_SERVE_MM_CHANNEL") in caplog.text
+    same = find(monkeypatch, CB_CONSOLE_SERVE_AGENT_LOBBY="lobby-old", CB_CONSOLE_SERVE_MM_CHANNEL="lobby-old")
+    assert dict(same.served) == {"CB_AGENT_LOBBY": "lobby-old"}
+    assert ("CB_CONSOLE_SERVE_MM_CHANNEL is no longer read since 0.122.0 and can go: "
+            "CB_CONSOLE_SERVE_AGENT_LOBBY holds the same value") in caplog.text
+    assert "lobby-old" not in caplog.text  # never a value
     monkeypatch.setenv("CB_CONSOLE_SERVE_AGENT_LOBBY", "other")
     with pytest.raises(config.ConfigError, match="CB_CONSOLE_SERVE_AGENT_LOBBY and CB_CONSOLE_SERVE_MM_CHANNEL"):
         config.find()
@@ -144,7 +150,7 @@ async def test_all_served_in_the_tables_order_with_the_shape_and_headers(
         data = json.loads(body)
         assert list(data) == ["form", "settings", "pin", "pin_status"]
         assert data["form"] == 1
-        assert list(data["settings"]) == list(host_served.SERVED)
+        assert list(data["settings"]) == [n for n in host_served.SERVED if n not in host_served.OLD_LABELS]
         assert (data["pin"], data["pin_status"]) == (None, "no pin")
         assert len(body) <= config.SERVED_BODY_MAX
         # what a host reads from it, and the fingerprint over it

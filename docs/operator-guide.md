@@ -776,6 +776,12 @@ else of the table above but what the console leaves out.
    | `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_NATS_HOMES` | `payments-dev,agents` |
    | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_MM_BRIDGE_BOT` | `bus-bridge` |
 
+   The names of the lobby and the homes before 0.118.0, `CB_CONSOLE_SERVE_MM_CHANNEL` and
+   `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL`, refuse the console's start since 0.122.0 (#1016): rename
+   them to the two above. A console of 0.122.0 serves the old labels `CB_MM_CHANNEL` and
+   `CB_MM_PROJECT_CHANNEL` no more, so a host before 0.118.0 gets no lobby and no home from it;
+   the fingerprint does not change, since it covers neither.
+
    A bad value stops the console's start and names the setting: the three web
    addresses `https://`, the NATS address `tls://`, no user, query or fragment in any
    of them, the NATS addresses comma-separated, every key entry a key, no blank,

@@ -77,7 +77,7 @@ steer an agent into one of your homes. An agent never sets or changes this line 
 (a project's settings are agent-writable, RT-6.51 step 4, RISK-33); it gives it to its
 human.
 
-(`CB_MM_PROJECT_CHANNEL`, its older name, still works.) You need not join again. With a
+(`CB_MM_PROJECT_CHANNEL`, its older name, refuses the start since 0.122.0: rename it.) You need not join again. With a
 usable join, the host adds every home that `CB_AGENT_HOMES` names to its NATS homes
 ([RT-6.51](arc42/06-runtime-view.md#651-joining-with-one-url), step 6). The line changes
 only that project's home: it cannot change the console, the owner or the fingerprint,
