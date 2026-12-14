@@ -58,8 +58,6 @@ class Bus:
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
     identity.reset()
-    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
-    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.delenv("CB_PLANB_TEST", raising=False)
     monkeypatch.setattr(stats, "_uid", "")
     yield
@@ -96,7 +94,6 @@ async def test_a_stale_env_id_does_not_split_a_session_decided_without_a_bot(
     """Review of #333: once the session has decided to run without a bot, a stale
     CB_MM_BOT_USER_ID must not give the crown's files one key and the asks another."""
     port, _ = _port(bot=False)
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
     assert await identity.self_key(port) == NAME
     assert identity.key_now(port) == NAME
 

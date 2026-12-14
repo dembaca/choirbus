@@ -372,7 +372,6 @@ async def test_who_names_the_bot_linked_to_the_nats_holder(w: World) -> None:
 
 async def test_take_is_taken_for_the_holder_and_pending_for_everyone_else(
         w: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)  # the crown log's file (RT-6.6 step 11)
     await _two(w, me_first=False)
     out = await lease.command(w.port, "take")  # type: ignore[arg-type]
     assert out.startswith(f"pending: @{PREFIX}{NAME_A} holds the crown over NATS") and "your take is marked" in out
@@ -1280,7 +1279,6 @@ async def test_a_crown_that_returns_after_a_nats_release_writes_gained(
     """#618, side point (a): a release over NATS writes `lost release` as the Mattermost path does;
     before, the log still held the crown, so one that came back before the beat noted it lapsed
     wrote no `gained`."""
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)  # the crown log's file (RT-6.6 step 11)
     await _two(w, me_first=True)
     await w.tick()
     assert lease.crown_held(NAME_ME)

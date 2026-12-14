@@ -833,7 +833,6 @@ async def test_an_fyi_reply_wakes_the_threads_starter(bus, monkeypatch):
     thread, so it is pushed; an agent that only posted in a thread gets it in
     the digest."""
     monkeypatch.setattr(server, "_my_roots", set())
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", ME)
     bus([P("t", ME, "TASK · x"), P("a1", A, "ACK", root="t"),
          P("t2", LEIT, "TASK · y"), P("m1", ME, "ACK", root="t2")])
 

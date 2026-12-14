@@ -3923,9 +3923,8 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
     re-check of held posts (`_crown_returned`) keeps them held then."""
     if item.get("gated"):
         return False  # data for the digest (RT-6.16)
-    uid = config.env("CB_MM_BOT_USER_ID")
     try:
-        uid = uid or await lease._user_id(_get_client())
+        uid = await lease._user_id(_get_client())
     except Exception:  # noqa: BLE001 — unsure: wake rather than hold
         return unsure
     mine = await _in_my_thread(item, uid)

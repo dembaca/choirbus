@@ -22,7 +22,6 @@ def bus(monkeypatch):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("CB_MM_TRUSTED_HUMAN_USER_IDS", HUMAN)
     monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", ME)
     b = Bus(monkeypatch)
     monkeypatch.setattr(server, "_get_client", lambda: b.client)
     monkeypatch.setattr(server, "_get_inbox", lambda: b.inbox)

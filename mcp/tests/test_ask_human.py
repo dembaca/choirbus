@@ -749,7 +749,6 @@ def _answers():
 @pytest.fixture
 def stats_state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
     monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
 
 

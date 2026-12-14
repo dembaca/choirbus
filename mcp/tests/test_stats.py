@@ -17,7 +17,6 @@ UID = "u" * 26
 @pytest.fixture(autouse=True)
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
     monkeypatch.setattr(stats, "_uid", UID)  # the counters' key: the session's name (identity.settle sets it)
     monkeypatch.setattr(stats, "_unpublished", [])

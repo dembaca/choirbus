@@ -147,7 +147,6 @@ async def test_the_presence_states_what_the_hello_states(monkeypatch):
     monkeypatch.setattr(server, "_hello", {})
     monkeypatch.setattr(stats, "_client_name", "opencode")
     monkeypatch.setattr(stats, "_uid", "")
-    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     # before the HELLO: the harness, no model, task or branch, asks unknown (no bot yet)
     assert server._presence_card() == natsbus.PresenceCard(harness="opencode")
     await server.announce(project="bus", task="console\n card data", model="OpenCode · GLM 5.3",
@@ -185,8 +184,6 @@ def test_the_presence_states_the_last_posts_time_only(monkeypatch):
     session_file.write_private(ownpost.path(me), f"CHANNEL={home}\nAT=soon\n")
     assert server._presence_card(home).last_post is None
     monkeypatch.setattr(stats, "_uid", "")
-    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
-    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     assert server._last_post_sec("", home) is None
 
 
@@ -221,7 +218,6 @@ def test_the_presence_states_when_the_bus_started(monkeypatch):
     monkeypatch.setattr(server, "_hello", {})
     monkeypatch.setattr(stats, "_client_name", "opencode")
     monkeypatch.setattr(stats, "_uid", "")
-    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     assert server._presence_card().since is None
     port = types.SimpleNamespace(asks_changed=lambda: None, publish_stats=None)
     monkeypatch.setattr(server.time, "time", lambda: 1763980000.7)

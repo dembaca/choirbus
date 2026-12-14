@@ -3,6 +3,20 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.122.0
+
+### Changed
+
+- **The dead reads of a bot's id and username are gone (#1014):** no session holds a Mattermost bot since
+  0.118.0 (ADR-032) and a start with `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME` set with a value is refused, so
+  these reads always saw nothing. Out: the hook API's endpoint file no longer carries `CB_MM_BOT_USER_ID`
+  (it never held a valid one since the NATS name replaced the bot's id) and no longer follows a `user_id` of
+  `/v1/me`; `owners` falls back to no id, not to the environment; the pusher asks for the session's own key only;
+  `session_file.agent_prefix` reads `MM_AGENT_PREFIX` only (else `agent-`), not a bot username minus its name, and
+  `SessionInfo.prefix`, `nats_port._bot_name` are gone. Kept: the start refusal (`config.REMOVED_IF_SET`),
+  the `config.RENAMED` rows, the shell scripts' readers (the sweep tells the bots of old session files by them)
+  and the `docs/env-names.md` rows, whose "read by" column now says so.
+
 ## 0.121.0
 
 Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.

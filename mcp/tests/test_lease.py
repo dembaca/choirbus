@@ -65,7 +65,6 @@ def _the_session_has_its_name(monkeypatch):
 @pytest.fixture
 def mm(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     monkeypatch.setenv("CB_MM_CHANNEL_ID", CHANNEL)
     monkeypatch.setenv("CORRAL_WORKDIR", "/work/proj")
     for var in ("CB_MM_PROJECT_CHANNEL_ID", "MM_AGENT_PREFIX", "CB_MM_BOT_USERNAME", "MM_REG_BOT_NAME",
@@ -240,7 +239,6 @@ async def _run_heartbeat(monkeypatch, calls, until, *, holding, watch=None):
     monkeypatch.setattr(lease, "crown_held", lambda uid: holding[0])
     monkeypatch.setattr(lease, "crown_beat_sec", lambda: 0.01)
     monkeypatch.setattr(lease, "heartbeat_sec", lambda: 60.0)
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     task = asyncio.create_task(lease.heartbeat(get_client, watch))
     for _ in range(200):
         await asyncio.sleep(0.01)
@@ -383,7 +381,6 @@ async def test_heartbeat_ticks_and_survives_errors(monkeypatch):
     monkeypatch.setattr(identity, "nats_name", lambda client: UID)  # the key is the session's name
     monkeypatch.setattr(lease, "command", fake_command)
     monkeypatch.setattr(lease, "heartbeat_sec", lambda: 0.01)
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     task = asyncio.create_task(lease.heartbeat(get_client))
     await asyncio.sleep(0.05)
     task.cancel()
@@ -604,7 +601,6 @@ async def test_no_label_can_write_the_mark(mm, client):
 def test_a_crown_that_ends_without_a_rule_is_logged_as_lapsed(tmp_path, monkeypatch):
     """RT-6.6 step 11: the heartbeat's lapse gets a line only when no rule wrote one."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     crownlog.reset()
     crownlog.lapsed()                                         # held nothing: no line
     crownlog.note("gained", "nats")
@@ -620,7 +616,6 @@ def test_a_crown_that_ends_without_a_rule_is_logged_as_lapsed(tmp_path, monkeypa
 
 def test_the_crown_log_keeps_its_bound(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     monkeypatch.setattr(crownlog, "LOG_LINES", 10)
     monkeypatch.setattr(crownlog, "LOG_KEEP", 4)
     for _ in range(11):
@@ -633,7 +628,6 @@ def test_the_crown_log_keeps_its_bound(tmp_path, monkeypatch):
 async def test_the_heartbeat_logs_a_crown_that_lapsed(monkeypatch, tmp_path):
     """RT-6.6 step 11: the heartbeat sees the crown end with no rule's line: `lapsed`."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
     crownlog.reset()
     crownlog.note("gained", "nats")
     calls: list[str] = []

@@ -367,8 +367,9 @@ cb_curl_auth() {
 
 # The registrar's bot username prefix (its BOT_USERNAME_PREFIX, arc42 §7.1):
 # MM_AGENT_PREFIX when set, else CB_MM_BOT_USERNAME minus the name it was registered
-# with (MM_REG_BOT_NAME), else "agent-". Must match agent_prefix() in
-# mcp/.../session_file.py.
+# with (MM_REG_BOT_NAME), else "agent-". agent_prefix() in mcp/.../session_file.py reads
+# only MM_AGENT_PREFIX since 0.122.0 (a session holds no bot, ADR-032); this one stays
+# for the sweep, which takes the username and name from an old session file to tell its bots.
 cb_agent_prefix() {
   local user="${CB_MM_BOT_USERNAME:-}" name="${MM_REG_BOT_NAME:-}"
   if [[ -n "${MM_AGENT_PREFIX:-}" ]]; then

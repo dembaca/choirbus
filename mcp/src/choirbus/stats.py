@@ -103,8 +103,7 @@ def harness(name: str | None = None) -> str:
 
 
 def _me() -> str:
-    """The key of the counters: the session's NATS name, which identity.settle set (no session
-    has a Mattermost bot, so a stale CB_MM_BOT_USER_ID keys nothing, review of #342)."""
+    """The key of the counters: the session's NATS name, which identity.settle set."""
     return _uid
 
 

@@ -215,7 +215,7 @@ def test_a_value_the_bus_writes_for_itself_is_still_read_under_its_old_name(monk
 def test_a_mapping_the_bus_wrote_is_read_quietly(caplog):
     """quiet: a session file's keys are the bus's record, never an operator's setting."""
     assert config.lookup("CB_MM_BOT_USERNAME", {"MM_BOT_USERNAME": "agent-x"}, quiet=True) == "agent-x"
-    assert session_file.agent_prefix({"MM_BOT_USERNAME": "team-x", "MM_REG_BOT_NAME": "x"}) == "team-"
+    assert session_file.agent_prefix({"MM_BOT_USERNAME": "team-x", "MM_REG_BOT_NAME": "x"}) == "agent-"
     assert _warnings(caplog) == []
 
 

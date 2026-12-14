@@ -48,7 +48,6 @@ class Chat(FakeChat):
 
 @pytest.fixture
 def chat(monkeypatch):
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", ME)
     monkeypatch.delenv("CB_ACK_WAIT_SEC", raising=False)
     monkeypatch.delenv("CB_LEASE_SEC", raising=False)
     return Chat()
