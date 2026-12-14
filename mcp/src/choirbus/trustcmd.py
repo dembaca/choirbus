@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import json
 import os
 import re
 import secrets
@@ -362,6 +363,17 @@ def _judge_owner_keys(base: Path | None, code: str, facts: tuple[str, str, str, 
     return good
 
 
+def _key_of(c: pinning.Checked) -> str:
+    """The key an owner-key object enrols, as one string: two envelopes of the same key (the
+    same signed object with a second valid signature, an ECDSA s flipped to n−s, which an agent
+    that reads the inbox can make) are one key, not a conflict."""
+    return json.dumps(c.obj["key"], sort_keys=True, separators=(",", ":"))
+
+
+def _keys(good: list[tuple[trustinbox.Item, pinning.Checked, trust.State]]) -> set[str]:
+    return {_key_of(c) for _, c, _ in good}
+
+
 def _init(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
     state = trust.load()
     if state.problem:
@@ -388,7 +400,7 @@ def _init(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
     try:
         while True:
             good = _judge_owner_keys(base, code, facts, state, out)
-            if len(good) > 1:  # one object per code: a second is a conflict, and neither pins
+            if len(_keys(good)) > 1:  # one key per code: a second key is a conflict, and neither pins
                 out.write("two owner-keys came for this code: neither is pinned, the code is spent; "
                           "run `choirbus-trust init` again\n")
                 for item, _, _ in good:
@@ -434,7 +446,23 @@ def _pin_owner(found: tuple[trustinbox.Item, pinning.Checked, trust.State],
             out.write(f"choirbus-trust: {exc}; nothing pinned\n")
             trustinbox.remove(item, base)
             return 1
+        # a second key for this code that came while the prompt was open: still a conflict
+        others = [g for g in _judge_owner_keys(base, code, facts, fresh, out) if _key_of(g[1]) != _key_of(c)]
+        if others:
+            out.write("two owner-keys came for this code: neither is pinned, the code is spent; "
+                      "run `choirbus-trust init` again\n")
+            for other, _, _ in others:
+                trustinbox.remove(other, base)
+            trustinbox.remove(item, base)
+            return 1
         trustwrite.write_state(pinned)
+    for same in trustinbox.items(base):  # other envelopes of the key just pinned: done with
+        try:
+            sc = pinning.parse_envelope(same.raw)
+        except (SignedObjectError, Refused):
+            continue
+        if sc.kind == "owner-key" and _key_of(sc) == _key_of(c):
+            trustinbox.remove(same, base)
     trustinbox.remove(item, base)
     out.write("Pinned. This host now trusts you by this key; `choirbus-trust list` shows it.\n")
     return 0

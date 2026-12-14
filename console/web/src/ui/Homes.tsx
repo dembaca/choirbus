@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
 import type { AgentCard, AgentsBy, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
+import { TrustSection } from "./Trust"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
 export const HOME_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
-export const OFF_TEXT = "The Homes page is off on this console: its operator has not set the login service's address."
+export const OFF_TEXT = "The Manage page is off on this console: its operator has not set the login service's address."
 export const RETIRE_TEXT = "Retire this home? This cannot be undone."
 
 /** A person by name; a missing name falls back to the sub's first 8 characters and "…". */
@@ -570,7 +571,7 @@ export function YourHomes({ data, newOpen, onNew, form, children }: {
   )
 }
 
-/** The Homes page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
+/** The Manage page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
  * for the agent count per home. */
 export function Homes({ api, me, cards, onAddAgent }: {
   api: ConsoleApi; me: Operator | null; cards?: AgentCard[]; onAddAgent?: (home: string) => void
@@ -636,7 +637,7 @@ function HomesPage({ api, me, cards, onAddAgent }: {
     <>
       <div className="page-head">
         <div className="page-head__title">
-          <h1>Homes</h1>
+          <h1>Manage</h1>
           <span className="page-head__sub">
             {tab === "yours" ? "your homes, the homes you belong to, the offers to you, and how to add agents" : "what an administrator may do, and nothing more"}
           </span>
@@ -666,6 +667,7 @@ function HomesPage({ api, me, cards, onAddAgent }: {
               </HomeRow>
             ))}
           </YourHomes>
+          <TrustSection api={api} me={me} cards={cards} data={data} />
           {data?.member && <MemberHomes member={data.member} names={data.names} />}
           {!operator && !mineGone && <MyAgents agents={mine} />}
           <p className="homes-note">{ROOM_TEXT}</p>

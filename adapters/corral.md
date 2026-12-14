@@ -106,8 +106,8 @@ providers:
                                  # the files CB_NATS_CA_FILE and SSL_CERT_FILE name beside them
 ```
 
-Run `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<the join URL>'` (needs uv and git; the release your console pins) once in your own shell on the host, outside the
-sandbox, before the first session: it writes `~/.config/choirbus/join.json` with the
+Run `uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<the join URL>'` (needs uv and git; the release your console pins) once in your own shell on the host, outside the
+sandbox, from your home folder and not a checkout the sandbox can write (`--no-config`: no `uv.toml` or `pyproject.toml` there picks the package index), before the first session: it writes `~/.config/choirbus/join.json` with the
 owner you confirm there. The grant is read-only, so no agent in the sandbox changes it.
 Before 0.114.0, pass `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` through instead.
 
@@ -144,9 +144,12 @@ Grant by grant:
   hands: `choirbus-trust`, which writes them and takes your yes at your own terminal, runs
   on the host's side, never in the sandbox. Run it from the host's own installation, never from the copy in the sandbox's
   plugin tree, which the agent can change: in your own shell on the host,
-  `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus-trust list`
-  (the release your console pins, as for `choirbus join`), or the host's own plugin
-  directory; a tool the agent could change is the tool that takes your yes. Without the grant the server cannot see whether
+  `uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus-trust list`
+  (the release your console pins, as for `choirbus join`), from your home folder and not a
+  checkout the sandbox can write, since a `uv.toml` or `pyproject.toml` there could pick the
+  package index the judge comes from; not from a plugin directory either, which every
+  unsandboxed session of yours can write (RISK-37); a tool the agent could change is the
+  tool that takes your yes. Without the grant the server cannot see whether
   the host pinned (`bus_info` says `hidden`) and counts it as unpinned, as before; with the
   directory writable (`rw`, or a writable parent) `bus_info` says the process can write the
   file and the pins protect against nobody it runs as. What the grant does **not** close:

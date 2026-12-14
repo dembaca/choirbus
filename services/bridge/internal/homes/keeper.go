@@ -430,6 +430,9 @@ func intent() string {
 // removes (ADR-016 decision 5). A person who cannot be added is logged and
 // skipped: one account must not keep the home from its channel.
 func (k *Keeper) join(ctx context.Context, home, channelID string) (int, error) {
+	if err := k.Set.guardOpen(ctx, home, channelID); err != nil {
+		return 0, err // a home that is not public gets no people into an open channel
+	}
 	if err := k.Admin.AddMember(ctx, channelID, k.BotID); err != nil {
 		return 0, fmt.Errorf("the bridge bot is not joined: %w", err)
 	}
@@ -470,6 +473,10 @@ func (k *Keeper) person(ctx context.Context, anchor string) string {
 // it is a notice, the state's effects do not wait for it.
 func (k *Keeper) line(ctx context.Context, home, channelID, text string) {
 	if channelID == "" || k.Bot == nil {
+		return
+	}
+	if err := k.Set.guardOpen(ctx, home, channelID); err != nil {
+		k.Log.Warn("homes: the line is not posted", "home", home, "error", err) // not into an open channel
 		return
 	}
 	if _, err := k.Bot.Create(ctx, channelID, text, "", nil); err != nil {

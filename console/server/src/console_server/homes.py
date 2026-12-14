@@ -1,4 +1,4 @@
-"""The Homes page's calls (RT-6.50, ADR-023 points 2, 3 and 8): the console calls the login
+"""The Manage page's calls (RT-6.50, ADR-023 points 2, 3 and 8): the console calls the login
 service's routes for a person's own homes as that person, with the access token of their
 own login (``auth.Keys``), and nothing else.
 

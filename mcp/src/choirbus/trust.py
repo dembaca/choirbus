@@ -26,7 +26,7 @@ import os
 import stat
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -107,7 +107,8 @@ class State:
     pins: tuple[Pin, ...] = ()
     rp: str = ""  # the console's WebAuthn relying party id and web origin the host pinned
     origin: str = ""  # (ADR-022 point 5), with the owner's first key (ADR-024 point 3)
-    removed: Mapping[str, int] = MappingProxyType({})  # anchor -> `iat` of the latest removal (point 7)
+    # a mappingproxy is unhashable: Python 3.11's dataclasses refuse it as a default
+    removed: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))  # anchor -> `iat` of the latest removal (point 7)
     problem: str = ""
     hidden: bool = False
     writable: tuple[str, ...] = ()

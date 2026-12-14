@@ -40,7 +40,7 @@ func TestTheTrustStreamDefinition(t *testing.T) {
 
 // The TRUST prefix must differ from every other one.
 func TestTheTrustPrefixMustDiffer(t *testing.T) {
-	for _, p := range []string{"bus", "presence", "stats", "goals", "req", "askcards", DeliverPrefix, "a.b", "a*"} {
+	for _, p := range []string{"bus", "presence", "stats", "goals", "req", "askcards", "prompt", DeliverPrefix, "a.b", "a*"} {
 		if _, err := New(nil, Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: "goals", Req: "req", AskCards: "askcards", Trust: p}); err == nil {
 			t.Errorf("trust prefix %q accepted", p)
 		}
