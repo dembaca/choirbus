@@ -702,6 +702,84 @@ cb_bus_explain() {
   fi
 }
 
+# The home the user database names for this user, not $HOME: under corral $HOME is the sandbox's own,
+# and `choirbus join` in the person's shell and the server name the same folder, which the person
+# grants read-only (joinfile._home). Prints nothing when it names none. A function, so a test can
+# put a folder in its place.
+cb_passwd_home() {
+  local u h
+  u="$(id -un 2>/dev/null)" || return 1
+  [[ "$u" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+  h="$(eval "printf '%s' ~$u")"
+  [[ "$h" == /* ]] && printf '%s' "$h"
+}
+
+# The join line for the person's own shell, with the version of this plugin (JOIN_LINE in
+# mcp/src/choirbus/config.py; the plugin puts no `choirbus` on the PATH, so it needs uv and git).
+cb_join_line() {
+  local ver
+  ver="$(jq -r '.version // empty' "$(dirname "${BASH_SOURCE[0]}")/../.claude-plugin/plugin.json" 2>/dev/null)"
+  printf "uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v%s#subdirectory=mcp' choirbus join '<join URL from the console>'" "${ver:-<version>}"
+}
+
+# What the join file says, read directly (RT-6.34 step 10: no server answers): `choirbus join` writes
+# ~/.config/choirbus/join.json, form 1. Data only, never run: the file must be this user's plain file
+# that nobody else may write, at most 4096 bytes; the console, the home and the owner are cut to one
+# printable line of at most 300 characters. Never writes it, never takes a URL from the prompt.
+cb_join_file_lines() {
+  local h dir f line console home owner
+  line="$(cb_join_line)"
+  h="$(cb_passwd_home)" || h=""
+  if [[ -z "$h" ]]; then
+    echo "Join: not known here, the user database names no home for this user."
+    echo "Join with, in your own shell on this host: ${line}"
+    return 0
+  fi
+  dir="$h/.config/choirbus"
+  f="$dir/join.json"
+  if [[ -L "$f" ]]; then
+    echo "Join: the join file is a link, which the server refuses."
+    echo "Join with, in your own shell on this host: ${line}"
+    return 0
+  fi
+  if [[ ! -e "$f" ]]; then
+    if [[ ! -d "$dir" && -n "${CORRAL_SANDBOX:-}" ]]; then
+      echo "Join: not known: under corral this folder is not visible without the read-only grant of ~/.config/choirbus (providers.paths.ro)."
+    elif [[ -n "${CB_JOIN_URL:-}" ]]; then
+      echo "Join: from CB_JOIN_URL (the server reads it at its start; its value is not shown here)."
+      return 0
+    else
+      echo "Join: none yet. Get a join URL from the console's \"Add agent\"."
+    fi
+    echo "Join with, in your own shell on this host: ${line}"
+    return 0
+  fi
+  if [[ ! -f "$f" || ! -O "$f" ]] || [[ -n "$(find "$f" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
+      || [[ -n "$(find "$dir" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
+      || (( $(wc -c <"$f" 2>/dev/null || echo 99999) > 4096 )); then
+    echo "Join: the join file is not this user's plain file, or others may write it, or it is over 4096 bytes: the server refuses it."
+    echo "Join with, in your own shell on this host: ${line}"
+    return 0
+  fi
+  local rec
+  rec="$(jq -r '
+    def clean: strings | gsub("[[:cntrl:]]"; "") | .[0:300];
+    select(.form == 1 and (.url | type) == "string" and (.owner | type) == "string"
+           and (.owner | test("^[A-Za-z0-9][A-Za-z0-9._@-]{0,254}$")))
+    | (.url | capture("^(?<console>https://[^?#]*?)/join(?:/(?<home>[A-Za-z0-9._~-]+))?(?:\\?owner=[^&#]*)?$")) as $u
+    | ($u.console | clean), (($u.home // "") | clean), (.owner | clean)' "$f" 2>/dev/null)" || rec=""
+  if [[ -z "$rec" ]]; then
+    echo "Join: the join file is not of its form: the server refuses it."
+    echo "Join with, in your own shell on this host: ${line}"
+    return 0
+  fi
+  { IFS= read -r console; IFS= read -r home; IFS= read -r owner; } <<<"$rec"
+  echo "Join: from the join file (${f})"
+  [[ -n "$console" ]] && echo "Console: ${console}"
+  [[ -n "$home" ]] && echo "Home: ${home}"
+  [[ -n "$owner" ]] && echo "Owner: ${owner}"
+}
+
 # A keyless corral session (RT-6.18): the MCP server runs on the host, the
 # sandbox has its endpoints and no token. The server's state files are not
 # here; what the hooks need of them comes through the hook API.

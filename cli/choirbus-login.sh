@@ -16,7 +16,9 @@
 # bus (the server refuses a post that carries them, RT-6.34 step 11).
 #
 # Exit 0 with the lines; 1 when the server answered with an error; 2 for a wrong argument or
-# no jq; 3 when no MCP server of this session answers (no token here, nothing to ask).
+# no jq; 3 when no MCP server of this session answers (no token here, nothing to ask): it then
+# reads the join file itself (cb_join_file_lines), says why the server is not there and how to
+# start it without a new session (RT-6.34 step 10).
 set -uo pipefail
 
 LIB="$(cd "$(dirname "$0")" && pwd)/choirbus-lib.sh"
@@ -73,12 +75,20 @@ if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -
   # all, means it never started and the join cannot help (#881): say what to check, a cloud
   # session's environment included. A server that is there but does not answer, refuses the key
   # or serves another session may have no report either (it deletes it after a good start).
+  # The join, read from the join file directly (no server to ask), then why the server is not there.
+  cb_join_file_lines
   started="$(last_start)"
   if [[ -n "$started" ]]; then
     printf '%s\n' "$started"
   elif [[ -n "${cb_bus_no_server:-}" ]]; then
-    echo "The MCP server of this session never started (no start report is left). Check the harness's MCP list (/mcp in Claude Code), that the plugin is enabled (/plugin), that uv and uvx are on the PATH and, in a cloud session, the environment: CB_JOIN_URL, CB_RESPONSIBLE_HUMAN, CB_TRUSTED_HUMANS, and CB_NATS_URL=wss://<host>/nats behind an HTTPS proxy (README, \"A minimal environment (a cloud agent)\")."
+    echo "The MCP server of this session never started (no start report is left). Most likely causes, in this order:"
+    echo "- Claude Code was started with --strict-mcp-config: then no plugin's MCP server starts (the plugin's skill and hooks load, plugin:choirbus:choirbus does not)."
+    echo "- The plugin is not enabled in this \$HOME (/plugin; under corral each sandbox home has its own)."
+    echo "- Under corral: no read grant for ~/.config/choirbus (providers.paths.ro), so the server sees no join file."
+    echo "- uv or uvx is not on the PATH."
+    echo "- In a cloud session: the environment: CB_JOIN_URL, CB_RESPONSIBLE_HUMAN, CB_TRUSTED_HUMANS, and CB_NATS_URL=wss://<host>/nats behind an HTTPS proxy (README, \"A minimal environment (a cloud agent)\")."
   fi
+  echo "To start the server without a new session: join first (the line above, in your own shell), then /mcp, choose the choirbus server, reconnect."
   exit 3
 fi
 if (( ok != 0 )) && [[ "$status" != 503 ]]; then
