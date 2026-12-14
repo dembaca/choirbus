@@ -56,9 +56,11 @@ PROVEN = {
         # trust consumer's handler (`_on_trust_msg`, RT-6.52 step 10b), which no older reader reaches by
         # name: the tags pass, only the digest moves; #1013 (0.121.0): the dead bot-token code left the
         # modules this walk reaches (attest.py's message too), no reader's behaviour: the tags pass again;
+        # #1009 (0.122.0): `signedobj.encode` reads its mapping once (`_dump` split out of `canonical`),
+        # which this walk reaches through natsbus (`_plain` too reads a mapping's pairs once), no reader's behaviour: the tags pass again;
         # #1016 (0.122.0): config's #815 grace ended (REMOVED_SINCE keyed by the old name), which this
         # walk reaches; no reader's behaviour: the tags pass again
-        "4719ffa1347c4d7a48f9922945ea10a680fe49022327b9e84a25aae829a4de79",
+        "5c3e6162c075777b217497cc5d5d32dea8fe97d4ab9af562017f47900b00cfea",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
         "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",

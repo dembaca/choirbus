@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 import pytest
@@ -197,6 +198,57 @@ def test_a_class_outside_adr_021_and_an_eight_key_pin_list_shape_are_refused() -
 def test_a_raw_number_is_not_read_as_a_boolean() -> None:
     with pytest.raises(so.SignedObjectError):
         so.encode(_withdrawal(iat=True))
+
+
+class _Flipping(Mapping[str, Any]):
+    """A mapping (not a dict) whose `signer` is one value on its first read and another after;
+    every read of it, by key or by `items()`, goes through `__getitem__`."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self._data = data
+        self.reads = 0
+
+    def __getitem__(self, key: str) -> Any:
+        if key == "signer":
+            self.reads += 1
+            return "hu:ann" if self.reads == 1 else "hu:eve"
+        return self._data[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+
+def test_encode_reads_the_mapping_once() -> None:
+    # `signer` is a valid name on its first read and another after: the bytes must carry the
+    # value that was checked (the first), never a second read (the console's encode, #1008).
+    obj = _Flipping(_withdrawal())
+    out = so.encode(obj)
+    assert b'"signer":"hu:ann"' in out
+    assert b"hu:eve" not in out
+    assert obj.reads == 1
+
+
+def test_the_keys_are_checked_from_the_pairs_that_are_written() -> None:
+    # a mapping whose key set changes between two reads: the first read has only strings, a
+    # second would carry an int key; one read means the pairs checked are the pairs written
+    class Keys(Mapping[Any, Any]):
+        calls = 0
+
+        def __getitem__(self, key: Any) -> Any:
+            return 1
+
+        def __iter__(self) -> Iterator[Any]:
+            type(self).calls += 1
+            return iter(["a"] if type(self).calls == 1 else [1])
+
+        def __len__(self) -> int:
+            return 1
+
+    assert so.canonical(Keys()) == b'{"a":1}'
+    assert Keys.calls == 1
 
 
 def test_nothing_in_the_module_reads_a_clock_a_file_or_the_network() -> None:
