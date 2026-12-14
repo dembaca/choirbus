@@ -365,19 +365,12 @@ cb_curl_auth() {
   printf 'Authorization: Bearer %s\n' "$tok" | curl -H @- "$@"
 }
 
-# The registrar's bot username prefix (its BOT_USERNAME_PREFIX, arc42 §7.1):
-# MM_AGENT_PREFIX when set, else CB_MM_BOT_USERNAME minus the name it was registered
-# with (MM_REG_BOT_NAME), else "agent-". Must match agent_prefix() in
-# mcp/.../session_file.py.
+# The username prefix of the agents (BOT_USERNAME_PREFIX of the registrar, arc42 §7.1):
+# MM_AGENT_PREFIX when set, else "agent-". Must match agent_prefix() in
+# mcp/.../session_file.py. (The sweep derives the prefix of an old session file's bots
+# on its own, cb_old_file_prefix in cli/choirbus-sweep.sh.)
 cb_agent_prefix() {
-  local user="${CB_MM_BOT_USERNAME:-}" name="${MM_REG_BOT_NAME:-}"
-  if [[ -n "${MM_AGENT_PREFIX:-}" ]]; then
-    printf '%s' "$MM_AGENT_PREFIX"
-  elif [[ -n "$name" && "$user" == *"$name" && ${#user} -gt ${#name} ]]; then
-    printf '%s' "${user%"$name"}"
-  else
-    printf 'agent-'
-  fi
+  printf '%s' "${MM_AGENT_PREFIX:-agent-}"
 }
 
 # cb_kv FILE KEY...: the value of the last line KEY=value of any of the KEYs

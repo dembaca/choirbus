@@ -294,7 +294,7 @@ async def names_in_doubt(client: ChatPort) -> tuple[AbstractSet[str], str]:
     try:
         me = (await identity.self_me(client)).id
     except Exception:  # noqa: BLE001 — in doubt: the configured id
-        me = env("CB_MM_BOT_USER_ID").strip()
+        me = ""
     return names, me
 
 

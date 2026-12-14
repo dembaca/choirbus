@@ -270,7 +270,6 @@ SECRET_REQUEST = REQUEST | {
 
 @pytest.fixture
 def logged(relay, monkeypatch):
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
     return relay
 
 
@@ -321,7 +320,6 @@ def test_the_log_keeps_only_its_newest_lines(logged):
 
 def test_no_bot_no_log(monkeypatch):
     """RT-6.13 step 6: without a bot id there is no file to name."""
-    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.setattr("choirbus.stats._uid", "")
     assert permission.log_path() is None
     permission.note("request received", "abcde", "Bash")  # nothing to write, nothing raised

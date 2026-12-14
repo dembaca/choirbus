@@ -41,21 +41,12 @@ DEFAULT_AGENT_PREFIX = "agent-"
 
 
 def agent_prefix(values: Mapping[str, str] | None = None) -> str:
-    """The registrar's bot username prefix (its BOT_USERNAME_PREFIX, arc42 §7.1).
-
-    MM_AGENT_PREFIX when set; else CB_MM_BOT_USERNAME minus the name it was
-    registered with (MM_REG_BOT_NAME); else "agent-". ``values`` is the
-    environment by default, or a session file's keys. Must match
-    cb_agent_prefix in cli/choirbus-lib.sh.
+    """The username prefix of the agents (BOT_USERNAME_PREFIX of the registrar, arc42 §7.1):
+    MM_AGENT_PREFIX when set, else "agent-". ``values`` is the environment by default, or a
+    session file's keys. Must match cb_agent_prefix in cli/choirbus-lib.sh.
     """
     v = os.environ if values is None else values
-    if v.get("MM_AGENT_PREFIX"):
-        return v["MM_AGENT_PREFIX"]
-    user = config.lookup("CB_MM_BOT_USERNAME", v, quiet=values is not None) or ""
-    name = v.get("MM_REG_BOT_NAME", "")
-    if name and len(user) > len(name) and user.endswith(name):
-        return user[: -len(name)]
-    return DEFAULT_AGENT_PREFIX
+    return v.get("MM_AGENT_PREFIX") or DEFAULT_AGENT_PREFIX
 
 
 @dataclass
@@ -66,12 +57,6 @@ class SessionInfo:
     user_id: str
     # The registrar's signed owner claim (RT-6.24); '' when it sent none.
     attestation: str = ""
-
-    @property
-    def prefix(self) -> str:
-        """The registrar's username prefix, learned from this registration."""
-        return agent_prefix(
-            {"CB_MM_BOT_USERNAME": self.username, "MM_REG_BOT_NAME": self.name})
 
 
 # A transcript larger than this is not read at all (RT-6.9).

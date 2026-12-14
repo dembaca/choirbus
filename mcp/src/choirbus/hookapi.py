@@ -255,7 +255,6 @@ class HookAPI:
         # The file a rekey is moving away from, while it is still on disk
         # beside the new one: the exit work removes both (RT-6.10).
         self._moving: Path | None = None
-        self._uid = ""
         self._open = 0
         self._heavy = asyncio.Semaphore(MAX_HEAVY_RUNS)
         self._writes = False
@@ -289,7 +288,7 @@ class HookAPI:
             return
         try:
             if config.value(session_file.parse(self._file), "CB_BUS_KEY") == self.key:
-                self._write_file(self._uid or None)
+                self._write_file()
         except OSError as exc:
             log.info("hook API: endpoint file not updated: %s", exc)
 
@@ -300,7 +299,7 @@ class HookAPI:
             return
         try:
             if config.value(session_file.parse(self._file), "CB_BUS_KEY") == self.key:
-                self._write_file(self._uid or None)
+                self._write_file()
         except OSError as exc:
             log.info("hook API: endpoint file not updated: %s", exc)
 
@@ -315,7 +314,7 @@ class HookAPI:
         # the new file beyond any cleanup's reach (review of #34).
         old, self._moving = self._file, self._file
         try:
-            self._write_file(self._uid or None)
+            self._write_file()
         except OSError as exc:
             log.warning("hook API: endpoint file not written: %s", exc)
         if old is None:
@@ -336,7 +335,7 @@ class HookAPI:
             return
         try:
             if config.value(session_file.parse(self._file), "CB_BUS_KEY") == self.key:
-                self._write_file(self._uid or None)
+                self._write_file()
         except OSError as exc:
             log.info("hook API: endpoint file not updated: %s", exc)
 
@@ -402,11 +401,7 @@ class HookAPI:
             return None  # a crash or a stuck orphan left it behind; its pid may be reused
         return {"file": str(path), "pid": int(pid), "client": config.value(data, "CB_BUS_CLIENT")}
 
-    def _write_file(self, uid: str | None = None) -> None:
-        # The bot's id too (not secret): the prompt hook stops the listener and
-        # clears the turn state by it, server or not (RT-6.17 error handling).
-        uid = config.env("CB_MM_BOT_USER_ID") if uid is None else uid
-        self._uid = uid if _UID.fullmatch(uid) else ""
+    def _write_file(self) -> None:
         path = file_path()
         self.unkeyed = session_file.unkeyed()
         if self.unkeyed:
@@ -428,7 +423,6 @@ class HookAPI:
             # Every key under both names (docs/env-names.md): an older sweep,
             # plugin or hook of an update in progress reads the old one.
             values = {"CB_BUS_ENDPOINT": self.endpoint, "CB_BUS_KEY": self.key, "CB_BUS_PID": str(os.getpid()),
-                      **({"CB_MM_BOT_USER_ID": self._uid} if self._uid else {}),
                       # The NATS name the kept state is keyed by (plan B piece 2b): the sweep
                       # keeps that name's files while CB_BUS_PID lives (RT-6.1 step 7).
                       **({"CB_STATE_KEY": key} if (key := session_file.nats_state_key()) else {}),
@@ -455,18 +449,6 @@ class HookAPI:
         except OSError:
             self._file = old
             raise
-
-    def _note_uid(self, uid: str) -> None:
-        """Keep the file's bot id current (a bot registered or taken over after
-        start), while the file is still this server's."""
-        if self._file is None or uid == self._uid or not _UID.fullmatch(uid):
-            return
-        try:
-            if config.value(session_file.parse(self._file), "CB_BUS_KEY") != self.key:
-                return
-            self._write_file(uid)
-        except OSError as exc:
-            log.info("hook API: endpoint file not updated: %s", exc)
 
     def remove_file(self) -> None:
         """Remove the discovery file while it is still this server's: one that
@@ -598,8 +580,6 @@ class HookAPI:
         except Exception as exc:  # noqa: BLE001 — Mattermost failed: the hook fails open
             log.info("hook API %s %s: %s", method, url.path, type(exc).__name__)
             return 502, {"error": "bus unreachable"}
-        if route is me and reply[0] == 200:
-            self._note_uid(str(reply[1].get("user_id") or ""))
         return reply
 
     async def _run(self, route: Route, client: ChatPort,
