@@ -48,6 +48,13 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
 
 ### Changed
 
+- **The join line runs `uvx --no-config`** (RT-6.51): every place that prints or documents `choirbus join` from the
+  release tag (the MCP server's `bus_info`, `cli/choirbus-login.sh`, the console's Add agent drawer, the OpenCode and pi
+  plugins, the README, the adapters, the join and operator guides, the site) now says `uvx --no-config --from …`, so a
+  `uv.toml` or `pyproject.toml` in the folder it runs from cannot pick another package index. The corral adapter's
+  trust lines had it already (#970). It also skips the person's own `~/.config/uv/uv.toml`; `UV_INDEX_URL` and
+  `UV_DEFAULT_INDEX` still apply.
+
 - **The console's Asks page has a filter (0.120.0).** **Show** open (the default), answered or all, remembered per
   person like Group by; the count in the head and in the tab stays the open ones, and an ask a link points at is shown
   whatever the filter says. Until now the page showed an ask until its agent ended it, answered ones among the open.
