@@ -231,6 +231,26 @@ def test_encode_reads_the_mapping_once() -> None:
     assert obj.reads == 1
 
 
+def test_the_keys_are_checked_from_the_pairs_that_are_written() -> None:
+    # a mapping whose key set changes between two reads: the first read has only strings, a
+    # second would carry an int key; one read means the pairs checked are the pairs written
+    class Keys(Mapping[Any, Any]):
+        calls = 0
+
+        def __getitem__(self, key: Any) -> Any:
+            return 1
+
+        def __iter__(self) -> Iterator[Any]:
+            type(self).calls += 1
+            return iter(["a"] if type(self).calls == 1 else [1])
+
+        def __len__(self) -> int:
+            return 1
+
+    assert so.canonical(Keys()) == b'{"a":1}'
+    assert Keys.calls == 1
+
+
 def test_nothing_in_the_module_reads_a_clock_a_file_or_the_network() -> None:
     src = (Path(so.__file__)).read_text()
     for word in ("import time", "datetime", "open(", "os.environ", "socket", "httpx", "Path("):

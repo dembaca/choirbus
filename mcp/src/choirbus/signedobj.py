@@ -130,9 +130,10 @@ def _plain(v: Any) -> Any:
     if isinstance(v, (list, tuple)):
         return [_plain(x) for x in v]
     if isinstance(v, Mapping):
-        if not all(isinstance(k, str) for k in v):
+        items = list(v.items())  # one read of the mapping: the keys are checked from the same pairs
+        if not all(isinstance(k, str) for k, _ in items):
             raise SignedObjectError("encoding", "a key that is not a string")
-        return {k: _plain(x) for k, x in v.items()}
+        return {k: _plain(x) for k, x in items}
     raise SignedObjectError("encoding", f"a {type(v).__name__} has no JSON form")
 
 
