@@ -49,7 +49,7 @@ bridge:
   mattermost:
     url: https://<mattermost host>
     team: <team>
-  consoleUrl: https://choirbus.bgl.dembach.org
+  consoleUrl: https://<console host>
   trustedProxies: <the ingress controller's pod range>
   secrets:
     natsSeed: {name: choirbus-bridge-keys, key: nats.seed}
@@ -60,7 +60,7 @@ bridge:
 console:
   enabled: true
   image: {digest: "sha256:<digest of choirbus-console>"}
-  publicUrl: https://choirbus.bgl.dembach.org
+  publicUrl: https://<console host>
   issuer: https://<keycloak host>/realms/<realm>
   clientId: <the console's client>
   operatorGroup: <operators group>
@@ -72,5 +72,5 @@ console:
   ingress:
     enabled: true
     className: <ingress class>
-    host: choirbus.bgl.dembach.org
+    host: <console host>
     tlsSecretName: <the host's certificate Secret>

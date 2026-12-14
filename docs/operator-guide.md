@@ -1634,7 +1634,7 @@ Keycloak and Mattermost stay external; the chart takes their addresses only.
    console of the old manifests to zero first, and only then `helm install`: two bridges
    would post every message twice, and the login service and the bridge run one replica each
    (`Recreate`). The brief gap is a reconnect for the agents, not a loss: their consumers live
-   in NATS. Keep the ingress's host: hosts' join URLs (`https://choirbus.bgl.dembach.org`)
+   in NATS. Keep the ingress's host: hosts' join URLs (`https://<console host>`)
    name the console and need no change.
 4. **Check.** The login service ready, then the bridge (its readiness is its homes), the
    console's `/healthz`; one agent session joins and posts; `authd dir` lists the homes. The
