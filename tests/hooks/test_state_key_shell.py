@@ -47,7 +47,7 @@ def _key_env(tmp_path, endpoint: str | None, **extra: str) -> dict[str, str]:
         key = hashlib.sha1(SID.encode()).hexdigest()[:16]
         (state / f"endpoint-sid-{key}.env").write_text(endpoint)
     return {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(tmp_path / "s"),
-            "CLAUDE_CODE_SESSION_ID": SID, "CB_MM_BOT_USER_ID": BOT, **extra}
+            "CLAUDE_CODE_SESSION_ID": SID, **extra}
 
 
 def _lib(script: str, env: dict[str, str], *args: str) -> subprocess.CompletedProcess:
@@ -55,13 +55,13 @@ def _lib(script: str, env: dict[str, str], *args: str) -> subprocess.CompletedPr
                           env=env, capture_output=True, text=True, timeout=30)
 
 
-def test_the_key_is_the_bot_id_while_the_server_names_none(tmp_path):
-    """Switch off: the endpoint file has no CB_STATE_KEY, every file keeps its bot id name."""
+def test_there_is_no_key_while_the_server_names_none(tmp_path):
+    """The endpoint file has no CB_STATE_KEY: no key, and no file is named (no session holds a
+    bot whose id could stand in, ADR-032, #1026)."""
     env = _key_env(tmp_path, "CB_BUS_ENDPOINT=http://127.0.0.1:1\nCB_BUS_KEY=k\n")
-    assert _lib("cb_state_key", env).stdout == BOT
-    state = f"{tmp_path}/s/choirbus"
-    assert _lib("cb_turn_state_file", env).stdout == f"{state}/turn-{BOT}.env"
-    assert _lib("cb_bot_state_file listen", env).stdout == f"{state}/listen-{BOT}.env"
+    assert _lib("cb_state_key", env).returncode == 1
+    assert _lib("cb_turn_state_file", env).returncode == 1
+    assert _lib("cb_bot_state_file listen", env).returncode == 1
 
 
 def test_the_key_is_the_name_the_endpoint_file_names(tmp_path):
@@ -82,28 +82,27 @@ def test_the_key_is_the_name_the_endpoint_file_names(tmp_path):
 @pytest.mark.parametrize("pid", ["999999", "", "x"])
 def test_a_dead_servers_endpoint_file_names_no_key(tmp_path, pid):
     """RT-6.2 step 9: an endpoint file whose server is gone (CB_BUS_PID no such process, or
-    none) names no key: the scripts take the bot id, as the sweep keeps no name by it
+    none) names no key: the scripts take none, as the sweep keeps no name by it
     (RT-6.1 step 7). A pid this shell may not signal (a sandbox) counts as running."""
     env = _key_env(tmp_path, f"CB_BUS_ENDPOINT=http://127.0.0.1:1\nCB_BUS_KEY=k\nCB_BUS_PID={pid}\n"
                              f"CB_STATE_KEY={NATS25}\n")
-    assert _lib("cb_state_key", env).stdout == BOT
+    assert _lib("cb_state_key", env).returncode == 1
     assert _lib('cb_pid_gone "$1" || echo running', env, "1").stdout == "running\n"
 
 
-def test_a_junk_key_falls_back_to_the_bot_id(tmp_path):
-    env = _key_env(tmp_path, "CB_STATE_KEY=../x\n")
-    assert _lib("cb_state_key", env).stdout == BOT
-    env = _key_env(tmp_path, "CB_STATE_KEY=Agent-X\n", CB_MM_BOT_USER_ID="")
-    assert _lib("cb_state_key", env).returncode == 1
+def test_a_junk_key_names_no_key(tmp_path):
+    for junk in ("../x", "Agent-X"):
+        env = _key_env(tmp_path, f"CB_STATE_KEY={junk}\n")
+        assert _lib("cb_state_key", env).returncode == 1, junk
 
 
 def test_without_an_endpoint_file_me_names_the_key(tmp_path):
     """A keyless session (RT-6.18) has no endpoint file here: cb_bus_me keeps /v1/me's state_key."""
     env = _key_env(tmp_path, None)
     assert _lib('cb_state_key_me="$1"; cb_state_key', env, NATS25).stdout == NATS25
-    assert _lib("cb_state_key", env).stdout == BOT
-    # A CB_STATE_KEY inherited from the environment is no key (switch off: the bot id).
-    assert _lib("cb_state_key", {**env, "CB_STATE_KEY": NATS25}).stdout == BOT
+    assert _lib("cb_state_key", env).returncode == 1
+    # A CB_STATE_KEY inherited from the environment is no key.
+    assert _lib("cb_state_key", {**env, "CB_STATE_KEY": NATS25}).returncode == 1
 
 
 # Every per-bot state path the scripts name: a kind, a dash and a bot id, or cb_bot_state_file
@@ -153,7 +152,7 @@ def _fake_api(body: dict):
 
 # The first lines of hooks/turn-status.sh and hooks/stop-inbox-check.sh: how each learns who
 # the session is before it names its turn and listen files.
-_PROMPT_START = "cb_bus_uid || cb_bus_me || exit 1"
+_PROMPT_START = "cb_state_key >/dev/null 2>&1 || cb_bus_me || exit 1"
 _STOP_START = "cb_bus_me || exit 1"
 
 
@@ -167,7 +166,7 @@ def test_the_prompt_and_the_stop_hook_name_the_same_files(tmp_path, me_names_it)
     try:
         ep = f"http://127.0.0.1:{srv.server_address[1]}"
         env = _key_env(tmp_path, f"CB_BUS_ENDPOINT={ep}\nCB_BUS_KEY=k\nCB_BUS_PID=1\n"
-                                 f"CB_MM_BOT_USER_ID={BOT}\nCB_STATE_KEY={NATS25}\n", CB_MM_BOT_USER_ID="")
+                                 f"CB_STATE_KEY={NATS25}\n")
         names = 'cb_turn_state_file; echo; cb_bot_state_file listen'
         prompt = _lib(f"{_PROMPT_START}; {names}", env)
         stop = _lib(f"{_STOP_START}; {names}", env)
@@ -195,16 +194,21 @@ def test_the_hooks_preambles_are_the_ones_tested():
 
 
 def test_the_prompt_hook_clears_the_name_keyed_turn_from_the_endpoint_file(tmp_path):
-    """A server that does not answer (its process runs): the real prompt hook
-    (hooks/turn-status.sh) still finds the name-keyed turn and listen files by the endpoint
-    file's CB_STATE_KEY and removes them."""
+    """RT-6.17 error handling, RT-6.3 step 1: a server that does not answer (its process runs):
+    the real prompt hook (hooks/turn-status.sh) still finds the name-keyed turn and listen files
+    by the endpoint file's CB_STATE_KEY, removes them and stops the running listener."""
     env = _key_env(tmp_path, f"CB_BUS_ENDPOINT=http://127.0.0.1:9\nCB_BUS_KEY=x\nCB_BUS_PID={os.getpid()}\n"
-                             f"CB_MM_BOT_USER_ID={BOT}\nCB_STATE_KEY={NATS25}\n", CB_MM_BOT_USER_ID="")
+                             f"CB_STATE_KEY={NATS25}\n")
     state = tmp_path / "s" / "choirbus"
     (state / f"turn-{NATS25}.env").write_text("DRAINS=1\n")
-    (state / f"listen-{NATS25}.env").write_text("UNTIL=1\nENDED=\n")
+    sleeper = subprocess.Popen(["sleep", "30"])
+    (state / f"listen-{NATS25}.env").write_text(f"UNTIL=1\nPID={sleeper.pid}\nENDED=\n")
     r = subprocess.run(["bash", str(ROOT / "hooks" / "turn-status.sh")], input="{}", env=env,
                        capture_output=True, text=True, timeout=30)
+    try:
+        assert sleeper.wait(timeout=5) != 0
+    finally:
+        sleeper.kill()
     assert r.returncode == 0
     assert not (state / f"turn-{NATS25}.env").exists()
     assert not (state / f"listen-{NATS25}.env").exists()
@@ -213,7 +217,7 @@ def test_the_prompt_hook_clears_the_name_keyed_turn_from_the_endpoint_file(tmp_p
 def test_the_state_key_takes_only_a_bot_id_or_a_nats_name(tmp_path):
     """RT-6.2 step 9: cb_state_key and cb_bot_state_file take exactly the two forms
     session_file.key_ok does, a bot id (26 [a-z0-9]) or a NATS name (25 [a-z2-7]), since the
-    key names files; anything else falls back to the bot id, or fails without one."""
+    key names files; anything else fails."""
     env = _key_env(tmp_path, None)
     for good in ("y" * 26, NATS25):
         assert _lib('cb_state_key_me="$1"; cb_state_key', env, good).stdout == good
@@ -221,7 +225,5 @@ def test_the_state_key_takes_only_a_bot_id_or_a_nats_name(tmp_path):
     bad = ["a" * 24, "a" * 27, "b" * 24 + "1", "A" * 26, "Y" * 25, "a" * 25 + "_",
            "a" * 12 + "-" + "a" * 13, "a" * 12 + "." + "a" * 13, "a" * 12 + "/" + "a" * 12]
     for key in bad:
-        assert _lib('cb_state_key_me="$1"; cb_state_key', env, key).stdout == BOT, key
+        assert _lib('cb_state_key_me="$1"; cb_state_key', env, key).returncode == 1, key
         assert _lib('cb_bot_state_file turn "$1"', env, key).returncode == 1, key
-    no_bot = {k: v for k, v in env.items() if k != "CB_MM_BOT_USER_ID"}
-    assert _lib('cb_state_key_me="$1"; cb_state_key', no_bot, "a" * 27).returncode == 1

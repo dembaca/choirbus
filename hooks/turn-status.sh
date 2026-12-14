@@ -7,8 +7,8 @@
 #
 # Carries no content: presence and a project label, never the prompt.
 # Asks the MCP server (RT-6.17), never Mattermost. The local steps come first
-# and need no server: with the session's key from the environment or the server's
-# endpoint file, a new turn always clears the last turn's state and stops a
+# and need no server: with the key from the server's endpoint file (while its
+# process runs), a new turn always clears the last turn's state and stops a
 # running listener. Only the status waits on the server; without one, or
 # without a bus session, nothing more happens, and nothing is printed.
 # Spec: RT-6.2 (step 6), RT-6.3 in docs/arc42/06-runtime-view.md.
@@ -32,7 +32,7 @@ case "$typed" in
 esac
 # The hook has 5 s (hooks.json); every call to the server fits in 4.
 cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 4 ))"
-cb_bus_uid || cb_bus_me || exit 0   # the session's key keys the turn and listen state
+cb_state_key >/dev/null 2>&1 || cb_bus_me || exit 0   # the session's key keys the turn and listen state
 
 # The turn begins: tell the server first, before anything else may use up the
 # 5 s. Its sign-of-life rule (RT-6.6 step 1) counts a turn only from here; a
