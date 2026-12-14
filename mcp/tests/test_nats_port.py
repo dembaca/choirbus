@@ -77,7 +77,6 @@ class FakeNats:
         self.homes: dict[str, str] = {}  # agent -> the home its record states (RT-6.41, #255)
         self.synced = True
         self.members: set[tuple[str, str]] = set()  # (channel, agent)
-        self.linked_bot = ""
         self.records_by_bot_id: dict[str, natsbus.BotRecord] = {}  # bot id -> the record
         self.announced: list[str] = []
         self.claimed_homes: list[str] = []
@@ -142,10 +141,6 @@ class FakeNats:
         return self.goals.get(home)
 
     def presence_soon(self) -> None: ...
-
-    def link_bot(self, bot_id: str, username: str = "") -> None:
-        self.linked_bot = bot_id
-        self.linked_name = username
 
     def bot_of(self, agent: str) -> str:
         return self.bots.get(agent, "")
@@ -467,7 +462,6 @@ async def test_a_name_mismatch_at_start_is_final_and_a_passing_failure_is_tried_
         def __init__(self, *a: Any, **kw: Any) -> None:
             self.name, self.connected, self.synced = ME, True, True
 
-        def link_bot(self, bot_id: str, username: str = "") -> None: ...
 
         async def member(self, channel: str) -> None: ...
 
@@ -1757,7 +1751,7 @@ async def test_start_announces_membership_of_every_channel_not_the_crown(
     await port.start(FakeLogin(), owner="alice")
     try:
         (fake,) = made
-        assert fake.linked_bot == ""  # no session holds a bot: nothing is linked (ADR-032)
+        assert not hasattr(fake, "link_bot")  # no session holds a bot: nothing links one (ADR-032, #902)
         # a guest only while plan B piece 12 runs it over NATS (RT-6.22 step 7): off here
         assert fake.announced == ["home", "other"]
         assert fake.claimed_homes == []  # the crown claim is not made at start

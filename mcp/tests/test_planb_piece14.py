@@ -39,7 +39,6 @@ class Bus:
     channels: list[str] = field(default_factory=lambda: list(CHANNELS))
     connected: bool = True
     synced: bool = True
-    linked: list[tuple[str, str]] = field(default_factory=list)
     dm_source: Any = None
     shown_source: Any = None
     # the credential's granted channels (name -> id); None while no record was read (#428)
@@ -50,9 +49,6 @@ class Bus:
 
     def planb_pieces(self, channel: str) -> frozenset[int]:
         return self.pieces.get(channel, frozenset()) if channel in self.channels else frozenset()
-
-    def link_bot(self, bot_id: str, username: str = "") -> None:
-        self.linked.append((bot_id, username))
 
     def presence_soon(self) -> None:
         pass

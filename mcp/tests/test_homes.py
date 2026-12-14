@@ -91,7 +91,7 @@ async def test_an_ambassador_is_listed_with_its_homes_crown(home):
     home.agent(OLDER, "agent-b", 1000, "crown", "coordinator · working · y · ~team-b")
     home.agent(YOUNGER, "agent-c", 3000, "hammer_and_wrench", "working · z · ~team-b")
     rows = await lease.roster(home)
-    assert rows == [RosterEntry("agent-me", "working", coordinator=True),
+    assert rows == [RosterEntry("agent-me", "working"),  # no crown here: no coordinator (#902)
                     RosterEntry("agent-b", "working", crown_of="team-b")]
     assert [r for r in tasks.roster(rows, [], {}) if r.get("crown")] == [
         {"agent": "agent-b", "status": "working", "crown": "\U0001F451 of ~team-b"}]
@@ -190,6 +190,17 @@ def owned(home):
     return home
 
 
+async def _stands(client, rows) -> lease.Election:
+    """Who stands for the crown among the reachable `rows` (RT-6.6 step 2, ADR-016): the trusted
+    humans in doubt, each one's owner and lease.standing, as the mandate's crown judgment and
+    NatsPort.crown_view compose them (the Mattermost election that did it here went, #902)."""
+    oldest = [r["id"] for r in rows if r["reachable"]]
+    names, me = await owners.names_in_doubt(client)
+    ids = oldest if me in oldest else [*oldest, me]
+    agents = {i: await owners.known(client, i) for i in ids if i} if names else {}
+    return lease.standing(oldest, me, names, agents)
+
+
 async def _ticks(home) -> bool:
     await lease.command(home, "tick")
     return lease.crown_held(BOT)
@@ -210,7 +221,7 @@ async def test_trusted_humans_not_resolved_keep_a_foreign_older_agent_from_stand
         monkeypatch.setattr(owned, "trusted_humans", down)
     owned.descriptions[FAR] = CAROL
     rows = [{"id": FAR, "reachable": True}, {"id": BOT, "reachable": True}]
-    assert (await lease._election(owned, rows)).ids == []
+    assert (await _stands(owned, rows)).ids == []
 
 
 @pytest.mark.parametrize("far", [CAROL, "for @\x00unresolved · trusts @\x00unresolved · via agent-registrar"],
@@ -227,7 +238,7 @@ async def test_trusted_humans_configured_by_id_alone_keep_a_foreign_agent_from_s
     owned.trusted = {}
     owned.descriptions[FAR] = far
     rows = [{"id": FAR, "reachable": True}, {"id": BOT, "reachable": True}]
-    ids = (await lease._election(owned, rows)).ids
+    ids = (await _stands(owned, rows)).ids
     assert FAR not in ids
     if far == CAROL:
         assert ids == []  # a foreign owner circle: nobody stands
@@ -244,12 +255,12 @@ async def test_a_short_outage_keeps_a_peer_standing(owned, monkeypatch):
     monkeypatch.setattr(owners, "monotonic", lambda: clock[0])
     owned.descriptions[YOUNGER] = MINE
     rows = [{"id": BOT, "reachable": True}, {"id": YOUNGER, "reachable": True}]
-    assert (await lease._election(owned, rows)).ids == [BOT, YOUNGER]
+    assert (await _stands(owned, rows)).ids == [BOT, YOUNGER]
     del owned.descriptions[YOUNGER]  # Mattermost fails for it
     clock[0] += owners.OWNER_GRACE_SEC - 1
-    assert (await lease._election(owned, rows)).ids == [BOT, YOUNGER]
+    assert (await _stands(owned, rows)).ids == [BOT, YOUNGER]
     clock[0] += 1
-    assert (await lease._election(owned, rows)).ids == []
+    assert (await _stands(owned, rows)).ids == []
 
 
 async def test_an_unbound_server_does_not_claim_beside_a_bound_agent(home):
@@ -295,13 +306,13 @@ async def test_two_crowns_a_bound_holder_keeps_it_against_an_unbound_one(home):
     assert lease.crown_held(BOT)  # younger, but the other does not stand
 
 
-async def test_the_roster_names_no_unbound_or_foreign_coordinator(owned):
-    """RT-6.6 steps 2-3: without a live crown the roster marks the oldest agent
-    that stands, never an unbound or foreign one."""
+async def test_the_roster_names_no_coordinator_without_a_crown(owned):
+    """RT-6.38 step 4, #902: without a live crown the roster marks no coordinator, not the
+    oldest agent that stands (the Mattermost election is gone), whoever stands."""
     owned.agent(OLDER, "agent-unbound", 1000)
     owned.descriptions[OLDER] = UNBOUND
     assert [(r.username, r.coordinator) for r in await lease.roster(owned)] == [
-        ("agent-me", True), ("agent-unbound", False)]
+        ("agent-unbound", False), ("agent-me", False)]
     owned.descriptions[OLDER] = CAROL
     assert [(r.username, r.coordinator) for r in await lease.roster(owned)] == [
         ("agent-unbound", False), ("agent-me", False)]

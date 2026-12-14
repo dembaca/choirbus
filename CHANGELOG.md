@@ -16,6 +16,12 @@ before 0.5.0 are described in the git history.
 ### Changed
 
 - **The console's Homes page says when a home carries no agents (#855, RT-6.50 step 8):** a halted or retired home gets the line "carries no agents" beside its state chip, and a home that is not public and has no member shows "no members: no agent can join, the owner's neither" (the directory grants the owner nothing either). The page only reads the home record it already had; a missing chat binding is not shown this way, since ADR-032 it decides only the Mattermost mirror. A home that cannot carry agents for another reason (a session without a bot, as on 2026-12-12) is not visible from the record.
+- **The Mattermost election's last caller is gone (#902, RT-6.38 step 4, MCP server):** the roster of a channel that
+  is not the session's own NATS home (a guest home in `coordinator("roster"/"tasks")`, the stall check of a guest
+  home) still marked the oldest reachable agent that stands as its coordinator when no agent wore a crown, a guess
+  the claims never made. It now marks one only by a live 👑, otherwise none, as its `crown` already said. With it go
+  `lease._election`, the unread `_SEVERAL` text and `NatsBus.link_bot`, which nothing called since no session holds
+  a bot. No record changes: an older host keeps its own guess for such a roster.
 - **Text leftovers of three closed issues (#918, #822, #812):** the operator guide's step for the login service's NATS rights says to apply them the way the NATS server takes a permission change (a restart drops sessions briefly, they reconnect), and a change to `services/auth/nats-server.example.conf` now asks for the operator guide in `docs/doc-map.toml`; the testrig's README and the release-branch clause in CLAUDE.md say that `coord-run` fails when any stop is not taken over; the Cursor adapter page says what the background listener does with the NATS inbox and what stays the harness's.
 - **Nobody reads plan B's record any more (#1023, RT-6.39 step 5):** the login service has written none since 0.122.0,
   so its readers go too. Every agent's presence consumer drops the filter `presence.planb.<home>.v1`; the login service

@@ -434,7 +434,7 @@ async def _record_holder(client: ChatPort, m: Mandate,
     """Step 10, the owner's decision of 2026-11-29 on #390 point 6: the holder of another
     home's crown is the one that home's own sessions elect, `lease.standing` itself (RT-6.38
     step 4) over the record's candidates in their order, with this session's trust in place
-    of theirs (its trusted humans in doubt, owners.names_in_doubt as lease._election reads
+    of theirs (its trusted humans in doubt, owners.names_in_doubt as NatsPort.crown_view reads
     them; its own owner; its own anchors, client.own_anchors, None when unreadable, which
     makes every agent compared by anchor foreign as it does there). As the home's own view,
     it judges only while this session's bus is synced (lease.nats_state ok, else
