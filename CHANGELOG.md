@@ -22,6 +22,19 @@ before 0.5.0 are described in the git history.
   reserved name. A host of 0.118.0 to 0.122.x behaves the same: its reader only ever answered "off".
 - **The OpenCode and pi plugins keep their Python environments under `~/.cache/choirbus` (0.123.0, #599 items 15 and 11's citation):** the checkout mode's environment went into `~/.cache/mm-agent-bus/venv-<hash of the checkout>` and package mode's into `~/.cache/ai-agent-bus/venvs/<commit>`, names from before the rename to Choirbus; they are now `~/.cache/choirbus/venv-<hash>` and `~/.cache/choirbus/venvs/<commit>`. Nothing reads the old folders any more; both are caches, so the first start after the update builds the environment once, and the old folders can be deleted. The adapter pages, RT-6.20 and RT-6.27 say the new path. Also: ADR-014's open point cites the session's tie at RT-6.2 step 9 (it said RT-6.10 step 9, which does not exist).
 
+### Fixed
+
+- **The crown no longer falls through idle sessions (#1028, RT-6.38 step 5, MCP server):** over NATS a 💤 holder
+  yielded whenever another member's presence was `online`, which every live session's is, so the crown passed down
+  the claim order through idle sessions, each posting its own `moved … : claim order` line and yielding again at the
+  same beat (three lines within a minute on 2026-12-14). Now a holder yields only to a member that is awake (its
+  presence card not 💤 `idle`, not silent) and keeps the crown while every other one is idle; a session the claims
+  pass through while it is itself not reachable tells no move, and no other session remembers it as a holder, so
+  the awake one posts the one line, from the old holder, why `idle`, and the old holder's event names the awake one.
+  A session started as a channel that is idle with its channel confirmed states `listening` on its presence card,
+  as its status text does (👂), not `idle`, so a 💤 holder still yields to it. A session that does not hold gets
+  its `crown_moved` event at its crown beat, not only at its next tick.
+
 ## 0.122.0
 
 Needs: hosts at 0.118.0 or newer, CB_MM_PROJECT_CHANNEL and CB_MM_CHANNEL unset.
