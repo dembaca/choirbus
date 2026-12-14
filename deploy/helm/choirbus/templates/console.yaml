@@ -1,0 +1,208 @@
+{{- if .Values.console.enabled }}
+{{- $c := dict "root" . "component" "console" -}}
+{{- $k := .Values.console -}}
+{{- $name := include "choirbus.name" $c -}}
+{{- $metricsOn := or $k.metrics.seed $k.metrics.token -}}
+{{- if and $metricsOn (not .Values.nats.keys.metricsUser) .Values.nats.bundled -}}
+{{- fail "console.metrics needs nats.keys.metricsUser: the bundled NATS leaves the metrics user out while it is empty" -}}
+{{- end -}}
+{{- if and $k.ingress.enabled (or (not $k.trustedProxies) (not .Values.bridge.trustedProxies)) -}}
+{{- fail "console.ingress.enabled needs console.trustedProxies and bridge.trustedProxies: the proxy's address, or every client shares one rate-limit bucket" -}}
+{{- end -}}
+{{- if and (or $k.pin.tag $k.pin.commit $k.pin.tagObject) (not (and $k.pin.tag $k.pin.commit $k.pin.tagObject $k.pin.releaseSigners)) -}}
+{{- fail "console.pin needs tag, commit, tagObject and releaseSigners together: without the tag object's bytes the console serves no pin" -}}
+{{- end -}}
+{{- $files := list -}}
+{{- if $k.natsCa }}{{ $files = append $files (dict "file" "nats-ca.pem" "ref" $k.natsCa "env" "CB_CONSOLE_NATS_CA_FILE") }}{{ end }}
+{{- if $k.directoryCa }}{{ $files = append $files (dict "file" "directory-ca.pem" "ref" $k.directoryCa "env" "CB_CONSOLE_DIRECTORY_CA_FILE") }}{{ end }}
+{{- if or $k.metrics.seed $k.metrics.token }}
+{{- $files = append $files (dict "file" "metrics.seed" "ref" $k.metrics.seed "env" "CB_CONSOLE_METRICS_NKEY_SEED_FILE") }}
+{{- $files = append $files (dict "file" "metrics.token" "ref" $k.metrics.token "env" "CB_CONSOLE_METRICS_TOKEN_FILE") }}
+{{- end }}
+{{- $env := dict
+      "CB_CONSOLE_ADDR" "0.0.0.0:8747"
+      "CB_CONSOLE_PUBLIC_URL" (required "console.publicUrl: https://<host>" $k.publicUrl)
+      "CB_CONSOLE_ISSUER" (required "console.issuer" $k.issuer)
+      "CB_CONSOLE_CLIENT_ID" (required "console.clientId" $k.clientId)
+      "CB_CONSOLE_OPERATOR_GROUP" (required "console.operatorGroup" $k.operatorGroup)
+      "CB_CONSOLE_NATS_URL" (default (ternary (printf "tls://%s-nats:4222" .Release.Name) "" .Values.nats.bundled) $k.natsUrl | required "console.natsUrl: the NATS server (tls://...); the bundled NATS's service is the default") -}}
+{{- range $f := $files }}
+{{- $_ := set $env $f.env (printf "/run/choirbus/%s" $f.file) }}
+{{- end }}
+{{- if or $k.metrics.seed $k.metrics.token }}
+{{- $_ := set $env "CB_CONSOLE_METRICS_LISTEN_ADDR" "0.0.0.0:8748" }}
+{{- end }}
+{{- range $key, $v := dict "CB_CONSOLE_DIRECTORY_API" $k.directoryApi "CB_CONSOLE_TRUSTED_PROXIES" $k.trustedProxies "CB_CONSOLE_SERVE_LOGIN_ISSUER" $k.serve.loginIssuer "CB_CONSOLE_SERVE_LOGIN_CLIENT_ID" $k.serve.loginClientId "CB_CONSOLE_SERVE_NATS_URL" $k.serve.natsUrl "CB_CONSOLE_SERVE_RECORDS_URL" $k.serve.recordsUrl "CB_CONSOLE_SERVE_RECORD_SIGNERS" $k.serve.recordSigners "CB_CONSOLE_SERVE_NATS_HOMES" $k.serve.natsHomes "CB_CONSOLE_SERVE_AGENT_LOBBY" $k.serve.agentLobby "CB_CONSOLE_SERVE_AGENT_HOMES" $k.serve.agentHomes "CB_CONSOLE_SERVE_MM_CHAT_URL" $k.serve.mmChatUrl "CB_CONSOLE_SERVE_MM_TEAM" $k.serve.mmTeam "CB_CONSOLE_SERVE_MM_BRIDGE_BOT" $k.serve.mmBridgeBot "CB_CONSOLE_PIN_TAG" $k.pin.tag "CB_CONSOLE_PIN_COMMIT" $k.pin.commit }}
+{{- if $v }}{{ $_ := set $env $key $v }}{{ end }}
+{{- end }}
+{{- if $k.pin.releaseSigners }}
+{{- $_ := set $env "CB_CONSOLE_RELEASE_SIGNERS_FILE" "/etc/choirbus/release-signers" }}
+{{- end }}
+{{- if $k.pin.tagObject }}
+{{- $_ := set $env "CB_CONSOLE_PIN_TAG_FILE" "/etc/choirbus/pin-tag" }}
+{{- end }}
+{{- $owned := list "CB_CONSOLE_ADDR" "CB_CONSOLE_PUBLIC_URL" "CB_CONSOLE_ISSUER" "CB_CONSOLE_CLIENT_ID" "CB_CONSOLE_OPERATOR_GROUP" "CB_CONSOLE_NATS_URL" "CB_CONSOLE_NATS_CA_FILE" "CB_CONSOLE_DIRECTORY_CA_FILE" "CB_CONSOLE_METRICS_NKEY_SEED_FILE" "CB_CONSOLE_METRICS_TOKEN_FILE" "CB_CONSOLE_METRICS_LISTEN_ADDR" "CB_CONSOLE_DIRECTORY_API" "CB_CONSOLE_TRUSTED_PROXIES" "CB_CONSOLE_SERVE_LOGIN_ISSUER" "CB_CONSOLE_SERVE_LOGIN_CLIENT_ID" "CB_CONSOLE_SERVE_NATS_URL" "CB_CONSOLE_SERVE_RECORDS_URL" "CB_CONSOLE_SERVE_RECORD_SIGNERS" "CB_CONSOLE_SERVE_NATS_HOMES" "CB_CONSOLE_SERVE_AGENT_LOBBY" "CB_CONSOLE_SERVE_AGENT_HOMES" "CB_CONSOLE_SERVE_MM_CHAT_URL" "CB_CONSOLE_SERVE_MM_TEAM" "CB_CONSOLE_SERVE_MM_BRIDGE_BOT" "CB_CONSOLE_PIN_TAG" "CB_CONSOLE_PIN_COMMIT" "CB_CONSOLE_PIN_TAG_FILE" "CB_CONSOLE_RELEASE_SIGNERS_FILE" }}
+{{- include "choirbus.guardExtra" (dict "extra" $k.extraEnv "owned" $owned "path" "console") }}
+{{- range $key, $v := $k.extraEnv }}
+{{- $_ := set $env $key $v }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+automountServiceAccountToken: false
+{{- if or $k.pin.releaseSigners $k.pin.tagObject }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-release-signers
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+data:
+  {{- if $k.pin.releaseSigners }}
+  release-signers: |
+    {{- $k.pin.releaseSigners | nindent 4 }}
+  {{- end }}
+  {{- if $k.pin.tagObject }}
+  pin-tag: |
+    {{- $k.pin.tagObject | nindent 4 }}
+  {{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "choirbus.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "choirbus.labels" $c | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      {{- include "choirbus.pullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.secretMounts.uid }}
+        runAsGroup: {{ .Values.secretMounts.uid }}
+        fsGroup: {{ .Values.secretMounts.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if $files }}
+      initContainers:
+        - name: seeds
+          image: {{ include "choirbus.pinned" (dict "ref" (required "secretMounts.initImage: an image with a shell, pinned by digest" .Values.secretMounts.initImage) "path" "secretMounts.initImage") | quote }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              {{- include "choirbus.copyScript" $files | nindent 14 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: seeds-in, mountPath: /in, readOnly: true}
+            - {name: seeds, mountPath: /out}
+      {{- end }}
+      containers:
+        - name: console
+          image: {{ include "choirbus.image" (dict "repository" $k.image.repository "digest" $k.image.digest "path" "console") | quote }}
+          env: {{- include "choirbus.env" $env | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 8747}
+            {{- if $metricsOn }}
+            - {name: metrics, containerPort: 8748}
+            {{- end }}
+          # Liveness is /livez: /healthz answers 503 while NATS does not, and a NATS outage
+          # must not put the console into a restart loop.
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          resources: {{- toYaml $k.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            {{- if $files }}
+            - {name: seeds, mountPath: /run/choirbus, readOnly: true}
+            {{- end }}
+            {{- if or $k.pin.releaseSigners $k.pin.tagObject }}
+            - {name: release-signers, mountPath: /etc/choirbus, readOnly: true}
+            {{- end }}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if $files }}
+        - name: seeds-in
+          projected:
+            defaultMode: 0440
+            sources: {{- include "choirbus.projectedSources" $files | nindent 14 }}
+        - name: seeds
+          emptyDir:
+            medium: Memory
+        {{- end }}
+        {{- if or $k.pin.releaseSigners $k.pin.tagObject }}
+        - name: release-signers
+          configMap: {name: {{ $name }}-release-signers}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "choirbus.selector" $c | nindent 4 }}
+  ports:
+    - {name: http, port: 8747, targetPort: http}
+    {{- if $metricsOn }}
+    - {name: metrics, port: 8748, targetPort: metrics}
+    {{- end }}
+{{- if $k.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+  {{- with $k.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if $k.ingress.className }}
+  ingressClassName: {{ $k.ingress.className | quote }}
+  {{- end }}
+  {{- if $k.ingress.tlsSecretName }}
+  tls:
+    - hosts: [{{ required "console.ingress.host" $k.ingress.host | quote }}]
+      secretName: {{ $k.ingress.tlsSecretName | quote }}
+  {{- end }}
+  rules:
+    - host: {{ required "console.ingress.host" $k.ingress.host | quote }}
+      http:
+        paths:
+          # The signed records, the release record and the settings of a person's host come
+          # from the bridge's main listener (the deployment view, Section 7.1).
+          - path: /register/v1/
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "choirbus.name" (dict "root" . "component" "bridge") }}
+                port: {number: 8095}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port: {number: 8747}
+{{- end }}
+{{- end }}

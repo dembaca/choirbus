@@ -1,4 +1,4 @@
-choirbus {{ .Chart.AppVersion }} is installed (ADR-033): the login service, the bridge{{ if .Values.nats.bundled }} and a bundled NATS{{ end }}. The console comes in a later slice.
+choirbus {{ .Chart.AppVersion }} is installed (ADR-033): the login service, the bridge{{ if .Values.nats.bundled }}, a bundled NATS{{ end }}{{ if .Values.console.enabled }} and the console{{ end }}.
 The chart reads every key from existing Secrets and holds none itself.
 
 What is left to the operator (ADR-033, point 3): switch auth.directoryImported on once the

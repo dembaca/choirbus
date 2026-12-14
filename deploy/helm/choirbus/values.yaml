@@ -148,3 +148,59 @@ bridge:
     signingKey: {}
     natsCa: {}
   extraEnv: {}
+
+# --- the console (console/server) ----------------------------------------------------------
+# Optional (console.enabled). The login service needs auth.consoleClientId and
+# auth.operatorGroup for it. One host name carries the console (443) and the bridge's
+# /register/v1/ paths; NATS (4222) is reached through its own LoadBalancer (nats.expose).
+console:
+  enabled: false
+  image:
+    repository: ghcr.io/dembaca/choirbus-console
+    digest: "sha256:@@digest-of-console@@"
+  resources: {}
+  # CB_CONSOLE_PUBLIC_URL (required): https://<host>; the client's redirect address follows from it.
+  publicUrl: ""
+  issuer: ""
+  clientId: ""
+  operatorGroup: ""
+  # CB_CONSOLE_NATS_URL (required) and an existing Secret with your CA, if the certificate needs one.
+  natsUrl: ""
+  natsCa: {}
+  # The login service's admin API (CB_CONSOLE_DIRECTORY_API) and its CA; empty: the Homes page is off.
+  directoryApi: ""
+  directoryCa: {}
+  trustedProxies: ""
+  # The unattended metrics page (both secrets or neither): the metrics user's seed and the scrape token.
+  metrics:
+    seed: {}
+    token: {}
+  # What the console serves to a person's host (RT-6.48), under the fingerprint.
+  serve:
+    loginIssuer: ""
+    loginClientId: ""
+    natsUrl: ""
+    recordsUrl: ""
+    recordSigners: ""
+    natsHomes: ""
+    agentLobby: ""
+    agentHomes: ""
+    mmChatUrl: ""
+    mmTeam: ""
+    mmBridgeBot: ""
+  # The version pin and the release keys (public, in authorized_keys form: a ConfigMap).
+  # The pin verifies only with all three: the tag, its commit and the tag object's bytes
+  # (git cat-file tag v<x.y.z>); without the object the console serves no pin (RT-6.48 step 5).
+  pin:
+    tag: ""
+    commit: ""
+    tagObject: ""
+    releaseSigners: ""
+  extraEnv: {}
+  # The route: one host name for the console and the bridge's /register/v1/ paths.
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    tlsSecretName: ""
+    annotations: {}
