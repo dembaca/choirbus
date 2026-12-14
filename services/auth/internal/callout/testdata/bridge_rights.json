@@ -28,7 +28,8 @@
     "presence.bridge.<HOME>.v1",
     "goals.<HOME>.v1",
     "$JS.ACK.BUS.bridge_<HOME>.>",
-    "$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>"
+    "$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>",
+    "prompt.*.*"
   ],
   "subscribe": [
     "_INBOX_bridge.>",

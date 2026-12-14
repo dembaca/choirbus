@@ -12,13 +12,15 @@ export const VIEW_LABEL: Record<View, string> = {
   asks: "Asks",
   progress: "Progress",
   stats: "Stats",
-  homes: "Homes",
+  homes: "Manage",
 }
 
-// #283: the agents list is the start page; #326: Progress between Asks and Stats
-const NAV: readonly View[] = ["agents", "asks", "progress", "stats", "homes"]
+// #283: the agents list is the start page; #326: Progress after Asks; #817 slice 5:
+// Manage (the view id stays "homes", so every address keeps working) before Stats,
+// and Stats always last (a test pins the order).
+export const NAV: readonly View[] = ["agents", "asks", "progress", "homes", "stats"]
 
-/** What a person outside the operators group sees: the Homes page alone. */
+/** What a person outside the operators group sees: the Manage page alone. */
 const HOMES_ONLY: readonly View[] = ["homes"]
 
 /** The top bar (the agreed design, 2026-11-25; #283): the Choirbus logo and
@@ -56,7 +58,7 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
   operator: string
   theme: Theme
   onToggleTheme: () => void
-  /** A person who is not an operator: only Homes, no Asks badge, no flock-stream state. */
+  /** A person who is not an operator: only Manage, no Asks badge, no flock-stream state. */
   homesOnly?: boolean
 }) {
   const barHeight = useBarHeight()

@@ -34,14 +34,15 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote, urlsplit
 
+from choirbus.natsbus import NO_OWNER
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
-               served, stats_view, telemetry)
+from . import (answers, askcards, auth, prompts, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
+               served, stats_view, telemetry, trustsend)
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
-from .nats_read import PersonReader, View, reachable, tls_context
+from .nats_read import PersonReader, SendOnly, View, reachable, tls_context
 
 log = logging.getLogger("console")
 
@@ -77,8 +78,10 @@ REACH_CACHE_SEC = 5.0               # /healthz asks NATS at most this often
 HOMES_PATH = "/v1/homes"
 MY_AGENTS_PATH = "/v1/my-agents"
 HOMES_ACT_PATH = "/v1/homes/act"
-POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer", HOMES_ACT_PATH)
+POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer", HOMES_ACT_PATH,
+              trustsend.PATH)
 ANSWER_PATH = "/v1/asks/answer"
+DIRECTORY_EVERY_SEC = 60.0          # a send-only person: the login service is asked for their anchor and homes this seldom
 HOMES_ACT_BURST = 10                # acts per person within the window (the login
 HOMES_ACT_WINDOW_SEC = 10.0         # service's own bound is 2/s, burst 10)
 FRESH_LOGIN = "/login?fresh=1"      # login_stale's way out: Keycloak asks for the password
@@ -103,13 +106,21 @@ API_HEADERS = (("Cache-Control", "no-store"),
 STATIC_HEADERS = (("X-Content-Type-Options", "nosniff"),
                   ("Referrer-Policy", "same-origin"),
                   ("Content-Security-Policy",
-                   "default-src 'self'; img-src 'self' data:;"
-                   " font-src 'self' data:; base-uri 'none';"
+                   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval';"
+                   " img-src 'self' data:; font-src 'self' data:; base-uri 'none';"
                    " frame-ancestors 'none'"))
+# `wasm-unsafe-eval` is for the one WebAssembly module of the Manage page (Argon2id, hash-wasm):
+# it compiles that module and allows no eval and no inline or foreign script (RT-6.52)
 # #182: Vite's hashed files never change under their name; the rest
 # (index.html, the fallback, the favicon) is revalidated on each load
 CACHE_HASHED = (("Cache-Control", "public, max-age=31536000, immutable"),)
 CACHE_REVALIDATE = (("Cache-Control", "no-cache"),)
+
+
+def _anchor_field(view: View) -> dict[str, str]:
+    """`/v1/me`'s `anchor`: the login's own record's, left out until it arrived."""
+    anchor = view.anchor()
+    return {"anchor": anchor} if anchor else {}
 
 
 class Console:
@@ -154,11 +165,13 @@ class Console:
         self._own: dict[str, Callable[[dict[str, str], dict[str, str]],
                                       Awaitable[httpd.Response]]] = {
             "/v1/notices/confirm": self._confirm_notice, ANSWER_PATH: self._answer,
+            trustsend.PATH: self._trust_send,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
             MY_AGENTS_PATH: self._my_agents}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
-        # the Homes page's calls to the login service as the person (RT-6.50); off
+        self.trust_bounds = trustsend.Bounds()  # RT-6.52 step 6: per person
+        # the Manage page's calls to the login service as the person (RT-6.50); off
         # without its address
         self.directory = homes.Directory(settings) if settings.directory_api else None
         self._act_rate: dict[str, deque[float]] = {}  # person → their acts' times
@@ -194,6 +207,7 @@ class Console:
             self._discovery = asyncio.create_task(self._discover_loop(finder),
                                                  name="console-discovery")
         self._http = httpd.Httpd(handler=self.handle,
+                                 post_limits={trustsend.PATH: trustsend.REQUEST_MAX},
                                  host=self.settings.listen_host,
                                  port=self.settings.listen_port)
         await self._http.start()
@@ -445,6 +459,85 @@ class Console:
         slot.set_result(result)
         return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
 
+    def _trust_refused(self, state: str, status: int) -> httpd.Response:
+        return httpd.Response.json({"state": state}, status=status, headers=API_HEADERS)
+
+    async def _outsider_access(self, headers: dict[str, str], view: View,
+                               req: trustsend.Request) -> str | httpd.Response:
+        """A person outside the operators group has no reader: their send is one connection of its own
+        with the login's access token (RT-6.52 step 10a), and only for a home the login service lists
+        for them. The access token, or the refusal: 403 `refused` for a home not listed (no connection
+        is made, so the login service is not asked to refuse, and charge, the console's address), 503
+        when the login service did not answer (its silence is no "no right")."""
+        got = await self._as_person(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        access = got[1]
+        await self._read_directory(view, access)
+        if await self._may_send_home(view, access, req):
+            return access
+        return (self._trust_refused("unavailable", 503) if view.directory_down
+                else self._trust_refused("refused", 403))
+
+    async def _trust_send(self, query: dict[str, str],
+                          headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's signed
+        object, published as it came under that person's own NATS credential on
+        `<trust>.<home>.<anchor>` (`side` owner) or `<trust>.in.<home>.<anchor>` (`side` in).
+        The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
+        400), an envelope of at most 8 KiB (413, nothing published), a Keycloak login of at
+        most 10 minutes (403 `login_stale`, with the path of a fresh login: the carrier right
+        lasts that long), twelve sends a minute per person (429). The anchor is the login's
+        own record's, never the body's; the console reads no envelope and answers only
+        `{"sent": true}`, with no NATS ack: whether the host takes the object is the host's
+        word (`choirbus-trust`). A publish NATS refuses is 403 `login_stale` once the login's window is
+        over (the carrier right ended with it: a fresh login settles that), within it 403
+        `refused` (no right in that home: a login would not help); no connection or a refusal that
+        cannot be told apart 503. A person outside the operators group has no reader: their send
+        is one connection of its own with the login's access token (the login service's send-only
+        credential, `SendOnly.send`), under the anchor the login service's `GET /v1/homes` answered;
+        none known is 503. One INFO line names home, side and anchor; never the envelope."""
+        if not self._same_origin(headers):
+            return self._trust_refused("cross_site", 403)
+        person = self._operator(headers)
+        if person is None:
+            return _unauthorized()
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._trust_refused("media_type", 415)
+        raw = headers.get(":body", "").encode("latin-1")
+        try:
+            req = trustsend.decode_request(raw)
+        except trustsend.TooLarge:
+            return self._trust_refused("body", 413)
+        except trustsend.BadRequest as exc:
+            return httpd.Response.json({"state": "body", "why": str(exc)}, status=400,
+                                       headers=API_HEADERS)
+        if not answers.login_fresh(person.auth_time):
+            return httpd.Response.json({"state": "login_stale", "login": FRESH_LOGIN},
+                                       status=403, headers=API_HEADERS)
+        if not self.trust_bounds.take(person.sub or person.username):
+            return self._trust_refused("rate", 429)
+        view = self._view(self._session_token(headers))
+        access = ""
+        if not person.operator:
+            got = await self._outsider_access(headers, view, req)
+            if isinstance(got, httpd.Response):
+                return got
+            access = got
+        sent = await view.trust_send(req, access)
+        if sent == "refused":
+            # NATS says no. Past the login's window the carrier right ended with it: a fresh
+            # login settles that. Within it the person has no right in that home: a login
+            # would send them round in circles
+            if not answers.login_fresh(person.auth_time):
+                return httpd.Response.json({"state": "login_stale", "login": FRESH_LOGIN},
+                                           status=403, headers=API_HEADERS)
+            return self._trust_refused("refused", 403)
+        if sent != "sent":
+            return self._trust_refused("unavailable", 503)
+        log.info("console trust: home %s side %s by %s: sent", req.home, req.side, view.anchor())
+        return httpd.Response.json({"sent": True}, status=200, headers=API_HEADERS)
+
     def _answerer(self, headers: dict[str, str]) -> auth.Operator | httpd.Response:
         """The session's operator who may answer, or the refusal: 401 without a session,
         403 `not_operator` outside the operators group (RT-6.43 step 1)."""
@@ -491,7 +584,7 @@ class Console:
         refusal: 501 with the page off, 401 without a session (or once its tokens are
         refused: the session ends), 502 when the realm cannot renew them."""
         if self.directory is None:
-            return httpd.Response.json({"error": "the Homes page is off: the console has no"
+            return httpd.Response.json({"error": "the Manage page is off: the console has no"
                                         " CB_CONSOLE_DIRECTORY_API"}, 501, API_HEADERS)
         person = self._operator(headers)
         token = self._session_token(headers)
@@ -511,6 +604,75 @@ class Console:
             return httpd.Response.json({"error": "the login server did not answer"}, 502,
                                        API_HEADERS)
 
+    async def _read_directory(self, view: View, access: str) -> None:
+        """Ask the login service's `GET /v1/homes` for a person outside the operators group (no
+        login record, no reader): their anchor and their owned and member homes, kept in the session's
+        view (RT-6.52 step 10a). At most once in DIRECTORY_EVERY_SEC, an unanswered or empty try
+        included, so neither `/v1/me` nor a send hammers it."""
+        if self.directory is None or view.reader is not None:
+            return
+        now = time.monotonic()
+        if view.directory_read_at is not None and now - view.directory_read_at < DIRECTORY_EVERY_SEC:
+            return
+        view.directory_read_at = now
+        try:
+            answer = await self.directory.list(access)
+        except homes.Unreachable:
+            view.sender_homes = None      # no answer, no homes: a stale list must not outlive the login service's word
+            view.directory_down = True
+            return
+        view.directory_down = False
+        self._keep_directory(view, answer)
+
+    async def _learn_anchor_of(self, operator: auth.Operator, view: View) -> None:
+        """`/v1/me` for a person outside the operators group: no login record, so the anchor is the
+        login service's own answer, asked until it is known (not more often than DIRECTORY_EVERY_SEC)."""
+        if operator.operator or view.sender_anchor is not None or view.keys is None:
+            return
+        try:
+            await self._read_directory(view, await view.keys.access())
+        except (auth.AuthError, httpx.HTTPError, OSError, TimeoutError):
+            pass
+
+    @staticmethod
+    def _keep_directory(view: View, answer: homes.Answer) -> None:
+        """The anchor (a subject token, never `-`) and the owned and member home names of the login
+        service's answer; nothing of a reader's session; an answer that is not a 200 clears the homes."""
+        doc = answer.doc
+        if view.reader is not None:
+            return
+        view.directory_read_at = time.monotonic()
+        if answer.status != 200 or not isinstance(doc, dict):
+            # the login service refused or said something else: the homes it listed before are no longer its word
+            # (a braked or removed person's `/v1/homes` may still answer 200, but not a refusal), so none are kept
+            view.sender_homes = None
+            return
+        anchor = doc.get("anchor")
+        if isinstance(anchor, str) and notices.TOKEN_RE.fullmatch(anchor) and anchor != NO_OWNER:
+            view.sender_anchor = anchor
+
+        def names(key: str) -> frozenset[str]:
+            rows = doc.get(key)
+            return frozenset(r["name"] for r in rows if isinstance(r, dict) and isinstance(r.get("name"), str)
+                             ) if isinstance(rows, list) else frozenset()
+
+        view.sender_homes = (names("owned"), names("member"))
+
+    async def _may_send_home(self, view: View, access: str, req: trustsend.Request) -> bool:
+        """Only for a home the login service lists as the person's own (side `owner`) or as theirs or one they
+        belong to (side `in`): any other is refused before a connection is made (the review of #985 and
+        #987). The list is read again, at most once in DIRECTORY_EVERY_SEC, before a home is called unknown."""
+        def listed() -> bool:
+            if view.sender_homes is None:
+                return False
+            owned, member = view.sender_homes
+            return req.home in owned if req.side == "owner" else req.home in owned or req.home in member
+
+        if listed():
+            return True
+        await self._read_directory(view, access)
+        return listed()
+
     async def _homes_list(self, query: dict[str, str],
                           headers: dict[str, str]) -> httpd.Response:
         """`GET /v1/homes` (RT-6.50 step 4): the person's own homes, those offered to
@@ -528,6 +690,8 @@ class Console:
             return httpd.Response.json({"error": "the login service did not answer"}, 502,
                                        API_HEADERS)
         doc = answer.doc
+        view = self._view(self._session_token(headers))
+        self._keep_directory(view, answer)
         if answer.status == 200 and isinstance(doc, dict):
             doc["join"] = self._home_joins(doc.get("owned"), person.username)
         return httpd.Response.json(doc, answer.status, API_HEADERS)
@@ -748,6 +912,14 @@ class Console:
                             getattr(answer, "status", 200))
         return answer
 
+    @staticmethod
+    async def _read_payload(view: Any, path: str, span: str) -> Any:
+        """The body of one of the operator's read-only lists (RT-6.43 steps 6, 8 and 15)."""
+        if path == "/v1/stats":
+            return await view.stats.reports_async(span)
+        reads = {"/v1/asks": view.asks, "/v1/prompts": view.prompts, "/v1/notices": view.notices}
+        return reads.get(path, view.agent_stats)()
+
     async def _route(self, path: str, query: dict[str, str],
                      headers: dict[str, str]) -> httpd.Response | httpd.SSE:
         s = self.settings
@@ -790,6 +962,7 @@ class Console:
             operator = self._operator(headers)
             assert operator is not None
             view = self._view(self._session_token(headers))
+            await self._learn_anchor_of(operator, view)
             return httpd.Response.json(
                 {"username": operator.username, "display_name": operator.display,
                  "groups": list(operator.groups),
@@ -801,10 +974,13 @@ class Console:
                  "login_fresh_sec": answers.login_fresh_sec(operator.auth_time),
                  "fresh_login": FRESH_LOGIN,
                  # in the operators group: today's views ("Administration" until that
-                 # tab is designed, ask n1:ai-agent-bus-dev:12489); else the Homes page
+                 # tab is designed, ask n1:ai-agent-bus-dev:12489); else the Manage page
                  # alone. A hint for the page; every route checks again
                  "operator": operator.operator,
-                 # the Homes page (RT-6.50): on when the login service's address is set
+                 # the person's anchor from the login's own record (never the login name): what
+                 # the Manage page's signed objects name; absent until that record arrived
+                 **_anchor_field(view),
+                 # the Manage page (RT-6.50): on when the login service's address is set
                  "homes": bool(s.directory_api),
                  # "Add agent" (ADR-028 point 6, #799): the join URL's form for this person,
                  # with their username as ?owner= and the TXT record's name; never a
@@ -813,7 +989,7 @@ class Console:
                 headers=API_HEADERS)
         if path == "/v1/fleet":
             return self._stream(self._session_token(headers))
-        if path in ("/v1/asks", "/v1/notices", "/v1/stats", "/v1/agent-stats"):
+        if path in ("/v1/asks", "/v1/prompts", "/v1/notices", "/v1/stats", "/v1/agent-stats"):
             if refused := self._not_operator(headers):
                 return refused
             # RT-6.43 steps 6 and 8, #201: read-only, from the agents' own records
@@ -826,10 +1002,7 @@ class Console:
                 return httpd.Response.text("range: one of " + ", ".join(stats_view.RANGES), 400)
             # the year's counting runs in a worker thread (100k lines take seconds)
             # /v1/notices: the theft notices about the operator's own anchor only (RT-6.34)
-            payload = (view.asks() if path == "/v1/asks"
-                       else view.notices() if path == "/v1/notices"
-                       else await view.stats.reports_async(span) if path == "/v1/stats"
-                       else view.agent_stats())
+            payload = await self._read_payload(view, path, span)
             return httpd.Response.json(payload, headers=API_HEADERS)
         if path in ("/v1/groups", "/v1/goals"):
             if refused := self._not_operator(headers):
@@ -1222,8 +1395,10 @@ class Console:
         (``auth.Keys``: the reader's renewals and the calls to the login service
         as the person, RT-6.50); for an operator, with NATS set, a reader that
         connects as this person with a key pair made for this login. A person
-        outside the operators group gets no reader: the login service issues
-        no NATS credential on the console's path without the group (RT-6.43)."""
+        outside the operators group gets no reader (the login service issues the
+        reading credential of the console's path only with the group, RT-6.43) but
+        a `SendOnly` key: their trust objects go over the send-only credential, one
+        connection a send (RT-6.52 step 10a)."""
         s = self.settings
         view = View(s.presence_subject, s.stats_subject,
                     count=self.telemetry.note_event)
@@ -1233,6 +1408,8 @@ class Console:
             return await self._renew(sub, refresh, in_group)
 
         view.keys = auth.Keys(tokens, renew)
+        if s.nats_url and not in_group:
+            view.sender = SendOnly(s)       # the send-only credential: one key, one connection a send
         if s.nats_url and in_group:
             view.reader = PersonReader(s, tokens, view.keys.refresh, view,
                                        until=time.time() + s.session_sec,
@@ -1301,6 +1478,7 @@ async def serve(settings: config.Settings) -> None:
     console = Console(settings)
     logging.basicConfig(level=logging.INFO)
     askcards.warn_prefix(os.environ)
+    prompts.warn_prefix(os.environ)
     await console.start()
     log.info("console: http://%s:%d %s", settings.listen_host,
              console._http.bound_port if console._http else settings.listen_port,

@@ -216,6 +216,15 @@ describe("/v1/me's login window (RT-6.43 step 14)", () => {
     expect(me.freshLogin).toBe("/login?fresh=1")
   })
 
+  it("keeps the login's anchor, and an older server or an empty one names none", async () => {
+    meWith({ anchor: "ann~x" })
+    expect((await (await fresh()).httpApi("").me()).anchor).toBe("ann~x")
+    meWith({ anchor: "" })
+    expect((await (await fresh()).httpApi("").me()).anchor).toBeUndefined()
+    meWith({})
+    expect((await (await fresh()).httpApi("").me()).anchor).toBeUndefined()
+  })
+
   it("a stale login is a window already past; an older server names none", async () => {
     meWith({ login_fresh_sec: 0 })
     const stale = await (await fresh()).httpApi("").me()

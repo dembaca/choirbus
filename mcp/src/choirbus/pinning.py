@@ -185,9 +185,10 @@ def _kind(c: Checked, want: str) -> None:
 # --- point 3: the owner's first key -----------------------------------------------------------
 
 def owner_key(c: Checked, *, code: str, login_anchor: str, name: str, rp: str, origin: str,
-              state: trust.State, now: int) -> trust.State:
+              state: trust.State, now: int, host: str | None = None) -> trust.State:
     """The host's check of an `owner-key` (ADR-024 point 3.4) against the code it made, the
-    anchor its own login runs as and the console's origin it printed, and the state it would
+    anchor its own login runs as, the console's origin and the host name it printed (`host`, given by
+    `choirbus-trust init`), and the state it would
     pin: the owner's pin with all classes and all of the host's agents, a term of 90 days from now
     and `confirmed` now. The person's yes at the prompt is the caller's. A host pins one owner:
     another needs `choirbus-trust reset` or the owner's key removed at the terminal first."""
@@ -202,6 +203,8 @@ def owner_key(c: Checked, *, code: str, login_anchor: str, name: str, rp: str, o
         raise _refuse("anchor", "not the anchor this host's own login runs as")
     if obj["rp"] != rp or obj["origin"] != origin:
         raise _refuse("origin", "not the console this host printed")
+    if host is not None and obj["host"] != host:
+        raise _refuse("host", "not the host name this host printed")
     signedobj.verify_owner_key_mac(code, c.raw, unb64u(c.proofs["mac"]))
     key = dict(obj["key"])
     probe = dataclasses.replace(state, rp=rp, origin=origin)
