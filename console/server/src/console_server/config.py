@@ -270,7 +270,7 @@ SERVE: tuple[tuple[str, str], ...] = (
     ("CB_AGENT_HOMES", "CB_CONSOLE_SERVE_AGENT_HOMES"),
     ("CB_NATS_HOMES", "CB_CONSOLE_SERVE_NATS_HOMES"),
     ("CB_MM_BRIDGE_BOT", "CB_CONSOLE_SERVE_MM_BRIDGE_BOT"),
-    # until 0.120.0 (#815) the old labels of the two renamed in 0.118.0 are served beside the
+    # until 0.122.0 (#815) the old labels of the two renamed in 0.118.0 are served beside the
     # new ones, with the same values, for the hosts before 0.118.0 (served.OLD_LABELS)
     ("CB_MM_CHANNEL", "CB_CONSOLE_SERVE_AGENT_LOBBY"),
     ("CB_MM_PROJECT_CHANNEL", "CB_CONSOLE_SERVE_AGENT_HOMES"),
@@ -281,7 +281,7 @@ GRACE_SERVE: dict[str, str] = {
     "CB_CONSOLE_SERVE_AGENT_LOBBY": "CB_CONSOLE_SERVE_MM_CHANNEL",
     "CB_CONSOLE_SERVE_AGENT_HOMES": "CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL",
 }
-GRACE_SERVE_UNTIL = "0.120.0"
+GRACE_SERVE_UNTIL = "0.122.0"
 SERVED_VALUE_MAX = 4096        # one served value
 SERVED_BODY_MAX = 16 * 1024    # the whole answer, pin included; the fetch's bound
 _HTTPS_SERVED = ("CB_LOGIN_ISSUER", "CB_RECORDS_URL", "CB_MM_CHAT_URL")

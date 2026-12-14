@@ -522,7 +522,7 @@ class FakeRegistrar:
     def __init__(self, *, info: SessionInfo | None = None, kept: SessionInfo | None = None,
                  keeps: bool = False, setup: Mapping[str, Any] | None = None) -> None:
         self.info = info or SessionInfo(url="https://mm.example", name="agent-x",
-                                        username="agent-agent-x", user_id=BOT, bot_token="t")
+                                        username="agent-agent-x", user_id=BOT)
         self.kept = kept
         self.keeps_bot_on_exit = keeps
         self.setup = dict(setup or {})

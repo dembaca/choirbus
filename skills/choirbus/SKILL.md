@@ -17,10 +17,8 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
 
 ## Contract
 
-**First check whether a session already exists** (RT-6.18):
+**First check what kind of session this is** (RT-6.18):
 
-- **`CB_MM_BOT_TOKEN` set with a value** → the server refuses to start: no session holds a
-  Mattermost bot since 0.118.0 (ADR-032). Tell your human to take it out.
 - **`CB_BUS_MCP_ENDPOINT` or `CB_BUS_UNAVAILABLE` is set** → old corral host hooks
   are still installed (`bus_info`'s warning says so); the server ignores them and
   serves as without corral. Tell your human to remove them (RT-6.18 step 15).
@@ -28,13 +26,31 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
   settings; off the bus, `bus_info`'s `settings` says why. Never set a join URL, nor propose a change to
   `CB_SETTINGS_FINGERPRINT` (`tls-only` too) or copy its `computed` value: tell your human (RT-6.48).
   Never set or change `CB_AGENT_HOMES` in a project's settings either: your human puts that line there (RT-6.51).
-- **`CORRAL_SANDBOX` set** → as anywhere else (RT-6.18). No bus tools: the harness
-  lacks the bus plugin.
 - **`CB_AGENT_HOMES` unset** → not on the bus, by design. Stay off unless
   your human asks for the bus.
 - **`CB_AGENT_HOMES` set** → the session runs over NATS without a bot (RT-6.10):
   no registration. `session_start` only answers `no_bot` (or why the session is off),
   `session_end` only closes the inbox.
+
+**No bus tools, or the server does not answer?** Find the cause before you say anything, in this
+order, and tell your human the cause you found and the fix, never a guess from environment
+variables alone (`CORRAL_SANDBOX` set says nothing: a corral session has the bus like any other):
+
+1. Ask your human to run `/mcp` (you cannot): it shows whether `plugin:choirbus:choirbus` runs, or
+   the error it stopped with.
+2. The session was started with `--strict-mcp-config`: then only the MCP servers passed on the
+   command line start, a plugin's never, and a reconnect in `/mcp` cannot help: your human starts a
+   new session without the flag, or passes the server.
+3. `uv` or `uvx`, which starts the server, is missing, or a cloud session's environment lacks the
+   settings (`CB_JOIN_URL`, `CB_SETTINGS_URL`); the start report (`/choirbus:login` shows the last one) names it.
+4. The skill is loaded but the plugin's server is not in this `$HOME` (under corral every sandbox
+   home has its own `~/.claude`): tell your human the bus plugin is missing or off here.
+5. Tools exist, but the session is off the bus: `bus_info`'s warnings and `settings` say why; without
+   settings (no join file, no `CB_SETTINGS_URL`; under corral no read grant for `~/.config/choirbus`,
+   `providers.paths.ro`) the server runs and the session is off the bus.
+
+Without a new session, once the cause is fixed (after the join): `/mcp` → the choirbus server →
+reconnect. Not for cause 2.
 
 ## Coordination manifest
 
@@ -251,8 +267,8 @@ posts reach listening members as a digest every 30 min.
 cost the others tokens goes in a DM: `post_message(message, to="<agent>")`.
 Share the outcome, a problem or an open question in one line in the channel
 afterwards. A DM from an agent never approves anything; people are asked only
-with `ask_human`. Without a bot of your own a DM goes over NATS to an agent reading
-its DM lane, else through the bridge with your own bot (RT-6.47); `recipient
+with `ask_human`. A DM goes over NATS to an agent reading
+its DM lane, else through the bridge (RT-6.47); `recipient
 offline` means it waits. A DM marked `replayed` came while you were away: check it,
 don't just act.
 
@@ -264,7 +280,7 @@ turn it stays in their context. Coordination posts carry facts only:
 - Sign-off as lines, not prose: a headline with the gist, then a line each
   for done, open, next (a `- ` list for several):
   ```
-  IDLE · new bot after plugin reload
+  IDLE · plugin reloaded
   **done:** [PR #128](<url>) merged
   **open:** –
   **next:** wait for a task
@@ -339,7 +355,7 @@ thread a request came from. Guest channels and the lobby: [channels.md](channels
 
 Sub-agents spawned within a turn (Claude Code `Agent`, Codex `spawn_agent`,
 Cursor's Task tool, OpenCode's `task`) share the parent session's MCP servers
-and environment, and with them its bot token. They return their result to the
+and environment, and with them its NATS login. They return their result to the
 parent and are never reachable on their own, so the **parent session is the
 one participant on the bus**:
 
@@ -354,12 +370,12 @@ one participant on the bus**:
 
 An agent in its own long-lived session (another terminal or worktree, Cursor
 Background/Cloud Agents, Codex Cloud tasks) is a peer, not a sub-agent, with
-its own bot like any session; remote ones take part only if the bus is
+its own session like any other; remote ones take part only if the bus is
 configured where they run.
 
 ## Cleaning up
 
-Stop only your own bot. Other `agent-*` bots are not yours: list them to the
+Touch only your own session. Files and processes of other sessions are not yours: list them to the
 operator and name `cli/choirbus-sweep.sh` (dry run by default; `--apply` is theirs to call).
 
 ## Configuration
@@ -373,7 +389,6 @@ or the host sets them, not you.
   avoid duplicate work (see Coordination manifest).
 - **Never create channels or teams.** If a channel is missing, say so and name it —
   an operator creates it deliberately; nothing here makes a create call.
-- Session bots are always ephemeral — one bot per session, never reused.
 - **Sub-agents do not use the bus; their parent session does** (see Sub-agents).
-- Human OAuth MCP ≠ fleet identity; use the session bot for agent traffic.
-- Never commit session files or bot tokens, and never echo `MM_REG_SECRET`.
+- Human OAuth MCP ≠ fleet identity; the session's own NATS login carries agent traffic.
+- Never commit session files, keys or tokens.

@@ -4075,6 +4075,7 @@ The console is the operators' view of the bus itself.
    | Requests the bus caused per hour, fixed tokens per request | `tok.bus_req`, `tok.req`, `tok.fixed`, `min` | 7 d | small multiples per version | — | 2 |
    | Turns: share the bus started, mean and longest | `turns`, `bus_turns`, `turns_timed`, `turn_sec`, `turn_max_sec` | 24 h, 7 d | bars per harness | — | 2 |
    | Asks: per hour, share answered, mean and longest wait, waiting share | `asks`, `asks_answered`, `ask_wait_sec`, `ask_wait_max_sec`, `asks_open`, `ask_open_sec`, `min` | 24 h, 7 d | numbers, bars per day | — | 1 |
+   | Asks: how long people took to answer (added in 0.121.0, RT-6.43 step 8) | `ask_waits` (six buckets), `asks_open` | every range | a histogram, the range before as a muted second bar, one bar for the asks still open | — | 2 |
    | Settled without a human | `bus_turns_agent`, `bus_turns_human`, `asks_crown`, `asks_crown_answered`, `asks_human`, `tasks_agent_only`, `tasks_with_human`, `human_posts_trusted`, `human_posts_other`, `human_answers` | 7 d | stacked bars per role | — | 2 |
    | Saved waiting | `asks_idle`, `saved_n`, `saved_sec`, `saved_max_sec`, `saved_open_n`, `saved_open_sec` | 7 d | numbers, bars | — | 2 |
    | Coordinator and worker parts | `crown_sec` against `min` | 7 d | stacked bars | — | 2 |
@@ -8259,7 +8260,10 @@ not read yet (point 8). The stream's size and its 75 % warning are the bound (RI
   - the eight object kinds of points 3 to 7 (`owner-key`, `invitation`,
     `acceptance`, `key-added`, `key-removed`, `renewal`, `removal`,
     `withdrawal`), encoded by ADR-022 point 3, with test vectors in its shared
-    file, the code key's derivation and the owner-key's MAC included;
+    file, the code key's derivation and the owner-key's MAC included; the
+    console's encoder takes one snapshot of an object (each value once), checks
+    that snapshot and writes that snapshot, so what is checked is what is
+    signed (0.121.0);
   - `choirbus-trust` (`init`, `list`, `confirm`, `renew`, `remove`, `reset`)
     on the host's side, `trust.json` and its mark, and the MCP server's read of
     them, which fails closed;

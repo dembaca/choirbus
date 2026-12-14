@@ -143,10 +143,10 @@ NEW_NAME: dict[str, str] = {old: new for new, olds in RENAMED.items() for old in
 # old name set alone is still read, with a notice once per process that names the release
 # that refuses it (GRACE_UNTIL); names that differ refuse as for every renamed setting.
 # 0.118.0 renames the home list and the lobby (#815): their `CB_MM_` names are read
-# until 0.120.0 (the `MM_` spellings stay refused, since 0.106.0). CB_ENV_GRACE in
+# until 0.122.0 (the `MM_` spellings stay refused, since 0.106.0). CB_ENV_GRACE in
 # cli/choirbus-lib.sh is the same set; a test holds both to it.
 GRACE: frozenset[str] = frozenset({"CB_AGENT_HOMES", "CB_AGENT_LOBBY"})
-GRACE_UNTIL = "0.120.0"
+GRACE_UNTIL = "0.122.0"
 # New name -> the release from which its old name is refused, where that is not REMOVED_IN
 # (the end of a grace release). cb_env_removed_since in cli/choirbus-lib.sh is the same map.
 REMOVED_SINCE: dict[str, str] = {"CB_RECORD_SIGNERS": "0.114.0"}

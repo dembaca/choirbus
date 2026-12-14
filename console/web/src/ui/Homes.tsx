@@ -507,8 +507,8 @@ export function MemberHomes({ member, names }: { member: MemberHome[]; names: Re
   )
 }
 
-/** Her own agents that hold a credential now (#927): name, home and the time of the last credential,
- * read-only. An empty list says "none signed in now", never "you have none". */
+/** Her own agents that hold a credential now (#927): the readable name (else the credential's name, which
+ * is then the one line), home and the time of the last credential, read-only. An empty list says "none signed in now", never "you have none". */
 export function MyAgents({ agents, now = Date.now() }: { agents: MyAgent[] | null; now?: number }) {
   return (
     <section className="homes-card" aria-label="Your agents">
@@ -523,8 +523,9 @@ export function MyAgents({ agents, now = Date.now() }: { agents: MyAgent[] | nul
         : <ul className="homes-list">
           {agents.map((a) => (
             <li key={a.name} className="homes-row">
-              <span className="homes-row__name">{a.name}</span>
+              <span className="homes-row__name">{a.alias ?? a.name}</span>
               <span className="homes-row__meta">
+                {a.alias !== undefined && a.alias !== a.name && <span className="homes-note">{a.name}</span>}
                 <span className="homes-note">{a.home === "" ? "no home" : `home ${a.home}`}</span>
                 <span className="homes-note">{a.last_login > 0 ? `last credential ${ago(now - a.last_login * 1000)}` : "last credential unknown"}</span>
               </span>

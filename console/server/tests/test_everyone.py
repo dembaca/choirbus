@@ -305,11 +305,16 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
     name, home and last credential; nothing she sent chooses whose agents they are."""
     cookie, authd = await homes_login(secure)
     authd.answers[("GET", "/v1/my-agents")] = (200, {"agents": [
-        {"name": "agent-a", "home": "dev", "last_login": 1790000000, "owner": "pat.k", "trusted": ["x.k"]},
+        {"name": "agent-a", "home": "dev", "last_login": 1790000000, "owner": "pat.k", "trusted": ["x.k"],
+         "alias": "pat-bus-ab12"},
+        {"name": "agent-b", "alias": "Not A Name!"}, {"name": "agent-c", "alias": 7},
         {"home": "dev"}, "junk"]}, {})
     status, _h, body = await get(secure, "/v1/my-agents?owner=someone-else", cookie=cookie)
     assert status == 200
-    assert json.loads(body) == {"agents": [{"name": "agent-a", "home": "dev", "last_login": 1790000000}]}
+    # an alias of the login service's form passes (0.121.0); one that is not, or absent, is left out
+    assert json.loads(body) == {"agents": [
+        {"name": "agent-a", "home": "dev", "last_login": 1790000000, "alias": "pat-bus-ab12"},
+        {"name": "agent-b", "home": "", "last_login": 0}, {"name": "agent-c", "home": "", "last_login": 0}]}
     method, path, bearer, _m, _b = authd.calls[-1]
     assert (method, path) == ("GET", "/v1/my-agents") and bearer.startswith("Bearer ")
     assert "someone-else" not in repr(authd.calls)  # no query reaches the login service

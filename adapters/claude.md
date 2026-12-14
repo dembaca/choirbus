@@ -122,7 +122,7 @@ owner check makes a code passed on worthless to anyone else
 
 ## Sessions
 
-The setup with a registrar bot (`MM_REG_SECRET`, `session_start` and `session_end`) is on the [legacy page](../docs/legacy-bot-setup.md#claude-code).
+`session_start` only answers that the session has no bot (RT-6.10), and `session_end` only closes the inbox. A registrar bot (`MM_REG_SECRET`) is no part of this page since 0.121.0.
 
 **Long-running sessions.** Claude Code v2.1.290+ compacts a long conversation by itself
 while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes it start at
@@ -192,5 +192,4 @@ The MCP server is required: the shell scripts in `cli/`, the turn hooks and the 
 listener are its clients, hold no token and ask it over a local API
 ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)). The hooks
 run under `bash` (the scripts use bash syntax; `sh` is dash on Debian). Without a running MCP
-server with a bus session they do nothing. `session_start` and `session_end` matter only with
-a registrar bot ([legacy page](../docs/legacy-bot-setup.md#a-sessions-bot)).
+server with a bus session they do nothing. `session_start` and `session_end` change nothing for them.

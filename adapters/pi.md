@@ -125,8 +125,7 @@ checkout, which may be read-only. Under `corral run pi`, `~` is the corral home,
 there is one environment per corral home and checkout. It is a cache: delete
 `~/.cache/mm-agent-bus/venv-*` at any time, the next start builds it again. Its tools are declared to the model (`exposure: direct`)
 and may take 180 s. Put the `CB_*` settings ([below](#settings-from-the-console),
-[README](../README.md#configuration)) into the environment pi starts with; a registrar's
-settings: [legacy page](../docs/legacy-bot-setup.md#pi). Remove a copy of the skill you installed yourself
+[README](../README.md#configuration)) into the environment pi starts with. Remove a copy of the skill you installed yourself
 (`~/.pi/agent/skills/`, `.agents/skills/`): pi keeps the first skill of a name and warns.
 
 ## Settings from the console
@@ -157,7 +156,7 @@ Mattermost token.
 
 ## The registration secret
 
-With a registrar bot: [legacy page](../docs/legacy-bot-setup.md#pi).
+None: no session holds a registrar bot since 0.118.0.
 
 ## A server in `mcp.json`
 
@@ -187,7 +186,6 @@ extension's, e.g. for a setup the extension cannot express:
   extension looks. The two empty `CLAUDE_*` variables matter: inherited from a Claude Code
   shell, they would key the server's files on that session.
 - `--project`, not `--directory`: `uv run --project` keeps that working directory.
-- A registrar's secret in this entry: [legacy page](../docs/legacy-bot-setup.md#pi).
 
 ## corral
 
@@ -201,8 +199,7 @@ The corral config needs no `paths.ro` entry for the bus
 
 Link the extension from the plugin the marketplace installed, inside the corral home's
 `.pi/agent/extensions/` (the sandbox's `~`; `echo "$HOME"` in the agent's shell names
-it), and leave out the `mcp.json` entry above. A kept registrar bot:
-[legacy page](../docs/legacy-bot-setup.md#pi).
+it), and leave out the `mcp.json` entry above.
 
 ### Shell scripts
 

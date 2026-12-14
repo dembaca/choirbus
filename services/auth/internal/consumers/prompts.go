@@ -13,8 +13,9 @@ import (
 // read it: the console login's own prompts consumer (EnsurePersonPrompts)
 // filters on its own anchor's token alone. The stream is kept in memory and
 // starts like the ask cards: a NATS server whose login-service JetStream user
-// lacks the PROMPTS stream's rights answers nothing, the logins go on without
-// prompts, and the stream is tried again in the background.
+// lacks the PROMPTS stream's rights answers nothing, or one without room for it
+// in its memory store answers 10028 (#1017): either way the logins go on
+// without prompts, and the stream is tried again in the background.
 
 // PromptsStarter makes the PROMPTS stream for a Manager (Start).
 type PromptsStarter struct {
@@ -42,6 +43,7 @@ func (m *Manager) PromptsOn() bool { return !m.noPrompts.Load() }
 func (s PromptsStarter) Start(ctx context.Context) (<-chan struct{}, error) {
 	return streamStarter{
 		what: "the permission prompts", stream: PromptsStream, off: &s.M.noPrompts, ensure: s.M.EnsurePrompts,
+		bytes: orDefault(s.M.cfg.PromptsMaxBytes, DefaultPromptsMaxBytes), memory: true,
 		need: "the console logins' prompts consumers need $JS.API.CONSUMER.*." + PromptsStream + " and $JS.API.CONSUMER.*." + PromptsStream + ".>",
 	}.start(ctx, s.M, s.Log, s.Try, s.Wait, s.LogEvery)
 }

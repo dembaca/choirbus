@@ -148,6 +148,15 @@ func TestSettings(t *testing.T) {
 	if s.Callout.Timeout != time.Second || s.Callout.Subjects.Prefix != "bus" || s.Callout.Subjects.Presence != "presence" || s.Callout.NamePrefix != "" {
 		t.Fatalf("%+v", s.Callout)
 	}
+	// #1006: a login may not outlast the server's first PING (2 s after the CONNECT)
+	if s, _, err := LoadSettings(env(map[string]string{"CB_AUTH_REQUEST_TIMEOUT": "1.8s"})); err != nil || s.Callout.Timeout != callout.MaxRequestTimeout {
+		t.Fatalf("1.8s: %v, %v", s.Callout.Timeout, err)
+	}
+	for _, v := range []string{"1.81s", "3s", "10s"} {
+		if _, _, err := LoadSettings(env(map[string]string{"CB_AUTH_REQUEST_TIMEOUT": v})); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "first PING") {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
 	// removed in 0.118.0 (ADR-032): each of these set refuses the start with its name
 	for _, name := range []string{"CB_AUTH_NAME_BINDING", "CB_AUTH_MM_URL", "CB_AUTH_MM_TEAM", "CB_AUTH_MM_TOKEN_FILE"} {
 		if _, _, err := LoadSettings(env(map[string]string{name: "x"})); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), name) {

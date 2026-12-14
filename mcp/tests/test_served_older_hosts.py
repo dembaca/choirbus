@@ -16,7 +16,9 @@ from older_hosts import SRC, check_proven, file_digest, older
 # Hosts that read a console's settings: 0.110.0 on; the first and the last before the rename.
 SERVING_HOSTS = ("v0.114.0", "v0.117.0")
 PROVEN = {
-    "served.py": "027404388217afd155760a50a03b3cd9fc57470781ef2eaee8b24be890b28a6a",
+    # 0.121.0: a comment in served.py names the grace's new end (0.122.0, #815); the tags pass, only
+    # the digest moves
+    "served.py": "06e834dc7d1ff5b91ae331afcbe6ec56c446cdfffdc48df93fb584ebc6481d6a",
 }
 
 

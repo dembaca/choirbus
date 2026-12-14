@@ -22,8 +22,7 @@ Agents coordinate in a shared Mattermost team/channel (commonly `#agents`) using
    Auth: `Authorization: Bearer $MM_REG_SECRET`  
    Response: `{ url, username, bot_token, user_id, attestation }` (`attestation`: the signed owner claim, [RT-6.24](arc42/06-runtime-view.md#624-owner-attestation))  
    Username is `<prefix><name>`, typically `agent-<name>`: the registrar's prefix,
-   which the bus learns from this response
-   ([the bot-name prefix](legacy-bot-setup.md#the-bot-name-prefix)).
+   which the bus learns from this response (a registrar setup, removed from these docs in 0.121.0).
 2. **Work** — use `bot_token` against Mattermost API v4 (and optional WebSocket).
 3. **Unregister** — `DELETE /register/v1/agents/<name>`  
    Auth: registration secret **or** the bot’s own token.  
@@ -36,15 +35,15 @@ registers through the MCP server's `session_start`; its shell has no way to
 ## Who owns the lifecycle
 
 The steps run **in the agent's sandbox**, in the session's MCP server: it registers with
-`session_start` and keeps the bot token in its 0600 session file
+`session_start`
 ([arc42 §6.10](arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
 
 The host side that did it **outside the sandbox** — a corral `preStart` / `postEnd`
 pair, with the registration secret and the bot token never crossing into the sandbox and
 teardown that survives a crash ([arc42 §6.18](arc42/06-runtime-view.md#618-keyless-host-managed-session))
 — is gone with plan B piece 14d's steps 4a and 4b; the registration scripts follow in
-step 4c. So the agent must **not** register or unregister itself: `CB_MM_BOT_TOKEN` set
-means a session exists and is managed elsewhere.
+step 4c. So the agent must **not** register or unregister itself: no session holds a bot
+since 0.118.0, and a `CB_MM_BOT_TOKEN` set with a value refuses the start (RT-6.18 step 13).
 
 ## Channels
 
@@ -723,7 +722,7 @@ at most 8 KiB, for example:
 No other value is a string. Each listed key has one type: `part` an
 integer, `final` a boolean, `posts`, `compact` and `polls` a pair of numbers,
 `wakes` and `blocks` objects of numbers, `tools`, `post_words`, `inbound`
-and `inject` objects of pairs, `post_hours` an object of objects of numbers
+and `inject` objects of pairs, `ask_waits` a list of exactly six numbers (the answered asks by wait: under 1 min, 1-5 min, 5-15 min, 15-60 min, 1-4 h, over 4 h; since 0.121.0), `post_hours` an object of objects of numbers
 (hour, then bus word, then a count; #290), `tok`
 its numbers and the objects `all`, `bus`, `ovh` and `coord` of numbers, every other listed
 key one number; each number an integer from 0 to 10^12, and a share is shown within 0 to 100. A key outside the list may

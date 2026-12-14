@@ -11,7 +11,7 @@ from choirbus import server, session_file
 from choirbus.session_file import SessionInfo
 
 INFO = SessionInfo(url="https://mm.example", name="cur-1", username="agent-cur-1",
-                   user_id="u" * 26, bot_token="tok-secret")
+                   user_id="u" * 26)
 
 
 @pytest.fixture(autouse=True)
@@ -49,10 +49,9 @@ def test_only_a_local_directory_is_a_root(tmp_path):
     assert session_file.root_path("https://example.com/ws") is None
 
 
-async def test_the_clients_roots_move_the_files(tmp_path, monkeypatch):
-    """A bot registered before the roots came keeps its file: it moves along."""
-    monkeypatch.setenv("CB_MM_BOT_TOKEN", "tok-secret")
-    old = session_file.write(INFO, "agents", "agents")
+async def test_the_clients_roots_key_the_files_anew(tmp_path, monkeypatch):
+    """The roots the client names re-key the files: the hooks' endpoint is told to move."""
+    old = session_file.session_file_path()
     moved = []
     monkeypatch.setattr(server, "_hook_api", SimpleNamespace(rekey=lambda: moved.append(1)))
 
@@ -62,7 +61,7 @@ async def test_the_clients_roots_move_the_files(tmp_path, monkeypatch):
 
     await server._learn_roots(SimpleNamespace(list_roots=list_roots))
     new = session_file.session_file_path()
-    assert new != old and not old.exists() and "tok-secret" in new.read_text()
+    assert new != old
     assert moved == [1]
 
 

@@ -95,7 +95,12 @@ public keys and file paths only. A test starts a server from it, so it does not 
    `PROMPTS` (the permission prompts the console shows, read only, since 0.120.0) is a
    memory stream of at most 4 MiB, 35 minutes, written by the bridge and read by each
    console login for its own anchor only; it needs its four rights in the example too,
-   and without them the console shows no prompts and nothing else changes. Make no
+   and 4 MiB free in JetStream's memory store (`max_memory_store`, and the account's
+   `max_mem` where it sets one). Without the rights *or* without that room the login
+   service starts with the prompts off, the console shows none and nothing else changes;
+   it logs `the permission prompts are off` with what is missing and makes the stream
+   once a reload grants it. The same holds for `GOALS`, `ASKCARDS` and `TRUST` on the file
+   store; `BUS`, `PRESENCE` and `STATS` without room stop the start (#1017). Make no
    consumer on it by hand (RISK-38), and give it no file storage: the login service
    refuses a `PROMPTS` on disk.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing
@@ -116,7 +121,10 @@ public keys and file paths only. A test starts a server from it, so it does not 
    `auth_callout.xkey` the public curve key, `auth_users` the three static users
    above. Every other client is sent to the login service. Keep the
    `authorization.timeout` (3 s in the example) above the login service's
-   `CB_AUTH_REQUEST_TIMEOUT` (1.5 s by default).
+   `CB_AUTH_REQUEST_TIMEOUT` (1.5 s by default, at most 1.8 s since 0.121.0: the
+   server sends a client its first PING 2 s after its CONNECT, also during the
+   login, and a Go client takes it for a failed connect). Leave `ping_interval`
+   unset or at 2 s or above, for the same reason.
 7. **Your own administration user** for the `nats` command line (buckets and
    consumers in chapter 6) is yours to add; the example names none. Make it an nkey
    user in the tenant account and list it in `auth_users` too, or the callout sends it
@@ -697,6 +705,7 @@ homes and the default home, in the "Add agent" drawer (the Manage page, and the 
 browser that opens it gets a page that says how to use it. The person runs `uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` in their own shell on the host (the release the console pins, as the drawer shows it; the plugin puts no `choirbus` on the PATH), never
 through an agent, logs in there, which makes them the owner (before 0.116.0 they typed it), and grants `~/.config/choirbus`
 read-only under corral ([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url)).
+A person whose agent session has no running MCP server (the join not done yet, `--strict-mcp-config`, the plugin not enabled in that `$HOME`, no read grant under corral, `uv` missing) types `/choirbus:join` (since 0.121.0): the prompt hook alone shows the join file's console, home and owner or the join line to run, why the server is not there, and how to start it without a new session (join, then `/mcp`, the choirbus server, reconnect) ([RT-6.34 step 10](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 The fingerprint comes from your TXT record (the next section, step 5); where you publish
 none, hand it out too, and they add `--fingerprint <it>`. Before 0.114.0, two values
 instead: the console's address as `CB_SETTINGS_URL` and the fingerprint as

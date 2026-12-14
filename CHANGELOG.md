@@ -3,6 +3,56 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.121.0
+
+Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.
+
+### Breaking
+
+- **The login service refuses a `CB_AUTH_REQUEST_TIMEOUT` above 1.8 s** (#1006): it does not start, and the
+  error names the reason. nats-server sends a client its first PING 2 s after its CONNECT (plus up to 20 %),
+  also while the auth callout still decides, and a Go client (the bridge, the console) reads that PING before
+  its PONG as a failed connect: `nats: expected 'PONG', got 'PING'`. The default of 1.5 s is unchanged; before,
+  up to 10 s was accepted. Leave the NATS server's `ping_interval` unset or at 2 s or above for the same reason
+  (README, operator guide step 6, the example server configuration). nats-server can turn the short first PING
+  off only for a server built into a program, not in its configuration file.
+
+### Added
+
+- **`/choirbus:join` answers without a running MCP server (0.121.0, hooks, RT-6.34 step 10):** with no server answering, the prompt hook no longer ends at "No MCP server of this session answers". It reads the join file `~/.config/choirbus/join.json` itself (data only, never run, the same checks as the server's: this user's plain file, nobody else may write it, form 1, at most 4096 bytes; the home is the user database's, not `$HOME`) and shows the console, the home and the owner, or says there is none and prints the join line to run in the person's own shell; then why the server is not there, most likely first (the last start report, else `--strict-mcp-config`, the plugin not enabled in this `$HOME`, no read grant for `~/.config/choirbus` under corral, `uv`/`uvx` missing) and how to start it without a new session (join, then `/mcp`, the choirbus server, reconnect; not with `--strict-mcp-config`, which needs a new session without it). The hook still never writes the join and never takes a URL from the prompt. `commands/join.md`, `commands/login.md`, the hooks.json description and the operator guide say so. No wire change.
+- **A member's Homes page shows their agents by their readable name (0.121.0, login service and console, RT-6.50 steps 4 and 10, RT-6.43 step 3):** `GET /v1/my-agents` adds `alias` to each row, the readable name the agent's credential attests (ADR-018; the credential's own name is a hash on NATS). The trust index record gets the same optional key at each credential issue. The console passes `alias` on when it is of the alias's form and the page shows it as the row's name with the credential's name beside it; with none it shows the name alone as before. A record written before this version has no alias until the agent's next login, so right after the rollout the list shows names only. Older readers ignore the new key (only the login service reads the record), so there is no `Needs:`.
+- **A histogram of how long people took to answer an ask, on the Stats page (RT-6.9 step 1, RT-6.43 step 8):** every STATS
+  line carries `ask_waits`, six counts of the answered asks by wait (under 1 min, 1-5 min, 5-15 min, 15-60 min, 1-4 h,
+  over 4 h; each ask once, an ask without an answer in none), and the asks card draws one bar per bucket for the chosen
+  range, the range before as a muted second bar, and a bar for the asks still open; each bar's label states its counts.
+  Lines from hosts before this version carry no buckets: the card says n/a for them, never 0, and a range that mixes both
+  adds up only the lines that carry them. An older console ignores the new key.
+
+### Changed
+
+- **The old names of the home list and the lobby are read one release longer, until 0.122.0 (#815):** `CB_MM_PROJECT_CHANNEL` and `CB_MM_CHANNEL`, and the console's `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` and `CB_CONSOLE_SERVE_MM_CHANNEL` with the old labels it serves beside the new ones for hosts before 0.118.0. 0.118.0 announced them as read until 0.120.0, but that release refused nothing, and the notice still named 0.120.0 as the release that refuses them; it now names 0.122.0. Nothing else changes: the names are still read with that notice, and set beside their new name with a different value they still refuse the start.
+
+- **The skill says why a session has no bus, and the dead bot-token code is gone (RT-6.18, RT-6.10):** the skill's
+  "First check" no longer sends an agent to `CB_MM_BOT_TOKEN` (no session holds a bot since 0.118.0, ADR-032);
+  for a session without bus tools or a server that does not answer it lists the causes to look at, in order:
+  `/mcp` (asked of the human: does `plugin:choirbus:choirbus` run, or its error), a session started with
+  `--strict-mcp-config` (only the servers passed on the command line start; only a new session helps), `uv` or
+  `uvx` missing or a cloud session without settings, the plugin's server missing in this `$HOME` (under corral each
+  sandbox home has its own `~/.claude`), and, with tools present but off the bus, `bus_info`'s warnings and
+  `settings` (the join file or `CB_SETTINGS_URL` missing, under corral no read grant for `~/.config/choirbus`);
+  the agent tells its human the cause found, never a guess from environment variables.
+  Removed: `HOST_MANAGED` (the lifecycle tools are always offered, `session_start` answers `no_bot`), the session
+  file's move on the client's roots, the bot check in `login.botless_expected`, the session file's token writing
+  and reading (`session_file.write`, `read`, `mark_ended` and the grace period of a kept bot), the token in the
+  shell library's session-file reader, and `docs/legacy-bot-setup.md` (release 0.120.0 has it). Kept: the refusal of
+  a start with `CB_MM_BOT_TOKEN`, `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME` set with a value, and the guard that
+  drops an old host hook's token inside a corral sandbox. Session nonce files `nonce-<bot id>.env` of older releases stay on disk, unread.
+
+### Fixed
+
+- **The console's signed objects are read once before they are checked (0.121.0, console, ADR-024, RT-6.52):** `encode` in `console/web/src/trust/signedobj.ts` took each value of an object twice, once to check it and once to write it, so an object whose property changed between the two reads could be checked as one thing and signed as another. It now takes one snapshot, checks that and writes that; a test pins it with a getter that changes its value on the second read. The bytes and the vectors are unchanged.
+- **The login service starts when the NATS server has no room for an optional stream (0.121.0, login service, #1017):** the lab's rollout of 0.120.0 stopped on `stream PROMPTS: jetstream 500/10028: insufficient memory resources available`, since only a missing right (no answer) kept a stream off. Now JetStream's answers that the server's store or the account's limits have no room (10002, 10023, 10027, 10028, 10047, 10120, 10122) do the same for `GOALS`, `ASKCARDS`, `TRUST` and `PROMPTS`: the service starts with that stream's records off, logs one throttled line naming what the server needs (the stream's size in `max_memory_store` or `max_file_store`, or the account's limit), and makes the stream once there is room, without a restart. `PROMPTS` needs 4 MiB in the memory store (operator guide step 3). An unsafe existing stream still stops the start, and so does `BUS`, `PRESENCE` or `STATS` without room.
+
 ## 0.120.0
 
 Needs: the login service 0.120.0 with its nats trust rights before the hosts on 0.120.0 that pin keys.

@@ -1498,7 +1498,6 @@ BOTLESS = {"CB_NATS_HOMES": "home, guest, agents", "CB_AGENT_HOMES": "home,guest
 
 @pytest.mark.parametrize(("extra", "want"), [
     ({}, "host"),                                   # every channel listed, no bot: may run without one
-    ({"CB_MM_BOT_TOKEN": "t"}, "ephemeral"),        # a bot handed in
     ({"CB_NATS_HOMES": "home, guest"}, "ephemeral"),  # the lobby not on NATS: a bot is needed
     ({"CB_AGENT_HOMES": "", "CB_NATS_HOMES": "home"}, "ephemeral"),  # the lobby is the home, not on NATS
     ({"CB_LOGIN_NKEY": "ephemeral"}, "ephemeral"),  # an explicit setting wins
@@ -1507,7 +1506,7 @@ BOTLESS = {"CB_NATS_HOMES": "home, guest, agents", "CB_AGENT_HOMES": "home,guest
 ])
 def test_the_nkey_store_defaults_to_host_without_a_bot(monkeypatch, extra, want):
     """RT-6.34 step 7 (the owner's go of 2026-11-29): unset, CB_LOGIN_NKEY is `host` for a session
-    that may run without a bot, read before any login, and `ephemeral` for one with a bot."""
+    that may run without a bot, read before any login, and `ephemeral` for one whose channels are not all on NATS."""
     for name in ("CB_LOGIN_NKEY", "MM_LOGIN_NKEY", "CB_MM_BOT_TOKEN", "MM_BOT_TOKEN",
                  "MM_NATS_HOMES", "MM_PROJECT_CHANNEL", "MM_CHANNEL"):
         monkeypatch.delenv(name, raising=False)
@@ -1520,10 +1519,9 @@ def test_the_nkey_store_defaults_to_host_without_a_bot(monkeypatch, extra, want)
     assert login.shared_key() is (want == "host")
 
 
-def test_a_botless_restart_keeps_its_key_and_one_with_a_bot_does_not(monkeypatch, tmp_path):
+def test_a_restart_keeps_its_host_key_and_an_ephemeral_one_does_not(monkeypatch, tmp_path):
     """The smoke test's restart finding (a bot-less session must keep its NATS name): with the
-    default for a bot-less session the key comes back from the store on the next start; with a
-    bot it is new per process, as before."""
+    default the key comes back from the store on the next start; `ephemeral` is new per process."""
     for name in ("CB_LOGIN_NKEY", "MM_LOGIN_NKEY", "CB_MM_BOT_TOKEN", "MM_BOT_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     for name, value in BOTLESS.items():
@@ -1538,7 +1536,7 @@ def test_a_botless_restart_keeps_its_key_and_one_with_a_bot_does_not(monkeypatch
 
     first = started()
     assert started() == first
-    monkeypatch.setenv("CB_MM_BOT_TOKEN", "t")
+    monkeypatch.setenv("CB_LOGIN_NKEY", "ephemeral")
     assert started() != first and started() != started()
-    monkeypatch.delenv("CB_MM_BOT_TOKEN")
-    assert started() == first  # back without a bot: the stored seed again, nothing broken
+    monkeypatch.delenv("CB_LOGIN_NKEY")
+    assert started() == first  # back to the default: the stored seed again, nothing broken

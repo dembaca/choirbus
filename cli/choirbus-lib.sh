@@ -42,7 +42,7 @@ CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
 # notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it). Since 0.118.0 (#815)
 # the home list and the lobby: their `CB_MM_` names, never the `MM_` ones refused since 0.106.0.
 CB_ENV_GRACE=" CB_AGENT_HOMES CB_AGENT_LOBBY "
-CB_ENV_GRACE_UNTIL=0.120.0
+CB_ENV_GRACE_UNTIL=0.122.0
 # NEW=VERSION: the release from which the old name of NEW is refused, where that is not 0.106.0
 # (config.REMOVED_SINCE, the same; a test holds both to it).
 cb_env_removed_since=" CB_RECORD_SIGNERS=0.114.0 "
@@ -417,10 +417,9 @@ cb_load_env_file() {
         cb_env_set CB_AGENT_LOBBY CB_MM_CHANNEL MM_CHANNEL "$val"; continue ;;
       CB_AGENT_HOMES|CB_MM_PROJECT_CHANNEL|MM_PROJECT_CHANNEL)
         cb_env_set CB_AGENT_HOMES CB_MM_PROJECT_CHANNEL MM_PROJECT_CHANNEL "$val"; continue ;;
-      CB_MM_CHAT_URL|CB_MM_BOT_USERNAME|CB_MM_BOT_USER_ID|CB_MM_BOT_TOKEN|CB_MM_TEAM)
+      CB_MM_CHAT_URL|CB_MM_BOT_USERNAME|CB_MM_BOT_USER_ID|CB_MM_TEAM)
         new="$key" old="MM_${key#CB_MM_}" ;;
       MM_CHAT_URL|MATTERMOST_URL) new=CB_MM_CHAT_URL old=MM_CHAT_URL ;;
-      MM_BOT_TOKEN|MATTERMOST_TOKEN) new=CB_MM_BOT_TOKEN old=MM_BOT_TOKEN ;;
       MM_BOT_USERNAME|MM_BOT_USER_ID|MM_TEAM) new="CB_${key}" old="$key" ;;
       MM_REG_BOT_NAME|MM_AGENT_PREFIX|MM_BOT_ATTESTATION)
         export "$key=$val"; continue ;;
@@ -428,7 +427,6 @@ cb_load_env_file() {
     esac
     case "$new" in
       CB_MM_CHAT_URL) cb_env_set "$new" "$old" MATTERMOST_URL "$val" ;;
-      CB_MM_BOT_TOKEN) cb_env_set "$new" "$old" MATTERMOST_TOKEN "$val" ;;
       *) cb_env_set "$new" "$old" "$val" ;;
     esac
   done <"$f"
@@ -702,6 +700,90 @@ cb_bus_explain() {
   fi
 }
 
+# The home the user database names for this user, not $HOME: under corral $HOME is the sandbox's own,
+# and `choirbus join` in the person's shell and the server name the same folder, which the person
+# grants read-only (joinfile._home). Prints nothing when it names none. A function, so a test can
+# put a folder in its place.
+cb_passwd_home() {
+  local u h
+  u="$(id -un 2>/dev/null)" || return 1
+  [[ "$u" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1  # a letter or digit first: never `~-` ($OLDPWD)
+  h="$(eval "printf '%s' ~$u")"
+  [[ "$h" == /* ]] && printf '%s' "$h"
+}
+
+# The join line for the person's own shell, with the version of this plugin (JOIN_LINE in
+# mcp/src/choirbus/config.py; the plugin puts no `choirbus` on the PATH, so it needs uv and git).
+cb_join_line() {
+  local ver
+  ver="$(jq -r '.version // empty' "$(dirname "${BASH_SOURCE[0]}")/../.claude-plugin/plugin.json" 2>/dev/null)"
+  printf "uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v%s#subdirectory=mcp' choirbus join '<join URL from the console>'" "${ver:-<version>}"
+}
+
+# What the join file says, read directly (RT-6.34 step 10: no server answers): `choirbus join` writes
+# ~/.config/choirbus/join.json, form 1. Data only, never run: the file must be this user's plain file
+# that nobody else may write, at most 4096 bytes; the console, the home and the owner are cut to one
+# printable line of at most 300 characters (control and format characters dropped). The checks mirror
+# joinfile.read and parse_url (the server's own); a file refused here is one the server refuses too.
+# The shell checks "not a link" and then jq opens the path (the server opens it with O_NOFOLLOW): harmless
+# for a display, only the user could swap it. Never writes it, never takes a URL from the prompt.
+cb_join_file_lines() {
+  local h dir f line console home owner
+  line="$(cb_join_line)"
+  h="$(cb_passwd_home)" || h=""
+  if [[ -z "$h" ]]; then
+    echo "Join: not known here, the user database names no home for this user."
+    echo "Join with, in your own shell on this host: ${line}"
+    return 0
+  fi
+  dir="$h/.config/choirbus"
+  f="$dir/join.json"
+  if [[ -L "$f" ]]; then
+    echo "Join: the join file is a link, which the server refuses."
+    echo "Join with, in your own shell on this host: ${line}"
+    return 0
+  fi
+  if [[ ! -e "$f" ]]; then
+    if [[ ! -d "$dir" && -n "${CORRAL_SANDBOX:-}" ]]; then
+      echo "Join: not known: under corral this folder is not visible without the read-only grant of ~/.config/choirbus (providers.paths.ro)."
+    elif [[ -n "${CB_JOIN_URL:-}" ]]; then
+      echo "Join: from CB_JOIN_URL (the server reads it at its start; its value is not shown here)."
+      return 0
+    else
+      echo "Join: none yet. Get a join URL from the console's \"Add agent\"."
+    fi
+    echo "Join with, in your own shell on this host: ${line}"
+    return 0
+  fi
+  # the folder may be a link (dotfile managers), as _check_dir allows: find -H and -O look at its target
+  if [[ ! -f "$f" || ! -O "$f" || ! -O "$dir" ]] || [[ -n "$(find -H "$f" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
+      || [[ -n "$(find -H "$dir" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
+      || (( $(wc -c <"$f" 2>/dev/null || echo 99999) > 4096 )); then
+    echo "Join: the join file is not this user's plain file, or others may write it, or it is over 4096 bytes: the server refuses it."
+    echo "Join with, in your own shell on this host: ${line}"
+    return 0
+  fi
+  local rec
+  rec="$(jq -r '
+    def clean: strings | gsub("[\\p{Cc}\\p{Cf}]"; "") | .[0:300];
+    # parse_url: https, a host of ASCII labels or an IP literal and an optional port, path segments
+    # before /join, a home of the channel form, at most ?owner=<a login> as the query; the host is lower-cased
+    select(.form == 1 and (.url | type) == "string" and (.owner | type) == "string"
+           and (.owner | test("^[A-Za-z0-9][A-Za-z0-9._@-]{0,254}$")))
+    | (.url | capture("^https://(?<host>[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\\[[0-9A-Fa-f:.]+\\])(?<port>:[0-9]+)?(?<prefix>(?:/(?![.]{1,2}(?:/|$))[A-Za-z0-9._~-]+)*)/join(?:/(?<home>[a-z0-9][a-z0-9_-]{0,63}))?(?:\\?owner=(?<hint>[A-Za-z0-9][A-Za-z0-9._@-]{0,254}))?$")) as $u
+    | ("https://" + ($u.host | ascii_downcase) + ($u.port // "") + $u.prefix | clean), (($u.home // "") | clean), (.owner | clean)' "$f" 2>/dev/null)" || rec=""
+  if [[ -z "$rec" ]]; then
+    echo "Join: the join file is not of its form: the server refuses it."
+    echo "Join with, in your own shell on this host: ${line}"
+    return 0
+  fi
+  { IFS= read -r console; IFS= read -r home; IFS= read -r owner; } <<<"$rec"
+  echo "Join: from the join file (${f})"
+  [[ -n "$console" ]] && echo "Console: ${console}"
+  [[ -n "$home" ]] && echo "Home: ${home}"
+  [[ -n "$owner" ]] && echo "Owner: ${owner}"
+}
+
 # A keyless corral session (RT-6.18): the MCP server runs on the host, the
 # sandbox has its endpoints and no token. The server's state files are not
 # here; what the hooks need of them comes through the hook API.
@@ -944,7 +1026,7 @@ cb_channel_push() {
 }
 
 # --- a bot kept for `claude --continue` (RT-6.10) ------------------------------
-# The MCP server's exit handler keeps the bot of a Claude session that may be
+# A release before 0.121.0: the MCP server's exit handler kept the bot of a Claude session that may be
 # resumed: its session file stays in the state dir, marked
 # CB_SERVER_ENDED=<epoch s>, CB_KEPT_WORKDIR=<key of the real workdir> and
 # CB_KEPT_CLAUDE_SID=<key of the Claude session id>, and its state directory

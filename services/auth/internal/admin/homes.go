@@ -312,10 +312,12 @@ func (h *handler) anchorToken(ctx context.Context, sub string) (string, error) {
 }
 
 // myAgentRow is one of the caller's own agents that holds a credential now (#927): the name its
-// credential carries, its home as attested, and when that credential was issued. Nothing of
-// the record's trusted anchors, channels or expiry.
+// credential carries (a hash on NATS), its readable name when the credential's attestation had
+// one, its home as attested, and when that credential was issued. Nothing of the record's
+// trusted anchors, channels or expiry.
 type myAgentRow struct {
 	Name      string `json:"name"`
+	Alias     string `json:"alias,omitempty"` // "" (left out) before the agent's first credential of 0.121.0
 	Home      string `json:"home"`
 	LastLogin int64  `json:"last_login"` // Unix seconds, 0 when the record does not say
 }
@@ -338,7 +340,7 @@ func (h *handler) myAgents(w http.ResponseWriter, r *http.Request, id token.Iden
 			return
 		}
 		for _, a := range recs {
-			rows = append(rows, myAgentRow{Name: a.Agent, Home: a.Home, LastLogin: a.Iat})
+			rows = append(rows, myAgentRow{Name: a.Agent, Alias: a.Alias, Home: a.Home, LastLogin: a.Iat})
 		}
 	}
 	reply(w, http.StatusOK, map[string]any{"agents": rows})

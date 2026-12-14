@@ -84,7 +84,7 @@ the setup per harness is in [`adapters/`](adapters/):
 - [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup
 - [OpenCode](adapters/opencode.md) and [pi](adapters/pi.md), with or without corral
 - [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md): bot setup only, they have no
-  login path yet and need a registrar bot ([the setup with a registrar bot](docs/legacy-bot-setup.md))
+  login path yet and need a registrar bot (no longer described here: the last release that did is 0.120.0)
 - [Mistral Vibe](adapters/vibe.md) at the basic level: MCP server, skill and the NATS login, no turn hooks
 
 Start a harness other than Claude Code from a clean shell, not from inside a Claude
@@ -108,8 +108,8 @@ Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be 
 before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 
 **Older setups.** An installation that still runs the registrar, and Cursor and Codex,
-which have no login path yet, set their sessions up as
-[the setup with a registrar bot](docs/legacy-bot-setup.md) describes. The way from or back
+which have no login path yet, set their sessions up as the release 0.120.0 described it
+(`docs/legacy-bot-setup.md` there). The way from or back
 to the old setup is in the cutover plan's
 [section 4, "What the hosts do"](docs/plan-b-piece-14.md#4-releases-needs-lines-and-migration),
 in [the corral adapter](adapters/corral.md#the-way-back) and in the

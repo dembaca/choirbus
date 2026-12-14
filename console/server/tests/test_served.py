@@ -90,7 +90,7 @@ def test_the_serve_settings_are_the_adr_table_by_the_hosts_names() -> None:
 async def test_each_row_is_served_when_set_and_absent_when_unset(
         monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     # one setting may serve more than one label: the two renamed in 0.118.0 serve their old
-    # labels beside the new ones until 0.120.0 (#815)
+    # labels beside the new ones until 0.122.0 (#815)
     labels = tuple(h for h, c in config.SERVE if c == name)
     alone = find(monkeypatch, **{name: GOOD[name]})
     assert alone.served == tuple((h, GOOD[name]) for h in labels)
@@ -118,14 +118,14 @@ def test_the_old_serve_names_of_the_two_renamed_are_read_until_0_120_0(
     alone = find(monkeypatch, CB_CONSOLE_SERVE_MM_CHANNEL="lobby-old", CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL="home-old")
     assert dict(alone.served) == {"CB_AGENT_LOBBY": "lobby-old", "CB_MM_CHANNEL": "lobby-old",
                                   "CB_AGENT_HOMES": "home-old", "CB_MM_PROJECT_CHANNEL": "home-old"}
-    assert "CB_CONSOLE_SERVE_MM_CHANNEL is read only until 0.120.0" in caplog.text
+    assert "CB_CONSOLE_SERVE_MM_CHANNEL is read only until 0.122.0" in caplog.text
     assert "lobby-old" not in caplog.text  # never a value
     same = find(monkeypatch, CB_CONSOLE_SERVE_AGENT_LOBBY="lobby-old")
     assert dict(same.served)["CB_AGENT_LOBBY"] == "lobby-old"
     config._WARNED.clear()
     caplog.clear()
     find(monkeypatch, CB_CONSOLE_SERVE_AGENT_LOBBY="lobby-old", CB_CONSOLE_SERVE_MM_CHANNEL="lobby-old")
-    assert ("CB_CONSOLE_SERVE_MM_CHANNEL is read only until 0.120.0 and holds the same value as "
+    assert ("CB_CONSOLE_SERVE_MM_CHANNEL is read only until 0.122.0 and holds the same value as "
             "CB_CONSOLE_SERVE_AGENT_LOBBY: remove CB_CONSOLE_SERVE_MM_CHANNEL") in caplog.text
     monkeypatch.setenv("CB_CONSOLE_SERVE_AGENT_LOBBY", "other")
     with pytest.raises(config.ConfigError, match="CB_CONSOLE_SERVE_AGENT_LOBBY and CB_CONSOLE_SERVE_MM_CHANNEL"):

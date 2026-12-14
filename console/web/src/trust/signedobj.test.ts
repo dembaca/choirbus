@@ -161,6 +161,24 @@ describe("what the review of #961 found (names of Object, holes, the browser's l
     const o = JSON.parse('{"__proto__":1,"a":2}')
     expect(new TextDecoder().decode(canonical(o))).toBe('{"__proto__":1,"a":2}')
   })
+  it("reads the object once: a getter that changes its value cannot make the check and the bytes differ", () => {
+    // `signer` is a valid name on its first read and a different one after: encode must check
+    // and write the same value, so the bytes carry the first read, never a second.
+    let reads = 0
+    const obj = { v: 1, kind: "withdrawal", ...body }
+    Object.defineProperty(obj, "signer", { enumerable: true, get: () => (++reads === 1 ? "hu:ann" : "hu:eve") })
+    const out = new TextDecoder().decode(encode(obj))
+    expect(out).toContain('"signer":"hu:ann"')
+    expect(out).not.toContain("hu:eve")
+    expect(reads).toBe(1)
+  })
+  it("reads a list element once too", () => {
+    let reads = 0
+    const list: unknown[] = []
+    Object.defineProperty(list, 0, { enumerable: true, get: () => (++reads === 1 ? "a" : "b") })
+    expect(new TextDecoder().decode(canonical(list))).toBe('["a"]')
+    expect(reads).toBe(1)
+  })
   it("takes only hole-free lists and plain objects", async () => {
     // eslint-disable-next-line no-sparse-arrays
     expect(await ruleOf(() => canonical([, "a"]))).toBe("encoding")

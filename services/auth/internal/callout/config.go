@@ -14,6 +14,14 @@ import (
 // Defaults of the configuration.
 const (
 	DefaultTimeout = 1500 * time.Millisecond
+	// MaxRequestTimeout bounds the operator's CB_AUTH_REQUEST_TIMEOUT (#1006).
+	// nats-server sends a client its first PING 2 s after its CONNECT (plus up to
+	// 20 %; firstClientPingInterval), also while the callout still decides, and a
+	// Go client that reads it before its PONG gives up: "nats: expected 'PONG',
+	// got 'PING'". 1.8 s leaves room for the server's hop and the answer
+	// (answerMargin). Config itself takes up to 10 s, for an embedded server that
+	// sets DisableShortFirstPing (the tests' lab); a configuration file cannot.
+	MaxRequestTimeout = 1800 * time.Millisecond
 	// DefaultNamePrefix is empty (#274): an agent's NATS name is its hash
 	// alone; only the bridge puts its bot prefix before it, for Mattermost.
 	DefaultNamePrefix = ""

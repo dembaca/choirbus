@@ -4,7 +4,6 @@ lists of names, and the values the bus writes for itself, still read under
 either name."""
 
 import logging
-import os
 
 import pytest
 
@@ -285,8 +284,8 @@ def test_record_signers_is_the_new_name_of_the_registrar_keys():
     assert config.spellings("CB_RECORD_SIGNERS") == ("CB_RECORD_SIGNERS", "MM_REGISTRAR_KEYS")
     assert config.NEW_NAME["MM_REGISTRAR_KEYS"] == "CB_RECORD_SIGNERS"
     assert config.REMOVED_SINCE == {"CB_RECORD_SIGNERS": "0.114.0"}
-    # #815: the home list and the lobby are renamed with a grace release, until 0.120.0
-    assert config.GRACE == frozenset({"CB_AGENT_HOMES", "CB_AGENT_LOBBY"}) and config.GRACE_UNTIL == "0.120.0"
+    # #815: the home list and the lobby are renamed with a grace release, until 0.122.0
+    assert config.GRACE == frozenset({"CB_AGENT_HOMES", "CB_AGENT_LOBBY"}) and config.GRACE_UNTIL == "0.122.0"
 
 
 def test_the_new_name_alone_is_read_without_a_word(monkeypatch, caplog):
@@ -386,42 +385,6 @@ def test_a_sandbox_marker_is_seen_under_either_name(monkeypatch, marker, seen):
 # --- values the bus writes for itself ---------------------------------------------------
 
 
-def test_the_session_file_holds_both_names_and_reads_either(monkeypatch):
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid-1")
-    info = session_file.SessionInfo(url="https://mm.example", name="proj", username="agent-proj",
-                                    user_id="u" * 26, bot_token=SECRET)
-    path = session_file.write(info, "agents", "lobby", "home")
-    data = session_file.parse(path)
-    for new, value in (("CB_MM_CHAT_URL", info.url), ("CB_MM_BOT_TOKEN", SECRET),
-                       ("CB_MM_BOT_USERNAME", "agent-proj"), ("CB_MM_BOT_USER_ID", "u" * 26),
-                       ("CB_MM_TEAM", "agents"), ("CB_AGENT_LOBBY", "lobby"),
-                       ("CB_AGENT_HOMES", "home"), ("CB_SESSION_PID", str(os.getppid()))):
-        for name in config.spellings(new):
-            assert data[name] == value, name
-    assert "MATTERMOST_URL" in data and "MATTERMOST_TOKEN" in data
-    assert data["MM_REG_BOT_NAME"] == "proj"
-    assert session_file.read()["CB_MM_BOT_TOKEN"] == SECRET
-    # A file of the version before: old keys only.
-    path.write_text(f"MM_CHAT_URL={info.url}\nMM_REG_BOT_NAME=proj\nMM_BOT_TOKEN={SECRET}\n")
-    data = session_file.read()
-    assert data and config.value(data, "CB_MM_BOT_TOKEN") == SECRET
-    assert config.value(data, "CB_MM_CHAT_URL") == info.url
-
-
-def test_an_end_mark_is_written_under_both_names_and_read_under_either(monkeypatch, tmp_path):
-    p = tmp_path / "f"
-    p.write_text("MM_SERVER_ENDED=1700000000\n")
-    assert session_file.ended_at(session_file.parse(p)) == 1700000000.0
-    p.write_text("CB_SERVER_ENDED=1700000001\n")
-    assert session_file.ended_at(session_file.parse(p)) == 1700000001.0
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sid-2")
-    info = session_file.SessionInfo(url="u", name="n", username="agent-n", user_id="i", bot_token=SECRET)
-    path = session_file.write(info, "agents", "agents")
-    assert session_file.mark_ended(SECRET)
-    data = session_file.parse(path)
-    assert data["CB_SERVER_ENDED"] == data["MM_SERVER_ENDED"]
-
-
 def test_the_endpoint_file_is_read_under_either_name():
     data = {"MM_BUS_ENDPOINT": "http://127.0.0.1:1", "MM_BUS_KEY": "k", "MM_BUS_PID": "1"}
     assert config.value(data, "CB_BUS_KEY") == "k" and config.value(data, "CB_BUS_PID") == "1"
@@ -442,8 +405,8 @@ def test_a_file_the_bus_wrote_is_read_last_line_first(tmp_path):
     p.write_text("MM_BUS_PID=1\nCB_BUS_PID=2\nMM_SESSION_PID=3\n")
     data = session_file.parse(p)
     assert config.value(data, "CB_BUS_PID") == "2" and config.value(data, "CB_SESSION_PID") == "3"
-    p.write_text("CB_SERVER_ENDED=1700000000\nMM_SERVER_ENDED=1700000005\n")
-    assert session_file.ended_at(session_file.parse(p)) == 1700000005.0
+    p.write_text("CB_SESSION_PID=1700000000\nMM_SESSION_PID=1700000005\n")
+    assert config.value(session_file.parse(p), "CB_SESSION_PID") == "1700000005"
 
 
 def test_put_sets_the_new_name_and_drop_covers_every_name():
@@ -459,7 +422,7 @@ def test_put_sets_the_new_name_and_drop_covers_every_name():
     assert env == {}
 
 
-# --- #815: the home list and the lobby, renamed in 0.118.0, their CB_MM_ names read until 0.120.0 --
+# --- #815: the home list and the lobby, renamed in 0.118.0, their CB_MM_ names read until 0.122.0 --
 
 @pytest.mark.parametrize(("new", "old", "refused"), [
     ("CB_AGENT_HOMES", "CB_MM_PROJECT_CHANNEL", "MM_PROJECT_CHANNEL"),
@@ -471,7 +434,7 @@ def test_the_renamed_home_list_and_lobby_keep_their_cb_mm_names_until_0_120_0(mo
     monkeypatch.setenv(old, "secret-name")
     with caplog.at_level("WARNING"):
         assert config.env(new) == "secret-name"   # the old name alone is read, with a notice
-    assert f"{old} is read only until 0.120.0, which refuses it: set {new} instead" in caplog.text
+    assert f"{old} is read only until 0.122.0, which refuses it: set {new} instead" in caplog.text
     assert "secret-name" not in caplog.text
     config.check()
     monkeypatch.setenv(new, "other")
@@ -482,7 +445,7 @@ def test_the_renamed_home_list_and_lobby_keep_their_cb_mm_names_until_0_120_0(mo
     caplog.clear()
     with caplog.at_level("WARNING"):
         assert config.env(new) == "secret-name"
-    assert f"{old} is read only until 0.120.0 and holds the same value as {new}" in caplog.text
+    assert f"{old} is read only until 0.122.0 and holds the same value as {new}" in caplog.text
     # the `MM_` spelling was refused before the grace and stays so
     monkeypatch.delenv(old)
     monkeypatch.delenv(new)

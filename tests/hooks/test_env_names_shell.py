@@ -339,12 +339,12 @@ def test_the_grace_set_and_release_are_config_s(tmp_path):
     since = next(n for n in body if isinstance(n, ast.AnnAssign)
                  and isinstance(n.target, ast.Name) and n.target.id == "REMOVED_SINCE")
     lib = LIB.read_text()
-    both = {"CB_AGENT_HOMES", "CB_AGENT_LOBBY"}  # 0.118.0, #815: until 0.120.0
+    both = {"CB_AGENT_HOMES", "CB_AGENT_LOBBY"}  # 0.118.0, #815: until 0.122.0
     assert set(ast.literal_eval(grace.value.args[0])) == both
     assert set(re.search(r'^CB_ENV_GRACE="([^"]*)"$', lib, re.M)[1].split()) == both
     assert dict(p.split("=") for p in re.search(r'^cb_env_removed_since="([^"]*)"$', lib, re.M)[1].split()) \
         == ast.literal_eval(since.value) == {"CB_RECORD_SIGNERS": "0.114.0"}
-    assert re.search(r'^CB_ENV_GRACE_UNTIL=(\S+)$', lib, re.M)[1] == ast.literal_eval(until.value) == "0.120.0"
+    assert re.search(r'^CB_ENV_GRACE_UNTIL=(\S+)$', lib, re.M)[1] == ast.literal_eval(until.value) == "0.122.0"
 
 
 def test_record_signers_alone_is_read_without_a_word(tmp_path):
@@ -383,7 +383,7 @@ def test_the_cb_mm_names_of_the_home_list_and_the_lobby_are_read_until_0_120_0(t
     show = 'echo "$CB_AGENT_HOMES|${CB_MM_PROJECT_CHANNEL-unset}|$CB_AGENT_LOBBY|${CB_MM_CHANNEL-unset}"'
     r = _bash('source "$1"; ' + show, {"CB_MM_PROJECT_CHANNEL": "web-app,core", "CB_MM_CHANNEL": "lobby"}, tmp_path)
     assert r.returncode == 0 and r.stdout.strip() == "web-app,core|web-app,core|lobby|lobby"
-    assert "CB_MM_PROJECT_CHANNEL is read only until 0.120.0, which refuses it: set CB_AGENT_HOMES instead" in r.stderr
+    assert "CB_MM_PROJECT_CHANNEL is read only until 0.122.0, which refuses it: set CB_AGENT_HOMES instead" in r.stderr
     assert "web-app" not in r.stderr
     r = _bash('source "$1"; ' + show, {"MM_CHANNEL": "lobby"}, tmp_path)
     assert r.returncode == 2 and "MM_CHANNEL is no longer read since 0.106.0; set CB_AGENT_LOBBY instead" in r.stderr

@@ -11,7 +11,7 @@ comes back the same way. People stay in their team chat, today Mattermost: the c
 bridge copies the bus there and people's posts and reactions back, and signs the
 records a session reads over HTTPS (IF-13). A session with every channel over NATS
 calls no Mattermost API itself; the interfaces to the registrar and to Mattermost
-(IF-01 to IF-03) are those of [the setup with a registrar bot](../legacy-bot-setup.md),
+(IF-01 to IF-03) are those of the setup with a registrar bot (release 0.120.0's `docs/legacy-bot-setup.md`),
 which an installation that still runs the registrar uses.
 
 <!-- LEAN: no context diagram (toolkit default is C4 PlantUML in docs/diagrams/). -->

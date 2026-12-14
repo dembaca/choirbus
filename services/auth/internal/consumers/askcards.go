@@ -48,7 +48,8 @@ func (m *Manager) AskCardsOn() bool { return !m.noAskCards.Load() }
 func (s AskCardsStarter) Start(ctx context.Context) (<-chan struct{}, error) {
 	return streamStarter{
 		what: "the ask cards", stream: AskCardsStream, off: &s.M.noAskCards, ensure: s.M.EnsureAskCards,
-		need: "the console logins' askcards consumers need $JS.API.CONSUMER.*." + AskCardsStream + " and $JS.API.CONSUMER.*." + AskCardsStream + ".>",
+		bytes: orDefault(s.M.cfg.AskCardsMaxBytes, DefaultAskCardsMaxBytes),
+		need:  "the console logins' askcards consumers need $JS.API.CONSUMER.*." + AskCardsStream + " and $JS.API.CONSUMER.*." + AskCardsStream + ".>",
 	}.start(ctx, s.M, s.Log, s.Try, s.Wait, s.LogEvery)
 }
 
