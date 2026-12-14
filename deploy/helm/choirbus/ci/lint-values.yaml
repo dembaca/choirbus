@@ -18,3 +18,13 @@ auth:
     issuerSeed: {name: choirbus-auth-keys, key: issuer.seed}
     xkeySeed: {name: choirbus-auth-keys, key: xkey.seed}
     jsSeed: {name: choirbus-auth-keys, key: js.seed}
+nats:
+  keys:
+    serviceUser: UAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    jsUser: UBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+    issuer: ACCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
+    xkey: XDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD
+  tls:
+    secretName: choirbus-nats-tls
+  reloader:
+    image: example.invalid/reloader@sha256:0000000000000000000000000000000000000000000000000000000000000002

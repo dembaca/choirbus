@@ -39,14 +39,21 @@ def fails(*extra: str, values: Path | None = LINT_VALUES) -> str:
     return r.stderr
 
 
-def of_kind(docs: list[dict], kind: str) -> dict:
-    (one,) = [d for d in docs if d["kind"] == kind]
+def of_kind(docs: list[dict], kind: str, component: str = "auth") -> dict:
+    """The one object of a kind that belongs to a component (its label)."""
+    (one,) = [d for d in docs if d["kind"] == kind
+              and d["metadata"]["labels"]["app.kubernetes.io/name"] == f"choirbus-{component}"
+              and not d["metadata"]["name"].endswith(("-external", "-release-signers", "-headless"))]
     return one
 
 
-def auth_env(docs: list[dict]) -> dict[str, str]:
-    c = of_kind(docs, "Deployment")["spec"]["template"]["spec"]["containers"][0]
+def env_of(docs: list[dict], component: str) -> dict[str, str]:
+    c = of_kind(docs, "Deployment", component)["spec"]["template"]["spec"]["containers"][0]
     return {e["name"]: e["value"] for e in c["env"]}
+
+
+def auth_env(docs: list[dict]) -> dict[str, str]:
+    return env_of(docs, "auth")
 
 
 def test_login_service_is_one_replica_recreate():
@@ -94,7 +101,7 @@ def test_no_seed_or_token_value_in_the_output():
 
 
 def test_required_values_name_what_is_missing():
-    err = fails(values=None, *("--set", "secretMounts.initImage=x"))
+    err = fails("--set", "secretMounts.initImage=x", "--set", "nats.bundled=false", values=None)
     assert "auth.natsUrl" in err
 
 
@@ -170,6 +177,161 @@ def test_admin_api_needs_its_certificate():
     assert env["CB_AUTH_ADMIN_TLS_CERT_FILE"].endswith("admin-tls.crt")
 
 
+# --- the bundled NATS (slice 2) ---------------------------------------------------------
+
+
+def nats_conf(*extra: str) -> str:
+    return of_kind(render(*extra), "ConfigMap", "nats")["data"]["nats-server.conf"]
+
+
+def test_chart_copy_of_the_nats_example_is_the_example():
+    copy = (CHART / "files" / "nats-server.example.conf").read_text()
+    assert copy == (ROOT / "services" / "auth" / "nats-server.example.conf").read_text()
+
+
+def test_nats_conf_has_no_placeholder_left():
+    conf = nats_conf()
+    live = [ln for ln in conf.splitlines() if not ln.lstrip().startswith("#")]
+    assert not [ln for ln in live if re.search(r"<[A-Z_]+>", ln)]
+    assert yaml.safe_load(LINT_VALUES.read_text())["nats"]["keys"]["serviceUser"] in conf
+    assert 'max_connections: 2000' in conf and "max_file_store: 8GB" in conf
+
+
+def test_metrics_user_left_out_when_unset_and_kept_when_set():
+    conf = nats_conf()
+    live = "\n".join(ln for ln in conf.splitlines() if not ln.lstrip().startswith("#"))
+    assert "deliver.metrics.presence" not in live
+    assert re.search(r'auth_users: \[ "U\w+", "U\w+" \]', live)
+    key = "UE" + "E" * 54
+    conf = nats_conf("--set", f"nats.keys.metricsUser={key}")
+    assert conf.count(key) == 2 and "deliver.metrics.presence" in conf
+
+
+def test_nats_is_a_statefulset_with_a_claim_and_no_root():
+    docs = render()
+    s = of_kind(docs, "StatefulSet", "nats")
+    assert s["spec"]["replicas"] == 1
+    assert s["spec"]["volumeClaimTemplates"][0]["metadata"]["name"] == "data"
+    assert s["spec"]["template"]["spec"]["securityContext"]["runAsNonRoot"] is True
+    assert "@sha256:" in s["spec"]["template"]["spec"]["containers"][0]["image"]
+
+
+def test_no_nats_when_not_bundled():
+    docs = render("--set", "nats.bundled=false")
+    assert not [d for d in docs
+                if d["metadata"]["labels"]["app.kubernetes.io/name"] == "choirbus-nats"]
+
+
+def test_login_service_restarts_after_a_changed_nats_config():
+    def hash_of(*extra):
+        d = of_kind(render(*extra), "Deployment")
+        return d["spec"]["template"]["metadata"]["annotations"]["checksum/nats-config"]
+    assert hash_of() != hash_of("--set", "nats.limits.maxConnections=10")
+
+
+def test_reloader_is_the_default_and_replaces_the_restart():
+    s = of_kind(render(), "StatefulSet", "nats")["spec"]["template"]
+    assert s["spec"]["shareProcessNamespace"] is True
+    assert [c["name"] for c in s["spec"]["containers"]] == ["nats", "reloader"]
+    assert "annotations" not in s["metadata"]
+
+
+def test_without_a_reloader_image_the_render_stops():
+    err = fails("--set", "nats.reloader.image=")
+    assert "nats.reloader.image" in err
+
+
+def test_a_disabled_reloader_restarts_the_pod_on_a_change():
+    def sum_of(*extra):
+        docs = render("--set", "nats.reloader.enabled=false", *extra)
+        return of_kind(docs, "StatefulSet", "nats")["spec"]["template"]["metadata"]["annotations"]["checksum/config"]
+    assert sum_of() != sum_of("--set", "nats.limits.maxConnections=10")
+
+
+def test_the_config_and_the_certificate_are_in_separate_directories():
+    c = of_kind(render(), "StatefulSet", "nats")["spec"]["template"]["spec"]["containers"][0]
+    mounts = {m["name"]: m["mountPath"] for m in c["volumeMounts"]}
+    assert mounts["config"] == "/etc/nats-config" and mounts["tls"] == "/etc/nats/tls"
+    assert c["args"] == ["-c", "/etc/nats-config/nats-server.conf"]
+
+
+def test_the_statefulset_has_a_headless_service():
+    docs = render()
+    s = of_kind(docs, "StatefulSet", "nats")
+    svc = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == s["spec"]["serviceName"]]
+    assert svc and svc[0]["spec"]["clusterIP"] == "None"
+
+
+def test_the_bundled_nats_is_the_default_nats_url():
+    err = fails("--set", "auth.natsUrl=", "--set", "nats.bundled=false")
+    assert "natsUrl" in err
+    env = auth_env(render("--set", "auth.natsUrl="))
+    assert env["CB_AUTH_NATS_URL"] == "tls://t-nats:4222"
+
+
+def test_the_bundled_nats_has_the_account_bus_only():
+    err = fails("--set", "auth.account=OTHER")
+    assert "BUS" in err
+    assert not [d for d in render("--set", "auth.account=OTHER", "--set", "nats.bundled=false")
+                if d["kind"] == "StatefulSet"]
+
+
+def test_external_service_keeps_the_client_address():
+    docs = render("--set", "nats.expose.type=LoadBalancer")
+    ext = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"].endswith("-external")]
+    assert ext[0]["spec"]["externalTrafficPolicy"] == "Local"
+
+
+# --- the rendered configuration, checked by a real nats-server -----------------------------
+
+NATS_SERVER = Path.home() / "go" / "bin" / "nats-server"
+
+
+def _nkey(prefix: int) -> str:
+    """A well-formed public nkey (prefix byte, 32 bytes, CRC-16/XMODEM, base32)."""
+    import base64
+    import os
+
+    raw = bytes([prefix]) + os.urandom(32)
+    crc = 0
+    for b in raw:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return base64.b32encode(raw + crc.to_bytes(2, "little")).decode().rstrip("=")
+
+
+def _check_with_nats_server(tmp_path: Path, with_metrics: bool) -> subprocess.CompletedProcess:
+    cert, key = tmp_path / "tls.crt", tmp_path / "tls.key"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=nats.example.test",
+         "-keyout", str(key), "-out", str(cert)],
+        check=True, capture_output=True,
+    )
+    sets = [
+        "--set", f"nats.keys.serviceUser={_nkey(20 << 3)}",
+        "--set", f"nats.keys.jsUser={_nkey(20 << 3)}",
+        "--set", f"nats.keys.issuer={_nkey(0)}",
+        "--set", f"nats.keys.xkey={_nkey(23 << 3)}",
+    ]
+    if with_metrics:
+        sets += ["--set", f"nats.keys.metricsUser={_nkey(20 << 3)}"]
+    conf = nats_conf(*sets)
+    conf = conf.replace("/etc/nats/tls/tls.crt", str(cert)).replace("/etc/nats/tls/tls.key", str(key))
+    conf = conf.replace("/data/jetstream", str(tmp_path / "js")).replace("/var/run/nats", str(tmp_path))
+    path = tmp_path / "nats.conf"
+    path.write_text(conf)
+    return subprocess.run([str(NATS_SERVER), "-t", "-c", str(path)], capture_output=True, text=True)
+
+
+@pytest.mark.skipif(not NATS_SERVER.exists() or shutil.which("openssl") is None,
+                    reason="nats-server (in ~/go/bin) or openssl is missing")
+@pytest.mark.parametrize("with_metrics", [False, True])
+def test_nats_server_accepts_the_rendered_conf(tmp_path, with_metrics):
+    r = _check_with_nats_server(tmp_path, with_metrics)
+    assert r.returncode == 0, r.stderr + r.stdout
+
+
 def test_the_init_image_must_be_pinned_by_digest():
     err = fails("--set", "secretMounts.initImage=busybox:latest")
     assert "secretMounts.initImage" in err and "pinned by digest" in err
@@ -193,3 +355,10 @@ def test_extra_env_names_must_be_plain_names():
     for bad in ("CB_AUTH_NATS_URL ", "A\nB", "1X", "a-b"):
         err = fails("--set-json", 'auth.extraEnv={"%s":"x"}' % bad.replace("\n", "\\n"))
         assert "not an environment variable name" in err
+
+
+def test_the_nats_and_reloader_images_must_be_pinned_by_digest():
+    err = fails("--set", "nats.image=nats:2.15.3-alpine")
+    assert "nats.image" in err and "pinned by digest" in err
+    err = fails("--set", "nats.reloader.image=natsio/nats-server-config-reloader:latest")
+    assert "nats.reloader.image" in err and "pinned by digest" in err

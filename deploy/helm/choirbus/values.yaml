@@ -64,3 +64,51 @@ auth:
 
   # A setting the chart does not model. A name the chart owns is refused (ADR-033, point 10).
   extraEnv: {}
+
+# --- NATS (ADR-033, points 1, 6, 7 and 8) ----------------------------------------------
+# bundled: true runs one NATS server with JetStream, set up for the bus from
+# files/nats-server.example.conf (a copy of services/auth/nats-server.example.conf, a test
+# keeps them equal). bundled: false renders no NATS: a server dedicated to the bus that the
+# operator sets up (the operator guide lists what).
+nats:
+  bundled: true
+  # Pinned by digest (the development stack's pin).
+  image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
+  # Public keys only (nkeys and the curve key), made before the first install with nsc or nk
+  # (the login service's README); their seeds are the login service's Secrets.
+  keys:
+    serviceUser: ""
+    jsUser: ""
+    issuer: ""
+    xkey: ""
+    # The console's unattended metrics page; empty leaves out its user block and its
+    # auth_users entry.
+    metricsUser: ""
+  # The server's certificate and key: an existing Secret with both keys {name, certKey, keyKey}.
+  tls:
+    secretName: ""
+    certKey: tls.crt
+    keyKey: tls.key
+  storage:
+    size: 10Gi
+    storageClassName: ""
+    # max_file_store: at least 1 GiB each for BUS and STATS, 64 MiB for ASKCARDS and the buckets.
+    maxFileStore: 8GB
+  # Hardening for a server on the internet (operator guide, chapter 2).
+  limits:
+    maxConnections: 2000
+    maxControlLine: 4096
+    authorizationTimeout: 3s
+  # The config reloader sidecar reloads the configuration on a change without restarting the
+  # pod (more than about 30 agents reconnecting trip the login service's per-source limit,
+  # ADR-033 point 5). It needs an image that holds nats-server-config-reloader, pinned by
+  # digest: required while enabled. enabled: false restarts the pod on every change.
+  reloader:
+    enabled: true
+    image: ""
+  resources: {}
+  # How NATS is reached from outside: None (inside the namespace only) or LoadBalancer, with
+  # externalTrafficPolicy Local so the login service sees the agent's own address.
+  expose:
+    type: None
+    annotations: {}

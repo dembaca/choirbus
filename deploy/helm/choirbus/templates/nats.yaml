@@ -1,0 +1,164 @@
+{{- if .Values.nats.bundled }}
+{{- $c := dict "root" . "component" "nats" -}}
+{{- $n := .Values.nats -}}
+{{- $name := include "choirbus.name" $c -}}
+{{- $reloader := "" -}}
+{{- if $n.reloader.enabled -}}
+{{- $reloader = include "choirbus.pinned" (dict "ref" (required "nats.reloader.image: an image with nats-server-config-reloader, pinned by digest (or nats.reloader.enabled=false: the pod then restarts on every configuration change)" $n.reloader.image) "path" "nats.reloader.image") -}}
+{{- end -}}
+{{- if ne .Values.auth.account "BUS" -}}
+{{- fail "auth.account must be BUS with the bundled NATS: its configuration is the example's (set nats.bundled=false for another account)" -}}
+{{- end -}}
+{{- $conf := .Files.Get "files/nats-server.example.conf" -}}
+{{- $conf = $conf | replace "<PATH_TO_SERVER_CERT>" (printf "/etc/nats/tls/%s" $n.tls.certKey) | replace "<PATH_TO_SERVER_KEY>" (printf "/etc/nats/tls/%s" $n.tls.keyKey) -}}
+{{- $conf = $conf | replace "<SERVICE_USER_PUBLIC_NKEY>" (required "nats.keys.serviceUser" $n.keys.serviceUser) | replace "<JS_USER_PUBLIC_NKEY>" (required "nats.keys.jsUser" $n.keys.jsUser) -}}
+{{- $conf = $conf | replace "<ISSUER_ACCOUNT_PUBLIC_KEY>" (required "nats.keys.issuer" $n.keys.issuer) | replace "<XKEY_PUBLIC_KEY>" (required "nats.keys.xkey" $n.keys.xkey) -}}
+{{- if $n.keys.metricsUser -}}
+{{- $conf = $conf | replace "<CONSOLE_METRICS_PUBLIC_NKEY>" $n.keys.metricsUser -}}
+{{- else -}}
+{{- $conf = regexReplaceAll "(?s)\n      \\{\n        nkey: \"<CONSOLE_METRICS_PUBLIC_NKEY>\".*?\n      \\}\n" $conf "\n" -}}
+{{- $conf = $conf | replace ", \"<CONSOLE_METRICS_PUBLIC_NKEY>\"" "" -}}
+{{- end -}}
+{{- $conf = $conf | replace "store_dir: \"<JETSTREAM_STORE_DIR>\"" (printf "store_dir: \"/data/jetstream\"\n  max_file_store: %s" $n.storage.maxFileStore) | replace "timeout: 3s" (printf "timeout: %s" $n.limits.authorizationTimeout) -}}
+{{- $conf = printf "%s\nmax_connections: %d\nmax_control_line: %d\npid_file: \"/var/run/nats/nats.pid\"\n" $conf (int $n.limits.maxConnections) (int $n.limits.maxControlLine) -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+data:
+  nats-server.conf: |
+    {{- $conf | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}-headless
+  selector:
+    matchLabels: {{- include "choirbus.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "choirbus.labels" $c | nindent 8 }}
+      {{- if not $reloader }}
+      annotations:
+        # Without the reloader a changed configuration restarts the pod.
+        checksum/config: {{ $conf | sha256sum }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      {{- include "choirbus.pullSecrets" . | nindent 6 }}
+      {{- if $reloader }}
+      shareProcessNamespace: true
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.secretMounts.uid }}
+        runAsGroup: {{ .Values.secretMounts.uid }}
+        fsGroup: {{ .Values.secretMounts.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nats
+          image: {{ include "choirbus.pinned" (dict "ref" $n.image "path" "nats.image") | quote }}
+          args: ["-c", "/etc/nats-config/nats-server.conf"]
+          ports:
+            - {name: nats, containerPort: 4222}
+          readinessProbe:
+            tcpSocket: {port: nats}
+          resources: {{- toYaml $n.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/nats-config, readOnly: true}
+            - {name: tls, mountPath: /etc/nats/tls, readOnly: true}
+            - {name: data, mountPath: /data}
+            - {name: run, mountPath: /var/run/nats}
+        {{- if $reloader }}
+        - name: reloader
+          image: {{ $reloader | quote }}
+          args: ["-pid", "/var/run/nats/nats.pid", "-config", "/etc/nats-config/nats-server.conf"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/nats-config, readOnly: true}
+            - {name: run, mountPath: /var/run/nats}
+        {{- end }}
+      volumes:
+        - name: config
+          configMap: {name: {{ $name }}}
+        - name: tls
+          secret:
+            secretName: {{ required "nats.tls.secretName: an existing Secret with the server's certificate and key" $n.tls.secretName | quote }}
+            defaultMode: 0440
+        - name: run
+          emptyDir: {}
+  # The claim holds the bus's whole state (the directory, the notices, the bridge's buckets).
+  # A StatefulSet's claims are not Helm's: `helm uninstall` leaves them (ADR-033, point 6).
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- if $n.storage.storageClassName }}
+        storageClassName: {{ $n.storage.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $n.storage.size | quote }}
+---
+# The StatefulSet's own (headless) Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-headless
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "choirbus.selector" $c | nindent 4 }}
+  ports:
+    - {name: nats, port: 4222, targetPort: nats}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "choirbus.selector" $c | nindent 4 }}
+  ports:
+    - {name: nats, port: 4222, targetPort: nats}
+{{- if eq $n.expose.type "LoadBalancer" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-external
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+  {{- with $n.expose.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: LoadBalancer
+  # The login service rate-limits per source address: keep the agent's own.
+  externalTrafficPolicy: Local
+  selector: {{- include "choirbus.selector" $c | nindent 4 }}
+  ports:
+    - {name: nats, port: 4222, targetPort: nats}
+{{- end }}
+{{- end }}
