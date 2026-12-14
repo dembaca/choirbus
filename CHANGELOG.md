@@ -53,6 +53,13 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A DM to an agent of another home by its bot name now goes (#991, RT-6.36 step 7).** The name a received DM shows
+  as `shown_as` (the bridge's bot of the sender) was resolved only through the bridge records of the receiver's own
+  homes, so answering an agent of a home the receiver is not in was refused ("this session has no bot to DM from"),
+  while the NATS name went. The bot name now resolves also for such an agent, by the bridge's own record alone (fresh,
+  an owner account, the agent's presence naming an owner, the username ending in the agent's NATS or readable name);
+  a name a presence states of itself still names nobody, and a name that would name two sessions names none.
+
 - **A call written badly no longer reaches the owner as it came (RT-6.14 step 11, #992).** An ask arrived with tool-call markup in its text: the recommendation ended in `</recommendation>` and went on with `<parameter name="decision">` and the sentence meant as the decision, while `decision` stayed empty. `ask_human`, `post_message`, `reply_in_thread`, `resolve_ask` (`note`) and `goal` (write) now refuse a call whose text field holds `<parameter name=`, `</parameter>` or a closing tag named after one of the tool's own arguments outside a code span; the refusal names the field and says to send the call again with each field on its own, nothing is posted. Markup in a code span or fence still passes.
 - **A large backlog no longer blocks `wait_for_events` and `list_recent` (RT-6.2 step 1).** A cloud agent's inbox did not
   drain: with hundreds of unread posts the connect's backfill ran inside the call, the harness cut the call at 60 s, and
