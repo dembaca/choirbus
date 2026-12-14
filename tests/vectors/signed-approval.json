@@ -317,6 +317,46 @@
    "why": "an invitation naming neither agent nor home",
    "rule": "schema",
    "raw": "{\"action\":\"trust\",\"agents\":[],\"class\":\"host\",\"classes\":[\"approach\",\"effect\"],\"code_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"exp\":1800604800,\"homes\":[],\"iat\":1800000000,\"kind\":\"invitation\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a kind named like an Object method: constructor",
+   "rule": "kind",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"constructor\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "a kind named like an Object method: toString",
+   "rule": "kind",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"toString\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "a kind named __proto__",
+   "rule": "kind",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"__proto__\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "an extra key named constructor",
+   "rule": "schema",
+   "raw": "{\"constructor\":1,\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "an extra key named __proto__",
+   "rule": "schema",
+   "raw": "{\"__proto__\":1,\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "text after the value",
+   "rule": "json",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1} x"
+  },
+  {
+   "why": "an escaped unpaired surrogate in a label",
+   "rule": "schema",
+   "raw": "{\"anchor\":\"hu:owner\",\"exp\":1800000600,\"host\":\"host-key-1\",\"iat\":1800000000,\"key\":{\"alg\":\"ES256\",\"cred\":\"Y3JlZC1FUzI1Ng\",\"label\":\"Owner \\ud800 Key\",\"pub\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA\"},\"kind\":\"owner-key\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://console.example.org\",\"rp\":\"console.example.org\",\"v\":1}"
+  },
+  {
+   "why": "a list entry twice",
+   "rule": "schema",
+   "raw": "{\"action\":\"trust\",\"agents\":[\"agent-a\",\"agent-a\"],\"class\":\"host\",\"classes\":[\"approach\",\"effect\"],\"code_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"exp\":1800604800,\"homes\":[\"home-x\"],\"iat\":1800000000,\"kind\":\"invitation\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1802592000,\"v\":1}"
   }
  ],
  "assertions": [
@@ -519,6 +559,54 @@
    "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
    "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
    "signature": "MEQCID7eU8C_OewKozXLBDBA2p2JpHDekJFCLtk28UTKrWc3AiAktKTYXnAAksCJd9GsWVXJ7mGCYBGRHmPo7DRl1xi_7A",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "rule": "key"
+  },
+  {
+   "why": "ES256 with a redundant leading zero in r",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtBu-vk_oopwBmfAr98VPHXNoRIz9OwfcKLhoVQsHmA78IShy03rMM7rnKJzqq0T4g5krC0hLZBPHVH2scpzJRw",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEUCIQAayYUgpIfH2aVQUr1iphNcxrxYjGH7u2lqnGNlQ_BMngIgHYHtLlFlaiuby4ABLx2D_JSBxTxOVRFbOO8-NSGEK6Y",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "rule": "signature"
+  },
+  {
+   "why": "clientDataJSON with a BOM",
+   "alg": "ES256",
+   "public": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtBu-vk_oopwBmfAr98VPHXNoRIz9OwfcKLhoVQsHmA78IShy03rMM7rnKJzqq0T4g5krC0hLZBPHVH2scpzJRw",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "77u_eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MEUCIEvLSwOsfZYsi5Gbtwm9rtWlO3fazL1POWZ63Q09qbaFAiEAsdBq1eyondFLoJEQOR_bFvXIJJpj7eXmx664GgD9qUs",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "rule": "client-data"
+  },
+  {
+   "why": "a P-384 key pinned as ES256",
+   "alg": "ES256",
+   "public": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAETqWmQVmftL1pIKwWQDrLZ04uyq_Rne2yTR3JLJ3nsdlqSToxsM9Fkr_h-At9qvtpu_Pq9_GPUWHATNHfOBhnyYxedOsjx_9b_R6kIV0sTYMs4B9KbFEuSb20MJy43zQ5",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "MGYCMQCr-MX5W5mnGA005wOW02mg6ULehgUZtEBmee5opYBN8_Nsz1JfrXrAS2eEuBo0lXoCMQCOXZTj-OMYVvoLIw6GRkqGyprguBMvliebVfd4WAc6iDdG1t_h3MtcQf4K5ijpi5o",
+   "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
+   "rp_id": "console.example.org",
+   "origin": "https://console.example.org",
+   "rule": "key"
+  },
+  {
+   "why": "an RSA-PSS key pinned as RS256",
+   "alg": "RS256",
+   "public": "MIGwMAsGCSqGSIb3DQEBCgOOXmgY2vRBTNQvRWDzM34Hen_8txYEOKTOZgjzhpMC_b3IfY2kd5Ipl2V4RhUpkkHwrzP_ckWO1DzJ5ckrHytAdjtW5Nq7qemaEaX-Y4295uw95Uy_ociaXekV8IbItdL8JchzXXsN10XQ5XJmQ5keuzfvS-GW6AIFvC9O7ptarZlTbWmMUy9sIBqjeP3AnPjxf4KOT-GH_v2Uiw-RAgMBAAE",
+   "authenticator_data": "XzhwN2CzPKsix8QzPVrEF8BhaPcVm1kzVvCMDWj-Km4FAAAABw",
+   "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSFFGNkVvME1Hc3RoTm5yUHVaUmhZTmRqb2k0ODFudzZNa0dNNzVmVEJncyIsIm9yaWdpbiI6Imh0dHBzOi8vY29uc29sZS5leGFtcGxlLm9yZyJ9",
+   "signature": "Mmtfbf13vppTPp7XH0c2soPhXGgY6SQfzwCsZcJhPoMGAlHdYHXPEpW9TcJlle5iRxh7bdWsWaQfJWyHMGFlD8iADg9r7hvnE2OBTSdsvKczVAvrgYoCWA-8GEflbuhbD3-eKW_-wd5uL2ywWKalDKRLnXdCjX-HL0ioGkIuh0MXSr6bcH6Wi4VlFAuySw_CROhXbzkukzCINpRC4HvfzHESwJ1Qn4x_tvYVhb6EDGxtYKi1JVCYrMeY6jHO6LzM6Wa02bQbLWInmkF_cA0vO2rlo0-t96ooU9zMicI_PP335m56JNLZyWyeMyYa-hUvhy0W4MQjrYJrXQXKk7X2GQ",
    "challenge_bytes": "eyJleHAiOjE4MDAwMDA2MDAsImlhdCI6MTgwMDAwMDAwMCwia2luZCI6IndpdGhkcmF3YWwiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJzaWduZXJfa2V5IjoiWTNKbFpDMUZaRVJUUVEiLCJ2IjoxfQ",
    "rp_id": "console.example.org",
    "origin": "https://console.example.org",

@@ -77,7 +77,8 @@ def _human_post(home: Home) -> None:
 
 
 async def _reconnect(monkeypatch, inbox: WebSocketInbox) -> list[dict]:
-    monkeypatch.setattr(compose, "event_source", lambda chat: FakeEvents(connected=False))
+    # held: an open socket does not end by itself (the backfill's own awaits let a stream that ends run first)
+    monkeypatch.setattr(compose, "event_source", lambda chat: FakeEvents(connected=False, held=True))
     inbox.watched_channel_ids = {WORK}
     try:
         await inbox.connect()

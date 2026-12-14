@@ -160,7 +160,7 @@ func run(log *slog.Logger) error {
 		// attestations of the agents (attests).
 		perm := &permission.Handler{Log: log, Homes: set, Accounts: accounts,
 			Bridge: client, Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix,
-			Presence: snapshot, Attest: attests}
+			PromptsPrefix: cfg.PromptsPrefix, Presence: snapshot, Attest: attests}
 		if cfg.AdminToken != "" {
 			perm.Users = mm.New(cfg.MMURL, cfg.AdminToken)
 		}
@@ -595,9 +595,9 @@ func homeSet(cfg config.Config, client *mm.Client) *homes.Set {
 		return client.ChannelIDByName(ctx, cfg.MMTeam, name)
 	}
 	if len(cfg.Homes) == 0 {
-		return homes.Directory(byName)
+		return homes.Directory(byName).WithOpen(client.ChannelOpen)
 	}
-	return homes.Pinned(cfg.Homes, byName)
+	return homes.Pinned(cfg.Homes, byName).WithOpen(client.ChannelOpen)
 }
 
 // homeKeeper carries out the directory's homes in Mattermost: with the admin
