@@ -139,7 +139,7 @@ func run(log *slog.Logger) error {
 	rw := wireRequests(ctx, requestDeps{cfg: cfg, log: log, nc: nc, kv: kv, set: set, client: client,
 		accounts: accounts, attests: attests, snapshot: snapshot, claims: claims, copies: copies,
 		bots: bots, p9: p9, wg: &wg})
-	h.requests = rw.rq
+	h.useRequests(rw.rq)
 	permissionDMs, fileCopies = rw.permissionDMs, rw.fileCopies
 	pr := &presence.Reader{Log: log, Deliver: cfg.Deliver + ".presence", Into: snapshot}
 	pr.Shown = p9.shownStore()

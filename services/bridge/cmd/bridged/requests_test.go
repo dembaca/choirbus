@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"sort"
 	"sync"
 	"testing"
@@ -128,4 +130,31 @@ func TestTheRequestWiringIsOffWithoutARequestPrefix(t *testing.T) {
 		t.Fatalf("wired without a request prefix: %+v", rw)
 	}
 	stop() // nothing was started, so nothing to wait for
+	// run hands the result to the probe: a scaffold that is off must leave the probe's interface nil,
+	// or /healthz panics reading the failure of a nil handler (ay2m's read of #1029)
+	h := &health{}
+	h.useRequests(rw.rq)
+	if h.requests != nil {
+		t.Fatal("a scaffold that is off made the probe's interface non-nil")
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if w.Code != http.StatusOK || w.Body.String() != "ok\n" {
+		t.Fatalf("/healthz with the scaffold off: %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestTheProbeNamesTheRequestScaffoldWhenItIsOn(t *testing.T) {
+	rw, stop := wired(t, lab(""), nil)
+	h := &health{}
+	h.useRequests(rw.rq)
+	if h.requests == nil {
+		t.Fatal("the probe does not know the request scaffold")
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("/healthz with the scaffold on: %d %q", w.Code, w.Body.String())
+	}
+	stop()
 }
