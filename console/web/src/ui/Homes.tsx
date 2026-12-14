@@ -275,6 +275,16 @@ export function StateChip({ home }: { home: HomeRecord }) {
   )
 }
 
+/** Why a home grants no agent a login, or null (RT-6.50 step 8, `directory.Grants`): halted or
+ * retired, or not public with no member; the owner is not counted either. A missing chat
+ * binding is not one (ADR-032: it only decides the Mattermost mirror). */
+export function noAgentsText(home: HomeRecord): string | null {
+  const state = stateOf(home)
+  if (state !== "active") return "carries no agents"
+  if (!home.public && (home.members ?? []).length === 0) return "no members: no agent can join, the owner's neither"
+  return null
+}
+
 /** "no agent yet", "1 agent", "n agents"; null where the console does not know (a person
  * outside the operators group reads no agents). */
 export function agentsText(count: number | undefined): string | null {
@@ -306,6 +316,7 @@ export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, onA
   const retired = stateOf(home) === "retired"
   const members = (home.members ?? []).map((m) => personName(names, m))
   const count = agentsText(agents)
+  const noAgents = noAgentsText(home)
   const a = home.agents
   return (
     <li className={`home-row${open ? " home-row--open" : ""}`} aria-label={`Home ${h}`}>
@@ -315,6 +326,7 @@ export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, onA
           {home.purpose && <span className="home-row__purpose">{home.purpose}</span>}
           <span className="home-row__sub">
             <StateChip home={home} />
+            {noAgents && <Chip kind="wait">{noAgents}</Chip>}
             {count && <span>{count}</span>}
             <span>members: {members.length > 0 ? members.join(", ") : "none"}</span>
             {home.offer && <span>offered to {personName(names, home.offer.to)}</span>}
