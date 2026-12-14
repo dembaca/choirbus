@@ -530,8 +530,9 @@ def test_keys_set_by_hand_win(monkeypatch, caplog, by_hand):
 
 def test_a_console_before_0_118_0_serves_the_old_labels_and_the_host_fills_the_new_names(store):
     """#815: the labels CB_MM_CHANNEL and CB_MM_PROJECT_CHANNEL of a console of 0.117.x fill the
-    host's CB_AGENT_LOBBY and CB_AGENT_HOMES; a value set by hand under either name wins; nothing
-    is applied under the old names; and they are no "other" value of their own."""
+    host's CB_AGENT_LOBBY and CB_AGENT_HOMES; nothing is applied under the old names; and they
+    are no "other" value of their own. A console of 0.122.0 serves them no more; a host still
+    reads them from an older one."""
     assert served.OLD_LABELS == ("CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL")
     assert not set(served.OLD_LABELS) & set(hostsettings.OTHERS)
     old = {k: v for k, v in ALL.items() if k not in ("CB_AGENT_LOBBY", "CB_AGENT_HOMES")}
@@ -542,9 +543,7 @@ def test_a_console_before_0_118_0_serves_the_old_labels_and_the_host_fills_the_n
     hostsettings._apply(old, env)
     assert env["CB_AGENT_LOBBY"] == "lobby" and env["CB_AGENT_HOMES"] == "web-app"
     assert "CB_MM_CHANNEL" not in env and "CB_MM_PROJECT_CHANNEL" not in env
-    by_hand = {"CB_MM_PROJECT_CHANNEL": "mine"}   # the old name, set by hand: still a value by hand
-    hostsettings._apply(old, by_hand)
-    assert by_hand["CB_MM_PROJECT_CHANNEL"] == "mine" and "CB_AGENT_HOMES" not in by_hand
+    # the old name set by hand never gets here: config.check refuses it at the start since 0.122.0
     both = {**old, "CB_AGENT_HOMES": "web-app"}   # a console of 0.118.0 serves both: no conflict
     env2: dict[str, str] = {}
     hostsettings._apply(both, env2)

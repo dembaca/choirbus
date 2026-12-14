@@ -57,10 +57,13 @@ PROVEN = {
         # name: the tags pass, only the digest moves; #1013 (0.121.0): the dead bot-token code left the
         # modules this walk reaches (attest.py's message too), no reader's behaviour: the tags pass again;
         # #1009 (0.122.0): `signedobj.encode` reads its mapping once (`_dump` split out of `canonical`),
-        # which this walk reaches through natsbus (`_plain` too reads a mapping's pairs once), no reader's behaviour: the tags pass again
-        "d9f94a38e3dd796244604086253d138538042c91b7289f0b1baefc3d1b47bbcf",
+        # which this walk reaches through natsbus (`_plain` too reads a mapping's pairs once), no reader's behaviour: the tags pass again;
+        # #1016 (0.122.0): config's #815 grace ended (REMOVED_SINCE keyed by the old name), which this
+        # walk reaches; no reader's behaviour: the tags pass again
+        "5c3e6162c075777b217497cc5d5d32dea8fe97d4ab9af562017f47900b00cfea",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
-        "7b145a7d2e66238782c03cee139664c6fb2e5846404380a48f5b473088ffe2d8",
+        # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
+        "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

@@ -5,6 +5,22 @@ before 0.5.0 are described in the git history.
 
 ## 0.122.0
 
+Needs: hosts at 0.118.0 or newer, CB_MM_PROJECT_CHANNEL and CB_MM_CHANNEL unset.
+
+### Breaking
+
+- **The old names of the home list and the lobby are refused (#1016, #815, RT-6.48 step 1):** their grace
+  release is over. 0.118.0 renamed them and 0.121.0 still read them with a notice. Now `CB_MM_PROJECT_CHANNEL`
+  and `CB_MM_CHANNEL` set alone refuse a host's start ("… is no longer read since 0.122.0; set `CB_AGENT_HOMES`
+  instead"), in the MCP server and the shell scripts. Beside an equal new name they pass, with a notice that they
+  can go. The console's `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` and `CB_CONSOLE_SERVE_MM_CHANNEL` refuse its start
+  the same way; set `CB_CONSOLE_SERVE_AGENT_HOMES` and `CB_CONSOLE_SERVE_AGENT_LOBBY`. The console no longer
+  serves the old labels `CB_MM_PROJECT_CHANNEL` and `CB_MM_CHANNEL` beside the new ones, so a host before 0.118.0
+  gets no home and no lobby from a console of 0.122.0. The settings fingerprint does not change, since it covers
+  neither label. A host still reads the old labels from a console before 0.122.0. The `MM_` spellings
+  (`MM_PROJECT_CHANNEL`, `MM_CHANNEL`) still name 0.106.0 in their refusal: `config.REMOVED_SINCE` and the shell's
+  `cb_env_removed_since` are now keyed by the old name.
+
 ### Fixed
 
 - **`signedobj.encode` reads its mapping once (0.122.0, MCP server, ADR-024, RT-6.52, #1009):** like the console's `encode` since 0.121.0 (#1008), it takes one snapshot of the object (each value once), checks that and writes that, so a mapping whose values change between two reads cannot be checked as one thing and signed as another. A test with such a mapping pins it. The bytes and the vectors are unchanged; a malformed object can now fail as `encoding` or `number` where it failed as `schema` before, which only the writer sees.
