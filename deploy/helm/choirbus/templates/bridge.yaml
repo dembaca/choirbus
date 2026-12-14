@@ -1,0 +1,135 @@
+{{- $c := dict "root" . "component" "bridge" -}}
+{{- $b := .Values.bridge -}}
+{{- $name := include "choirbus.name" $c -}}
+{{- $files := list
+      (dict "file" "nats.seed" "ref" $b.secrets.natsSeed "env" "CB_BRIDGE_NATS_SEED_FILE")
+      (dict "file" "mm.token" "ref" $b.secrets.mmToken "env" "CB_BRIDGE_MM_TOKEN_FILE") -}}
+{{- if $b.secrets.mmAdminToken }}
+{{- $files = append $files (dict "file" "mm-admin.token" "ref" $b.secrets.mmAdminToken "env" "CB_BRIDGE_MM_ADMIN_TOKEN_FILE") }}
+{{- end }}
+{{- if $b.secrets.signingKey }}
+{{- $files = append $files (dict "file" "signing.key" "ref" $b.secrets.signingKey "env" "CB_BRIDGE_SIGNING_KEY_FILE") }}
+{{- end }}
+{{- if $b.secrets.natsCa }}
+{{- $files = append $files (dict "file" "nats-ca.pem" "ref" $b.secrets.natsCa "env" "CB_BRIDGE_CA_FILE") }}
+{{- end }}
+{{- $env := dict
+      "CB_BRIDGE_LISTEN_ADDR" "0.0.0.0:8095"
+      "CB_BRIDGE_NATS_URL" (default (ternary (printf "tls://%s-nats:4222" .Release.Name) "" .Values.nats.bundled) $b.natsUrl | required "bridge.natsUrl: the NATS server (tls://...); the bundled NATS's service is the default")
+      "CB_BRIDGE_MM_URL" (required "bridge.mattermost.url" $b.mattermost.url)
+      "CB_BRIDGE_MM_TEAM" (required "bridge.mattermost.team" $b.mattermost.team) -}}
+{{- range $f := $files }}
+{{- $_ := set $env $f.env (printf "/run/choirbus/%s" $f.file) }}
+{{- end }}
+{{- range $k, $v := dict "CB_BRIDGE_MM_BOT_PREFIX" $b.mattermost.botPrefix "CB_BRIDGE_MM_BOT_KEEP" $b.mattermost.botKeep "CB_BRIDGE_HOMES" $b.homes "CB_BRIDGE_CONSOLE_URL" $b.consoleUrl "CB_BRIDGE_TRUSTED_PROXIES" $b.trustedProxies "CB_BRIDGE_RELEASE_VERSION" $b.release.version "CB_BRIDGE_RELEASE_WITHDRAWN" $b.release.withdrawn }}
+{{- if $v }}{{ $_ := set $env $k $v }}{{ end }}
+{{- end }}
+{{- if $b.release.signers }}
+{{- $_ := set $env "CB_BRIDGE_RELEASE_SIGNERS_FILE" "/etc/choirbus/release-signers" }}
+{{- end }}
+{{- $owned := list "CB_BRIDGE_LISTEN_ADDR" "CB_BRIDGE_NATS_URL" "CB_BRIDGE_MM_URL" "CB_BRIDGE_MM_TEAM" "CB_BRIDGE_NATS_SEED_FILE" "CB_BRIDGE_MM_TOKEN_FILE" "CB_BRIDGE_MM_ADMIN_TOKEN_FILE" "CB_BRIDGE_SIGNING_KEY_FILE" "CB_BRIDGE_CA_FILE" "CB_BRIDGE_MM_BOT_PREFIX" "CB_BRIDGE_MM_BOT_KEEP" "CB_BRIDGE_HOMES" "CB_BRIDGE_CONSOLE_URL" "CB_BRIDGE_TRUSTED_PROXIES" "CB_BRIDGE_RELEASE_VERSION" "CB_BRIDGE_RELEASE_WITHDRAWN" "CB_BRIDGE_RELEASE_SIGNERS_FILE" }}
+{{- include "choirbus.guardExtra" (dict "extra" $b.extraEnv "owned" $owned "path" "bridge") }}
+{{- range $k, $v := $b.extraEnv }}
+{{- $_ := set $env $k $v }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+automountServiceAccountToken: false
+{{- if $b.release.signers }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-release-signers
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+data:
+  release-signers: |
+    {{- $b.release.signers | nindent 4 }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+spec:
+  # One bridge: a second would carry every post twice (ADR-033, point 1).
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{- include "choirbus.selector" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "choirbus.labels" $c | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      {{- include "choirbus.pullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.secretMounts.uid }}
+        runAsGroup: {{ .Values.secretMounts.uid }}
+        fsGroup: {{ .Values.secretMounts.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: seeds
+          image: {{ include "choirbus.pinned" (dict "ref" (required "secretMounts.initImage: an image with a shell, pinned by digest" .Values.secretMounts.initImage) "path" "secretMounts.initImage") | quote }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              {{- include "choirbus.copyScript" $files | nindent 14 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: seeds-in, mountPath: /in, readOnly: true}
+            - {name: seeds, mountPath: /out}
+      containers:
+        - name: bridged
+          image: {{ include "choirbus.image" (dict "repository" $b.image.repository "digest" $b.image.digest "path" "bridge") | quote }}
+          env: {{- include "choirbus.env" $env | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 8095}
+          # No liveness probe: the bridge's /healthz answers 503 while any one home is stuck,
+          # and a restart would not mend it. Readiness only.
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          resources: {{- toYaml $b.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: seeds, mountPath: /run/choirbus, readOnly: true}
+            {{- if $b.release.signers }}
+            - {name: release-signers, mountPath: /etc/choirbus, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: seeds-in
+          projected:
+            defaultMode: 0440
+            sources: {{- include "choirbus.projectedSources" $files | nindent 14 }}
+        - name: seeds
+          emptyDir:
+            medium: Memory
+        {{- if $b.release.signers }}
+        - name: release-signers
+          configMap: {name: {{ $name }}-release-signers}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "choirbus.selector" $c | nindent 4 }}
+  ports:
+    - {name: http, port: 8095, targetPort: http}

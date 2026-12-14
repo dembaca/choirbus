@@ -28,3 +28,12 @@ nats:
     secretName: choirbus-nats-tls
   reloader:
     image: example.invalid/reloader@sha256:0000000000000000000000000000000000000000000000000000000000000002
+bridge:
+  image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000003"}
+  natsUrl: tls://nats.example.test:4222
+  mattermost:
+    url: https://chat.example.test
+    team: example-team
+  secrets:
+    natsSeed: {name: choirbus-bridge-keys, key: nats.seed}
+    mmToken: {name: choirbus-bridge-keys, key: mm.token}
