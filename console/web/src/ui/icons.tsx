@@ -22,6 +22,20 @@ export function CrownIcon({ size = 13, label }: { size?: number; label?: string 
   )
 }
 
+/** A guest's mark (an agent that visits a channel it does not call home): a doorframe with
+ * an arrow going in from the left. */
+export function GuestIcon({ size = 13, label }: { size?: number; label?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      {label && <title>{label}</title>}
+      <path d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5" />
+      <path d="M3 12h11M10 8l4 4-4 4" />
+    </svg>
+  )
+}
+
 export function SunIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"

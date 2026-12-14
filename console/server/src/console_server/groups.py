@@ -130,6 +130,37 @@ def _key(card: dict[str, Any], by: str) -> tuple[str, str]:
     return "all", "All agents"
 
 
+def _guests_by_home(cards: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """The agents of the scope that visit a channel beside their home, by channel: the
+    home grouping lists a guest under each guest channel too, after the channel's own agents
+    (``guests`` of a group), and never counts it there. A guest never holds the crown of
+    the channel it visits (RT-6.16), so a row is never both."""
+    out: dict[str, list[str]] = {}
+    for card in cards:
+        for channel in card.get("guests") or []:
+            out.setdefault(channel, []).append(card["name"])
+    return {ch: sorted(names) for ch, names in out.items()}
+
+
+def _group_rows(shown: list[dict[str, Any]], by: str, open_asks: list[dict[str, Any]],
+                tokens: Mapping[str, int | None], seen: Collection[str],
+                tokens_eq: Mapping[str, float | None]) -> list[dict[str, Any]]:
+    """One row per group of `by` over the cards in scope; grouped by home, each also names its
+    guests (``guests_by_home``), and a channel only visited is a group with no agent of its own."""
+    keyed: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+    for card in shown:
+        key, label = _key(card, by)
+        keyed.setdefault(key, (label, []))[1].append(card)
+    guests = _guests_by_home(shown) if by == "home" else {}
+    for channel in guests:
+        keyed.setdefault(channel, (channel, []))
+    return [{"key": key, "label": label,
+             "agents": sorted(c["name"] for c in members),
+             **({"guests": guests.get(key, [])} if by == "home" else {}),
+             **_numbers(members, open_asks, tokens, seen, tokens_eq)}
+            for key, (label, members) in keyed.items()]
+
+
 def scope_agents(scope: str, own: Collection[str],
                  own_or_trusted: Collection[str]) -> set[str] | None:
     """The agent names a scope lets through, or None for "everyone": one rule for the
@@ -156,15 +187,7 @@ def groups(cards: list[dict[str, Any]], asks: list[dict[str, Any]],
     tokens, tokens_eq = _token_maps(agent_rows)
     seen = set(own_or_trusted)
     shown = [c for c in cards if allowed is None or c["name"] in allowed]
-    keyed: dict[str, tuple[str, list[dict[str, Any]]]] = {}
-    for card in shown:
-        key, label = _key(card, by)
-        keyed.setdefault(key, (label, []))[1].append(card)
-    out = []
-    for key, (label, members) in keyed.items():
-        out.append({"key": key, "label": label,
-                    "agents": sorted(c["name"] for c in members),
-                    **_numbers(members, open_asks, tokens, seen, tokens_eq)})
+    out = _group_rows(shown, by, open_asks, tokens, seen, tokens_eq)
     if by == "status":
         out.sort(key=lambda g: STATUS_ORDER.index(g["key"]))
     else:
