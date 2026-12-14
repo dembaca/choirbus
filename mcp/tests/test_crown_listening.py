@@ -531,3 +531,20 @@ async def test_a_holder_whose_push_starts_a_turn_without_a_bus_tool_keeps_the_cr
     monkeypatch.setattr(life, "_sign", clock[0] - 3600)
     await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
     assert lease.crown_held(NAME_ME) and not life.silent_since(listening=True)
+
+
+async def test_an_idle_channel_session_states_listening_on_its_card_so_an_idle_holder_yields_to_it(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 5, RT-6.12, #1028: idle with its channel confirmed, a session's card states the
+    word its status text says (`listening`, 👂), not `idle`: it is reachable between turns, so a
+    💤 holder yields to it; without the channel the word stays `idle`."""
+    w = await _holder(monkeypatch)
+    assert lease.state_word(NAME_ME) == "listening"
+    channel.confirmed_file(NAME_ME).unlink()
+    assert lease.state_word(NAME_ME) == "idle"
+    # this holder 💤, agent-a's card 👂: agent-a is awake, the holder claims again
+    monkeypatch.setattr(w.fake, "card_of", lambda n: natsbus.PresenceCard(state="listening" if n == NAME_A else None),
+                        raising=False)
+    claims = len(w.fake.claimed_homes)
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert len(w.fake.claimed_homes) == claims + 1

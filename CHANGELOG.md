@@ -24,9 +24,11 @@ before 0.5.0 are described in the git history.
   the claim order through idle sessions, each posting its own `moved … : claim order` line and yielding again at the
   same beat (three lines within a minute on 2026-12-14). Now a holder yields only to a member that is awake (its
   presence card not 💤 `idle`, not silent) and keeps the crown while every other one is idle; a session the claims
-  pass through while it is itself not reachable tells no move, so the awake one posts the one line, from the old
-  holder, why `idle`. `who` answering "cannot be read now" over any claimant's missing or expired login record stays
-  as RT-6.38 step 1 says (#397).
+  pass through while it is itself not reachable tells no move, and no other session remembers it as a holder, so
+  the awake one posts the one line, from the old holder, why `idle`, and the old holder's event names the awake one.
+  A session started as a channel that is idle with its channel confirmed states `listening` on its presence card,
+  as its status text does (👂), not `idle`, so a 💤 holder still yields to it. A session that does not hold gets
+  its `crown_moved` event at its crown beat, not only at its next tick.
 
 ## 0.122.0
 

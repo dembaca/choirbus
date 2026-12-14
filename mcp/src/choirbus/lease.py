@@ -1657,6 +1657,19 @@ def _awake_peers(uid: str, view: CrownView, rows: list[dict[str, Any]], links: M
             and links.get(str(r["id"])) in view.candidates} - {view.me}
 
 
+def _holder_passing(uid: str, view: CrownView, rows: list[dict[str, Any]] | None,
+                    links: Mapping[str, str] | None) -> bool:
+    """As a non-holder sees it: the holder's row is not awake while another candidate is (this
+    session by its own state), so that holder yields at its next beat (#1028). It is no holder
+    to remember: the move is told from the one before it, by whoever ends up holding."""
+    if rows is None or links is None:
+        return False
+    awake = _awake_peers(uid, view, rows, links)
+    if view.me in view.candidates and _nats_reachable(rows, uid):
+        awake.add(view.me)
+    return view.holder not in awake and bool(awake - {view.holder})
+
+
 async def _nats_holder_checks(client: ChatPort, source: NatsSource, uid: str, name: str,
                               view: CrownView, rows: list[dict[str, Any]],
                               links: Mapping[str, str]) -> None:
@@ -1671,7 +1684,7 @@ async def _nats_holder_checks(client: ChatPort, source: NatsSource, uid: str, na
         if _awake_peers(uid, view, rows, links):
             _nats_yielded = True
             await _claim_again(source, name)
-            log.info("crown yielded: this holder is not reachable, another member stands (RT-6.38)")
+            log.info("crown yielded: this holder is not reachable, another member is awake (RT-6.38)")
             await _render(client)
     elif (any(c != view.me for c in view.candidates) and not _in_grace(uid)
           and await unreceipted(client, uid)):
@@ -1696,13 +1709,12 @@ async def nats_beat(client: ChatPort) -> None:
             if not session_file.key_ok(uid) or state.kind != "ok" or state.view is None or source is None:
                 return
             view = state.view
-            await _nats_moves(client, uid, view)  # ADR-007 amendment 2 point 2, before the hold resets
-            _nats_hold_track(view)
-            if not view.held:
-                return
             rows = _at_home(await _rows(client, await home_id(client), client.work_channel_name), client.work_channel_name)
             links = await _linked_owned(client, source, rows)
-            await _nats_holder_checks(client, source, uid, client.work_channel_name.lower(), view, rows, links)
+            await _nats_moves(client, uid, view, rows, links)  # ADR-007 amendment 2 point 2, before the hold resets
+            _nats_hold_track(view)
+            if view.held:  # a non-holder goes on to _tell_moves: its event comes at this beat
+                await _nats_holder_checks(client, source, uid, client.work_channel_name.lower(), view, rows, links)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — cosmetic, like the status
@@ -1969,12 +1981,10 @@ async def _nats_moves(client: ChatPort, uid: str, view: CrownView,
     if not view.holder or _handover_elsewhere(view):
         return  # none, or a handover to another one pending: the claims have not settled (#539)
     me = crownmove.Agent(view.me, view.me)
-    if not view.held:
-        holder = crownmove.Agent(view.holder, view.holder)
-        if crownmove.lost(view.me, holder):
-            _to_tell.append((False, False, me, holder, _why_mine(uid, view)))
-        return
     rows, links = await _home_rows(client, rows, links)
+    if not view.held:
+        _seen_elsewhere(uid, view, me, rows, links)
+        return
     if _passing_through(uid, view, rows, links):
         return
     # A take of its own, a handover naming it, a hand-back (handed_by: the holder's release named
@@ -1986,6 +1996,17 @@ async def _nats_moves(client: ChatPort, uid: str, view: CrownView,
     if rows is not None and links is not None:
         row = next((r for r in rows if links.get(str(r["id"])) == old.key or str(r["id"]) == old.key), None)
     _to_tell.append((True, True, old, me, _why_left(row, view, old.key)))
+
+
+def _seen_elsewhere(uid: str, view: CrownView, me: crownmove.Agent, rows: list[dict[str, Any]] | None,
+                    links: Mapping[str, str] | None) -> None:
+    """Another one holds (point 2): a move from this agent is told (its event only). An idle holder
+    the claims pass through is not remembered over the last one (#1028)."""
+    if crownmove.seen() is not None and _holder_passing(uid, view, rows, links):
+        return
+    holder = crownmove.Agent(view.holder, view.holder)
+    if crownmove.lost(view.me, holder):
+        _to_tell.append((False, False, me, holder, _why_mine(uid, view)))
 
 
 def _handover_elsewhere(view: CrownView) -> bool:
@@ -2421,6 +2442,8 @@ def state_word(uid: str) -> str | None:
     state, label = saved.get("STATE") or "", saved.get("LABEL", "")
     if state == "listening" and not (label.isdigit() and int(label) > time.time()):
         state = "idle"
+    if state == "idle" and channel.confirmed(uid):
+        state = "listening"  # 👂 as the status text says (RT-6.12): reachable between turns (#1028)
     return state if state in STATES and state != "offline" else None
 
 

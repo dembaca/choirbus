@@ -491,3 +491,41 @@ async def test_a_handover_taker_that_holds_is_the_holder_seen_last(monkeypatch: 
     await lease._nats_moves(None, "u" * 26, lease.CrownView(me=NAME_ME, holder=NAME_ME))  # type: ignore[arg-type]
     assert [old.key for _, _, old, _, _ in _to_tell] == [NAME_B]
     assert crownmove.came_from().key == NAME_B  # type: ignore[union-attr]
+
+
+async def test_the_awake_session_tells_one_move_from_the_holder_before_the_idle_ones(
+        w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1028, as the awake session sees it over beats: agent-b holds, goes 💤 and yields; agent-a,
+    💤 too, holds for a beat and yields; this one, awake, gains it. Agent-a is no holder to
+    remember (it was not awake while this one was), so the one line names agent-b, why idle."""
+    posts = _posts(monkeypatch, w.port)
+    await _three(w, {NAME_B: 5, NAME_A: 6, NAME_ME: 7})
+    await lease.set_status(w.port, "working")  # type: ignore[arg-type]
+    await w.tick()
+    assert w.view().holder == NAME_B  # type: ignore[union-attr]
+    _cards(monkeypatch, w, {NAME_A: "idle", NAME_B: "idle"})
+    w.fake.claims[HOME][NAME_B] = (20, w.fake.server_now)  # agent-b's self-yield
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert w.view().holder == NAME_A and told == [] and posts == []  # type: ignore[union-attr]
+    w.fake.claims[HOME][NAME_A] = (21, w.fake.server_now)  # agent-a's, at its next beat
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert [p["message"] for p in _moved(posts)] == [f"{CROWN} moved from {NAME_B} to {NAME_ME}: idle"]
+    assert [(e["to_me"], e["from"]) for e in told] == [(True, NAME_B)]
+
+
+async def test_the_old_holder_is_told_the_move_to_the_awake_one_not_to_the_idle_one_between(
+        w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1028, as the old holder sees it: 💤, it yields; agent-a, 💤, holds for a beat before agent-b,
+    awake, gains it. Its event names agent-b, the agent that holds, once."""
+    await _three(w, {NAME_ME: 5, NAME_A: 6, NAME_B: 7})
+    await w.tick()
+    assert lease.crown_held(NAME_ME)
+    _cards(monkeypatch, w, {NAME_A: "idle", NAME_B: "working"})
+    await lease.set_status(w.port, "idle")  # type: ignore[arg-type]
+    await lease.nats_beat(w.port)  # type: ignore[arg-type] — it yields
+    w.fake.claims[HOME][NAME_ME] = (20, w.fake.server_now)
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert w.view().holder == NAME_A and told == []  # type: ignore[union-attr]
+    w.fake.claims[HOME][NAME_A] = (21, w.fake.server_now)  # agent-a yields too
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert [(e["to_me"], e["from"], e["to"]) for e in told] == [(False, NAME_ME, NAME_B)]
