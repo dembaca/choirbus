@@ -9,7 +9,7 @@ import {
   stateClass, stateText, todayText, tokenCount, tokensToday,
   type ShownName,
 } from "./agents"
-import { CrownIcon, SearchIcon } from "./icons"
+import { CrownIcon, GuestIcon, SearchIcon } from "./icons"
 import "./AgentList.css"
 
 /** An empty value in the list: a dash, quieter than "n/a" in a dense table. */
@@ -104,7 +104,22 @@ export function foldPatch(prefs: Prefs, key: string, folded: boolean, searching:
 
 /** What the list shows of one group: its agents' cards in the group's order
  * (those the search holds), or none when the search holds none of them. */
-export interface Shown { group: Group; cards: AgentCard[]; folded: boolean }
+export interface Shown { group: Group; cards: AgentCard[]; guests: AgentCard[]; folded: boolean }
+
+/** The cards of the names that the search holds, in the names' order. */
+function cardsOf(names: string[] | undefined, byName: ReadonlyMap<string, AgentCard>, query: string): AgentCard[] {
+  return (names ?? []).flatMap((n) => byName.get(n) ?? []).filter((c) => matches(c, query))
+}
+
+/** A group that folds into the quiet row: in Everyone, nobody reachable, no open ask, no
+ * guest visiting (a channel only visited has none of its own, but not a quiet home), and no
+ * fold the operator set. */
+function isAsleep(group: Group, prefs: Prefs, searching: boolean): boolean {
+  return prefs.scope === "everyone" && !searching && group.reachable === 0
+    && group.asksOpen === 0 && (group.guests ?? []).length === 0
+    && (prefs.by === "home" || prefs.by === "repo" || prefs.by === "owner")
+    && prefs.folded[`${prefs.by}:${group.key}`] === undefined
+}
 
 /** Where each group ("g:<key>") and agent ("a:<name>") stands in the list shown. */
 export function rankOf(items: Shown[]): Map<string, number> {
@@ -195,16 +210,12 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
   let shown: Shown[] = []
   let quiet: Shown[] = []
   for (const group of answer?.groups ?? []) {
-    const members = group.agents.flatMap((n) => byName.get(n) ?? [])
-      .filter((c) => matches(c, query))
-    if (searching && members.length === 0) continue
-    const item: Shown = { group, cards: members,
+    const [members, visiting] = [group.agents, group.guests].map((names) => cardsOf(names, byName, query))
+    if (searching && members.length + visiting.length === 0) continue
+    const item: Shown = { group, cards: members, guests: visiting,
       // a search shows its hits: no group hides them
       folded: !searching && isFolded(prefs, group.key, group.asksForYou > 0) }
-    const asleep = prefs.scope === "everyone" && !searching && group.reachable === 0
-      && group.asksOpen === 0 && (prefs.by === "home" || prefs.by === "repo" || prefs.by === "owner")
-      && prefs.folded[`${prefs.by}:${group.key}`] === undefined
-    ;(asleep ? quiet : shown).push(item)
+    ;(isAsleep(group, prefs, searching) ? quiet : shown).push(item)
   }
   if (held) {
     shown = holdOrder(shown, held)
@@ -325,7 +336,7 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
   onFold: (folded: boolean) => void
   onOpenAgent: (card: AgentCard) => void
 }) {
-  const { group: g, cards, folded } = item
+  const { group: g, cards, guests, folded } = item
   const day = tokensToday(g.tokensEq, g.tokens, g.tokensEqRaw)
   const covered = g.tokensEq !== null ? g.tokensEqAgents : g.tokensAgents
   const tokenTitle = day === null
@@ -361,16 +372,28 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
               waits={waiting.has(card.name) || (card.asksForOperator ?? 0) > 0}
               panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
           ))}
+          {guests.map((card) => (
+            <AgentRow key={`guest:${card.name}`} card={card} by={by} stats={stats} guestOf={g.label}
+              waits={waiting.has(card.name) || (card.asksForOperator ?? 0) > 0}
+              panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
+          ))}
         </ul>
       )}
     </div>
   )
 }
 
+/** The mark beside a name: a guest row its door, else the coordinator its crown (a guest
+ * never holds the crown of the channel it visits, so never both). */
+function RowMark({ card, guest }: { card: AgentCard; guest: boolean }) {
+  if (guest) return <span className="guest"><GuestIcon label={`guest, home ${card.home || "none"}`} /></span>
+  return card.crown ? <span className="crown"><CrownIcon label="coordinator" /></span> : null
+}
+
 /** One agent: three columns of three lines (a fourth with the panel folded).
  * What the list is grouped by is not repeated in the row. A field the API does
  * not carry is left out, never invented. */
-function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen }: {
+function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen, guestOf }: {
   card: AgentCard
   by: GroupBy
   stats: ReadonlyMap<string, AgentStatsRow> | null
@@ -378,6 +401,8 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen }: {
   panelFolded: boolean
   selected: boolean
   onOpen: (card: AgentCard) => void
+  /** Set on a row shown as a guest under the channel of this label (home grouping). */
+  guestOf?: string
 }) {
   const state = stateClass(card.state)
   const name = agentName(card)
@@ -398,7 +423,7 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen }: {
           </button>
           <NameSub name={name} />
           {name.shared && <SharedMark />}
-          {card.crown && <span className="crown"><CrownIcon label="coordinator" /></span>}
+          <RowMark card={card} guest={guestOf !== undefined} />
           {waits && <span className="chip chip--for-me">waits on you</span>}
         </span>
         <span className="agents__model agents__clip" title={model}>{model}</span>

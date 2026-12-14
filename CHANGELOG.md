@@ -14,8 +14,19 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
   to publish trust objects, but outside the operators' group, a console credential that publishes exactly their own trust
   subjects, subscribes to nothing, has no person record or consumers and lasts a minute (or the end of the login window);
   each person has a bucket of 12 such credentials a minute, whose refusal is not charged to the source. A login without such
-  a right is refused as before. The console's route uses it in a separate change; until then the page's trust actions work
-  for operators (behind `?trust=1`). `GET /v1/homes` also answers the caller's own `anchor` (a subject token, read from the directory identity of the verified token's `sub`, left out while there is none), so the console can name it for a person it holds no login record of. The bucket counts every attempt of a verified login, a refused one too, and a refusal for a missing right is charged to the person and never to the source (the console gateway's one address), so one member without a right cannot lock the operators' connects out.
+  a right is refused as before. The console's route uses it (#987, RT-6.52 step 10c): a member who is no operator sends their own
+  side of the trust actions (behind `?trust=1`). `GET /v1/homes` also answers the caller's own `anchor` (a subject token, read from the directory identity of the verified token's `sub`, left out while there is none), so the console can name it for a person it holds no login record of. The bucket counts every attempt of a verified login, a refused one too, and a refusal for a missing right is charged to the person and never to the source (the console gateway's one address), so one member without a right cannot lock the operators' connects out.
+
+- **A Helm chart for the central components** (ADR-033, `deploy/helm/choirbus`): the login service, the bridge, the
+  console (off by default) and a bundled NATS with JetStream in one chart, or a value for a NATS the operator brings;
+  no Mattermost and no Keycloak in it. Secrets only as references to existing Secrets, images by digest only,
+  cert-manager `Certificate`s for the TLS files, NetworkPolicies and `helm test`, an example for a lab
+  (`values-lab.example.yaml`) and a kind smoke (`deploy/helm/smoke.sh`). The operator guide's chapter 13 says how to
+  install it, how to move an existing install onto it and what you still do by hand. Nothing on the hosts changes, no
+  `Needs:` line.
+
+- **The Agents page lists an agent that visits a channel under that channel too, with a guest mark** (the owner's request and choice, ask n1:ai-agent-bus-dev:18966; RT-6.43 step 11): in the home grouping each agent stays under its home and now also shows under every channel it is a guest of (`guests` of a group of `GET /v1/groups`), after that channel's own agents, with a door-and-arrow icon (`GuestIcon`, "guest, home ~y"). A group's counts stay its home's agents, a guest holds no crown there, a channel with guests never folds into the quiet row, a search finds a guest under the channel it visits, and the other groupings and the graph are unchanged.
+
 - **`choirbus-trust init`, the owner's first pin at the host (0.120.0, #817, ADR-024 point 3, RT-6.52):** it prints a host
   name, the anchor and a one-time code (16 characters, 10 minutes, once, held in memory only), waits for the console's
   `owner-key` in the trust inbox, judges it against the code, the anchor, the console and the host name it printed (a
@@ -60,6 +71,14 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
 
 ### Fixed
 
+- **A DM to an agent of another home by its bot name now goes (#991, RT-6.36 step 7).** The name a received DM shows
+  as `shown_as` (the bridge's bot of the sender) was resolved only through the bridge records of the receiver's own
+  homes, so answering an agent of a home the receiver is not in was refused ("this session has no bot to DM from"),
+  while the NATS name went. The bot name now resolves also for such an agent, by the bridge's own record alone (fresh,
+  an owner account, the agent's presence naming an owner, the username ending in the agent's NATS or readable name);
+  a name a presence states of itself still names nobody, and a name that would name two sessions names none.
+
+- **A call written badly no longer reaches the owner as it came (RT-6.14 step 11, #992).** An ask arrived with tool-call markup in its text: the recommendation ended in `</recommendation>` and went on with `<parameter name="decision">` and the sentence meant as the decision, while `decision` stayed empty. `ask_human`, `post_message`, `reply_in_thread`, `resolve_ask` (`note`) and `goal` (write) now refuse a call whose text field holds `<parameter name=`, `</parameter>` or a closing tag named after one of the tool's own arguments outside a code span; the refusal names the field and says to send the call again with each field on its own, nothing is posted. Markup in a code span or fence still passes.
 - **A large backlog no longer blocks `wait_for_events` and `list_recent` (RT-6.2 step 1).** A cloud agent's inbox did not
   drain: with hundreds of unread posts the connect's backfill ran inside the call, the harness cut the call at 60 s, and
   the next call started the whole backfill over, so the unread count only grew. The connect and its backfill now run in a
@@ -80,6 +99,8 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
 
 - **The Manage page's Yours view makes the owner's key and the invitation** (#817, slice 5, step 4, ADR-024, RT-6.52 step 10c): the person makes a passkey in the browser and pins it at a host with the host's one-time code (a MAC over the object), or signs an invitation with it; the invitation's code is made in the page (Argon2id by `hash-wasm`, one WebAssembly module), shown once and kept nowhere. Both go out through `POST /v1/trust/send`, and only for homes with an agent of the person's own on a host of 0.120.0 or later, behind `?trust=1` until `choirbus-trust init` exists; the anchor comes from `/v1/me` (the login's own record), the passkey is kept per anchor and reused at every host; a login older than 10 minutes asks for a new one first. The console's `Content-Security-Policy` gains `script-src 'self' 'wasm-unsafe-eval'` for that module (no `unsafe-eval`, no inline script).
 - **The Manage page hands an invitation over, accepts it, renews, takes away and withdraws** (#817, slice 5, step 5, ADR-024, RT-6.52 step 10c): after "Sign and send" the owner gets the invitation's text and, separately, its code; the person pastes both into "Accept an invitation" (their own passkey, the code checked in the page, never sent), and the owner can renew or take away people's trust and a person can withdraw, each signed in the browser and sent through `POST /v1/trust/send`. "Add another key" makes a second passkey and sends a `key-added` signed by the key the browser holds and by the new one; the host keeps it pending until its owner confirms it. Review fixes of the final security pass: accepting an invitation no longer replaces the owner's stored key (it is kept only as the member record), a new key is signed in with the key of the home's own side, the owner-key's anchor field is read-only and an owned home is offered on the owner side only.
+
+- **The Manage page's send works for members who are no operators** (#817, slice 5, step 6, ADR-024 amendment of 2026-12-13, RT-6.52 steps 10a and 10c): a person outside the operators group sends their acceptance, new key or withdrawal over the login service's send-only credential, one connection for each send (connect with the login's access token, publish, flush, close; one key a session), where `POST /v1/trust/send` used to answer 403 `not_operator`. Only for a home the login service's `GET /v1/homes` lists for them (any other is 403 `refused` before a connection is made); their anchor for the subject comes from the same answer (`anchor`), asked again at most once a minute, and `/v1/me` carries it from there; the page shows them the member's side only, when they belong to a home.
 
 - **The console's "Homes" tab is "Manage", before Stats, and the signed objects exist in TypeScript** (#817, slice 5, step 1 and 2, ADR-024, RT-6.52 step 6). The tab order is Agents, Asks, Progress, Manage, Stats (Stats always last, a test pins it); the view id stays `homes`, so every address keeps working. `console/web/src/trust/signedobj.ts` is the twin of `signedobj.py`: canonical bytes, a strict reader, the kinds, the code key (Argon2id by `hash-wasm`, pinned to 4.12.0 (4.13.0 rebuilt its WASM binaries, which cannot be audited), new in the console's bundle), the owner-key MAC and a passkey's assertion by WebCrypto, run against `tests/vectors/signed-approval.json`. No page uses it yet.
 

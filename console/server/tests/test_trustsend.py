@@ -194,17 +194,205 @@ async def test_a_person_may_send_twelve_a_minute(console, monkeypatch) -> None:
     assert len(reader.sent) == 12
 
 
-async def test_a_person_outside_the_operators_is_not_operator_before_any_other_check(
+class Sender:
+    """The send-only side of a session (`SendOnly`): what the route handed it."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, trustsend.Request, str]] = []
+        self.out = "sent"
+
+    async def send(self, access: str, req: trustsend.Request, anchor: str) -> str:
+        self.calls.append((access, req, anchor))
+        return self.out
+
+
+def outsider(console: Console, monkeypatch: pytest.MonkeyPatch, anchor: str | None = "hu-dion"
+             ) -> tuple[View, Sender]:
+    """A person outside the operators group: no reader, a sender, and the anchor the login service
+    answered (RT-6.52 step 10a)."""
+    view = View("presence")
+    sender = Sender()
+    view.sender = sender  # type: ignore[assignment]
+    view.sender_anchor = anchor
+    view.sender_homes = (frozenset({"dev"}), frozenset({"dev", "web"}))     # owns dev, member of dev and web
+    view.directory_read_at = time.monotonic()
+    person = auth.Operator(operator=False, username="dion", display="Dion", groups=(), sub="s-1",
+                           auth_time=time.time())
+    monkeypatch.setattr(console, "_operator", lambda headers: person)
+    monkeypatch.setattr(console, "_view", lambda token: view)
+
+    async def as_person(headers: dict[str, str]) -> tuple[auth.Operator, str]:
+        return person, "access-1"
+
+    monkeypatch.setattr(console, "_as_person", as_person)
+    return view, sender
+
+
+async def test_a_person_outside_the_operators_sends_with_their_own_connection_and_anchor(
         console, monkeypatch) -> None:
-    """403 `not_operator`, not 503: before the content type, the body and the rate bound, so
-    the twelve sends are not spent and nothing is published."""
-    _view, reader = wired(console, monkeypatch)
-    other = auth.Operator(operator=False, username="dion", display="Dion", groups=(), sub="s-1",
-                          auth_time=time.time())
-    monkeypatch.setattr(console, "_operator", lambda headers: other)
-    for _ in range(14):
-        assert await post(console, body(), ctype="text/plain") == (403, {"state": "not_operator"})
-    assert reader.sent == []
+    """RT-6.52 step 10a: no 403 `not_operator` any more; the login's access token and the anchor of
+    the login service's own answer go to the sender, never the browser's."""
+    _view, sender = outsider(console, monkeypatch)
+    assert await post(console, body(side="in")) == (200, {"sent": True})
+    ((access, req, anchor),) = sender.calls
+    assert (access, req.home, req.side, anchor) == ("access-1", "dev", "in", "hu-dion")
+    sender.out = "refused"
+    assert await post(console, body()) == (403, {"state": "refused"})
+    sender.out = "unavailable"
+    assert await post(console, body()) == (503, {"state": "unavailable"})
+
+
+async def test_a_person_outside_the_operators_without_an_anchor_sends_nothing(
+        console, monkeypatch) -> None:
+    _view, sender = outsider(console, monkeypatch, anchor=None)
+
+    async def none(view: View, access: str) -> None:
+        return None
+
+    monkeypatch.setattr(console, "_read_directory", none)
+    assert await post(console, body()) == (503, {"state": "unavailable"})
+    assert sender.calls == []
+
+
+async def test_the_other_checks_come_before_a_send_for_a_person_outside_the_operators(
+        console, monkeypatch) -> None:
+    _view, sender = outsider(console, monkeypatch)
+    assert (await post(console, body(), ctype="text/plain"))[0] == 415
+    assert (await post(console, body(), origin="https://evil.example"))[0] == 403
+    assert (await post(console, body(envelope="x" * 9000)))[0] == 413
+    for _ in range(12):
+        assert (await post(console, body()))[0] == 200
+    assert (await post(console, body()))[0] == 429
+    assert len(sender.calls) == 12
+
+
+def test_only_the_login_services_anchor_and_homes_are_kept_and_never_a_readers() -> None:
+    from console_server.homes import Answer
+
+    def kept(doc: Any, status: int = 200, reader: bool = False) -> View:
+        view = View("presence")
+        if reader:
+            view.reader = object()  # type: ignore[assignment]
+        Console._keep_directory(view, Answer(status, doc))
+        return view
+
+    ok = kept({"anchor": "first~last", "owned": [{"name": "dev"}], "member": [{"name": "web"}, {"x": 1}]})
+    assert ok.sender_anchor == "first~last" and ok.sender_homes == (frozenset({"dev"}), frozenset({"web"}))
+    for bad in ({}, {"anchor": ""}, {"anchor": "-"}, {"anchor": "A"}, {"anchor": "a.b"},
+                {"anchor": 1}, {"anchor": "x" * 65}):
+        assert kept(bad).sender_anchor is None
+    assert kept([]).sender_homes is None
+    # a refusal clears what an earlier 200 listed: the homes are the login service's current word only
+    view = kept({"anchor": "hu-dion", "owned": [{"name": "dev"}]})
+    Console._keep_directory(view, Answer(403, {"error": "no"}))
+    assert view.sender_homes is None and view.sender_anchor == "hu-dion"
+    assert kept({"anchor": "hu-dion"}, status=403).sender_anchor is None
+    assert kept({"anchor": "hu-dion"}, reader=True).sender_anchor is None
+
+
+async def test_a_send_for_a_home_not_listed_is_refused_before_any_connection(console, monkeypatch) -> None:
+    """The review of #985 and #987: a person with no right must not make the login service refuse (and charge)
+    the console's address: nothing is sent for a home the login service did not list, and the list is read
+    again at most once a minute before a home is called unknown."""
+    from console_server.homes import Answer
+    view, sender = outsider(console, monkeypatch)
+    asked: list[str] = []
+
+    class Directory:
+        async def list(self, access: str) -> Answer:
+            asked.append(access)
+            return Answer(200, {"anchor": "hu-dion", "owned": [{"name": "dev"}], "member": [{"name": "web"}, {"name": "new"}]})
+
+    console.directory = Directory()
+    assert await post(console, body(home="other")) == (403, {"state": "refused"})
+    assert await post(console, body(home="web", side="owner")) == (403, {"state": "refused"})   # member, not owner
+    assert sender.calls == [] and asked == []                                  # read a moment ago: not again
+    assert (await post(console, body(home="web", side="in")))[0] == 200        # a member home, the `in` side
+    assert (await post(console, body(home="dev", side="owner")))[0] == 200
+    view.directory_read_at = time.monotonic() - 61
+    assert (await post(console, body(home="new", side="in")))[0] == 200        # joined since: read again
+    assert asked == ["access-1"] and len(sender.calls) == 3
+    assert await post(console, body(home="other")) == (403, {"state": "refused"})
+    assert asked == ["access-1"]                                               # once a minute, not on each try
+    # the login service stops answering (or refuses): the homes it listed are gone, nothing is sent
+    class Down:
+        async def list(self, access: str) -> Answer:
+            from console_server import homes as h
+            raise h.Unreachable("down")
+
+    console.directory = Down()
+    view.directory_read_at = time.monotonic() - 61
+    assert await post(console, body(home="dev", side="owner")) == (503, {"state": "unavailable"})  # silence, not "no right"
+    assert view.sender_homes is None and len(sender.calls) == 3
+
+
+# --- SendOnly: one connection a send -----------------------------------------------------------
+
+class Conn:
+    def __init__(self, deny: bool = False) -> None:
+        self.published: list[tuple[str, bytes]] = []
+        self.is_closed = False
+        self.pending_data_size = 0
+        self.deny = deny
+        self.on_error: Any = None
+
+    async def publish(self, subject: str, payload: bytes = b"") -> None:
+        self.published.append((subject, payload))
+        if self.deny and self.on_error is not None:
+            self.on_error(f'nats: permissions violation for publish to "{subject}"')
+
+    async def flush(self, *a: Any, **k: Any) -> None:
+        return None
+
+    async def close(self) -> None:
+        self.is_closed = True
+
+
+def sender_with(outcomes: list[Any]) -> tuple[Any, list[Conn], list[str]]:
+    from console_server.nats_read import SendOnly
+    s = SendOnly(config.Settings(public_url=SITE, login_off=True, nats_url="nats://x:4"))
+    conns: list[Conn] = []
+    tokens: list[str] = []
+
+    async def dial(access: str, lost: Any) -> Conn:
+        tokens.append(access)
+        out = outcomes.pop(0)
+        if isinstance(out, Exception):
+            raise out
+        out.on_error = s._note_error
+        conns.append(out)
+        return out
+
+    s.dial = dial  # type: ignore[method-assign]
+    return s, conns, tokens
+
+
+async def test_a_send_connects_publishes_flushes_and_closes() -> None:
+    s, conns, tokens = sender_with([Conn(), Conn()])
+    req = decode(body(side="in"))
+    assert await s.send("tok-a", req, "first~last") == "sent"
+    assert await s.send("tok-b", req, "first~last") == "sent"
+    assert tokens == ["tok-a", "tok-b"]                      # the login's own token, a connection each
+    assert [c.published for c in conns] == [[("trust.in.dev.first~last", ENVELOPE.encode())]] * 2
+    assert all(c.is_closed for c in conns)
+
+
+async def test_a_refused_connect_or_publish_is_refused_and_a_dead_bus_unavailable() -> None:
+    req = decode(body())
+    s, _c, _t = sender_with([Exception("nats: 'Authorization Violation'")])
+    assert await s.send("t", req, "hu-dion") == "refused"        # the login service said no
+    s, conns, _t = sender_with([Conn(deny=True)])
+    assert await s.send("t", req, "hu-dion") == "refused" and conns[0].is_closed
+    s, _c, _t = sender_with([OSError("connection refused")])
+    assert await s.send("t", req, "hu-dion") == "unavailable"
+
+
+async def test_a_session_has_one_key_which_the_wipe_takes_away() -> None:
+    s, _c, _t = sender_with([Conn()])
+    other, _c2, _t2 = sender_with([])
+    assert s.public_key != other.public_key
+    s.wipe()
+    assert await s.send("t", decode(body()), "hu-dion") == "unavailable"
 
 
 async def test_a_full_8_kib_envelope_passes_the_real_server_and_one_above_is_413(
@@ -217,3 +405,47 @@ async def test_a_full_8_kib_envelope_passes_the_real_server_and_one_above_is_413
     assert (status, doc) == (200, {"sent": True}) and len(reader.sent[0].envelope) == 8192
     assert (await post(console, body(envelope="x" * 8193)))[0] == 413
     assert (await post(console, b" " * (trustsend.REQUEST_MAX + 1)))[0] == 413
+
+
+async def _answer(doc: Any) -> Any:
+    from console_server.homes import Answer
+    _asked.append(1)
+    return Answer(200, doc)
+
+
+_asked: list[int] = []
+
+
+async def test_me_learns_the_anchor_of_a_person_outside_the_operators_once(console) -> None:
+    """`/v1/me` for such a person asks the login service once per session; an operator's anchor is the
+    reader's, so nothing is asked for them."""
+    from console_server.homes import Answer
+    asked: list[str] = []
+
+    class Directory:
+        async def list(self, access: str) -> Answer:
+            asked.append(access)
+            return Answer(200, {"anchor": "first~last", "owned": []})
+
+    class Keys:
+        async def access(self) -> str:
+            return "access-1"
+
+    console.directory = Directory()
+    view = View("presence")
+    view.keys = Keys()
+    person = auth.Operator(operator=False, username="dion", display="Dion", groups=(), sub="s-1")
+    await console._learn_anchor_of(person, view)
+    await console._learn_anchor_of(person, view)
+    assert view.anchor() == "first~last" and asked == ["access-1"]
+    # a miss (no anchor yet) is asked again after a minute, not on every `/v1/me`
+    silent = View("presence")
+    silent.keys = Keys()
+    console.directory = type("D", (), {"list": staticmethod(lambda access: _answer({}))})()
+    await console._learn_anchor_of(person, silent)
+    await console._learn_anchor_of(person, silent)
+    assert silent.anchor() is None and len(_asked) == 1
+    other = View("presence")
+    other.keys = Keys()
+    await console._learn_anchor_of(auth.Operator(operator=True, username="a", display="A", groups=(), sub="s-2"), other)
+    assert other.anchor() is None and asked == ["access-1"]

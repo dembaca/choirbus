@@ -416,6 +416,7 @@ button, input, select { font: inherit; color: inherit; }
 .linkish:hover { text-decoration: underline; }
 
 .crown { display: inline-flex; color: var(--accent); }
+.guest { display: inline-flex; color: var(--muted, currentColor); }
 
 @media (max-width: 640px) {
   .stage { padding: 14px 16px 28px; }

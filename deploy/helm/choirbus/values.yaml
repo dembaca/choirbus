@@ -1,0 +1,66 @@
+# Values of the choirbus chart (ADR-033). No secret and no seed belongs in this file:
+# every secret is the name of an existing Secret and a key in it.
+
+# The one image with a shell that copies the seeds from their Secrets into an in-memory
+# directory the service owns, mode 0400 (ADR-033, point 4). Required, pinned by digest.
+secretMounts:
+  initImage: ""
+  uid: 65532
+
+# Pull secrets for the images (a new GHCR package starts private): [{name: ...}].
+imagePullSecrets: []
+
+# --- the login service (services/auth) ---------------------------------------------------
+# One replica, never a value: its locks live in the process (ADR-033, point 5).
+auth:
+  image:
+    repository: ghcr.io/dembaca/choirbus-auth
+    # The pack step of publish.yml replaces the marker with the digest of the image it built
+    # from the signed tag; a check fails if it is still here (ADR-033, point 9).
+    digest: "sha256:@@digest-of-auth@@"
+  resources: {}
+  logLevel: info
+
+  # CB_AUTH_NATS_URL (required) and CB_AUTH_ACCOUNT: the NATS server and the tenant account.
+  # The bundled NATS's account is BUS (its configuration is the example's).
+  natsUrl: ""
+  account: "BUS"
+  # An existing Secret holds a CA the server's certificate needs, if any: {name, key}.
+  natsCa: {}
+
+  keycloak:
+    issuer: ""
+    jwksUrl: ""
+    clientId: ""
+  # CB_AUTH_MEMBER_GROUP (required since 0.118.0): the Keycloak group of everyone who may use the bus.
+  memberGroup: ""
+  approverGroup: ""
+  directoryAdminGroup: ""
+  lobby: ""
+  # The bridge's public user nkey (CB_AUTH_BRIDGE_NKEY), required: a public key, not a secret.
+  # The bridge logs in only through the callout with it (since 0.115.0).
+  bridgeNkey: ""
+  # CB_AUTH_DIRECTORY_IMPORTED: false on a first install; the operator guide says when
+  # to switch it on (ADR-033, point 3).
+  directoryImported: false
+  # The console's path, only with the console: CB_AUTH_CONSOLE_CLIENT_ID, CB_AUTH_OPERATOR_GROUP.
+  consoleClientId: ""
+  operatorGroup: ""
+
+  # Seeds: an existing Secret and a key in it each (mode and owner are the init container's).
+  secrets:
+    natsSeed: {}
+    issuerSeed: {}
+    xkeySeed: {}
+    jsSeed: {}
+
+  # The directory's admin API (CB_AUTH_ADMIN_*): off unless enabled; it needs a certificate
+  # and key (an existing Secret) and the directory administrators' group.
+  admin:
+    enabled: false
+    port: 8443
+    tlsCert: {}
+    tlsKey: {}
+
+  # A setting the chart does not model. A name the chart owns is refused (ADR-033, point 10).
+  extraEnv: {}
