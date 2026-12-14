@@ -309,3 +309,12 @@ def test_the_release_rule_claims_the_tag_check_the_packages_and_their_publishing
     assert hits(rule, *changed) == sorted(changed)
     assert hits(rule, "scripts/doc-check.py", ".github/workflows/checks.yml") == []
     assert rule["docs"] == ["docs/arc42/09-architecture-decisions.md", "docs/operator-guide.md"]
+
+
+def test_the_helm_chart_rule_wants_the_operator_guide_or_the_deployment_view():
+    rule = rules()["Helm chart: the central components' deployment"]
+    changed = ("deploy/helm/choirbus/Chart.yaml", "deploy/helm/choirbus/templates/auth.yaml",
+               "tests/helm/test_chart.py")
+    assert hits(rule, *changed) == sorted(changed)
+    assert hits(rule, "services/auth/nats-server.example.conf", "docs/operator-guide.md") == []
+    assert rule["docs"] == ["docs/operator-guide.md", "docs/arc42/07-deployment-view.md"]

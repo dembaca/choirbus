@@ -1457,3 +1457,137 @@ signature check* above for the tag itself), the workflow's verify and pack jobs 
 the publish job waits for the owner's approval in the Actions tab. A re-run for a version
 npm already has ends at npm's refusal, which the job names as such: a version is
 published once and never replaced; a fix is a new version from a new signed tag.
+
+## 13. Installing with the Helm chart
+
+The Helm chart installs the login service, the bridge, the console and, by default, a NATS
+server with JetStream into one Kubernetes namespace. It is the supported way from 0.120.0
+([the decision (ADR-033)](arc42/09-architecture-decisions.md#adr-033-a-helm-chart-for-the-central-components));
+the hand-made way of chapters 2 to 8 stays as the description of what the chart renders.
+The chart installs neither Mattermost nor Keycloak: you give it their addresses, the
+realm, the clients and the groups (chapters 3 and 5). It lives in
+[`deploy/helm/choirbus`](../deploy/helm/choirbus) and is published as an OCI artifact,
+`ghcr.io/dembaca/charts/choirbus`, by the workflow that publishes the packages, from the
+owner's signed tag, with the three images it names by digest
+([publishing the packages](#publishing-the-packages-the-repositorys-owner)). Its version is
+the release's; a fix to the chart is a release.
+
+**Check what you install.** The chart's provenance proves which workflow built it, not
+that the owner's tag is the one built. Check the attestation
+(`gh attestation verify oci://ghcr.io/dembaca/charts/choirbus:<version> --owner dembaca`),
+and that the chart's revision annotation is the commit of a tag that `git verify-tag`
+accepts ([the version pin and its signature check](#the-version-pin-and-its-signature-check)).
+Install by digest, as you deploy the images.
+
+### Before the first install
+
+1. **Make the keys** as chapter 2 step 1 says: the login service's four seeds, the bridge's
+   key and, with the unattended metrics page, the console's metrics key. The chart
+   holds none of them.
+2. **Put each secret into a Secret of the namespace,** one key per file: the login service's
+   four seeds, the bridge's seed and its Mattermost token (and, with the agents' own bots,
+   the admin token), the bridge's signing key (chapter 6 step 3), your CA where a
+   certificate needs one, the NATS server's certificate and key (a `kubernetes.io/tls`
+   Secret), the admin API's certificate and key, and with the metrics page the metrics seed
+   and the scrape token. `values.yaml` takes only the Secret's name and the key: no seed, no
+   token and no password goes into a values file, and the chart creates no Secret with a
+   value.
+3. **Name an image with a shell** in `secretMounts.initImage`, pinned by digest. It copies
+   each secret into a memory-backed directory the service owns, mode 0400, because the
+   services refuse a file that is not their own (chapter 4); distroless images have no
+   shell. It is used for nothing else.
+4. **Fill in the values.** The required ones stop the render with a message naming them:
+
+| Value | Setting it becomes |
+|---|---|
+| `auth.natsUrl`, `auth.account` | `CB_AUTH_NATS_URL`, `CB_AUTH_ACCOUNT`; with the bundled NATS the URL defaults to its Service (`tls://<release>-nats:4222`: the server's certificate must name that host) and the account is `BUS` (another account stops the render) |
+| `auth.bridgeNkey` | `CB_AUTH_BRIDGE_NKEY`: the bridge's public key; the bridge logs in only through the callout with it |
+| `auth.keycloak.issuer`, `.jwksUrl`, `.clientId` | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` |
+| `auth.memberGroup` | `CB_AUTH_MEMBER_GROUP`, required since 0.118.0 |
+| `auth.secrets.natsSeed`, `.issuerSeed`, `.xkeySeed`, `.jsSeed` | the four seed files of chapter 4 |
+| `nats.keys.*`, `nats.tls.secretName` | the public keys and the certificate of the bundled server |
+| `nats.reloader.image` | an image with `nats-server-config-reloader`, pinned by digest; or `nats.reloader.enabled: false`, and the NATS pod restarts on every configuration change |
+| `imagePullSecrets` | Secrets to pull the images with (a new GHCR package starts private) |
+| `bridge.natsUrl`, `bridge.mattermost.url`, `.team`, `bridge.secrets.natsSeed`, `.mmToken` | `CB_BRIDGE_NATS_URL`, `CB_BRIDGE_MM_URL`, `CB_BRIDGE_MM_TEAM`, the seed and token files |
+| `console.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl` | the console's required settings (chapter 8), only with `console.enabled` |
+
+   Every other setting of chapters 4, 6 and 8 has a value of its own or goes into the
+   component's `extraEnv` map, which cannot set a name the chart owns. The chart's own
+   rendered names are all listed in [env-names](env-names.md), and a test keeps it so.
+   Leave `auth.directoryImported` false on a first install. An image digest that is still
+   the pack step's marker (`@@…@@`) stops the render: install the published chart, or set
+   `<service>.image.digest`.
+
+### What the chart does and does not do
+
+- **One instance each.** The login service and the bridge run as one replica with the
+  strategy `Recreate`, so a second never runs beside the old one; the replica count is not
+  a value. The login service's locks live in the process (chapter 1).
+- **The bundled NATS** is a StatefulSet with a volume claim, configured from a copy of
+  [`nats-server.example.conf`](../services/auth/nats-server.example.conf) (a test keeps the
+  copy equal to the example) with your public keys and limits (`nats.limits.*`,
+  `nats.storage.*`). The login service makes the streams and buckets itself. The console's
+  metrics user is left out of the configuration while `nats.keys.metricsUser` is empty.
+- **The volume is the bus's whole state:** the channel directory, the notices and the
+  bridge's buckets. `helm uninstall` leaves the claim. Back it up, since losing it with
+  `auth.directoryImported` true refuses every login.
+- **Reaching NATS from outside:** raw TLS on port 4222, never an HTTP Ingress. Set
+  `nats.expose.type` to `LoadBalancer`; the chart sets `externalTrafficPolicy: Local` so the
+  login service sees the agent's own address and not one shared bucket (chapter 2). The
+  optional WebSocket listener is not in the chart.
+- **The console's route:** with `console.ingress.enabled`, one host name sends
+  `/register/v1/` to the bridge and everything else to the console. The Ingress needs
+  `console.trustedProxies` and `bridge.trustedProxies` (the proxy's address); without them
+  the render stops, since every client would share one rate-limit bucket. The bridge links
+  the console from `console.publicUrl` unless `bridge.consoleUrl` says otherwise.
+- **The console's pin and metrics page.** The pin needs `console.pin.tag`, `.commit`,
+  `.tagObject` (the bytes of `git cat-file tag v<x.y.z>`) and `.releaseSigners` together;
+  without the tag object the console serves no pin. The unattended metrics page
+  (`console.metrics.seed` and `.token`) also needs `nats.keys.metricsUser` with the bundled
+  NATS, and sets `CB_AUTH_CONSOLE_METRICS` on the login service.
+- **Probes.** The bridge has a readiness probe only: its `/healthz` answers 503 while any one
+  home is stuck, and a restart would not mend it. The console's liveness is `/livez`.
+- **Not yet in the chart:** network rules by pod label, certificates by cert-manager, the
+  check after the install (`helm test`) and a CI job; the deployment view's network rules
+  stay yours until then.
+
+### What you still do by hand
+
+Almost nothing: from 0.120.0 the login service makes the bridge's two buckets and its
+`bridge_presence` consumer at its start, as it makes the other streams, so no temporary NATS
+administrator is needed for the bridge (the manual commands of
+[chapter 6 step 2](#6-the-bridge) are for a login service before 0.120.0 only). Do not
+pre-create those buckets yourself: the bridge refuses one with another shape. With a NATS of
+your own the login service's JetStream user needs the create and info rights for them, as
+`nats-server.example.conf` lists.
+
+What is left is the directory's import mark: a new installation has nothing to import. Switch
+`auth.directoryImported` to true once the login service has made its bucket, as chapter 7
+says.
+
+### Upgrading
+
+`helm upgrade` with the new chart version replaces the images and the settings together.
+The order of chapter 12 holds, and the chart keeps it where it can: a changed NATS
+configuration restarts the login service after it (a hash on its pod), the login service
+retries until the reloaded server is there, and the bundled server reloads its configuration
+without a restart when `nats.reloaderImage` is set (more than about 30 agents reconnecting at
+once trip the login service's per-source limit); without it the NATS pod restarts. A
+release whose `Needs:` line forbids upgrading together is installed in two steps: set
+the held service's `image.digest` (`auth.image.digest`, `bridge.image.digest` or
+`console.image.digest`) to the old image's digest, upgrade, then clear it. Read the old digest
+from the previous release's chart:
+`helm show values oci://ghcr.io/dembaca/charts/choirbus --version <old version>`.
+The CHANGELOG carries no digest.
+
+### Bring your own NATS
+
+`nats.bundled: false` renders no NATS. The server must be **dedicated to the bus**: in the
+example's configuration the auth callout covers the whole server, so every client not in
+`auth_users` goes to the login service. NATS's operator and JWT mode is not supported. Set
+up what the example holds (chapter 2): JetStream on for the tenant account and its limits;
+the `AUTH` account; `auth_callout` with its issuer, the callout user and the curve key; the
+full `auth_users` list and every static user with its permission block, copied exactly; TLS
+with `handshake_first`; `authorization.timeout` above `CB_AUTH_REQUEST_TIMEOUT`; and the
+bridge's buckets and consumers. The login service cannot answer the callout before it is
+installed, so the check that the callout works comes after the install.
