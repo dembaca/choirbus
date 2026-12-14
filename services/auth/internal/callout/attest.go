@@ -126,7 +126,7 @@ func (s *Service) trustIndexHook() TrustIndex {
 func (s *Service) indexTrust(ctx context.Context, ix TrustIndex, a Attestation, channels []string) error {
 	// The home as attested (granted in this credential, RT-6.41): only it
 	// takes the console's answers to this agent's asks (TrustHomes).
-	r := directory.AgentTrust{Agent: a.Agent, Owner: a.Owner.Anchor, Trusted: []string{}, Home: a.Home, Exp: a.Exp, Iat: a.Iat}
+	r := directory.AgentTrust{Agent: a.Agent, Owner: a.Owner.Anchor, Trusted: []string{}, Home: a.Home, Exp: a.Exp, Iat: a.Iat, Alias: a.Alias}
 	for _, t := range a.Trusted {
 		if t.Anchor != "" {
 			r.Trusted = append(r.Trusted, t.Anchor)

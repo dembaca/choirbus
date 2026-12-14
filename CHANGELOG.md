@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.121.0
+
+### Added
+
+- **A member's Homes page shows her agents by their readable name (0.121.0, login service and console, RT-6.50 step 4, RT-6.43 step 3):** `GET /v1/my-agents` adds `alias` to each row, the readable name the agent's credential attests (ADR-018; the credential's own name is a hash on NATS). The trust index record gets the same optional key at each credential issue. The console passes `alias` on when it is of the alias's form and the page shows it as the row's name with the credential's name beside it; with none it shows the name alone as before. A record written before this version has no alias until the agent's next login, so right after the rollout the list shows names only. Older readers ignore the new key (only the login service reads the record), so there is no `Needs:`.
+
 ## 0.120.0
 
 Needs: the login service 0.120.0 with its nats trust rights before the hosts on 0.120.0 that pin keys.

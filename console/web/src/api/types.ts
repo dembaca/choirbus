@@ -133,10 +133,13 @@ export interface MemberHome {
 }
 
 /** One of her own agents that holds a credential now, `GET /v1/my-agents` (#927): the name
- * of its credential, its home and when that credential was issued (Unix seconds, 0 when
+ * of its credential, its readable name, its home and when that credential was issued (Unix seconds, 0 when
  * unknown): the last credential, not activity. */
 export interface MyAgent {
   name: string
+  /** Its readable name (0.121.0): the credential's name is a hash on NATS. Absent when the
+   * login service sends none (an older one, or a record from before the agent's next credential). */
+  alias?: string
   home: string
   last_login: number
 }
