@@ -393,6 +393,21 @@ def test_the_two_reports_are_stats_reports_numbers() -> None:
     assert A not in json.dumps(book.reports()) and B not in json.dumps(book.reports())
 
 
+def test_the_asks_report_carries_the_wait_time_histogram_and_old_lines_say_n_a() -> None:
+    """RT-6.43 step 8: one field per wait bucket from the lines that carry `ask_waits`; a line
+    before them leaves every bucket n/a (None), never zero; buckets of several lines add up."""
+    labels = [f"answered in {w}" for w in stats.ASK_WAIT_LABELS]
+    assert labels[0] == "answered in under 1 min" and labels[-1] == "answered in over 4 h"
+    old = book_with((A, LINE, NOW - 600)).reports("7d")[2]
+    assert [fields(old)[k] for k in labels] == [None] * 6  # n/a, not 0
+    new = LINE | {"ask_waits": [1, 0, 1, 0, 0, 0]}
+    one = book_with((A, new, NOW - 600)).reports("7d")[2]
+    assert [fields(one)[k] for k in labels] == [1, 0, 1, 0, 0, 0]
+    two = book_with((A, new, NOW - 600), (agent_name("erin", NKEY), new | {"sid": "4f9a1c2b7d4e"}, NOW - 500))
+    assert [fields(two.reports("7d")[2])[k] for k in labels] == [2, 0, 2, 0, 0, 0]
+    assert all(f["unit"] == "count" for f in one["fields"] if f["label"] in labels)
+
+
 def test_the_traffic_report_is_stats_reports_numbers() -> None:
     """RT-6.9 step 3, RT-6.43 step 8: the bus traffic by category over 7 days equals what
     stats.report() gives on the same strictly decoded lines; a line without the counts (an

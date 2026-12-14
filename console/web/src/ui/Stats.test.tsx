@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ActivityBar } from "../api/types"
 import { mockApi } from "../api/mock"
+import { WaitHistogram } from "./WaitHistogram"
 import { ActivityChart, AsksCard, Cards, RANGES, ShareCard, Stats, TokensCard, TrafficCard, barLabel } from "./Stats"
 
 const groups = [{ id: "working", label: "working on it" }, { id: "finished", label: "finished something" },
@@ -112,6 +113,41 @@ describe("Stats (#284)", () => {
     expect(html).not.toMatch(/<td[^>]*>0/)
     const held = await mockApi().stats("7d")
     expect(held.find((r) => r.id === "asks-before")!.unavailable).toBeUndefined()
+  })
+
+  it("asks card: the wait-time histogram, one bar per bucket with its counts in the label (RT-6.43)", async () => {
+    const reports = await mockApi().stats("7d")
+    const html = renderToStaticMarkup(<AsksCard now={reports.find((x) => x.id === "asks")!}
+      before={reports.find((x) => x.id === "asks-before")} />)
+    expect(html).toContain("How long people took to answer")
+    for (const b of ["under 1 min", "1-5 min", "5-15 min", "15-60 min", "1-4 h", "over 4 h", "still open"]) {
+      expect(html).toContain(`<span class="stats-bars__label">${b}</span>`)
+    }
+    expect(html).toContain('aria-label="1-5 min: 6, the range before: 5"')
+    expect(html).toContain('aria-label="over 4 h: 0, the range before: 0"')
+    expect(html).toContain("stats-bars__fill--before")
+    expect(html).toContain("The muted bar is the range before.")
+    // the widest bar (6 in 1-5 min) fills the track, a smaller one is relative to it
+    expect(html).toContain("width:100%")
+    expect(html).toContain("width:50%")
+  })
+
+  it("wait histogram: n/a, never 0, when the lines carry no wait times; no muted bar without a range before", async () => {
+    const reports = await mockApi().stats("7d")
+    const now = reports.find((x) => x.id === "asks")!
+    const na = { ...now, fields: now.fields.map((f) => f.label.startsWith("answered in ") ? { ...f, value: null } : f) }
+    const html = renderToStaticMarkup(<WaitHistogram now={na} />)
+    expect(html).toContain("n/a: the agents&#x27; lines in this range carry no wait times yet")
+    expect(html).not.toContain("stats-bars__fill")
+    const one = renderToStaticMarkup(<WaitHistogram now={now} />)
+    expect(one).not.toContain("stats-bars__fill--before")
+    expect(one).not.toContain("range before")
+    const noBuckets = renderToStaticMarkup(<WaitHistogram now={{ ...now, fields: [] }} />)
+    expect(noBuckets).toBe("")
+    // the range before not held: its bars are left out, n/a is no 0
+    const held = reports.find((x) => x.id === "asks-before")!
+    const gone = renderToStaticMarkup(<WaitHistogram now={now} before={{ ...held, unavailable: "not held" }} />)
+    expect(gone).not.toContain("stats-bars__fill--before")
   })
 
   it("traffic card: bars relative to the largest with thousands separators, n/a where missing", async () => {

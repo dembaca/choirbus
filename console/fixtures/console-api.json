@@ -826,6 +826,36 @@
         "value": null
       },
       {
+        "label": "answered in under 1 min",
+        "unit": "count",
+        "value": null
+      },
+      {
+        "label": "answered in 1-5 min",
+        "unit": "count",
+        "value": null
+      },
+      {
+        "label": "answered in 5-15 min",
+        "unit": "count",
+        "value": null
+      },
+      {
+        "label": "answered in 15-60 min",
+        "unit": "count",
+        "value": null
+      },
+      {
+        "label": "answered in 1-4 h",
+        "unit": "count",
+        "value": null
+      },
+      {
+        "label": "answered in over 4 h",
+        "unit": "count",
+        "value": null
+      },
+      {
         "label": "age of the oldest line",
         "unit": "s",
         "value": null

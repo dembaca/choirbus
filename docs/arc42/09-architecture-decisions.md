@@ -4075,6 +4075,7 @@ The console is the operators' view of the bus itself.
    | Requests the bus caused per hour, fixed tokens per request | `tok.bus_req`, `tok.req`, `tok.fixed`, `min` | 7 d | small multiples per version | — | 2 |
    | Turns: share the bus started, mean and longest | `turns`, `bus_turns`, `turns_timed`, `turn_sec`, `turn_max_sec` | 24 h, 7 d | bars per harness | — | 2 |
    | Asks: per hour, share answered, mean and longest wait, waiting share | `asks`, `asks_answered`, `ask_wait_sec`, `ask_wait_max_sec`, `asks_open`, `ask_open_sec`, `min` | 24 h, 7 d | numbers, bars per day | — | 1 |
+   | Asks: how long people took to answer (added in 0.120.1, RT-6.43 step 8) | `ask_waits` (six buckets), `asks_open` | every range | a histogram, the range before as a muted second bar, one bar for the asks still open | — | 2 |
    | Settled without a human | `bus_turns_agent`, `bus_turns_human`, `asks_crown`, `asks_crown_answered`, `asks_human`, `tasks_agent_only`, `tasks_with_human`, `human_posts_trusted`, `human_posts_other`, `human_answers` | 7 d | stacked bars per role | — | 2 |
    | Saved waiting | `asks_idle`, `saved_n`, `saved_sec`, `saved_max_sec`, `saved_open_n`, `saved_open_sec` | 7 d | numbers, bars | — | 2 |
    | Coordinator and worker parts | `crown_sec` against `min` | 7 d | stacked bars | — | 2 |
