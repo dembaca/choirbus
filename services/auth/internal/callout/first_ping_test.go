@@ -21,8 +21,9 @@ import (
 // bound on CB_AUTH_REQUEST_TIMEOUT) plus the time it has to send its answer
 // (answerMargin). A client that sends CONNECT and no PING must see nothing in that
 // window, and the PING after it. The callout's static user skips the callout, so the
-// window measures the server's timer alone. Load only delays the server's timer, so
-// a slow machine cannot turn this red; a nats-server that pings sooner does.
+// window measures the server's timer alone. The window starts before the CONNECT is
+// written and load only delays the server's timer, so a slow machine cannot turn this
+// red; a nats-server that pings sooner does.
 func TestTheShippedServerPingsNoSoonerThanTheLongestLogin(t *testing.T) {
 	opts, k := exampleConfig(t)
 	opts.Host, opts.Port = "127.0.0.1", -1
@@ -66,11 +67,15 @@ func TestTheShippedServerPingsNoSoonerThanTheLongestLogin(t *testing.T) {
 	}
 	connect, _ := json.Marshal(map[string]any{"nkey": k.svcPub, "sig": base64.RawURLEncoding.EncodeToString(sig),
 		"verbose": false, "pedantic": false, "protocol": 1})
+	// The window starts before the CONNECT goes out: the server arms its timer only
+	// once it has the CONNECT, so a test goroutine held up here ends the window early,
+	// never late.
+	start := time.Now()
 	if _, err := conn.Write([]byte("CONNECT " + string(connect) + "\r\n")); err != nil {
 		t.Fatal(err)
 	}
 	window := MaxRequestTimeout + answerMargin
-	_ = conn.SetReadDeadline(time.Now().Add(window))
+	_ = conn.SetReadDeadline(start.Add(window))
 	switch line, err := r.ReadString('\n'); {
 	case err == nil:
 		t.Fatalf("the server sent %q within %s of the CONNECT: a login of up to %s would fail in nats.go",
