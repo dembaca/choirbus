@@ -5684,7 +5684,8 @@ an ask's thread (ADR-031 point 8). Points 1 to 9 of the decision, the answer to 
 
 1. **Who reads which threads.**
    - An operator only (RT-6.43 step 1): no one else holds a NATS credential of the
-     person path (RT-6.43 step 2).
+     person path that reads (RT-6.43 step 2); the send-only credential of RT-6.52 step 10a
+     reads nothing.
    - Only in a channel of `directory.Persons.Visible` for that person, read anew at every
      thread read, not only at the credential's renewal, so a trust record that ends or a
      membership that goes closes the read at once.
@@ -8221,6 +8222,28 @@ built.
      a second display helps, which ADR-022 puts later.
    - **Section 8.2 changes with the build, not before:** this ADR changes no
      code. RISK-15 names now what pinning will close and what it leaves.
+
+**Amendment 2026-12-13 (decided by dembaca, ask n1:ai-agent-bus-dev:17824): a send-only
+credential for members who are no operators.** The carrier (point 8) was open only to a
+console login that holds an operator's credential, so the invited person, who is
+usually no operator, could not send an acceptance. Now a member of the bus who is
+no operator and has a right to publish trust objects (the homes of their own
+agents, the homes they are a member of, from a fresh login) gets a **send-only
+credential**: it may publish exactly the person's own trust subjects of point 8, **subscribes to
+nothing** (no reply inbox, so a core publish and no JetStream acknowledgement), has no person
+record and no consumers, carries a tag of its own, and ends with the login window
+(a minute at most: one connection for one send). The checks before it are the operator path's.
+A login with no such right stays refused as before. Each person has a bucket of their own for
+these credentials, checked before anything is written (12 a minute, a burst of 6) beside the
+callout's limit per source; its refusal is not charged to the source, so one person cannot
+lock the other logins out of the console gateway's address. What it changes
+in this ADR's model: nothing at the host (a host judges objects by its pins and by its
+code, whoever carried them) and one thing at the login service, a second kind of
+console credential that can send and cannot read. What it adds to the risks: a member
+can fill their own subject (bounded by the stream's limits, point 8), as an operator can,
+and **the stream's shared total is now open to every member with such a right**, not only to
+operators: the members together can push out an owner's removal that an absent host has
+not read yet (point 8). The stream's size and its 75 % warning are the bound (RISK-15).
 
 **What Design 4c and the build take from this (named, not designed):**
 

@@ -9,6 +9,14 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
 
 ### Added
 
+- **A send-only credential for members who are no operators (0.120.0, #817, ADR-024 amendment of 2026-12-13, decided by
+  dembaca, ask n1:ai-agent-bus-dev:17824, RT-6.52 step 10a):** the login service gives a member of the bus with a right
+  to publish trust objects, but outside the operators' group, a console credential that publishes exactly their own trust
+  subjects, subscribes to nothing, has no person record or consumers and lasts a minute (or the end of the login window);
+  each person has a bucket of 12 such credentials a minute, whose refusal is not charged to the source. A login without such
+  a right is refused as before. The console's route uses it (#987, RT-6.52 step 10c): a member who is no operator sends their own
+  side of the trust actions (behind `?trust=1`). `GET /v1/homes` also answers the caller's own `anchor` (a subject token, read from the directory identity of the verified token's `sub`, left out while there is none), so the console can name it for a person it holds no login record of. The bucket counts every attempt of a verified login, a refused one too, and a refusal for a missing right is charged to the person and never to the source (the console gateway's one address), so one member without a right cannot lock the operators' connects out.
+
 - **A Helm chart for the central components** (ADR-033, `deploy/helm/choirbus`): the login service, the bridge, the
   console (off by default) and a bundled NATS with JetStream in one chart, or a value for a NATS the operator brings;
   no Mattermost and no Keycloak in it. Secrets only as references to existing Secrets, images by digest only,
@@ -16,8 +24,6 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
   (`values-lab.example.yaml`) and a kind smoke (`deploy/helm/smoke.sh`). The operator guide's chapter 13 says how to
   install it, how to move an existing install onto it and what you still do by hand. Nothing on the hosts changes, no
   `Needs:` line.
-
-
 
 - **The Agents page lists an agent that visits a channel under that channel too, with a guest mark** (the owner's request and choice, ask n1:ai-agent-bus-dev:18966; RT-6.43 step 11): in the home grouping each agent stays under its home and now also shows under every channel it is a guest of (`guests` of a group of `GET /v1/groups`), after that channel's own agents, with a door-and-arrow icon (`GuestIcon`, "guest, home ~y"). A group's counts stay its home's agents, a guest holds no crown there, a channel with guests never folds into the quiet row, a search finds a guest under the channel it visits, and the other groupings and the graph are unchanged.
 
