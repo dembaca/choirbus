@@ -20,21 +20,26 @@ export function WaitHistogram({ now, before }: { now: Report; before?: Report })
   const rows = buckets.map((f) => ({
     label: f.label.slice(WAIT_PREFIX.length), v: f.value, b: field(before, f.label),
   }))
-  const open = { label: "still open", v: field(now, "still open at the part's end"), b: field(before, "still open at the part's end") }
+  const open = { label: "still open at the part's end", v: field(now, "still open at the part's end"), b: field(before, "still open at the part's end") }
   const max = Math.max(0, ...[...rows, open].flatMap((r) => [r.v ?? 0, r.b ?? 0]))
   const w = (n: number | null) => n === null || max === 0 ? 0 : (n / max) * 100
   const none = rows.every((r) => r.v === null)
+  const shownBefore = !!before && !before.unavailable
+  const beforeBars = shownBefore && rows.some((r) => r.b !== null)
+  const answered = field(now, "answered")
+  const held = field(now, "answered with a wait time")
+  const partial = answered !== null && held !== null && held < answered
   const bar = (r: { label: string; v: number | null; b: number | null }) => (
     <Fragment key={r.label}>
       <span className="stats-bars__label">{r.label}</span>
       <span className="stats-bars__track stats-bars__track--double" role="img"
         aria-label={r.v === null ? `${r.label}: n/a`
-          : `${r.label}: ${count(r.v)}${before && !before.unavailable ? `, the range before: ${count(r.b)}` : ""}`}>
+          : `${r.label}: ${count(r.v)}${beforeBars ? `, the range before: ${count(r.b)}` : ""}`}>
         {r.v !== null && <span className="stats-bars__fill stats-bars__fill--traffic" style={{ width: `${w(r.v)}%` }} />}
-        {before && !before.unavailable && r.b !== null
+        {beforeBars && r.b !== null
           && <span className="stats-bars__fill stats-bars__fill--before" style={{ width: `${w(r.b)}%` }} />}
       </span>
-      <span className="stats-bars__value">{count(r.v)}</span>
+      <span className="stats-bars__value" aria-hidden="true">{count(r.v)}</span>
     </Fragment>
   )
   return (
@@ -46,7 +51,9 @@ export function WaitHistogram({ now, before }: { now: Report; before?: Report })
             {rows.map(bar)}
             {bar(open)}
           </div>}
-      {!none && before && !before.unavailable && <p className="stats-card__note">The muted bar is the range before.</p>}
+      {!none && partial && <p className="stats-card__note">
+        {count(held)} of {count(answered)} answered asks carry a wait time: lines from older hosts have none.</p>}
+      {!none && beforeBars && <p className="stats-card__note">The muted bar is the range before.</p>}
     </>
   )
 }

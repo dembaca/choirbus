@@ -299,7 +299,8 @@ const asksReport = (id: string, window: string, n: number, unavailable?: string)
   ...(unavailable ? { unavailable } : {}),
   fields: unavailable ? [
     "asks", "answered", "answered share", "mean wait for an answer", "longest wait for an answer",
-    "still open at the part's end", ...WAIT_BUCKETS.map((w) => `answered in ${w}`), "age of the oldest line",
+    "still open at the part's end", ...WAIT_BUCKETS.map((w) => `answered in ${w}`), "answered with a wait time",
+    "age of the oldest line",
   ].map((label) => ({ label, value: null, unit: "count" as const })) : [
     { label: "asks", value: n, unit: "count" },
     { label: "answered", value: n - 1, unit: "count" },
@@ -309,6 +310,7 @@ const asksReport = (id: string, window: string, n: number, unavailable?: string)
     { label: "still open at the part's end", value: 1, unit: "count" },
     ...[3, 6, 5, 3, 1, 0].map((v, i) => ({ label: `answered in ${WAIT_BUCKETS[i]}`, value: id === "asks" ? v : Math.max(0, v - 1),
       unit: "count" as const })),
+    { label: "answered with a wait time", value: n - 1, unit: "count" },
     { label: "age of the oldest line", value: 5 * 86400, unit: "s" },
   ],
 })

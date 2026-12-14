@@ -406,6 +406,11 @@ def test_the_asks_report_carries_the_wait_time_histogram_and_old_lines_say_n_a()
     two = book_with((A, new, NOW - 600), (agent_name("erin", NKEY), new | {"sid": "4f9a1c2b7d4e"}, NOW - 500))
     assert [fields(two.reports("7d")[2])[k] for k in labels] == [2, 0, 2, 0, 0, 0]
     assert all(f["unit"] == "count" for f in one["fields"] if f["label"] in labels)
+    # how many of the answered asks the buckets hold: n/a for old lines, all of them for new ones
+    assert fields(old)["answered with a wait time"] is None
+    assert fields(one)["answered with a wait time"] == fields(one)["answered"] == 2
+    mixed = book_with((A, LINE, NOW - 600), (agent_name("erin", NKEY), new | {"sid": "4f9a1c2b7d4e"}, NOW - 500))
+    assert fields(mixed.reports("7d")[2])["answered with a wait time"] == 2 < fields(mixed.reports("7d")[2])["answered"]
 
 
 def test_the_traffic_report_is_stats_reports_numbers() -> None:

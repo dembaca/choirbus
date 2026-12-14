@@ -72,7 +72,9 @@ def _wait_fields(a: dict[str, Any]) -> list[dict[str, Any]]:
     n/a (None) while no line of the range carries the counts, never zeros."""
     waits = a.get("waits") or [None] * len(stats.ASK_WAIT_LABELS)
     return [{"label": f"answered in {label}", "unit": "count", "value": waits[i]}
-            for i, label in enumerate(stats.ASK_WAIT_LABELS)]
+            for i, label in enumerate(stats.ASK_WAIT_LABELS)] + [
+        {"label": "answered with a wait time", "unit": "count",
+         "value": a.get("waits_of") if a.get("waits") is not None else None}]
 
 
 @dataclass

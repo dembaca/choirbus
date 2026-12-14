@@ -723,7 +723,7 @@ at most 8 KiB, for example:
 No other value is a string. Each listed key has one type: `part` an
 integer, `final` a boolean, `posts`, `compact` and `polls` a pair of numbers,
 `wakes` and `blocks` objects of numbers, `tools`, `post_words`, `inbound`
-and `inject` objects of pairs, `ask_waits` a list of exactly six numbers (the answered asks by wait: under 1 min, 1-5 min, 5-15 min, 15-60 min, 1-4 h, over 4 h; since 0.120.1), `post_hours` an object of objects of numbers
+and `inject` objects of pairs, `ask_waits` a list of exactly six numbers (the answered asks by wait: under 1 min, 1-5 min, 5-15 min, 15-60 min, 1-4 h, over 4 h; since 0.121.0), `post_hours` an object of objects of numbers
 (hour, then bus word, then a count; #290), `tok`
 its numbers and the objects `all`, `bus`, `ovh` and `coord` of numbers, every other listed
 key one number; each number an integer from 0 to 10^12, and a share is shown within 0 to 100. A key outside the list may
