@@ -31,6 +31,25 @@ before 0.5.0 are described in the git history.
 
 - The console's graph strip on the Agents page fills the window down to its bottom when unfolded, and its height can be changed with a handle under the graph (a drag, the arrow and Page keys, Home and End for the smallest and tallest, a double click or Escape to fill the window again); the height is remembered per person (RT-6.43 step 12).
 
+### Fixed
+
+- **A large backlog no longer blocks `wait_for_events` and `list_recent` (RT-6.2 step 1).** A cloud agent's inbox did not
+  drain: with hundreds of unread posts the connect's backfill ran inside the call, the harness cut the call at 60 s, and
+  the next call started the whole backfill over, so the unread count only grew. The connect and its backfill now run in a
+  task of their own: a call that outlasts `timeout_sec` returns `[]` with `{kind: catching_up, count}` and the next call
+  joins the backfill (one connection, one read). A call joins a connect under way for at least 5 s and hands over what is queued already; a connect that failed with nobody waiting is raised to the next call, once. `list_recent` ends after 40 s with the posts it has and a last item
+  `{kind: partial}`. Not yet: the read watermark does not move while the snapshot is read, and a start's backlog has no cap.
+- **A home that is not public is no longer carried into an open Mattermost channel (security, ADR-016 decision 4, RT-6.42 step 15).**
+  The decision says a bridge refuses a binding to a chat channel more open than the bus channel, compared as public or private;
+  the bridge never checked it. A non-public home that was bound to an open channel (the directory's id, an import, a mistake)
+  mirrored its posts into it. The bridge now reads the carried channel's type by its id (anything but a private channel counts as
+  open) and **pauses** a home whose record is not `public` while its channel is open: nothing goes into the channel (mirror,
+  history, files, the keeper's lines and joins) and nothing is carried from it (inbound checks before every live event and at every
+  catch-up). The reading holds for 2 minutes and is dropped at once on Mattermost's `system_change_chan_privacy` post, a changed
+  record and every restart. A paused home does not fail the bridge's health: its reader waits and warns once, and what the agents
+  wrote meanwhile is mirrored in order once the channel is private or the home public. A private channel for a public home stays
+  allowed; a pinned home without a record is unchanged.
+
 ## 0.119.0
 
 Needs: an install that skipped 0.118.0 needs the nats publish rights of the login service, see the operator guide.
@@ -114,12 +133,6 @@ directory membership alone.
 
 ### Fixed
 
-- **A large backlog no longer blocks `wait_for_events` and `list_recent` (RT-6.2 step 1).** A cloud agent's inbox did not
-  drain: with hundreds of unread posts the connect's backfill ran inside the call, the harness cut the call at 60 s, and
-  the next call started the whole backfill over, so the unread count only grew. The connect and its backfill now run in a
-  task of their own: a call that outlasts `timeout_sec` returns `[]` with `{kind: catching_up, count}` and the next call
-  joins the backfill (one connection, one read). A call joins a connect under way for at least 5 s and hands over what is queued already; a connect that failed with nobody waiting is raised to the next call, once. `list_recent` ends after 40 s with the posts it has and a last item
-  `{kind: partial}`. Not yet: the read watermark does not move while the snapshot is read, and a start's backlog has no cap.
 - A crown holder busy in a long turn no longer yields the crown over its own ⏳ (#845): a person's post that came during the
   turn got the holder's ⏳, but its server read the receipt back through the bridge's history, which shows no bot's
   reaction, so after `CB_ACK_WAIT_SEC` and one crown beat the holder claimed again behind the others and the crown moved by
