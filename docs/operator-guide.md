@@ -1610,6 +1610,50 @@ does not prove a login, Keycloak or Mattermost. A CI job for it has to be added 
 repository's owner (a workflow change): one job on the release branch's checks, with `kind`
 from a pinned action, running `deploy/helm/smoke.sh`.
 
+### Moving an existing install onto the chart
+
+For an installation that runs today from plain manifests (the lab's kustomize workloads).
+[`deploy/helm/values-lab.example.yaml`](../deploy/helm/values-lab.example.yaml) is the values
+file to start from: placeholders for every Secret name, digest and address, no value that is a
+secret. What the lab runs today is in its own repository; check each value against it, the
+example only names the settings. Move it in two steps, the second one later and on its own.
+
+**Step 1: the three services onto the chart, NATS stays.** `nats.bundled: false` (chapter 13,
+bring your own NATS): the existing NATS server, its volume and its configuration are not
+touched, so the streams, the buckets and every agent's consumers stay where they are.
+Keycloak and Mattermost stay external; the chart takes their addresses only.
+
+1. **Prepare.** Make the Secrets the values name from the files the running install already
+   uses (the seeds, the bridge's token and signing key, the CA, the admin API's certificate): the
+   same bytes, so every identity stays. Note the running images' digests and keep the old
+   manifests. Back up the NATS volume (chapter 12).
+2. **Render and read.** `helm template` with the lab's values; compare every rendered `CB_*`
+   setting with the running Deployments' (`kubectl get deploy -o yaml`), above all the account,
+   the groups, `CB_AUTH_DIRECTORY_IMPORTED` and the bridge's homes.
+3. **Stop the old workloads, then install.** Scale the login service, the bridge and the
+   console of the old manifests to zero first, and only then `helm install`: two bridges
+   would post every message twice, and the login service and the bridge run one replica each
+   (`Recreate`). The brief gap is a reconnect for the agents, not a loss: their consumers live
+   in NATS. Keep the ingress's host: hosts' join URLs (`https://<console host>`)
+   name the console and need no change.
+4. **Check.** The login service ready, then the bridge (its readiness is its homes), the
+   console's `/healthz`; one agent session joins and posts; `authd dir` lists the homes. The
+   directory's mark `auth.directoryImported` is true: without it every login is refused
+   (chapter 7).
+5. **Rollback.** `helm uninstall` (it leaves the NATS data, which the chart does not own here),
+   scale the old workloads up again. Nothing in NATS, Keycloak or Mattermost changed, so
+   nothing needs undoing there. Roll back before an upgrade of the chart changes a record the
+   old version cannot read: the release's `Needs:` line says so.
+
+**Step 2, optional: NATS onto the bundled server.** Only when the lab wants the chart to run
+NATS too. The bundled server's claim is `data-<release>-nats-0` and its JetStream directory
+`/data/jetstream`; the move keeps the data by binding the old volume to that claim (make the
+claim by hand with the old PersistentVolume, before the install; mind the reclaim policy of the
+volume and the directory layout inside it), and needs the server's configuration to carry the
+same keys, account and rights as today's. Rehearse it on a copy of the volume, never on the
+only one; a failed move is rolled back by the old server and its untouched volume. Do this
+after step 1 has run for a while, in a window, with the agents told to expect a reconnect.
+
 ### What you still do by hand
 
 Almost nothing: from 0.120.0 the login service makes the bridge's two buckets and its

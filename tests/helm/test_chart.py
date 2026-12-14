@@ -553,6 +553,27 @@ def test_admin_certificate_feeds_the_login_service_and_the_console_ca():
     assert {(s["secret"]["name"], s["secret"]["items"][0]["key"]) for s in console} >= {("t-auth-admin-tls", "ca.crt")}
 
 
+def test_the_lab_example_renders_with_the_services_and_no_nats():
+    """deploy/helm/values-lab.example.yaml is a working starting point: its placeholders render, the
+    old NATS stays (nothing of NATS is rendered), the marker is on and it holds no secret value."""
+    example = CHART.parent / "values-lab.example.yaml"
+    # the placeholders of the digests are no digest: the chart refuses them, so the test fills in the
+    # four an operator has to (the init image and the three services)
+    sha = "sha256:" + "0" * 64
+    docs = render(
+        "--set", f"secretMounts.initImage=example.invalid/shell@{sha}",
+        "--set", f"auth.image.digest={sha}", "--set", f"bridge.image.digest={sha}",
+        "--set", f"console.image.digest={sha}", values=example,
+    )
+    kinds = {(d["kind"], d["metadata"]["labels"]["app.kubernetes.io/name"]) for d in docs}
+    assert ("Deployment", "choirbus-auth") in kinds and ("Deployment", "choirbus-bridge") in kinds
+    assert ("Deployment", "choirbus-console") in kinds and ("Ingress", "choirbus-console") in kinds
+    assert not [d for d in docs if d["metadata"]["labels"]["app.kubernetes.io/name"] == "choirbus-nats"]
+    assert auth_env(docs)["CB_AUTH_DIRECTORY_IMPORTED"] == "true"
+    text = example.read_text()
+    assert "seed:" not in text.replace(".seed", "") and "token:" not in text.replace(".token", "")
+
+
 def test_the_init_image_must_be_pinned_by_digest():
     err = fails("--set", "secretMounts.initImage=busybox:latest")
     assert "secretMounts.initImage" in err and "pinned by digest" in err
