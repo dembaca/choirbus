@@ -159,6 +159,9 @@ spec:
   type: LoadBalancer
   # The login service rate-limits per source address: keep the agent's own.
   externalTrafficPolicy: Local
+  {{- with $n.expose.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges: {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector: {{- include "choirbus.selector" $c | nindent 4 }}
   ports:
     - {name: nats, port: 4222, targetPort: nats}

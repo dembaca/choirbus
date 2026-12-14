@@ -128,6 +128,7 @@ def test_the_bridge_key_is_required():
 
 def test_the_admin_api_needs_the_administrators_group():
     err = fails("--set", "auth.admin.enabled=true",
+                "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24",
                 "--set", "auth.admin.tlsCert.name=c", "--set", "auth.admin.tlsCert.key=a",
                 "--set", "auth.admin.tlsKey.name=c", "--set", "auth.admin.tlsKey.key=b")
     assert "auth.directoryAdminGroup" in err
@@ -169,6 +170,7 @@ def test_the_digest_marker_is_in_the_repository_values():
 
 def test_admin_api_needs_its_certificate():
     docs = render("--set", "auth.admin.enabled=true",
+                  "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24",
                   "--set", "auth.directoryAdminGroup=admins",
                   "--set", "auth.admin.tlsCert.name=c", "--set", "auth.admin.tlsCert.key=tls.crt",
                   "--set", "auth.admin.tlsKey.name=c", "--set", "auth.admin.tlsKey.key=tls.key")
@@ -505,11 +507,167 @@ def test_console_extra_env_digest_marker_and_default_nats():
     assert env["CB_CONSOLE_NATS_URL"] == "tls://t-nats:4222"
 
 
+# --- NetworkPolicies (default on) ----------------------------------------------------------
+
+ADMIN = ["--set", "auth.directoryAdminGroup=admins", "--set", "auth.admin.enabled=true",
+         "--set", "auth.admin.tlsCert.name=c", "--set", "auth.admin.tlsCert.key=a",
+         "--set", "auth.admin.tlsKey.name=c", "--set", "auth.admin.tlsKey.key=b",
+         "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24"]
+CONSOLE_FULL = CONSOLE + ["--set", "auth.consoleClientId=console", "--set", "auth.operatorGroup=ops"]
+
+
+def policies(*extra: str) -> dict[str, dict]:
+    """The NetworkPolicies by component (the label of the pods they select)."""
+    out = {}
+    for d in render(*extra):
+        if d["kind"] == "NetworkPolicy":
+            out[d["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/name"].removeprefix("choirbus-")] = d
+    return out
+
+
+def to_ports(rules: list[dict]) -> list[tuple[str, list[int]]]:
+    return [(("peers" if r.get("to") or r.get("from") else "any"), [p["port"] for p in r["ports"]])
+            for r in rules]
+
+
+def test_every_pod_of_the_chart_is_denied_by_default():
+    ps = policies()
+    assert sorted(ps) == ["auth", "bridge", "nats"]
+    for p in ps.values():
+        assert p["spec"]["policyTypes"] == ["Ingress", "Egress"]
+        assert p["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/instance"] == "t"
+
+
+def test_policies_follow_the_components_that_run():
+    assert sorted(policies(*CONSOLE_FULL)) == ["auth", "bridge", "console", "nats"]
+    assert sorted(policies("--set", "nats.bundled=false")) == ["auth", "bridge"]
+
+
+def test_policies_can_be_turned_off():
+    assert policies("--set", "networkPolicy.enabled=false") == {}
+
+
+def test_nats_takes_4222_from_anywhere_and_from_the_charts_pods():
+    ps = policies()["nats"]["spec"]
+    assert [(r.get("from"), [p["port"] for p in r["ports"]]) for r in ps["ingress"]] == [
+        (None, [4222]), ([{"podSelector": {"matchLabels": {"app.kubernetes.io/instance": "t"}}}], [4222])]
+    narrowed = policies("--set", "networkPolicy.nats.from[0].ipBlock.cidr=203.0.113.0/24")["nats"]["spec"]
+    assert narrowed["ingress"][0]["from"] == [{"ipBlock": {"cidr": "203.0.113.0/24"}}]
+    assert [e["ports"][0]["port"] for e in ps["egress"]] == [53]  # NATS reaches nothing but DNS
+
+
+def test_the_login_service_takes_nothing_without_the_admin_api():
+    assert not policies()["auth"]["spec"]["ingress"]
+
+
+def test_the_admin_api_only_from_the_vpn_and_the_console():
+    ing = policies(*ADMIN, *CONSOLE_FULL)["auth"]["spec"]["ingress"]
+    assert len(ing) == 1 and [p["port"] for p in ing[0]["ports"]] == [8443]
+    assert ing[0]["from"][0] == {"ipBlock": {"cidr": "10.8.0.0/24"}}
+    assert ing[0]["from"][1]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == "choirbus-console"
+    ing = policies(*ADMIN)["auth"]["spec"]["ingress"]
+    assert len(ing[0]["from"]) == 1  # without the console only the VPN
+
+
+def test_the_admin_api_needs_its_peers():
+    err = fails("--set", "auth.directoryAdminGroup=admins", "--set", "auth.admin.enabled=true",
+                "--set", "auth.admin.tlsCert.name=c", "--set", "auth.admin.tlsCert.key=a",
+                "--set", "auth.admin.tlsKey.name=c", "--set", "auth.admin.tlsKey.key=b")
+    assert "networkPolicy.adminFrom" in err
+
+
+def test_console_and_bridge_register_only_from_the_ingress_controller():
+    ps = policies(*CONSOLE_FULL)
+    for comp, port in (("console", 8747), ("bridge", 8095)):
+        (rule,) = ps[comp]["spec"]["ingress"]
+        assert [p["port"] for p in rule["ports"]] == [port]
+        assert rule["from"] == [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "ingress-nginx"}}}]
+    assert [p["port"] for r in ps["console"]["spec"]["ingress"] for p in r["ports"]] == [8747]  # metrics closed
+    scraped = policies(*CONSOLE_FULL, "--set", "networkPolicy.console.metricsFrom[0].ipBlock.cidr=10.9.0.0/24")
+    assert [p["port"] for r in scraped["console"]["spec"]["ingress"] for p in r["ports"]] == [8747, 8748]
+
+
+def test_egress_is_dns_nats_and_what_the_values_name():
+    ps = policies(*ADMIN, *CONSOLE_FULL)
+    dns = {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}
+    for comp in ("auth", "bridge", "console"):
+        eg = ps[comp]["spec"]["egress"]
+        assert eg[0]["to"] == [dns] and [p["port"] for p in eg[0]["ports"]] == [53, 53]
+        assert eg[1]["to"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == "choirbus-nats"
+    assert to_ports(ps["auth"]["spec"]["egress"])[2:] == [("any", [443])]      # Keycloak
+    assert to_ports(ps["bridge"]["spec"]["egress"])[2:] == [("any", [443])]    # Mattermost
+    assert to_ports(ps["console"]["spec"]["egress"])[2:] == [("any", [443]), ("peers", [8443])]
+    narrowed = policies("--set", "networkPolicy.egress.mattermost.to[0].ipBlock.cidr=198.51.100.0/24",
+                        "--set", "networkPolicy.egress.mattermost.ports={8065}")
+    assert narrowed["bridge"]["spec"]["egress"][2] == {"to": [{"ipBlock": {"cidr": "198.51.100.0/24"}}],
+                                                      "ports": [{"port": 8065, "protocol": "TCP"}]}
+
+
+def test_a_nats_that_is_not_bundled_is_reached_by_the_values():
+    ps = policies("--set", "nats.bundled=false")
+    for comp in ("auth", "bridge"):
+        assert to_ports(ps[comp]["spec"]["egress"])[1] == ("any", [4222])
+
+
+# --- helm test ------------------------------------------------------------------------------
+
+TEST_IMAGE = "example.invalid/nats-box@sha256:" + "9" * 64
+
+
+def _test_pods():
+    return [d for d in render("--set", f"tests.image={TEST_IMAGE}", "--set", "bridge.homes=alpha\\,beta")
+            if d["kind"] == "Pod"]
+
+
+def test_no_test_pod_without_an_image():
+    assert not [d for d in render() if d["kind"] == "Pod"]
+
+
+def test_the_test_image_is_pinned_by_digest():
+    assert "tests.image: an image must be pinned by digest" in fails("--set", "tests.image=nats-box:latest")
+
+
+def test_the_test_pods_connect_to_the_bundled_nats_by_default():
+    pods = [d for d in render("--set", f"tests.image={TEST_IMAGE}", "--set", "auth.natsUrl=") if d["kind"] == "Pod"]
+    assert pods and all("tls://t-nats:4222" in yaml.safe_dump(p) for p in pods)
+    own = [d for d in render("--set", f"tests.image={TEST_IMAGE}", "--set", "tests.natsUrl=tls://other.example.test:4222")
+           if d["kind"] == "Pod"]
+    assert own and all("tls://other.example.test:4222" in yaml.safe_dump(p) for p in own)
+
+
+def test_the_two_test_pods_are_helm_test_hooks():
+    pods = {p["metadata"]["name"]: p for p in _test_pods()}
+    assert sorted(pods) == ["t-test-jetstream-objects", "t-test-refuses-no-credential"]
+    for p in pods.values():
+        assert p["metadata"]["annotations"]["helm.sh/hook"] == "test"
+        c = p["spec"]["containers"][0]
+        assert c["image"] == TEST_IMAGE and c["securityContext"]["readOnlyRootFilesystem"]
+        assert p["spec"]["securityContext"]["runAsNonRoot"] and p["spec"]["automountServiceAccountToken"] is False
+
+
+def test_the_first_test_expects_the_refusal_and_reads_no_secret():
+    p = {p["metadata"]["name"]: p for p in _test_pods()}["t-test-refuses-no-credential"]
+    script = p["spec"]["containers"][0]["command"][2]
+    assert "authorization violation" in script and "connected without a credential" in script
+    assert "--nkey" not in script and all(v["name"] != "seed" for v in p["spec"]["volumes"])
+
+
+def test_the_second_test_reads_the_streams_the_buckets_and_the_bridges_consumers():
+    p = {p["metadata"]["name"]: p for p in _test_pods()}["t-test-jetstream-objects"]
+    script = p["spec"]["containers"][0]["command"][2]
+    for want in ("stream info BUS ", "stream info PRESENCE ", "stream info STATS ", "stream info KV_BUS_BRIDGE ",
+                 "stream info KV_BUS_BRIDGE_SEEN ", "consumer info PRESENCE bridge_presence",
+                 "consumer info BUS bridge_alpha", "consumer info BUS bridge_beta"):
+        assert want in script, want
+    seed = next(v for v in p["spec"]["volumes"] if v["name"] == "seed")["secret"]
+    assert seed["secretName"] == "choirbus-auth-keys" and seed["items"][0]["key"] == "js.seed"
+
+
 # --- certificates by cert-manager (optional) ---------------------------------------------
 
 CM_NATS = ["--set", "nats.tls.certManager.enabled=true", "--set", "nats.tls.certManager.issuerRef.name=ca",
            "--set", "nats.tls.secretName="]
-ADMIN = ["--set", "auth.admin.enabled=true", "--set", "auth.directoryAdminGroup=admins",
+CM_ADMIN = ["--set", "auth.admin.enabled=true", "--set", "auth.directoryAdminGroup=admins",
          "--set", "auth.admin.certManager.enabled=true", "--set", "auth.admin.certManager.issuerRef.name=ca"]
 
 
@@ -543,7 +701,7 @@ def test_the_reloader_watches_the_certificate_too():
 
 
 def test_admin_certificate_feeds_the_login_service_and_the_console_ca():
-    docs = render(*ADMIN, "--set", "networkPolicy.adminFrom=null", *CONSOLE,
+    docs = render(*CM_ADMIN, "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24", *CONSOLE,
                   "--set", "console.directoryApi=https://t-auth:8443")
     assert "t-auth-admin-tls" in certificates(docs)
     projected = of_kind(docs, "Deployment", "auth")["spec"]["template"]["spec"]["volumes"][0]["projected"]["sources"]
@@ -563,7 +721,8 @@ def test_the_lab_example_renders_with_the_services_and_no_nats():
     docs = render(
         "--set", f"secretMounts.initImage=example.invalid/shell@{sha}",
         "--set", f"auth.image.digest={sha}", "--set", f"bridge.image.digest={sha}",
-        "--set", f"console.image.digest={sha}", values=example,
+        "--set", f"console.image.digest={sha}",
+        "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24", values=example,
     )
     kinds = {(d["kind"], d["metadata"]["labels"]["app.kubernetes.io/name"]) for d in docs}
     assert ("Deployment", "choirbus-auth") in kinds and ("Deployment", "choirbus-bridge") in kinds
@@ -604,3 +763,29 @@ def test_the_nats_and_reloader_images_must_be_pinned_by_digest():
     assert "nats.image" in err and "pinned by digest" in err
     err = fails("--set", "nats.reloader.image=natsio/nats-server-config-reloader:latest")
     assert "nats.reloader.image" in err and "pinned by digest" in err
+
+
+def test_the_test_pods_image_must_be_pinned_by_digest():
+    err = fails("--set", "tests.image=natsio/nats-box:latest")
+    assert "tests.image" in err and "pinned by digest" in err
+    err = fails("--set", "tests.image=natsio/nats-box@sha256:abc")
+    assert "tests.image" in err and "pinned by digest" in err
+
+
+def test_the_test_pods_have_a_policy_of_their_own_with_dns_and_nats_only():
+    sha = "sha256:" + "0" * 64
+    docs = render("--set", f"tests.image=natsio/nats-box@{sha}",
+                  "--set", "tests.ca.name=ca", "--set", "tests.ca.key=ca.pem",
+                  "--set", "auth.secrets.jsSeed.name=s", "--set", "auth.secrets.jsSeed.key=k")
+    (np,) = [d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "t-test"]
+    assert np["spec"]["policyTypes"] == ["Ingress", "Egress"]
+    assert np["spec"]["ingress"] == []
+    ports = {p["port"] for rule in np["spec"]["egress"] for p in rule["ports"]}
+    assert ports == {53, 4222}
+
+
+def test_the_nats_load_balancer_takes_source_ranges():
+    docs = render("--set", "nats.expose.type=LoadBalancer",
+                  "--set", "nats.expose.loadBalancerSourceRanges[0]=203.0.113.0/24")
+    svc = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"].endswith("-nats-external")]
+    assert svc and svc[0]["spec"]["loadBalancerSourceRanges"] == ["203.0.113.0/24"]

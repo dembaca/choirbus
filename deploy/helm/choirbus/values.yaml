@@ -126,6 +126,9 @@ nats:
   expose:
     type: None
     annotations: {}
+    # CIDRs the cloud's load balancer lets through (agents come from everywhere, so empty is
+    # anywhere: narrow it when your agents' addresses are known). Not every cloud honours it.
+    loadBalancerSourceRanges: []
 
 # --- the bridge (services/bridge) --------------------------------------------------------
 # One replica: two bridges would carry every post twice. The buckets BUS_BRIDGE and
@@ -218,3 +221,47 @@ console:
     host: ""
     tlsSecretName: ""
     annotations: {}
+
+# --- NetworkPolicies (ADR-033) ---------------------------------------------------------
+# Default on: deny all ingress and egress of the chart's pods, then allow what each component
+# needs (templates/networkpolicy.yaml). A peer list (`from`, `to`) holds NetworkPolicy peers
+# (ipBlock, namespaceSelector, podSelector); an empty `to` of an egress rule means any
+# destination for its ports. The cluster's network plugin must enforce NetworkPolicies.
+networkPolicy:
+  enabled: true
+  # Who may reach the console (8747) and the bridge's /register/v1/ (8095): the Ingress controller.
+  ingressController:
+    from:
+      - namespaceSelector:
+          matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+  # Who may reach the login service's admin API (with auth.admin.enabled): the VPN's addresses,
+  # e.g. [{ipBlock: {cidr: 10.8.0.0/24}}]. Required with auth.admin.enabled; the console is always allowed.
+  adminFrom: []
+  # Who may reach NATS (4222) from outside: empty is anywhere (agents come from everywhere).
+  nats:
+    from: []
+  console:
+    # Who may scrape the console's metrics page (8748): empty closes it.
+    metricsFrom: []
+  # Where DNS runs.
+  dns:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: kube-system}
+  egress:
+    # Keycloak (the login service's keys, the console's sign-in) and Mattermost (the bridge).
+    keycloak: {to: [], ports: [443]}
+    mattermost: {to: [], ports: [443]}
+    # A NATS server that is not bundled (nats.bundled: false): where the pods reach it.
+    nats: {to: [], ports: [4222]}
+
+# --- `helm test` (ADR-033) ---------------------------------------------------------------
+# Two Pods that run after the install: a client with no credential is refused, and the streams,
+# the bridge's buckets and its consumers exist. They render only with an image that holds the
+# nats CLI (e.g. natsio/nats-box), pinned by digest: name@sha256:... . The second reads the
+# JetStream user's seed (auth.secrets.jsSeed) like the login service does. ca: an existing Secret
+# with the CA the server's certificate needs, {name, key}. natsUrl: the address the tests connect to;
+# empty: auth.natsUrl, else the bundled NATS's service (tls://<release>-nats:4222).
+tests:
+  image: ""
+  natsUrl: ""
+  ca: {}

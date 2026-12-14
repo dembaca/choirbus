@@ -1,0 +1,149 @@
+{{- define "choirbus.np.head" -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "choirbus.name" . }}
+  labels: {{- include "choirbus.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "choirbus.selector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+{{- end -}}
+{{- define "choirbus.np.dns" -}}
+- to:
+    - namespaceSelector: {{ toYaml .namespaceSelector | nindent 8 }}
+  ports:
+    - {port: 53, protocol: UDP}
+    - {port: 53, protocol: TCP}
+{{- end -}}
+{{- define "choirbus.np.rule" -}}
+- {{- if .peers.list }}
+  {{ .peers.key }}: {{- toYaml .peers.list | nindent 4 }}
+  {{- end }}
+  ports:
+    {{- range .ports }}
+    - {port: {{ int . }}, protocol: TCP}
+    {{- end }}
+{{- end -}}
+{{- $np := .Values.networkPolicy -}}
+{{- if $np.enabled }}
+{{- /*
+  NetworkPolicies (ADR-033): deny all ingress and egress of the chart's pods, then allow exactly what
+  the components need. Probes come from the kubelet, which a policy does not block. A peer list
+  (`from`, `to`) is a list of NetworkPolicy peers (ipBlock, namespaceSelector, podSelector); an empty
+  list means "any" for the ports of its rule.
+*/ -}}
+{{- $dns := $np.dns -}}
+{{- $natsPods := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "choirbus-nats" "app.kubernetes.io/instance" .Release.Name)) -}}
+
+
+
+
+{{- /* ---- NATS ---- */ -}}
+{{- if .Values.nats.bundled }}
+{{- $c := dict "root" . "component" "nats" }}
+---
+{{ include "choirbus.np.head" $c }}
+  ingress:
+    # Agents come from anywhere (the LoadBalancer keeps their address, externalTrafficPolicy Local):
+    # `networkPolicy.nats.from` narrows it; the chart's own pods are always allowed.
+    - {{- if $np.nats.from }}
+      from: {{- toYaml $np.nats.from | nindent 8 }}
+      {{- end }}
+      ports: [{port: 4222, protocol: TCP}]
+    - from: [{podSelector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name | quote }}}}}]
+      ports: [{port: 4222, protocol: TCP}]
+  egress: {{- include "choirbus.np.dns" $dns | nindent 4 }}
+{{- end }}
+
+{{- /* ---- the login service ---- */}}
+{{- $c := dict "root" . "component" "auth" }}
+---
+{{ include "choirbus.np.head" $c }}
+  ingress:
+    {{- if .Values.auth.admin.enabled }}
+    # The directory's admin API: the VPN's addresses (`networkPolicy.adminFrom`, required) and the console.
+    - from:
+        {{- if not $np.adminFrom }}{{ fail "networkPolicy.adminFrom: the peers (an ipBlock of the VPN) that may reach the admin API" }}{{ end }}
+        {{- toYaml $np.adminFrom | nindent 8 }}
+        {{- if .Values.console.enabled }}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: choirbus-console, app.kubernetes.io/instance: {{ .Release.Name | quote }}}}
+        {{- end }}
+      ports: [{port: {{ int .Values.auth.admin.port }}, protocol: TCP}]
+    {{- else }}
+    []
+    {{- end }}
+  egress:
+    {{- include "choirbus.np.dns" $dns | nindent 4 }}
+    # The NATS server (the callout and the directory live there) and Keycloak (the keys, RFC 8414).
+    {{- if .Values.nats.bundled }}
+    - to: [{{ toJson $natsPods }}]
+      ports: [{port: 4222, protocol: TCP}]
+    {{- else }}
+    {{- include "choirbus.np.rule" (dict "peers" (dict "key" "to" "list" $np.egress.nats.to) "ports" $np.egress.nats.ports) | nindent 4 }}
+    {{- end }}
+    {{- include "choirbus.np.rule" (dict "peers" (dict "key" "to" "list" $np.egress.keycloak.to) "ports" $np.egress.keycloak.ports) | nindent 4 }}
+
+{{- /* ---- the bridge ---- */}}
+{{- $c := dict "root" . "component" "bridge" }}
+---
+{{ include "choirbus.np.head" $c }}
+  ingress:
+    # /register/v1/ comes through the console's route: only the Ingress controller.
+    - from: {{- toYaml $np.ingressController.from | nindent 8 }}
+      ports: [{port: 8095, protocol: TCP}]
+  egress:
+    {{- include "choirbus.np.dns" $dns | nindent 4 }}
+    {{- if .Values.nats.bundled }}
+    - to: [{{ toJson $natsPods }}]
+      ports: [{port: 4222, protocol: TCP}]
+    {{- else }}
+    {{- include "choirbus.np.rule" (dict "peers" (dict "key" "to" "list" $np.egress.nats.to) "ports" $np.egress.nats.ports) | nindent 4 }}
+    {{- end }}
+    # Mattermost, which is not in the chart.
+    {{- include "choirbus.np.rule" (dict "peers" (dict "key" "to" "list" $np.egress.mattermost.to) "ports" $np.egress.mattermost.ports) | nindent 4 }}
+
+{{- /* ---- the console ---- */}}
+{{- if .Values.console.enabled }}
+{{- $c := dict "root" . "component" "console" }}
+---
+{{ include "choirbus.np.head" $c }}
+  ingress:
+    - from: {{- toYaml $np.ingressController.from | nindent 8 }}
+      ports: [{port: 8747, protocol: TCP}]
+    {{- with $np.console.metricsFrom }}
+    - from: {{- toYaml . | nindent 8 }}
+      ports: [{port: 8748, protocol: TCP}]
+    {{- end }}
+  egress:
+    {{- include "choirbus.np.dns" $dns | nindent 4 }}
+    {{- if .Values.nats.bundled }}
+    - to: [{{ toJson $natsPods }}]
+      ports: [{port: 4222, protocol: TCP}]
+    {{- else }}
+    {{- include "choirbus.np.rule" (dict "peers" (dict "key" "to" "list" $np.egress.nats.to) "ports" $np.egress.nats.ports) | nindent 4 }}
+    {{- end }}
+    # Keycloak (the person's sign-in) and the login service's admin API (the Homes page).
+    {{- include "choirbus.np.rule" (dict "peers" (dict "key" "to" "list" $np.egress.keycloak.to) "ports" $np.egress.keycloak.ports) | nindent 4 }}
+    {{- if .Values.auth.admin.enabled }}
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: choirbus-auth, app.kubernetes.io/instance: {{ .Release.Name | quote }}}}}]
+      ports: [{port: {{ int .Values.auth.admin.port }}, protocol: TCP}]
+    {{- end }}
+{{- end }}
+
+{{- /* ---- the `helm test` pods: they read the JetStream seed, so they reach only DNS and NATS ---- */}}
+{{- if .Values.tests.image }}
+{{- $c := dict "root" . "component" "test" }}
+---
+{{ include "choirbus.np.head" $c }}
+  ingress: []
+  egress:
+    {{- include "choirbus.np.dns" $dns | nindent 4 }}
+    {{- if .Values.nats.bundled }}
+    - to: [{{ toJson $natsPods }}]
+      ports: [{port: 4222, protocol: TCP}]
+    {{- else }}
+    {{- include "choirbus.np.rule" (dict "peers" (dict "key" "to" "list" $np.egress.nats.to) "ports" $np.egress.nats.ports) | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}
