@@ -96,7 +96,9 @@ export function isOpen(ask: Ask): boolean {
  * operator as owner or trusted, and whose STATS parts the session holds: an
  * own running agent has none until its first part arrives. Said plainly,
  * never as "n/a" (that is a number no part states). The README, the
- * CHANGELOG and ADR-015 quote both sentences word for word. */
+ * CHANGELOG and ADR-015 quote both sentences word for word. Since 0.120.0 the
+ * agents list no longer prints this sentence (the owner wanted less text on
+ * it); the contract text stays, and the detail still says it per agent. */
 export const NO_STATS_ROW = "No per-agent numbers for agents of other owners."
 /** The drawer's word for one agent without a row (#367): the list cannot tell an own
  * agent before its first STATS part from another owner's, so it names both. */

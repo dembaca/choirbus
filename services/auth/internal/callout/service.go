@@ -261,6 +261,7 @@ type Service struct {
 	issuer   nkeys.KeyPair // signs responses and user JWTs: the account's key
 	xkey     nkeys.KeyPair // decrypts requests, encrypts responses; nil: plain
 	verifier Verifier
+	senders  *senders // the send-only credential's bucket per person (ADR-024 amendment, person.go)
 	channels Channels
 	brake    *Brake
 	log      *slog.Logger
@@ -349,7 +350,7 @@ func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake 
 	}
 	return &Service{cfg: cfg, issuer: issuer, xkey: xkey, verifier: v, channels: ch, brake: brake,
 		log: log, now: time.Now, pending: make(chan struct{}, MaxPending),
-		limit: newSources(cfg.Limit, log), aliasMu: make(chan struct{}, 1)}, nil
+		limit: newSources(cfg.Limit, log), senders: newSenders(cfg.Limit), aliasMu: make(chan struct{}, 1)}, nil
 }
 
 // Subject is where the NATS server sends auth callout requests.
@@ -463,12 +464,13 @@ func (s *Service) answer(ctx context.Context, req *jwt.AuthorizationRequestClaim
 }
 
 // ownFault: the service's own deadline or the chat not answering, not the
-// client's doing. Such a refusal weighs one request, so an honest team behind
+// client's doing, or a verified login with no right to send (the person's own bucket counts it, not
+// the source). Such a refusal weighs one request, so an honest team behind
 // one address is not held after an outage. (A JWKS that cannot be fetched
 // shows as an unknown key, which a bad token shows too: that one weighs ten.)
 func ownFault(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, token.ErrDirectory)
+		errors.Is(err, token.ErrDirectory) || errors.Is(err, ErrTooManySends) || errors.Is(err, errSenderRefused)
 }
 
 type afterAnswerKey struct{}

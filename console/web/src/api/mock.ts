@@ -508,8 +508,14 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
     keyed.set(key, g)
   }
   const order = ["waiting", "working", "listening", "idle", "offline", "other"]
+  const visiting = new Map<string, string[]>()
+  if (by === "home") {
+    for (const c of shown) for (const ch of c.guests) visiting.set(ch, [...(visiting.get(ch) ?? []), c.name])
+    for (const ch of visiting.keys()) if (!keyed.has(ch)) keyed.set(ch, { label: ch, members: [] })
+  }
   const groups: Group[] = [...keyed].map(([key, g]) => ({
     key, label: g.label, agents: g.members.map((c) => c.name).sort(),
+    ...(by === "home" ? { guests: (visiting.get(key) ?? []).sort() } : {}),
     ...numbers(g.members, open, rows, seeable),
   })).sort((a, b) => by === "status"
     ? order.indexOf(a.key) - order.indexOf(b.key)

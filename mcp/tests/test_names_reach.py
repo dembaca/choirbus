@@ -389,3 +389,45 @@ async def test_two_aliases_after_one_prefix_name_none(monkeypatch: pytest.Monkey
     await _msg(bus, f"presence.attest.{AGENT_A}.v1", _attest_body(AGENT_A, "alice-shop-a1b2"))
     await _msg(bus, f"presence.attest.{AGENT_B}.v1", _attest_body(AGENT_B, "alice-shop-a1b2"))
     assert port.bridge_part("bb-alice-shop-a1b2") == ""
+
+
+# --- #991: a DM by the bridge's bot name of an agent of another home -------------------------
+
+FOREIGN = "f" * 25  # a NATS name of an agent of a home this session is not in
+
+
+async def test_a_dm_by_the_bot_name_of_an_agent_of_another_home_reaches_it(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7: the name a DM's tag shows (the bridge's bot of the sender) names the sender
+    also when its home is not one of this session's, by the bridge's record alone."""
+    port, bus, inner = await _world(monkeypatch)
+    await _msg(bus, f"presence.alice.{FOREIGN}", encode_presence("online"))
+    assert await port._dm_linked(bus, "leit-" + FOREIGN) == ""  # no record yet: nobody
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-" + FOREIGN))
+    assert port.named("leit-" + FOREIGN) == FOREIGN
+    assert await port._dm_linked(bus, "@LEIT-" + FOREIGN) == FOREIGN
+    # a record whose username does not end in the agent's own name names nobody
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-" + AGENT_A))
+    assert port.named("leit-" + AGENT_A) == ""  # it is not the bot of agent-a either
+    assert port.named("leit-" + FOREIGN) == ""
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-" + FOREIGN))
+    # a stale record names nobody
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-" + FOREIGN, exp=int(T0)))
+    assert port.named("leit-" + FOREIGN) == ""
+    # a valid record again; a presence stating that bot name of itself changes nothing
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-" + FOREIGN))
+    await _msg(bus, f"presence.alice.{AGENT_B}", encode_presence("online", "", "leit-" + FOREIGN))
+    assert port.named("leit-" + FOREIGN) == FOREIGN
+    # the readable name of the foreign agent: its attest record, then the bridge's bot of that name
+    await _msg(bus, f"presence.attest.{FOREIGN}.v1", _attest_body(FOREIGN, "bob-shop-c3d4"))
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-bob-shop-c3d4"))
+    assert port.named("leit-bob-shop-c3d4") == FOREIGN
+    # a prefix without a dash (the pattern allows "leit"): the readable form still resolves
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leitbob-shop-c3d4"))
+    assert port.named("leitbob-shop-c3d4") == FOREIGN
+    await _msg(bus, f"presence.bot.{FOREIGN}.v1", _bot_body(FOREIGN, username="leit-bob-shop-c3d4"))
+    # another agent's record with that username does not end in its own name: it names nobody new
+    other = "e" * 25
+    await _msg(bus, f"presence.alice.{other}", encode_presence("online"))
+    await _msg(bus, f"presence.bot.{other}.v1", _bot_body(other, username="leit-bob-shop-c3d4"))
+    assert port.named("leit-bob-shop-c3d4") == FOREIGN

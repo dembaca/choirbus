@@ -449,6 +449,9 @@ export interface Group extends GroupNumbers {
   key: string
   label: string
   agents: string[]
+  /** Home grouping only: the agents that visit this channel beside their own home,
+   * listed after its own agents and never counted in the group's numbers. */
+  guests?: string[]
 }
 
 /** The panel's ask tiles, whoever owns the asking agent: the open asks that
