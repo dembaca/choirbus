@@ -67,7 +67,7 @@ export interface Operator {
   /** In the operators group: only they may use the four operator views. Absent (an
    * older server, an old test's shape) is true: today's behaviour. */
   operator?: boolean
-  /** Whether the Homes page is on (`GET /v1/homes` answers 501 when not). */
+  /** Whether the Manage page is on (`GET /v1/homes` answers 501 when not). */
   homes?: boolean
   /** "Add agents" for the console's default home, or null/absent. */
   join?: JoinInfo | null
@@ -292,6 +292,23 @@ export interface TheftNotice {
 /** `POST /v1/notices/confirm?id=`: `confirmed` once the record came back confirmed, `sent`
  * when the login service has not written it yet; both take the notice off the list. */
 export type NoticeSeen = "confirmed" | "sent"
+
+/** `GET /v1/prompts` (RT-6.43, the permission prompts, read only): a tool permission prompt the
+ * bridge relayed as a DM to the operator, for one of the operator's own agents. `text` is the DM's
+ * text cut to 500 characters (`cut` says so), shown as plain text; `asked` and `closed` are Unix
+ * seconds. Nothing is answered through the console. */
+export interface PermissionPrompt {
+  agent: string
+  name: string
+  home: string
+  id: string
+  text: string
+  cut: boolean
+  asked: number
+  state: "open" | "answered" | "expired"
+  closed: number
+  where: string
+}
 
 export interface Ask {
   /** The ask's post id: its Mattermost id, or for an ask over NATS (plan B
@@ -686,6 +703,8 @@ export interface ConsoleApi {
   watchFleet(onEvent: (event: FleetEvent) => void,
              onState?: (state: ConnState) => void): () => void
   asks(): Promise<Ask[]>
+  /** `GET /v1/prompts`: the operator's own agents' permission prompts, read only (RT-6.43). */
+  prompts(): Promise<PermissionPrompt[]>
   /** `GET /v1/notices`: the theft notices about the operator's own login key (RT-6.34). */
   notices(): Promise<TheftNotice[]>
   /** `POST /v1/notices/confirm?id=`: the owner's "Seen" on one of them (RT-6.34), the

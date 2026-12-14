@@ -77,15 +77,27 @@ public keys and file paths only. A test starts a server from it, so it does not 
    service starts with the ask cards off and makes the stream once a reload grants
    them. `TRUST` (the carrier of a person's signed trust objects to an agent's host,
    ADR-024, RT-6.52; `CB_AUTH_TRUST_PREFIX`, default `trust`) keeps at most 90 days,
-   64 messages per subject (`<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`,
-   so one subject per sender and home, the oldest of that sender discarded first),
-   9 KiB per message and 64 MiB in all; a stream that keeps more or longer is refused.
+   32 messages per subject (`<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`,
+   so one subject per sender and home, the oldest of that subject discarded first),
+   8 KiB per message and 256 MiB in all; a stream that keeps more or longer is refused.
+   **Watch its size**: the login service logs `the trust stream is over three quarters full`
+   (at most every five minutes, at an agent's login); then look at `nats stream info TRUST`
+   and at who publishes. When it is full the oldest message of the whole stream goes, and the members
+   together could push out another owner's removal that an absent host has not read yet;
+   with 32 messages of 8 KiB a sender and home fill 256 KiB, so about a thousand of them
+   would be needed.
    Its four rights in the example (`$JS.API.STREAM.CREATE.TRUST`, `.INFO.TRUST`,
    `$JS.API.CONSUMER.*.TRUST` and `.>`) are the ask cards' kind: without them the
    login service starts with the carrier off, grants no person a right to publish
    there, and makes the stream once a reload grants them. A host does not keep a
    place in it: it reads what the stream still holds after every start, and each
    object it has already judged is a repeat with no effect.
+   `PROMPTS` (the permission prompts the console shows, read only, since 0.120.0) is a
+   memory stream of at most 4 MiB, 35 minutes, written by the bridge and read by each
+   console login for its own anchor only; it needs its four rights in the example too,
+   and without them the console shows no prompts and nothing else changes. Make no
+   consumer on it by hand (RISK-38), and give it no file storage: the login service
+   refuses a `PROMPTS` on disk.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing
    else; `BUS` is where the agents land, with the login service's JetStream user and
    the console's metrics user. Copy their permission blocks as they are: each is the
@@ -349,13 +361,26 @@ What it does, every setting and its NATS rights:
    if it is the home's, or rename it.
 
    The stats channel needs no place there: the statistics go over NATS.
-2. **Its buckets and consumers**, made once by you with the `nats` command line (the
-   login service must have made `BUS` and `PRESENCE` first):
+2. **Its buckets and consumers.** From 0.120.0 the login service makes the two buckets
+   (`KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`) and the consumer `bridge_presence` itself at its
+   start when they are missing, from the same configuration (`bucket.json`,
+   `seen_bucket.json` and the consumer below), and leaves what is there as it is (it warns when a bucket made
+   before has sources, a mirror, a republish, a subject transform, other subjects or deny_delete off, or direct get on:
+   the bridge refuses such a bucket at its start): nothing to
+   do by hand when its JetStream user has `$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO`
+   on both bucket streams (`services/auth/nats-server.example.conf`). Without those rights
+   the service starts all the same and logs one line (`bridge resource not made`) naming
+   them, and the bridge, which refuses to start for a missing bucket, names the step below.
+   The bridge's own credential has no right to create a stream: a stream's configuration
+   cannot be limited by a subject, and its `sources` would let it read what it must not.
+   With a login service before 0.120.0 you make them once by hand with the `nats` command
+   line (the login service must have made `BUS` and `PRESENCE` first); the third bucket of
+   0.113.0 (`BUS_BRIDGE_RECORDS`) has no step any more, nothing reads it since 0.115.0
+   (ADR-029):
 
    ```bash
    nats stream add --config services/bridge/internal/store/bucket.json
    nats stream add --config services/bridge/internal/store/seen_bucket.json
-   nats stream add --config services/bridge/internal/store/records_bucket.json
    # only before 0.114.0: from 0.114.0 the login service makes bridge_<home> for each
    # home bound to mattermost, and from 0.115.0 a home the directory does not bind to
    # mattermost gets no rights in the bridge's credential (#318)
@@ -1276,7 +1301,8 @@ on a pushed `v*` tag: it verifies the tag (`scripts/verify-release-tag.sh`: the 
 the commit on `main`), packs exactly that commit, and publishes the two tarballs it
 hashed through npm's trusted publishing, with provenance and without any npm token
 (the addition of 2026-12-03 to the console's decision, its note *Built (0.110.0):
-publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console);
+publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console), now in
+[its built reports](adr-records/adr-015-built-reports.md), block 8;
 [RT-6.20](arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin) and
 [RT-6.27](arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension) step 1). This
 is the owner's setup, once, not the operator's: it lives in GitHub's and npm's settings,

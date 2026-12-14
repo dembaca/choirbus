@@ -148,7 +148,7 @@ class Settings:
     marketplace_repo: str = ""
     marketplace_name: str = "choirbus"
     # the login service's admin API (its CB_AUTH_ADMIN_LISTEN_ADDR, as `authd dir`'s
-    # CB_AUTHD_DIR_API): the Homes page's calls go there as the person (RT-6.50);
+    # CB_AUTHD_DIR_API): the Manage page's calls go there as the person (RT-6.50);
     # "" turns the page off. Its CA when the listener's certificate is not one the
     # system trusts
     directory_api: str = ""

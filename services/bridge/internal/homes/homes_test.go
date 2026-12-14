@@ -317,3 +317,160 @@ func TestNothingCarriedBeforeTheRecordsAndNeverAReservedName(t *testing.T) {
 		t.Fatal("a home named presence carried")
 	}
 }
+
+// ADR-016 decision 4, RT-6.42 step 15: a bridge refuses a binding to a chat channel more open than the bus channel.
+func openOf(open *bool, reads *int, err *error) func(context.Context, string) (bool, error) {
+	return func(context.Context, string) (bool, error) {
+		*reads++
+		if *err != nil {
+			return false, *err
+		}
+		return *open, nil
+	}
+}
+
+func directoryWith(open func(context.Context, string) (bool, error), public bool, iat int64) *Set {
+	s := Directory(func(context.Context, string) (string, error) { return mmID, nil }).WithOpen(open)
+	r := rec("a", Active, true, mmID)
+	r.Public, r.IAT = public, iat
+	s.Begin()
+	s.Observe(r)
+	s.Commit()
+	return s
+}
+
+func TestAHomeThatIsNotPublicIsNotCarriedIntoAnOpenChannel(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name         string
+		public, open bool
+		ok           bool
+	}{
+		{"private home, private channel", false, false, true},
+		{"private home, open channel", false, true, false},
+		{"public home, open channel", true, true, true},
+		{"public home, private channel (less open)", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			open, reads, none := tc.open, 0, error(nil)
+			s := directoryWith(openOf(&open, &reads, &none), tc.public, 1)
+			for i := 0; i < 3; i++ { // every use, not only the first
+				id, err := s.ChannelID(ctx, "a")
+				if tc.ok && (err != nil || id != mmID) {
+					t.Fatalf("refused: %q %v", id, err)
+				}
+				if !tc.ok && !errors.Is(err, ErrOpenChannel) {
+					t.Fatalf("carried into an open channel: %q %v", id, err)
+				}
+			}
+			if tc.public && reads != 0 {
+				t.Errorf("a public home read the channel's type %d times", reads)
+			}
+			if !tc.public && reads != 1 {
+				t.Errorf("the type is read once within its lifetime, not %d times", reads)
+			}
+		})
+	}
+}
+
+func TestTheReadingOfTheTypeHoldsForAShortWhileAndFollowsTheRecord(t *testing.T) {
+	ctx := context.Background()
+	open, reads, none := false, 0, error(nil)
+	clock := time.Now()
+	s := directoryWith(openOf(&open, &reads, &none), false, 1)
+	s.now = func() time.Time { return clock }
+	if _, err := s.ChannelID(ctx, "a"); err != nil || reads != 1 {
+		t.Fatalf("a private home in a private channel: %v, reads %d", err, reads)
+	}
+	// an administrator opens the channel: not seen before the lifetime is over
+	open = true
+	clock = clock.Add(openTTL - time.Second)
+	if _, err := s.ChannelID(ctx, "a"); err != nil || reads != 1 {
+		t.Fatalf("within the lifetime: %v, reads %d", err, reads)
+	}
+	clock = clock.Add(2 * time.Second)
+	if _, err := s.ChannelID(ctx, "a"); !errors.Is(err, ErrOpenChannel) || reads != 2 {
+		t.Fatalf("after the lifetime the open channel is seen: %v, reads %d", err, reads)
+	}
+	// and it is carried again once it is private (not "open for ever")
+	open = false
+	clock = clock.Add(openTTL)
+	if _, err := s.ChannelID(ctx, "a"); err != nil || reads != 3 {
+		t.Fatalf("carried again once private: %v, reads %d", err, reads)
+	}
+	// Mattermost announces a privacy change: the reading is dropped at once
+	open = true
+	s.ChannelChanged(mmID)
+	if _, err := s.ChannelID(ctx, "a"); !errors.Is(err, ErrOpenChannel) || reads != 4 {
+		t.Fatalf("a privacy change is read at once: %v, reads %d", err, reads)
+	}
+	// a changed record reads again; the home public: nothing to refuse
+	s.Begin()
+	r := rec("a", Active, true, mmID)
+	r.Public, r.IAT = true, 2
+	s.Observe(r)
+	s.Commit()
+	if _, err := s.ChannelID(ctx, "a"); err != nil || reads != 4 {
+		t.Fatalf("a public home in an open channel: %v, reads %d", err, reads)
+	}
+}
+
+func TestAnUnreadableTypeFailsClosedAndRecovers(t *testing.T) {
+	ctx := context.Background()
+	open, reads, failure := false, 0, errors.New("boom")
+	s := directoryWith(openOf(&open, &reads, &failure), false, 1)
+	if _, err := s.ChannelID(ctx, "a"); err == nil || errors.Is(err, ErrOpenChannel) {
+		t.Fatalf("carried although the channel's type could not be read, or called open: %v", err)
+	}
+	failure = nil
+	if _, err := s.ChannelID(ctx, "a"); err != nil {
+		t.Fatalf("the failure was kept: %v", err)
+	}
+}
+
+func TestTheTypeIsReadByTheIdThatIsCarried(t *testing.T) {
+	var asked []string
+	s := Directory(func(context.Context, string) (string, error) { return mmID, nil }).WithOpen(
+		func(_ context.Context, id string) (bool, error) { asked = append(asked, id); return false, nil })
+	r := rec("a", Active, true, mmID)
+	s.Begin()
+	s.Observe(r)
+	s.Commit()
+	if _, err := s.ChannelID(context.Background(), "a"); err != nil || len(asked) != 1 || asked[0] != mmID {
+		t.Fatalf("asked %v (%v)", asked, err)
+	}
+}
+
+func TestAPinnedHomeWithoutARecordHasNoPrivacyToCompare(t *testing.T) {
+	s := Pinned([]string{"a"}, func(context.Context, string) (string, error) { return mmID, nil }).WithOpen(
+		func(context.Context, string) (bool, error) { return true, nil })
+	s.Begin()
+	s.Commit()
+	if id, err := s.ChannelID(context.Background(), "a"); err != nil || id != mmID {
+		t.Fatalf("a pinned home without a record is refused: %q %v", id, err)
+	}
+}
+
+func TestAllowedIsTheGuardForThePathsThatResolveTheChannelThemselves(t *testing.T) {
+	open, reads, none := true, 0, error(nil)
+	s := directoryWith(openOf(&open, &reads, &none), false, 1)
+	if err := s.Allowed(context.Background(), "a", mmID); !errors.Is(err, ErrOpenChannel) {
+		t.Fatalf("history or a file into an open channel of a home that is not public: %v", err)
+	}
+	if err := (*Set)(nil).Allowed(context.Background(), "a", mmID); err != nil {
+		t.Fatalf("a nil set: %v", err)
+	}
+}
+
+func TestTheAgentsOfAHomeInAnOpenChannelAreNoneEither(t *testing.T) {
+	open, reads, none := true, 0, error(nil)
+	s := Directory(func(context.Context, string) (string, error) { return mmID, nil }).WithOpen(openOf(&open, &reads, &none))
+	r := rec("a", Active, true, mmID)
+	r.Agents = &Agents{}
+	s.Begin()
+	s.Observe(r)
+	s.Commit()
+	if name, ag, err := s.AgentsOf(context.Background(), mmID); name != "" || ag != nil || err == nil {
+		t.Fatalf("settings of a home that is not bridged: %q %v %v", name, ag, err)
+	}
+}
