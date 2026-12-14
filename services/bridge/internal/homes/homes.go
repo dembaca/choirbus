@@ -148,15 +148,60 @@ type Set struct {
 	// home's channel where the directory holds none, and in both modes the
 	// check of an id the directory holds (verifyID)
 	lookup func(ctx context.Context, name string) (string, error)
+	// open says whether a channel, by its id, is open (anything but a private channel, type P), for
+	// ADR-016 decision 4 (guardOpen); nil in tests that do not need it
+	open func(ctx context.Context, id string) (bool, error)
+	now  func() time.Time // the clock of the type's lifetime; nil: time.Now
 
 	mu       sync.RWMutex
 	recs     map[string]Record
 	staging  map[string]Record
 	caught   bool
-	found    map[string]string // pinned mode: the ids found by name
-	verified map[string]string // home -> the directory's id, checked against its channel's name
-	reserved map[string]bool   // reserved names already logged
+	found    map[string]string    // pinned mode: the ids found by name
+	verified map[string]string    // home -> the directory's id, checked against its channel's name
+	opened   map[string]openCheck // home -> what guardOpen read of its channel's type
+	reserved map[string]bool      // reserved names already logged
 	watch    []chan struct{}
+}
+
+// ErrOpenChannel is the refusal of ADR-016 decision 4: a home that is not public is not carried into
+// an open channel. The home is paused, not broken: its readers wait for the channel to be private or
+// the home public, and say so without failing the bridge's health.
+var ErrOpenChannel = errors.New("a home that is not public is not carried into an open channel")
+
+// openTTL is how long a reading of a channel's type holds: a channel a Mattermost administrator opens
+// (or closes again) later is seen within this, one read per home. A post of the type
+// system_change_chan_privacy in the channel drops the reading at once (ChannelChanged).
+const openTTL = 2 * time.Minute
+
+// openCheck is one reading of a home's channel type, kept for the record it was read for and the
+// channel id it was read by.
+type openCheck struct {
+	iat  int64
+	id   string
+	at   time.Time
+	open bool
+}
+
+// WithOpen gives the set the reading of a channel's type, which turns on the guard of ADR-016 decision
+// 4: a home that is not public is not carried into an open channel.
+func (s *Set) WithOpen(open func(ctx context.Context, id string) (bool, error)) *Set {
+	s.open = open
+	return s
+}
+
+// ChannelChanged drops the reading of the channel with this id: Mattermost said its privacy changed.
+func (s *Set) ChannelChanged(channelID string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for name, c := range s.opened {
+		if c.id == channelID {
+			delete(s.opened, name)
+		}
+	}
 }
 
 // Directory is the set the login service's records decide; lookup (nil in
@@ -292,6 +337,64 @@ func (s *Set) ChatName(home string) string {
 // ChannelID is the carried home's Mattermost channel id: the directory's, or
 // in pinned mode, where the directory holds none, the channel of that name.
 func (s *Set) ChannelID(ctx context.Context, name string) (string, error) {
+	id, err := s.channelID(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	if err := s.guardOpen(ctx, name, id); err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// Allowed says whether the home may be carried into the channel with this id, for the paths that
+// resolve a channel themselves (history, files, the keeper's lines): nil, or ErrOpenChannel, or the
+// error of a reading that failed.
+func (s *Set) Allowed(ctx context.Context, name, id string) error { return s.guardOpen(ctx, name, id) }
+
+// guardOpen is ADR-016 decision 4 (RT-6.42 step 15): a bridge refuses a binding to a chat channel
+// that is more open than the bus channel. Compared is public/private: a home whose record is not
+// public is not carried into an open channel, whoever bound it (the directory's id, an import, a
+// mistake); a private channel for a public home is less open and allowed. The type is read by the id
+// that is carried, and kept for openTTL; a changed record, a changed id, a privacy change that
+// Mattermost announces (ChannelChanged) and every restart read it again. A read that fails is the
+// error, never a pass, so the caller tries again. A pinned home without a record has no privacy to
+// compare: unchanged.
+func (s *Set) guardOpen(ctx context.Context, name, id string) error {
+	if s == nil || s.open == nil || id == "" {
+		return nil
+	}
+	s.mu.RLock()
+	rec, hasRec := s.recs[name]
+	seen, read := s.opened[name]
+	s.mu.RUnlock()
+	if !hasRec || rec.Public {
+		return nil
+	}
+	now := time.Now
+	if s.now != nil {
+		now = s.now
+	}
+	if !read || seen.iat != rec.IAT || seen.id != id || now().Sub(seen.at) >= openTTL {
+		open, err := s.open(ctx, id)
+		if err != nil {
+			return fmt.Errorf("the type of the channel %s of the home %q is not read to check it is not open: %w", id, name, err)
+		}
+		seen = openCheck{iat: rec.IAT, id: id, at: now(), open: open}
+		s.mu.Lock()
+		if s.opened == nil {
+			s.opened = map[string]openCheck{}
+		}
+		s.opened[name] = seen
+		s.mu.Unlock()
+	}
+	if seen.open {
+		return fmt.Errorf("the home %q is not public but its channel %s is open: paused (ADR-016 decision 4): %w", name, id, ErrOpenChannel)
+	}
+	return nil
+}
+
+func (s *Set) channelID(ctx context.Context, name string) (string, error) {
 	if s == nil {
 		return "", fmt.Errorf("the bridge carries no home %q", name)
 	}

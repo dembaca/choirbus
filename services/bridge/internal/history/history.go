@@ -216,6 +216,19 @@ type Handler struct {
 }
 
 // begin marks the agent's read as running; false while one already runs.
+// channelID is the home's Mattermost channel, found with the agent's bot and checked by ADR-016
+// decision 4 (a home that is not public is not read in an open channel).
+func (h *Handler) channelID(ctx context.Context, bot *mm.Client, channel string) (string, error) {
+	cid, err := bot.ChannelIDByName(ctx, h.Team, h.Homes.ChatName(channel))
+	if err == nil {
+		err = h.Homes.Allowed(ctx, channel, cid)
+	}
+	if err != nil {
+		return "", fmt.Errorf("the channel ~%s: %w", channel, err)
+	}
+	return cid, nil
+}
+
 func (h *Handler) begin(agent string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -279,9 +292,9 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 	if err != nil {
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
-	cid, err := bot.ChannelIDByName(ctx, h.Team, h.Homes.ChatName(p.Channel))
+	cid, err := h.channelID(ctx, bot, p.Channel)
 	if err != nil {
-		return nil, fmt.Errorf("the channel ~%s: %w", p.Channel, err)
+		return nil, err
 	}
 
 	var (
