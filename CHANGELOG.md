@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## 0.123.0
 
+### Fixed
+
+- **A claim whose process id came back no longer keeps a takeover open (#341, RT-6.2 step 9):** the counter claim `<source>.moving-<pid>` counted as alive while any process ran under that pid, so after a kill in the move window the takeover stayed open until that unrelated process ended: the later starts fell back to the bot id, with stale state and none of the predecessor's. The new name's marker now carries `CB_CLAIM=<claim>` (written before the rename, dropped when the claim is gone), and a claim counts as alive only while that name's `key-<name>.lock` is held. A claim no marker names (from before this version) still counts by its pid.
+
 ### Changed
 
 - **The OpenCode and pi plugins keep their Python environments under `~/.cache/choirbus` (0.123.0, #599 items 15 and 11's citation):** the checkout mode's environment went into `~/.cache/mm-agent-bus/venv-<hash of the checkout>` and package mode's into `~/.cache/ai-agent-bus/venvs/<commit>`, names from before the rename to Choirbus; they are now `~/.cache/choirbus/venv-<hash>` and `~/.cache/choirbus/venvs/<commit>`. Nothing reads the old folders any more; both are caches, so the first start after the update builds the environment once, and the old folders can be deleted. The adapter pages, RT-6.20 and RT-6.27 say the new path. Also: ADR-014's open point cites the session's tie at RT-6.2 step 9 (it said RT-6.10 step 9, which does not exist).

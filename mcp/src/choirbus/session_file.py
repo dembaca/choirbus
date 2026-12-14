@@ -552,6 +552,50 @@ def _journaled_elsewhere(claim: str, marker: Path | None) -> bool:
     return False
 
 
+# The predecessors' locks this process holds through _claim, fd -> name, while a takeover finishes them.
+_claimed: dict[int, str] = {}
+
+
+def _claim_owner(claim: str) -> str | None:
+    """The name whose marker says it made `claim` (CB_CLAIM=<claim>, written before the rename,
+    _move): the taker, which holds key-<name>.lock for its whole run. None for a claim no marker
+    names (one from before this line): the pid alone then decides."""
+    for marker in state_dir().glob("copied-*.env"):
+        if not marker.is_symlink() and f"CB_CLAIM={claim}" in _marker_lines(marker):
+            return marker.name.removeprefix("copied-").removesuffix(".env")
+    return None
+
+
+def _lock_held(name: str) -> bool:
+    """Whether a process holds key-<name>.lock now (a process holds it for its whole run). A lock
+    that is not there is not held; one that cannot be looked at counts as held, so a claim is
+    never taken along on a doubt."""
+    if name in _claimed.values():
+        return False  # this process holds it itself (_claim): the taker is dead, it is being finished
+    path = state_dir() / f"key-{name}.lock"
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        return not _flock(fd)  # taken here: nobody held it
+    except OSError:
+        return True
+    finally:
+        os.close(fd)  # and the flock with it
+
+
+def _claim_alive(claim: str, pid: str) -> bool:
+    """Whether the taker that made `claim` still works on it. Not by its pid alone, which a
+    process that has nothing to do with it may have got since (#341): a claim the taker's marker
+    names is alive while that name's key-<name>.lock is held; one no marker names (from before
+    CB_CLAIM) falls back to the pid."""
+    owner = _claim_owner(claim)
+    return _lock_held(owner) if owner is not None else _pid_alive(pid)
+
+
 def _append_bytes(path: Path, data: bytes) -> None:
     _state_parent(path)
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW)
@@ -590,8 +634,9 @@ def _append(claim: Path, data: bytes, dst: Path, marker: Path | None) -> None:
 def _move(src: Path, dst: Path, marker: Path | None = None) -> bool:
     """Move the counters `src` into `dst` (RT-6.2 step 9), claimed on the source side: `src`
     is renamed to `<src>.moving-<pid>` first, then renamed to `dst` or appended to it
-    (_append, journaled in `marker`, the target name's). A claim a killed process left
-    (`<src>.moving-<pid>` of a dead pid, not journaled by another name) is taken along
+    (_append, journaled in `marker`, the target name's, which also says who made the claim:
+    CB_CLAIM=<claim>, so a later start tells a live taker from a pid that came back, #341). A
+    claim a killed process left (`<src>.moving-<pid>` of a dead taker, not journaled by another name) is taken along
     first: one this marker journals is appended only as far as `dst` lacks it, so a kill
     between the append and the removal doubles nothing. The caller holds the lock of the
     source's name. Whether anything moved. A claim it leaves behind that is not another
@@ -612,8 +657,8 @@ def _move(src: Path, dst: Path, marker: Path | None = None) -> bool:
             continue
         if _journaled_elsewhere(left.name, marker):
             continue  # that name's takeover resolves it
-        if int(pid) != os.getpid() and _pid_alive(pid):
-            _stranded.append(left.name)  # a taker that still runs, or its pid reused: later
+        if int(pid) != os.getpid() and _claim_alive(left.name, pid):
+            _stranded.append(left.name)  # a taker that still runs: later (not its pid alone, #341)
             continue
         if (data := _utf8(left)) is None:
             continue
@@ -627,21 +672,32 @@ def _move(src: Path, dst: Path, marker: Path | None = None) -> bool:
                 os.truncate(dst, journal[left.name])
         _append_or_strand(left, data, dst, marker)
         moved = True
-    if src.is_symlink() or dst.is_symlink() or not src.is_file() or _utf8(src) is None:
-        return moved
-    claim = src.with_name(f"{src.name}.moving-{os.getpid()}")
-    if claim.exists() or claim.is_symlink():
-        _stranded.append(claim.name)  # a dead process's claim under this pid: never overwritten
-        return moved
-    os.rename(src, claim)
-    _claims.add(claim.name)
-    _append_or_strand(claim, claim.read_bytes(), dst, marker)
-    return True
+    return _move_own(src, dst, marker) or moved
 
 
 # The counter claims the last _move left behind (it fills them, _take resets them): while one
 # is there the takeover keeps its intent, and a later start's _finish tries again.
 _stranded: list[str] = []
+
+
+def _move_own(src: Path, dst: Path, marker: Path | None) -> bool:
+    """The source's own counters into `dst`: renamed to `<src>.moving-<pid>` (this process's claim,
+    named in the marker first, CB_CLAIM, #341), then appended or renamed, and the claim's line
+    dropped. Whether anything moved."""
+    if src.is_symlink() or dst.is_symlink() or not src.is_file() or _utf8(src) is None:
+        return False
+    claim = src.with_name(f"{src.name}.moving-{os.getpid()}")
+    if claim.exists() or claim.is_symlink():
+        _stranded.append(claim.name)  # a dead process's claim under this pid: never overwritten
+        return False
+    if marker is not None:  # who made the claim, for a later start to tell a live taker from a reused pid
+        _mark(marker, add=[f"CB_CLAIM={claim.name}"])
+    os.rename(src, claim)
+    _claims.add(claim.name)
+    _append_or_strand(claim, claim.read_bytes(), dst, marker)
+    if marker is not None:
+        _mark(marker, drop=(f"CB_CLAIM={claim.name}",))  # done: the claim is gone
+    return True
 
 
 def _append_or_strand(claim: Path, data: bytes, dst: Path, marker: Path | None) -> None:
@@ -893,6 +949,7 @@ def _claim(name: str) -> int | None:
     if not held:
         os.close(fd)
         return None
+    _claimed[fd] = name
     return fd
 
 
@@ -1084,6 +1141,7 @@ def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
         # (its CB_TAKING or CB_MOVING, written after this process listed the candidates).
         if _value(pred, "CB_TAKEN_BY") is not None or _being_taken(pred) or not _finish(pred, held):
             for h in held:
+                _claimed.pop(h, None)
                 os.close(h)
             continue
         return pred, held
@@ -1133,6 +1191,7 @@ def latch(name: str, home: str, uid: str) -> list[str]:
                 _mark(marker, add_ids=ids, add=tied)
     finally:
         for h in held:
+            _claimed.pop(h, None)
             os.close(h)  # the predecessors' locks, held through the copy and the marks
     # channel-<key>.env says this process confirmed the channel (RT-6.12): an earlier process
     # of the name left nothing that counts, and a confirmation made under the bot id moves.

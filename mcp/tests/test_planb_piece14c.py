@@ -879,3 +879,67 @@ def test_an_appended_claim_whose_removal_failed_is_never_appended_again(state: P
     assert _lines(state, NAME_C) == ['{"k":"open"}']
     assert not list(state.glob("*.moving-*"))
     assert "CB_APPENDED" not in (state / f"copied-{NAME_B}.env").read_text()
+
+
+def test_a_claim_whose_pid_was_reused_does_not_keep_the_takeover_open(
+        state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#341, RT-6.2 step 9: the taker's marker names its claim (CB_CLAIM=<claim>), and the claim counts
+    as alive only while that name's key-<name>.lock is held, not by its pid: here the pid (1) runs,
+    but the taker that made the claim is gone, so the next start takes the claim along."""
+    _harness(monkeypatch, tmp_path, "claude")
+    _name_run(state, NAME, UID, "run 1")
+    _age(state / f"copied-{NAME}.env", 60)
+    claim = f"stats-{NAME}.jsonl.moving-1"  # pid 1 runs, an unrelated process
+    (state / claim).write_text('{"k":"left"}\n')
+    gone = "gone-taker"  # the taker that made it: its marker names the claim, nobody holds its lock
+    (state / f"copied-{gone}.env").write_text(f"CB_CLAIM={claim}\n")
+    session_file.latch(NAME_B, HOME, UID)
+    assert not (state / claim).exists()
+    assert _lines(state, NAME_B) == ['{"k":"left"}', '{"k":"run 1"}']
+    assert f"CB_TAKEN_BY={NAME_B}" in (state / f"copied-{NAME}.env").read_text()
+    marked = (state / f"copied-{NAME_B}.env").read_text()
+    assert "CB_MOVING" not in marked and "CB_TAKING" not in marked
+
+
+def test_a_claim_of_a_taker_that_holds_its_lock_keeps_the_takeover_open(
+        state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#341: the same claim, its taker alive (its key-<name>.lock held): left, the takeover stays open."""
+    import fcntl
+
+    _harness(monkeypatch, tmp_path, "claude")
+    _name_run(state, NAME, UID, "run 1")
+    _age(state / f"copied-{NAME}.env", 60)
+    claim = f"stats-{NAME}.jsonl.moving-1"
+    (state / claim).write_text('{"k":"left"}\n')
+    taker = "live-taker"
+    (state / f"copied-{taker}.env").write_text(f"CB_CLAIM={claim}\n")
+    fd = os.open(state / f"key-{taker}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the taker's own, as its process holds it
+    try:
+        session_file.latch(NAME_B, HOME, UID)
+        assert (state / claim).exists()
+        assert f"CB_MOVING={NAME}" in (state / f"copied-{NAME_B}.env").read_text()
+        assert "CB_TAKEN_BY" not in (state / f"copied-{NAME}.env").read_text()
+    finally:
+        os.close(fd)
+
+
+def test_a_move_writes_its_claim_into_the_takers_marker_and_drops_it_when_done(
+        state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#341: before the rename the marker says CB_CLAIM=<claim>; once the claim is gone the line is too."""
+    _harness(monkeypatch, tmp_path, "claude")
+    seen: list[str] = []
+    real = session_file._append_or_strand
+
+    def spy(claim: Path, data: bytes, dst: Path, marker: Path | None) -> None:
+        assert marker is not None
+        seen.append(marker.read_text())
+        real(claim, data, dst, marker)
+
+    monkeypatch.setattr(session_file, "_append_or_strand", spy)
+    _name_run(state, NAME, UID, "run 1")
+    _age(state / f"copied-{NAME}.env", 60)
+    session_file.latch(NAME_B, HOME, UID)
+    claim = f"stats-{NAME}.jsonl.moving-{os.getpid()}"
+    assert any(f"CB_CLAIM={claim}" in text for text in seen)
+    assert "CB_CLAIM=" not in (state / f"copied-{NAME_B}.env").read_text()
