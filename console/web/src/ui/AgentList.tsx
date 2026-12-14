@@ -3,6 +3,7 @@ import { AddAgentButton } from "./AddAgent"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { since } from "../clock"
+import { termHolds } from "./agentSearch"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
   NO_LAST_POST, agentName, harnessAndModel, harnessLabel, readableName, rowTokensToday,
@@ -87,11 +88,13 @@ function haystack(card: AgentCard): string {
   ].join(" ").toLowerCase()
 }
 
-/** Whether a card holds every word of the search (any order, any case). */
+/** Whether a card holds every word and term of the search (any order, any case): plain
+ * words look through the haystack, `version<=0.119.0`, `harness:claude` and `model:sonnet*`
+ * are terms of their own (agentSearch.ts). */
 export function matches(card: AgentCard, query: string): boolean {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const text = haystack(card)
-  return words.every((w) => text.includes(w))
+  return words.every((w) => termHolds(card, w, (plain) => text.includes(plain)))
 }
 
 /** The change a click on a group's header makes to the remembered folds, or null. A search
@@ -250,6 +253,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
             <SearchIcon />
             <span className="sr-only">Search home, agent or person</span>
             <input type="search" value={query} placeholder="Search home, agent, person"
+              title="Words filter; version<=0.119.0 (also < = >= >), harness:claude and model:sonnet* are terms of their own"
               onChange={(e) => onQuery(e.target.value)} />
           </label>
           <div className="seg" role="group" aria-label="Group by">

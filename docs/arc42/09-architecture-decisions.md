@@ -3935,7 +3935,8 @@ The console is the operators' view of the bus itself.
    closed) stays in place, a new one comes last, and the list takes the
    server's order again when the pointer leaves or rests 3 s without a move (#367: a click hit the
    wrong agent). A search narrows the rows by any word of home, agent, person, repo,
-   branch, task, harness, model or PR; while it is active the groups with
+   branch, task, harness, model or PR, and since 0.120.0 also by terms of its
+   own (`version<=0.119.0`, `harness:claude`, `model:sonnet*`; RT-6.43); while it is active the groups with
    hits show unfolded without touching the remembered folds, and clearing
    it brings them back. The status groups are
    working (`working`), listening (`listening`, `online`, `bus`), idle
