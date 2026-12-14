@@ -43,7 +43,6 @@ class Home(FakeChat):
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
     monkeypatch.setenv("CORRAL_WORKDIR", "/work/proj")
     for var in ("MM_AGENT_PREFIX", "CB_MM_BOT_USERNAME", "MM_REG_BOT_NAME", "CB_LEASE_SEC"):
         monkeypatch.delenv(var, raising=False)

@@ -41,7 +41,6 @@ def _chat(**kw):
 @pytest.fixture(autouse=True)
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)
     for var in ("CB_TRUSTED_HUMANS", "CB_OWNER"):  # the configured names (ADR-016 fallback)
         monkeypatch.delenv(var, raising=False)
     monkeypatch.delenv("MM_AGENT_PREFIX", raising=False)

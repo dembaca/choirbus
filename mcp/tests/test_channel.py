@@ -601,8 +601,12 @@ async def test_reply_in_own_thread_wakes(monkeypatch, tmp_path):
     """RT-6.12 step 2: a reply in a thread this bot posted in is for it — also
     a thread its Stop hook signed off in, so the thread itself is asked."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", "u" * 26)
     monkeypatch.setattr(server, "_my_threads", set())
+
+    async def my_key(client):
+        return "u" * 26
+
+    monkeypatch.setattr(server.lease, "_user_id", my_key)
 
     class Client:
         async def thread(self, root):

@@ -38,7 +38,6 @@ class TellerBus(Bus):
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
     identity.reset()
-    monkeypatch.delenv("CB_MM_BOT_USER_ID", raising=False)
     monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", "dana")
     monkeypatch.setattr(stats, "_uid", "")
     monkeypatch.setattr(stats, "record", lambda *a, **k: None)

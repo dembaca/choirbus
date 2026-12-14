@@ -65,7 +65,6 @@ async def _holder(monkeypatch: pytest.MonkeyPatch, *, confirmed: bool = True, pe
     else:
         w.fake.members.add((HOME, NAME_ME))
         claimant(w.fake, NAME_ME, 5, bot_id=BOT)
-    monkeypatch.setenv("CB_MM_BOT_USER_ID", BOT)  # the crown log is crown-<key>.log
     await identity.self_me(w.port)
     if confirmed:
         ok = channel.confirmed_file(NAME_ME)

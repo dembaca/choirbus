@@ -21,6 +21,19 @@ Needs: hosts at 0.118.0 or newer, CB_MM_PROJECT_CHANNEL and CB_MM_CHANNEL unset.
   (`MM_PROJECT_CHANNEL`, `MM_CHANNEL`) still name 0.106.0 in their refusal: `config.REMOVED_SINCE` and the shell's
   `cb_env_removed_since` are now keyed by the old name.
 
+### Changed
+
+- **The dead reads of a bot's id and username are gone (#1014):** no session holds a Mattermost bot since
+  0.118.0 (ADR-032) and a start with `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME` set with a value is refused, so
+  these reads always saw nothing. Out: the hook API's endpoint file no longer carries `CB_MM_BOT_USER_ID`
+  (it never held a valid one since the NATS name replaced the bot's id) and no longer follows a `user_id` of
+  `/v1/me`; `owners` falls back to no id, not to the environment; the pusher asks for the session's own key only;
+  `session_file.agent_prefix` reads `MM_AGENT_PREFIX` only (else `agent-`), not a bot username minus its name, and
+  `SessionInfo.prefix`, `nats_port._bot_name` are gone; the shell's `cb_agent_prefix` gives the same prefix, and the sweep
+  keeps the old derivation for the files of older releases under its own name (`cb_old_file_prefix`). Kept: the start refusal (`config.REMOVED_IF_SET`),
+  the `config.RENAMED` rows, the shell scripts' readers (the sweep tells the bots of old session files by them)
+  and the `docs/env-names.md` rows, whose "read by" column now says so.
+
 ### Fixed
 
 - **`signedobj.encode` reads its mapping once (0.122.0, MCP server, ADR-024, RT-6.52, #1009):** like the console's `encode` since 0.121.0 (#1008), it takes one snapshot of the object (each value once), checks that and writes that, so a mapping whose values change between two reads cannot be checked as one thing and signed as another. A test with such a mapping pins it. The bytes and the vectors are unchanged; a malformed object can now fail as `encoding` or `number` where it failed as `schema` before, which only the writer sees.

@@ -1222,11 +1222,6 @@ class NatsPort:
                  "since": (datetime.fromtimestamp(h.at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                            if h.at > 0 else None)} for h in self._closed(bus)]
 
-    async def _bot_name(self) -> str:
-        """The bot's username, for the presence (the name the operator console shows,
-        ADR-015); CB_MM_BOT_USERNAME, or '' when it cannot be read: the home starts all the same."""
-        return ""  # no session holds a bot (ADR-032)
-
     async def _on_notice(self, notice: natsbus.Notice) -> None:
         """A theft notice from the login service (RT-6.34): a line in the terminal.
 
