@@ -339,11 +339,12 @@ def test_the_grace_set_and_release_are_config_s(tmp_path):
     since = next(n for n in body if isinstance(n, ast.AnnAssign)
                  and isinstance(n.target, ast.Name) and n.target.id == "REMOVED_SINCE")
     lib = LIB.read_text()
-    both = {"CB_AGENT_HOMES", "CB_AGENT_LOBBY"}  # 0.118.0, #815: until 0.122.0
-    assert set(ast.literal_eval(grace.value.args[0])) == both
-    assert set(re.search(r'^CB_ENV_GRACE="([^"]*)"$', lib, re.M)[1].split()) == both
+    # empty since 0.122.0: #815's grace (0.118.0 to 0.121.x) is over
+    assert not grace.value.args
+    assert re.search(r'^CB_ENV_GRACE="([^"]*)"$', lib, re.M)[1].split() == []
     assert dict(p.split("=") for p in re.search(r'^cb_env_removed_since="([^"]*)"$', lib, re.M)[1].split()) \
-        == ast.literal_eval(since.value) == {"CB_RECORD_SIGNERS": "0.114.0"}
+        == ast.literal_eval(since.value) == {"MM_REGISTRAR_KEYS": "0.114.0",
+                                             "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0"}
     assert re.search(r'^CB_ENV_GRACE_UNTIL=(\S+)$', lib, re.M)[1] == ast.literal_eval(until.value) == "0.122.0"
 
 
@@ -377,14 +378,19 @@ def test_the_keys_under_both_names_different_refuse_naming_no_value(tmp_path):
     assert "kid.one" not in r.stderr and "kid.two" not in r.stderr
 
 
-def test_the_cb_mm_names_of_the_home_list_and_the_lobby_are_read_until_0_120_0(tmp_path):
-    """#815: CB_MM_PROJECT_CHANNEL and CB_MM_CHANNEL alone are read, under the new name, with a
-    notice; the `MM_` spellings are refused as since 0.106.0."""
-    show = 'echo "$CB_AGENT_HOMES|${CB_MM_PROJECT_CHANNEL-unset}|$CB_AGENT_LOBBY|${CB_MM_CHANNEL-unset}"'
+def test_the_cb_mm_names_of_the_home_list_and_the_lobby_are_refused_since_0_122_0(tmp_path):
+    """#815: CB_MM_PROJECT_CHANNEL and CB_MM_CHANNEL, read with a notice from 0.118.0 to 0.121.x,
+    refuse alone since 0.122.0; beside an equal new name they can go; the `MM_` spellings are
+    refused as since 0.106.0. Never a value."""
+    show = 'echo "ran $CB_AGENT_HOMES|${CB_MM_PROJECT_CHANNEL-unset}|$CB_AGENT_LOBBY|${CB_MM_CHANNEL-unset}"'
     r = _bash('source "$1"; ' + show, {"CB_MM_PROJECT_CHANNEL": "web-app,core", "CB_MM_CHANNEL": "lobby"}, tmp_path)
-    assert r.returncode == 0 and r.stdout.strip() == "web-app,core|web-app,core|lobby|lobby"
-    assert "CB_MM_PROJECT_CHANNEL is read only until 0.122.0, which refuses it: set CB_AGENT_HOMES instead" in r.stderr
-    assert "web-app" not in r.stderr
+    assert r.returncode == 2 and "ran" not in r.stdout
+    assert "CB_MM_PROJECT_CHANNEL is no longer read since 0.122.0; set CB_AGENT_HOMES instead" in r.stderr
+    assert "CB_MM_CHANNEL is no longer read since 0.122.0; set CB_AGENT_LOBBY instead" in r.stderr
+    assert "web-app" not in r.stderr and "read only until" not in r.stderr
+    r = _bash('source "$1"; ' + show, {"CB_MM_CHANNEL": "lobby", "CB_AGENT_LOBBY": "lobby"}, tmp_path)
+    assert r.returncode == 0 and r.stdout.strip() == "ran |unset|lobby|lobby"
+    assert "CB_MM_CHANNEL is no longer read since 0.122.0 and holds the same value as CB_AGENT_LOBBY" in r.stderr
     r = _bash('source "$1"; ' + show, {"MM_CHANNEL": "lobby"}, tmp_path)
     assert r.returncode == 2 and "MM_CHANNEL is no longer read since 0.106.0; set CB_AGENT_LOBBY instead" in r.stderr
 
