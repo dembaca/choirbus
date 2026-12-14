@@ -36,13 +36,17 @@ Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.
   (only the servers passed on the command line start), the plugin not installed or not enabled in this `$HOME`
   (`/plugin`; under corral each sandbox home has its own `~/.claude`), no settings (the join file or
   `CB_SETTINGS_URL` missing, under corral no read grant for `~/.config/choirbus` and `~/.local/share/choirbus`),
-  and `bus_info`'s warnings; the agent tells its human the cause found, never a guess from environment variables.
+  `uv` or `uvx` missing, and `bus_info`'s warnings; `--strict-mcp-config` needs a new session, no reconnect helps; the agent tells its human the cause found, never a guess from environment variables.
   Removed: `HOST_MANAGED` (the lifecycle tools are always offered, `session_start` answers `no_bot`), the session
   file's move on the client's roots, the bot check in `login.botless_expected`, the session file's token writing
   and reading (`session_file.write`, `read`, `mark_ended` and the grace period of a kept bot), the token in the
   shell library's session-file reader, and `docs/legacy-bot-setup.md` (release 0.120.0 has it). Kept: the refusal of
   a start with `CB_MM_BOT_TOKEN`, `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME` set with a value, and the guard that
   drops an old host hook's token inside a corral sandbox. Session nonce files `nonce-<bot id>.env` of older releases stay on disk, unread.
+
+### Fixed
+
+- **The console's signed objects are read once before they are checked (0.121.0, console, ADR-024, RT-6.52):** `encode` in `console/web/src/trust/signedobj.ts` took each value of an object twice, once to check it and once to write it, so an object whose property changed between the two reads could be checked as one thing and signed as another. It now takes one snapshot, checks that and writes that; a test pins it with a getter that changes its value on the second read. The bytes and the vectors are unchanged.
 
 ## 0.120.0
 
