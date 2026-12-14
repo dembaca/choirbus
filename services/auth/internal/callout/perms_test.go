@@ -28,6 +28,39 @@ func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 	}
 }
 
+// Console permission prompts (ADR-015 amendment): no agent credential may publish or subscribe
+// anywhere under <prompt>.>; only the bridge publishes, and a person reads its record through its
+// own deliver subject.
+func TestNoAgentMayTouchThePrompts(t *testing.T) {
+	s := Subjects{Prefix: "bus", Presence: "presence", Stats: "st", Req: "rq", Goals: "goals", Prompts: "prompt"}
+	p := s.permissions("agent-x", "alice", "home", []string{"home", "guest"})
+	for _, got := range append(append([]string{}, p.Pub.Allow...), p.Sub.Allow...) {
+		if strings.HasPrefix(got, "prompt.") || got == "prompt" || got == ">" {
+			t.Errorf("a prompt right: %s", got)
+		}
+	}
+}
+
+// The bridge may publish exactly <prompt>.<owner token>.<agent> and nothing else under <prompt>.
+func TestTheBridgePublishesExactlyOnePromptDepth(t *testing.T) {
+	s := Subjects{Prefix: "bus", Presence: "presence", Stats: "stats", Req: "req", Goals: "goals", Prompts: "pr"}
+	p := s.bridgePermissions([]string{"dev"})
+	var rights []string
+	for _, r := range p.Pub.Allow {
+		if strings.HasPrefix(r, "pr.") {
+			rights = append(rights, r)
+		}
+	}
+	if len(rights) != 1 || rights[0] != "pr.*.*" {
+		t.Fatalf("the bridge's rights under the prompts prefix: %v", rights)
+	}
+	for _, r := range p.Sub.Allow {
+		if strings.HasPrefix(r, "pr.") {
+			t.Errorf("the bridge subscribes %s", r)
+		}
+	}
+}
+
 // RT-6.46: an agent has no publish right on the goals prefix — the bridge is the
 // record's only writer — and reads its home's record through its own deliver
 // subject, which its existing subscribe right covers.

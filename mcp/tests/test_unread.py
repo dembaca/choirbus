@@ -234,5 +234,3 @@ async def test_only_what_wait_for_events_can_hand_over_counts(mm, client):
             p = dataclasses.replace(p, channel_id=row.channel.channel_id)
             assert classify_post(p, bot_user_id=UID, bot_username="agent-me",
                                  channel_type=row.channel.channel_type, watched_channel_ids=WATCHED)
-
-
