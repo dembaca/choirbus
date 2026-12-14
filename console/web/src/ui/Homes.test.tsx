@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
 import { NAV, VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
-import { AdminLater, ADMIN_TEXT, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
+import { AdminLater, ADMIN_TEXT, noAgentsText, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
   HomeActions, HomeRow, Inbox, MemberHomes, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
 import { mockApi } from "../api/mock"
 
@@ -91,6 +91,17 @@ describe("the Homes page", () => {
     expect(html).toContain(">Remove<")
     expect(html).not.toContain("the forms")
     expect(personName({}, "0123456789abcdef")).toBe("01234567…")
+  })
+
+  it("says when a home carries no agents (#855)", () => {
+    expect(noAgentsText(home({ public: false, members: ["a"] }))).toBeNull()
+    expect(noAgentsText(home({ public: true, members: [] }))).toBeNull()
+    expect(noAgentsText(home({ public: false, members: [] }))).toContain("the owner's neither")
+    expect(noAgentsText(home({ halt: { why: "x", by: "a", at: "t" } } as Partial<HomeRecord>))).toBe("carries no agents")
+    expect(noAgentsText(home({ retired: { by: "a", at: "t" } } as Partial<HomeRecord>))).toBe("carries no agents")
+    expect(noAgentsText(home({ public: false, members: [], bindings: {} }))).not.toBeNull()
+    expect(renderToStaticMarkup(row(home({ public: false, members: [] })))).toContain("no members: no agent can join")
+    expect(renderToStaticMarkup(row(home({ public: false, members: ["a"], bindings: {} })))).not.toContain("carries no agents")
   })
 
   it("shows the summary of the agent settings and no chat channel", () => {
