@@ -33,7 +33,9 @@ before 0.5.0 are described in the git history.
   the awake one posts the one line, from the old holder, why `idle`, and the old holder's event names the awake one.
   A session started as a channel that is idle with its channel confirmed states `listening` on its presence card,
   as its status text does (👂), not `idle`, so a 💤 holder still yields to it. A session that does not hold gets
-  its `crown_moved` event at its crown beat, not only at its next tick.
+  its `crown_moved` event at its crown beat, not only at its next tick. A silent holder, which keeps the crown one
+  crown lease, is not skipped that way (only a 💤 idle one is), so two lines never name different old holders for
+  one move (#1037); and a session that does not hold reads the roster at its crown beat only when the holder changed.
 
 ## 0.122.0
 
