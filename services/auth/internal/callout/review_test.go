@@ -260,13 +260,6 @@ func (b *barrierChannels) highest() int {
 	return b.most
 }
 
-// logRetry makes a retry visible in the test log, so a CI run says whether any
-// happened at all. Without it a retry is invisible and a rising rate goes unnoticed.
-func logRetry(t *testing.T, attempt int, err error) {
-	t.Helper()
-	t.Logf("retrying the dial after attempt %d: %v", attempt, err)
-}
-
 func TestLoginsAreAnsweredAtOnce(t *testing.T) {
 	// Six logins, all held at a barrier until they are inside at once. Six is the
 	// scenario: a handful of sessions arriving together on one lease. The service's
@@ -286,17 +279,10 @@ func TestLoginsAreAnsweredAtOnce(t *testing.T) {
 	errs := make(chan error, want)
 	for range want {
 		wg.Go(func() {
-			var err error
-			for attempt := 1; attempt <= 3; attempt++ {
-				if _, err = l.connectTimeout("alice", l.realm.Token("alice", nil),
-					Hello{Home: "home"}, nil, 10*time.Second); err == nil ||
-					!strings.Contains(err.Error(), "expected 'PONG'") {
-					break
-				}
-				// Visible, so a CI log says whether a retry happened at all
-				// (0 in 50 clean runs here; it needs a starved CPU).
-				logRetry(t, attempt, err)
-			}
+			// No retry on "expected 'PONG'" any more: the lab's server sends no short
+			// first PING (#1002, TestTheLabServerSendsNoShortFirstPing).
+			_, err := l.connectTimeout("alice", l.realm.Token("alice", nil),
+				Hello{Home: "home"}, nil, 10*time.Second)
 			errs <- err
 		})
 	}
