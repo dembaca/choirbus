@@ -2078,7 +2078,19 @@ The rule that an operator reads the guest channels of agents that trust them onl
     one, draws only the edge kinds `trusts`, `coordinates` and `guest`, and reads
     the graph again when the list's scope fills (the anchor arrived after the
     first read); it loads the graph and
-    its drawing libraries only when the strip unfolds. An unknown `scope` is a
+    its drawing libraries only when the strip unfolds. **The unfolded strip fills the
+    window down to its bottom** (in CSS alone, no measuring: a box sticky under the top bar,
+    `top` the bar's real height plus 14 px, its height the window's less the bar and 28 px,
+    so once the page has scrolled until it sticks its bottom is 14 px above the window's
+    bottom; under a banner or a toolbar it begins lower and the page scrolls a little to
+    bring the bottom and the handle into view; the page stacks it under the list on a narrow
+    window), and the operator may
+    **change its height** with the handle under the graph: a drag, the arrow keys (24 px,
+    96 px with Shift), PageUp and PageDown (96 px), Home (the smallest), End (the tallest),
+    and a double click or Escape back to filling the window. The handle's `aria-valuenow` is
+    the graph's height now, also while it fills the window. The height is kept per person with the other choices (`graphHeight` in the
+    browser's local storage, 240 to 2400 px, anything else dropped) and written once when
+    a drag ends. An unknown `scope` is a
     400; the route is behind the login and counted under its own bucket.
 13. **The Progress page** (#326, ADR-015 point 10).
     `GET /v1/goals?by=home|repo|owner|none&scope=mine|trusting|everyone` answers
