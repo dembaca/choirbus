@@ -28,7 +28,7 @@ from . import config
 from . import (
     __version__, a2a, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
     hookapi,
-    hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead,
+    hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission,
     identity, natsbus, receipt, release, remind, session_file, slim, stall, startstage, stats, tasks, trust, unanswered, unread, usage,
     workspace_project,
@@ -2081,6 +2081,16 @@ def _refused(tool: str, reason: str, kinds: bool = False) -> str:
     return _out(tool, _refusal(reason, kinds))
 
 
+_POST_ARGS = ("message", "channel_id", "root_id", "to", "kind", "channel", "props", "files")
+_ASK_ARGS = ("need", "context", "recommendation", "decision", "where", "blocking", "answers", "human",
+             "root_id", "kind", "only_human")
+
+
+def _remnant(fields: dict[str, Any], names: tuple[str, ...]) -> str:
+    """RT-6.14 step 11: why a call whose text field holds tool-call markup is refused, else ''."""
+    return remnants.find(fields, names)
+
+
 def _bad_id(**ids: str) -> str:
     """Why the first of the given Mattermost ids (empty ones skipped) may not
     go into an API path, else '' (#81): checked before anything is sent."""
@@ -2399,6 +2409,8 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     given = dict(message=message, channel_id=channel_id, root_id=root_id, to=to, kind=kind,
                  channel=channel_name, props=props, files=files)
     asked = message
+    if bad := _remnant({"message": message}, _POST_ARGS):
+        return _refusal(bad)
     try:
         message = a2a.lead(message, kind)
     except ValueError as exc:
@@ -2566,6 +2578,8 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
     given = dict(root_id=root_id, message=message, channel_id=channel_id, to=to, kind=kind, props=props,
                  files=files)
     asked = message
+    if bad := _remnant({"message": message}, _POST_ARGS):
+        return _refusal(bad)
     try:
         message = a2a.lead(message, kind)
     except ValueError as exc:
@@ -2818,6 +2832,9 @@ async def ask_human(
     (their own settings or action): it goes to them, never via the 👑.
     """
     _done_typing()
+    if bad := _remnant({"need": need, "context": context, "recommendation": recommendation,
+                        "decision": decision, "where": where, "answers": answers or []}, _ASK_ARGS):
+        return _refused("ask_human", bad)
     if bad := _bad_id(post=root_id):
         return _refused("ask_human", bad)
     client = _get_client()
@@ -3121,6 +3138,8 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
     (its id `q-…` from ask_human) is withdrawn.
     """
     _done_typing()
+    if bad := _remnant({"note": note}, ("post_id", "note")):
+        return _refused("resolve_ask", bad)
     if post_id.startswith("q-"):  # RT-6.11 step 2: withdraw a queued ask
         me = await identity.self_me(_get_client())
         return _out("resolve_ask", {"ask": post_id, "queued": True,
@@ -3266,6 +3285,8 @@ async def goal(action: str = "read", home: str = "", goals: list[dict[str, Any]]
         return _out("goal", {"home": name, **await _goal_read(client, client.goal_record(name))})
     if not goals or not all(isinstance(g, dict) for g in goals):
         return _refused("goal", "write needs goals: a non-empty list of goal objects")
+    if bad := _remnant({"goals": goals}, ("action", "home", "goals")):
+        return _refused("goal", bad)
     # Checked here for a clear answer; the bridge stays the authority (RT-6.46 step 2).
     try:
         uid = await identity.self_key(client)
