@@ -94,6 +94,28 @@ type Settings struct {
 	RealmSecretFile string
 }
 
+// loadDurations reads the request timeout and the token leeway. The timeout stays at
+// most callout.MaxRequestTimeout (#1006): nats-server sends a client its first PING
+// 2 s after its CONNECT, also while the callout still decides.
+func loadDurations(get func(string) string, s *Settings) error {
+	for k, dst := range map[string]*time.Duration{
+		"CB_AUTH_REQUEST_TIMEOUT": &s.Callout.Timeout, "CB_AUTH_TOKEN_LEEWAY": &s.Token.Leeway,
+	} {
+		if v := get(k); v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return fmt.Errorf("%w: %s: %v", ErrConfig, k, err)
+			}
+			*dst = d
+		}
+	}
+	if s.Callout.Timeout > callout.MaxRequestTimeout {
+		return fmt.Errorf("%w: CB_AUTH_REQUEST_TIMEOUT %s: at most %s, since nats-server sends a client its first PING 2 s after its CONNECT, also during the login, and a Go client reads it as a failed connect (#1006)",
+			ErrConfig, s.Callout.Timeout, callout.MaxRequestTimeout)
+	}
+	return nil
+}
+
 // LoadSettings reads the callout's settings by their CB_AUTH_ names; an old
 // AUTH_ name set without its new name refuses (envname, docs/env-names.md).
 // It reports false when CB_AUTH_NATS_URL is not set: the service then runs
@@ -205,16 +227,8 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 			return Settings{}, true, fmt.Errorf("%w: %s must be set with CB_AUTH_NATS_URL", ErrConfig, k)
 		}
 	}
-	for k, dst := range map[string]*time.Duration{
-		"CB_AUTH_REQUEST_TIMEOUT": &s.Callout.Timeout, "CB_AUTH_TOKEN_LEEWAY": &s.Token.Leeway,
-	} {
-		if v := get(k); v != "" {
-			d, err := time.ParseDuration(v)
-			if err != nil {
-				return Settings{}, true, fmt.Errorf("%w: %s: %v", ErrConfig, k, err)
-			}
-			*dst = d
-		}
+	if err := loadDurations(get, &s); err != nil {
+		return Settings{}, true, err
 	}
 	// The operator console's path (RT-6.43): a person's credential for a
 	// token of the console's own client, never of the bus's.

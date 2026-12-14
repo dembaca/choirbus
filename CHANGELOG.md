@@ -5,6 +5,18 @@ before 0.5.0 are described in the git history.
 
 ## 0.121.0
 
+Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.
+
+### Breaking
+
+- **The login service refuses a `CB_AUTH_REQUEST_TIMEOUT` above 1.8 s** (#1006): it does not start, and the
+  error names the reason. nats-server sends a client its first PING 2 s after its CONNECT (plus up to 20 %),
+  also while the auth callout still decides, and a Go client (the bridge, the console) reads that PING before
+  its PONG as a failed connect: `nats: expected 'PONG', got 'PING'`. The default of 1.5 s is unchanged; before,
+  up to 10 s was accepted. Leave the NATS server's `ping_interval` unset or at 2 s or above for the same reason
+  (README, operator guide step 6, the example server configuration). nats-server can turn the short first PING
+  off only for a server built into a program, not in its configuration file.
+
 ### Added
 
 - **A member's Homes page shows her agents by their readable name (0.121.0, login service and console, RT-6.50 steps 4 and 10, RT-6.43 step 3):** `GET /v1/my-agents` adds `alias` to each row, the readable name the agent's credential attests (ADR-018; the credential's own name is a hash on NATS). The trust index record gets the same optional key at each credential issue. The console passes `alias` on when it is of the alias's form and the page shows it as the row's name with the credential's name beside it; with none it shows the name alone as before. A record written before this version has no alias until the agent's next login, so right after the rollout the list shows names only. Older readers ignore the new key (only the login service reads the record), so there is no `Needs:`.

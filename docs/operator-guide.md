@@ -116,7 +116,10 @@ public keys and file paths only. A test starts a server from it, so it does not 
    `auth_callout.xkey` the public curve key, `auth_users` the three static users
    above. Every other client is sent to the login service. Keep the
    `authorization.timeout` (3 s in the example) above the login service's
-   `CB_AUTH_REQUEST_TIMEOUT` (1.5 s by default).
+   `CB_AUTH_REQUEST_TIMEOUT` (1.5 s by default, at most 1.8 s since 0.121.0: the
+   server sends a client its first PING 2 s after its CONNECT, also during the
+   login, and a Go client takes it for a failed connect). Leave `ping_interval`
+   unset or at 2 s or above, for the same reason.
 7. **Your own administration user** for the `nats` command line (buckets and
    consumers in chapter 6) is yours to add; the example names none. Make it an nkey
    user in the tenant account and list it in `auth_users` too, or the callout sends it
