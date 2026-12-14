@@ -285,6 +285,11 @@ export function noAgentsText(home: HomeRecord): string | null {
   return null
 }
 
+/** A home's members as one line, or "none". */
+export function membersText(members: string[]): string {
+  return members.length > 0 ? members.join(", ") : "none"
+}
+
 /** "no agent yet", "1 agent", "n agents"; null where the console does not know (a person
  * outside the operators group reads no agents). */
 export function agentsText(count: number | undefined): string | null {
@@ -328,7 +333,7 @@ export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, onA
             <StateChip home={home} />
             {noAgents && <Chip kind="wait">{noAgents}</Chip>}
             {count && <span>{count}</span>}
-            <span>members: {members.length > 0 ? members.join(", ") : "none"}</span>
+            <span>members: {membersText(members)}</span>
             {home.offer && <span>offered to {personName(names, home.offer.to)}</span>}
           </span>
         </div>
