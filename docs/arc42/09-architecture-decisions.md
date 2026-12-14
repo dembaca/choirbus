@@ -3918,7 +3918,10 @@ The console is the operators' view of the bus itself.
    (name, a small bar of its states, "n of m reachable", "k working", a chip
    "n for you" when an ask of the group is for the operator, at the right
    the tokens of today, in input-token equivalents, the raw count in the
-   tooltip) that folds and unfolds it; groups with an ask for
+   tooltip) that folds and unfolds it; grouped by home, an agent that visits a
+   channel beside its home (a guest, never the channel's crown holder) is also
+   listed under that channel, after its own agents, with a door-and-arrow mark
+   and never counted there (the owner's choice of 2026-12-14); groups with an ask for
    the operator come first. A scope switch picks Mine (the agents whose
    fresh attestation names the operator as owner, the default), Trusting me
    (those plus the others' agents that name the operator as trusted) or

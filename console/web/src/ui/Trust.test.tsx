@@ -77,8 +77,15 @@ describe("RT-6.52 the Manage page's trust actions", () => {
     vi.stubGlobal("location", { search: "?trust=1", hostname: "console.example", origin: "https://console.example" })
     expect(trustOn()).toBe(true)
     expect(show(me)).toContain("People your agents trust")
-    expect(show({ ...me, operator: false })).toBe("")
+    expect(show({ ...me, operator: false })).toBe("") // a person outside the operators group, no home they belong to
     expect(show(me, null)).toBe("")
+    // ... with a home they are a member of: the member's side only, no owner step and no talk of agents
+    const outsider = show({ ...me, operator: false }, { ...(data as object), member: [{ name: "web" }] })
+    expect(outsider).toContain("Accept an invitation")
+    expect(outsider).toContain("Add another key")
+    expect(outsider).not.toContain("Your key at a host")
+    expect(outsider).not.toContain("invite a person")
+    expect(outsider).not.toContain("No agent of yours runs")
   })
 
   it("asks for a fresh login when the window is over", () => {

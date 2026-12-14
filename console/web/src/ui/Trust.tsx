@@ -139,6 +139,9 @@ export function TrustPanel({ api, me, cards, homes, member = [] }: {
   const { ready, old } = trustHomes(cards, homes, me.username)
   const stale = me.loginFreshUntil !== undefined && now >= me.loginFreshUntil
   const anchor = me.anchor ?? ""
+  // a person outside the operators group sees no agent cards, so owns no step here: what they can do is the
+  // member's side (accept, another key, leave), sent over the login service's send-only credential
+  const owner = me.operator !== false
   return (
     <>
       {stale && (
@@ -147,20 +150,23 @@ export function TrustPanel({ api, me, cards, homes, member = [] }: {
         </div>
       )}
       {anchor === "" && <p className="homes-note">Your login's anchor is not known yet: these actions wait for it.</p>}
-      {anchor !== "" && ready.length === 0
+      {anchor !== "" && ready.length === 0 && owner
         ? <p className="homes-note">No agent of yours runs {TRUST_FROM} or later yet: only hosts of that release read an owner's key or an invitation.</p>
-        : anchor !== "" && <><OwnerKeyStep api={api} homes={ready} anchor={anchor} /><InviteStep api={api} homes={ready} anchor={anchor} /><TrustPeople api={api} homes={ready} anchor={anchor} /></>}
+        : anchor !== "" && owner && <><OwnerKeyStep api={api} homes={ready} anchor={anchor} /><InviteStep api={api} homes={ready} anchor={anchor} /><TrustPeople api={api} homes={ready} anchor={anchor} /></>}
       {anchor !== "" && <><KeysStep api={api} owned={ready} member={member.filter((h) => !homes.includes(h))} anchor={anchor} /><AcceptStep api={api} anchor={anchor} /><LeaveStep api={api} homes={member} anchor={anchor} /></>}
       {ready.length > 0 && old.length > 0 && <p className="homes-note">Not offered for {old.join(", ")}: no agent of yours there runs {TRUST_FROM} or later.</p>}
     </>
   )
 }
 
-/** "People your agents trust" in the Yours view (the canvas): an operator's own homes, behind the flag;
- * the route is for operators (RT-6.52 step 10c), so nobody else is shown an action it would refuse. */
+/** "People your agents trust" in the Yours view (the canvas), behind the flag: an operator's own homes and
+ * the homes they are a member of; a person outside the operators group only the member's side, and only
+ * when they are a member somewhere (RT-6.52 steps 10a and 10c: the send-only credential). */
 export function TrustSection({ api, me, cards, data }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null
 }) {
-  if (me.operator === false || data === null || !trustOn()) return null
-  return <TrustPanel api={api} me={me} cards={cards} homes={data.owned.map((h) => h.name)} member={(data.member ?? []).map((h) => h.name)} />
+  if (data === null || !trustOn()) return null
+  const member = (data.member ?? []).map((h) => h.name)
+  if (me.operator === false && member.length === 0) return null // nothing of theirs to send for
+  return <TrustPanel api={api} me={me} cards={cards} homes={me.operator === false ? [] : data.owned.map((h) => h.name)} member={member} />
 }
