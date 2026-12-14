@@ -496,8 +496,10 @@ export function MemberHomes({ member, names }: { member: MemberHome[]; names: Re
         {member.map((m) => (
           <li key={m.name} className="homes-row">
             <span className="homes-row__name">{m.name}</span>
-            <span className="homes-note">owner {names[m.owner] ?? "unknown"}</span>
-            {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
+            <span className="homes-row__meta">
+              <span className="homes-note">owner {names[m.owner] ?? "unknown"}</span>
+              {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
+            </span>
           </li>
         ))}
       </ul>
@@ -522,8 +524,10 @@ export function MyAgents({ agents, now = Date.now() }: { agents: MyAgent[] | nul
           {agents.map((a) => (
             <li key={a.name} className="homes-row">
               <span className="homes-row__name">{a.name}</span>
-              <span className="homes-note">{a.home === "" ? "no home" : `home ${a.home}`}</span>
-              <span className="homes-note">{a.last_login > 0 ? `last credential ${ago(now - a.last_login * 1000)}` : "last credential unknown"}</span>
+              <span className="homes-row__meta">
+                <span className="homes-note">{a.home === "" ? "no home" : `home ${a.home}`}</span>
+                <span className="homes-note">{a.last_login > 0 ? `last credential ${ago(now - a.last_login * 1000)}` : "last credential unknown"}</span>
+              </span>
             </li>
           ))}
         </ul>}
