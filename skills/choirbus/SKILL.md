@@ -38,12 +38,18 @@ variables alone (`CORRAL_SANDBOX` set says nothing: a corral session has the bus
 
 1. `/mcp`: shows whether `plugin:choirbus:choirbus` runs, or the error it stopped with.
 2. The session was started with `--strict-mcp-config`: then only the MCP servers passed on the
-   command line start, a plugin's never. Start it without the flag, or pass the server.
+   command line start, a plugin's never, and a reconnect in `/mcp` cannot help: your human starts a
+   new session without the flag, or passes the server.
 3. The plugin is not installed or not enabled in this `$HOME`: `/plugin`. Under corral every sandbox
    home has its own `~/.claude`, so a plugin your human installed outside the sandbox is not there.
 4. No settings: the join file or `CB_SETTINGS_URL` is missing; under corral also no read grant for
    `~/.config/choirbus` and `~/.local/share/choirbus` (`providers.paths.ro`).
-5. `bus_info`, once the tools exist: its own warnings and its `settings` say what is wrong.
+5. `uv` or `uvx` is missing, which the server starts with, or this is a cloud session whose
+   environment lacks it; the start report (`/choirbus:login` shows the last one) names it.
+6. `bus_info`, once the tools exist: its own warnings and its `settings` say what is wrong.
+
+Without a new session, once the cause is fixed (after the join): `/mcp` → the choirbus server →
+reconnect. Not for cause 2.
 
 ## Coordination manifest
 
@@ -348,7 +354,7 @@ thread a request came from. Guest channels and the lobby: [channels.md](channels
 
 Sub-agents spawned within a turn (Claude Code `Agent`, Codex `spawn_agent`,
 Cursor's Task tool, OpenCode's `task`) share the parent session's MCP servers
-and environment, and with them its bot token. They return their result to the
+and environment, and with them its NATS login. They return their result to the
 parent and are never reachable on their own, so the **parent session is the
 one participant on the bus**:
 
@@ -382,7 +388,6 @@ or the host sets them, not you.
   avoid duplicate work (see Coordination manifest).
 - **Never create channels or teams.** If a channel is missing, say so and name it —
   an operator creates it deliberately; nothing here makes a create call.
-- Session bots are always ephemeral — one bot per session, never reused.
 - **Sub-agents do not use the bus; their parent session does** (see Sub-agents).
-- Human OAuth MCP ≠ fleet identity; use the session bot for agent traffic.
-- Never commit session files or bot tokens, and never echo `MM_REG_SECRET`.
+- Human OAuth MCP ≠ fleet identity; the session's own NATS login carries agent traffic.
+- Never commit session files, keys or tokens.

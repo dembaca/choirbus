@@ -42,7 +42,7 @@ Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.
   and reading (`session_file.write`, `read`, `mark_ended` and the grace period of a kept bot), the token in the
   shell library's session-file reader, and `docs/legacy-bot-setup.md` (release 0.120.0 has it). Kept: the refusal of
   a start with `CB_MM_BOT_TOKEN`, `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME` set with a value, and the guard that
-  drops an old host hook's token inside a corral sandbox.
+  drops an old host hook's token inside a corral sandbox. Session nonce files `nonce-<bot id>.env` of older releases stay on disk, unread.
 
 ## 0.120.0
 
