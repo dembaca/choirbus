@@ -194,16 +194,21 @@ def test_the_hooks_preambles_are_the_ones_tested():
 
 
 def test_the_prompt_hook_clears_the_name_keyed_turn_from_the_endpoint_file(tmp_path):
-    """A server that does not answer (its process runs): the real prompt hook
-    (hooks/turn-status.sh) still finds the name-keyed turn and listen files by the endpoint
-    file's CB_STATE_KEY and removes them."""
+    """RT-6.17 error handling, RT-6.3 step 1: a server that does not answer (its process runs):
+    the real prompt hook (hooks/turn-status.sh) still finds the name-keyed turn and listen files
+    by the endpoint file's CB_STATE_KEY, removes them and stops the running listener."""
     env = _key_env(tmp_path, f"CB_BUS_ENDPOINT=http://127.0.0.1:9\nCB_BUS_KEY=x\nCB_BUS_PID={os.getpid()}\n"
                              f"CB_STATE_KEY={NATS25}\n")
     state = tmp_path / "s" / "choirbus"
     (state / f"turn-{NATS25}.env").write_text("DRAINS=1\n")
-    (state / f"listen-{NATS25}.env").write_text("UNTIL=1\nENDED=\n")
+    sleeper = subprocess.Popen(["sleep", "30"])
+    (state / f"listen-{NATS25}.env").write_text(f"UNTIL=1\nPID={sleeper.pid}\nENDED=\n")
     r = subprocess.run(["bash", str(ROOT / "hooks" / "turn-status.sh")], input="{}", env=env,
                        capture_output=True, text=True, timeout=30)
+    try:
+        assert sleeper.wait(timeout=5) != 0
+    finally:
+        sleeper.kill()
     assert r.returncode == 0
     assert not (state / f"turn-{NATS25}.env").exists()
     assert not (state / f"listen-{NATS25}.env").exists()

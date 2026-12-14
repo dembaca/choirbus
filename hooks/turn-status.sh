@@ -7,8 +7,8 @@
 #
 # Carries no content: presence and a project label, never the prompt.
 # Asks the MCP server (RT-6.17), never Mattermost. The local steps come first
-# and need no server: with the session's key from the environment or the server's
-# endpoint file, a new turn always clears the last turn's state and stops a
+# and need no server: with the key from the server's endpoint file (while its
+# process runs), a new turn always clears the last turn's state and stops a
 # running listener. Only the status waits on the server; without one, or
 # without a bus session, nothing more happens, and nothing is printed.
 # Spec: RT-6.2 (step 6), RT-6.3 in docs/arc42/06-runtime-view.md.
