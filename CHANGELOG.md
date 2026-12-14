@@ -5,8 +5,13 @@ before 0.5.0 are described in the git history.
 
 ## 0.123.0
 
+### Breaking
+
+- **The login service refuses a malformed approvers' or admin group, and one group rule for both (#376, RT-6.42 step 3):** `CB_AUTH_APPROVER_GROUP` and `CB_AUTH_DIRECTORY_ADMIN_GROUP` of `/`, with a trailing `/` or with white space refuse the start (`token.CheckGroup`); such a value used to mean "nobody", silently. The directory admin check no longer strips any leading `/` from any path: it follows the approvers' rule, so a top-level group matches with or without its `/` and a subgroup only by its full path (`/p/X` is not `X`). **Breaking:** the admin check used to strip a leading `/` from any path, so an admin group written `team/admins` matched the claim `/team/admins`; now it does not, and nothing refuses the start. Write a subgroup as the group mapper writes it, with its leading `/` (`/team/admins`), before updating.
+
 ### Changed
 
+- **Text leftovers of three closed issues (#918, #822, #812):** the operator guide's step for the login service's NATS rights says to apply them the way the NATS server takes a permission change (a restart drops sessions briefly, they reconnect), and a change to `services/auth/nats-server.example.conf` now asks for the operator guide in `docs/doc-map.toml`; the testrig's README and the release-branch clause in CLAUDE.md say that `coord-run` fails when any stop is not taken over; the Cursor adapter page says what the background listener does with the NATS inbox and what stays the harness's.
 - **Nobody reads plan B's record any more (#1023, RT-6.39 step 5):** the login service has written none since 0.122.0,
   so its readers go too. Every agent's presence consumer drops the filter `presence.planb.<home>.v1`; the login service
   updates each consumer in place at its next credential, so nothing is delivered anew. The bridge's credential no
@@ -26,6 +31,19 @@ before 0.5.0 are described in the git history.
   writes. Kept: the sweep's reads of the session files and endpoint files of releases before 0.118.0 (it keeps the
   state of their bots), `cb_restore_claims`, the old-name table, and `session_file._has_session`, which spares a
   copied name's marker while an old file still names its bot.
+
+### Fixed
+
+- **The crown no longer falls through idle sessions (#1028, RT-6.38 step 5, MCP server):** over NATS a 💤 holder
+  yielded whenever another member's presence was `online`, which every live session's is, so the crown passed down
+  the claim order through idle sessions, each posting its own `moved … : claim order` line and yielding again at the
+  same beat (three lines within a minute on 2026-12-14). Now a holder yields only to a member that is awake (its
+  presence card not 💤 `idle`, not silent) and keeps the crown while every other one is idle; a session the claims
+  pass through while it is itself not reachable tells no move, and no other session remembers it as a holder, so
+  the awake one posts the one line, from the old holder, why `idle`, and the old holder's event names the awake one.
+  A session started as a channel that is idle with its channel confirmed states `listening` on its presence card,
+  as its status text does (👂), not `idle`, so a 💤 holder still yields to it. A session that does not hold gets
+  its `crown_moved` event at its crown beat, not only at its next tick.
 
 ## 0.122.0
 

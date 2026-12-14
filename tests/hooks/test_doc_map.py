@@ -311,6 +311,14 @@ def test_the_release_rule_claims_the_tag_check_the_packages_and_their_publishing
     assert rule["docs"] == ["docs/arc42/09-architecture-decisions.md", "docs/operator-guide.md"]
 
 
+def test_a_change_to_the_logins_nats_rights_wants_the_operator_guide():
+    """#918: the 0.118.0 rights change reached the operator's upgrade steps only after a failed rollout."""
+    rule = rules()["login service: the NATS rights the operator grants it"]
+    assert hits(rule, "services/auth/nats-server.example.conf") == ["services/auth/nats-server.example.conf"]
+    assert hits(rule, "services/auth/README.md") == []
+    assert rule["docs"] == ["docs/operator-guide.md"]
+
+
 def test_the_helm_chart_rule_wants_the_operator_guide_or_the_deployment_view():
     rule = rules()["Helm chart: the central components' deployment"]
     changed = ("deploy/helm/choirbus/Chart.yaml", "deploy/helm/choirbus/templates/auth.yaml",

@@ -263,10 +263,10 @@ the names with their old spellings in
 | `CB_AUTH_NATS_SEED_FILE`, `CB_AUTH_ISSUER_SEED_FILE`, `CB_AUTH_XKEY_SEED_FILE`, `CB_AUTH_JS_SEED_FILE` | the four seed files of chapter 2, each mode 0600 (or 0400), owned by the user the service runs as |
 | `CB_AUTH_ACCOUNT` | the tenant account, `BUS` in the example |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | the realm, its keys (`…/protocol/openid-connect/certs`) and the bus's client |
-| `CB_AUTH_APPROVER_GROUP` | the approvers' group |
+| `CB_AUTH_APPROVER_GROUP` | the approvers' group; a value that is `/`, ends in `/` or holds white space refuses the login service's start (it would match no one) |
 | `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_AGENT_LOBBY`. Unset, a session without a bot gets no lobby over NATS and falls back to a Mattermost bot |
 | `CB_AUTH_ADMIN_LISTEN_ADDR`, `CB_AUTH_ADMIN_TLS_CERT_FILE`, `CB_AUTH_ADMIN_TLS_KEY_FILE` | the channel directory's admin listener and its certificate (without one, a loopback address only) |
-| `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group |
+| `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group; the same rule as the approvers' group: a top-level group with or without its `/`, a subgroup by its full path, and a malformed value refuses the start |
 | `CB_AUTH_MEMBER_GROUP` | **required since 0.118.0** (unset, the login service does not start): the Keycloak group of everyone who may use the bus, as the group mapper writes it (with or without a leading `/`; the group mapper's claim is `CB_AUTH_APPROVER_CLAIM`, default `groups`). A token without it gets no credential for an agent (`login: not a member of the bus's group`) and no console route; take someone out of the bus by taking them out of this group (or out of Keycloak) |
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the directory has its `meta.imported` mark (chapter 7): a missing bucket or mark then refuses every login |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
@@ -1010,7 +1010,9 @@ steps in this order; each says how to check it.
    rights change between 0.117.1 and 0.118.0). From 0.118.0 the login service publishes the identity
    record (`<presence>.identity.<anchor>.v1`) and the anchor record (`<presence>.anchor.<anchor>.v1`).
    - Add `presence.identity.*.v1` and `presence.anchor.*.v1` to the publish list of the NATS user the
-     login service connects as (`presence` is the example's prefix: use your own), and reload the server.
+     login service connects as (`presence` is the example's prefix: use your own), and apply it the way your
+     NATS server takes a permission change: where its reloader cannot hot-reload the callout's rights, that
+     is a restart, which drops every session's connection briefly; they reconnect by themselves.
      **Keep** the two subjects of 0.117.x, `presence.account.mattermost.*.v1` and
      `presence.account.mattermost.*.auth.v1` (or `presence.account.mattermost.>`, which covers both; a
      single `presence.account.mattermost.*` matches neither, since `*` is one token), until the bridge

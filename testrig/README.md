@@ -325,7 +325,8 @@ CI (`.github/workflows/testrig.yml`): the `harness` job runs `--fault all --coun
 than a presence stays fresh, 90 s), nightly and by hand (`workflow_dispatch`). The
 stops are 50 nightly; by hand the input `stops` picks 5 (a release branch's
 consolidated run) or 50 (a change to the crown or presence timers). `coord-run`
-fails only when no stop was taken over at all: read the take-overs in the summary.
+fails when any stop was not taken over (fewer take-overs than stops); ADR-014's 30 s at
+the 95th percentile is reported in the summary, not a failure.
 
 ## Layout
 
