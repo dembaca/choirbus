@@ -28,7 +28,7 @@ describes, and the keyless host-managed session (RT-6.18) says what became of th
 | Keycloak | Remote, HTTPS | The human's login, approved in the browser at the host (RT-6.34) | Shared |
 | Login service | Container `choirbus-auth`, NATS auth callout | Issues the session's NATS credential in its human's name; keeps the channel directory (RT-6.34, RT-6.40) | 1 per installation |
 | NATS server | Container `choirbus-nats` with JetStream, TLS on 4222 (or the operator's own NATS) | Carries the homes' messages and presence (RT-6.36) | 1 per installation |
-| Central bridge | Container `choirbus-bridge` | Copies between NATS and Mattermost with one bridge bot (RT-6.42); serves the signed records hosts read at `CB_RECORDS_URL` | 1 per installation |
+| Central bridge | Container `choirbus-bridge` | Copies between NATS and Mattermost with one bridge bot (RT-6.42); a home that is not public is not carried into an open Mattermost channel, it is paused without failing `/healthz` (ADR-016 decision 4, RT-6.42 step 15); serves the signed records hosts read at `CB_RECORDS_URL` | 1 per installation |
 | Mattermost server | Remote, HTTPS | Where people read and write; the bridge reaches it, a session with every channel over NATS does not | Shared |
 
 #### An Intel Mac needs Rust
