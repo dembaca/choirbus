@@ -37,7 +37,7 @@ from urllib.parse import quote, urlsplit
 from choirbus.served import Refused
 
 from . import (answers, askcards, auth, prompts, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
-               served, stats_view, telemetry)
+               served, stats_view, telemetry, trustsend)
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
@@ -77,7 +77,8 @@ REACH_CACHE_SEC = 5.0               # /healthz asks NATS at most this often
 HOMES_PATH = "/v1/homes"
 MY_AGENTS_PATH = "/v1/my-agents"
 HOMES_ACT_PATH = "/v1/homes/act"
-POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer", HOMES_ACT_PATH)
+POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer", HOMES_ACT_PATH,
+              trustsend.PATH)
 ANSWER_PATH = "/v1/asks/answer"
 HOMES_ACT_BURST = 10                # acts per person within the window (the login
 HOMES_ACT_WINDOW_SEC = 10.0         # service's own bound is 2/s, burst 10)
@@ -154,10 +155,12 @@ class Console:
         self._own: dict[str, Callable[[dict[str, str], dict[str, str]],
                                       Awaitable[httpd.Response]]] = {
             "/v1/notices/confirm": self._confirm_notice, ANSWER_PATH: self._answer,
+            trustsend.PATH: self._trust_send,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
             MY_AGENTS_PATH: self._my_agents}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
+        self.trust_bounds = trustsend.Bounds()  # RT-6.52 step 6: per person
         # the Manage page's calls to the login service as the person (RT-6.50); off
         # without its address
         self.directory = homes.Directory(settings) if settings.directory_api else None
@@ -194,6 +197,7 @@ class Console:
             self._discovery = asyncio.create_task(self._discover_loop(finder),
                                                  name="console-discovery")
         self._http = httpd.Httpd(handler=self.handle,
+                                 post_limits={trustsend.PATH: trustsend.REQUEST_MAX},
                                  host=self.settings.listen_host,
                                  port=self.settings.listen_port)
         await self._http.start()
@@ -444,6 +448,62 @@ class Console:
         result = answers.Result(200 if sent == "confirmed" else 202, {"state": sent})
         slot.set_result(result)
         return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
+
+    def _trust_refused(self, state: str, status: int) -> httpd.Response:
+        return httpd.Response.json({"state": state}, status=status, headers=API_HEADERS)
+
+    async def _trust_send(self, query: dict[str, str],
+                          headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's signed
+        object, published as it came under that person's own NATS credential on
+        `<trust>.<home>.<anchor>` (`side` owner) or `<trust>.in.<home>.<anchor>` (`side` in).
+        The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
+        400), an envelope of at most 8 KiB (413, nothing published), a Keycloak login of at
+        most 10 minutes (403 `login_stale`, with the path of a fresh login: the carrier right
+        lasts that long), twelve sends a minute per person (429). The anchor is the login's
+        own record's, never the body's; the console reads no envelope and answers only
+        `{"sent": true}`, with no NATS ack: whether the host takes the object is the host's
+        word (`choirbus-trust`). A publish NATS refuses is 403 `login_stale` once the login's window is
+        over (the carrier right ended with it: a fresh login settles that), within it 403
+        `refused` (no right in that home: a login would not help); a person outside the
+        operators group gets 403 `not_operator`, no connection or a refusal that cannot be
+        told apart 503. One INFO line names home, side and anchor; never the envelope."""
+        if not self._same_origin(headers):
+            return self._trust_refused("cross_site", 403)
+        person = self._operator(headers)
+        if person is None:
+            return _unauthorized()
+        if not person.operator:
+            return self._trust_refused("not_operator", 403)
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._trust_refused("media_type", 415)
+        raw = headers.get(":body", "").encode("latin-1")
+        try:
+            req = trustsend.decode_request(raw)
+        except trustsend.TooLarge:
+            return self._trust_refused("body", 413)
+        except trustsend.BadRequest as exc:
+            return httpd.Response.json({"state": "body", "why": str(exc)}, status=400,
+                                       headers=API_HEADERS)
+        if not answers.login_fresh(person.auth_time):
+            return httpd.Response.json({"state": "login_stale", "login": FRESH_LOGIN},
+                                       status=403, headers=API_HEADERS)
+        if not self.trust_bounds.take(person.sub or person.username):
+            return self._trust_refused("rate", 429)
+        view = self._view(self._session_token(headers))
+        sent = await view.trust_send(req)
+        if sent == "refused":
+            # NATS says no. Past the login's window the carrier right ended with it: a fresh
+            # login settles that. Within it the person has no right in that home: a login
+            # would send them round in circles
+            if not answers.login_fresh(person.auth_time):
+                return httpd.Response.json({"state": "login_stale", "login": FRESH_LOGIN},
+                                           status=403, headers=API_HEADERS)
+            return self._trust_refused("refused", 403)
+        if sent != "sent":
+            return self._trust_refused("unavailable", 503)
+        log.info("console trust: home %s side %s by %s: sent", req.home, req.side, view.anchor())
+        return httpd.Response.json({"sent": True}, status=200, headers=API_HEADERS)
 
     def _answerer(self, headers: dict[str, str]) -> auth.Operator | httpd.Response:
         """The session's operator who may answer, or the refusal: 401 without a session,
