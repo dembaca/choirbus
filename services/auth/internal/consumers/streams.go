@@ -30,6 +30,11 @@ const (
 	// one per open ask (#667): an agent publishes its own, in its home alone, and a
 	// console login reads those of its channels through its askcards consumer.
 	AskCardsStream = "ASKCARDS"
+	// TrustStream keeps a person's signed trust objects on <trust>.<home>.<anchor>
+	// (the owner's) and <trust>.in.<home>.<anchor> (an invitee's), the carrier to an
+	// agent's host (ADR-024, ADR-022 point 4): an agent reads those of its home
+	// through its trust consumer and publishes none.
+	TrustStream = "TRUST"
 	// PromptsStream keeps one record per agent on <prompt>.<owner>.<agent>: the
 	// owner's pending Claude Code tool permission prompts (console permission
 	// prompts, ADR-015 amendment, RT-6.43). Only the bridge publishes; only the
@@ -49,6 +54,10 @@ const DefaultGoalsPrefix = "goals"
 // DefaultAskCardsPrefix is the ask cards' subject prefix when none is set
 // (CB_AUTH_ASKCARDS_PREFIX, #667).
 const DefaultAskCardsPrefix = "askcards"
+
+// DefaultTrustPrefix is the trust objects' subject prefix when none is set
+// (CB_AUTH_TRUST_PREFIX).
+const DefaultTrustPrefix = "trust"
 
 // DefaultPromptsPrefix is the permission prompts' subject prefix when none is
 // set (CB_AUTH_PROMPTS_PREFIX, console permission prompts, ADR-015 amendment).
@@ -104,6 +113,14 @@ const (
 	// a shorter one is left as it is.
 	AskCardsMaxAge = 24 * time.Hour
 
+	// TrustMaxAge is how long a trust object stays: 90 days, like a goal record.
+	// An existing TRUST with a longer age is refused, a shorter one is left as it is.
+	TrustMaxAge = 90 * 24 * time.Hour
+	// TrustMaxMsgsPerSubject is how many objects one person's subject in a home
+	// keeps; an existing TRUST with a larger cap is refused (trustPerSubjectCeiling).
+	TrustMaxMsgsPerSubject = 32
+	trustPerSubjectCeiling = TrustMaxMsgsPerSubject
+
 	// PromptsMaxAge is how long a prompt record stays: 35 minutes, a little
 	// over the longest a prompt waits (console permission prompts, ADR-015
 	// amendment). An existing PROMPTS with a longer age is refused.
@@ -117,6 +134,8 @@ const (
 	// one agent that floods it pushes out only cards, never a presence, a crown
 	// claim or an ask record (they are on PRESENCE).
 	DefaultAskCardsMaxBytes int64 = 64 << 20
+	// DefaultTrustMaxBytes: TRUST discards the oldest object when full.
+	DefaultTrustMaxBytes int64 = 256 << 20
 	// DefaultPromptsMaxBytes: PROMPTS discards the oldest record when full.
 	DefaultPromptsMaxBytes int64 = 4 << 20
 )
@@ -131,6 +150,8 @@ const (
 	// askCardsMaxMsgSize holds one full ask card: 16 000 characters of wording
 	// and the JSON around them (#667).
 	askCardsMaxMsgSize = 20480
+	// trustMaxMsgSize holds one signed trust object (ADR-024).
+	trustMaxMsgSize = 8192
 	// promptsMaxMsgSize holds one agent's pending prompts (console permission
 	// prompts, ADR-015 amendment).
 	promptsMaxMsgSize = 4096
@@ -192,6 +213,17 @@ func AskCardsStreamJSON(prefix string, maxBytes int64) string {
 		int64(AskCardsMaxAge), maxBytes, askCardsMaxMsgSize))
 }
 
+// TrustStreamJSON is the creation request of the TRUST stream (ADR-024): the
+// signed trust objects, 90 days, at most 64 per subject, 9216 bytes each, the
+// oldest discarded. maxBytes <= 0 takes DefaultTrustMaxBytes.
+func TrustStreamJSON(prefix string, maxBytes int64) string {
+	if maxBytes <= 0 {
+		maxBytes = DefaultTrustMaxBytes
+	}
+	return streamJSON(TrustStream, prefix+".>", fmt.Sprintf(`"max_age":%d,"max_msgs_per_subject":%d,"max_bytes":%d,"max_msg_size":%d`,
+		int64(TrustMaxAge), TrustMaxMsgsPerSubject, maxBytes, trustMaxMsgSize))
+}
+
 // PromptsStreamJSON is the creation request of the PROMPTS stream (console
 // permission prompts, ADR-015 amendment, RT-6.43): one record per subject
 // <prompt>.<owner>.<agent>, 35 minutes at most, 4 KiB each, in memory, the
@@ -224,7 +256,7 @@ const DuplicateWindow = 100 * time.Millisecond
 var ErrUnsafeStream = errors.New("stream configuration is unsafe")
 
 // pinned says what of a stream's per-subject cap, message size and storage differs from the
-// one created for the stats, the goal records, the ask cards and the prompts: a cap within 1 and
+// one created for the stats, the goal records, the ask cards, the trust objects and the prompts: a cap within 1 and
 // perSubject, exactly msgSize bytes a message, on file (the prompts: in memory).
 func pinned(got map[string]any, perSubject, msgSize int, storage string) []string {
 	var bad []string
@@ -248,11 +280,12 @@ var ageCeilings = map[string]time.Duration{
 	StatsStream:    statsAgeCeiling,
 	GoalsStream:    goalsAgeCeiling,
 	AskCardsStream: AskCardsMaxAge,
+	TrustStream:    TrustMaxAge,
 	PromptsStream:  PromptsMaxAge,
 }
 
 // pinnedAs are the streams whose per-subject cap and message size checkStream
-// pins as created (pinned): STATS (RT-6.43), GOALS (RT-6.46), ASKCARDS (#667).
+// pins as created (pinned): STATS (RT-6.43), GOALS (RT-6.46), ASKCARDS (#667), TRUST (ADR-024).
 // PROMPTS (console permission prompts) is pinned on memory storage, the others on file.
 var pinnedAs = map[string]struct {
 	perSubject, msgSize int
@@ -261,6 +294,7 @@ var pinnedAs = map[string]struct {
 	StatsStream:    {statsPerSubjectCeiling, statsMaxMsgSize, "file"},
 	GoalsStream:    {goalsPerSubjectCeiling, goalsMaxMsgSize, "file"},
 	AskCardsStream: {1, askCardsMaxMsgSize, "file"},
+	TrustStream:    {trustPerSubjectCeiling, trustMaxMsgSize, "file"},
 	PromptsStream:  {1, promptsMaxMsgSize, "memory"},
 }
 

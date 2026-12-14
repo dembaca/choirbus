@@ -75,7 +75,23 @@ public keys and file paths only. A test starts a server from it, so it does not 
    raised` and starts all the same. `ASKCARDS` (the full ask cards, since 0.113.0,
    #667) keeps at most 64 MiB; without its four rights in the example the login
    service starts with the ask cards off and makes the stream once a reload grants
-   them.
+   them. `TRUST` (the carrier of a person's signed trust objects to an agent's host,
+   ADR-024, RT-6.52; `CB_AUTH_TRUST_PREFIX`, default `trust`) keeps at most 90 days,
+   32 messages per subject (`<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`,
+   so one subject per sender and home, the oldest of that subject discarded first),
+   8 KiB per message and 256 MiB in all; a stream that keeps more or longer is refused.
+   **Watch its size**: the login service logs `the trust stream is over three quarters full`
+   (at most every five minutes, at an agent's login); then look at `nats stream info TRUST`
+   and at who publishes. When it is full the oldest message of the whole stream goes, and the members
+   together could push out another owner's removal that an absent host has not read yet;
+   with 32 messages of 8 KiB a sender and home fill 256 KiB, so about a thousand of them
+   would be needed.
+   Its four rights in the example (`$JS.API.STREAM.CREATE.TRUST`, `.INFO.TRUST`,
+   `$JS.API.CONSUMER.*.TRUST` and `.>`) are the ask cards' kind: without them the
+   login service starts with the carrier off, grants no person a right to publish
+   there, and makes the stream once a reload grants them. A host does not keep a
+   place in it: it reads what the stream still holds after every start, and each
+   object it has already judged is a repeat with no effect.
    `PROMPTS` (the permission prompts the console shows, read only, since 0.120.0) is a
    memory stream of at most 4 MiB, 35 minutes, written by the bridge and read by each
    console login for its own anchor only; it needs its four rights in the example too,
