@@ -11,9 +11,14 @@ and passes.
 import re
 from collections.abc import Mapping
 
-_FENCE = re.compile(r"(`{3,}|~{3,}).*?(?:\1|\Z)", re.S)  # a fence not closed runs to the end
-_INLINE = re.compile(r"(`+)(?!`).*?(?<!`)\1(?!`)", re.S)
-_PARAMETER = re.compile(r"<parameter\s+name\s*=|</\s*parameter\s*>", re.I)
+# Only a closed span hides markup: a fence or a backtick left open is what a spilled field
+# looks like and must not hide what follows. An inline span stays on one line.
+_FENCE = re.compile(r"(`{3,}|~{3,}).*?\1", re.S)
+_INLINE = re.compile(r"(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
+# The call's own tags, also with a namespace prefix before the tag name as some models write them.
+_NS = r"(?:[\w-]+:)?"
+_CALL = re.compile(rf"<\s*{_NS}(?:parameter|invoke)\s+name\s*=|"
+                   rf"</\s*{_NS}(?:parameter|invoke|function_calls)\s*>", re.I)
 
 
 def _outside_code(text: str) -> str:
@@ -39,7 +44,7 @@ def find(fields: Mapping[str, object], names: tuple[str, ...] | None = None) -> 
     for name, value in fields.items():
         for text in _texts(value):
             plain = _outside_code(text)
-            if hit := (_PARAMETER.search(plain) or closing.search(plain)):
+            if hit := (_CALL.search(plain) or closing.search(plain)):
                 return (f"{name}: holds tool-call markup (`{hit.group(0)}`) outside a code span, so the call "
                         "was malformed (a field not closed); nothing is posted. Send the call again with "
                         "each field on its own; to quote such markup, put it in a code span")

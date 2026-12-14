@@ -40,6 +40,14 @@ def test_the_check_finds_a_parameter_tag_and_a_closing_field_tag():
     assert remnants.find({"m": "x </parameter> y"})
     assert remnants.find({"m": "x </ Message >"}, ("message",))
     assert remnants.find({"m": '<PARAMETER NAME="a">'})
+    # the tags with a namespace prefix, and the call's own wrapper tags
+    assert remnants.find({"m": 'x </ns:parameter>'})
+    assert remnants.find({"m": '<ns:parameter name="a">'})
+    assert remnants.find({"m": 'x </invoke> y'}) and remnants.find({"m": '<ns:invoke name="a">'})
+    assert remnants.find({"m": 'x </function_calls>'})
+    # a span or fence left open hides nothing: that is what a spilled field looks like
+    assert remnants.find({"message": "``` never closed\n</message>"}, ("message",))
+    assert remnants.find({"message": 'run `make</message>\n<parameter name="kind">use `x` '}, ("message",))
 
 
 def test_it_leaves_alone_what_is_no_remnant_or_is_quoted():
@@ -47,7 +55,6 @@ def test_it_leaves_alone_what_is_no_remnant_or_is_quoted():
     assert remnants.find({"message": "the field </other> is not ours"}, ("message",)) == ""
     assert remnants.find({"message": 'quote `<parameter name="x">` here'}, ("message",)) == ""
     assert remnants.find({"message": 'fence:\n```\n<parameter name="x">\n</message>\n```\nend'}, ("message",)) == ""
-    assert remnants.find({"message": "``` never closed\n</message>"}, ("message",)) == ""
     assert remnants.find({"message": "`a` then </message>"}, ("message",))  # outside the span
 
 
@@ -82,3 +89,10 @@ async def test_resolve_ask_refuses_a_note_with_remnants_and_closes_nothing(chat)
     out = json.loads(await server.resolve_ask("a" * 26, note="done </note>"))
     assert out["posted"] is False and out["refused"].startswith("note:")
     assert chat.posted == []
+
+
+@pytest.mark.asyncio
+async def test_a_queued_ask_is_withdrawn_whatever_the_note_says(chat):
+    """A `q-` ask is withdrawn and the note thrown away, so it is not checked (RT-6.14 step 11)."""
+    out = json.loads(await server.resolve_ask("q-12345678", note="done </note>"))
+    assert out["queued"] is True and "refused" not in out and chat.posted == []

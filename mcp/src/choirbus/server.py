@@ -2081,7 +2081,7 @@ def _refused(tool: str, reason: str, kinds: bool = False) -> str:
     return _out(tool, _refusal(reason, kinds))
 
 
-_POST_ARGS = ("message", "channel_id", "root_id", "to", "kind", "channel", "props", "files")
+_POST_ARGS = ("message", "channel_id", "root_id", "to", "kind")  # the names a spilled text ends in
 _ASK_ARGS = ("need", "context", "recommendation", "decision", "where", "blocking", "answers", "human",
              "root_id", "kind", "only_human")
 
