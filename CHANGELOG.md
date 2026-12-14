@@ -16,6 +16,9 @@ before 0.5.0 are described in the git history.
   `Needs:` line.
 
 
+
+- **The Agents page lists an agent that visits a channel under that channel too, with a guest mark** (the owner's request and choice, ask n1:ai-agent-bus-dev:18966; RT-6.43 step 11): in the home grouping each agent stays under its home and now also shows under every channel it is a guest of (`guests` of a group of `GET /v1/groups`), after that channel's own agents, with a door-and-arrow icon (`GuestIcon`, "guest, home ~y"). A group's counts stay its home's agents, a guest holds no crown there, a channel with guests never folds into the quiet row, a search finds a guest under the channel it visits, and the other groupings and the graph are unchanged.
+
 - **`choirbus-trust init`, the owner's first pin at the host (0.120.0, #817, ADR-024 point 3, RT-6.52):** it prints a host
   name, the anchor and a one-time code (16 characters, 10 minutes, once, held in memory only), waits for the console's
   `owner-key` in the trust inbox, judges it against the code, the anchor, the console and the host name it printed (a
