@@ -50,7 +50,7 @@ from typing import AbstractSet, Any, Protocol, cast
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 
-from . import a2a, ids
+from . import a2a, ids, trustinbox
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -102,6 +102,7 @@ MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be 
 PRESENCE_FRESH_KEY = "@presence"  # key of the hello's `since`: this session has not read the presence stream
 RENEW_SEC = 14 * 60.0  # the login service's credential lives 15 minutes: renew a minute before
 SEND_WAIT_SEC = 10.0  # a send waits this long for a planned reconnect
+TRUST_STREAM = "TRUST"  # consumers.TrustStream: the carrier of the trust objects (RT-6.52 step 10b)
 BUS_STREAM = "BUS"
 PRESENCE_STREAM = "PRESENCE"
 GOALS_STREAM = "GOALS"  # consumers.GoalsStream: the homes' goal records (RT-6.46)
@@ -2760,6 +2761,9 @@ class NatsBus:
             await nc.subscribe(f"{DELIVER}.{name}.dm", cb=self._handler(DM_SINCE))
             await nc.subscribe(f"{DELIVER}.{name}.presence", cb=self._on_presence_msg)
             await nc.subscribe(f"{DELIVER}.{name}.goals", cb=self._on_goal_msg)
+            # The trust objects of this home (ADR-024, RT-6.52 step 10b): the login service makes the
+            # consumer only for an agent with a home; an older one makes none and this stays quiet.
+            await nc.subscribe(f"{DELIVER}.{name}.trust", cb=self._on_trust_msg)
             # The server answers a refused SUB with -ERR before the PONG of a flush: a
             # refusal of the own deliver subjects means the credential carries another name
             # than the computed one (the credential is the authority). Nothing has been
@@ -3535,6 +3539,15 @@ class NatsBus:
         if att is None or not anchor or att.owner_anchor != anchor:
             return None
         return att.home
+
+    async def _on_trust_msg(self, msg: Any) -> None:
+        """A person's signed object from the carrier (`<trust>.<home>.<anchor>` or
+        `<trust>.in.<home>.<anchor>`): kept as a file for `choirbus-trust receive --inbox` and
+        judged nowhere here (trustinbox). A message that is not the TRUST consumer's is dropped."""
+        if parse_ack(msg.reply, TRUST_STREAM, f"{self.name}_trust") is None:
+            log.warning("nats bus: dropped a trust object without this consumer's JetStream metadata")
+            return
+        await asyncio.to_thread(trustinbox.put, bytes(msg.data))
 
     async def _on_goal_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, GOALS_STREAM, f"{self.name}_goals")

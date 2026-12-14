@@ -194,6 +194,19 @@ type Handler struct {
 }
 
 // requestDeadline is the checks' and the kept parts' own short deadline.
+// channelID is the home's Mattermost channel, found with the agent's bot and checked by ADR-016
+// decision 4 (a home that is not public is not written to or read in an open channel).
+func (h *Handler) channelID(ctx context.Context, bot *mm.Client, channel string) (string, error) {
+	cid, err := bot.ChannelIDByName(ctx, h.Team, h.Homes.ChatName(channel))
+	if err == nil {
+		err = h.Homes.Allowed(ctx, channel, cid)
+	}
+	if err != nil {
+		return "", fmt.Errorf("the channel ~%s: %w", channel, err)
+	}
+	return cid, nil
+}
+
 func (h *Handler) requestDeadline() time.Duration {
 	if h.RequestTimeout > 0 {
 		return h.RequestTimeout
@@ -336,9 +349,9 @@ func (h *Handler) firstPart(brief, ctx context.Context, agent string, p payload)
 	if err != nil {
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
-	cid, err := bot.ChannelIDByName(brief, h.Team, h.Homes.ChatName(p.Channel))
+	cid, err := h.channelID(brief, bot, p.Channel)
 	if err != nil {
-		return nil, fmt.Errorf("the channel ~%s: %w", p.Channel, err)
+		return nil, err
 	}
 	now := h.now()
 	tr := &transfer{name: name, length: p.Length, sum: p.SHA256,
@@ -508,9 +521,9 @@ func (h *Handler) get(ctx context.Context, agent string, p payload) ([]requests.
 	if err != nil {
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
-	cid, err := bot.ChannelIDByName(ctx, h.Team, h.Homes.ChatName(p.Channel))
+	cid, err := h.channelID(ctx, bot, p.Channel)
 	if err != nil {
-		return nil, fmt.Errorf("the channel ~%s: %w", p.Channel, err)
+		return nil, err
 	}
 	// The info and its post are read with the agent's own bot, whose access
 	// is the file's gate.

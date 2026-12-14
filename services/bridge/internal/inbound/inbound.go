@@ -187,6 +187,27 @@ func (b *Bridge) home(name string) *home {
 	return nil
 }
 
+// unbind forgets a home's channel id, so no live event of that channel reaches it until a catch-up
+// resolved (and checked) the id again.
+func (b *Bridge) unbind(h *home) {
+	if h.cid != "" {
+		delete(b.byCID, h.cid)
+		h.cid = ""
+	}
+}
+
+// allowed asks the guard of ADR-016 decision 4 before a live event is carried: a home that is no
+// longer allowed into its channel (it is not public and the channel is open) stops, like a home
+// whose bucket write fails, and its catch-up tries again.
+func (b *Bridge) allowed(ctx context.Context, h *home) bool {
+	if _, err := b.Homes.ChannelID(ctx, h.name); err != nil {
+		b.unbind(h)
+		b.guard(h, err)
+		return false
+	}
+	return true
+}
+
 // rebind drops a home's channel id when the directory names another one: the
 // home stops and its retry's catch-up resolves the new one.
 func (b *Bridge) rebind(h *home) {
@@ -264,11 +285,14 @@ func (b *Bridge) event(ctx context.Context, ev mmws.Event) {
 			b.catchUp(ctx, h, ev.Conn)
 		}
 	case *mmws.Posted:
-		if h := b.byCID[ev.ChannelID]; h != nil && b.carrying(h) && b.records(h) {
+		if ev.Type == "system_change_chan_privacy" {
+			b.Homes.ChannelChanged(ev.ChannelID) // the channel's type is read again at the next use
+		}
+		if h := b.byCID[ev.ChannelID]; h != nil && b.carrying(h) && b.records(h) && b.allowed(ctx, h) {
 			b.guard(h, b.post(ctx, h, fromLive(ev), false, 0))
 		}
 	case *mmws.Reaction:
-		if h := b.byCID[ev.ChannelID]; h != nil && b.carrying(h) && b.records(h) {
+		if h := b.byCID[ev.ChannelID]; h != nil && b.carrying(h) && b.records(h) && b.allowed(ctx, h) {
 			b.guard(h, b.reaction(ctx, h, ev.PostID, ev.UserID, ev.EmojiName, ev.CreateAt, ev.Added, false))
 		}
 	}
@@ -413,11 +437,15 @@ func (b *Bridge) catchUp(ctx context.Context, h *home, conn uint64) {
 			}
 			b.me = me
 		}
-		if h.cid == "" {
-			cid, err := b.Homes.ChannelID(ctx, h.name)
-			if err != nil {
-				return err
-			}
+		// Every time, not only while no id is cached: ChannelID is the guard of ADR-016 decision 4
+		// (a home that is not public takes nothing from an open channel), kept for a short while.
+		cid, err := b.Homes.ChannelID(ctx, h.name)
+		if err != nil {
+			b.unbind(h)
+			return err
+		}
+		if h.cid != cid {
+			b.unbind(h)
 			h.cid = cid
 			b.byCID[cid] = h
 		}

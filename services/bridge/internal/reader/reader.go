@@ -19,6 +19,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 )
@@ -39,6 +40,8 @@ type Reader struct {
 	// reader keeps trying (a revoked token is fixed, not skipped).
 	Stuck      func(bool)
 	StuckAfter time.Duration
+	// PausedEvery is how often a home paused by ADR-016 decision 4 asks again (default 30 s).
+	PausedEvery time.Duration
 }
 
 // foldTick is how often the reader lists the console answers counted beyond a
@@ -128,7 +131,7 @@ func (r *Reader) retry(ctx context.Context, m *nats.Msg,
 	channelID func(context.Context) (string, error)) error {
 	wait := time.Second
 	since := time.Now()
-	stuck := false
+	stuck, paused := false, false
 	defer func() {
 		if stuck && r.Stuck != nil {
 			r.Stuck(false)
@@ -148,16 +151,13 @@ func (r *Reader) retry(ctx context.Context, m *nats.Msg,
 		if ctx.Err() != nil {
 			return nil
 		}
-		if !stuck && r.Stuck != nil {
-			after := r.StuckAfter
-			if after == 0 {
-				after = time.Minute
+		if errors.Is(err, homes.ErrOpenChannel) {
+			if !r.pause(ctx, &paused, err) {
+				return nil
 			}
-			if time.Since(since) > after {
-				stuck = true
-				r.Stuck(true)
-			}
+			continue
 		}
+		stuck = r.checkStuck(stuck, since)
 		r.Log.Error("bridge: not mirrored, retrying", "home", r.Home,
 			"subject", m.Subject, "in", wait.String(), "error", err)
 		select {
@@ -169,6 +169,42 @@ func (r *Reader) retry(ctx context.Context, m *nats.Msg,
 			wait *= 2
 		}
 	}
+}
+
+// pause is ADR-016 decision 4: the home is paused, not broken. What it carries waits, unacked, until
+// its channel is private or it is public; it is no failure of the bridge, so it never counts as stuck
+// (a restart of the whole bridge would help nobody). Said once. False when ctx ended meanwhile.
+func (r *Reader) pause(ctx context.Context, paused *bool, err error) bool {
+	if !*paused {
+		*paused = true
+		r.Log.Warn("bridge: home paused, its channel is open and the home is not public", "home", r.Home, "error", err)
+	}
+	every := r.PausedEvery
+	if every == 0 {
+		every = 30 * time.Second
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(every):
+		return true
+	}
+}
+
+// checkStuck tells the health counter once a message has not gone through for StuckAfter.
+func (r *Reader) checkStuck(stuck bool, since time.Time) bool {
+	if stuck || r.Stuck == nil {
+		return stuck
+	}
+	after := r.StuckAfter
+	if after == 0 {
+		after = time.Minute
+	}
+	if time.Since(since) > after {
+		r.Stuck(true)
+		return true
+	}
+	return false
 }
 
 // save remembers a skipped message although the reader may be stopping.
