@@ -472,6 +472,21 @@ func TestConfig(t *testing.T) {
 	}
 }
 
+// #376: an approvers' group that can match no claim refuses the start, not "nobody approves".
+func TestAMalformedApproverGroupRefusesTheStart(t *testing.T) {
+	for _, g := range []string{"/", "/p/x/", "x/", "bus approvers", " x", "x\t", "/p/ x"} {
+		cfg := Config{Issuer: "https://kc.example/realms/lab", JWKSURL: "https://kc.example/certs", ClientID: client, ApproverGroup: g}
+		if _, err := New(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "group") {
+			t.Errorf("group %q: %v", g, err)
+		}
+	}
+	for _, g := range []string{"", "x", "/x", "/p/x"} {
+		if err := CheckGroup(g); err != nil {
+			t.Errorf("group %q refused: %v", g, err)
+		}
+	}
+}
+
 // RT-6.42 step 3, ADR-032 point 4: the identity carries what the bridge
 // needs for the identity record: the token's issue time, and its LDAP id claim
 // (CB_AUTH_LDAP_ID_CLAIM, ldap_id by default) when it is a non-empty string.
