@@ -3271,3 +3271,27 @@ def test_the_card_states_the_agents_project_bounded() -> None:
         assert card.project is None, bad
     assert decode_presence_card(b'{"v":1,"status":"online","project":"a/b"}').project == "a/b"
     assert decode_presence_card(b"not json").project is None
+
+
+async def test_a_published_membership_counts_before_its_echo_is_back() -> None:
+    """RT-6.6 step 6, #378: the connect-time crown tick runs before the presence consumer
+    returns the session's own membership, so on a first start `is_member` was false and the tick
+    claimed nothing. Once the announcement is published the bus records it locally; the echo
+    (later by the server's clock) replaces the record."""
+    bus, _ = _unit_bus()
+    bus._memberships = ["home", "g1"]
+    bus._server_now = T0
+
+    async def publish(subject: str, data: bytes) -> None:
+        if ".member.g1." in subject:
+            raise natsbus.NatsBusError("publish refused by the server: no permission for it")
+
+    bus._publish = publish  # type: ignore[method-assign]
+    assert not bus.is_member("home", bus.name)
+    await bus._announce_once()
+    assert bus.is_member("home", bus.name)
+    assert not bus.is_member("g1", bus.name)  # a refused announcement is no membership
+    await _member(bus, bus.name, "home", 3, T0 - 50)  # a replayed older echo pushes nothing back
+    assert bus._members["home"][bus.name] == (0, T0)
+    await _member(bus, bus.name, "home", 7, T0 + 5)  # the echo, later by the server's clock
+    assert bus._members["home"][bus.name] == (7, T0 + 5)

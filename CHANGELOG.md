@@ -11,6 +11,10 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A first start over NATS claims the crown at its connect-time tick (#378, RT-6.6 step 6):** the tick before the
+  backfill ran before the echo of the session's own membership, so it claimed nothing and the backfill was judged
+  without the crown. The bus now records its own membership once the announcement is published; the echo replaces
+  it, a refused announcement records nothing, and a record without an echo ages out after 24 h like any other.
 - **A claim whose process id came back no longer keeps a takeover open (#341, RT-6.2 step 9):** the counter claim `<source>.moving-<pid>` counted as alive while any process ran under that pid, so after a kill in the move window the takeover stayed open until that unrelated process ended: the later starts fell back to the bot id, with stale state and none of the predecessor's. The new name's marker now carries `CB_CLAIM=<claim>` (written before the rename, dropped when the claim is gone), and a claim counts as alive only while that name's `key-<name>.lock` is held. A claim no marker names (from before this version) still counts by its pid.
 
 ### Changed
