@@ -292,12 +292,13 @@ async def test_roster_lists_coordinator_first_and_skips_the_unreachable(mm, clie
         RosterEntry("agent-old", "hammer_and_wrench")]
 
 
-async def test_without_a_crown_the_oldest_reachable_heads_the_roster(mm, client):
+async def test_without_a_crown_the_roster_marks_no_coordinator(mm, client):
+    """#902: oldest first, but no coordinator without a live crown (no election names one)."""
     mm.agent(YOUNGER, "agent-young", 3000, "ear")
     mm.agent(OLDER, "agent-old", 1000, "hammer_and_wrench")
     rows = await lease.roster(client)
     assert [(r.username, r.coordinator, r.crown) for r in rows] == [
-        ("agent-old", True, False), ("agent-young", False, False)]
+        ("agent-old", False, False), ("agent-young", False, False)]
 
 
 async def test_roster_and_crown_follow_the_registrar_prefix(mm, client, monkeypatch):

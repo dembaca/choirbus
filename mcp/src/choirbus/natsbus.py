@@ -3369,14 +3369,6 @@ class NatsBus:
         return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
                                dm_lane=True)  # RT-6.36 step 7: this bus reads its DM lane
 
-    def link_bot(self, bot_id: str, username: str = "") -> None:
-        """The Mattermost bot this agent's presence names (RT-6.37), and its username for
-        people (one that is no valid username is left out); before start."""
-        if not BOT_RE.fullmatch(bot_id):
-            raise ValueError("not a Mattermost user id")
-        self._bot = bot_id
-        self._bot_name = username if USERNAME_RE.fullmatch(username) else ""
-
     def bot_of(self, agent: str) -> str:
         """The bot the agent's presence names, '' for none."""
         return self._bots.get(agent, "")

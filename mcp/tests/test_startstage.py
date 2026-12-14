@@ -205,7 +205,6 @@ async def test_nats_a_final_start_failure_reports(monkeypatch: pytest.MonkeyPatc
         def __init__(self, *a: Any, **kw: Any) -> None:
             self.name, self.connected, self.synced = ME, True, True
 
-        def link_bot(self, bot_id: str, username: str = "") -> None: ...
 
         async def start(self) -> None:
             raise NameMismatch("the credential's agent name is not the computed one")
@@ -459,7 +458,6 @@ async def test_a_refused_login_leaves_the_nats_report_and_the_session_off_the_bu
             self.name, self.connected, self.synced = ME, True, True
             self.channels: tuple[str, ...] = ()
 
-        def link_bot(self, bot_id: str, username: str = "") -> None: ...
 
         async def start(self) -> None: ...
 

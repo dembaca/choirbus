@@ -60,8 +60,10 @@ PROVEN = {
         # which this walk reaches through natsbus (`_plain` too reads a mapping's pairs once), no reader's behaviour: the tags pass again;
         # #1016 (0.122.0): config's #815 grace ended (REMOVED_SINCE keyed by the old name), which this
         # walk reaches; no reader's behaviour: the tags pass again; #1023 (0.123.0): natsbus lost
-        # plan B's reader (decode_planb, planb_held), which this walk reaches; no reader's behaviour
-        "356b8c9cf3f8d9e2de749bcefec7648fa73d2079509d96d5cb53ccb8dddf5cad",
+        # plan B's reader (decode_planb, planb_held), which this walk reaches; no reader's behaviour;
+        # #902 (0.123.0): NatsBus.link_bot went (no caller since no session holds a bot), which this
+        # walk reaches; no reader's behaviour: the tags pass again
+        "338d667bdd960d0e9fc0c1b1b377d4f640c6cc3d4ded2f1aa264fdb5f7a106f8",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
         "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",

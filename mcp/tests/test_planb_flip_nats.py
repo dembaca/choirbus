@@ -89,7 +89,7 @@ async def _peer(rig: Any, who: str, bot: str = "") -> NatsBus:
     assert bus.name == rig.names[who]
     await _login_service(rig.admin, bus.name, [HOME], {})
     if bot:
-        bus.link_bot(bot)
+        bus._bot = bot  # an older host's presence that names its bot (no session links one since #902)
     await bus.start()
     rig.buses.append(bus)
     await until(lambda: bus.synced, what=f"{who}'s presence replay")

@@ -296,14 +296,6 @@ def test_presence_states_its_bots_username() -> None:
     assert decode_presence_name(b"junk") == ""
 
 
-def test_a_bus_states_only_a_valid_username() -> None:
-    bus, _ = _unit_bus()
-    bus.link_bot(BOT, "agent-mac-ai-agent-716d72")
-    assert bus._bot_name == "agent-mac-ai-agent-716d72"
-    bus.link_bot(BOT, "Not A Name")
-    assert bus._bot == BOT and bus._bot_name == ""
-
-
 def test_link_tag_is_the_start_of_the_hash_part() -> None:
     name = "abcdefghijklmnopqrstuvwxy"  # 25 characters, no prefix (#274)
     assert link_tag(name) == "abcdefghijklmnop" and link_tag(VECTOR_NAME) == VECTOR_NAME[:16]
@@ -312,14 +304,11 @@ def test_link_tag_is_the_start_of_the_hash_part() -> None:
     assert link_tag("a" * 24) == "" and link_tag("a" * 25) == "a" * 16
 
 
-def test_a_bus_links_only_a_valid_bot() -> None:
+def test_a_bus_names_no_bot_in_its_presence() -> None:
+    """#902: no session has a Mattermost bot (ADR-032): nothing links one, the presence names none."""
     bus, _ = _unit_bus()
-    assert bus._bot == ""
-    for bad in ("", "short", BOT.upper(), BOT + "x"):
-        with pytest.raises(ValueError):
-            bus.link_bot(bad)
-    bus.link_bot(BOT)
-    assert bus._bot == BOT
+    assert bus._bot == "" and not hasattr(bus, "link_bot")
+    assert decode_presence_bot(bus._presence_body("online")) == ""
 
 
 # --- unit: JetStream metadata, gaps, crown, CONNECT --------------------------------------------
@@ -1249,7 +1238,7 @@ class Rig:
         assert bus.name == self.names[who]
         await _login_service(self.admin, bus.name, channels, {})
         if bot:
-            bus.link_bot(bot)
+            bus._bot = bot  # an older host's presence that names its bot (no session links one since #902)
         await bus.start()
         self.buses.append(bus)
         return bus, events
@@ -2661,7 +2650,6 @@ def test_the_bus_reads_the_card_at_each_presence() -> None:
     """RT-6.37: the card's data is read for every presence, so a change shows with the next
     heartbeat; a failing source sends a presence without it."""
     bus, _ = _unit_bus()
-    bus.link_bot(BOT, "agent-mac-ai-agent-716d72")
     assert decode_presence_card(bus._presence_body("online")) == PresenceCard()
     state = {"asks": 0}
     bus.card_source = lambda: PresenceCard(harness="claude-code", task="t", asks=state["asks"])
