@@ -1,17 +1,73 @@
 /* Choirbus: promo site. No build step; edit as is. */
 
 @font-face {
-  font-family: "Inter";
-  src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "IBM Plex Sans";
+  src: url("/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
   font-style: normal;
   font-display: swap;
 }
 
 @font-face {
-  font-family: "Newsreader";
-  src: url("/fonts/newsreader-latin-wght-normal.woff2") format("woff2");
-  font-weight: 200 800;
+  font-family: "IBM Plex Sans";
+  src: url("/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/fonts/ibm-plex-sans-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Titillium Web";
+  src: url("/fonts/titillium-web-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Titillium Web";
+  src: url("/fonts/titillium-web-latin-600-normal.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Titillium Web";
+  src: url("/fonts/titillium-web-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
@@ -19,81 +75,65 @@
 /* ---------- tokens ---------- */
 
 :root {
-  color-scheme: light dark;
+  /* The console's dark tokens (console/web/src/app.css): the page is dark only. */
+  color-scheme: dark;
 
-  --bg: #fdfdfc;
-  --surface: #ffffff;
-  --ink: #111;
-  --text: rgba(0, 0, 0, .7);
-  --muted: rgba(0, 0, 0, .56);
-  --hair: #f2f2f2;
-  --line: rgba(0, 0, 0, .08);
-  --link-line: #d9d9d9;
-  --link-line-hover: #666;
-  --accent: #3e9fff;
-  --ask: #f09637;
-  --selection: #ededed;
-  --focus: rgba(0, 122, 255, .5);
-  --code-bg: #f6f6f5;
-  --frost: hsla(0, 0%, 100%, .8);
-  --word-task: #0b62c4;
-  --word-done: #1f7a3d;
+  --bg: #1d293d;
+  --surface: #283449;
+  --ink: #ffffff;
+  --text: #dbe3ef;
+  --muted: #a3b2c8;
+  --hair: rgba(255, 255, 255, .06);
+  --line: #3d4b61;
+  --link-line: #54637b;
+  --link-line-hover: #a3b2c8;
+  --accent: #88b0ff;
+  --ask: #fe9a00;
+  --selection: #314158;
+  --focus: #88b0ff;
+  --code-bg: #0f172b;
+  --frost: rgba(15, 23, 43, .84);
+  --word-task: #88b0ff;
+  --word-done: #00c950;
+  --nav: #0f172b;
 
   --smooth: cubic-bezier(.19, 1, .22, 1);
   --snappy: cubic-bezier(.175, .885, .32, 1.1);
   --swift: cubic-bezier(.175, .885, .32, 1.275);
 
-  --sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --serif: "Newsreader", ui-serif, Georgia, serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --serif: "Titillium Web", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
   --col: 36rem;
   --wide: 44rem;
   --gutter: 1rem;
 }
 
-@supports (color: color(display-p3 1 1 1)) {
-  :root { --accent: color(display-p3 .243 .624 1); }
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #161615;
-    --surface: #1d1d1c;
-    --ink: #f3f3f1;
-    --text: rgba(255, 255, 255, .74);
-    --muted: rgba(255, 255, 255, .58);
-    --hair: rgba(255, 255, 255, .07);
-    --line: rgba(255, 255, 255, .1);
-    --link-line: #444;
-    --link-line-hover: #bbb;
-    --accent: #5aaeff;
-    --selection: #333;
-    --focus: rgba(90, 174, 255, .7);
-    --code-bg: #20201f;
-    --frost: hsla(60, 2%, 11%, .8);
-    --word-task: #7cbcff;
-    --word-done: #6fd08f;
-  }
-}
-
-:root[data-theme="dark"] {
-  --bg: #161615;
-  --surface: #1d1d1c;
-  --ink: #f3f3f1;
-  --text: rgba(255, 255, 255, .74);
-  --muted: rgba(255, 255, 255, .58);
-  --hair: rgba(255, 255, 255, .07);
-  --line: rgba(255, 255, 255, .1);
-  --link-line: #444;
-  --link-line-hover: #bbb;
-  --accent: #5aaeff;
-  --selection: #333;
-  --focus: rgba(90, 174, 255, .7);
-  --code-bg: #20201f;
-  --frost: hsla(60, 2%, 11%, .8);
-  --word-task: #7cbcff;
-  --word-done: #6fd08f;
+/* The illustrations take the console's dark look: navy ground, its surfaces, lines and
+   state colours (console/web/src/app.css), over the stage's own dark tokens. */
+.ss-stage[data-theme="dark"] {
+  --ss-canvas: #1d293d;
+  --ss-surface: #283449;
+  --ss-chrome: #0f172b;
+  --ss-fill: #3d4b61;
+  --ss-line: #3d4b61;
+  --ss-line-faint: rgba(255, 255, 255, .06);
+  --ss-text: #a3b2c8;
+  --ss-text-strong: #ffffff;
+  --ss-text-faint: #a3b2c8;
+  --ss-icon: #a3b2c8;
+  --ss-icon-faint: #54637b;
+  --ss-accent: #88b0ff;
+  --ss-accent-soft: rgba(136, 176, 255, .16);
+  --ss-well: #0f172b;
+  --ss-success: #00c950;
+  --ss-success-text: #00c950;
+  --ss-warning: #fe9a00;
+  --ss-warning-text: #fe9a00;
+  --ss-danger: #ff8a82;
+  --ss-danger-text: #ff8a82;
+  --ss-raised: #313f57;
 }
 
 /* ---------- base ---------- */
@@ -241,9 +281,9 @@ code {
   height: 2.25rem;
   padding: 0 1rem;
   border-radius: 999px;
-  background: var(--ink);
-  color: var(--bg);
-  font-weight: 540;
+  background: var(--accent);
+  color: #020618;
+  font-weight: 600;
   transition: transform .3s var(--snappy), opacity .14s ease;
 }
 .btn:hover { opacity: .86; }
@@ -294,7 +334,7 @@ html:not(.js) .tile { min-height: 0; padding-bottom: 1.5rem; }
 /* The features grid: hero and strip (Stageshow bento.md). Copy is page
    type in the tile; each picture is its own Stage, pinned to the bottom. */
 .features-grid {
-  --tile-bg: #f4f4f2;
+  --tile-bg: #283449;
   --tile-pad: 1.5rem;
   max-width: calc(984px + 2 * var(--gutter));
   margin-top: 2rem;
@@ -368,10 +408,7 @@ html:not(.js) .tile { min-height: 0; padding-bottom: 1.5rem; }
 .section--flush::before { display: none; }
 .section h2.sub { font-size: 1.125rem; }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .features-grid { --tile-bg: #1f1f1e; }
-}
-:root[data-theme="dark"] .features-grid { --tile-bg: #1f1f1e; }
+
 
 /* ---------- sections ---------- */
 
@@ -608,9 +645,7 @@ a.row:hover .arrow, a.row:focus-visible .arrow { transform: translateX(3px); col
 .footnotes li { margin-bottom: .25rem; }
 .footnotes li:target { color: var(--ink); }
 
-:root { --tint: rgba(62, 159, 255, .06); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --tint: rgba(90, 174, 255, .08); } }
-:root[data-theme="dark"] { --tint: rgba(90, 174, 255, .08); }
+:root { --tint: rgba(136, 176, 255, .08); }
 
 /* With JS the stage (src/illustrations/Matrix.tsx) shows the table; the
    real <table> and the legend stay for screen readers. Without JS they are
@@ -620,12 +655,9 @@ a.row:hover .arrow, a.row:focus-visible .arrow { transform: translateX(3px); col
   display: block;
   overflow: hidden;
   border-radius: 20px;
-  background: var(--tile-bg, #f4f4f2);
+  background: var(--tile-bg, #283449);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .matrix-stage { background: #1f1f1e; }
-}
-:root[data-theme="dark"] .matrix-stage { background: #1f1f1e; }
+.matrix-stage { background: #283449; }
 .js .matrix,
 .js .legend {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -720,10 +752,7 @@ a.row:hover .arrow, a.row:focus-visible .arrow { transform: translateX(3px); col
   white-space: nowrap;
 }
 .section h2 .planned { margin-left: .375rem; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --planned-ink: #f5b36b; }
-}
-:root[data-theme="dark"] { --planned-ink: #f5b36b; }
+{ --planned-ink: #f5b36b; }
 .site-head nav .planned { margin-left: .25rem; vertical-align: .1em; }
 
 .planned-banner {
@@ -856,10 +885,7 @@ html:not(.js) .console-picture { display: none; }
 }
 @media (max-width: 480px) { .brand-tech { display: none; } }
 /* The logo's night-blue field melts into the dark page (1.01:1): a cream hairline keeps its edge */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) :is(.brand, .brand-hero) img { box-shadow: 0 0 0 1px rgba(253, 246, 234, .45); }
-}
-:root[data-theme="dark"] :is(.brand, .brand-hero) img { box-shadow: 0 0 0 1px rgba(253, 246, 234, .45); }
+:is(.brand, .brand-hero) img { box-shadow: 0 0 0 1px rgba(253, 246, 234, .45); }
 
 .brand-hero {
   display: flex;

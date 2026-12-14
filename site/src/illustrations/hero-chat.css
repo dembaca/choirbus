@@ -5,7 +5,7 @@
   & .ss-stage {
     overflow: hidden;
     background: transparent;
-    --ss-font: 'Inter', system-ui, -apple-system, sans-serif;
+    --ss-font: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
   }
 
   & .hc-win {
