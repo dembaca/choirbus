@@ -9,6 +9,8 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
 
 ### Added
 
+- **The Agents page's search takes version, harness and model terms (0.120.0, console, RT-6.43):** `version<=0.119.0` (also `<`, `=`, `>=`, `>`, a numeric `x.y.z` comparison; an agent whose version is unknown never meets one), `harness:claude` (the harness id or its label) and `model:sonnet*` (`*` is a wildcard; without one a substring, any case). Terms and plain words all must hold; a malformed term counts as a plain word. The search box's tooltip names the forms.
+
 - **A send-only credential for members who are no operators (0.120.0, #817, ADR-024 amendment of 2026-12-13, decided by
   dembaca, ask n1:ai-agent-bus-dev:17824, RT-6.52 step 10a):** the login service gives a member of the bus with a right
   to publish trust objects, but outside the operators' group, a console credential that publishes exactly their own trust
