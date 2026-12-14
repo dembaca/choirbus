@@ -146,6 +146,16 @@ func TestTheBridgePermissionsArePinned(t *testing.T) {
 			t.Errorf("a wildcard right: %s", r)
 		}
 	}
+	// the one prompt right (console permission prompts, ADR-015 amendment): exactly <prompt>.*.*
+	if n := slices.IndexFunc(p.Pub.Allow, func(r string) bool { return strings.HasPrefix(r, "prompt.") }); n < 0 ||
+		p.Pub.Allow[n] != "prompt.*.*" || slices.ContainsFunc(p.Pub.Allow[n+1:], func(r string) bool { return strings.HasPrefix(r, "prompt.") }) {
+		t.Errorf("the bridge's prompt right: %v", p.Pub.Allow)
+	}
+	if slices.Contains(p.Sub.Allow, "prompt.>") || slices.ContainsFunc(p.Pub.Allow, func(r string) bool {
+		return strings.Contains(r, "PROMPTS")
+	}) {
+		t.Errorf("the bridge reads or manages PROMPTS: %v", p.Pub.Allow)
+	}
 	if !slices.Equal(p.Pub.Deny, []string{"bus.ans.>", "bus.remark.>"}) ||
 		!slices.Equal(p.Sub.Allow, []string{"_INBOX_bridge.>", "deliver.bridge.>", "req.>"}) {
 		t.Errorf("deny %v, subscribe %v", p.Pub.Deny, p.Sub.Allow)

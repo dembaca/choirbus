@@ -15,11 +15,11 @@
 // goes to the server's `/login` route (the mock never 401s), once per page
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
-  AgentCard, AgentStatsRow, Ask, ConsoleApi, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
+  AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
+  GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent,
 } from "./types"
-import { AnswerRefused } from "./types"
+import { AnswerRefused, TrustRefused } from "./types"
 
 /** The wire contract: snake_case where the ADR spells it that way. Only
  * the fields the app maps itself are declared; everything else passes
@@ -82,6 +82,7 @@ export interface WireMe {
   login_fresh_sec?: number
   /** The path of a fresh login; absent from an older server. */
   fresh_login?: string
+  anchor?: string
   /** In the operators group; absent from an older server (then true). */
   operator?: boolean
   homes?: boolean
@@ -253,6 +254,7 @@ export function httpApi(base: string): ConsoleApi {
         // a path on this origin only: no `//host` or `/\host`, which a browser reads as another
         ...(typeof me.fresh_login === "string" && /^\/(?![/\\])/.test(me.fresh_login)
           ? { freshLogin: me.fresh_login } : {}),
+        ...(typeof me.anchor === "string" && me.anchor !== "" ? { anchor: me.anchor } : {}),
         ...(typeof me.operator === "boolean" ? { operator: me.operator } : {}),
         ...(typeof me.homes === "boolean" ? { homes: me.homes } : {}),
         ...(me.join === undefined ? {} : { join: me.join }),
@@ -287,6 +289,9 @@ export function httpApi(base: string): ConsoleApi {
     async asks(): Promise<Ask[]> {
       const rows = await json<WireAsk[]>(strip, "/v1/asks")
       return rows.map(askOf)
+    },
+    async prompts(): Promise<PermissionPrompt[]> {
+      return (await json<{ prompts: PermissionPrompt[] }>(strip, "/v1/prompts")).prompts
     },
     async notices(): Promise<TheftNotice[]> {
       return await json<TheftNotice[]>(strip, "/v1/notices")
@@ -368,6 +373,18 @@ export function httpApi(base: string): ConsoleApi {
       })
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
+    },
+    async trustSend(body: TrustSend): Promise<void> {
+      const path = "/v1/trust/send"
+      const res = await call(`${strip}${path}`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+      if (res.ok) return
+      const err = await res.json().catch(() => ({})) as { state?: unknown; login?: unknown }
+      const login = typeof err.login === "string" && err.login.startsWith("/login") ? err.login : null
+      throw new TrustRefused(typeof err.state === "string" ? err.state : String(res.status), res.status, login)
     },
   }
 }

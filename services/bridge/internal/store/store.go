@@ -68,8 +68,9 @@ func openBucket(ctx context.Context, nc *nats.Conn, bucket, file string,
 	}
 	stream, err := js.Stream(ctx, "KV_"+bucket)
 	if errors.Is(err, jetstream.ErrStreamNotFound) {
-		return nil, none, fmt.Errorf("store: the bucket %q does not exist; the operator creates it "+
-			"from %s (nats stream add --config %s): %w", bucket, file, file, err)
+		return nil, none, fmt.Errorf("store: the bucket %q does not exist; the login service makes it from "+
+			"0.120.0 (its JetStream user needs $JS.API.STREAM.CREATE.KV_%s), else the operator creates it "+
+			"from %s (nats stream add --config %s): %w", bucket, bucket, file, file, err)
 	}
 	if err != nil {
 		return nil, none, fmt.Errorf("store: %w", err)
@@ -83,6 +84,9 @@ func openBucket(ctx context.Context, nc *nats.Conn, bucket, file string,
 			"from %s (allow_direct false), "+
 			"since a direct get answers with a key's value onto a reply subject the server does not check",
 			bucket, file)
+	}
+	if err := checkShape(bucket, info.Config); err != nil {
+		return nil, none, fmt.Errorf("store: the bucket %q: %w; the operator creates it from %s", bucket, err, file)
 	}
 	if check != nil {
 		if err := check(info.Config); err != nil {
@@ -527,4 +531,28 @@ func (s *KV) SetHomeNote(ctx context.Context, home string, n homes.Note) error {
 	}
 	_, err = s.kv.Put(ctx, "h."+home, b)
 	return err
+}
+
+// checkShape refuses a bucket whose configuration lets its values travel past the bridge's
+// rights or be changed from outside, whoever made it: a stream made before the bridge's start
+// (by the operator, or by anyone with the right to create one) may carry what the files do
+// not (0.120.0, since the login service makes the buckets too). It must hold exactly the
+// bucket's own subjects, copy nothing from or to another stream, republish nothing onto a
+// subject, rewrite no subject, and keep its keys' deletes denied.
+func checkShape(bucket string, c jetstream.StreamConfig) error {
+	switch {
+	case len(c.Sources) > 0:
+		return errors.New("it has sources")
+	case c.Mirror != nil || c.MirrorDirect:
+		return errors.New("it is a mirror")
+	case c.RePublish != nil:
+		return errors.New("it republishes its messages onto a subject")
+	case c.SubjectTransform != nil:
+		return errors.New("it transforms its subjects")
+	case len(c.Subjects) != 1 || c.Subjects[0] != "$KV."+bucket+".>":
+		return fmt.Errorf("its subjects are %v, not [$KV.%s.>]", c.Subjects, bucket)
+	case !c.DenyDelete:
+		return errors.New("deny_delete is off")
+	}
+	return nil
 }
