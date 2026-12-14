@@ -3,7 +3,7 @@
   & .ss-stage {
     overflow: hidden;
     background: transparent;
-    --ss-font: 'Inter', system-ui, -apple-system, sans-serif;
+    --ss-font: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
     --mx-label: 180px;
     --mx-pad: 24px;
   }
