@@ -187,6 +187,9 @@ describe("the Homes page", () => {
     expect(html).toContain("owner unknown")
     expect(html).toContain(">halted<")
     expect(html).not.toContain("<button")
+    // the owner's notes about a home that carries no agents are not the member's to see (#855, the read of #1041)
+    expect(html).not.toContain("carries no agents")
+    expect(html).not.toContain("no members")
     expect(renderToStaticMarkup(<MemberHomes names={{}} member={[]} />)).toBe("")
   })
 
