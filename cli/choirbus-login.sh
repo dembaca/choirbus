@@ -113,7 +113,7 @@ line="$(join_field line)"
 if [[ -z "$line" ]]; then
   ver="$(join_field note | sed -n 's/.*choirbus@v\([0-9][0-9.]*\)#.*/\1/p' | head -n 1)"
   [[ -n "$ver" ]] || ver="$(jq -r '.version // empty' "$(dirname "$0")/../.claude-plugin/plugin.json" 2>/dev/null)"
-  line="uvx --from 'git+https://github.com/dembaca/choirbus@v${ver:-<version>}#subdirectory=mcp' choirbus join '<url>'"
+  line="uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v${ver:-<version>}#subdirectory=mcp' choirbus join '<url>'"
 fi
 with_line=""
 source_="$(join_field source)"
