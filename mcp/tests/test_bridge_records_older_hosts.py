@@ -55,8 +55,10 @@ PROVEN = {
         # `link_bot` and `planb_pieces` (no caller); the tags pass again; #817 slice 4b: natsbus gained the
         # trust consumer's handler (`_on_trust_msg`, RT-6.52 step 10b), which no older reader reaches by
         # name: the tags pass, only the digest moves; #1013 (0.121.0): the dead bot-token code left the
-        # modules this walk reaches (attest.py's message too), no reader's behaviour: the tags pass again
-        "a71ed496b5d1019b7f7b6a292fcd025e353363cc3eac64426f4e3a1e336a51c4",
+        # modules this walk reaches (attest.py's message too), no reader's behaviour: the tags pass again;
+        # #1009 (0.122.0): `signedobj.encode` reads its mapping once (`_dump` split out of `canonical`),
+        # which this walk reaches through natsbus, no reader's behaviour: the tags pass again
+        "4ae0510c21aaa55f5e24a5fa7923dd3fce18ea96c5174868dff7df7dc3b0ee2a",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         "7b145a7d2e66238782c03cee139664c6fb2e5846404380a48f5b473088ffe2d8",
     "bridge_records/bot_record_gone.json":

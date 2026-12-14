@@ -8263,7 +8263,7 @@ not read yet (point 8). The stream's size and its 75 % warning are the bound (RI
     file, the code key's derivation and the owner-key's MAC included; the
     console's encoder takes one snapshot of an object (each value once), checks
     that snapshot and writes that snapshot, so what is checked is what is
-    signed (0.121.0);
+    signed (0.121.0; `signedobj.encode` of the MCP server the same from 0.122.0);
   - `choirbus-trust` (`init`, `list`, `confirm`, `renew`, `remove`, `reset`)
     on the host's side, `trust.json` and its mark, and the MCP server's read of
     them, which fails closed;

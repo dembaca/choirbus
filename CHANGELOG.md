@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.122.0
+
+### Fixed
+
+- **`signedobj.encode` reads its mapping once (0.122.0, MCP server, ADR-024, RT-6.52, #1009):** like the console's `encode` since 0.121.0 (#1008), it takes one snapshot of the object (each value once), checks that and writes that, so a mapping whose values change between two reads cannot be checked as one thing and signed as another. A test with such a mapping pins it. The bytes and the vectors are unchanged; a malformed object can now fail as `encoding` or `number` where it failed as `schema` before, which only the writer sees.
+
 ## 0.121.0
 
 Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.
