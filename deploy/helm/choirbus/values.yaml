@@ -1,0 +1,267 @@
+# Values of the choirbus chart (ADR-033). No secret and no seed belongs in this file:
+# every secret is the name of an existing Secret and a key in it.
+
+# The one image with a shell that copies the seeds from their Secrets into an in-memory
+# directory the service owns, mode 0400 (ADR-033, point 4). Required, pinned by digest.
+secretMounts:
+  initImage: ""
+  uid: 65532
+
+# Pull secrets for the images (a new GHCR package starts private): [{name: ...}].
+imagePullSecrets: []
+
+# --- the login service (services/auth) ---------------------------------------------------
+# One replica, never a value: its locks live in the process (ADR-033, point 5).
+auth:
+  image:
+    repository: ghcr.io/dembaca/choirbus-auth
+    # The pack step of publish.yml replaces the marker with the digest of the image it built
+    # from the signed tag; a check fails if it is still here (ADR-033, point 9).
+    digest: "sha256:@@digest-of-auth@@"
+  resources: {}
+  logLevel: info
+
+  # CB_AUTH_NATS_URL (required) and CB_AUTH_ACCOUNT: the NATS server and the tenant account.
+  # The bundled NATS's account is BUS (its configuration is the example's).
+  natsUrl: ""
+  account: "BUS"
+  # An existing Secret holds a CA the server's certificate needs, if any: {name, key}.
+  natsCa: {}
+
+  keycloak:
+    issuer: ""
+    jwksUrl: ""
+    clientId: ""
+  # CB_AUTH_MEMBER_GROUP (required since 0.118.0): the Keycloak group of everyone who may use the bus.
+  memberGroup: ""
+  approverGroup: ""
+  directoryAdminGroup: ""
+  lobby: ""
+  # The bridge's public user nkey (CB_AUTH_BRIDGE_NKEY), required: a public key, not a secret.
+  # The bridge logs in only through the callout with it (since 0.115.0).
+  bridgeNkey: ""
+  # CB_AUTH_DIRECTORY_IMPORTED: false on a first install; the operator guide says when
+  # to switch it on (ADR-033, point 3).
+  directoryImported: false
+  # The console's path, only with the console: CB_AUTH_CONSOLE_CLIENT_ID, CB_AUTH_OPERATOR_GROUP.
+  consoleClientId: ""
+  operatorGroup: ""
+
+  # Seeds: an existing Secret and a key in it each (mode and owner are the init container's).
+  secrets:
+    natsSeed: {}
+    issuerSeed: {}
+    xkeySeed: {}
+    jsSeed: {}
+
+  # The directory's admin API (CB_AUTH_ADMIN_*): off unless enabled; it needs a certificate
+  # and key (an existing Secret) and the directory administrators' group.
+  admin:
+    enabled: false
+    port: 8443
+    tlsCert: {}
+    tlsKey: {}
+    # Or a cert-manager Certificate (the Secret it makes is tlsCert and tlsKey, and its
+    # ca.crt is the console's directoryCa unless that is set). The login service reads
+    # the certificate at its start: a renewal needs a restart of it.
+    certManager:
+      enabled: false
+      issuerRef: {name: "", kind: Issuer, group: cert-manager.io}
+      dnsNames: []
+
+  # A setting the chart does not model. A name the chart owns is refused (ADR-033, point 10).
+  extraEnv: {}
+
+# --- NATS (ADR-033, points 1, 6, 7 and 8) ----------------------------------------------
+# bundled: true runs one NATS server with JetStream, set up for the bus from
+# files/nats-server.example.conf (a copy of services/auth/nats-server.example.conf, a test
+# keeps them equal). bundled: false renders no NATS: a server dedicated to the bus that the
+# operator sets up (the operator guide lists what).
+nats:
+  bundled: true
+  # Pinned by digest (the development stack's pin).
+  image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
+  # Public keys only (nkeys and the curve key), made before the first install with nsc or nk
+  # (the login service's README); their seeds are the login service's Secrets.
+  keys:
+    serviceUser: ""
+    jsUser: ""
+    issuer: ""
+    xkey: ""
+    # The console's unattended metrics page; empty leaves out its user block and its
+    # auth_users entry.
+    metricsUser: ""
+  # The server's certificate and key: an existing Secret with both keys {name, certKey, keyKey}.
+  tls:
+    secretName: ""
+    certKey: tls.crt
+    keyKey: tls.key
+    # A cert-manager Certificate the chart renders (needs cert-manager in the cluster); the
+    # Secret it makes is used in place of secretName. dnsNames: the host names agents use,
+    # beside the Service's own.
+    certManager:
+      enabled: false
+      issuerRef: {name: "", kind: Issuer, group: cert-manager.io}
+      dnsNames: []
+  storage:
+    size: 10Gi
+    storageClassName: ""
+    # max_file_store: at least 1 GiB each for BUS and STATS, 64 MiB for ASKCARDS and the buckets.
+    maxFileStore: 8GB
+  # Hardening for a server on the internet (operator guide, chapter 2).
+  limits:
+    maxConnections: 2000
+    maxControlLine: 4096
+    authorizationTimeout: 3s
+  # The config reloader sidecar reloads the configuration on a change without restarting the
+  # pod (more than about 30 agents reconnecting trip the login service's per-source limit,
+  # ADR-033 point 5). It needs an image that holds nats-server-config-reloader, pinned by
+  # digest: required while enabled. enabled: false restarts the pod on every change.
+  reloader:
+    enabled: true
+    image: ""
+  resources: {}
+  # How NATS is reached from outside: None (inside the namespace only) or LoadBalancer, with
+  # externalTrafficPolicy Local so the login service sees the agent's own address.
+  expose:
+    type: None
+    annotations: {}
+    # CIDRs the cloud's load balancer lets through (agents come from everywhere, so empty is
+    # anywhere: narrow it when your agents' addresses are known). Not every cloud honours it.
+    loadBalancerSourceRanges: []
+
+# --- the bridge (services/bridge) --------------------------------------------------------
+# One replica: two bridges would carry every post twice. The buckets BUS_BRIDGE and
+# BUS_BRIDGE_SEEN and its consumers are made by the operator (ADR-033, point 3; NOTES).
+bridge:
+  image:
+    repository: ghcr.io/dembaca/choirbus-bridge
+    digest: "sha256:@@digest-of-bridge@@"
+  resources: {}
+  # CB_BRIDGE_NATS_URL (required); the login service's bridgeNkey is this user's public key.
+  natsUrl: ""
+  # CB_BRIDGE_MM_URL and CB_BRIDGE_MM_TEAM (required): Mattermost is not in the chart.
+  mattermost:
+    url: ""
+    team: ""
+    # Dedicated admin account for the agents' own bots (optional) and the bots' prefix.
+    botPrefix: ""
+    botKeep: ""
+  homes: ""
+  consoleUrl: ""
+  # Hosts that proxy /register/v1/ to the bridge: CB_BRIDGE_TRUSTED_PROXIES.
+  trustedProxies: ""
+  # The release record: its signers in authorized_keys form (public keys, a ConfigMap),
+  # the version (v<x.y.z>, latest or empty) and the withdrawn releases.
+  release:
+    signers: ""
+    version: ""
+    withdrawn: ""
+  # Existing Secrets, each {name, key}.
+  secrets:
+    natsSeed: {}
+    mmToken: {}
+    mmAdminToken: {}
+    signingKey: {}
+    natsCa: {}
+  extraEnv: {}
+
+# --- the console (console/server) ----------------------------------------------------------
+# Optional (console.enabled). The login service needs auth.consoleClientId and
+# auth.operatorGroup for it. One host name carries the console (443) and the bridge's
+# /register/v1/ paths; NATS (4222) is reached through its own LoadBalancer (nats.expose).
+console:
+  enabled: false
+  image:
+    repository: ghcr.io/dembaca/choirbus-console
+    digest: "sha256:@@digest-of-console@@"
+  resources: {}
+  # CB_CONSOLE_PUBLIC_URL (required): https://<host>; the client's redirect address follows from it.
+  publicUrl: ""
+  issuer: ""
+  clientId: ""
+  operatorGroup: ""
+  # CB_CONSOLE_NATS_URL (required) and an existing Secret with your CA, if the certificate needs one.
+  natsUrl: ""
+  natsCa: {}
+  # The login service's admin API (CB_CONSOLE_DIRECTORY_API) and its CA; empty: the Homes page is off.
+  directoryApi: ""
+  directoryCa: {}
+  trustedProxies: ""
+  # The unattended metrics page (both secrets or neither): the metrics user's seed and the scrape token.
+  metrics:
+    seed: {}
+    token: {}
+  # What the console serves to a person's host (RT-6.48), under the fingerprint.
+  serve:
+    loginIssuer: ""
+    loginClientId: ""
+    natsUrl: ""
+    recordsUrl: ""
+    recordSigners: ""
+    natsHomes: ""
+    agentLobby: ""
+    agentHomes: ""
+    mmChatUrl: ""
+    mmTeam: ""
+    mmBridgeBot: ""
+  # The version pin and the release keys (public, in authorized_keys form: a ConfigMap).
+  # The pin verifies only with all three: the tag, its commit and the tag object's bytes
+  # (git cat-file tag v<x.y.z>); without the object the console serves no pin (RT-6.48 step 5).
+  pin:
+    tag: ""
+    commit: ""
+    tagObject: ""
+    releaseSigners: ""
+  extraEnv: {}
+  # The route: one host name for the console and the bridge's /register/v1/ paths.
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    tlsSecretName: ""
+    annotations: {}
+
+# --- NetworkPolicies (ADR-033) ---------------------------------------------------------
+# Default on: deny all ingress and egress of the chart's pods, then allow what each component
+# needs (templates/networkpolicy.yaml). A peer list (`from`, `to`) holds NetworkPolicy peers
+# (ipBlock, namespaceSelector, podSelector); an empty `to` of an egress rule means any
+# destination for its ports. The cluster's network plugin must enforce NetworkPolicies.
+networkPolicy:
+  enabled: true
+  # Who may reach the console (8747) and the bridge's /register/v1/ (8095): the Ingress controller.
+  ingressController:
+    from:
+      - namespaceSelector:
+          matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+  # Who may reach the login service's admin API (with auth.admin.enabled): the VPN's addresses,
+  # e.g. [{ipBlock: {cidr: 10.8.0.0/24}}]. Required with auth.admin.enabled; the console is always allowed.
+  adminFrom: []
+  # Who may reach NATS (4222) from outside: empty is anywhere (agents come from everywhere).
+  nats:
+    from: []
+  console:
+    # Who may scrape the console's metrics page (8748): empty closes it.
+    metricsFrom: []
+  # Where DNS runs.
+  dns:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: kube-system}
+  egress:
+    # Keycloak (the login service's keys, the console's sign-in) and Mattermost (the bridge).
+    keycloak: {to: [], ports: [443]}
+    mattermost: {to: [], ports: [443]}
+    # A NATS server that is not bundled (nats.bundled: false): where the pods reach it.
+    nats: {to: [], ports: [4222]}
+
+# --- `helm test` (ADR-033) ---------------------------------------------------------------
+# Two Pods that run after the install: a client with no credential is refused, and the streams,
+# the bridge's buckets and its consumers exist. They render only with an image that holds the
+# nats CLI (e.g. natsio/nats-box), pinned by digest: name@sha256:... . The second reads the
+# JetStream user's seed (auth.secrets.jsSeed) like the login service does. ca: an existing Secret
+# with the CA the server's certificate needs, {name, key}. natsUrl: the address the tests connect to;
+# empty: auth.natsUrl, else the bundled NATS's service (tls://<release>-nats:4222).
+tests:
+  image: ""
+  natsUrl: ""
+  ca: {}

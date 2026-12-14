@@ -10,7 +10,7 @@
 .cn-stage .ss-stage {
   overflow: hidden;
   background: transparent;
-  --ss-font: 'Inter', system-ui, -apple-system, sans-serif;
+  --ss-font: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
 
   /* the console's light tokens: bg, sf, line, tx, mu, ac; work, done and the
      ask colours on their tints */
@@ -37,25 +37,26 @@
 }
 
 .cn-stage .ss-stage[data-theme="dark"] {
-  --ss-canvas: #0e1322;
-  --ss-surface: #151b2e;
-  --ss-chrome: #151b2e;
-  --ss-line: rgba(143, 160, 240, .14);
-  --ss-line-faint: rgba(143, 160, 240, .07);
-  --ss-ink-1: rgba(143, 160, 240, .10);
-  --ss-ink-2: rgba(143, 160, 240, .14);
-  --ss-text: #a6abc2;
-  --ss-text-faint: #a6abc2;
-  --ss-text-strong: #f2f4fb;
-  --ss-accent: #8fa0f0;
-  --ss-accent-soft: rgba(129, 167, 255, .14);
-  --ss-accent-text: #81a7ff;
-  --ss-success: #5fd39a;
-  --ss-success-soft: rgba(95, 211, 154, .14);
-  --ss-success-text: #5fd39a;
-  --ss-warning: #ff7a5c;
-  --ss-warning-soft: rgba(255, 122, 92, .13);
-  --ss-warning-text: #ff8f75;
+  /* the console's dark tokens (console/web/src/app.css) */
+  --ss-canvas: #1d293d;
+  --ss-surface: #283449;
+  --ss-chrome: #0f172b;
+  --ss-line: #3d4b61;
+  --ss-line-faint: rgba(255, 255, 255, .06);
+  --ss-ink-1: rgba(136, 176, 255, .08);
+  --ss-ink-2: rgba(136, 176, 255, .14);
+  --ss-text: #a3b2c8;
+  --ss-text-faint: #a3b2c8;
+  --ss-text-strong: #ffffff;
+  --ss-accent: #88b0ff;
+  --ss-accent-soft: rgba(136, 176, 255, .14);
+  --ss-accent-text: #88b0ff;
+  --ss-success: #00c950;
+  --ss-success-soft: rgba(0, 201, 80, .12);
+  --ss-success-text: #00c950;
+  --ss-warning: #fe9a00;
+  --ss-warning-soft: rgba(254, 154, 0, .12);
+  --ss-warning-text: #fe9a00;
   --ss-shadow-ground: 0 1px 2px rgba(0, 0, 0, .45), 0 8px 24px rgba(0, 0, 0, .35);
 }
 

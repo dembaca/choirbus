@@ -31,7 +31,8 @@ func OperatorConfig() (jetstream.StreamConfig, error) {
 	return cfg, nil
 }
 
-// CreateBucket makes the bucket as the operator does. The bridge never calls it
+// CreateBucket makes the bucket as the operator does; since 0.120.0 the login service makes it too
+// (services/auth/internal/consumers/bridgeres.go, same file). The bridge never calls it
 // (its NATS user has no stream-create right, and a stream's sources would let
 // it read what it must not); the tests use it to stand in for the operator.
 func CreateBucket(ctx context.Context, js jetstream.JetStream) error {

@@ -14,9 +14,11 @@ docs against each other. This checks what it cannot see:
              and every scenario is referenced by at least one test in tests/, mcp/tests/ or a Go test under services/
   changelog  the plugin version has an entry in CHANGELOG.md, and its
              `Needs:` and `Withdrawn:` lines keep their grammar (RT-6.30)
-  versions   the MCP package (pyproject.toml, __version__) has the plugin version
+  versions   the MCP package (pyproject.toml, __version__) has the plugin version,
+             and so do the Helm chart's `version` and `appVersion` (deploy/helm, ADR-033)
   env-names  every environment name the code reads is in docs/env-names.md, and
-             every old name that page maps is mentioned in the code
+             every old name that page maps is mentioned in the code; the Helm
+             chart's templates (.yaml, .tpl) name no legacy one
   conflicts  no file in the tree has a line starting with a merge conflict marker
              (seven `<` or `>` and a space)
 
@@ -282,7 +284,7 @@ ENV_DOT = re.compile(rf"(?:process|import\.meta)\.env\.({ENV_PREFIX}_[A-Z0-9_]+)
 # languages, any occurrence in the shell and in configuration files.
 ENV_QUOTED_SUFFIXES = (".py", ".go", ".ts", ".tsx", ".mjs", ".js")
 ENV_ANY_SUFFIXES = (".sh", ".sh.example", ".yml", ".yaml", ".json", ".conf", ".service",
-                    ".toml", ".env.example")
+                    ".toml", ".env.example", ".tpl")  # .tpl: the Helm chart's helpers (deploy/helm)
 ENV_ANY_NAMES = ("Dockerfile",)  # exact file names, and the shell without a suffix
 ENV_SKIP = ("docs/", "site/", "CHANGELOG.md")
 # Tests may name a setting that no longer exists (a removed fallback, a
@@ -492,12 +494,52 @@ def check_env_names() -> None:
     read = env_code_names(files)
     for where, what in env_name_errors(page, read, env_code_text(files)):
         error(where, None, what)
+    helm = env_code_names([f for f in files if f.startswith(HELM_DIR)])
+    for where, what in helm_name_errors(page, helm):
+        error(where, None, what)
+
+
+# The Helm chart (ADR-033) renders the settings of the central components. Every name it
+# names is checked above like any other file's (listed on the page); here also that it
+# names no legacy one: the chart is new, so it takes the `CB_` names and no fallback.
+HELM_DIR = "deploy/helm/"
+CHART = ROOT / "deploy" / "helm" / "choirbus" / "Chart.yaml"
+
+
+def helm_name_errors(page: dict[str, set[str]], read: dict[str, str]) -> list[tuple[str, str]]:
+    """The names the chart renders (name -> file) that the page marks as gone or legacy: an old
+    name of a mapped pair, or one that goes with the registrar."""
+    legacy = (page["old"] - page["new"]) | page["registrar"]
+    return [(path, f"renders {name}, a legacy name: the chart uses the CB_ names")
+            for name, path in sorted(read.items()) if name in legacy]
+
+
+def chart_version_errors(text: str, version: str, opening: str = "") -> list[str]:
+    """The chart's `version` and `appVersion` are the release's version (ADR-033 point 9): the
+    plugin's, or, on a release branch before the version bump, the one the newest CHANGELOG
+    entry opens (`opening`)."""
+    out = []
+    for key in ("version", "appVersion"):
+        m = re.search(rf'^{key}:\s*"?([^"\s#]+)"?', text, re.MULTILINE)
+        if not m or m.group(1) not in (version, opening):
+            out.append(f"{key} {m.group(1) if m else 'missing'}, plugin is {version}")
+    return out
+
+
+def opening_version(changelog: str) -> str:
+    """The version of the newest `## x.y.z` entry of the CHANGELOG ('' when there is none)."""
+    m = re.search(r"^##\s+\[?(\d+\.\d+\.\d+)\]?(\s|$)", changelog, re.MULTILINE)
+    return m.group(1) if m else ""
 
 
 # --- versions -------------------------------------------------------------------
 
 def check_versions() -> None:
     version = json.loads(PLUGIN.read_text())["version"]
+    if CHART.is_file():
+        opening = opening_version(CHANGELOG.read_text()) if CHANGELOG.exists() else ""
+        for what in chart_version_errors(CHART.read_text(), version, opening):
+            error(CHART, None, what)
     pyproject = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
     if pyproject != version:
         error(PYPROJECT, None, f"version {pyproject}, plugin is {version}")

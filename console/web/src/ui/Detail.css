@@ -1,25 +1,41 @@
 /* An agent's detail, in the drawer (#283): head, the task and threads on the
    left, the ask and the session's facts on the right. */
 
-.detail { display: flex; flex-direction: column; gap: 14px; }
+/* after the canvas's drawer artboard: a white drawer, its sections tinted on it */
+.drawer--detail { background: var(--surface); padding: 0; }
+@media (min-width: 800px) { .drawer--detail { width: min(620px, 100%); } }
+.detail { display: flex; flex-direction: column; gap: 14px; padding: 0 18px 20px; }
+.detail .panel { background: var(--bg); box-shadow: none; border-radius: var(--radius); }
+.detail .panel__head { padding: 0 0 8px; border-bottom: 0; }
+.detail .detail__rows-panel, .detail .thread { padding: 12px 14px; }
+
+/* the header row: what it is, and the close button */
+.detail__kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 -18px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
 
 .detail__head { display: flex; flex-direction: column; gap: 6px; }
 .detail__title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
 .detail__title h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: 19px;
   font-weight: 600;
   letter-spacing: -.01em;
   overflow-wrap: anywhere;
 }
 .detail__crown { gap: 5px; }
 .detail__close {
-  margin-left: auto;
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
   background: transparent;
   color: var(--muted);
@@ -28,13 +44,19 @@
 .detail__close:hover { background: var(--surface-2); color: var(--ink); }
 .detail__sub { color: var(--muted); }
 
-.detail__grid { display: flex; flex-wrap: wrap; gap: 14px; align-items: start; }
-.detail__main { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-.detail__side { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+/* one column: the task, the ask, Today and Session side by side, then rows and threads */
+.detail__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; align-items: start; }
+.detail__main, .detail__side { display: contents; }
+.detail__main > *, .detail__side > * { grid-column: 1 / -1; order: 1; }
+.detail__main > .detail__ask, .detail__side > .detail__ask { order: 2; }
+.detail__main > .detail__asks, .detail__side > .detail__asks { order: 3; }
+.detail__side > .detail__facts { grid-column: auto; order: 4; }
+.detail__main > .detail__rows-panel, .detail__side > .detail__rows-panel { order: 5; }
+.detail__main > .thread, .detail__side > .thread { order: 6; }
 
 .ink { color: var(--ink); }
 
-.detail__task { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.detail__task { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .detail__task-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .detail__task-head h2 { margin: 0; }
 .detail__task-text { font-size: 16px; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
@@ -54,14 +76,13 @@
   letter-spacing: .05em;
 }
 .detail__rows td { padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: top; }
-.detail__rows th:first-child, .detail__rows td:first-child { padding-left: 16px; }
-.detail__rows th:last-child, .detail__rows td:last-child { padding-right: 16px; }
+.detail__rows th:first-child, .detail__rows td:first-child { padding-left: 0; }
+.detail__rows th:last-child, .detail__rows td:last-child { padding-right: 0; }
 
 /* the ask: the orange tint, read-only */
 .detail__ask {
   background: var(--ask-bg);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
@@ -85,7 +106,7 @@
 
 .detail__asks { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 /* one of them is the operator's: the ask tint, as the artboard's "Waiting on you" */
-.detail__asks--for-you { background: var(--ask-bg); }
+.detail .detail__asks--for-you { background: var(--ask-bg); }
 .detail__asks--for-you h2 { color: var(--ask-text); }
 .detail__asks ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .detail__asks li { display: flex; justify-content: space-between; gap: 10px; }
@@ -107,10 +128,10 @@
 .thread__posts { list-style: none; margin: 0; padding: 0; }
 .thread__post {
   display: grid;
-  grid-template-columns: 48px 84px minmax(0, 1fr);
+  grid-template-columns: 44px 80px minmax(0, 1fr);
   gap: 10px;
   align-items: baseline;
-  padding: 7px 16px;
+  padding: 7px 0;
   border-top: 1px solid var(--line);
 }
 .thread__post:first-child { border-top: 0; }

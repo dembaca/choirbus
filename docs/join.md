@@ -18,8 +18,8 @@ How a session logs in is in
 ## What you need
 
 - **The join URL**, `https://<console>/join/<home>?owner=<you>`. It comes from your
-  console's "Add agent" drawer (the Agents page's header, or the Homes page's header and each
-  of your homes, since 0.117.0; before, the Homes page's "Add agents"), or from your
+  console's "Add agent" drawer (the Agents page's header, or the Manage page's header and each
+  of your homes, since 0.117.0; before, the Manage page's "Add agents"), or from your
   operator. The drawer also shows the steps below for your harness. It is no secret and
   grants nothing.
 - **Where your operator publishes no TXT record,** the settings' fingerprint, handed to you
@@ -32,7 +32,7 @@ How a session logs in is in
 ```bash
 # needs uv and git; the plugin and the npm packages put no `choirbus` on your PATH.
 # <version> is the release your console pins, as its "Add agent" drawer shows it
-uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' \
+uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' \
     choirbus join 'https://<console>/join/<home>?owner=<you>'
 # or from a checkout of the release tag, verified (below)
 uv run --directory mcp choirbus join 'https://<console>/join/<home>?owner=<you>'
@@ -127,7 +127,7 @@ steps 4 and 5.
   echo "cb-release <key>" > "$TMPDIR/allowed"
   git -c gpg.ssh.allowedSignersFile="$TMPDIR/allowed" verify-tag v<x.y.z>
   ```
-  `uvx --from git+…@v<x.y.z>` fetches the tag by name and checks no signature. Never run
+  `uvx --no-config --from git+…@v<x.y.z>` fetches the tag by name and checks no signature. Never run
   it from a plugin tree an agent can write.
 - **The login.**
   - Open the link and type the code yourself.

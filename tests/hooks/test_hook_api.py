@@ -213,8 +213,8 @@ def test_the_join_command_without_a_join_prints_the_line_that_needs_uv_and_git(m
     lines = [ln for ln in r.reason.splitlines() if ln.startswith("Join with, in your own shell on this host: ")]
     assert len(lines) == 1
     line = lines[0].split("on this host: ", 1)[1]
-    assert line.startswith("uvx --from 'git+https://github.com/dembaca/choirbus@v")
-    assert line == (f"uvx --from 'git+https://github.com/dembaca/choirbus@v{version}"
+    assert line.startswith("uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v")
+    assert line == (f"uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v{version}"
                     "#subdirectory=mcp' choirbus join '<url>'")
 
 

@@ -1,0 +1,81 @@
+# The lab's values, as an example for the move of its kustomize workloads onto the chart
+# (operator guide, chapter 13, "Moving an existing install onto the chart"). Copy to the lab's
+# repository and fill the <placeholders>; this file holds no secret, no real digest and no key.
+# Every Secret named here exists in the namespace before `helm install`; the chart makes none.
+#
+# Step 1 of the move keeps the lab's own NATS (nats.bundled: false); the bundled one is a later,
+# separate step (chapter 13). The addresses below are the join URL's host and made-up names:
+# check each against what the lab runs today.
+
+secretMounts:
+  initImage: <registry>/<image with a shell>@sha256:<digest>
+
+# A pre-release or lab installation pulls the builds of `main` (chapter 13, "A lab or a
+# pre-release installation"); a release's published chart carries its own digests.
+imagePullSecrets:
+  - name: ghcr-pull
+
+auth:
+  image: {digest: "sha256:<digest of choirbus-auth>"}
+  natsUrl: tls://<the lab's NATS host>:4222
+  natsCa: {name: choirbus-ca, key: ca.pem}
+  account: BUS
+  keycloak:
+    issuer: https://<keycloak host>/realms/<realm>
+    jwksUrl: https://<keycloak host>/realms/<realm>/protocol/openid-connect/certs
+    clientId: <the bus's client>
+  memberGroup: <members group>
+  directoryAdminGroup: <directory administrators group>
+  bridgeNkey: <public key of the bridge's seed>
+  # The lab's directory was imported long ago: the marker stays on, or every login is refused
+  # (chapter 7). A fresh installation leaves it false.
+  directoryImported: true
+  secrets:
+    natsSeed: {name: choirbus-auth-keys, key: nats.seed}
+    issuerSeed: {name: choirbus-auth-keys, key: issuer.seed}
+    xkeySeed: {name: choirbus-auth-keys, key: xkey.seed}
+    jsSeed: {name: choirbus-auth-keys, key: js.seed}
+  admin:
+    enabled: true
+    tlsCert: {name: choirbus-auth-admin-tls, key: tls.crt}
+    tlsKey: {name: choirbus-auth-admin-tls, key: tls.key}
+
+# Who may reach the login service's admin API (the VPN's addresses): required with the admin API.
+networkPolicy:
+  adminFrom:
+    - ipBlock: {cidr: <the VPN's CIDR, e.g. 10.8.0.0/24>}
+
+nats:
+  bundled: false
+
+bridge:
+  image: {digest: "sha256:<digest of choirbus-bridge>"}
+  natsUrl: tls://<the lab's NATS host>:4222
+  mattermost:
+    url: https://<mattermost host>
+    team: <team>
+  consoleUrl: https://<console host>
+  trustedProxies: <the ingress controller's pod range>
+  secrets:
+    natsSeed: {name: choirbus-bridge-keys, key: nats.seed}
+    mmToken: {name: choirbus-bridge-keys, key: mm.token}
+    signingKey: {name: choirbus-bridge-keys, key: signing.key}
+    natsCa: {name: choirbus-ca, key: ca.pem}
+
+console:
+  enabled: true
+  image: {digest: "sha256:<digest of choirbus-console>"}
+  publicUrl: https://<console host>
+  issuer: https://<keycloak host>/realms/<realm>
+  clientId: <the console's client>
+  operatorGroup: <operators group>
+  natsUrl: tls://<the lab's NATS host>:4222
+  natsCa: {name: choirbus-ca, key: ca.pem}
+  directoryApi: https://<login service admin address>:8443
+  directoryCa: {name: choirbus-ca, key: ca.pem}
+  trustedProxies: <the ingress controller's pod range>
+  ingress:
+    enabled: true
+    className: <ingress class>
+    host: <console host>
+    tlsSecretName: <the host's certificate Secret>

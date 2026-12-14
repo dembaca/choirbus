@@ -866,11 +866,40 @@
     "scope": "mine",
     "groups": [
       {
+        "key": "core-infra",
+        "label": "core-infra",
+        "agents": [],
+        "guests": [
+          "lt4o2y33mef6cbqsc5gf6qgcc"
+        ],
+        "total": 0,
+        "states": {
+          "waiting": 0,
+          "working": 0,
+          "listening": 0,
+          "idle": 0,
+          "offline": 0,
+          "other": 0
+        },
+        "reachable": 0,
+        "working": 0,
+        "asksOpen": 0,
+        "asksForYou": 0,
+        "asksMayAnswer": 0,
+        "tokens": null,
+        "tokensAgents": 0,
+        "tokensSeen": 0,
+        "tokensEq": null,
+        "tokensEqAgents": 0,
+        "tokensEqRaw": null
+      },
+      {
         "key": "dev",
         "label": "dev",
         "agents": [
           "lt4o2y33mef6cbqsc5gf6qgcc"
         ],
+        "guests": [],
         "total": 1,
         "states": {
           "waiting": 0,

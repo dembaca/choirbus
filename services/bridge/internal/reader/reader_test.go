@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
@@ -356,4 +358,53 @@ func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 		a != (mirror.Answer{Post: person, Choice: "no", Noted: true}) {
 		t.Fatalf("the last answer kept: %+v %v %v", a, ok, err)
 	}
+}
+
+// ADR-016 decision 4: a home whose channel is open and that is not public is paused: its messages wait,
+// unmirrored, never counted as stuck (a stuck home fails the bridge's liveness and restarts every home);
+// they are mirrored, in order, once the guard lets the channel through.
+func TestAPausedHomeWaitsAndIsNeverStuck(t *testing.T) {
+	nc, js := lab(t)
+	kv := operatorBucket(t, nc, js)
+	s := &sink{got: make(chan [3]string, 8), react: make(chan string, 4)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := &mirror.Mirror{Home: "home", Prefix: "a2a.", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Sink: s, Store: kv, Links: mirror.LinksNone{}, Owners: noOwners{}, Usernames: noOwners{}, Answers: kv}
+	var open atomic.Bool
+	open.Store(true)
+	var stuck atomic.Bool
+	r := &Reader{Home: "home", Deliver: "deliver.bridge.home", Stream: "BUS", Log: m.Log, Mirror: m,
+		Store: kv, Prefix: "bus", PropsPrefix: "a2a.", Ready: make(chan struct{}),
+		StuckAfter: 50 * time.Millisecond, PausedEvery: 30 * time.Millisecond,
+		Stuck: func(on bool) {
+			if on {
+				stuck.Store(true)
+			}
+		}}
+	go func() {
+		_ = r.Run(ctx, nc, func(context.Context) (string, error) {
+			if open.Load() {
+				return "", fmt.Errorf("the home is paused: %w", homes.ErrOpenChannel)
+			}
+			return "chan", nil
+		})
+	}()
+	select {
+	case <-r.Ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader did not subscribe")
+	}
+	mustPublish(t, nc, "bus.ch.home.agent-a", `{"v":1,"kind":"post","text":"waits"}`)
+	time.Sleep(400 * time.Millisecond) // many times StuckAfter
+	select {
+	case got := <-s.got:
+		t.Fatalf("mirrored into an open channel: %+v", got)
+	default:
+	}
+	if stuck.Load() {
+		t.Fatal("a paused home counted as stuck: the bridge's health would fail and restart every home")
+	}
+	open.Store(false)
+	until(t, s, mirror.SenderMark+"**agent-a**\n\nwaits")
 }

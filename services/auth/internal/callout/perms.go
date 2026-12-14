@@ -21,6 +21,7 @@ import (
 //	bot record        <presence>.bot.<agent>.v1              (the bridge's alone, RT-6.44 step 3: no agent may publish it)
 //	stats line        <stats>.<sender>                       (a part of its STATS line, stream STATS; RT-6.43)
 //	goal record       <goals>.<home>.v1                       (its home's, stream GOALS, read only; RT-6.46)
+//	prompt record     (none: only the bridge publishes <prompt>.<owner>.<agent>; no agent or person reads or writes under <prompt>.>)
 //	ask card          <askcards>.<home>.<sender>.<ask seq>    (its open asks' full cards, only in its home, stream ASKCARDS; #667, RT-6.43)
 //	request           <req>.<kind>.<agent>                    (history, file or header; never kept; ADR-014 phase 5)
 //	console answer    <prefix>.ans.<home>.<anchor>            (a person's answer to an ask, issue 285: no agent may publish it)
@@ -65,6 +66,17 @@ type Subjects struct {
 	// alone, and reads none; the console reads them through a person's
 	// askcards consumer.
 	AskCards string
+	// Trust is the trust objects' subject prefix (CB_AUTH_TRUST_PREFIX,
+	// ADR-024), a setting like Prefix: <trust>.<home>.<anchor> and
+	// <trust>.in.<home>.<anchor>. No agent publishes there (no right names it);
+	// it reads its home's through its trust consumer's deliver subject.
+	Trust string
+	// Prompts is the permission prompts' subject prefix (CB_AUTH_PROMPTS_PREFIX,
+	// console permission prompts, ADR-015 amendment), a setting like Prefix.
+	// Only the bridge publishes <prompt>.<owner>.<agent> (bridgePermissions);
+	// no agent or person credential may publish or subscribe under it, and a
+	// person reads it through its own prompts consumer's deliver subject.
+	Prompts string
 }
 
 // token is a NATS subject token the bus uses: no wildcards, no dots, no
@@ -140,4 +152,13 @@ func (s Subjects) permissions(agent, owner, home string, channels []string) jwt.
 // stays as it is.
 func denyGoals(p *jwt.Permissions, agent string) {
 	p.Sub.Deny.Add(DeliverPrefix + "." + agent + ".goals")
+}
+
+// denyTrust denies the subscription on the agent's trust deliver subject (ADR-024, RT-6.52 step
+// 10a) when its login did not make or check its trust consumer for its current home: the TRUST
+// rights lost, no answer, the carrier off, or no home. A trust consumer that login could not
+// remove or update may still carry another home's objects, and the agent's deliver.<agent>.> right
+// would otherwise read them, as for denyGoals.
+func denyTrust(p *jwt.Permissions, agent string) {
+	p.Sub.Deny.Add(DeliverPrefix + "." + agent + ".trust")
 }

@@ -25,6 +25,7 @@ func (h *Handler) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			h.Poll(ctx)
+			h.Publish(ctx)
 		}
 	}
 }
@@ -214,6 +215,12 @@ func (h *Handler) carryOne(ctx context.Context, k key, p *prompt, subject, what,
 		return err
 	}
 	h.markSeen(p, reaction, seenKey)
+	h.mu.Lock()
+	p.answered = true
+	if p.anchor == p.owner {
+		h.touchLocked(k.agent, p.owner)
+	}
+	h.mu.Unlock()
 	h.Log.Info("permission: an answer was carried", "agent", k.agent, "what", what,
 		"post", mmID, "subject", subject)
 	return nil

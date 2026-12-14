@@ -1,0 +1,84 @@
+{{- define "choirbus.test.pod" }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "choirbus.name" .c }}-{{ .test }}
+  labels: {{- include "choirbus.labels" .c | nindent 4 }}
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- include "choirbus.pullSecrets" .c.root | nindent 2 }}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: {{ int .c.root.Values.secretMounts.uid }}
+    fsGroup: {{ int .c.root.Values.secretMounts.uid }}
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: test
+      image: {{ include "choirbus.pinned" (dict "ref" .c.root.Values.tests.image "path" "tests.image") | quote }}
+      command: ["/bin/sh", "-ec", {{ .script | quote }}]
+      env:
+        - {name: HOME, value: /tmp}
+        - {name: NATS_URL, value: {{ .url | quote }}}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+        {{- if .seed }}
+        - {name: seed, mountPath: /seed, readOnly: true}
+        {{- end }}
+        {{- if .ca }}
+        - {name: ca, mountPath: /ca, readOnly: true}
+        {{- end }}
+  volumes:
+    - {name: tmp, emptyDir: {}}
+    {{- if .seed }}
+    - name: seed
+      secret:
+        secretName: {{ .seed.name | quote }}
+        defaultMode: 0440
+        items: [{key: {{ .seed.key | quote }}, path: seed}]
+    {{- end }}
+    {{- if .ca }}
+    - name: ca
+      secret:
+        secretName: {{ .ca.name | quote }}
+        items: [{key: {{ .ca.key | quote }}, path: ca.pem}]
+    {{- end }}
+{{- end }}
+
+{{- /*
+  `helm test` (ADR-033): two Pods, run after the install. They render only with tests.image, an image
+  with the nats CLI, pinned by digest. The first needs nothing but the NATS address; the second reads
+  the login service's JetStream seed (the same Secret the login service reads), so it is run on purpose.
+*/ -}}
+{{- if .Values.tests.image }}
+{{- $t := .Values.tests -}}
+{{- $url := default (default (ternary (printf "tls://%s-nats:4222" .Release.Name) "" .Values.nats.bundled) .Values.auth.natsUrl) $t.natsUrl | required "tests.natsUrl: the NATS address the tests connect to (the bundled NATS and auth.natsUrl are the defaults)" -}}
+{{- $c := dict "root" . "component" "test" }}
+
+{{- $tls := ternary "--tlsca /ca/ca.pem" "" (not (empty $t.ca)) }}
+{{- /* 1. a client with no credential is refused by the login service's callout / the server */}}
+{{- $refused := printf "out=$(nats --server \"$NATS_URL\" %s pub choirbus.test x 2>&1) && { echo \"connected without a credential\"; exit 1; }; echo \"$out\"; echo \"$out\" | grep -qi 'authorization violation'" $tls }}
+---
+{{ include "choirbus.test.pod" (dict "c" $c "test" "refuses-no-credential" "url" $url "script" $refused "ca" $t.ca) }}
+
+{{- /* 2. the streams, the buckets and the bridge's consumers exist */}}
+{{- $lines := list }}
+{{- range $s := list "BUS" "PRESENCE" "STATS" "KV_BUS_BRIDGE" "KV_BUS_BRIDGE_SEEN" }}
+{{- $lines = append $lines (printf "nats --server \"$NATS_URL\" %s --nkey /seed/seed stream info %s >/dev/null && echo 'stream %s ok'" $tls $s $s) }}
+{{- end }}
+{{- $lines = append $lines (printf "nats --server \"$NATS_URL\" %s --nkey /seed/seed consumer info PRESENCE bridge_presence >/dev/null && echo 'consumer bridge_presence ok'" $tls) }}
+{{- range $h := splitList "," (default "" .Values.bridge.homes) }}
+{{- if trim $h }}
+{{- $lines = append $lines (printf "nats --server \"$NATS_URL\" %s --nkey /seed/seed consumer info BUS bridge_%s >/dev/null && echo 'consumer bridge_%s ok'" $tls (trim $h) (trim $h)) }}
+{{- end }}
+{{- end }}
+---
+{{ include "choirbus.test.pod" (dict "c" $c "test" "jetstream-objects" "url" $url "script" (join "\n" $lines) "ca" $t.ca "seed" (required "auth.secrets.jsSeed: the JetStream user's seed (the test reads the streams with it)" .Values.auth.secrets.jsSeed)) }}
+{{- end }}

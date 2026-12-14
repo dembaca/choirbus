@@ -124,17 +124,16 @@
    spans the list and the strip, and the strip hangs below it beside the agents:
    it pushes only the agents to the left, never the selectors. The list's three
    parts become the page grid's own items; the last row takes the panel's extra
-   height, so the agents and their note stay together */
+   height, so the agents stay beside the strip */
 @media (width >= 900px) {
   .agents-page {
-    grid-template-rows: auto auto 1fr;
-    grid-template-areas: "panel head head" "panel list strip" "panel note strip";
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "panel head head" "panel list strip";
   }
   .agents-page > .glance { grid-area: panel; }
   .agents-page__list { display: contents; }
   .agents-page__list > .page-head { grid-area: head; min-width: 0; }
   .agents-page__list > .agents { grid-area: list; min-width: 0; }
-  .agents-page__list > .agents__note { grid-area: note; min-width: 0; }
   .agents-page > .graph-strip { grid-area: strip; }
 }
 @media (width < 900px) {

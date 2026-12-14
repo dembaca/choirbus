@@ -73,7 +73,7 @@ def command(join: Join, tag: str = "", repo: str = "") -> list[str]:
     arg = "'" + join.url + "'"
     out = []
     if tag and repo and _release(tag) >= FIRST_WITH_JOIN:
-        out.append(f"uvx --from 'git+https://github.com/{repo}@{tag}#subdirectory=mcp'"
+        out.append(f"uvx --no-config --from 'git+https://github.com/{repo}@{tag}#subdirectory=mcp'"
                    f" choirbus join {arg}")
     out.append(f"choirbus join {arg}")
     return out

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
-import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks,
+import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks, inState,
   canAnswer, choiceOf, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, whyNotHere } from "./Asks"
 import { DEFAULT_PREFS } from "../prefs"
 import { AnswerRefused, type ConsoleApi } from "../api/types"
@@ -147,7 +147,8 @@ describe("Asks (#285)", () => {
     expect(answeredText({ ...base, end: "answered", answers: ["Yes", "No"], chosen: "No" })).toBe("answered: No")
     expect(answeredText({ ...base, end: "answered", chosen: null })).toBe("answered")  // a reply: no word invented
     const row = renderToStaticMarkup(
-      <Asks api={mockApi()} asks={[{ ...base, end: "answered", chosen: "go" }]} onThread={() => {}} />)
+      <Asks api={mockApi()} asks={[{ ...base, end: "answered", chosen: "go" }]} onThread={() => {}}
+        prefs={{ ...DEFAULT_PREFS, asksState: "answered" }} />)
     expect(row).toContain("answered: go")
     expect(row).not.toContain("chip--open")
   })
@@ -189,10 +190,10 @@ describe("Asks (#285)", () => {
     expect(html.match(/<button type="button" disabled/g)?.length).toBe(3)
   })
 
-  it("says where an ask is answered here and that it goes out under the operator's name", () => {
+  it("says in one short sentence where an ask is answered and that it counts as the operator's", () => {
     const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onThread={() => {}} />)
-    expect(html).toContain("answer here where an ask shows its buttons")
-    expect(html).toContain("goes out under your own")
+    expect(html).toContain("answer here or in the chat; an answer here counts as yours.")
+    expect(html).not.toContain("0.111.0")
     expect(html).not.toContain("answering here comes with its own build")
   })
 })
@@ -554,5 +555,54 @@ describe("Asks grouped by home, repo or owner (#800)", () => {
     const byRepo = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onThread={() => {}}
       prefs={{ ...DEFAULT_PREFS, asksBy: "repo" }} />)
     expect(byRepo).toContain('title="The repository each agent states itself"')
+  })
+})
+
+describe("the Asks page's filter (open / answered / all)", () => {
+  const done: Ask = { ...base, id: "a2", threadId: "a2", need: "Already settled?", end: "answered" }
+  const late: Ask = { ...base, id: "a3", threadId: "a3", need: "Too late?", end: "expired" }
+  const page = (state: "open" | "answered" | "all", focus: { id: string } | null = null) =>
+    renderToStaticMarkup(<Asks api={mockApi()} asks={[base, done, late]} onThread={() => {}} focus={focus}
+      prefs={{ ...DEFAULT_PREFS, asksState: state }} />)
+
+  it("open is the default and shows the open and the expired ones, not the answered one", () => {
+    expect(DEFAULT_PREFS.asksState).toBe("open")
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base, done, late]} onThread={() => {}} />)
+    expect(html).toContain("Ship it?")
+    expect(html).toContain("Too late?")
+    expect(html).not.toContain("Already settled?")
+  })
+
+  it("answered shows only the answered ones, all shows every ask", () => {
+    const answered = page("answered")
+    expect(answered).toContain("Already settled?")
+    expect(answered).not.toContain("Ship it?")
+    expect(answered).not.toContain("Too late?")
+    const all = page("all")
+    for (const need of ["Ship it?", "Already settled?", "Too late?"]) expect(all).toContain(need)
+  })
+
+  it("the count in the head stays the open ones whatever the filter", () => {
+    for (const state of ["open", "answered", "all"] as const) expect(page(state)).toContain("2 open")
+  })
+
+  it("a link's ask is shown whatever the filter says", () => {
+    expect(page("open", { id: "a2" })).toContain("Already settled?")
+  })
+
+  it("an empty answer says which filter found none", () => {
+    const none = (state: "open" | "answered" | "all", asks: Ask[]) =>
+      renderToStaticMarkup(<Asks api={mockApi()} asks={asks} onThread={() => {}} prefs={{ ...DEFAULT_PREFS, asksState: state }} />)
+    expect(none("answered", [base])).toContain("No ask is answered.")
+    expect(none("open", [done])).toContain("No ask is open.")
+    expect(none("all", [])).toContain("No ask.")
+  })
+
+  it("the three buttons say Show and which is on", () => {
+    const html = page("answered")
+    expect(html).toContain('aria-label="Show the asks"')
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Answered</)
+    expect(inState(done, "open")).toBe(false)
+    expect(inState(late, "open")).toBe(true)
   })
 })
