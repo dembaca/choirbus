@@ -508,9 +508,6 @@ func documentedBridgeRights(t *testing.T, home string) (publish, subscribe []str
 	for _, subject := range publish {
 		if strings.HasPrefix(subject, "$JS.API.CONSUMER.CREATE") &&
 			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+inbound.IdentityConsumer+"."+inbound.IdentityFilter &&
-			// the login service's callout still grants the retired plan B consumer's create
-			// right (services/auth, to go in a later change); the bridge makes none
-			subject != "$JS.API.CONSUMER.CREATE.PRESENCE.bridge_planb.presence.planb.*.v1" &&
 			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+presence.MembersConsumer+"."+presence.MembersFilter &&
 			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+presence.AttestConsumer+"."+presence.AttestFilter &&
 			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+presence.ClaimsConsumer+"."+presence.ClaimsFilter &&

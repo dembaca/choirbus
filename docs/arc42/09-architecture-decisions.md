@@ -1406,7 +1406,7 @@ widen it.
 - **Keep the confirmation across a server restart of the same session** (`_push_prepare`
   deletes it until the next `channel_ok`): not the cause here, but a holder whose server
   restarts under an idle session shows 💤 until its next turn. Recommendation: decide with
-  the cause; keep it when the session's tie (RT-6.10 step 9) shows the same session.
+  the cause; keep it when the session's tie (RT-6.2 step 9) shows the same session.
 - **Point 2's line in a home where people do not see NATS posts** (no bridge, RT-6.36):
   the agents see it; people see it once the bridge carries the home. Recommendation:
   as for every NATS post, no extra Mattermost post.
@@ -2981,8 +2981,8 @@ decided against it (Context).
    the acceptance stays a reported number, `takeover_p95`. `coord-run --no-bot` runs the same
    stops with sessions that hold no Mattermost token (RT-6.18 step 13), `--mixed`
    with every other session holding its bot. Every run, the delivery runs
-   included, writes what the login service would (the plan B record with every
-   piece, the channel records and the attestations): since 0.118.0 a session
+   included, writes what the login service would (the channel records and the
+   attestations; the plan B record no longer since 0.123.0, #1023): since 0.118.0 a session
    takes its channel ids from the channel record alone (ADR-032 point 1). The rig
    also answers every request to the bridge at once with an error (it plays no bridge for
    requests), so a session falls back at once instead of waiting out a request's timeout.

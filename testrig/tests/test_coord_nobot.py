@@ -29,14 +29,12 @@ def _takeover_bounds(run: coord.CoordRun) -> tuple[float, float]:
     return fresh - BEAT - 1, fresh + 2 * run.heartbeat_sec + 1
 
 
-def test_the_stand_in_writes_every_piece_a_channel_record_and_an_attestation():
-    """What `play_planb` writes is what `nobot.decide` reads (RT-6.39 steps 5 and 6) and what
-    the crown's claimants need with piece 4 on (RT-6.41); the consumers carry it."""
-    assert natsrig.ALL_PIECES == list(range(1, 14))
+def test_the_stand_in_writes_a_channel_record_and_an_attestation():
+    """What `play_planb` writes is what a session reads (RT-6.39 step 6) and what the crown's
+    claimants need (RT-6.41); the consumers carry it. No plan B record since 0.123.0 (#1023)."""
     pres = {name: cfg for _, name, cfg in natsrig.consumer_specs("a", ["agents"])}["a_presence"]
-    for subject in ("presence.planb.agents.v1", "presence.directory.a.v1", "presence.attest.*.v1"):
+    for subject in ("presence.directory.a.v1", "presence.attest.*.v1"):
         assert subject in pres["filter_subjects"]
-    assert natsrig.PLANB_REFRESH_SEC * 2 < 7200  # natsbus.PLANB_STALE_SEC
 
 
 def test_bots_takes_only_its_three_values_and_needs_nats():

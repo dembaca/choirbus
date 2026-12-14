@@ -88,11 +88,9 @@ NOBODY = "agent-" + "q" * 25
 #: how often the stand-in bridge writes its records again: a bot record counts at most
 #: 180 s after its write (natsbus.BOT_RECORD_MAX_SEC), an account record 900 s
 BRIDGE_REFRESH_SEC = 60.0
-#: how often the stand-in login service writes the plan B and channel records again for
-#: `coord-run --no-bot`: a plan B record older than natsbus.PLANB_STALE_SEC (7200 s) reads off
+#: how often the stand-in login service writes the channel records and attestations again
+#: for `coord-run --no-bot` (no plan B record since 0.123.0, #1023: nobody reads one)
 PLANB_REFRESH_SEC = 600.0
-#: every plan B piece (planb.MAX_PIECE): a session whose channels all carry them needs no bot
-ALL_PIECES = list(range(1, 14))
 #: with the roster on, the sends after a fault's window and its recovery: where a roster
 #: check meets the session just back (#252)
 ROSTER_TAIL = 20
@@ -150,7 +148,7 @@ def consumer_specs(agent: str, channels: list[str],
         hu = cfg(f"{agent}_hu_{ch}", f"deliver.{agent}.hu.{ch}", [f"bus.hu.{ch}.*"])  # the people (RT-6.42 step 8)
         out.append(("BUS", hu["durable_name"], hu))
         filters += [f"presence.crown.{ch}.*", f"presence.member.{ch}.*",
-                    f"presence.bridge.{ch}.v1", f"presence.planb.{ch}.v1"]
+                    f"presence.bridge.{ch}.v1"]
     filters.append(f"presence.directory.{agent}.v1")  # its channel record (RT-6.39 step 6)
     dm = cfg(f"{agent}_dm", f"deliver.{agent}.dm", [f"bus.dm.{agent}.*", f"bus.hu.dm.{agent}.*"])
     if since.get(SINCE_DM):  # the same as the channels: restart after the last DM seen
@@ -571,14 +569,13 @@ class Admin:
 
     async def play_planb(self, agents: list[Identity], home: str = HOME) -> None:
         """What the login service writes for a fully switched home (`coord-run --no-bot`, plan B
-        piece 14, RT-6.18 step 13), until cancelled: the home's plan B record with every piece
-        (1 to 13, RT-6.39 step 5), each agent's channel record naming the stub's channel id
+        piece 14, RT-6.18 step 13), until cancelled: each agent's channel record naming the stub's channel id
         (piece 1, RT-6.39 step 6) and its attestation (the owner, trusted as the login service
         resolves it, callout/attest.go; RT-6.41: with piece 4 on, a claimant without one does
         not stand, and every session would see only itself), so that `nobot.decide` reads no reason and a session without
         a token runs without a Mattermost bot. CB_PLANB_TEST would not do: the decision reads the
         records alone. The caller writes them first (`write_planb`, before the sessions start);
-        this writes them again every PLANB_REFRESH_SEC, well inside PLANB_STALE_SEC."""
+        this writes them again every PLANB_REFRESH_SEC."""
         while True:
             await asyncio.sleep(PLANB_REFRESH_SEC)
             with contextlib.suppress(Exception):
@@ -588,9 +585,8 @@ class Admin:
         """One write of `play_planb`'s records, flushed (the streams send no ack, `no_ack`)."""
         from .stub import CHANNEL
 
-        records = [(f"presence.planb.{home}.v1", {"v": 1, "channel": home, "pieces": ALL_PIECES})]
         now = int(time.time())
-        records += [(f"presence.directory.{a.name}.v1",
+        records = [(f"presence.directory.{a.name}.v1",
                      {"v": 1, "agent": a.name, "channels": {home: CHANNEL}, "iat": 1,
                       "exp": 2**40}) for a in agents]
         records += [(f"presence.attest.{a.name}.v1",
