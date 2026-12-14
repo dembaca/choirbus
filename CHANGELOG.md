@@ -3,6 +3,19 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.123.0
+
+### Fixed
+
+- **The crown no longer falls through idle sessions (#1028, RT-6.38 step 5, MCP server):** over NATS a 💤 holder
+  yielded whenever another member's presence was `online`, which every live session's is, so the crown passed down
+  the claim order through idle sessions, each posting its own `moved … : claim order` line and yielding again at the
+  same beat (three lines within a minute on 2026-12-14). Now a holder yields only to a member that is awake (its
+  presence card not 💤 `idle`, not silent) and keeps the crown while every other one is idle; a session the claims
+  pass through while it is itself not reachable tells no move, so the awake one posts the one line, from the old
+  holder, why `idle`. `who` answering "cannot be read now" over any claimant's missing or expired login record stays
+  as RT-6.38 step 1 says (#397).
+
 ## 0.122.0
 
 Needs: hosts at 0.118.0 or newer, CB_MM_PROJECT_CHANNEL and CB_MM_CHANNEL unset.

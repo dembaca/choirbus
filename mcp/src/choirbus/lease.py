@@ -1643,20 +1643,32 @@ def _nats_reachable(rows: list[dict[str, Any]], uid: str) -> bool:
             and (not _silent(uid) or _in_grace(uid)))
 
 
+def _awake(row: Mapping[str, Any]) -> bool:
+    """A peer's row that may take the crown from a holder that is not reachable (RT-6.38 step 5,
+    #1028): reachable, not silent, and its presence card not 💤 `idle`. Over NATS every live
+    peer's row is reachable (its presence is `online` or gone), so the card's state word decides:
+    an idle peer would gain the crown only to yield it again."""
+    return bool(row["reachable"]) and not row.get("silent") and str(row.get("status") or "") != "idle"
+
+
+def _awake_peers(uid: str, view: CrownView, rows: list[dict[str, Any]], links: Mapping[str, str]) -> set[str]:
+    """The candidates other than this session whose rows are awake (_awake)."""
+    return {links[str(r["id"])] for r in rows if _awake(r) and not is_me(r, uid)
+            and links.get(str(r["id"])) in view.candidates} - {view.me}
+
+
 async def _nats_holder_checks(client: ChatPort, source: NatsSource, uid: str, name: str,
                               view: CrownView, rows: list[dict[str, Any]],
                               links: Mapping[str, str]) -> None:
     """What the holder checks of itself, at its tick and at each crown beat (RT-6.38 step 5):
-    a holder that is not reachable (silent, idle) while another linked reachable member
-    stands, or whose post that needs it has no 👀/⏳ for CB_ACK_WAIT_SEC, claims again, once
-    per hold: it moves behind and the next one holds."""
+    a holder that is not reachable (silent, idle) while another linked member is awake (_awake:
+    reachable, not silent, not 💤 idle), or whose post that needs it has no 👀/⏳ for
+    CB_ACK_WAIT_SEC, claims again, once per hold: it moves behind and the next one holds."""
     global _nats_yielded
     if _nats_yielded:
         return
     if not _nats_reachable(rows, uid):
-        peers = {links[str(r["id"])] for r in rows if r["reachable"] and not is_me(r, uid)
-                 and links.get(str(r["id"])) in view.candidates}
-        if peers - {view.me}:
+        if _awake_peers(uid, view, rows, links):
             _nats_yielded = True
             await _claim_again(source, name)
             log.info("crown yielded: this holder is not reachable, another member stands (RT-6.38)")
@@ -1924,9 +1936,28 @@ def _why_left(row: Mapping[str, Any] | None, view: CrownView | None = None, key:
         return "lapsed"
     if row is not None and (_SILENT_SINCE.match(str(row["text"])) or row.get("silent")):
         return "silent"  # over NATS the presence card states it (#848), no status text does
-    if row is not None and not row["reachable"]:
-        return "idle"
+    if row is not None and (not row["reachable"] or (view is not None and row.get("status") == "idle")):
+        return "idle"  # over NATS the presence card's state word says 💤 (#1028)
     return "claim order" if view is not None else "yielded"
+
+
+async def _home_rows(client: ChatPort, rows: list[dict[str, Any]] | None, links: Mapping[str, str] | None
+                     ) -> tuple[list[dict[str, Any]] | None, Mapping[str, str] | None]:
+    """The home's roster rows and their links as given, else read (None without a NATS source)."""
+    if _nats_source is not None and (rows is None or links is None):
+        rows = _at_home(await _rows(client, await home_id(client), client.work_channel_name),
+                        client.work_channel_name)
+        links = await _linked_owned(client, _nats_source, rows)
+    return rows, links
+
+
+def _passing_through(uid: str, view: CrownView, rows: list[dict[str, Any]] | None,
+                     links: Mapping[str, str] | None) -> bool:
+    """This holder is not reachable while a peer is awake: it yields at this beat
+    (_nats_holder_checks), so it tells no move and keeps the holder it saw last; the awake one
+    tells the move from it (#1028: one line, not one per idle session the claims pass through)."""
+    return (rows is not None and links is not None and not _nats_reachable(rows, uid)
+            and bool(_awake_peers(uid, view, rows, links)))
 
 
 async def _nats_moves(client: ChatPort, uid: str, view: CrownView,
@@ -1943,17 +1974,16 @@ async def _nats_moves(client: ChatPort, uid: str, view: CrownView,
         if crownmove.lost(view.me, holder):
             _to_tell.append((False, False, me, holder, _why_mine(uid, view)))
         return
+    rows, links = await _home_rows(client, rows, links)
+    if _passing_through(uid, view, rows, links):
+        return
     # A take of its own, a handover naming it, a hand-back (handed_by: the holder's release named
     # it): no move, and the agent that gave it up is no previous holder to hand back to.
     old = crownmove.gained(me, own=view.take_pending or view.handover is not None or bool(view.handed_by))
     if old is None:
         return
     row = None
-    if _nats_source is not None:
-        if rows is None or links is None:
-            rows = _at_home(await _rows(client, await home_id(client), client.work_channel_name),
-                            client.work_channel_name)
-            links = await _linked_owned(client, _nats_source, rows)
+    if rows is not None and links is not None:
         row = next((r for r in rows if links.get(str(r["id"])) == old.key or str(r["id"]) == old.key), None)
     _to_tell.append((True, True, old, me, _why_left(row, view, old.key)))
 
