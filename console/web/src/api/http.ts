@@ -15,8 +15,8 @@
 // goes to the server's `/login` route (the mock never 401s), once per page
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
-     AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-     GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
+  AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
+  GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent,
 } from "./types"
 import { AnswerRefused, TrustRefused } from "./types"
