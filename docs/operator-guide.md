@@ -900,7 +900,7 @@ RT-6.52). In your own shell on that host (never in a sandbox; the command refuse
 
 Then people (the console's Manage page, "People your agents trust"). They show only with `?trust=1` on the page, until
 the flag is lifted. An operator sees all of them; a person outside the operators group (the invited person,
-usually) sees only the member's side (accept, another key, leave), sent with the login service's send-only
+usually) sees only the member's side (accept, another key, leave), and only once the login service lists them as a member of a home, sent with the login service's send-only
 credential ([RT-6.52 step 10c](arc42/06-runtime-view.md#652-trusted-people-by-invitation-the-signed-objects)):
 
 - **Invite.** Pick the home, the person's anchor, the days (1 to 90) and the classes, sign with your passkey
