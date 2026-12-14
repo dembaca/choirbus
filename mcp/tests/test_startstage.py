@@ -135,6 +135,95 @@ def test_name_an_env_conflict_writes_the_file_and_still_exits_1(
     assert not [r for r in caplog.records if "start stage name" in r.getMessage()]
 
 
+async def test_nats_a_final_start_failure_reaches_the_person_in_bus_info(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.10, #825: a start the bus refuses for good (a credential naming another agent) is
+    reported as the stage `nats`, with its step, and shows in bus_info's `for_person`; a start
+    that works clears it."""
+    from test_natsbus import FakeLogin
+
+    from choirbus import nats_port, server
+    from choirbus.natsbus import NameMismatch
+
+    class Refused:
+        def __init__(self, *a: Any, **kw: Any) -> None:
+            self.name, self.connected, self.synced = ME, True, True
+
+        def link_bot(self, bot_id: str, username: str = "") -> None: ...
+
+        async def member(self, channel: str) -> None: ...
+
+        async def wait_channel_ids(self, timeout: float) -> dict[str, str]:
+            return {"home": "h" * 26}
+
+        async def start(self) -> None:
+            raise NameMismatch("the credential's agent name is not the computed one")
+
+        async def stop(self) -> None: ...
+
+    monkeypatch.setattr(nats_port, "NatsBus", Refused)
+    port, _, _ = make(bus=False)
+    with pytest.raises(NameMismatch):
+        await port.start(FakeLogin(), owner="alice")
+    row = _rows()[0]
+    assert row["stage"] == "nats" and "the bus did not start: NameMismatch" in row["why"]
+    assert "restart the session" in row["step"]
+    shown = server._person_line()["for_person"]
+    assert shown.startswith("Choirbus start: nats:") and "restart the session" in shown
+    startstage.clear("nats")  # what a start that works does (nats_port.start)
+    assert server._person_line() == {}
+
+
+def test_nats_a_late_channel_record_is_told_while_the_start_tries_again() -> None:
+    """RT-6.39 step 6, #880, #825: a start that waits for the channel record is not a final failure, yet
+    the person is told (`nats`, 'the session keeps trying'); other retries are the log's alone."""
+    from choirbus import nats_port
+
+    nats_port._tell_retry(RuntimeError("the login service is not there yet"))
+    assert startstage.line() == ""
+    nats_port._tell_retry(nats_port._RecordLate("no channel record yet"))
+    row = _rows()[0]
+    assert row["stage"] == "nats" and "the session keeps trying" in row["step"]
+
+
+def test_the_served_settings_are_in_the_process_before_the_login_reads_them(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.48 step 8, #825 (the suspicion: the login read its settings before the console's served
+    ones were applied and was never started again): entry.main runs hostsettings.start before the
+    server is served, and what it applies is what login.settings_from_env reads then."""
+    from choirbus import hostjoin, sandbox
+
+    for name in ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(pins, "check", lambda: "")
+    monkeypatch.setattr(config, "check", lambda: None)
+    monkeypatch.setattr(sandbox, "guard_old_host", lambda *a, **kw: "")
+    order: list[str] = []
+
+    class Joined:
+        notices: tuple[str, ...] = ()
+        unreadable = ""
+
+    def served_start() -> hostsettings.State:
+        order.append("settings")
+        monkeypatch.setenv("CB_LOGIN_ISSUER", "https://id.example.org/realms/bus")  # what a served answer applies
+        monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
+        return hostsettings.State()
+
+    seen: list[object] = []
+
+    def serve() -> None:
+        order.append("serve")
+        seen.append(login.settings_from_env())
+
+    monkeypatch.setattr(hostjoin, "start", lambda *a, **kw: Joined())
+    monkeypatch.setattr(hostsettings, "start", served_start)
+    monkeypatch.setattr(entry, "serve", serve)
+    entry.main([])
+    assert order == ["settings", "serve"]
+    assert seen[0] is not None and seen[0].issuer == "https://id.example.org/realms/bus"  # type: ignore[attr-defined]
+
+
 class _Resolver:
     def __init__(self, *answers: Any) -> None:
         self.answers, self.calls = list(answers), 0
