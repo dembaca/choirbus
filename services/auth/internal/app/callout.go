@@ -617,7 +617,6 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	svc.SetWatcher(&theft.Guard{Log: log})
 	svc.SetAttester(callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream}.WithAlias()) // #413
 	// Plan B's record for hosts before 0.118.0, beside every credential (RT-6.39 step 5).
-	svc.SetPlanB(callout.NATSPlanB{NC: jsnc})
 	// A copied session or host key is noticed for the owner (#154 step 3).
 	svc.SetNoticer(callout.NATSNoticer{NC: jsnc})
 	svc.SetNoticeStore(kept)
@@ -683,7 +682,7 @@ func startHomes(ctx context.Context, stop func(), connect func() (*nats.Conn, er
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
-		(&homes.Watcher{Source: dir, Pub: callout.NATSPlanB{NC: pub}, Rooms: mgr, Presence: presence, Log: log}).Run(ctx)
+		(&homes.Watcher{Source: dir, Pub: callout.NATSPublisher{NC: pub}, Rooms: mgr, Presence: presence, Log: log}).Run(ctx)
 	}()
 	asked := make(chan struct{})
 	go func() {

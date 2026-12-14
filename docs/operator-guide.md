@@ -524,9 +524,13 @@ administrators' group to let them keep members. Point it at the admin listener w
    switch, `authd dir planb` and `CB_AUTH_HOMES_PLANB` are gone (set, the login
    service does not start; the command answers with a usage error), and the
    directory keeps no list of pieces. A session runs without a Mattermost bot in
-   every home. Until 0.120.0 the login service still writes, for each granted
-   home, the record that names every piece on, so hosts before 0.118.0 keep
-   running without a bot, in any order of updates.
+   every home. Until 0.121.x the login service still wrote, for each granted
+   home, the record that names every piece on, so hosts before 0.118.0 kept
+   running without a bot. **Since 0.122.0 it writes none** (#1016): its JetStream
+   user's publish right on `presence.planb.*.v1` can go. Update the login service
+   first, then take the right out of the NATS configuration (or both together): a
+   login service before 0.122.0 on a server without the right logs a refused
+   publish on its connection, once an hour per home, and refuses no login.
 3. **A person's own homes.** After the import every person may make homes of their own
    ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
    on the console's Manage page (chapter 8) or over the admin API with their own token,
@@ -1069,16 +1073,17 @@ steps in this order; each says how to check it.
    records are gone. A host before 0.107.0 must not be left: piece 15 (the file ids in a
    person's post) is on in every home, and such a host reads *every* piece as off
    ([RT-6.39 step 5](arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)) and drops a post that names
-   file ids. Until 0.120.0 the login service still writes for each home the record that names
-   every piece on, so a host before 0.118.0 keeps running without a bot.
+   file ids. Until 0.121.x the login service still wrote for each home the record that names
+   every piece on, so a host before 0.118.0 kept running without a bot; since 0.122.0 it writes
+   none, and such a host must be updated too.
    - **Remove the host's bot settings before you update it.** A host of 0.118.0 refuses to
      start when `CB_MM_BOT_TOKEN`, `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME` (or their old
      spellings, `MM_BOT_TOKEN` and so on) is set with a value: the refusal names the setting
      and says to remove it ([the list](env-names.md)). Under corral, remove the grant too. The
      registrar's `MM_REG_SECRET` and `MM_REGISTER_URL` are no longer needed (a session
      registers no bot), but are still read until the last Mattermost code of the host goes;
-     remove them as well. A host before 0.118.0 keeps its settings and runs on, until 0.120.0
-     (step 3's record). `CB_MM_CHAT_URL` and `CB_MM_TEAM` are **ignored,
+     remove them as well. A host before 0.118.0 kept its settings and ran on until 0.121.x
+     (the record above); since 0.122.0 it no longer does. `CB_MM_CHAT_URL` and `CB_MM_TEAM` are **ignored,
      not refused**: the console keeps serving them, and a host takes no chat address from them; a host
      set up by hand needs neither. `CB_MM_BRIDGE_BOT` is still read (it names the bot whose copies of the
      home the host drops).

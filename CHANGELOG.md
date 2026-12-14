@@ -20,6 +20,12 @@ Needs: hosts at 0.118.0 or newer, CB_MM_PROJECT_CHANNEL and CB_MM_CHANNEL unset.
   neither label. A host still reads the old labels from a console before 0.122.0. The `MM_` spellings
   (`MM_PROJECT_CHANNEL`, `MM_CHANNEL`) still name 0.106.0 in their refusal: `config.REMOVED_SINCE` and the shell's
   `cb_env_removed_since` are now keyed by the old name.
+- **The login service writes no plan B record any more (#1016, RT-6.39 step 5):** until 0.121.x it wrote, at every
+  credential, a record per granted home with every piece on, for hosts before 0.118.0, which the `Needs:` line above
+  gives up. Its JetStream user's publish right on `presence.planb.*.v1` can go from the NATS configuration (both
+  example configurations drop it): update the login service first, then take the right out, or both together. A
+  login service before 0.122.0 on a server without the right logs a refused publish once an hour per home and refuses
+  no login. Agents still may not publish there. The subject stays in every agent's presence consumer until 0.123.0 (#1023).
 
 ### Changed
 

@@ -137,7 +137,7 @@ func Carried(c directory.Channel) bool {
 	return c.Bindings["mattermost"] != "" && !closed
 }
 
-// Publisher publishes one record (callout.NATSPlanB: flushed within ctx).
+// Publisher publishes one record (callout.NATSPublisher: flushed within ctx).
 type Publisher interface {
 	Publish(ctx context.Context, subject string, body []byte) error
 }
