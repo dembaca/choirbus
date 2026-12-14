@@ -35,7 +35,7 @@ registers through the MCP server's `session_start`; its shell has no way to
 ## Who owns the lifecycle
 
 The steps run **in the agent's sandbox**, in the session's MCP server: it registers with
-`session_start` and keeps the bot token in its 0600 session file
+`session_start`
 ([arc42 §6.10](arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
 
 The host side that did it **outside the sandbox** — a corral `preStart` / `postEnd`

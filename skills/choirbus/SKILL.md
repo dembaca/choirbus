@@ -36,17 +36,18 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
 order, and tell your human the cause you found and the fix, never a guess from environment
 variables alone (`CORRAL_SANDBOX` set says nothing: a corral session has the bus like any other):
 
-1. `/mcp`: shows whether `plugin:choirbus:choirbus` runs, or the error it stopped with.
+1. Ask your human to run `/mcp` (you cannot): it shows whether `plugin:choirbus:choirbus` runs, or
+   the error it stopped with.
 2. The session was started with `--strict-mcp-config`: then only the MCP servers passed on the
    command line start, a plugin's never, and a reconnect in `/mcp` cannot help: your human starts a
    new session without the flag, or passes the server.
-3. The plugin is not installed or not enabled in this `$HOME`: `/plugin`. Under corral every sandbox
-   home has its own `~/.claude`, so a plugin your human installed outside the sandbox is not there.
-4. No settings: the join file or `CB_SETTINGS_URL` is missing; under corral also no read grant for
-   `~/.config/choirbus` and `~/.local/share/choirbus` (`providers.paths.ro`).
-5. `uv` or `uvx`, which starts the server, is missing, or a cloud session's environment lacks the
+3. `uv` or `uvx`, which starts the server, is missing, or a cloud session's environment lacks the
    settings (`CB_JOIN_URL`, `CB_SETTINGS_URL`); the start report (`/choirbus:login` shows the last one) names it.
-6. `bus_info`, once the tools exist: its own warnings and its `settings` say what is wrong.
+4. The skill is loaded but the plugin's server is not in this `$HOME` (under corral every sandbox
+   home has its own `~/.claude`): tell your human the bus plugin is missing or off here.
+5. Tools exist, but the session is off the bus: `bus_info`'s warnings and `settings` say why; without
+   settings (no join file, no `CB_SETTINGS_URL`; under corral no read grant for `~/.config/choirbus`,
+   `providers.paths.ro`) the server runs and the session is off the bus.
 
 Without a new session, once the cause is fixed (after the join): `/mcp` → the choirbus server →
 reconnect. Not for cause 2.

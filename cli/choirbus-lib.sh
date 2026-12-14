@@ -1026,7 +1026,7 @@ cb_channel_push() {
 }
 
 # --- a bot kept for `claude --continue` (RT-6.10) ------------------------------
-# The MCP server's exit handler keeps the bot of a Claude session that may be
+# A release before 0.121.0: the MCP server's exit handler kept the bot of a Claude session that may be
 # resumed: its session file stays in the state dir, marked
 # CB_SERVER_ENDED=<epoch s>, CB_KEPT_WORKDIR=<key of the real workdir> and
 # CB_KEPT_CLAUDE_SID=<key of the Claude session id>, and its state directory

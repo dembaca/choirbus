@@ -33,11 +33,12 @@ Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.
 - **The skill says why a session has no bus, and the dead bot-token code is gone (RT-6.18, RT-6.10):** the skill's
   "First check" no longer sends an agent to `CB_MM_BOT_TOKEN` (no session holds a bot since 0.118.0, ADR-032);
   for a session without bus tools or a server that does not answer it lists the causes to look at, in order:
-  `/mcp` (does `plugin:choirbus:choirbus` run, or its error), a session started with `--strict-mcp-config`
-  (only the servers passed on the command line start), the plugin not installed or not enabled in this `$HOME`
-  (`/plugin`; under corral each sandbox home has its own `~/.claude`), no settings (the join file or
-  `CB_SETTINGS_URL` missing, under corral no read grant for `~/.config/choirbus` and `~/.local/share/choirbus`),
-  `uv` or `uvx` missing, and `bus_info`'s warnings; `--strict-mcp-config` needs a new session, no reconnect helps; the agent tells its human the cause found, never a guess from environment variables.
+  `/mcp` (asked of the human: does `plugin:choirbus:choirbus` run, or its error), a session started with
+  `--strict-mcp-config` (only the servers passed on the command line start; only a new session helps), `uv` or
+  `uvx` missing or a cloud session without settings, the plugin's server missing in this `$HOME` (under corral each
+  sandbox home has its own `~/.claude`), and, with tools present but off the bus, `bus_info`'s warnings and
+  `settings` (the join file or `CB_SETTINGS_URL` missing, under corral no read grant for `~/.config/choirbus`);
+  the agent tells its human the cause found, never a guess from environment variables.
   Removed: `HOST_MANAGED` (the lifecycle tools are always offered, `session_start` answers `no_bot`), the session
   file's move on the client's roots, the bot check in `login.botless_expected`, the session file's token writing
   and reading (`session_file.write`, `read`, `mark_ended` and the grace period of a kept bot), the token in the
