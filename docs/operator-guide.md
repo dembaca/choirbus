@@ -1584,6 +1584,32 @@ The images of `main` carry `ci-<short sha>` as their version, not the release's;
 is a Secret of type `kubernetes.io/dockerconfigjson` for GHCR until the owner makes the packages
 public. The lab's values set `secretMounts.initImage` and `nats.reloader.image` like any other.
 
+### Trying the chart locally
+
+`deploy/helm/smoke.sh` installs the chart on a throwaway [kind](https://kind.sigs.k8s.io/)
+cluster and checks that it comes up. It needs Docker, `kind`, `kubectl`, `helm`, `openssl`,
+`curl` and Go (for `nk`, built once); nothing is installed on the machine beyond the cluster
+`choirbus-smoke` and one registry container `choirbus-smoke-registry`.
+
+```bash
+deploy/helm/smoke.sh          # up, install, wait, helm test (when the chart has tests), down
+deploy/helm/smoke.sh --keep   # leave the cluster for a look: kubectl --context kind-choirbus-smoke
+deploy/helm/smoke.sh --down   # throw the cluster and the registry away
+```
+
+It builds the login service and the bridge from the checkout and pushes them, with the helper
+images (shell, reloader, `nats` client), into the local registry, so that the chart's
+`name@sha256:...` form resolves; makes the keys, a CA and a certificate that names the NATS
+service; installs the chart with the bundled NATS; and stands in for Keycloak and Mattermost
+with one static web server (the services need their addresses to start, so no login works and
+no chat is bridged). It waits for the login service and NATS, and for the bridge when the
+chart's NATS configuration lets the login service make the bridge's buckets (0.120.0). The
+console is off in the chart by default and not part of it. It proves that the manifests,
+the secret mounts, the TLS settings and the auth callout work together on a real cluster; it
+does not prove a login, Keycloak or Mattermost. A CI job for it has to be added by the
+repository's owner (a workflow change): one job on the release branch's checks, with `kind`
+from a pinned action, running `deploy/helm/smoke.sh`.
+
 ### What you still do by hand
 
 Almost nothing: from 0.120.0 the login service makes the bridge's two buckets and its
