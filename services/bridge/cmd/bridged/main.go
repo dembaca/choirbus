@@ -160,7 +160,7 @@ func run(log *slog.Logger) error {
 		// attestations of the agents (attests).
 		perm := &permission.Handler{Log: log, Homes: set, Accounts: accounts,
 			Bridge: client, Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix,
-			Presence: snapshot, Attest: attests}
+			PromptsPrefix: cfg.PromptsPrefix, Presence: snapshot, Attest: attests}
 		if cfg.AdminToken != "" {
 			perm.Users = mm.New(cfg.MMURL, cfg.AdminToken)
 		}

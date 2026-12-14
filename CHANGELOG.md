@@ -5,6 +5,18 @@ before 0.5.0 are described in the git history.
 
 ## 0.120.0
 
+### Added
+
+- **The permission prompts in the console, read only** (ADR-015's amendment, the owner's choice of 2026-12-13): the
+  Asks page shows the tool permission prompts the bridge relayed as DMs to the operator, for the operator's own agents
+  (agent, home, the DM's text cut to 500 characters, age, `open`, `answered` or `expired`, "answer in the DM or the
+  terminal"), and the Asks number counts the open ones. Nothing is answered in the console. The bridge writes one
+  record per agent on `<prompt>.<owner token>.<agent>` (`CB_BRIDGE_PROMPTS_PREFIX`, default `prompt`; its fixed rights
+  gain exactly that publish right), the login service makes the memory stream `PROMPTS` (35 minutes, 4 MiB,
+  `CB_AUTH_PROMPTS_PREFIX`) and a consumer for each console login on that login's own anchor only. A NATS server of
+  your own needs the four `PROMPTS` rights for the login service's JetStream user from `nats-server.example.conf`;
+  without them the console shows no prompts and nothing else changes. No code on the hosts, no `Needs:` line for them.
+
 ### Changed
 
 - **The console's Asks page has a filter (0.120.0).** **Show** open (the default), answered or all, remembered per

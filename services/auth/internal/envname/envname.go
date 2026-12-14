@@ -82,6 +82,7 @@ var renamed = map[string][]string{
 	"CB_AUTH_CALLOUT_GATEWAYS": nil,
 	// New with the ask cards (#667): no old spelling.
 	"CB_AUTH_ASKCARDS_PREFIX": nil,
+	"CB_AUTH_PROMPTS_PREFIX":  nil,
 	// New with a person's own homes (ADR-023): no old spelling.
 	"CB_AUTH_HOMES_PER_PERSON":   nil,
 	"CB_AUTH_HOMES_RETIRED_TERM": nil,

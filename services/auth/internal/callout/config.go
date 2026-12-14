@@ -74,6 +74,9 @@ func (c Config) WithDefaults() Config {
 	if c.Subjects.AskCards == "" {
 		c.Subjects.AskCards = consumers.DefaultAskCardsPrefix
 	}
+	if c.Subjects.Prompts == "" {
+		c.Subjects.Prompts = consumers.DefaultPromptsPrefix
+	}
 	if c.Timeout == 0 {
 		c.Timeout = DefaultTimeout
 	}
@@ -121,7 +124,7 @@ func (c Config) check() error {
 	if c.Subjects.Presence == c.Subjects.Prefix {
 		return fmt.Errorf("callout: presence prefix %q must differ from the subject prefix (they would overlap)", c.Subjects.Presence)
 	}
-	for _, check := range []func() error{c.Subjects.checkStats, c.Subjects.checkReq, c.Subjects.checkAskCards, c.Bridge.check} {
+	for _, check := range []func() error{c.Subjects.checkStats, c.Subjects.checkReq, c.Subjects.checkAskCards, c.Subjects.checkPrompts, c.Bridge.check} {
 		if err := check(); err != nil {
 			return err
 		}
@@ -181,6 +184,30 @@ func (s Subjects) checkAskCards() error {
 		return fmt.Errorf("callout: askcards prefix %q is the deliver, the inbox or the confirmation prefix", s.AskCards)
 	case slices.Contains([]string{s.Prefix, s.Presence, s.Stats, s.Req, goals}, s.AskCards):
 		return fmt.Errorf("callout: askcards prefix %q must differ from the other prefixes (they would overlap)", s.AskCards)
+	}
+	return nil
+}
+
+// checkPrompts checks the permission prompts' prefix (console permission
+// prompts, ADR-015 amendment): a plain token, not the deliver, inbox or
+// confirmation root and none of the other prefixes (the goals and the askcards
+// ones included, their defaults when unset): the bridge's right on
+// <prompt>.*.* would otherwise be one on another kind of subject.
+func (s Subjects) checkPrompts() error {
+	goals, cards := s.Goals, s.AskCards
+	if goals == "" {
+		goals = consumers.DefaultGoalsPrefix
+	}
+	if cards == "" {
+		cards = consumers.DefaultAskCardsPrefix
+	}
+	switch {
+	case s.Prompts == "" || !plain(s.Prompts):
+		return fmt.Errorf("callout: prompts prefix %q: letters, digits, - and _ only", s.Prompts)
+	case slices.Contains([]string{DeliverPrefix, inboxPrefix, notices.ConfirmRoot}, s.Prompts):
+		return fmt.Errorf("callout: prompts prefix %q is the deliver, the inbox or the confirmation prefix", s.Prompts)
+	case slices.Contains([]string{s.Prefix, s.Presence, s.Stats, s.Req, goals, cards}, s.Prompts):
+		return fmt.Errorf("callout: prompts prefix %q must differ from the other prefixes (they would overlap)", s.Prompts)
 	}
 	return nil
 }
