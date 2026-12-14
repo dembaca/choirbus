@@ -15,8 +15,17 @@ from choirbus.session_file import SessionInfo
 REPO = Path(__file__).resolve().parents[2]
 INFO = SessionInfo(
     url="https://mm.example", name="proj-ab12cd34", username="agent-proj-ab12cd34",
-    user_id="uid10000000000000000000000", bot_token="tok-secret",
+    user_id="uid10000000000000000000000",
 )
+
+
+def _session_file() -> Path:
+    """The session file of this test's key (RT-6.17 step 2), as the server's path names it: the
+    hooks' lookup finds it by that name alone."""
+    path = session_file.session_file_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.write_text("# ephemeral session\n")
+    return path
 
 
 @pytest.fixture(autouse=True)
@@ -63,10 +72,8 @@ def _handler(join_status):
 
 
 
-def test_session_file_is_private_and_removed():
-    path = session_file.write(INFO, "agents", "agents")
-    assert oct(path.stat().st_mode & 0o777) == "0o600"
-    assert "MM_BOT_TOKEN=tok-secret" in path.read_text()
+def test_session_file_is_removed():
+    path = _session_file()
     session_file.remove()
     assert not path.exists()
     session_file.remove()  # idempotent
@@ -94,7 +101,7 @@ def test_hooks_find_the_file_the_server_names():
     """RT-6.10, RT-6.17 step 2: Python and bash derive the same file name —
     otherwise hooks stay inert. The shell finds the file; it never loads the
     token from it (no token in an agent's shell)."""
-    path = _endpoint(session_file.write(INFO, "agents", "agents"))
+    path = _endpoint(_session_file())
     r = _bash(FIND, CB_MM_BOT_TOKEN="")
     assert r.stdout.strip() == f"{path}[]", r.stderr
     assert "mm_load_hook_session" not in (REPO / "cli" / "choirbus-lib.sh").read_text()
@@ -126,7 +133,7 @@ def test_a_shell_in_a_subdirectory_walks_up_to_the_workspace(tmp_path):
     """RT-6.17 step 2: no variable names the workspace (OpenCode's shell): the
     shell walks up from its real directory to the server's file. A named
     workspace is taken as it is, with no walk."""
-    path = _endpoint(session_file.write(INFO, "agents", "agents"))  # keyed on CLAUDE_PROJECT_DIR=tmp_path
+    path = _endpoint(_session_file())  # keyed on CLAUDE_PROJECT_DIR=tmp_path
     sub = tmp_path / "src" / "deep"
     sub.mkdir(parents=True)
     env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
@@ -147,12 +154,10 @@ def test_hook_outside_project_finds_nothing(tmp_path):
 def test_two_sessions_in_one_checkout_keep_their_own_bot(monkeypatch):
     """RT-6.10: keyed on the project alone, the second session's file replaced the
     first one's, and the first agent's hooks ran as the second bot."""
-    other = SessionInfo(url=INFO.url, name="proj-zz99", username="agent-proj-zz99",
-                        user_id="uid2", bot_token="tok-other")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-one")
-    first = session_file.write(INFO, "agents", "agents")
+    first = _session_file()
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-two")
-    second = session_file.write(other, "agents", "agents")
+    second = _session_file()
     assert first != second and first.exists() and second.exists()
     for sid, path in (("sess-one", _endpoint(first)), ("sess-two", _endpoint(second))):
         r = _bash(FIND, CB_MM_BOT_TOKEN="", CLAUDE_CODE_SESSION_ID=sid)
@@ -163,7 +168,7 @@ def test_two_sessions_in_one_checkout_keep_their_own_bot(monkeypatch):
 
 def test_hook_with_session_id_ignores_a_project_keyed_file():
     """RT-6.10: a project-keyed file may belong to another session."""
-    session_file.write(INFO, "agents", "agents")  # no session id: project key
+    _session_file()  # no session id: project key
     r = _bash(FIND, CB_MM_BOT_TOKEN="", CLAUDE_CODE_SESSION_ID="sess-new")
     assert r.stdout.strip() == "[]"
 
@@ -172,7 +177,7 @@ def test_hook_takes_the_session_id_from_its_input(monkeypatch):
     """RT-6.10: without CLAUDE_CODE_SESSION_ID in the environment the hook payload's
     session_id keys the lookup."""
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "sess-one")
-    path = _endpoint(session_file.write(INFO, "agents", "agents"))
+    path = _endpoint(_session_file())
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     r = subprocess.run(
         ["bash", "-c", f'source "{REPO}/cli/choirbus-lib.sh"; cb_read_hook_input; cb_bus_file'],

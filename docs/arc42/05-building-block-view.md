@@ -52,8 +52,8 @@ short-lived processes that must finish within their timeout. The second cut is t
 session's credential: the turn hooks and the background listener ask the MCP server,
 which holds the login and keeps what the session shows of itself (status, crown,
 roster) and counts what waits for it, without running a script (RT-6.17). So only one
-process in the session needs a credential, and the lease rules exist once. No session holds a bot token any more (0.118.0, ADR-032); the legacy setup is described on
-[the legacy page](../legacy-bot-setup.md).
+process in the session needs a credential, and the lease rules exist once. No session holds a bot token any more (0.118.0, ADR-032); the legacy setup is described in release 0.120.0's
+`docs/legacy-bot-setup.md`.
 
 The MCP server's inside is cut once more, at the chat: see 5.2.
 

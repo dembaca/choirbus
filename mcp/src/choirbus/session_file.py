@@ -64,7 +64,6 @@ class SessionInfo:
     name: str
     username: str
     user_id: str
-    bot_token: str
     # The registrar's signed owner claim (RT-6.24); '' when it sent none.
     attestation: str = ""
 
@@ -850,43 +849,6 @@ def _hold_tie() -> bool:
     return True
 
 
-# The tie lock a probe (_tie_free) holds until nonce() has adopted by the rename, then closes.
-_probe_fd: int | None = None
-
-
-def _tie_free() -> bool:
-    """Whether no other live server holds this workspace's tie lock: this process holds it, or
-    a probe gets it, held only until nonce()'s rename is done (_end_probe), so a bot-less
-    sibling starting meanwhile waits and finds the file gone. Never keeps the lock beyond that
-    and never sets tie_refused: for a server with a bot (#412), which must not block a later
-    bot-less sibling nor lose its own CB_TIE."""
-    global _probe_fd
-    if _tie_fd is not None:
-        return True
-    path = state_dir() / f"tie-{tie().partition(':')[2]}.lock"
-    try:
-        _state_parent(path)
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    except OSError:
-        return False
-    try:
-        held = _flock(fd)
-    except OSError:
-        held = False
-    if not held:
-        os.close(fd)
-        return False
-    _probe_fd = fd
-    return True
-
-
-def _end_probe() -> None:
-    global _probe_fd
-    if _probe_fd is not None:
-        os.close(_probe_fd)
-        _probe_fd = None
-
-
 def tie_refused() -> str:
     """Why this process took no predecessor over and tied nothing ("" when it did not refuse)."""
     return _tie_refused
@@ -1250,12 +1212,10 @@ def _keep_nonce(path: Path, value: str) -> None:
 _nonce_fds: dict[str, int] = {}
 
 
-def _hold_nonce(path: Path, *, hold: bool, wait: float = 0.0) -> bool:
-    """Take the lock beside the nonce file `path` (flock, _flock): for the rest of the process
-    (hold, waiting up to `wait` seconds for a predecessor's exit work), else as a probe
-    released by _end_probe after the rename, never waiting. False while another live process
-    holds it, or when it cannot be made (fail-safe: no lock, no kept part)."""
-    global _probe_fd
+def _hold_nonce(path: Path, *, wait: float = 0.0) -> bool:
+    """Take the lock beside the nonce file `path` (flock, _flock) for the rest of the process,
+    waiting up to `wait` seconds for a predecessor's exit work. False while another live
+    process holds it, or when it cannot be made (fail-safe: no lock, no kept part)."""
     lock = path.with_suffix(".lock")
     if str(lock) in _nonce_fds:
         return True
@@ -1265,17 +1225,13 @@ def _hold_nonce(path: Path, *, hold: bool, wait: float = 0.0) -> bool:
     except OSError:
         return False
     try:
-        held = _flock(fd, wait if hold else 0.0)
+        held = _flock(fd, wait)
     except OSError:
         held = False
     if not held:
         os.close(fd)
         return False
-    if hold:
-        _nonce_fds[str(lock)] = fd
-    else:
-        _end_probe()
-        _probe_fd = fd
+    _nonce_fds[str(lock)] = fd
     return True
 
 
@@ -1284,70 +1240,40 @@ def fresh_nonce() -> str:
     return base64.b32encode(os.urandom(16)).decode().lower().rstrip("=")
 
 
-def _unbound_nonce_path(*, hold: bool = True, wait: float = 0.0) -> Path | None:
+def _unbound_nonce_path(*, wait: float = 0.0) -> Path | None:
     """Where a server without a bot id keeps its part: keyed on the harness's session id
     (session_tie: Claude Code's as keyed_path, OpenCode's and pi's of their own), and then
     only for the holder of the lock beside the nonce file (_hold_nonce); with no session id,
     on the workspace, and then only for the holder of its tie lock (_hold_tie), never on a
     workspace too broad to key (unkeyed: / or the home directory). So two live servers never
     share a part. None: a second live server, or no workspace to key, which gets a part of
-    its own that is not kept (#412). hold=False (a server with a bot adopting its earlier
-    part) keeps no lock and marks nothing refused: it only probes the lock (_tie_free,
-    _hold_nonce), so a session with a bot never holds it. Read only once the client named
+    its own that is not kept (#412). Read only once the client named
     itself and its roots came (server._settle_session, RT-6.2 step 9). `wait`: how long the
     lock beside a session id's nonce file is waited for (NONCE_LOCK_WAIT_SEC)."""
     harness, _ = session_tie()
     if harness == "workspace":
         if unkeyed():
             return None
-        held = _hold_tie() if hold else _tie_free()
-        return keyed_path("nonce") if held else None
+        return keyed_path("nonce") if _hold_tie() else None
     path = keyed_path("nonce") if harness == "claude" else state_dir() / f"nonce-{tie().replace(':', '-')}.env"
-    return path if _hold_nonce(path, hold=hold, wait=wait) else None
+    return path if _hold_nonce(path, wait=wait) else None
 
 
 def nonce(*, wait: float = 0.0) -> str:
     """The session's own part of the agent name (#163, RT-6.36): 16 random bytes as
-    26 lower-case base32 characters, made once and kept per bot
-    (`nonce-<uid>.env`), or without a bot id per session (_unbound_nonce_path), so a
-    resumed session (`--resume`, `--continue`) and a restarted server keep their name
-    while two live sessions never share one: two with bots have two bots, two without
-    have two session ids or, in one workspace without any, one tie lock (since #412 a
-    session without a bot shares the host key by default, CB_LOGIN_NKEY). A server
-    that registered late takes the part its earlier start kept under the session's
-    key, so its name does not change once more. `wait`: how long a server without a bot
-    waits for the lock beside its session's nonce file (_hold_nonce); it sleeps, so a wait
-    is for a thread (NatsPort.settle_session from server._nats_start)."""
-    uid = config.value(read(), "CB_MM_BOT_USER_ID")
-    if uid:
-        path = state_dir() / f"nonce-{uid}.env"
-        if value := _nonce_in(path):
-            return value
-        # The first start of a server that registered later: claim the part its
-        # earlier start kept. The rename takes the keyed file away, so only one
-        # bot can adopt it; a second one makes its own (two live sessions never
-        # share a name).
-        keyed = _unbound_nonce_path(hold=False)
-        try:
-            # Claim it by the rename first, then read: two bots racing get one
-            # winner, and the loser's rename finds nothing and makes its own part.
-            if keyed is not None:
-                os.replace(keyed, path)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            pass  # an unusable keyed file: a new part is made below
-        finally:
-            _end_probe()  # the probe's lock, held across the rename
-        if value := _nonce_in(path):
-            return value
-    else:
-        unbound = _unbound_nonce_path(wait=wait)
-        if unbound is None:  # a second live server, or no workspace to key: its own part, not kept
-            return fresh_nonce()
-        path = unbound
-        if value := _nonce_in(path):
-            return value
+    26 lower-case base32 characters, made once and kept per session (_unbound_nonce_path),
+    so a resumed session (`--resume`, `--continue`) and a restarted server keep their name
+    while two live sessions never share one: two have two session ids or, in one workspace
+    without any, one tie lock (since #412 a session shares the host key by default,
+    CB_LOGIN_NKEY). `wait`: how long a server waits for the lock beside its session's nonce
+    file (_hold_nonce); it sleeps, so a wait is for a thread (NatsPort.settle_session from
+    server._nats_start)."""
+    unbound = _unbound_nonce_path(wait=wait)
+    if unbound is None:  # a second live server, or no workspace to key: its own part, not kept
+        return fresh_nonce()
+    path = unbound
+    if value := _nonce_in(path):
+        return value
     value = fresh_nonce()
     _keep_nonce(path, value)
     return value
@@ -1355,38 +1281,6 @@ def nonce(*, wait: float = 0.0) -> str:
 
 def session_file_path() -> Path:
     return keyed_path("mcp")
-
-
-def write(info: SessionInfo, team: str, channel: str, project: str = "") -> Path:
-    """Write the session file, 0600 in a 0700 directory. Returns its path.
-    project: CB_AGENT_HOMES, the home first, then the guests (RT-6.22)."""
-    path = session_file_path()
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Each renamed key under all its names, the alias keys MATTERMOST_URL and
-    # MATTERMOST_TOKEN included: a hook or server of the version before reads
-    # the old ones (docs/env-names.md). The registrar's keys keep theirs.
-    def both(name: str, value: str) -> list[str]:
-        return [f"{k}={v}" for k, v in config.both(name, value).items()]
-
-    lines = [
-        "# ephemeral session — do not commit",
-        *both("CB_MM_CHAT_URL", info.url),
-        f"MM_REG_BOT_NAME={info.name}",
-        *both("CB_MM_BOT_USERNAME", info.username),
-        f"MM_AGENT_PREFIX={info.prefix}",
-        *both("CB_MM_BOT_USER_ID", info.user_id),
-        *both("CB_MM_BOT_TOKEN", info.bot_token),
-        *both("CB_MM_TEAM", team),
-        *both("CB_AGENT_LOBBY", channel),
-        *(both("CB_AGENT_HOMES", project) if project else []),
-        # The registrar's signed owner claim (RT-6.24): not secret, kept for adopt.
-        *([f"MM_BOT_ATTESTATION={info.attestation}"] if info.attestation else []),
-        *both("CB_SESSION_PID", str(os.getppid())),
-    ]
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write("\n".join(lines) + "\n")
-    return path
 
 
 def parse(path: Path) -> dict[str, str]:
@@ -1414,93 +1308,6 @@ def _pid_alive(pid: str) -> bool:
     except PermissionError:
         return True
     return True
-
-
-# A server without a session id that ends without session_end appends this
-# mark (epoch s) to its workspace's file and keeps the bot: the next server of
-# that workspace takes it over within the grace period (RT-6.10 step 7). Only
-# an ended server writes it, so a server still running there keeps its bot.
-ENDED = "CB_SERVER_ENDED"
-
-
-def keep_sec() -> float:
-    """The grace period of a kept bot: CB_SESSION_KEEP_SEC, default 24 h."""
-    try:
-        return float(config.env("CB_SESSION_KEEP_SEC") or 86400)
-    except ValueError:
-        return 86400.0
-
-
-def keyed_on_workspace() -> bool:
-    """No session id and a workspace below the home directory: the file is
-    this workspace's (RT-6.17 step 2)."""
-    return not session_id() and not unkeyed()
-
-
-def ended_at(data: Mapping[str, str]) -> float | None:
-    try:
-        return float(config.value(data, ENDED) or "")
-    except ValueError:
-        return None
-
-
-def mark_ended(token: str) -> bool:
-    """Keep the bot for the workspace's next server (RT-6.10 step 7): only
-    when the file still holds this server's bot."""
-    path = session_file_path()
-    if not token or config.value(parse(path), "CB_MM_BOT_TOKEN") != token:
-        return False
-    try:
-        append_private(path, "".join(f"{k}={v}\n" for k, v in config.both(ENDED, str(int(time.time()))).items()))
-    except OSError:
-        return False
-    return True
-
-
-def _claim_ended(path: Path) -> dict[str, str]:
-    """The workspace file a server ended with, within the grace period, moved
-    out of the way first: of two servers starting at once only one gets it."""
-    ended = ended_at(parse(path))
-    if ended is None or time.time() - ended > keep_sec():
-        return {}
-    claimed = path.with_name(f".{path.name}.taken-{os.getpid()}")
-    try:
-        os.rename(path, claimed)
-    except OSError:
-        return {}
-    try:
-        return parse(claimed)
-    finally:
-        claimed.unlink(missing_ok=True)
-
-
-def read() -> dict[str, str]:
-    """The bot to take over after a restart (RT-6.10): this Claude Code
-    session's file, or without a session id the workspace's file once its
-    server ended without session_end, within the grace period. A workspace
-    file without that mark belongs to a server that still runs."""
-    if session_id():
-        data = parse(session_file_path())
-    elif keyed_on_workspace():
-        data = _claim_ended(session_file_path())
-    else:
-        return {}
-    return data if config.value(data, "CB_MM_BOT_TOKEN") and data.get("MM_REG_BOT_NAME") else {}
-
-
-def touch() -> None:
-    """Mark the moment the session's MCP server ended: the start of the grace
-    period after which another session's start removes the bot."""
-    try:
-        os.utime(session_file_path())
-    except OSError:
-        pass
-
-
-def others() -> list[Path]:
-    """Session files of other MCP-registered sessions on this host."""
-    own = session_file_path()
-    return [p for p in sorted(state_dir().glob("mcp-*.env")) if p != own]
 
 
 def remove() -> None:

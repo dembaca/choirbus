@@ -17,10 +17,8 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
 
 ## Contract
 
-**First check whether a session already exists** (RT-6.18):
+**First check what kind of session this is** (RT-6.18):
 
-- **`CB_MM_BOT_TOKEN` set with a value** → the server refuses to start: no session holds a
-  Mattermost bot since 0.118.0 (ADR-032). Tell your human to take it out.
 - **`CB_BUS_MCP_ENDPOINT` or `CB_BUS_UNAVAILABLE` is set** → old corral host hooks
   are still installed (`bus_info`'s warning says so); the server ignores them and
   serves as without corral. Tell your human to remove them (RT-6.18 step 15).
@@ -28,13 +26,24 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
   settings; off the bus, `bus_info`'s `settings` says why. Never set a join URL, nor propose a change to
   `CB_SETTINGS_FINGERPRINT` (`tls-only` too) or copy its `computed` value: tell your human (RT-6.48).
   Never set or change `CB_AGENT_HOMES` in a project's settings either: your human puts that line there (RT-6.51).
-- **`CORRAL_SANDBOX` set** → as anywhere else (RT-6.18). No bus tools: the harness
-  lacks the bus plugin.
 - **`CB_AGENT_HOMES` unset** → not on the bus, by design. Stay off unless
   your human asks for the bus.
 - **`CB_AGENT_HOMES` set** → the session runs over NATS without a bot (RT-6.10):
   no registration. `session_start` only answers `no_bot` (or why the session is off),
   `session_end` only closes the inbox.
+
+**No bus tools, or the server does not answer?** Find the cause before you say anything, in this
+order, and tell your human the cause you found and the fix, never a guess from environment
+variables alone (`CORRAL_SANDBOX` set says nothing: a corral session has the bus like any other):
+
+1. `/mcp`: shows whether `plugin:choirbus:choirbus` runs, or the error it stopped with.
+2. The session was started with `--strict-mcp-config`: then only the MCP servers passed on the
+   command line start, a plugin's never. Start it without the flag, or pass the server.
+3. The plugin is not installed or not enabled in this `$HOME`: `/plugin`. Under corral every sandbox
+   home has its own `~/.claude`, so a plugin your human installed outside the sandbox is not there.
+4. No settings: the join file or `CB_SETTINGS_URL` is missing; under corral also no read grant for
+   `~/.config/choirbus` and `~/.local/share/choirbus` (`providers.paths.ro`).
+5. `bus_info`, once the tools exist: its own warnings and its `settings` say what is wrong.
 
 ## Coordination manifest
 

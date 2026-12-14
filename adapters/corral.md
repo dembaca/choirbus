@@ -7,7 +7,7 @@ The bus runs **inside** it, like in any other sandbox: a
 session registers no bot and reaches the bus over NATS and the login service (from 0.118.0
 every plan B piece is on and no switch is left to turn off)
 ([the keyless host-managed session (RT-6.18), step 13](../docs/arc42/06-runtime-view.md#618-keyless-host-managed-session)). A registrar bot is for sessions outside a sandbox
-([the setup with a registrar bot](../docs/legacy-bot-setup.md)).
+(no longer described since 0.121.0; release 0.120.0's `docs/legacy-bot-setup.md` has it).
 
 ## No hooks any more
 
@@ -187,4 +187,4 @@ Grant by grant:
 
 ## The way back
 
-Moved to [the setup with a registrar bot](../docs/legacy-bot-setup.md#the-way-back-under-corral).
+The way back to a host with corral's hooks is in release 0.120.0's `docs/legacy-bot-setup.md`.

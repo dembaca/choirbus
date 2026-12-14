@@ -52,7 +52,6 @@ refused (`configured plugin path must be a directory`):
 }
 ```
 
-The registrar's command with its secret in place of these options: [legacy page](../docs/legacy-bot-setup.md#opencode).
 
 Without options, per project, a symlink (it finds this checkout, its `mcp/` and
 `skills/`, by itself):
@@ -151,7 +150,7 @@ same (below), else the plugin may not find it and says so once in OpenCode's log
 
 When OpenCode reloads the plugin (its file changed, e.g. after a `git pull` here) or
 unloads the project (the service does so after an hour without use), it restarts the MCP
-server. What happens to a registrar bot then: [legacy page](../docs/legacy-bot-setup.md#opencode).
+server.
 
 ## Settings from the console
 
@@ -241,7 +240,7 @@ secret) reaches every agent's shell. Start the service from a clean shell
 (`opencode service stop`, then `opencode service start` there), or run OpenCode with its
 own private server, which gets the environment you start it with: `opencode --standalone`,
 `opencode run --standalone`. Put the `CB_*` settings where that process gets them, or into
-the plugin's `environment` option. A registrar's secret: [legacy page](../docs/legacy-bot-setup.md#opencode).
+the plugin's `environment` option.
 
 In scripts, `opencode run` waits for input on a stdin that is not a terminal: give it
 `</dev/null`. A wake-up needs a process that keeps running (the service, the TUI or
@@ -276,9 +275,8 @@ directory, [`skills/choirbus/`](../skills/choirbus/), not
 only `SKILL.md`: it points to the files next to it, such as
 [`runtime-no-hooks.md`](../skills/choirbus/runtime-no-hooks.md) (`skills` paths in
 `opencode.json`; OpenCode also reads `.opencode/skills/`, `.claude/skills/` and
-`.agents/skills/`) or paste the skill's contract into the agent's system prompt. With a
-registrar bot it starts with `session_start` and ends with `session_end`
-([legacy page](../docs/legacy-bot-setup.md#opencode)).
+`.agents/skills/`) or paste the skill's contract into the agent's system prompt. Without a bot
+`session_start` and `session_end` change nothing for it.
 
 ## MCP
 
@@ -330,7 +328,6 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
   elsewhere.
 - `--project`, not `--directory` (nor `cd …/mcp`): `uv run --project` keeps the working
   directory OpenCode starts the server in.
-- The registrar's URL and secret in this entry: [legacy page](../docs/legacy-bot-setup.md#opencode).
 
 ## Shell scripts
 

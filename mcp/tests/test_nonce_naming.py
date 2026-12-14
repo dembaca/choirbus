@@ -33,7 +33,7 @@ def _clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     ws.mkdir()
     monkeypatch.chdir(ws)
     for name, value in (("_roots_dir", None), ("_tie_fd", None), ("_tie_refused", ""),
-                        ("_probe_fd", None), ("_nonce_fds", {})):
+                        ("_nonce_fds", {})):
         monkeypatch.setattr(session_file, name, value, raising=False)  # raising: the test fails, not its setup
     for name, value in (("_client_named", False), ("_handshake_done", False),
                         ("_roots_pending", False), ("_hook_api", None)):
@@ -126,8 +126,7 @@ async def test_a_handshake_that_never_ends_gets_an_unkept_part(monkeypatch: pyte
 @pytest.mark.parametrize("var", ["CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID"])
 def test_two_live_processes_on_one_tie_never_share_a_part(monkeypatch: pytest.MonkeyPatch, var: str) -> None:
     """RT-6.2 step 9: the lock beside the nonce file, held for the process's life on every tie:
-    a second live server of the same session id gets a part of its own, not kept; a bot
-    server does not adopt it while its holder lives."""
+    a second live server of the same session id gets a part of its own, not kept."""
     monkeypatch.setenv(var, "one-session")
     first = session_file.nonce()  # the first live server: kept, its lock held
     path = session_file._unbound_nonce_path()
@@ -138,12 +137,9 @@ def test_two_live_processes_on_one_tie_never_share_a_part(monkeypatch: pytest.Mo
     try:
         other = session_file.nonce()
         assert other != first and session_file.nonce() != other  # its own, not kept
-        monkeypatch.setattr(session_file, "read", lambda: {"CB_MM_BOT_USER_ID": "u" * 26})
-        assert session_file.nonce() != first and path.exists()  # no adoption from a live holder
-        assert session_file._probe_fd is None
+        assert session_file.nonce() != first and path.exists()  # its own part, the holder's kept
     finally:
         session_file._nonce_fds.update(fds)
-    monkeypatch.setattr(session_file, "read", lambda: {})
     _restart()  # the first is gone: a restart keeps it
     assert session_file.nonce() == first
     probe = os.open(lock, os.O_RDWR)

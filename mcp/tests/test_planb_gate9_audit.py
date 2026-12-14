@@ -1136,7 +1136,6 @@ def _tool_rows() -> set[str]:
 def test_every_tool_has_a_row(monkeypatch: pytest.MonkeyPatch) -> None:
     """A new tool fails this until the audit has a row for it (the attach tool is registered
     under its tool name); a removed tool leaves a stale row behind."""
-    monkeypatch.setattr(server, "HOST_MANAGED", False)
     for push in (False, True):  # the push check's channel_ok comes and goes with PUSH
         monkeypatch.setattr(server, "PUSH", push)
         tools = {fn.__name__ for fn in server._tools()}

@@ -116,12 +116,10 @@ def shared_key() -> bool:
 
 def botless_expected(environ: Mapping[str, str] | None = None) -> bool:
     """Whether this session may run without a Mattermost bot, read from its settings alone,
-    before any login: no bot token handed in, and its home, every guest channel and the lobby
-    listed in CB_NATS_HOMES (compose.all_channels_listed; being on the bus takes the login)."""
+    before any login: its home, every guest channel and the lobby listed in CB_NATS_HOMES
+    (compose.all_channels_listed; being on the bus takes the login)."""
     from . import compose
 
-    if env("CB_MM_BOT_TOKEN", environ=environ).strip():
-        return False
     # CB_AGENT_HOMES as client.channel_list reads it (comma-separated, a leading ~
     # dropped; the adapter is the composition root's alone, test_adapter_boundary)
     project = (n.strip().lstrip("~").strip() for n in env("CB_AGENT_HOMES", environ=environ).split(","))

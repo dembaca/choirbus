@@ -19,13 +19,30 @@ Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.
 
 ### Added
 
-- **A member's Homes page shows her agents by their readable name (0.121.0, login service and console, RT-6.50 steps 4 and 10, RT-6.43 step 3):** `GET /v1/my-agents` adds `alias` to each row, the readable name the agent's credential attests (ADR-018; the credential's own name is a hash on NATS). The trust index record gets the same optional key at each credential issue. The console passes `alias` on when it is of the alias's form and the page shows it as the row's name with the credential's name beside it; with none it shows the name alone as before. A record written before this version has no alias until the agent's next login, so right after the rollout the list shows names only. Older readers ignore the new key (only the login service reads the record), so there is no `Needs:`.
+- **A member's Homes page shows their agents by their readable name (0.121.0, login service and console, RT-6.50 steps 4 and 10, RT-6.43 step 3):** `GET /v1/my-agents` adds `alias` to each row, the readable name the agent's credential attests (ADR-018; the credential's own name is a hash on NATS). The trust index record gets the same optional key at each credential issue. The console passes `alias` on when it is of the alias's form and the page shows it as the row's name with the credential's name beside it; with none it shows the name alone as before. A record written before this version has no alias until the agent's next login, so right after the rollout the list shows names only. Older readers ignore the new key (only the login service reads the record), so there is no `Needs:`.
 - **A histogram of how long people took to answer an ask, on the Stats page (RT-6.9 step 1, RT-6.43 step 8):** every STATS
   line carries `ask_waits`, six counts of the answered asks by wait (under 1 min, 1-5 min, 5-15 min, 15-60 min, 1-4 h,
   over 4 h; each ask once, an ask without an answer in none), and the asks card draws one bar per bucket for the chosen
   range, the range before as a muted second bar, and a bar for the asks still open; each bar's label states its counts.
   Lines from hosts before this version carry no buckets: the card says n/a for them, never 0, and a range that mixes both
   adds up only the lines that carry them. An older console ignores the new key.
+
+### Changed
+
+- **The skill says why a session has no bus, and the dead bot-token code is gone (RT-6.18, RT-6.10):** the skill's
+  "First check" no longer sends an agent to `CB_MM_BOT_TOKEN` (no session holds a bot since 0.118.0, ADR-032);
+  for a session without bus tools or a server that does not answer it lists the causes to look at, in order:
+  `/mcp` (does `plugin:choirbus:choirbus` run, or its error), a session started with `--strict-mcp-config`
+  (only the servers passed on the command line start), the plugin not installed or not enabled in this `$HOME`
+  (`/plugin`; under corral each sandbox home has its own `~/.claude`), no settings (the join file or
+  `CB_SETTINGS_URL` missing, under corral no read grant for `~/.config/choirbus` and `~/.local/share/choirbus`),
+  and `bus_info`'s warnings; the agent tells its human the cause found, never a guess from environment variables.
+  Removed: `HOST_MANAGED` (the lifecycle tools are always offered, `session_start` answers `no_bot`), the session
+  file's move on the client's roots, the bot check in `login.botless_expected`, the session file's token writing
+  and reading (`session_file.write`, `read`, `mark_ended` and the grace period of a kept bot), the token in the
+  shell library's session-file reader, and `docs/legacy-bot-setup.md` (release 0.120.0 has it). Kept: the refusal of
+  a start with `CB_MM_BOT_TOKEN`, `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME` set with a value, and the guard that
+  drops an old host hook's token inside a corral sandbox.
 
 ## 0.120.0
 
