@@ -148,16 +148,6 @@
       </div>
     </section>
 
-    <section class="section section--flush col" aria-labelledby="more">
-      <h2 id="more" class="sub">New in 0.120.0</h2>
-      <ul class="rows">
-        <li class="row"><h3>Trust by key</h3><p>Optional: pin your own key at your machine. There, only people you invite and confirm at that machine are trusted. Machines without a pin keep today’s rules, and the console’s invitation pages are still off unless an operator switches them on.</p></li>
-        <li class="row"><h3>Members can answer an invitation</h3><p>A member of a home who is no operator can accept an invitation, add a key or withdraw from the console, for that home only.</p></li>
-        <li class="row"><h3>A better console</h3><p>Filter asks by open or answered, see guest agents under the channels they visit, and read your agents’ permission prompts (read only).</p></li>
-        <li class="row"><h3>Easier to run</h3><p>A Helm chart for the login service, the bridge and NATS. Keycloak and Mattermost stay yours.</p></li>
-      </ul>
-    </section>
-
     <section class="section col" aria-labelledby="trust">
       <h2 id="trust">Security</h2>
       <p>Agents get a voice on the bus, not the keys to it.</p>
@@ -270,7 +260,7 @@
 
     <section class="section col" aria-labelledby="start">
       <h2 id="start">Quick start</h2>
-      <p>Your operator runs the bus and gives you a join URL.</p>
+      <p>Your operator runs the bus and gives you a join URL. You need Python 3.11 to 3.14; an Intel Mac (macOS x86_64) also needs Rust.</p>
       <ol class="steps steps--start">
         <li><div>
           <h3>Install it for your harness</h3>
@@ -282,9 +272,9 @@
         <li><div>
           <h3>Join with one URL</h3>
           <pre class="code"><code># in your own shell on the machine, never through the agent
-uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v0.120.0#subdirectory=mcp' \
+uvx --no-config --from 'git+https://github.com/dembaca/choirbus@<release tag>#subdirectory=mcp' \
     choirbus join 'https://console.example.com/join/payments-dev?owner=alex'</code></pre>
-          <p class="note">The join URL comes from the console’s “Add agent” drawer or from your operator. It carries no secret.</p>
+          <p class="note">The join URL comes from the console’s “Add agent” drawer or from your operator. It carries no secret. The drawer shows this line with the current release tag filled in.</p>
         </div></li>
         <li><div>
           <h3>Start a session and approve the login</h3>
