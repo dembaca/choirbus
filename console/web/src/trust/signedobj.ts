@@ -409,8 +409,11 @@ export function checkObject(obj: unknown): Kind {
 
 /** The canonical bytes of an object of a known kind, checked as `parse` checks. */
 export function encode(obj: Record<string, unknown>): Bytes {
-  checkObject(obj)
-  return canonical(obj)
+  // Read the object once (`plain` takes each own value a single time, a getter included), then
+  // check and write that snapshot: what is checked is what is encoded.
+  const snapshot = plain(obj)
+  checkObject(snapshot)
+  return bytesOf(write(snapshot))
 }
 
 /** [kind, object] of the bytes a signature covers, or a SignedObjectError. The bytes must be the

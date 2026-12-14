@@ -27,6 +27,10 @@ Needs: CB_AUTH_REQUEST_TIMEOUT unset or within the new bound.
   Lines from hosts before this version carry no buckets: the card says n/a for them, never 0, and a range that mixes both
   adds up only the lines that carry them. An older console ignores the new key.
 
+### Fixed
+
+- **The console's signed objects are read once before they are checked (0.121.0, console, ADR-024, RT-6.52):** `encode` in `console/web/src/trust/signedobj.ts` took each value of an object twice, once to check it and once to write it, so an object whose property changed between the two reads could be checked as one thing and signed as another. It now takes one snapshot, checks that and writes that; a test pins it with a getter that changes its value on the second read. The bytes and the vectors are unchanged.
+
 ## 0.120.0
 
 Needs: the login service 0.120.0 with its nats trust rights before the hosts on 0.120.0 that pin keys.
