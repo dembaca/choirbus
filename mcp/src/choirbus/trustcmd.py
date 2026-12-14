@@ -15,9 +15,10 @@ import os
 import sys
 import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TextIO
 
-from . import config, joincmd, joinfile, trust, trustops, trustwrite
+from . import config, joincmd, joinfile, trust, trustinbox, trustops, trustwrite
 from .served import Refused
 from .signedobj import SignedObjectError
 
@@ -35,7 +36,10 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("init", help="pin the owner's first key (not active yet)")
     rec = sub.add_parser("receive", help="take envelopes of signed objects (invitations, acceptances, new keys, "
                                           "renewals, removals) from files and judge them")
-    rec.add_argument("files", nargs="+")
+    rec.add_argument("files", nargs="*")
+    rec.add_argument("--inbox", nargs="?", const="", default=None, metavar="DIR",
+                     help="also the envelopes this host's servers kept from the carrier (RT-6.52 step 10b), "
+                          "from DIR or the state directory's trust-inbox; each is removed once judged")
     for p in (rec, sub.add_parser("confirm", help="your yes to what waits: a person's acceptance, a new key")):
         p.add_argument("--home", action="append", default=[], help="a home of this host's agents (also CB_AGENT_HOMES)")
         p.add_argument("--agent", action="append", default=[], help="the NATS name of one of this host's agents")
@@ -126,6 +130,17 @@ def _usable(out: TextIO) -> trust.State | None:
 def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int:
     w = _world(args)
     bad = 0
+    base: Path | None = None
+    inbox: dict[str, trustinbox.Item] = {}  # label -> the kept envelope, read once by its hash name
+    if args.inbox is not None:
+        base = Path(args.inbox) if args.inbox else None
+        for item in trustinbox.items(base):
+            label = f"inbox:{item.name[:12]}"
+            inbox[label] = item
+        files = [*files, *inbox]
+    if not files:
+        out.write("nothing to receive\n")
+        return 0
     with trustwrite.locked():  # no prompt here: the whole run reads, judges and writes under the lock
         state = _usable(out)
         if state is None:
@@ -133,18 +148,23 @@ def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int
         store = trustwrite.read_store()
         for name in files:
             try:
-                with open(name, "rb") as fh:
-                    raw = fh.read(trustwrite.ENVELOPE_MAX + 1)
+                if name in inbox:
+                    raw = inbox[name].raw
+                else:
+                    with open(name, "rb") as fh:
+                        raw = fh.read(trustwrite.ENVELOPE_MAX + 1)
                 new_state, new_store, line = trustops.receive(raw, state, store, w)
             except trustops.ConflictError as exc:
                 store = exc.store
                 trustwrite.write_store(store)
                 out.write(f"{name}: {exc}\n")
                 bad += 1
+                _drop(name, inbox, base)
                 continue
             except (OSError, SignedObjectError, Refused) as exc:
                 out.write(f"{name}: refused: {exc}\n")
                 bad += 1
+                _drop(name, inbox, base, judged=not isinstance(exc, OSError))
                 continue
             if new_state is not state:
                 trustwrite.write_state(new_state)
@@ -152,7 +172,16 @@ def _receive(files: Sequence[str], args: argparse.Namespace, out: TextIO) -> int
                 trustwrite.write_store(new_store)
             state, store = new_state, new_store
             out.write(f"{name}: {line}\n")
+            _drop(name, inbox, base)
     return 1 if bad else 0
+
+
+def _drop(name: str, inbox: dict[str, trustinbox.Item], base: Path | None, judged: bool = True) -> None:
+    """Remove an inbox file once it was judged (kept, applied or refused): it is a copy of what the
+    carrier delivered, removed by its hash name through the folder (never a link's target), and a
+    file that could not be judged stays for the next run."""
+    if judged and name in inbox:
+        trustinbox.remove(inbox[name], base)
 
 
 def _show(item: trustops.Waiting) -> str:
