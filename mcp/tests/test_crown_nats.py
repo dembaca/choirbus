@@ -4,7 +4,7 @@ Unit tests on the fake bus of test_nats_port.py and a fake chat: the claims and 
 candidates, the view and when it is unknown, the mirror without the receipt marker, no
 Mattermost election in the home, `coordinator` (who, take, release, tick, the self-yield),
 the roster through a proven link, a home without its NATS side, an ambiguous link tag, and
-the Mattermost election beside the NATS candidates under one rule.
+a guest home's roster without an election (#902).
 """
 
 import json
@@ -18,7 +18,7 @@ from fakes import BOT, WORK, FakeBus
 from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's own name, unused here
 from test_nats_port import FakeNats, make
 
-from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, usage
+from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, receipt, server, usage
 from choirbus.buserror import BusRuntimeError
 from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
 from choirbus.nats_port import NatsPort
@@ -858,15 +858,21 @@ def natsbus_tag(name: str) -> str:
 
 # --- the bare minimum that must not change ---------------------------------------------------------------------
 
-async def test_a_session_without_a_nats_home_keeps_the_mattermost_election(tmp_path: Any) -> None:
-    """Nothing registered: crown_held is the lease, the election claims (ADR-007)."""
-    lease.use_nats("", None)
-    inner = make(bus=False)[1]
-    bot(inner, BOT, "agent-me", 1000)
-    assert not lease.is_nats_home(HOME)
-    _file_crown()
-    assert lease.crown_held(NAME_ME)
-    assert owners and receipt  # the modules the real election uses are the ones imported here
+async def test_a_roster_outside_the_own_nats_home_names_no_coordinator_without_a_crown(w: World) -> None:
+    """#902: the Mattermost election is gone. A roster read outside this session's NATS home (a
+    guest home: `coordinator` across the own channels, the stall check) marks a coordinator only
+    by a live 👑, never the oldest reachable agent in its place."""
+    lease.use_nats("", None)  # the channel is no NATS home of this session
+    w.inner.trusted = {HUMAN: "alice"}  # peers of one circle: the old election would name agent-me
+    w.inner.descriptions = {BOT: "for @alice · trusts @alice", BOT_A: "for @alice · trusts @alice"}
+    bot(w.inner, BOT, "agent-me", 1000)
+    bot(w.inner, BOT_A, "agent-a", 2000)
+    rows = await lease.roster_in(w.inner, WORK, HOME)  # type: ignore[arg-type]
+    assert [r.username for r in rows] == ["agent-me", "agent-a"]
+    assert not any(r.coordinator or r.crown for r in rows) and lease.crown_in(rows) == ""
+    bot(w.inner, BOT_A, "agent-a", 2000, crown=True)  # a live 👑 still counts
+    rows = await lease.roster_in(w.inner, WORK, HOME)  # type: ignore[arg-type]
+    assert [(r.username, r.coordinator) for r in rows] == [("agent-a", True), ("agent-me", False)]
 
 
 async def test_a_nats_sender_is_shown_by_its_proven_bot_but_stays_the_author(

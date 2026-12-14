@@ -241,10 +241,10 @@ async def test_only_the_coordinator_answers(bus):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("oldest,answers", [(True, True), (False, False)])
-async def test_without_a_crown_the_oldest_reachable_agent_answers(bus, oldest, answers):
-    """RT-6.21 step 2: no 👑 anywhere: the oldest reachable agent's server,
-    the one the lease hands the crown to next."""
+@pytest.mark.parametrize("oldest,answers", [(True, False), (False, False)])
+async def test_without_a_crown_nobody_answers(bus, oldest, answers):
+    """RT-6.21 step 2, #902: no 👑 anywhere: nobody answers, also not the oldest reachable
+    agent's server (the roster marks a coordinator only by a crown; no election names one)."""
     bus.users[ME]["props"] = _status("hammer_and_wrench", 10)
     bus.users[OLD]["props"] = {}  # gone: no live status, not reachable
     bus.users[ME]["create_at"] = 1 if oldest else 9

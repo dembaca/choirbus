@@ -1320,15 +1320,10 @@ def _at_home(rows: list[dict[str, Any]], home: str) -> list[dict[str, Any]]:
     return [r for r in rows if r["home"] in (None, home)]
 
 
-def _coordinator_first(rows: list[dict[str, Any]], standing: list[str] | None = None
-                       ) -> list[dict[str, Any]]:
-    """The reachable rows, the coordinator first and marked: the agent with a
-    live 👑, else the oldest reachable one that stands for the crown
-    (`standing`, _election: only a peer is handed it; [] none, None every
-    reachable one), which the lease hands it to next."""
-    reachable = [r["id"] for r in rows if r["reachable"]]
-    coord = next((r["id"] for r in rows if r["crown"]), "") or next(
-        (i for i in reachable if standing is None or i in standing), "")
+def _coordinator_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The reachable rows, the coordinator first and marked: the agent with a live 👑, else
+    none; no oldest agent is named in its place (#902: the Mattermost election is gone)."""
+    coord = next((r["id"] for r in rows if r["crown"]), "")
     ordered = [r for r in rows if r["id"] == coord] + [r for r in rows if r["id"] != coord]
     return [dict(r, coordinator=r["id"] == coord) for r in ordered if r["reachable"]]
 
@@ -1356,10 +1351,11 @@ async def roster_in(client: ChatPort, channel_id: str, name: str) -> list[Roster
               for r in rows if r["home"] not in (None, name) and r["crown"]]
     here = _at_home(rows, name)
     if is_nats_home(name):
-        # RT-6.38: no election here; a 👑 counts only through a proven link to the NATS name.
-        return [entry(r) for r in _coordinator_first(await _nats_crowned(client, here), [])] + guests
-    standing_ = None if any(r["crown"] for r in here) else (await _election(client, here)).ids
-    return [entry(r) for r in _coordinator_first(here, standing_)] + guests
+        # RT-6.38: a 👑 counts only through a proven link to the NATS name.
+        here = await _nats_crowned(client, here)
+    # No election anywhere (#902): a guest home's rows carry the crown its claims prove (none
+    # where this session cannot read them); no oldest agent is named coordinator in its place.
+    return [entry(r) for r in _coordinator_first(here)] + guests
 
 
 def crown_in(rows: list[RosterEntry]) -> str:
@@ -1527,36 +1523,11 @@ class Election:
     owned: frozenset[str] = frozenset()
 
 
-async def _election(client: ChatPort, rows: list[dict[str, Any]]) -> Election:
-    """RT-6.6 step 2 (ADR-007 amendment step 4, the crown only for peers):
-    who stands for the crown in the home of `rows`, as this server sees it.
-    Without trusted humans configured no peer can be told (the owner split
-    is off) and every reachable agent stands, as before; configured but not
-    readable now, the split stays on (ADR-016). Else the reachable agents with an
-    owner (owners.read) stand if this bot is bound and a peer of each of them;
-    the ones without an owner are foreign to them and stand only where no agent
-    has one. A description that cannot be read blocks the election (nothing is
-    assumed) once the owner last read for it is older than
-    owners.OWNER_GRACE_SEC: `owners.known` is None for it, '' for no owner. This bot's own
-    description too: with trusted humans only their absence makes parity."""
-    oldest = [r["id"] for r in rows if r["reachable"]]
-    # In doubt the split stays on (ADR-016, as in owners.mine): names that
-    # cannot be read now are the last read or the configured ones; only none
-    # configured lets every agent stand.
-    names, me = await owners.names_in_doubt(client)
-    if not names:
-        return Election(oldest)
-    ids = oldest if me in oldest else [*oldest, me]
-    # never raises; the owner last read holds for OWNER_GRACE_SEC, then None: nobody stands
-    agents = {i: await owners.known(client, i) for i in ids if i}
-    return standing(oldest, me, names, agents)
-
-
 def standing(oldest: list[str], me: str, names: AbstractSet[str],
              agents: Mapping[str, owners.Owner | None],
              anchors: AbstractSet[str] | None = None) -> Election:
-    """The rule of _election on what it read, so that the home over NATS (RT-6.38) applies
-    exactly the same one: `oldest` the reachable agents in their order (the oldest, or by
+    """RT-6.6 step 2 (ADR-007 amendment step 4, the crown only for peers), as the home over
+    NATS applies it (RT-6.38 step 4, NatsPort.crown_view): `oldest` the reachable agents in their order (the oldest, or by
     claim), `me` this agent, `names` its trusted humans (empty: the owner split is off, every
     one stands), `agents` each one's owner (`oldest` and `me`; None: not readable, nobody
     stands), `anchors` my own trusted humans' anchors (over NATS; an owner by anchor is compared
@@ -1913,8 +1884,6 @@ _hand: tuple[str, int] | None = None
 _TAIL_HANDOVER = "it holds the crown once its take is marked, otherwise the claim order decides"
 _TAIL_TAKE = "its take is pending, so the crown passes to it"
 _TAIL_BACK = "it held the crown before it moved to you and takes it back"
-# A Mattermost release that cannot name the agent that gets the crown (point 3): several takes.
-_SEVERAL = "; more than one take is pending: the crown goes to the election, the first take that claims it"
 
 
 def _waiting_marks(text: str, reachable: bool, uid: str, now: int) -> str:

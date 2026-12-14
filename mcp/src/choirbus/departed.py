@@ -2,9 +2,8 @@
 
 A post in the work channel that @-mentions an agent which is gone, or a live
 one that is no member of the channel, reaches nobody. One server answers it in
-the thread, without the model: the coordinator's (a live 👑 here), else, with
-no crown anywhere, the server of the oldest reachable peer, which the lease
-hands the crown to next (RT-6.6 step 2). For a gone agent the answer says since when
+the thread, without the model: the coordinator's (a live 👑 here); with no crown
+nobody answers (#902: no election names a stand-in). For a gone agent the answer says since when
 and links its BYE (its handoff) or its last post; for one not here, that it
 is not in this channel and where its home is. The event wakes the answering
 agent, which routes or forwards the work.
@@ -80,10 +79,9 @@ def mentioned(message: str, me: str, own: Collection[str] = ()) -> list[str]:
 
 
 async def answers(client: ChatPort, uid: str, name: str, own: Collection[str] = ()) -> bool:
-    """Whether this server is the one that answers (RT-6.21 step 2): it holds
-    its home's 👑, or no agent of the home wears one and it is the home's
-    oldest reachable peer (lease.roster counts only the home's agents and marks a
-    coordinator only among those that stand for the crown, ADR-007)."""
+    """Whether this server is the one that answers (RT-6.21 step 2): it holds its home's 👑,
+    or its row heads the roster as the coordinator, which lease.roster marks only by a live
+    👑 (#902); with no crown nobody answers."""
     if lease.crown_held(uid):
         return True
     if await gate.coordinator_name(client):
