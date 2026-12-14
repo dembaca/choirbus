@@ -318,8 +318,22 @@ func (s *Store) get(ctx context.Context, key string, v any) (uint64, bool, error
 	if err := json.Unmarshal(e.Value(), v); err != nil {
 		return 0, false, fmt.Errorf("directory %s: %w", key, err)
 	}
+	if k, ok := v.(keyed); ok && !k.ownKey(key) {
+		return 0, false, fmt.Errorf("directory %s: %w", key, ErrNotRecord)
+	}
 	return e.Revision(), true, nil
 }
+
+// ErrNotRecord: the value decodes, but it names another key than the one it sits at (or none), so it
+// is no record of this bucket: a server's answer to a request, a record pushed to a subject the
+// pusher may not publish on (#247: the bridge's credential makes the server write such values).
+var ErrNotRecord = errors.New("directory: the value is no record of this key")
+
+// keyed is a record that names its own key; get refuses a value that does not.
+type keyed interface{ ownKey(key string) bool }
+
+func (c *Channel) ownKey(key string) bool  { return c.Name != "" && channelPrefix+c.Name == key }
+func (i *Identity) ownKey(key string) bool { return i.Sub != "" && identityPrefix+i.Sub == key }
 
 // put writes v at key: created when rev is 0 (refused if it exists), else
 // only over that revision. ErrConflict when someone was faster.

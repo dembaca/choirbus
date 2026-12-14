@@ -35,6 +35,8 @@ type Pending struct {
 	WaitingFull []string `json:"waiting_full,omitempty"`
 }
 
+func (p *Pending) ownKey(key string) bool { return p.Name != "" && pendingKey(p.Name) == key }
+
 func pendingKey(name string) string {
 	return pendingPrefix + hex.EncodeToString([]byte(name))
 }
