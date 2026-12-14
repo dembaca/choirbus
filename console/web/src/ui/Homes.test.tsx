@@ -2,7 +2,7 @@ import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
-import { VIEW_LABEL, TopBar } from "./TopBar"
+import { NAV, VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
 import { AdminLater, ADMIN_TEXT, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
   HomeActions, HomeRow, Inbox, MemberHomes, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
@@ -42,19 +42,21 @@ describe("the top bar", () => {
     const html = bar(true)
     const menu = html.slice(html.indexOf('aria-label="Views"'), html.indexOf("</nav>"))
     expect(menu.match(/class="topbar__link/g)?.length).toBe(1)
-    expect(menu).toContain(">Homes<")
+    expect(menu).toContain(">Manage<")
     for (const gone of ["Agents", "Asks", "Progress", "Stats"]) expect(menu).not.toContain(`>${gone}<`)
     expect(html).not.toContain("topbar__badge")
     expect(html).not.toContain("topbar__conn")
     expect(html).toContain('aria-label="Choirbus, the homes"')
   })
-  it("shows five tabs for an operator, Homes after Stats", () => {
+  it("shows five tabs for an operator, Manage before Stats and Stats last", () => {
     const html = bar()
     const menu = html.slice(html.indexOf('aria-label="Views"'), html.indexOf("</nav>"))
     expect(menu.match(/class="topbar__link/g)?.length).toBe(5)
-    expect(menu.indexOf(">Stats<")).toBeLessThan(menu.indexOf(">Homes<"))
+    expect(menu.indexOf(">Manage<")).toBeLessThan(menu.indexOf(">Stats<"))
+    expect(NAV[NAV.length - 1]).toBe("stats")
+    expect(NAV.map((v) => VIEW_LABEL[v])).toEqual(["Agents", "Asks", "Progress", "Manage", "Stats"])
     expect(html).toContain("topbar__badge")
-    expect(VIEW_LABEL.homes).toBe("Homes")
+    expect(VIEW_LABEL.homes).toBe("Manage")
   })
 })
 

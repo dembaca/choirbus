@@ -36,7 +36,7 @@ function calls(me: Operator): string[] {
   const html = renderToStaticMarkup(<App api={spy} initialMe={me} />)
   const stops = effects.map((e) => e())
   stops.forEach((stop) => { if (typeof stop === "function") stop() })
-  expect(html).toContain("Homes")
+  expect(html).toContain("Manage")
   return seen
 }
 
@@ -48,7 +48,7 @@ describe("a person who is not an operator", () => {
     }
     expect(seen).toContain("homes")
     const html = renderToStaticMarkup(<App api={mockApi()} initialMe={who({ operator: false, homes: true })} />)
-    expect(html).toContain("<h1>Homes</h1>")
+    expect(html).toContain("<h1>Manage</h1>")
     expect(html).not.toContain(">Asks<")
   })
 })

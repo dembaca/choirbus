@@ -62,6 +62,8 @@ before 0.5.0 are described in the git history.
   record and every restart. A paused home does not fail the bridge's health: its reader waits and warns once, and what the agents
   wrote meanwhile is mirrored in order once the channel is private or the home public. A private channel for a public home stays
   allowed; a pinned home without a record is unchanged.
+- **The console's "Homes" tab is "Manage", before Stats, and the signed objects exist in TypeScript** (#817, slice 5, step 1 and 2, ADR-024, RT-6.52 step 6). The tab order is Agents, Asks, Progress, Manage, Stats (Stats always last, a test pins it); the view id stays `homes`, so every address keeps working. `console/web/src/trust/signedobj.ts` is the twin of `signedobj.py`: canonical bytes, a strict reader, the kinds, the code key (Argon2id by `hash-wasm`, pinned to 4.12.0 (4.13.0 rebuilt its WASM binaries, which cannot be audited), new in the console's bundle), the owner-key MAC and a passkey's assertion by WebCrypto, run against `tests/vectors/signed-approval.json`. No page uses it yet.
+
 
 ## 0.119.0
 
