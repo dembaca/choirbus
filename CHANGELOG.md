@@ -9,6 +9,16 @@ Needs: the login service 0.120.0 with its nats trust rights before the hosts on 
 
 ### Added
 
+- **A Helm chart for the central components** (ADR-033, `deploy/helm/choirbus`): the login service, the bridge, the
+  console (off by default) and a bundled NATS with JetStream in one chart, or a value for a NATS the operator brings;
+  no Mattermost and no Keycloak in it. Secrets only as references to existing Secrets, images by digest only,
+  cert-manager `Certificate`s for the TLS files, NetworkPolicies and `helm test`, an example for a lab
+  (`values-lab.example.yaml`) and a kind smoke (`deploy/helm/smoke.sh`). The operator guide's chapter 13 says how to
+  install it, how to move an existing install onto it and what you still do by hand. Nothing on the hosts changes, no
+  `Needs:` line.
+
+
+
 - **The Agents page lists an agent that visits a channel under that channel too, with a guest mark** (the owner's request and choice, ask n1:ai-agent-bus-dev:18966; RT-6.43 step 11): in the home grouping each agent stays under its home and now also shows under every channel it is a guest of (`guests` of a group of `GET /v1/groups`), after that channel's own agents, with a door-and-arrow icon (`GuestIcon`, "guest, home ~y"). A group's counts stay its home's agents, a guest holds no crown there, a channel with guests never folds into the quiet row, a search finds a guest under the channel it visits, and the other groupings and the graph are unchanged.
 
 - **`choirbus-trust init`, the owner's first pin at the host (0.120.0, #817, ADR-024 point 3, RT-6.52):** it prints a host

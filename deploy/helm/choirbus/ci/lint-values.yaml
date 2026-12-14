@@ -1,0 +1,20 @@
+# What `helm lint` and `helm template` in CI are given: the required values with
+# made-up names, no secret (ADR-033, point 11).
+secretMounts:
+  initImage: example.invalid/shell@sha256:0000000000000000000000000000000000000000000000000000000000000000
+imagePullSecrets: []
+auth:
+  image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000001"}
+  bridgeNkey: UBRIDGEBRIDGEBRIDGEBRIDGEBRIDGEBRIDGEBRIDGEBRIDGEBRIDGEBRID
+  natsUrl: tls://nats.example.test:4222
+  account: BUS
+  keycloak:
+    issuer: https://auth.example.test/realms/example
+    jwksUrl: https://auth.example.test/realms/example/protocol/openid-connect/certs
+    clientId: choirbus
+  memberGroup: choirbus-members
+  secrets:
+    natsSeed: {name: choirbus-auth-keys, key: nats.seed}
+    issuerSeed: {name: choirbus-auth-keys, key: issuer.seed}
+    xkeySeed: {name: choirbus-auth-keys, key: xkey.seed}
+    jsSeed: {name: choirbus-auth-keys, key: js.seed}
