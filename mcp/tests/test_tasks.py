@@ -667,7 +667,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #817 (slice 2, RT-6.52): the instructions and SKILL.md name `unsigned` beside not_approver.
 # #902: coordinator.md drops the Mattermost election (the NATS claim order stays word for word).
 # #943: the Stop hook's listener reason says when a listener is right; the listener's stop text is neutral.
-_MODEL_TEXT_SHA256 = "b99a9758ac91daac1df8357823f8608eac915de5513ffb0b56423518e51f23f1"
+# fix/join-no-config: the OpenCode and pi plugins print the join line as `uvx --no-config --from …`.
+_MODEL_TEXT_SHA256 = "2b6aa390502caeed76b33fd6eec0a36add72e078dc14a7e91dcff687f90e2198"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

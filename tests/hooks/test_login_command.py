@@ -162,7 +162,7 @@ def test_a_refused_join_prints_the_join_line_on_a_line_of_its_own(tmp_path, send
     "Join refused" line and, after it, the join line; an older server sends no `line`, then the
     script builds it from the note's version, else the plugin's."""
     version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
-    line = (f"uvx --from 'git+https://github.com/dembaca/choirbus@v{version}"
+    line = (f"uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v{version}"
             "#subdirectory=mcp' choirbus join '<url>'")
     join = {"source": "file", "reason": "the join file's owner is not the responsible human"}
     if sends_line:
@@ -174,7 +174,7 @@ def test_a_refused_join_prints_the_join_line_on_a_line_of_its_own(tmp_path, send
     assert len(refused) == 1
     nxt = out[refused[0] + 1]
     assert nxt.startswith("Join with, in your own shell on this host: "
-                          "uvx --from 'git+https://github.com/dembaca/choirbus@v")
+                          "uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v")
     assert nxt.endswith("#subdirectory=mcp' choirbus join '<url>'")
     assert sum(ln.startswith("Join with") for ln in out) == 1
 

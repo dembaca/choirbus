@@ -5,7 +5,17 @@ before 0.5.0 are described in the git history.
 
 ## 0.120.0
 
+Needs: the login service 0.120.0 with its nats trust rights before the hosts on 0.120.0 that pin keys.
+
 ### Added
+
+- **A send-only credential for members who are no operators (0.120.0, #817, ADR-024 amendment of 2026-12-13, decided by
+  dembaca, ask n1:ai-agent-bus-dev:17824, RT-6.52 step 10a):** the login service gives a member of the bus with a right
+  to publish trust objects, but outside the operators' group, a console credential that publishes exactly their own trust
+  subjects, subscribes to nothing, has no person record or consumers and lasts a minute (or the end of the login window);
+  each person has a bucket of 12 such credentials a minute, whose refusal is not charged to the source. A login without such
+  a right is refused as before. The console's route uses it (#987, RT-6.52 step 10c): a member who is no operator sends their own
+  side of the trust actions (behind `?trust=1`). `GET /v1/homes` also answers the caller's own `anchor` (a subject token, read from the directory identity of the verified token's `sub`, left out while there is none), so the console can name it for a person it holds no login record of. The bucket counts every attempt of a verified login, a refused one too, and a refusal for a missing right is charged to the person and never to the source (the console gateway's one address), so one member without a right cannot lock the operators' connects out.
 
 - **A Helm chart for the central components** (ADR-033, `deploy/helm/choirbus`): the login service, the bridge, the
   console (off by default) and a bundled NATS with JetStream in one chart, or a value for a NATS the operator brings;
@@ -15,6 +25,7 @@ before 0.5.0 are described in the git history.
   install it, how to move an existing install onto it and what you still do by hand. Nothing on the hosts changes, no
   `Needs:` line.
 
+- **The Agents page lists an agent that visits a channel under that channel too, with a guest mark** (the owner's request and choice, ask n1:ai-agent-bus-dev:18966; RT-6.43 step 11): in the home grouping each agent stays under its home and now also shows under every channel it is a guest of (`guests` of a group of `GET /v1/groups`), after that channel's own agents, with a door-and-arrow icon (`GuestIcon`, "guest, home ~y"). A group's counts stay its home's agents, a guest holds no crown there, a channel with guests never folds into the quiet row, a search finds a guest under the channel it visits, and the other groupings and the graph are unchanged.
 
 - **`choirbus-trust init`, the owner's first pin at the host (0.120.0, #817, ADR-024 point 3, RT-6.52):** it prints a host
   name, the anchor and a one-time code (16 characters, 10 minutes, once, held in memory only), waits for the console's
@@ -36,6 +47,17 @@ before 0.5.0 are described in the git history.
   without them the console shows no prompts and nothing else changes. No code on the hosts, no `Needs:` line for them.
 
 ### Changed
+
+- **The join line runs `uvx --no-config`** (RT-6.51): every place that prints or documents `choirbus join` from the
+  release tag (the MCP server's `bus_info`, `cli/choirbus-login.sh`, the console's Add agent drawer, the OpenCode and pi
+  plugins, the README, the adapters, the join and operator guides) now says `uvx --no-config --from …`, so a
+  `uv.toml` or `pyproject.toml` in the folder it runs from cannot pick another package index. The corral adapter's
+  trust lines had it already (#970). It also skips the person's own `~/.config/uv/uv.toml`; `UV_INDEX_URL` and
+  `UV_DEFAULT_INDEX` still apply.
+
+- **The website is shorter and in the console's dark look (0.120.0, `site/` only):** the sections after "What you get" say in a few plain sentences what the product does, with no decision, scenario or risk ids and no setting names; "Built and planned" and the architecture, format, people, organise, stats and progress sections are gone. The page carries no release news (no "New in" block, no version in the quick start: it shows `<release tag>` and the console's "Add agent" drawer fills in the current one), only what Choirbus is and where it stands out. The page is dark only and takes the console's colours, its fonts (IBM Plex Sans and Mono, Titillium Web, bundled, no font host) and the illustrations' tokens. The feature pictures' mini cards stay inside their tile.
+
+- **The console says less (0.120.0, console text only):** the footer no longer says "pilot" and "its one write"; the Agents page lost its explaining block under the list; the Asks header is one short sentence ("answer here or in the chat; an answer here counts as yours"); the Stats page lost two sentences (the STATS-lines remark and "the exact words show on hovering a bar"; the bars still carry them as their title).
 
 - **The console's Asks page has a filter (0.120.0).** **Show** open (the default), answered or all, remembered per
   person like Group by; the count in the head and in the tab stays the open ones, and an ask a link points at is shown
@@ -60,6 +82,14 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **A DM to an agent of another home by its bot name now goes (#991, RT-6.36 step 7).** The name a received DM shows
+  as `shown_as` (the bridge's bot of the sender) was resolved only through the bridge records of the receiver's own
+  homes, so answering an agent of a home the receiver is not in was refused ("this session has no bot to DM from"),
+  while the NATS name went. The bot name now resolves also for such an agent, by the bridge's own record alone (fresh,
+  an owner account, the agent's presence naming an owner, the username ending in the agent's NATS or readable name);
+  a name a presence states of itself still names nobody, and a name that would name two sessions names none.
+
+- **A call written badly no longer reaches the owner as it came (RT-6.14 step 11, #992).** An ask arrived with tool-call markup in its text: the recommendation ended in `</recommendation>` and went on with `<parameter name="decision">` and the sentence meant as the decision, while `decision` stayed empty. `ask_human`, `post_message`, `reply_in_thread`, `resolve_ask` (`note`) and `goal` (write) now refuse a call whose text field holds `<parameter name=`, `</parameter>` or a closing tag named after one of the tool's own arguments outside a code span; the refusal names the field and says to send the call again with each field on its own, nothing is posted. Markup in a code span or fence still passes.
 - **A large backlog no longer blocks `wait_for_events` and `list_recent` (RT-6.2 step 1).** A cloud agent's inbox did not
   drain: with hundreds of unread posts the connect's backfill ran inside the call, the harness cut the call at 60 s, and
   the next call started the whole backfill over, so the unread count only grew. The connect and its backfill now run in a

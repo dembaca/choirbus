@@ -486,7 +486,7 @@ def test_without_a_join_url_the_start_line_says_where_to_get_one(tmp_path):
     assert line == [f"no join URL is set: {hostjoin.WHERE}"]
     assert "\"Add agent\"" in line[0] and "an agent never sets it" in line[0]
     # the plugin puts no `choirbus` on the PATH: the line needs uv and git, with this version
-    assert (f"uvx --from 'git+https://github.com/dembaca/choirbus@v{__version__}"
+    assert (f"uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v{__version__}"
             "#subdirectory=mcp' choirbus join '<url>'") in line[0]
     assert hostsettings.info()["join"]["note"].startswith("no join URL is set")
 

@@ -269,11 +269,8 @@ function AsksHead({ rows, prefs, onPrefs }: {
       <div className="page-head__title">
         <h1>Asks</h1>
         <span className="page-head__sub">
-          {open} open · answer here where an ask shows its buttons (an ask over NATS of an agent
-          on release 0.111.0 or later), else in the chat; an answer here goes out under your own
-          name and counts like your reaction in the chat. The console shows an ask until the agent
-          ends it.
-          {unmarked && <> "For you" is n/a until your own credential on the bus gives your anchor.</>}
+          {open} open · answer here or in the chat; an answer here counts as yours.
+          {unmarked && <> "For you" is n/a without your anchor.</>}
         </span>
       </div>
       <div className="asks__controls">

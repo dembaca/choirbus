@@ -1009,3 +1009,45 @@ func TestHomeConsoleTokenNeedsOfflineAccess(t *testing.T) {
 	}
 	e.send(t, "POST", "/v1/homes", e.console("carol", false), `{"name":"mine"}`, 201)
 }
+
+// The home list also names the caller's own anchor, as one subject token, for a person the console holds
+// no record of (a member who is no operator, ADR-024 amendment of 2026-12-13, RT-6.50, RT-6.52 step 10a):
+// from the verified token's `sub` only, never the login name when the two differ (a held or renamed name,
+// a dotted one), never another login's, and left out until the directory holds one.
+func TestHomeListNamesTheCallersOwnAnchor(t *testing.T) {
+	e := setupHomes(t, Config{})
+	anchorField := func(tok string) (string, bool) {
+		t.Helper()
+		var got map[string]any
+		if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", tok, "", 200)), &got); err != nil {
+			t.Fatal(err)
+		}
+		a, ok := got["anchor"].(string)
+		return a, ok
+	}
+	// a dotted anchor comes as its token: "." becomes "~"; the sub has no dot, the login name has
+	if _, err := e.store.Login(ctx(t), "sub-firstlast", "first.last", "first.last"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.ClaimAccount(ctx(t), "sub-firstlast", "mattermost", "first.last"); err != nil {
+		t.Fatal(err)
+	}
+	dotted := e.realm.Token("first.last", func(c jwt.MapClaims) {
+		c["sub"], c["azp"], c["aud"] = "sub-firstlast", consoleClient, []string{consoleClient, "account"}
+		c["realm_access"] = map[string]any{"roles": []string{"offline_access", "default-roles-bus"}}
+		c["groups"] = []string{"other", testrealm.MemberGroup}
+	})
+	if a, ok := anchorField(dotted); !ok || a != "first~last" {
+		t.Fatalf("a dotted anchor: %q %v", a, ok)
+	}
+	// an anchor that is not the login name (here the sub's own value, as for a name that was held): the
+	// directory's, never the login name; and two logins are never told the same one
+	person(t, e.env, "sub-zed", "zed")
+	a, ok := anchorField(e.console("zed", false))
+	if !ok || a != "sub-zed" || a == "zed" {
+		t.Fatalf("an anchor that differs from the login name: %q %v", a, ok)
+	}
+	if b, _ := anchorField(e.console("carol", false)); b == a || b == "" {
+		t.Fatalf("two logins were told the same anchor: %q %q", a, b)
+	}
+}

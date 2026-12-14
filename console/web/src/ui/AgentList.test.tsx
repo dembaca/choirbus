@@ -4,7 +4,7 @@ import type { AgentCard, AgentStatsRow, Ask, GroupBy, GroupsAnswer, Scope } from
 import { mockApi, mockGroups } from "../api/mock"
 import { DEFAULT_PREFS, type Prefs } from "../prefs"
 import { AgentList, EMPTY, STATE_ORDER, StateBar, foldPatch, HOLD_IDLE_MS, holdOrder, matches, orderHold, quietLabel, rankOf, type Shown } from "./AgentList"
-import { NO_AGENT_ROW, NO_LAST_POST, NO_STATS_ROW, STATS_ROWS_NOTE, statsByAgent } from "./agents"
+import { NO_AGENT_ROW, NO_LAST_POST, NO_STATS_ROW, statsByAgent } from "./agents"
 import { Detail } from "./Detail"
 import { sourceText } from "../sourceText"
 
@@ -87,19 +87,53 @@ describe("the agents list (#283)", () => {
     expect(html.match(/class="agents__row/g)?.length).toBe(cards.filter((c) => matches(c, "carol")).length)
   })
 
+  it("lists a guest under its guest channel with the guest mark, counted only at home", async () => {
+    const { cards } = await fleet()
+    const visitor = cards.find((c) => c.guests.length > 0)!
+    const channel = visitor.guests[0]
+    const open = Object.fromEntries([...new Set(cards.flatMap((c) => [c.home, ...c.guests]))]
+      .map((h) => [`home:${h}`, false]))
+    const html = await list({ scope: "everyone", prefs: { folded: open } })
+    const label = `guest, home ${visitor.home}`
+    // one guest mark per guest row, none on a row at home
+    const guestRows = cards.reduce((n, c) => n + c.guests.length, 0)
+    expect(html.split(`aria-label="${label}"`).length - 1).toBe(
+      cards.filter((c) => c.home === visitor.home).reduce((n, c) => n + c.guests.length, 0))
+    expect(html.match(/class="guest"/g)?.length).toBe(guestRows)
+    // the visited channel's own count does not take the visitor in
+    const own = cards.filter((c) => c.home === channel)
+    expect(html).toContain(`${own.filter((c) => c.state !== "offline").length} of ${own.length} reachable`)
+    // a row at home carries no guest mark
+    const home = await list({ cards: cards.filter((c) => c.guests.length === 0), scope: "everyone" })
+    expect(home).not.toContain('class="guest"')
+  })
+
+  it("never folds a channel with a visiting guest into the quiet row, and a search finds the guest there", async () => {
+    const { cards } = await fleet()
+    const guestOnly = cards.flatMap((c) => c.guests).find((ch) => !cards.some((c) => c.home === ch))
+    const visitor = cards.find((c) => guestOnly !== undefined && c.guests.includes(guestOnly))
+    if (guestOnly === undefined || visitor === undefined) throw new Error("the fixture has no visited-only channel")
+    const html = await list({ scope: "everyone" })
+    expect(html).toContain(guestOnly)                 // a group of its own, not in "quiet homes"
+    const found = await list({ query: visitor.displayName, scope: "everyone" })
+    expect(found).toContain('class="guest"')
+  })
+
   it("draws one row per agent in three columns, a group per home with the server's numbers", async () => {
     const { cards, asks } = await fleet()
     const html = await list({ scope: "everyone", prefs: { folded: Object.fromEntries(
-      [...new Set(cards.map((c) => `home:${c.home}`))].map((k) => [k, false])) } })
-    expect(html.match(/class="agents__row/g)?.length).toBe(cards.length)
-    expect(html.match(/class="group__head"/g)?.length).toBe(new Set(cards.map((c) => c.home)).size)
+      [...new Set(cards.flatMap((c) => [c.home, ...c.guests]).map((h) => `home:${h}`))].map((k) => [k, false])) } })
+    const guestRows = cards.reduce((n, c) => n + c.guests.length, 0)   // a guest has a row under each guest channel
+    expect(html.match(/class="agents__row/g)?.length).toBe(cards.length + guestRows)
+    expect(html.match(/class="group__head"/g)?.length)
+      .toBe(new Set(cards.flatMap((c) => [c.home, ...c.guests])).size)
     const dev = cards.filter((c) => c.home === "~web-app")
     expect(html).toContain(`${dev.filter((c) => c.state !== "offline").length} of ${dev.length} reachable`)
     expect(html).toContain("for you")  // the group with the operator's ask
     // the row's three columns
-    expect((html.match(/class="agents__who"/g) ?? []).length).toBe(cards.length)
-    expect((html.match(/class="agents__status"/g) ?? []).length).toBe(cards.length)
-    expect((html.match(/class="agents__work"/g) ?? []).length).toBe(cards.length)
+    expect((html.match(/class="agents__who"/g) ?? []).length).toBe(cards.length + guestRows)
+    expect((html.match(/class="agents__status"/g) ?? []).length).toBe(cards.length + guestRows)
+    expect((html.match(/class="agents__work"/g) ?? []).length).toBe(cards.length + guestRows)
     expect(html).not.toContain("agents__today")  // no fourth column with the panel open
     expect(asks.length).toBeGreaterThan(0)
   })
@@ -258,11 +292,10 @@ describe("the agents list (#283)", () => {
     expect(html).toContain('<span class="chip chip--pr">#84</span>')
   })
 
-  it("says plainly where the per-agent numbers come from, never as silence (#201)", async () => {
+  it("carries no explaining text block under the list", async () => {
     const html = await list({})
-    expect(html).toContain(NO_STATS_ROW)
-    expect(html).toContain(STATS_ROWS_NOTE)
-    expect(html).toContain(NO_LAST_POST)
+    expect(html).not.toContain("Live from the agents")
+    expect(html).not.toContain(NO_STATS_ROW)
   })
 })
 
@@ -354,7 +387,7 @@ describe("the list under the pointer (#367)", () => {
   const group = (key: string) => ({ key }) as Shown["group"]
   const card = (name: string) => ({ name }) as AgentCard
   const items = (order: [string, string[]][]): Shown[] =>
-    order.map(([key, names]) => ({ group: group(key), cards: names.map(card), folded: false }))
+    order.map(([key, names]) => ({ group: group(key), cards: names.map(card), guests: [], folded: false }))
   const names = (shown: Shown[]) => shown.map((s) => `${s.group.key}:${s.cards.map((c) => c.name).join(",")}`)
 
   it("keeps the order it had when the pointer came, new rows last, gone rows gone", () => {

@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState, type ComponentType } from 'react'
+import { StrictMode, useState, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Theme } from './kit'
 import HeroChat from './illustrations/HeroChat'
@@ -10,16 +10,9 @@ import Console from './illustrations/Console'
 // only mounts the illustrations into their empty slots (the page hides them
 // without JS). Reduced motion shows each Stage's poster frame.
 
-const dark = window.matchMedia('(prefers-color-scheme: dark)')
-
+// The page is dark only (the console's dark look); the stages take the same theme.
 function useTheme(): Theme {
-  const [theme, setTheme] = useState<Theme>(dark.matches ? 'dark' : 'light')
-  useEffect(() => {
-    const on = () => setTheme(dark.matches ? 'dark' : 'light')
-    dark.addEventListener('change', on)
-    return () => dark.removeEventListener('change', on)
-  }, [])
-  return theme
+  return 'dark'
 }
 
 function Hero() {
