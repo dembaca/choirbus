@@ -55,11 +55,12 @@ def test_stop_listener_wants_the_plugin_s_script_and_its_arguments(monkeypatch, 
     """An editor on the file, or the name inside another command's arguments, is no listener."""
     monkeypatch.setattr(session_file, "state_dir", lambda: tmp_path)
     script = tmp_path / "choirbus-listen.sh"
-    script.write_text("#!/bin/sh\n")
+    script.write_text("sleep 30\n")
     monkeypatch.setattr(channel, "_listener_script", lambda: str(script.resolve()))
-    for argv in (["sleep", "30", str(script)],  # the path, but not as the script, no --until
-                 ["sh", "-c", "sleep 30", "choirbus-listen.sh", "--until", "1"],  # the name only
-                 ["sh", "-c", "sleep 30", str(script), "--until", "1"]):  # path in a later argument
+    # `; :` keeps sh from exec'ing the sleep, so the argv stays what the case says
+    for argv in (["sh", str(script)],  # the script as argv[1], but no --until
+                 ["sh", "-c", "sleep 30; :", "choirbus-listen.sh", "--until", "1"],  # the name only
+                 ["sh", "-c", "sleep 30; :", "x", str(script), "--until", "1"]):  # path in a later argument
         other = subprocess.Popen(argv)
         _file(tmp_path, other.pid)
         try:

@@ -330,7 +330,9 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     const ratio = perChar(make(large)) / perChar(make(small))
     expect(make(large).length / make(small).length).toBeGreaterThan(7) // the growth a quadratic one would show
     expect(ratio).toBeLessThan(3)
-  })
+    // the CI runner is several times slower than a laptop (the nested case takes about 1.5 s here and
+    // timed out at vitest's default 5 s there): the claim is the ratio, so the time only has to be ample
+  }, 30_000)
 })
 
 describe("the detail view's ask need (#519)", () => {

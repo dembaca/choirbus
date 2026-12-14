@@ -375,14 +375,17 @@ def test_the_graph_the_fixture_states(fleet_scenario) -> None:
 def test_the_no_row_sentence_is_quoted_word_for_word() -> None:
     """#201 (Fable's review of #236): why an agent has no per-agent numbers is said by the
     app's two constants (`console/web/src/ui/agents.ts`); the web README, the CHANGELOG and
-    ADR-015 quote them word for word, so no copy drifts from what the page says."""
+    ADR-015 quote them word for word, so no copy drifts from what the page says. The ADR's stage 1
+    plan was moved, word for word, to `docs/adr-records/adr-015-stage-1-plan.md` (#839): it is
+    quoted there now."""
     import re
     root = Path(__file__).parents[3]
     source = (root / "console/web/src/ui/agents.ts").read_text()
     said = " ".join(re.search(rf'export const {name} =\s*"([^"]+)"', source).group(1)  # type: ignore[union-attr]
                     for name in ("NO_STATS_ROW", "STATS_ROWS_NOTE"))
     assert "until its first STATS part arrives" in said
-    for doc in ("console/web/README.md", "CHANGELOG.md", "docs/arc42/09-architecture-decisions.md"):
+    for doc in ("console/web/README.md", "CHANGELOG.md",
+                "docs/adr-records/adr-015-stage-1-plan.md"):
         text = " ".join((root / doc).read_text().split())
         assert said in text, doc
 

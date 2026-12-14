@@ -1026,3 +1026,24 @@ func TestListUsers(t *testing.T) {
 		t.Fatalf("%+v %v", p1, err)
 	}
 }
+
+// ADR-016 decision 4, RT-6.42 step 15: only a private channel (P) is not open; a surprise fails closed.
+func TestChannelOpenCountsEverythingButAPrivateChannelAsOpen(t *testing.T) {
+	for typ, open := range map[string]bool{"O": true, "P": false, "D": true, "G": true, "": true, "X": true} {
+		c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v4/channels/abcdefghij0123456789abcdef" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"abcdefghij0123456789abcdef","type":"` + typ + `"}`))
+		})
+		got, err := c.ChannelOpen(context.Background(), "abcdefghij0123456789abcdef")
+		if err != nil || got != open {
+			t.Errorf("type %q: open %v err %v", typ, got, err)
+		}
+	}
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) })
+	if _, err := c.ChannelOpen(context.Background(), "x"); err == nil {
+		t.Error("an answer without an id was taken for a channel")
+	}
+}

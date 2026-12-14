@@ -39,7 +39,7 @@ describe("the home choices", () => {
   })
   it("says so when there is none", () => {
     const out = drawer({ me: me(null), homes: null })
-    expect(out).toContain("No home to add agents to yet: make one on the Homes page.")
+    expect(out).toContain("No home to add agents to yet: make one on the Manage page.")
     expect(out).not.toContain("Where")
   })
   it("the preselected home gives the URL and the commands", () => {

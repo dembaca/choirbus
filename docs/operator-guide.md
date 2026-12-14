@@ -75,7 +75,29 @@ public keys and file paths only. A test starts a server from it, so it does not 
    raised` and starts all the same. `ASKCARDS` (the full ask cards, since 0.113.0,
    #667) keeps at most 64 MiB; without its four rights in the example the login
    service starts with the ask cards off and makes the stream once a reload grants
-   them.
+   them. `TRUST` (the carrier of a person's signed trust objects to an agent's host,
+   ADR-024, RT-6.52; `CB_AUTH_TRUST_PREFIX`, default `trust`) keeps at most 90 days,
+   32 messages per subject (`<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`,
+   so one subject per sender and home, the oldest of that subject discarded first),
+   8 KiB per message and 256 MiB in all; a stream that keeps more or longer is refused.
+   **Watch its size**: the login service logs `the trust stream is over three quarters full`
+   (at most every five minutes, at an agent's login); then look at `nats stream info TRUST`
+   and at who publishes. When it is full the oldest message of the whole stream goes, and the members
+   together could push out another owner's removal that an absent host has not read yet;
+   with 32 messages of 8 KiB a sender and home fill 256 KiB, so about a thousand of them
+   would be needed.
+   Its four rights in the example (`$JS.API.STREAM.CREATE.TRUST`, `.INFO.TRUST`,
+   `$JS.API.CONSUMER.*.TRUST` and `.>`) are the ask cards' kind: without them the
+   login service starts with the carrier off, grants no person a right to publish
+   there, and makes the stream once a reload grants them. A host does not keep a
+   place in it: it reads what the stream still holds after every start, and each
+   object it has already judged is a repeat with no effect.
+   `PROMPTS` (the permission prompts the console shows, read only, since 0.120.0) is a
+   memory stream of at most 4 MiB, 35 minutes, written by the bridge and read by each
+   console login for its own anchor only; it needs its four rights in the example too,
+   and without them the console shows no prompts and nothing else changes. Make no
+   consumer on it by hand (RISK-38), and give it no file storage: the login service
+   refuses a `PROMPTS` on disk.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing
    else; `BUS` is where the agents land, with the login service's JetStream user and
    the console's metrics user. Copy their permission blocks as they are: each is the
@@ -312,7 +334,7 @@ What it does, every setting and its NATS rights:
 [`services/bridge/README.md`](../services/bridge/README.md). The steps:
 
 1. **Its homes.** Since 0.114.0 the bridge carries every home the channel directory
-   binds to `mattermost` (`authd dir` or the console's Homes page), unless halted or
+   binds to `mattermost` (`authd dir` or the console's Manage page), unless halted or
    retired, once the directory holds its Mattermost channel's id (`chat_ids`; an
    existing home needs `authd dir chat-id <home> mattermost <id>` once if it has none).
    It reads the login service's home records and needs no restart for a new home
@@ -339,13 +361,26 @@ What it does, every setting and its NATS rights:
    if it is the home's, or rename it.
 
    The stats channel needs no place there: the statistics go over NATS.
-2. **Its buckets and consumers**, made once by you with the `nats` command line (the
-   login service must have made `BUS` and `PRESENCE` first):
+2. **Its buckets and consumers.** From 0.120.0 the login service makes the two buckets
+   (`KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`) and the consumer `bridge_presence` itself at its
+   start when they are missing, from the same configuration (`bucket.json`,
+   `seen_bucket.json` and the consumer below), and leaves what is there as it is (it warns when a bucket made
+   before has sources, a mirror, a republish, a subject transform, other subjects or deny_delete off, or direct get on:
+   the bridge refuses such a bucket at its start): nothing to
+   do by hand when its JetStream user has `$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO`
+   on both bucket streams (`services/auth/nats-server.example.conf`). Without those rights
+   the service starts all the same and logs one line (`bridge resource not made`) naming
+   them, and the bridge, which refuses to start for a missing bucket, names the step below.
+   The bridge's own credential has no right to create a stream: a stream's configuration
+   cannot be limited by a subject, and its `sources` would let it read what it must not.
+   With a login service before 0.120.0 you make them once by hand with the `nats` command
+   line (the login service must have made `BUS` and `PRESENCE` first); the third bucket of
+   0.113.0 (`BUS_BRIDGE_RECORDS`) has no step any more, nothing reads it since 0.115.0
+   (ADR-029):
 
    ```bash
    nats stream add --config services/bridge/internal/store/bucket.json
    nats stream add --config services/bridge/internal/store/seen_bucket.json
-   nats stream add --config services/bridge/internal/store/records_bucket.json
    # only before 0.114.0: from 0.114.0 the login service makes bridge_<home> for each
    # home bound to mattermost, and from 0.115.0 a home the directory does not bind to
    # mattermost gets no rights in the bridge's credential (#318)
@@ -412,7 +447,7 @@ What it does, every setting and its NATS rights:
 5. **The agent settings come from the console** (since 0.115.0,
    [ADR-029](arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)).
    A home's owner sets its ask mode, mandate and debug categories in the console (the
-   Homes page); you set them for any home with `authd dir agents <home>` (chapter 7).
+   Manage page); you set them for any home with `authd dir agents <home>` (chapter 7).
    The login service keeps them in the directory and publishes them in the home's
    record, and the bridge signs its records from them: there is no slash command, no
    command listener and no token to set. Update the bridge before the login service: a
@@ -486,7 +521,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    running without a bot, in any order of updates.
 3. **A person's own homes.** After the import every person may make homes of their own
    ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
-   on the console's Homes page (chapter 8) or over the admin API with their own token,
+   on the console's Manage page (chapter 8) or over the admin API with their own token,
    and keep their members, halt, retire and hand them over; no administrator is needed.
    A console token counts only for a person under the bus's own login rule: one the
    directory knows, whose chat name it binds to them. Set the limits on the login
@@ -550,7 +585,7 @@ administrators' group to let them keep members. Point it at the admin listener w
 ## 8. The console (optional)
 
 The console, logged in through its own Keycloak client. **Every person** of the realm
-logs in and gets the Homes page for their own homes, with "Add agent" for the join
+logs in and gets the Manage page for their own homes, with "Add agent" for the join
 URL (a drawer, also on the Agents page for an operator, since 0.117.0) ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)
 steps 10 and 11). The login service decides each of their acts and takes them only
 from a person under the bus's own login rule. **The operators group** keeps the views of
@@ -569,7 +604,7 @@ no longer refuses a login outside the group.
 | `CB_CONSOLE_ISSUER`, `CB_CONSOLE_CLIENT_ID` | the realm and the console's client |
 | `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: only its members see the views of the bus |
 | `CB_CONSOLE_NATS_URL`, `CB_CONSOLE_NATS_CA_FILE` | the NATS server and your CA |
-| `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API (`CB_AUTH_ADMIN_LISTEN_ADDR`, as `authd dir`'s `CB_AUTHD_DIR_API`) and its CA: the Homes page's calls go there as the person; unset, the page is off |
+| `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API (`CB_AUTH_ADMIN_LISTEN_ADDR`, as `authd dir`'s `CB_AUTHD_DIR_API`) and its CA: the Manage page's calls go there as the person; unset, the page is off |
 
 The login service needs `CB_AUTH_CONSOLE_CLIENT_ID` and `CB_AUTH_OPERATOR_GROUP` for
 it. The console has no static NATS user: a leftover `CB_CONSOLE_NATS_SEED_FILE`
@@ -658,8 +693,8 @@ Where a console serves the settings (the next section), from 0.114.0 one join UR
 `https://console.example.test/join/payments-dev?owner=<their username>`: the console's
 address, the person's home and, to pre-fill it, their username. It is no secret and holds
 no token. A person who logs in to the console gets it themselves, for each of their own
-homes and the default home, in the "Add agent" drawer (the Homes page, and the Agents page for an operator; chapter 8), and a
-browser that opens it gets a page that says how to use it. The person runs `uvx --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` in their own shell on the host (the release the console pins, as the drawer shows it; the plugin puts no `choirbus` on the PATH), never
+homes and the default home, in the "Add agent" drawer (the Manage page, and the Agents page for an operator; chapter 8), and a
+browser that opens it gets a page that says how to use it. The person runs `uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` in their own shell on the host (the release the console pins, as the drawer shows it; the plugin puts no `choirbus` on the PATH), never
 through an agent, logs in there, which makes them the owner (before 0.116.0 they typed it), and grants `~/.config/choirbus`
 read-only under corral ([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url)).
 The fingerprint comes from your TXT record (the next section, step 5); where you publish
@@ -848,6 +883,46 @@ else of the table above but what the console leaves out.
    without the mark in it; elsewhere its person sets `tls-only` by hand or with `choirbus join`. Never set
    `tls-only` on an agent's word.
 
+### Pinning your key at a host: `choirbus-trust init` (0.120.0)
+
+A host trusts people by key only after its owner pinned their own key there (ADR-024 point 3,
+RT-6.52). In your own shell on that host (never in a sandbox; the command refuses there), after
+`choirbus join`:
+
+1. `choirbus-trust init` (a corral session's inbox: `--inbox <private home>/.local/state/choirbus/trust-inbox`,
+   see the corral adapter). It prints a **host name**, **your anchor** (the owner of the join file; a held
+   or renamed name is passed as `--anchor <the anchor the console shows>`) and a **code** of 16 characters,
+   good for 10 minutes and once, shown only there, then waits.
+2. In the console, on the Manage page's "Your key at a host", enter the three and make a passkey.
+3. The host shows what it would pin and asks for `yes` at your terminal; only then is your key the owner's
+   key there. Without the yes, after 10 minutes, or with two keys for one code, nothing is pinned and you start
+   again. A host pins one owner: `choirbus-trust reset` first to change it.
+
+Then people (the console's Manage page, "People your agents trust"). They show only with `?trust=1` on the page, until
+the flag is lifted. An operator sees all of them; a person outside the operators group (the invited person,
+usually) sees only the member's side (accept, another key, leave), and only once the login service lists them as a member of a home, sent with the login service's send-only
+credential, which can publish only their own trust subjects, for a minute, and subscribe to nothing ([RT-6.52 step 10c](arc42/06-runtime-view.md#652-trusted-people-by-invitation-the-signed-objects)):
+
+- **Invite.** Pick the home, the person's anchor, the days (1 to 90) and the classes, sign with your passkey
+  and send. The page shows the **invitation text** and a **code**: hand the person the code another way than the
+  text (in person or by phone, never in a post or the same message). The code is shown once and kept nowhere.
+- **Accept.** The person pastes the text and types the code on their page, with their own passkey; it reaches the
+  host as a signed object. Nothing is pinned yet.
+- **Confirm.** At the host: `choirbus-trust receive --inbox [<folder>]` takes what the carrier brought into the
+  host's inbox (a corral session's folder as above), and `choirbus-trust confirm` shows each waiting pin (person,
+  device, classes, agents and homes, term) and asks one `yes` per item. Only then is the person trusted there, for
+  at most 90 days.
+- **Renew, remove, leave.** `choirbus-trust renew <anchor> [--days N]` and `remove <anchor> [--key <id>]` at the
+  host, or the page's "Renew or take away"; a person can add another key or leave from their page. A removal made at the host's terminal (`choirbus-trust remove`) acts at
+  once; one made on the page acts when the host next runs `receive --inbox` (a host that was offline reads it from
+  the stream, which keeps at most 90 days), so run it after a removal you need now. A removal refuses older grants
+  of the same person.
+
+A host before 0.120.0 does not read the carrier: it gets none of this, and the console offers the actions only for
+a home with an agent on 0.120.0 or later. What the carrier needs from NATS and the login service is chapter 2
+(the `TRUST` stream and its rights); what a pinned host closes and leaves is
+[Section 8.2](arc42/08-crosscutting-concepts.md#82-central-rights) and RISK-15.
+
 ## 11. Checking it works
 
 - Each service's `GET /healthz` answers while it runs; it says the process is up, not
@@ -939,7 +1014,7 @@ steps in this order; each says how to check it.
    - **Before updating it, check that every person whose agents log in has a home:** an agent's
      login that is granted no home at all is refused (`login: no home granted; …`) before anything
      is written. `authd dir ls` shows each home's members; a person with none makes one on the
-     console's Homes page or is added to one.
+     console's Manage page or is added to one.
    - Check: its log shows the start without a refusal; a person outside the group is refused
      with `login: not a member of the bus's group`.
 4. **The bridge** (chapter 6):
@@ -995,7 +1070,7 @@ steps in this order; each says how to check it.
    - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
      next step (`for_person`).
 8. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
-   on the console's Homes page or with `authd dir retire <home> --yes`. They leave every served
+   on the console's Manage page or with `authd dir retire <home> --yes`. They leave every served
    list, and the bridge archives their channels. Check `authd dir ls`: none left.
 9. **Offboarding changes.** A person deactivated, made a guest or unbound only in Mattermost is
    no longer refused at the next login. Disable them in Keycloak, or take them out of the member
@@ -1266,7 +1341,8 @@ on a pushed `v*` tag: it verifies the tag (`scripts/verify-release-tag.sh`: the 
 the commit on `main`), packs exactly that commit, and publishes the two tarballs it
 hashed through npm's trusted publishing, with provenance and without any npm token
 (the addition of 2026-12-03 to the console's decision, its note *Built (0.110.0):
-publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console);
+publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console), now in
+[its built reports](adr-records/adr-015-built-reports.md), block 8;
 [RT-6.20](arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin) and
 [RT-6.27](arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension) step 1). This
 is the owner's setup, once, not the operator's: it lives in GitHub's and npm's settings,
@@ -1381,3 +1457,240 @@ signature check* above for the tag itself), the workflow's verify and pack jobs 
 the publish job waits for the owner's approval in the Actions tab. A re-run for a version
 npm already has ends at npm's refusal, which the job names as such: a version is
 published once and never replaced; a fix is a new version from a new signed tag.
+
+## 13. Installing with the Helm chart
+
+The Helm chart installs the login service, the bridge, the console and, by default, a NATS
+server with JetStream into one Kubernetes namespace. It is the supported way from 0.120.0
+([the decision (ADR-033)](arc42/09-architecture-decisions.md#adr-033-a-helm-chart-for-the-central-components));
+the hand-made way of chapters 2 to 8 stays as the description of what the chart renders.
+The chart installs neither Mattermost nor Keycloak: you give it their addresses, the
+realm, the clients and the groups (chapters 3 and 5). It lives in
+[`deploy/helm/choirbus`](../deploy/helm/choirbus) and is published as an OCI artifact,
+`ghcr.io/dembaca/charts/choirbus`, by the workflow that publishes the packages, from the
+owner's signed tag, with the three images it names by digest
+([publishing the packages](#publishing-the-packages-the-repositorys-owner)). Its version is
+the release's; a fix to the chart is a release.
+
+**Check what you install.** The chart's provenance proves which workflow built it, not
+that the owner's tag is the one built. Check the attestation
+(`gh attestation verify oci://ghcr.io/dembaca/charts/choirbus:<version> --owner dembaca`),
+and that the chart's revision annotation is the commit of a tag that `git verify-tag`
+accepts ([the version pin and its signature check](#the-version-pin-and-its-signature-check)).
+Install by digest, as you deploy the images.
+
+### Before the first install
+
+1. **Make the keys** as chapter 2 step 1 says: the login service's four seeds, the bridge's
+   key and, with the unattended metrics page, the console's metrics key. The chart
+   holds none of them.
+2. **Put each secret into a Secret of the namespace,** one key per file: the login service's
+   four seeds, the bridge's seed and its Mattermost token (and, with the agents' own bots,
+   the admin token), the bridge's signing key (chapter 6 step 3), your CA where a
+   certificate needs one, the NATS server's certificate and key (a `kubernetes.io/tls`
+   Secret), the admin API's certificate and key, and with the metrics page the metrics seed
+   and the scrape token. `values.yaml` takes only the Secret's name and the key: no seed, no
+   token and no password goes into a values file, and the chart creates no Secret with a
+   value.
+3. **Name an image with a shell** in `secretMounts.initImage`, pinned by digest. It copies
+   each secret into a memory-backed directory the service owns, mode 0400, because the
+   services refuse a file that is not their own (chapter 4); distroless images have no
+   shell. It is used for nothing else.
+4. **Fill in the values.** The required ones stop the render with a message naming them:
+
+| Value | Setting it becomes |
+|---|---|
+| `auth.natsUrl`, `auth.account` | `CB_AUTH_NATS_URL`, `CB_AUTH_ACCOUNT`; with the bundled NATS the URL defaults to its Service (`tls://<release>-nats:4222`: the server's certificate must name that host) and the account is `BUS` (another account stops the render) |
+| `auth.bridgeNkey` | `CB_AUTH_BRIDGE_NKEY`: the bridge's public key; the bridge logs in only through the callout with it |
+| `auth.keycloak.issuer`, `.jwksUrl`, `.clientId` | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` |
+| `auth.memberGroup` | `CB_AUTH_MEMBER_GROUP`, required since 0.118.0 |
+| `auth.secrets.natsSeed`, `.issuerSeed`, `.xkeySeed`, `.jsSeed` | the four seed files of chapter 4 |
+| `nats.keys.*`, `nats.tls.secretName` | the public keys and the certificate of the bundled server |
+| `nats.reloader.image` | an image with `nats-server-config-reloader`, pinned by digest; or `nats.reloader.enabled: false`, and the NATS pod restarts on every configuration change |
+| `imagePullSecrets` | Secrets to pull the images with (a new GHCR package starts private) |
+| `bridge.natsUrl`, `bridge.mattermost.url`, `.team`, `bridge.secrets.natsSeed`, `.mmToken` | `CB_BRIDGE_NATS_URL`, `CB_BRIDGE_MM_URL`, `CB_BRIDGE_MM_TEAM`, the seed and token files |
+| `console.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl` | the console's required settings (chapter 8), only with `console.enabled` |
+
+   Every other setting of chapters 4, 6 and 8 has a value of its own or goes into the
+   component's `extraEnv` map, which cannot set a name the chart owns. The chart's own
+   rendered names are all listed in [env-names](env-names.md), and a test keeps it so.
+   Leave `auth.directoryImported` false on a first install. An image digest that is still
+   the pack step's marker (`@@…@@`) stops the render: install the published chart, or set
+   `<service>.image.digest`.
+
+### What the chart does and does not do
+
+- **One instance each.** The login service and the bridge run as one replica with the
+  strategy `Recreate`, so a second never runs beside the old one; the replica count is not
+  a value. The login service's locks live in the process (chapter 1).
+- **The bundled NATS** is a StatefulSet with a volume claim, configured from a copy of
+  [`nats-server.example.conf`](../services/auth/nats-server.example.conf) (a test keeps the
+  copy equal to the example) with your public keys and limits (`nats.limits.*`,
+  `nats.storage.*`). The login service makes the streams and buckets itself. The console's
+  metrics user is left out of the configuration while `nats.keys.metricsUser` is empty.
+- **The volume is the bus's whole state:** the channel directory, the notices and the
+  bridge's buckets. `helm uninstall` leaves the claim. Back it up, since losing it with
+  `auth.directoryImported` true refuses every login.
+- **Reaching NATS from outside:** raw TLS on port 4222, never an HTTP Ingress. Set
+  `nats.expose.type` to `LoadBalancer`; the chart sets `externalTrafficPolicy: Local` so the
+  login service sees the agent's own address and not one shared bucket (chapter 2). The
+  optional WebSocket listener is not in the chart.
+- **The console's route:** with `console.ingress.enabled`, one host name sends
+  `/register/v1/` to the bridge and everything else to the console. The Ingress needs
+  `console.trustedProxies` and `bridge.trustedProxies` (the proxy's address); without them
+  the render stops, since every client would share one rate-limit bucket. The bridge links
+  the console from `console.publicUrl` unless `bridge.consoleUrl` says otherwise.
+- **The console's pin and metrics page.** The pin needs `console.pin.tag`, `.commit`,
+  `.tagObject` (the bytes of `git cat-file tag v<x.y.z>`) and `.releaseSigners` together;
+  without the tag object the console serves no pin. The unattended metrics page
+  (`console.metrics.seed` and `.token`) also needs `nats.keys.metricsUser` with the bundled
+  NATS, and sets `CB_AUTH_CONSOLE_METRICS` on the login service.
+- **Probes.** The bridge has a readiness probe only: its `/healthz` answers 503 while any one
+  home is stuck, and a restart would not mend it. The console's liveness is `/livez`.
+- **Not yet in the chart:** network rules by pod label, the check after the install
+  (`helm test`) and a CI job; the deployment view's network rules stay yours until then.
+  (Certificates by cert-manager are in the chart, see below.)
+
+### Certificates by cert-manager (optional)
+
+Instead of Secrets you made, `nats.tls.certManager.enabled` and
+`auth.admin.certManager.enabled` make the chart render a cert-manager `Certificate` (cert-manager
+must be in the cluster; name your `issuerRef` and the host names agents and people use in
+`dnsNames`, beside the Service's own). The Secret it makes replaces `nats.tls.secretName` and the
+admin API's certificate and key, and its `ca.crt` is the console's `directoryCa` unless you set one.
+Hosts pin your CA with `CB_NATS_CA_FILE`: with cert-manager that is the issuer's CA.
+
+**Renewal.** The bundled NATS reloads its configuration and the certificate without a restart
+while the reloader runs (the reloader watches both files; without it the pod restarts only on a
+configuration change, not on a renewed certificate, so restart it yourself). The login service
+reads the admin API's certificate at its start only: after a renewal, restart it
+(`kubectl rollout restart deployment/<release>-auth`); the chart does not do it for you.
+
+### A lab or a pre-release installation
+
+A release's images exist only from its signed tag. To try a release branch, install the chart
+from the repository's directory and name the images of the builds on `main`: the digests are in
+each build's job summary, or `docker buildx imagetools inspect ghcr.io/dembaca/choirbus-auth:main`
+(`choirbus-bridge`, `choirbus-console` alike):
+
+```bash
+helm install choirbus ./deploy/helm/choirbus -f lab-values.yaml \
+  --set auth.image.digest=sha256:<auth> --set bridge.image.digest=sha256:<bridge> \
+  --set console.image.digest=sha256:<console> \
+  --set 'imagePullSecrets[0].name=ghcr-pull'
+```
+
+The images of `main` carry `ci-<short sha>` as their version, not the release's; the pull secret
+is a Secret of type `kubernetes.io/dockerconfigjson` for GHCR until the owner makes the packages
+public. The lab's values set `secretMounts.initImage` and `nats.reloader.image` like any other.
+
+### Trying the chart locally
+
+`deploy/helm/smoke.sh` installs the chart on a throwaway [kind](https://kind.sigs.k8s.io/)
+cluster and checks that it comes up. It needs Docker, `kind`, `kubectl`, `helm`, `openssl`,
+`curl` and Go (for `nk`, built once); nothing is installed on the machine beyond the cluster
+`choirbus-smoke` and one registry container `choirbus-smoke-registry`.
+
+```bash
+deploy/helm/smoke.sh          # up, install, wait, helm test (when the chart has tests), down
+deploy/helm/smoke.sh --keep   # leave the cluster for a look: kubectl --context kind-choirbus-smoke
+deploy/helm/smoke.sh --down   # throw the cluster and the registry away
+```
+
+It builds the login service and the bridge from the checkout and pushes them, with the helper
+images (shell, reloader, `nats` client), into the local registry, so that the chart's
+`name@sha256:...` form resolves; makes the keys, a CA and a certificate that names the NATS
+service; installs the chart with the bundled NATS; and stands in for Keycloak and Mattermost
+with one static web server (the services need their addresses to start, so no login works and
+no chat is bridged). It waits for the login service and NATS, and for the bridge when the
+chart's NATS configuration lets the login service make the bridge's buckets (0.120.0). The
+console is off in the chart by default and not part of it. It proves that the manifests,
+the secret mounts, the TLS settings and the auth callout work together on a real cluster; it
+does not prove a login, Keycloak or Mattermost. A CI job for it has to be added by the
+repository's owner (a workflow change): one job on the release branch's checks, with `kind`
+from a pinned action, running `deploy/helm/smoke.sh`.
+
+### Moving an existing install onto the chart
+
+For an installation that runs today from plain manifests (the lab's kustomize workloads).
+[`deploy/helm/values-lab.example.yaml`](../deploy/helm/values-lab.example.yaml) is the values
+file to start from: placeholders for every Secret name, digest and address, no value that is a
+secret. What the lab runs today is in its own repository; check each value against it, the
+example only names the settings. Move it in two steps, the second one later and on its own.
+
+**Step 1: the three services onto the chart, NATS stays.** `nats.bundled: false` (chapter 13,
+bring your own NATS): the existing NATS server, its volume and its configuration are not
+touched, so the streams, the buckets and every agent's consumers stay where they are.
+Keycloak and Mattermost stay external; the chart takes their addresses only.
+
+1. **Prepare.** Make the Secrets the values name from the files the running install already
+   uses (the seeds, the bridge's token and signing key, the CA, the admin API's certificate): the
+   same bytes, so every identity stays. Note the running images' digests and keep the old
+   manifests. Back up the NATS volume (chapter 12).
+2. **Render and read.** `helm template` with the lab's values; compare every rendered `CB_*`
+   setting with the running Deployments' (`kubectl get deploy -o yaml`), above all the account,
+   the groups, `CB_AUTH_DIRECTORY_IMPORTED` and the bridge's homes.
+3. **Stop the old workloads, then install.** Scale the login service, the bridge and the
+   console of the old manifests to zero first, and only then `helm install`: two bridges
+   would post every message twice, and the login service and the bridge run one replica each
+   (`Recreate`). The brief gap is a reconnect for the agents, not a loss: their consumers live
+   in NATS. Keep the ingress's host: hosts' join URLs (`https://<console host>`)
+   name the console and need no change.
+4. **Check.** The login service ready, then the bridge (its readiness is its homes), the
+   console's `/healthz`; one agent session joins and posts; `authd dir` lists the homes. The
+   directory's mark `auth.directoryImported` is true: without it every login is refused
+   (chapter 7).
+5. **Rollback.** `helm uninstall` (it leaves the NATS data, which the chart does not own here),
+   scale the old workloads up again. Nothing in NATS, Keycloak or Mattermost changed, so
+   nothing needs undoing there. Roll back before an upgrade of the chart changes a record the
+   old version cannot read: the release's `Needs:` line says so.
+
+**Step 2, optional: NATS onto the bundled server.** Only when the lab wants the chart to run
+NATS too. The bundled server's claim is `data-<release>-nats-0` and its JetStream directory
+`/data/jetstream`; the move keeps the data by binding the old volume to that claim (make the
+claim by hand with the old PersistentVolume, before the install; mind the reclaim policy of the
+volume and the directory layout inside it), and needs the server's configuration to carry the
+same keys, account and rights as today's. Rehearse it on a copy of the volume, never on the
+only one; a failed move is rolled back by the old server and its untouched volume. Do this
+after step 1 has run for a while, in a window, with the agents told to expect a reconnect.
+
+### What you still do by hand
+
+Almost nothing: from 0.120.0 the login service makes the bridge's two buckets and its
+`bridge_presence` consumer at its start, as it makes the other streams, so no temporary NATS
+administrator is needed for the bridge (the manual commands of
+[chapter 6 step 2](#6-the-bridge) are for a login service before 0.120.0 only). Do not
+pre-create those buckets yourself: the bridge refuses one with another shape. With a NATS of
+your own the login service's JetStream user needs the create and info rights for them, as
+`nats-server.example.conf` lists.
+
+What is left is the directory's import mark: a new installation has nothing to import. Switch
+`auth.directoryImported` to true once the login service has made its bucket, as chapter 7
+says.
+
+### Upgrading
+
+`helm upgrade` with the new chart version replaces the images and the settings together.
+The order of chapter 12 holds, and the chart keeps it where it can: a changed NATS
+configuration restarts the login service after it (a hash on its pod), the login service
+retries until the reloaded server is there, and the bundled server reloads its configuration
+without a restart when `nats.reloaderImage` is set (more than about 30 agents reconnecting at
+once trip the login service's per-source limit); without it the NATS pod restarts. A
+release whose `Needs:` line forbids upgrading together is installed in two steps: set
+the held service's `image.digest` (`auth.image.digest`, `bridge.image.digest` or
+`console.image.digest`) to the old image's digest, upgrade, then clear it. Read the old digest
+from the previous release's chart:
+`helm show values oci://ghcr.io/dembaca/charts/choirbus --version <old version>`.
+The CHANGELOG carries no digest.
+
+### Bring your own NATS
+
+`nats.bundled: false` renders no NATS. The server must be **dedicated to the bus**: in the
+example's configuration the auth callout covers the whole server, so every client not in
+`auth_users` goes to the login service. NATS's operator and JWT mode is not supported. Set
+up what the example holds (chapter 2): JetStream on for the tenant account and its limits;
+the `AUTH` account; `auth_callout` with its issuer, the callout user and the curve key; the
+full `auth_users` list and every static user with its permission block, copied exactly; TLS
+with `handshake_first`; `authorization.timeout` above `CB_AUTH_REQUEST_TIMEOUT`; and the
+bridge's buckets and consumers. The login service cannot answer the callout before it is
+installed, so the check that the callout works comes after the install.

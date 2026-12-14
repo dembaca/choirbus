@@ -10,7 +10,7 @@ import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
 import { SpeechBubbleIcon } from "./icons"
 import { Markdown } from "./markdown"
-import { DEFAULT_PREFS, type Prefs } from "../prefs"
+import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import "./Asks.css"
 
@@ -25,6 +25,12 @@ export function askGroup(ask: Pick<Ask, "home" | "repo" | "owner">, by: GoalBy):
 /** An ask's new posts by others since the operator last read its thread; 0 before its count. */
 const freshOf = (count: Counts | undefined, reads: Reads, id: string): number =>
   count === undefined ? 0 : unread(count.others, reads, id)
+
+/** Whether an ask is on the page under the filter (the Asks page's open / answered / all): an
+ * expired ask is still open, as in the count in the tab; a link's ask is always shown. */
+export function inState(ask: Pick<Ask, "end">, state: AskState): boolean {
+  return state === "all" || (state === "answered") === (ask.end === "answered")
+}
 
 /** Whether an ask waits on the operator now: open and asked of them. */
 const waitsOnYou = (a: Ask): boolean => a.forMe === true && a.end === "open"
@@ -193,12 +199,14 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   operator?: Operator | null
   onThread: (ask: Ask) => void
 }) {
-  const rows = [...asks].sort((a, b) =>
+  const all = [...asks].sort((a, b) =>
     Number(b.forMe) - Number(a.forMe) || a.at - b.at)
   const counts = useCounts(api, asks, operator)
   const [login, loginStale] = useLoginGate(operator)
-  const focused = focusedAsk(rows, focus)
+  const focused = focusedAsk(all, focus)
   const focusKey = focused ? askKey(focused) : null
+  // the filter hides what it does not name, but never the ask a link points at
+  const rows = all.filter((a) => inState(a, prefs.asksState) || askKey(a) === focusKey)
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(
     () => (focusKey ? new Set([focusKey]) : new Set()))
   const toggle = (key: string) => setUnfolded((was) => toggled(was, key))
@@ -219,7 +227,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   const missing = focus !== null && loaded && focused === null
   return (
     <>
-      <AsksHead rows={rows} prefs={prefs} onPrefs={onPrefs} />
+      <AsksHead rows={all} prefs={prefs} onPrefs={onPrefs} />
       {notices}
       {missing && (
         <div className="asks__missing" role="status">
@@ -229,7 +237,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
         </div>
       )}
       <AskGroups groups={groupAsks(rows, prefs.asksBy)} prefs={prefs} onPrefs={onPrefs} focusKey={focusKey}
-        empty={rows.length === 0}
+        empty={rows.length === 0} state={prefs.asksState}
         row={(ask) => {
           const key = askKey(ask)
           const count = counts[key]
@@ -261,14 +269,31 @@ function AsksHead({ rows, prefs, onPrefs }: {
       <div className="page-head__title">
         <h1>Asks</h1>
         <span className="page-head__sub">
-          {open} open · answer here where an ask shows its buttons (an ask over NATS of an agent
-          on release 0.111.0 or later), else in the chat; an answer here goes out under your own
-          name and counts like your reaction in the chat. The console shows an ask until the agent
-          ends it.
-          {unmarked && <> "For you" is n/a until your own credential on the bus gives your anchor.</>}
+          {open} open · answer here or in the chat; an answer here counts as yours.
+          {unmarked && <> "For you" is n/a without your anchor.</>}
         </span>
       </div>
-      <AskGroupBy prefs={prefs} onPrefs={onPrefs} />
+      <div className="asks__controls">
+        <AskStateFilter prefs={prefs} onPrefs={onPrefs} />
+        <AskGroupBy prefs={prefs} onPrefs={onPrefs} />
+      </div>
+    </div>
+  )
+}
+
+const STATE_LABEL: Record<AskState, string> = { open: "Open", answered: "Answered", all: "All" }
+
+/** Show: the open asks (default), the answered ones, or all; remembered per person like Group by. The
+ * count in the tab and in the head stays the open ones. */
+function AskStateFilter({ prefs, onPrefs }: { prefs: Prefs; onPrefs: (patch: Partial<Prefs>) => void }) {
+  return (
+    <div className="seg" role="group" aria-label="Show the asks">
+      <span className="seg__label">Show</span>
+      {(Object.keys(STATE_LABEL) as AskState[]).map((id) => (
+        <button key={id} type="button" aria-pressed={prefs.asksState === id}
+          className={"seg__btn" + (prefs.asksState === id ? " seg__btn--on" : "")}
+          onClick={() => onPrefs({ asksState: id })}>{STATE_LABEL[id]}</button>
+      ))}
     </div>
   )
 }
@@ -289,12 +314,13 @@ function AskGroupBy({ prefs, onPrefs }: { prefs: Prefs; onPrefs: (patch: Partial
 
 /** The asks in their groups (#800), each folding, with its count and how many wait on the
  * operator; a group with one that waits on them stays open. */
-function AskGroups({ groups, prefs, onPrefs, focusKey, empty, row }: {
+function AskGroups({ groups, prefs, onPrefs, focusKey, empty, state, row }: {
   groups: AskGroup[]
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
   focusKey: string | null
   empty: boolean
+  state: AskState
   row: (ask: Ask) => ReactNode
 }) {
   return (
@@ -322,7 +348,7 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, row }: {
           </div>
         )
       })}
-      {empty && <p className="asks__empty">No ask is open.</p>}
+      {empty && <p className="asks__empty">{state === "answered" ? "No ask is answered." : state === "all" ? "No ask." : "No ask is open."}</p>}
     </section>
   )
 }

@@ -184,6 +184,13 @@ func personAskCardsLab(t *testing.T, user string) (*cl, *fakePersons, <-chan str
 		t.Fatalf("the start refused: %v", err)
 	}
 	t.Cleanup(func() { cancel(); <-done })
+	// these users have no PROMPTS rights: the prompts stay off, as on an old NATS conf
+	pdone, err := consumers.PromptsStarter{M: c.mgr, Log: slogTo(l.logs), Try: 300 * time.Millisecond, Wait: 100 * time.Millisecond}.Start(ctx)
+	if err != nil {
+		cancel()
+		t.Fatalf("the prompts start refused: %v", err)
+	}
+	t.Cleanup(func() { cancel(); <-pdone })
 	c.mgr.SetNoticesOpen(false)
 	l.svc.SetConsumers(c.mgr)
 	return c, c.personPath(), done

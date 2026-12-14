@@ -50,6 +50,13 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
   const othersForYou = others.some((a) => a.forMe === true)
   return (
     <div className="detail">
+      <div className="detail__kicker">
+        <span>{kicker(card)}</span>
+        <button type="button" className="detail__close" aria-label="Close the detail"
+          title="Close (Esc)" onClick={onClose}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      </div>
       <div className="detail__head">
         <div className="detail__title">
           <h1 className="mono" title={card ? nameTitle(card) : named?.id}>{title}</h1>
@@ -62,10 +69,6 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
             </span>
           )}
           {!card && ask?.agentGone && <span className="pill pill--offline">agent gone</span>}
-          <button type="button" className="detail__close" aria-label="Close the detail"
-            title="Close (Esc)" onClick={onClose}>
-            <X size={16} aria-hidden="true" />
-          </button>
         </div>
         {card && (
           <span className="detail__sub">
@@ -95,7 +98,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
           )}
 
           {card && card.tasks.length > 0 && (
-            <section className="panel" aria-label="Its task rows">
+            <section className="panel detail__rows-panel" aria-label="Its task rows">
               <div className="panel__head"><h2>Its task rows</h2></div>
               <div className="detail__rows-wrap">
               <table className="detail__rows">
@@ -156,6 +159,11 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
       </div>
     </div>
   )
+}
+
+/** The header row's words: what the drawer shows. */
+function kicker(card: AgentCard | null | undefined): string {
+  return card ? `Agent · for ${card.for}` : "Ask"
 }
 
 /** The agent's numbers of the last 24 hours (#201, `GET /v1/agent-stats`):

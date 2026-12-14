@@ -140,6 +140,8 @@ async def test_an_operator_keeps_the_views_and_one_refresh_chain(console: Consol
     assert view.reader is not None and view.keys is not None
     status, _h, body = await get(console, "/v1/me", cookie=cookie)
     assert json.loads(body)["operator"] is True
+    # RT-6.52: the login's own anchor when its record is there, never the login name
+    assert "anchor" not in json.loads(body) or json.loads(body)["anchor"] == view.anchor()
     status, _h, _b = await get(console, "/v1/groups?by=none", cookie=cookie)
     assert status == 200
     # the reader's renewal goes through the session's one holder of the tokens
@@ -238,7 +240,7 @@ def test_join_urls_are_the_hosts_and_the_pinned_command() -> None:
     assert made.url == "https://console.example/bus/join/dev?owner=alice"
     assert made.record == "_choirbus.console.example"
     cmds = join.command(made, "v0.114.0", "dembaca/choirbus")
-    assert cmds[0] == ("uvx --from 'git+https://github.com/dembaca/choirbus@v0.114.0"
+    assert cmds[0] == ("uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v0.114.0"
                        "#subdirectory=mcp' choirbus join '" + made.url + "'")
     assert cmds[1] == "choirbus join '" + made.url + "'"
     assert len(join.command(made, "v0.113.0", "dembaca/choirbus")) == 1   # no join there yet

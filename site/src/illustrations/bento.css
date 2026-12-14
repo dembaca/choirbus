@@ -18,7 +18,7 @@
 .bt-stage .ss-stage {
   overflow: hidden;
   background: transparent;
-  --ss-font: 'Inter', system-ui, -apple-system, sans-serif;
+  --ss-font: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
 }
 
 .bt-strong {
@@ -49,6 +49,7 @@
   position: absolute;
   left: 24px;
   top: 8px;
+  max-width: calc(100% - 48px); /* a gutter each side: never wider than the tile's picture */
   box-sizing: border-box;
   padding: 14px 16px;
   border-radius: 12px;
@@ -102,7 +103,6 @@
 /* ---- Asks: which agent waits on you ---- */
 
 .bt-ask {
-  right: -24px;
   display: grid;
   gap: 10px;
 }
@@ -123,7 +123,6 @@
 /* ---- Crown: the coordinator and its lease ---- */
 
 .bt-crown {
-  right: -24px;
   display: grid;
   gap: 14px;
 }
@@ -171,10 +170,8 @@
 /* ---- Trust: who may tell an agent what ---- */
 
 .bt-trust {
-  right: -24px;
   display: grid;
   gap: 10px;
-  padding-right: 40px;
 }
 
 .bt-trust-row {

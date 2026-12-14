@@ -18,26 +18,27 @@ import (
 
 // Config is the bridge's whole configuration.
 type Config struct {
-	NATSURL     string   // CB_BRIDGE_NATS_URL, tls:// in the lab
-	SeedFile    string   // CB_BRIDGE_NATS_SEED_FILE, the read-only user's nkey seed
-	CAFile      string   // CB_BRIDGE_CA_FILE, optional: the server's CA
-	MMURL       string   // CB_BRIDGE_MM_URL, https; http only to a loopback host or with MMAllowHTTP
-	MMAllowHTTP bool     // CB_BRIDGE_MM_ALLOW_HTTP, default false: http to any host, the token in clear text
-	MMPlainHTTP bool     // derived: http to a host that is not loopback, allowed by MMAllowHTTP; the token goes in clear text
-	MMToken     string   // CB_BRIDGE_MM_TOKEN_FILE
-	MMTeam      string   // CB_BRIDGE_MM_TEAM
-	ConsoleURL  string   // CB_BRIDGE_CONSOLE_URL as its origin (netloc.ConsoleOrigin): the header's link (RT-6.6 step 7); "" none
-	Homes       []string // CB_BRIDGE_HOMES: pins the homes to carry (the changeover, #318); empty: the directory's records decide
-	Prefix      string   // CB_BRIDGE_PROPS_PREFIX, the homes' MM_PROPS_PREFIX (CB_PROPS_PREFIX from 0.103.0)
-	KVBucket    string   // CB_BRIDGE_KV_BUCKET, default BUS_BRIDGE
-	SeenBucket  string   // CB_BRIDGE_SEEN_BUCKET, default BUS_BRIDGE_SEEN: the keys of people's events carried (RT-6.42)
-	Listen      string   // CB_BRIDGE_LISTEN_ADDR, /healthz
-	NATSStream  string   // CB_BRIDGE_STREAM, default BUS
-	BusPrefix   string   // CB_BRIDGE_BUS_PREFIX, the bus's subject prefix, default bus
-	ReqPrefix   string   // CB_BRIDGE_REQ_PREFIX, the request subjects' prefix, default req
-	GoalsPrefix string   // CB_BRIDGE_GOALS_PREFIX, the goal records' subject prefix, default goals (RT-6.46)
-	Deliver     string   // CB_BRIDGE_DELIVER, the operator's push consumer prefix, default deliver.bridge
-	Inbox       string   // CB_BRIDGE_INBOX, the bridge's own reply inbox prefix, default _INBOX_bridge; it must match the right _INBOX_bridge.>
+	NATSURL       string   // CB_BRIDGE_NATS_URL, tls:// in the lab
+	SeedFile      string   // CB_BRIDGE_NATS_SEED_FILE, the read-only user's nkey seed
+	CAFile        string   // CB_BRIDGE_CA_FILE, optional: the server's CA
+	MMURL         string   // CB_BRIDGE_MM_URL, https; http only to a loopback host or with MMAllowHTTP
+	MMAllowHTTP   bool     // CB_BRIDGE_MM_ALLOW_HTTP, default false: http to any host, the token in clear text
+	MMPlainHTTP   bool     // derived: http to a host that is not loopback, allowed by MMAllowHTTP; the token goes in clear text
+	MMToken       string   // CB_BRIDGE_MM_TOKEN_FILE
+	MMTeam        string   // CB_BRIDGE_MM_TEAM
+	ConsoleURL    string   // CB_BRIDGE_CONSOLE_URL as its origin (netloc.ConsoleOrigin): the header's link (RT-6.6 step 7); "" none
+	Homes         []string // CB_BRIDGE_HOMES: pins the homes to carry (the changeover, #318); empty: the directory's records decide
+	Prefix        string   // CB_BRIDGE_PROPS_PREFIX, the homes' MM_PROPS_PREFIX (CB_PROPS_PREFIX from 0.103.0)
+	KVBucket      string   // CB_BRIDGE_KV_BUCKET, default BUS_BRIDGE
+	SeenBucket    string   // CB_BRIDGE_SEEN_BUCKET, default BUS_BRIDGE_SEEN: the keys of people's events carried (RT-6.42)
+	Listen        string   // CB_BRIDGE_LISTEN_ADDR, /healthz
+	NATSStream    string   // CB_BRIDGE_STREAM, default BUS
+	BusPrefix     string   // CB_BRIDGE_BUS_PREFIX, the bus's subject prefix, default bus
+	ReqPrefix     string   // CB_BRIDGE_REQ_PREFIX, the request subjects' prefix, default req
+	GoalsPrefix   string   // CB_BRIDGE_GOALS_PREFIX, the goal records' subject prefix, default goals (RT-6.46)
+	PromptsPrefix string   // CB_BRIDGE_PROMPTS_PREFIX, the permission prompt records' subject prefix, default prompt (RT-6.43)
+	Deliver       string   // CB_BRIDGE_DELIVER, the operator's push consumer prefix, default deliver.bridge
+	Inbox         string   // CB_BRIDGE_INBOX, the bridge's own reply inbox prefix, default _INBOX_bridge; it must match the right _INBOX_bridge.>
 	// The agents' own bots (RT-6.44): with an admin token the bridge posts each
 	// agent's copies under a bot of its own; unset, under the one bridge bot.
 	AdminToken string // CB_BRIDGE_MM_ADMIN_TOKEN_FILE, optional: the admin account's personal access token (a regular user with system_admin, no bot: Mattermost lets no bot create bots), used by the bot management and the slash commands' lookups
@@ -128,25 +129,26 @@ func Load(env *Env) (Config, error) {
 	crownBeat, beatErr := CrownBeat(get("CB_CROWN_BEAT_SEC", ""))
 	bad = cmp.Or(bad, beatErr) // the first error wins
 	c := Config{
-		NATSURL:     strings.TrimSpace(get("CB_BRIDGE_NATS_URL", "BRIDGE_NATS_URL")),
-		SeedFile:    strings.TrimSpace(get("CB_BRIDGE_NATS_SEED_FILE", "BRIDGE_NATS_SEED_FILE")),
-		CAFile:      strings.TrimSpace(get("CB_BRIDGE_CA_FILE", "BRIDGE_CA_FILE")),
-		MMURL:       strings.TrimRight(strings.TrimSpace(get("CB_BRIDGE_MM_URL", "BRIDGE_MM_URL")), "/"),
-		MMToken:     strings.TrimSpace(get("CB_BRIDGE_MM_TOKEN_FILE", "BRIDGE_MM_TOKEN_FILE")),
-		MMTeam:      strings.TrimSpace(get("CB_BRIDGE_MM_TEAM", "BRIDGE_MM_TEAM")),
-		Prefix:      strings.TrimSpace(get("CB_BRIDGE_PROPS_PREFIX", "BRIDGE_PROPS_PREFIX")),
-		KVBucket:    strings.TrimSpace(get("CB_BRIDGE_KV_BUCKET", "BRIDGE_KV_BUCKET")),
-		SeenBucket:  strings.TrimSpace(get("CB_BRIDGE_SEEN_BUCKET", "BRIDGE_SEEN_BUCKET")),
-		Listen:      strings.TrimSpace(get("CB_BRIDGE_LISTEN_ADDR", "BRIDGE_LISTEN_ADDR")),
-		NATSStream:  strings.TrimSpace(get("CB_BRIDGE_STREAM", "BRIDGE_STREAM")),
-		BusPrefix:   strings.TrimSpace(get("CB_BRIDGE_BUS_PREFIX", "BRIDGE_BUS_PREFIX")),
-		ReqPrefix:   strings.TrimSpace(get("CB_BRIDGE_REQ_PREFIX", "BRIDGE_REQ_PREFIX")),
-		GoalsPrefix: strings.TrimSpace(get("CB_BRIDGE_GOALS_PREFIX", "BRIDGE_GOALS_PREFIX")),
-		Deliver:     strings.TrimSpace(get("CB_BRIDGE_DELIVER", "BRIDGE_DELIVER")),
-		Inbox:       strings.TrimSpace(get("CB_BRIDGE_INBOX", "BRIDGE_INBOX")),
-		AdminToken:  strings.TrimSpace(get("CB_BRIDGE_MM_ADMIN_TOKEN_FILE", "BRIDGE_MM_ADMIN_TOKEN_FILE")),
-		BotPrefix:   strings.TrimSpace(get("CB_BRIDGE_MM_BOT_PREFIX", "BRIDGE_BOT_PREFIX")),
-		HideBotDM:   true,
+		NATSURL:       strings.TrimSpace(get("CB_BRIDGE_NATS_URL", "BRIDGE_NATS_URL")),
+		SeedFile:      strings.TrimSpace(get("CB_BRIDGE_NATS_SEED_FILE", "BRIDGE_NATS_SEED_FILE")),
+		CAFile:        strings.TrimSpace(get("CB_BRIDGE_CA_FILE", "BRIDGE_CA_FILE")),
+		MMURL:         strings.TrimRight(strings.TrimSpace(get("CB_BRIDGE_MM_URL", "BRIDGE_MM_URL")), "/"),
+		MMToken:       strings.TrimSpace(get("CB_BRIDGE_MM_TOKEN_FILE", "BRIDGE_MM_TOKEN_FILE")),
+		MMTeam:        strings.TrimSpace(get("CB_BRIDGE_MM_TEAM", "BRIDGE_MM_TEAM")),
+		Prefix:        strings.TrimSpace(get("CB_BRIDGE_PROPS_PREFIX", "BRIDGE_PROPS_PREFIX")),
+		KVBucket:      strings.TrimSpace(get("CB_BRIDGE_KV_BUCKET", "BRIDGE_KV_BUCKET")),
+		SeenBucket:    strings.TrimSpace(get("CB_BRIDGE_SEEN_BUCKET", "BRIDGE_SEEN_BUCKET")),
+		Listen:        strings.TrimSpace(get("CB_BRIDGE_LISTEN_ADDR", "BRIDGE_LISTEN_ADDR")),
+		NATSStream:    strings.TrimSpace(get("CB_BRIDGE_STREAM", "BRIDGE_STREAM")),
+		BusPrefix:     strings.TrimSpace(get("CB_BRIDGE_BUS_PREFIX", "BRIDGE_BUS_PREFIX")),
+		ReqPrefix:     strings.TrimSpace(get("CB_BRIDGE_REQ_PREFIX", "BRIDGE_REQ_PREFIX")),
+		GoalsPrefix:   strings.TrimSpace(get("CB_BRIDGE_GOALS_PREFIX", "BRIDGE_GOALS_PREFIX")),
+		PromptsPrefix: strings.TrimSpace(get("CB_BRIDGE_PROMPTS_PREFIX", "")),
+		Deliver:       strings.TrimSpace(get("CB_BRIDGE_DELIVER", "BRIDGE_DELIVER")),
+		Inbox:         strings.TrimSpace(get("CB_BRIDGE_INBOX", "BRIDGE_INBOX")),
+		AdminToken:    strings.TrimSpace(get("CB_BRIDGE_MM_ADMIN_TOKEN_FILE", "BRIDGE_MM_ADMIN_TOKEN_FILE")),
+		BotPrefix:     strings.TrimSpace(get("CB_BRIDGE_MM_BOT_PREFIX", "BRIDGE_BOT_PREFIX")),
+		HideBotDM:     true,
 
 		SigningKeyFile:     signingKey,
 		ReleaseSignersFile: releaseSigners,
@@ -450,10 +452,31 @@ func checkPrefixes(c *Config) error {
 	if c.GoalsPrefix == "" {
 		c.GoalsPrefix = "goals"
 	}
+	if c.PromptsPrefix == "" {
+		c.PromptsPrefix = "prompt"
+	}
 	if err := checkReqPrefix(*c); err != nil {
 		return err
 	}
-	return checkGoalsPrefix(*c)
+	if err := checkGoalsPrefix(*c); err != nil {
+		return err
+	}
+	return checkPromptsPrefix(*c)
+}
+
+// checkPromptsPrefix refuses a prompt record prefix that is no token of its own
+// (CB_BRIDGE_PROMPTS_PREFIX, RT-6.43): the bridge publishes <prompt>.<owner>.<agent> there, and the
+// record holds a person's tool input, so it must not share a prefix with anything another reader has.
+func checkPromptsPrefix(c Config) error {
+	switch {
+	case strings.HasPrefix(c.PromptsPrefix, "_INBOX") || strings.HasPrefix(c.PromptsPrefix, "$"):
+		return fmt.Errorf("CB_BRIDGE_PROMPTS_PREFIX %q starts with _INBOX or $: those name replies and system subjects", c.PromptsPrefix)
+	case !reqToken(c.PromptsPrefix):
+		return fmt.Errorf("CB_BRIDGE_PROMPTS_PREFIX %q is no subject token: letters, digits, - and _ only", c.PromptsPrefix)
+	case c.PromptsPrefix == c.BusPrefix || c.PromptsPrefix == c.ReqPrefix || c.PromptsPrefix == c.Deliver || c.PromptsPrefix == c.GoalsPrefix:
+		return fmt.Errorf("CB_BRIDGE_PROMPTS_PREFIX %q overlaps the bus, the requests, the deliveries or the goals", c.PromptsPrefix)
+	}
+	return nil
 }
 
 // checkGoalsPrefix refuses a goals prefix that is no token of its own

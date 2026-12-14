@@ -15,7 +15,7 @@ corral the person grants that directory read-only. It keeps no token: the login'
 token is revoked at the end. A running session reads the file at its next start.
 
 Run it from a checkout of the release tag (``uv run --directory mcp choirbus join <url>``)
-or from the tag directly (``uvx --from 'git+https://github.com/dembaca/choirbus@v<x.y.z>
+or from the tag directly (``uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v<x.y.z>
 #subdirectory=mcp' choirbus join <url>``), not from a plugin tree an agent can write.
 """
 from __future__ import annotations

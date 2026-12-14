@@ -50,8 +50,14 @@ const (
 	jsGoalsRights = `"$JS.API.STREAM.CREATE.GOALS", "$JS.API.STREAM.INFO.GOALS", "$JS.API.CONSUMER.*.GOALS", "$JS.API.CONSUMER.*.GOALS.>"`
 	// jsAskCardsRights are the four of the ASKCARDS stream (#667).
 	jsAskCardsRights = `"$JS.API.STREAM.CREATE.ASKCARDS", "$JS.API.STREAM.INFO.ASKCARDS", "$JS.API.CONSUMER.*.ASKCARDS", "$JS.API.CONSUMER.*.ASKCARDS.>"`
-	jsRights         = jsBaseRights + ", " + jsGoalsRights + ", " + jsAskCardsRights
-	jsNoticeRights   = `"$JS.API.STREAM.CREATE.KV_BUS_NOTICES", "$JS.API.STREAM.INFO.KV_BUS_NOTICES", "$JS.API.DIRECT.GET.KV_BUS_NOTICES.>",
+	// jsTrustRights are the four of the TRUST stream (ADR-024).
+	jsTrustRights = `"$JS.API.STREAM.CREATE.TRUST", "$JS.API.STREAM.INFO.TRUST", "$JS.API.CONSUMER.*.TRUST", "$JS.API.CONSUMER.*.TRUST.>"`
+	// jsPromptsRights are the four of the PROMPTS stream (console permission prompts).
+	jsPromptsRights = `"$JS.API.STREAM.CREATE.PROMPTS", "$JS.API.STREAM.INFO.PROMPTS", "$JS.API.CONSUMER.*.PROMPTS", "$JS.API.CONSUMER.*.PROMPTS.>"`
+	// jsBridgeRights are the four of the bridge's two buckets (0.120.0).
+	jsBridgeRights = `"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE", "$JS.API.STREAM.CREATE.KV_BUS_BRIDGE_SEEN", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN"`
+	jsRights       = jsBaseRights + ", " + jsGoalsRights + ", " + jsAskCardsRights + ", " + jsTrustRights + ", " + jsPromptsRights + ", " + jsBridgeRights
+	jsNoticeRights = `"$JS.API.STREAM.CREATE.KV_BUS_NOTICES", "$JS.API.STREAM.INFO.KV_BUS_NOTICES", "$JS.API.DIRECT.GET.KV_BUS_NOTICES.>",
         "$KV.BUS_NOTICES.>", "$JS.API.CONSUMER.*.KV_BUS_NOTICES", "$JS.API.CONSUMER.*.KV_BUS_NOTICES.>", "$JS.FC.KV_BUS_NOTICES.*.*", "$JS.FC.*.*.KV_BUS_NOTICES.*.*"`
 	jsNoticeSubscribe = `"_INBOX.>", "notice.confirm.*.*"`
 )
@@ -546,6 +552,29 @@ func TestTheMemberGroupMatchesWithOrWithoutASlash(t *testing.T) {
 	sub := l.realm.Token("carol", func(c gojwt.MapClaims) { c["groups"] = []string{"/" + testrealm.MemberGroup + "/sub"} })
 	if _, err := l.connect("carol", sub, Hello{Home: "home"}, nil); err == nil {
 		t.Fatal("a subgroup of the member group got a credential")
+	}
+}
+
+// ADR-016's addition of 2026-11-24 (decision 5: a human who is only in the chat channel gets nothing
+// on NATS) and ADR-032 point 3 (the login rule asks Mattermost nothing): a person the chat knows,
+// a member of the home's channel there, gets no credential without a Keycloak token of the bus's
+// member group. The chat's membership is no right on the bus.
+func TestAPersonKnownOnlyToTheChatGetsNoCredential(t *testing.T) {
+	l := newLab(t)
+	l.chat.Channels["dave"] = []string{"home"} // the chat has dave in the home's channel
+	for name, tok := range map[string]string{
+		"a Keycloak token outside the member group": l.realm.Token("dave", func(c gojwt.MapClaims) { c["groups"] = []string{"other"} }),
+		"a token with no group at all":              l.realm.Token("dave", func(c gojwt.MapClaims) { delete(c, "groups") }),
+		"no token":                                  "",
+		"a token that is none":                      "not-a-jwt",
+	} {
+		if _, err := l.connect("dave", tok, Hello{Home: "home"}, nil); err == nil {
+			t.Errorf("%s: dave got a credential from his chat membership", name)
+		}
+	}
+	// the same name with the member group connects: the group is what counts, not the name
+	if _, err := l.connect("dave", l.realm.Token("dave", nil), Hello{Home: "home"}, nil); err != nil {
+		t.Fatalf("dave with the member group: %v", err)
 	}
 }
 

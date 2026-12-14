@@ -109,6 +109,7 @@ class Httpd:
     handler: Handler
     host: str = "127.0.0.1"
     port: int = 0
+    post_limits: dict[str, int] = field(default_factory=dict)   # a path's own body cap
     _server: asyncio.AbstractServer | None = field(default=None, repr=False)
     _tasks: set[asyncio.Task[None]] = field(default_factory=set, repr=False)
 
@@ -173,7 +174,8 @@ class Httpd:
                         length = headers.get("content-length", "0")
                         if not length.isdigit():
                             raise ValueError("Content-Length is no number")
-                        if int(length) > MAX_POST_BODY:
+                        cap = self.post_limits.get(urlsplit(parts[1]).path, MAX_POST_BODY)
+                        if int(length) > cap:
                             raise Refusal(413, "POST body too big")
                         if int(length):
                             # the answer's JSON is the one body a handler reads

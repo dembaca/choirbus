@@ -1,8 +1,9 @@
-Inter (inter-latin-wght-normal.woff2, latin subset via Fontsource)
+Fonts bundled with the console (latin subsets via Fontsource, no request to a font host):
 
-Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) Inter-Italic[opsz,wght].ttf: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+IBM Plex Sans, IBM Plex Mono: Copyright (c) 2017 IBM Corp. with Reserved Font Name "Plex" (the Sans files of the Fontsource package are marked 2019)
+Titillium Web: Copyright (c) 2009-2011 by Accademia di Belle Arti di Urbino and students of MA course of Visual design. Some rights reserved.
 
-This Font Software is licensed under the SIL Open Font License, Version 1.1.
+These Font Software are licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 http://scripts.sil.org/OFL
 

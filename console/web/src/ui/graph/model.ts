@@ -70,7 +70,9 @@ const kindOf = (node: Node): FlowKind => (node.data as FlowData).kind
 /** The space between two nodes of one column, as dagre's `nodesep`. */
 const NODE_GAP = 14
 
-/** Every word of the search in `text` (any order, any case), as the list's search. */
+/** Every word of the search in `text` (any order, any case), as the list's plain words; the
+ * list's terms (`version<=…`, `harness:…`, `model:…`) need a live card, so a graph node
+ * without one reads them as plain words and is hidden by them. */
 const holds = (text: string, query: string): boolean =>
   query.trim().toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.toLowerCase().includes(w))
 

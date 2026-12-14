@@ -1,4 +1,4 @@
-/* The Homes page after the canvas screen "5 · Manage" (#771): cards with a title line,
+/* The Manage page after the canvas screen "5 · Manage" (#771): cards with a title line,
  * compact rows with summary cells, chips and dots, primary buttons; the forms behind Edit. */
 
 .homes { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
