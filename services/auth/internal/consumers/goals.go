@@ -54,7 +54,8 @@ func (m *Manager) GoalsOn() bool { return !m.noGoals.Load() }
 func (s GoalsStarter) Start(ctx context.Context) (<-chan struct{}, error) {
 	return streamStarter{
 		what: "the goal records", stream: GoalsStream, off: &s.M.noGoals, ensure: s.M.EnsureGoals,
-		need: "the agents' goals consumers need $JS.API.CONSUMER.*." + GoalsStream + " and $JS.API.CONSUMER.*." + GoalsStream + ".>",
+		bytes: orDefault(s.M.cfg.GoalsMaxBytes, DefaultGoalsMaxBytes),
+		need:  "the agents' goals consumers need $JS.API.CONSUMER.*." + GoalsStream + " and $JS.API.CONSUMER.*." + GoalsStream + ".>",
 	}.start(ctx, s.M, s.Log, s.Try, s.Wait, s.LogEvery)
 }
 

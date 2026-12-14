@@ -95,7 +95,12 @@ public keys and file paths only. A test starts a server from it, so it does not 
    `PROMPTS` (the permission prompts the console shows, read only, since 0.120.0) is a
    memory stream of at most 4 MiB, 35 minutes, written by the bridge and read by each
    console login for its own anchor only; it needs its four rights in the example too,
-   and without them the console shows no prompts and nothing else changes. Make no
+   and 4 MiB free in JetStream's memory store (`max_memory_store`, and the account's
+   `max_mem` where it sets one). Without the rights *or* without that room the login
+   service starts with the prompts off, the console shows none and nothing else changes;
+   it logs `the permission prompts are off` with what is missing and makes the stream
+   once a reload grants it. The same holds for `GOALS`, `ASKCARDS` and `TRUST` on the file
+   store; `BUS`, `PRESENCE` and `STATS` without room stop the start (#1017). Make no
    consumer on it by hand (RISK-38), and give it no file storage: the login service
    refuses a `PROMPTS` on disk.
 4. **The two accounts.** `AUTH` holds the login service's callout user and nothing

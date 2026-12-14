@@ -440,9 +440,11 @@ func WarnLobbyUnset(s Settings, log *slog.Logger) {
 }
 
 // startStreams makes the core streams and starts the goal records (RT-6.46), the ask cards
-// (#667) and the trust objects' carrier (ADR-024): without the GOALS, ASKCARDS or TRUST
-// stream's rights (a server not updated yet) the service starts all the same, that stream's
-// records off with one throttled line, and makes the stream once a reload grants them; an
+// (#667), the trust objects' carrier (ADR-024) and the permission prompts (RT-6.43): without
+// the GOALS, ASKCARDS, TRUST or PROMPTS stream's rights (a server not updated yet), or without
+// room for it in the server's store or the account's limits (#1017), the service starts all
+// the same, that stream's records off with one throttled line, and makes the stream once a
+// reload grants the rights or the room; a core stream without room still stops the start; an
 // existing one of them with unsafe settings found at the first try stops the start, one
 // found later keeps them off. stop ends all starters and waits for them.
 func startStreams(ctx, startCtx context.Context, mgr *consumers.Manager, log *slog.Logger) (stop func(), err error) {
