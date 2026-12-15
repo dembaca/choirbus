@@ -5,8 +5,13 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Docs
+
+- **The owner's key reaches a host without a command there (ADR-024 amended, decided, not built):** the person's passkeys from the console's "Your keys" in a key list record of the login service, a first-use memory at the host or a fixed pin `CB_OWNER_PIN` / `CB_OWNER_PIN_FILE`, always intersected with the record; `choirbus-trust` and the `owner-key` object go, `trust.json` counts as a fixed pin for a transition; RISK-48 names a pin the agent can write and blocking by a taken-over server side. Details in [the proposal](docs/proposals/pin-without-host-commands/README.md).
+
 ### Fixed
 
+- **Another person's record no longer sets a home's follow aside (RT-6.54 step 3, #1066):** a host suspends a home when a record at least as new as the one it holds cannot be judged there (the signing key not pinned yet, or the pins unusable), and those refusals come before any signature check. So a well-formed record with any `signer_key` did it, and a person with an agent of their own in the same home can publish on the trust carrier, under their own anchor. The host now reads the subject the record came on, whose last token the NATS server holds to the publisher's anchor: only a record on the owner's own subject, naming the owner as signer, suspends; any other is refused and logged, and the record held stays in force. With the pins unusable the owner is the signer of the record held, and with none held nothing is suspended. No agent and not the bridge could publish there before either.
 - **The turn hooks' wake follows the circle rule for a person's plain post (#1057, RT-6.53 step 6):** `GET /v1/wake`, which the turn hooks of a session without the channel push use, decided such a post by the crown alone, so the first agent of the author's circle was not woken and the holder was. It now asks the same check as the push (`lease.plain_wakes_listener`): the circle's agent wakes, the holder gets the post with its digest. The circle's agent also gets the `agent_thread` marks, so a person's reply without a mention in another agent's thread wakes only that agent, not it as well; the holder's side counts the awaited taker of a release too (#618). A host before this release keeps the old rule; no record changes. In a home of mixed versions, an older holder and a circle agent of this release both wake for such a post (as with a circle agent on the push since 0.123.0); a holder of this release and a circle agent of 0.123.0 without the push leave it to that agent's digest: nobody wakes at once until its digest.
 
 ### Added
