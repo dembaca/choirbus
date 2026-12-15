@@ -129,8 +129,9 @@ export interface HomeRecord {
 export interface MemberHome {
   name: string
   owner: string
-  /** The owner's anchor, as agents read it from the owner's agents' login records: whom a follow record
-   * names (RT-6.54). Absent from a login service before 0.123.0, or while the owner has no anchor yet. */
+  /** The owner's anchor as the directory holds it, a dot kept (not the subject token with "~"): the form
+   * agents read from the owner's agents' login records, so a follow record names it exactly as it comes
+   * (RT-6.54). Absent from a login service before 0.123.0, or while the owner has no anchor yet. */
   owner_anchor?: string
   state: "active" | "halted" | "retired"
 }

@@ -122,7 +122,7 @@ func run(log *slog.Logger) error {
 	// the agents' own bots.
 	// The crown claims (crowns.go): one view for the status piece and the crown records.
 	claims := newClaims(cfg, snapshot)
-	p9 := newPiece9(cfg, set, log, client, bots, snapshot, claims)
+	p9 := newPiece9(cfg, set, log, client, bots, snapshot, claims, attests)
 	unreadOnDisconnect(nc, claims, attests)
 	if attestReaderOn(cfg) {
 		// the agent bots' readable names (#413) need the records too

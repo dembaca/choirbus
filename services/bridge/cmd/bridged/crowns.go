@@ -68,9 +68,16 @@ func newClaims(cfg config.Config, snapshot *presence.Snapshot) *presence.Claims 
 // goalWriter is the goal record's writer (RT-6.46): the home's crown holder by
 // the claims, a member of the home as the crown records count it (#597).
 func goalWriter(set *homes.Set, cfg config.Config, claims *presence.Claims, snapshot *presence.Snapshot,
-	pub goal.Publisher) *goal.Writer {
-	return &goal.Writer{Homes: set, Claims: claims, Presence: snapshot, Member: snapshot.CrownMember,
+	attests *presence.Attestations, pub goal.Publisher) *goal.Writer {
+	return &goal.Writer{Homes: set, Claims: claims, Holders: holderView(claims, snapshot, attests), Presence: snapshot, Member: snapshot.CrownMember,
 		MembersRead: snapshot.MembersRead, Prefix: cfg.GoalsPrefix, Publisher: pub}
+}
+
+// holderView names a home's crown holder as the hosts do (RT-6.53 step 1, #1059): the claims'
+// first claimant the login service's attestations leave in, for the 👑 mirror, the header line
+// and the goal record, the same rule as the crown records' candidates.
+func holderView(claims *presence.Claims, snapshot *presence.Snapshot, attests *presence.Attestations) *presence.CrownView {
+	return &presence.CrownView{Claims: claims, Presence: snapshot, Attest: attests}
 }
 
 // crownView is the crown records' view (RT-6.26, RT-6.38 step 11): the claims,

@@ -1,10 +1,19 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import { sourceText } from "../sourceText"
+import { TrustRefused } from "../api/types"
+import { loads, parse, unb64u } from "../trust/signedobj"
 import type { Operator } from "../api/types"
 import {
-  FOLLOW_DEFAULT, FOLLOW_NOTE, followEnded, followProblem, followText, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, type SavedFollow,
+  FOLLOW_DEFAULT, FOLLOW_NOTE, followEnded, followProblem, followText, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
 } from "./TrustFollow"
+
+vi.mock("../trust/passkey", async (orig) => ({
+  ...(await orig<typeof import("../trust/passkey")>()),
+  sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
+}))
+import { sign } from "../trust/passkey"
 
 const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [], build: { version: null, commit: null } } as unknown as Operator
 const HOME = { name: "projekt-x", owner: "sub-alice", owner_anchor: "alice", state: "active" as const }
@@ -32,6 +41,7 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect(followProblem({ ...on, whose: "any" }, undefined)).toBeNull()
     expect(followProblem({ ...on, whose: "any", sandboxed: false }, "alice")).toContain("Sandboxed only")
     expect(followProblem(on, undefined)).toContain("anchor is not known")
+    expect(followProblem({ ...on, hosts: "h".repeat(129) }, "alice")).toContain("128 characters")
     // a pattern on the whole remote, no regular expression (the read of #1063): typed case and blanks are folded
     expect(followProblem({ ...on, repo: " GitHub.com/Acme/* " }, "alice")).toBeNull()
     expect(repoOf(" GitHub.com/Acme/* ")).toBe("github.com/acme/*")
@@ -84,6 +94,68 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     const plain = renderToStaticMarkup(<OtherHomes api={mockApi()} me={{ ...me, anchor: undefined }} names={{}} member={[HOME]} />)
     expect(plain).not.toContain("<button")
     expect(plain).not.toContain("requests only")
+  })
+
+  /** What `signFollow` sent: the home and the record inside the envelope. */
+  const sent = (api: { trustSend: ReturnType<typeof vi.fn> }, n = 0) => {
+    const body = api.trustSend.mock.calls[n][0] as { home: string; envelope: string }
+    const env = loads(new TextEncoder().encode(body.envelope)) as { object: string }
+    return { home: body.home, obj: parse(unb64u(env.object))[1] as Record<string, unknown> }
+  }
+
+  it("saving names the owner's anchor exactly as the login service gave it, dotted, and folds repo and hosts", async () => {
+    storage()
+    const api = { ...mockApi(), trustSend: vi.fn(async () => {}) }
+    const home = { ...HOME, owner_anchor: "a.dembach" }   // a dot stays a dot: the hosts compare it as it is
+    const choice = { on: true, whose: "owner" as const, sandboxed: true, repo: " GitHub.com/Acme/* ", hosts: "Mac-Studio, nuc mac-studio" }
+    const s = await signFollow({ api, anchor: "ann", signerKey: "b2xk", home, choice, now: NOW, rp: "console.example" })
+    const { home: to, obj } = sent(api)
+    expect(to).toBe("projekt-x")
+    expect(obj).toMatchObject({ kind: "follow", signer: "ann", signer_key: "b2xk", home: "projekt-x", persons: ["a.dembach"],
+      owner: "named", sandboxed: "yes", repo: "github.com/acme/*", hosts: ["mac-studio", "nuc"], iat: NOW, until: NOW + 90 * 86400 })
+    expect(s).toMatchObject({ on: true, owner: "a.dembach", until: NOW + 90 * 86400 })
+    expect(loadFollows("ann")["projekt-x"]).toEqual(s)
+
+    await signFollow({ api, anchor: "ann", signerKey: "b2xk", home, choice: { ...choice, whose: "any" }, now: NOW, rp: "console.example" })
+    expect(sent(api, 1).obj).toMatchObject({ persons: [], owner: "any", sandboxed: "yes" })
+  })
+
+  it("switched off, saving signs the record that names nobody and no condition, and the button says so", async () => {
+    storage()
+    const api = { ...mockApi(), trustSend: vi.fn(async () => {}) }
+    const choice = { on: false, whose: "any" as const, sandboxed: true, repo: "github.com/acme/*", hosts: "nuc" }
+    await signFollow({ api, anchor: "ann", signerKey: "b2xk", home: HOME, choice, now: NOW, rp: "console.example" })
+    expect(sent(api).obj).toMatchObject({ persons: [], owner: "named", sandboxed: "no", repo: "", hosts: [] })
+    expect(loadFollows("ann")["projekt-x"].on).toBe(false)
+    expect([saveLabel(choice), saveLabel({ ...choice, on: true })]).toEqual(["End the follow with passkey", "Save with passkey"])
+  })
+
+  it("keeps nothing when the gesture is cancelled or the send is refused", async () => {
+    storage()
+    const choice = { ...FOLLOW_DEFAULT, on: true }
+    const args = { anchor: "ann", signerKey: "b2xk", home: HOME, choice, now: NOW, rp: "console.example" }
+    const refused = { ...mockApi(), trustSend: vi.fn(async () => { throw new TrustRefused("login_stale", 403) }) }
+    await expect(signFollow({ ...args, api: refused })).rejects.toThrow(TrustRefused)
+    expect(loadFollows("ann")).toEqual({})
+    const api = { ...mockApi(), trustSend: vi.fn(async () => {}) }
+    vi.mocked(sign).mockRejectedValueOnce(new DOMException("cancelled", "NotAllowedError"))
+    await expect(signFollow({ ...args, api })).rejects.toThrow()
+    expect(api.trustSend).not.toHaveBeenCalled()
+    expect(loadFollows("ann")).toEqual({})
+    // a record the schema refuses never reaches the passkey either
+    vi.mocked(sign).mockClear()
+    await expect(signFollow({ ...args, api, choice: { ...choice, whose: "any", sandboxed: false } })).rejects.toThrow()
+    expect(sign).not.toHaveBeenCalled()
+  })
+
+  it("reads what was signed again when the login's anchor arrives after the first paint", () => {
+    storage()
+    saveFollow("ann", "projekt-x", { ...FOLLOW_DEFAULT, on: true, until: Math.floor(Date.now() / 1000) + 86400, owner: "alice" })
+    const page = (who: typeof me) => renderToStaticMarkup(<OtherHomes api={mockApi()} me={who} names={{}} member={[HOME]} />)
+    expect(page({ ...me, anchor: undefined })).not.toContain("followed until")
+    expect(page(me)).toContain("followed until")
+    // the state is kept under the anchor as a key, so a later anchor mounts the rows anew
+    expect(sourceText("ui/TrustFollow.tsx")).toMatch(/<OtherHomesOf key=\{me\?\.anchor \?\? ""\}/)
   })
 
   it("says so when the home got another owner than the one followed, until she follows the new one or leaves it", () => {

@@ -34,21 +34,21 @@ type piece9 struct {
 
 // newPiece9 is nil without the agents' own bots.
 func newPiece9(cfg config.Config, set *homes.Set, log *slog.Logger, client *mm.Client, bots *agentbots.Bots,
-	snapshot *presence.Snapshot, claims *presence.Claims) *piece9 {
+	snapshot *presence.Snapshot, claims *presence.Claims, attests *presence.Attestations) *piece9 {
 	if bots == nil {
 		return nil
 	}
 	p := &piece9{homes: set, claims: claims,
 		shown: &presence.ShownStore{}, log: log}
 	own := ownBots{bots}
-	p.mirror = &status.Mirror{Homes: set, Presence: snapshot, Shown: p.shown, Claims: p.claims,
+	p.mirror = &status.Mirror{Homes: set, Presence: snapshot, Shown: p.shown, Claims: p.claims, Holders: holderView(claims, snapshot, attests),
 		Bots: statusBots{own}, Member: snapshot.CrownMember,
 		MembersRead: snapshot.MembersRead, Log: log}
 	// The header line's mark and link (RT-6.6 step 7, #541): the custom emoji looked up
 	// with the bridge bot (the emoji is the server's, alike for every bot), the console
 	// from the bridge's own setting.
 	emoji := &header.Emoji{Exists: func(ctx context.Context) bool { return client.EmojiExists(ctx, header.EmojiName) }}
-	p.writer = &header.Writer{Homes: set, Claims: p.claims, Presence: snapshot,
+	p.writer = &header.Writer{Homes: set, Claims: p.claims, Holders: holderView(claims, snapshot, attests), Presence: snapshot,
 		Member: snapshot.CrownMember, MembersRead: snapshot.MembersRead, Console: cfg.ConsoleURL, Emoji: emoji,
 		Bots: headerBots{own}, Possible: bots.CanHave, ChannelID: set.ChannelID}
 	return p

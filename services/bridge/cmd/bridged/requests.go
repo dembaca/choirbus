@@ -108,7 +108,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	// 9's switches say (crownClaims) - decide whether
 	// the sender is that holder, and only this write reaches the GOALS
 	// stream.
-	gw := goalWriter(set, cfg, claims, snapshot, goal.NATS{NC: nc})
+	gw := goalWriter(set, cfg, claims, snapshot, attests, goal.NATS{NC: nc})
 	handlers["goal"] = gw.Piece
 	out.fileCopies = true
 	// the history names files' ids by the same rule as the live event (RT-6.42 step 2, #528)

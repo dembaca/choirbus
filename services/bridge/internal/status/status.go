@@ -74,7 +74,10 @@ type Mirror struct {
 	Presence presence.PresenceOf
 	Shown    *presence.ShownStore
 	Claims   *presence.Claims
-	Bots     Bots
+	// Holders names the home's crown holder; nil is Claims alone. The bridge sets a
+	// presence.CrownView, so the holder is the one the hosts name (RT-6.53 step 1, #1059).
+	Holders presence.Holders
+	Bots    Bots
 	// Member says whether an agent is a member of a channel, as the crown
 	// counts it (presence.Snapshot.CrownMember, #597); nil checks no
 	// membership (the claims alone).
@@ -93,7 +96,7 @@ type Mirror struct {
 
 // read says the claims and the memberships were read to their end (#597).
 func (m *Mirror) read() bool {
-	return m.Claims != nil && m.Claims.Read() && (m.MembersRead == nil || m.MembersRead())
+	return m.Claims != nil && m.Claims.Read() && m.holders().Ready() && (m.MembersRead == nil || m.MembersRead())
 }
 
 func (m *Mirror) window() time.Duration {
@@ -160,7 +163,7 @@ func (m *Mirror) Pass(ctx context.Context) int {
 	now := m.Claims.Now()
 	want := map[string]view{}
 	for _, home := range m.Homes.List() {
-		holder := m.Claims.Holder(home, m.Presence, m.window(), m.Member)
+		holder := m.holders().Holder(home, m.Presence, m.window(), m.Member)
 		for _, name := range m.Claims.Claimants(home) {
 			if _, seen := want[name]; seen {
 				continue // one status per bot: the first home that shows it
@@ -320,4 +323,12 @@ func WithHead(head, text string) string {
 		body = strings.TrimRight(string(r[:room]), " ·")
 	}
 	return head + body + tail
+}
+
+// holders is what names the crown holder: Holders, else the claims alone.
+func (m *Mirror) holders() presence.Holders {
+	if m.Holders != nil {
+		return m.Holders
+	}
+	return m.Claims
 }
