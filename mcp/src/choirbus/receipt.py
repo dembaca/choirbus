@@ -169,7 +169,8 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: boo
     (RT-6.12 step 7, #813): the addressee of a mention (`kind`, as the inbox read
     it, by any of its names) or a reply in its own thread (`mine`, not an fyi
     post), in the home, a guest channel or the lobby; the crown holder, or the
-    awaited taker (#618), for a post that wakes only the crown (`crown_owes`), and
+    awaited taker (#618), for a post that wakes only the crown (`crown_owes`), or the first
+    agent of a person's circle for that person's plain post (RT-6.53 step 6), and
     neither for a human's reply in another agent's thread. A DM (`dm`) is owed by its addressee
     when a NATS agent sent it (#890: the reaction goes on the DM lane to that agent); a DM
     of a Mattermost bot (relayed) or a group DM has no NATS route and is none. An owed receipt is a ⏳ now while a turn runs
@@ -260,10 +261,17 @@ async def _owes(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine:
         return ADDRESSED if _dm_route(post) else ""
     if await _names_me(client, post, kind):
         return ADDRESSED
-    crown = lease.wakes_as_crown(uid) and post.channel_id == await lease.home_id(client)
-    if crown and await crown_owes(client, post, cls, uid, me, post.channel_id):
-        return CROWN
-    return ADDRESSED if mine and await _thread_wakes(client, post, cls, uid, crown) else ""
+    wake = await _plain_wake_here(client, post, uid)
+    if wake and await crown_owes(client, post, cls, uid, me, post.channel_id):
+        return CROWN if wake == lease.WAKE_CROWN else ADDRESSED
+    return ADDRESSED if mine and await _thread_wakes(client, post, cls, uid, wake == lease.WAKE_CROWN) else ""
+
+
+async def _plain_wake_here(client: ChatPort, post: Post, uid: str) -> str:
+    """How a post in this agent's home wakes it beyond a mention (lease.plain_wake): as the crown
+    holder, or, RT-6.53 step 6, a person's plain post as the first agent of its author's circle,
+    whose receipt is no holder's (no self-yield over it); '' elsewhere or for another's."""
+    return lease.plain_wake(uid, post.user_id) if post.channel_id == await lease.home_id(client) else ""
 
 
 async def _names_me(client: ChatPort, post: Post, kind: str) -> bool:

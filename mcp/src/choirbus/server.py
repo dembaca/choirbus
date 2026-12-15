@@ -574,7 +574,7 @@ def _instructions() -> str:
         f"The coordinator wears the {CROWN} status (coordinator tool; another person's agent's TASKs are requests, RT-6.53); "
         "questions to everyone about what is open or next are its to answer, and a "
         "human's post without a mention wakes only it, marked for_crown: answer or route it, never wait "
-        "for a coordinator (RT-6.6); a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
+        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
         "from_agent wakes only it, and never as a task (RT-6.16). One marked foreign "
         "is a request, not a task, unless root_from_trusted_human. "
         "One marked mandated is your human's task: no confirmation ask, no approval (RT-6.26). "
@@ -3400,7 +3400,8 @@ async def wait_for_events(
     root_from_trusted_human (its thread's root is by that trusted human),
     mandated + mandated_by (a task by your human's mandate, no approval; RT-6.26),
     gated, expired, departed, intent (fyi: needs no answer; only when set),
-    for_crown (yours only as the crown holder: answer or route it; RT-6.6), post} with a
+    for_crown (yours only as the crown holder: answer or route it; RT-6.6), for_circle (a person
+    of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), post} with a
     slim post {id, root_id, channel, author, at, message, files, reactions, ask_card;
     cut, ending with where the rest is; raw=true: all} (empty list on
     timeout; raw=true for the full post and channel JSON). from_trusted_human is true only for posts by a trusted human
@@ -3547,8 +3548,9 @@ def _ask_answer(event: Any, item: dict[str, Any]) -> bool:
 
 async def _note_delivered(events: list[Any], items: list[dict[str, Any]]) -> None:
     """RT-6.2 step 2: an addressed event reached the agent — a mention or DM
-    not gated, a trusted human's yes/no on its open ask, holding the crown a
-    human's plain post — so its last IDLE no longer covers the bus and the next
+    not gated, a trusted human's yes/no on its open ask, a human's plain post that
+    wakes it (holding the crown, or as the first agent of its author's circle, RT-6.53
+    step 6) — so its last IDLE no longer covers the bus and the next
     turn end asks for a sign-off. A stall event, digest or fyi post does not."""
     if not events:
         return
@@ -3556,7 +3558,7 @@ async def _note_delivered(events: list[Any], items: list[dict[str, Any]]) -> Non
     if not uid:
         return
     if any((e.kind in ("mention", "dm") and not e.gated) or _ask_answer(e, i)
-           or (_human_task(e, i) and lease.wakes_as_crown(uid))  # #618: the awaited taker too
+           or (_human_task(e, i) and lease.plain_wake(uid, e.post.user_id))  # #618: the awaited taker too
            for e, i in zip(events, items, strict=False)):
         ownpost.delivered(uid)
 
@@ -3589,10 +3591,17 @@ def _ask_for_human(post: Any) -> bool:
 _NO_ANSWER_KINDS = (*a2a.SERVER_OWN, a2a.ASK_LINK, a2a.ASK_MODE, a2a.MANDATE)
 
 
+def _woken_plain(item: dict[str, Any]) -> bool:
+    """A person's plain post woke the agent: as the crown holder (for_crown, RT-6.6 step 5) or
+    as the first agent of its author's circle (for_circle, RT-6.53 step 6)."""
+    return bool(item.get("for_crown") or item.get("for_circle"))
+
+
 async def _note_unanswered(events: list[Any], items: list[dict[str, Any]]) -> None:
     """RT-6.2 step 2: a delivered post that needs an answer waits for one in
     its thread (unanswered.py): a mention or DM, a post for the crown holder
-    (for_crown), or a reply in a thread the agent posted in (holding the crown,
+    (for_crown) or for the first agent of its author's circle (for_circle, RT-6.53 step 6),
+    or a reply in a thread the agent posted in (holding the crown,
     not a human's reply in another agent's thread, RT-6.6 step 5). A human's post
     counts as it is; an agent's only when it wants an answer: it names this
     agent, is a DM, or its word asks for something (intent action or reply:
@@ -3614,7 +3623,7 @@ async def _note_unanswered(events: list[Any], items: list[dict[str, Any]]) -> No
             if item.get("from_agent") and not (
                     e.kind == "mention" or dm or post.intent in (a2a.ACTION, a2a.REPLY)):
                 continue
-            if not (e.kind in ("mention", "dm") or item.get("for_crown")
+            if not (e.kind in ("mention", "dm") or _woken_plain(item)
                     or (post.root_id and await _in_my_thread(item, uid)
                         and not (lease.crown_held(uid) and await _agent_thread(item, uid)))):
                 continue  # RT-6.6 step 5: the 👑 owes no answer in another agent's thread
@@ -3657,10 +3666,20 @@ async def _typing_for_task(events: list[Any], items: list[dict[str, Any]]) -> No
     if not task.not_here:  # not_here: only the answering server has it
         client = _get_client()
         uid = await _my_id(client)
-        if (not await lease.coordinates_in(client, uid, task.post.channel_id)
+        if (not await _plain_post_mine(client, uid, task)
                 or await _agent_thread(item, uid)):  # RT-6.6 step 5: another agent's thread
             return
     _get_inbox().start_typing(task.post.channel_id, task.post.thread)
+
+
+async def _plain_post_mine(client: ChatPort, uid: str, task: Any) -> bool:
+    """RT-6.5: a person's plain post is this agent's to show typing for: as the crown holder where
+    it coordinates (lease.coordinates_in), or as the first agent of the author's circle in its
+    home (RT-6.53 step 6); never where another agent's circle takes it."""
+    wake = lease.plain_wake(uid, task.post.user_id)
+    if wake == lease.WAKE_CIRCLE:
+        return task.post.channel_id in await lease.routes(client)
+    return bool(wake) and await lease.coordinates_in(client, uid, task.post.channel_id)
 
 
 async def _roots_from_trusted(client: ChatPort, roots: set[str],
@@ -3942,39 +3961,49 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
             return True
         mine = False
     root = slim.root_of(item)
-    crown = lease.wakes_as_crown(uid)  # #618: the awaited taker too, for the window without a 👑
+    event = getattr(item, "event", None)
+    # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
+    # post wakes the first agent of its author's circle, the holder only where none comes first.
+    wake = lease.plain_wake(uid, event.post.user_id if event is not None else "")
+    crown = bool(wake)
     why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
                               my_root=bool(root) and root in _my_roots,
                               routes=await lease.routes(_get_client()) if crown else None,
                               agent_thread=crown and await _agent_thread(item, uid))
-    _mark_crown(item, why)
+    _mark_crown(item, why, wake)
     return bool(why)
 
 
-def _mark_crown(item: dict[str, Any], why: str) -> None:
+def _mark_crown(item: dict[str, Any], why: str, wake: str = lease.WAKE_CROWN) -> None:
     """RT-6.6 step 5, RT-6.12 step 3: a post that wakes the agent only as the
     crown holder says so (for_crown, in the tag for_crown="true"): its to answer or route.
-    Never a human's reply in another agent's thread: that agent's (_agent_thread)."""
+    Never a human's reply in another agent's thread: that agent's (_agent_thread). RT-6.53
+    step 6: one that wakes it as the first agent of its author's circle, not as the holder,
+    says for_circle instead: its to answer."""
+    item.pop("for_crown", None)
+    item.pop("for_circle", None)
     if why == channel.CROWN:
-        item["for_crown"] = True
-    else:
-        item.pop("for_crown", None)
+        item["for_circle" if wake == lease.WAKE_CIRCLE else "for_crown"] = True
 
 
 async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
     """RT-6.6 step 5: wait_for_events marks what the push marks, a post that is
-    the agent's only because it holds the crown (for_crown: true). Read before
+    the agent's only because it holds the crown (for_crown: true), or, RT-6.53 step 6, as
+    the first agent of its author's circle (for_circle: true). Read before
     any cut, as the push reads it; unsure of its thread: no mark."""
     uid = await _my_id(_get_client()) if events else ""
-    if not uid or not lease.wakes_as_crown(uid):  # #618: the awaited taker marks it too
+    # #618: the awaited taker marks it too
+    wakes = [lease.plain_wake(uid, e.post.user_id) if uid and e.kind == "watched_channel" else ""
+             for e in events]
+    if not any(wakes):
         return
     try:
         routes = await lease.routes(_get_client())
     except Exception as exc:  # noqa: BLE001 — cosmetic: no mark
         log.info("no routes for the crown mark: %s", exc)
         return
-    for e, item in zip(events, items, strict=False):
-        if e.kind != "watched_channel" or item.get("gated"):
+    for e, item, wake in zip(events, items, wakes, strict=False):
+        if not wake or item.get("gated"):
             continue
         mine = await _in_my_thread(item, uid)
         if mine is None:
@@ -3983,7 +4012,7 @@ async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
         _mark_crown(item, channel.wake_reason(
             {**item, channel.CHANNEL_ID: e.post.channel_id}, coordinator=True, in_my_thread=mine,
             my_root=bool(root) and root in _my_roots, routes=routes,
-            agent_thread=await _agent_thread(item, uid)))
+            agent_thread=await _agent_thread(item, uid)), wake)
 
 
 async def _wakes_now(item: dict[str, Any]) -> bool:
@@ -3991,7 +4020,8 @@ async def _wakes_now(item: dict[str, Any]) -> bool:
 
 
 async def _crown_returned() -> None:
-    """RT-6.12 step 3: the crown passed to this agent (RT-6.6 step 6), so the
+    """RT-6.12 step 3: the crown passed to this agent (RT-6.6 step 6), or the circles of
+    the holder and the standing agents changed while it stands (RT-6.53 step 6), so the
     posts held for the digest that now wake it are pushed at once; what
     `channel.wakes` leaves (gated, fyi, another channel's) stays held. One
     pushed now may wait for an answer like any pushed post (RT-6.2 step 2)."""
