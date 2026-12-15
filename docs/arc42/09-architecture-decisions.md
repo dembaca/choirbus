@@ -11452,8 +11452,9 @@ besides what is needed to use the bridge" (post `jh45nb3o77dh3xrcsprp3s75uy`).
    need and read `CB_AGENT_LOBBY` only as the lobby's old name (point 2). Its Homes
    page still shows a home's mirror, from the home record.
 6. **What goes with it in the lab** (after the release, the operator's): the homes
-   `nats-pilot`, `agents-stats` and `agent-playground` are retired and leave every served
-   list; the login service's and the hosts' Mattermost settings are removed.
+   `nats-pilot`, `agents-stats` and `agent-playground` are retired and leave the persons'
+   lists (0.124.0: the members' at once, the owner's when `CB_AUTH_HOMES_RETIRED_TERM` ends;
+   the administrator's views keep them); the login service's and the hosts' Mattermost settings are removed.
 
 **Consequences:**
 

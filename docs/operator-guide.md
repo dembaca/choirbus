@@ -542,7 +542,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    | Setting | Default | What it is |
    |---|---|---|
    | `CB_AUTH_HOMES_PER_PERSON` | `3` | homes one person holds; `0` turns making them off, accepting an offer stays |
-   | `CB_AUTH_HOMES_RETIRED_TERM` | `720h` | how long a retired home still counts against its owner |
+   | `CB_AUTH_HOMES_RETIRED_TERM` | `720h` | how long a retired home still counts against its owner and stays in the owner's list on the Manage page (0.124.0) |
    | `CB_AUTH_HOMES_BRIDGES` | none | the chat products a person may bind a home to (`mattermost`); none: their homes live on NATS |
 
    With `CB_AUTH_CONSOLE_CLIENT_ID` set the admin API takes the console's token on a
@@ -1103,8 +1103,9 @@ steps in this order; each says how to check it.
    - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
      next step (`for_person`).
 8. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
-   on the console's Manage page or with `authd dir retire <home> --yes`. They leave every served
-   list, and the bridge archives their channels. Check `authd dir ls`: none left.
+   on the console's Manage page or with `authd dir retire <home> --yes`. They leave the persons' lists of the Manage page
+   (a member's at once, the owner's once `CB_AUTH_HOMES_RETIRED_TERM` is over, from 0.124.0;
+   before it a retired home stayed there for good), and the bridge archives their channels. Check the Manage page of a member and of the owner (the owner's after the term): none left. `authd dir ls`, the administrator's own list, still names them: a retired home keeps its name for good.
 9. **Offboarding changes.** A person deactivated, made a guest or unbound only in Mattermost is
    no longer refused at the next login. Disable them in Keycloak, or take them out of the member
    group (step 1) or out of the directory's homes; the [emergency

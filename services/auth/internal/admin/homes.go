@@ -262,10 +262,18 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 	}
 	owned, offered := []directory.Channel{}, []directory.Channel{}
 	member := []memberHome{}
+	now := h.cfg.Now()
 	for _, c := range chs {
 		switch {
 		case c.Owner == id.Subject:
-			owned = append(owned, c)
+			// a retired home leaves the owner's list once its term, the time it still counts at
+			// the limit (homesHeld), is over; until then it shows, so the person sees what counts
+			if c.Retired == nil || now.Sub(c.Retired.At) < h.cfg.HomesRetiredTerm {
+				owned = append(owned, c)
+			}
+		case c.Retired != nil:
+			// a retired home is in no other person's list (ADR-032 point 6): its offer cannot be
+			// accepted and a membership of it cannot be removed any more (members.go)
 		case c.Offer != nil && c.Offer.To == id.Subject:
 			offered = append(offered, c)
 		case slices.Contains(c.Members, id.Subject):
