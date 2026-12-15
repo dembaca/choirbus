@@ -1,8 +1,8 @@
 """Signed objects of ADR-024 and ADR-022: the canonical bytes, the strict reader and the checks
 of the signatures a host makes on them (RT-6.52).
 
-Nothing calls this module yet (#817, slice 1): it is the foundation the pin store and the
-checks at the host build on. It holds
+The foundation of the pin store (`trust.py`), the checks at the host (`pinning.py`) and the
+console's twin of the encoding (`console/web/src/trust/`; #817). It holds
 
 - the **encoding** (ADR-022 point 3): canonical JSON by the ask card v2's rules
   (`natsbus.ask_card_bytes_v2`: sorted keys, no spaces, UTF-8 not escaped, no NaN) plus four
@@ -11,7 +11,7 @@ checks at the host build on. It holds
   everything that does not re-encode to exactly them;
 - the **kinds** of ADR-024 (`owner-key`, `invitation`, `acceptance`, `key-added`,
   `key-removed`, `renewal`, `removal`, `withdrawal`): their keys and types. What a host does
-  with them (who may sign which, the 90 days, the pins) is the next slice's;
+  with them (who may sign which, the 90 days, the pins) is `pinning.py`'s;
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
   EdDSA, RS256) against a public key the host pinned, the code key's Ed25519 signature, the
   owner-key's MAC, the time window by the host's own clock;
