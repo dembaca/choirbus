@@ -445,6 +445,11 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     const card409 = await sendAnswer(spyApi(async () => {
       throw new AnswerRefused("card", 409) }).api, ask, ["go", "no-go"], 0)
     expect(card409).toEqual({ kind: "refused", login: null, text: REFUSED.card })
+    // #1088: the bus refused it within the login's window: no login link, answer in the chat
+    const noRight = await sendAnswer(spyApi(async () => {
+      throw new AnswerRefused("no_right", 403) }).api, ask, ["go", "no-go"], 0)
+    expect(noRight).toEqual({ kind: "refused", login: null, text: REFUSED.no_right })
+    expect(REFUSED.no_right).toContain("in the chat")
   })
 
   it("a 401 says the session ended; a network failure says it may not have gone", async () => {

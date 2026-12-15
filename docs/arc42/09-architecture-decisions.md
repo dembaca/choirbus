@@ -5453,7 +5453,10 @@ longer read-only.
   ask filed in the home the agent's attestation states (`outside_home` otherwise): the
   login service grants a person's answer only there, through the trust index, so an ask
   in the lobby or a guest channel got buttons whose answer NATS refused, shown as a stale
-  login (the lab of 2026-12-15).
+  login (the lab of 2026-12-15). Since 0.124.0, too, a publish NATS refuses within the
+  login's window is 403 `no_right` ("answer it in the chat", no login link), not
+  `login_stale`: no login gives a right the credential lacks in that home, a halted or
+  retired one for instance (#1088).
 - **What is not here:** a remark from the
   thread drawer (open question 3: a later PR), and the bridge's note "answered in
   the console by <name>" under the ask's Mattermost copy (open question 2, yes),

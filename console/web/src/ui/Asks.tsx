@@ -563,6 +563,7 @@ export const REFUSED: Record<string, string> = {
   agent_release: "The asking agent's release does not take answers from the console: answer in Mattermost.",
   expired: "Older than 24 hours: an answer approves nothing.",
   unknown: "This ask is no longer open for you.",
+  no_right: "The bus refused this answer here: your login gives no answer right in this ask's home (a halted home, or one outside the agent's own). Answer it in the chat.",
   rate: "Too many answers in a short time: wait a few seconds and try again.",
   unavailable: "The console has no connection to the bus right now: nothing was sent.",
   cross_site: "Refused as a request from another site: nothing was sent.",
