@@ -1,5 +1,6 @@
 {{- $c := dict "root" . "component" "bridge" -}}
 {{- $b := .Values.bridge -}}
+{{- $bp := default dict $b.probes -}}
 {{- $name := include "choirbus.name" $c -}}
 {{- $files := list
       (dict "file" "nats.seed" "ref" $b.secrets.natsSeed "env" "CB_BRIDGE_NATS_SEED_FILE")
@@ -107,16 +108,16 @@ spec:
             - {name: http, containerPort: 8095}
           # No liveness probe by default: the bridge's /healthz answers 503 while any one home is
           # stuck, and a restart would not mend it. bridge.probes.liveness opts in (same path).
-          {{- if $b.probes.liveness }}
+          {{- if $bp.liveness }}
           livenessProbe:
-            httpGet: {path: {{ default "/healthz" $b.probes.liveness.path }}, port: http}
-            {{- with (include "choirbus.probeTimings" (dict "set" $b.probes.liveness "path" "bridge.probes.liveness")) }}
+            httpGet: {path: {{ default "/healthz" $bp.liveness.path }}, port: http}
+            {{- with (include "choirbus.probeTimings" (dict "set" $bp.liveness "path" "bridge.probes.liveness" "allowPath" true)) }}
             {{- . | nindent 12 }}
             {{- end }}
           {{- end }}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
-            {{- with (include "choirbus.probeTimings" (dict "set" $b.probes.readiness "path" "bridge.probes.readiness")) }}
+            {{- with (include "choirbus.probeTimings" (dict "set" $bp.readiness "path" "bridge.probes.readiness")) }}
             {{- . | nindent 12 }}
             {{- end }}
           resources: {{- toYaml $b.resources | nindent 12 }}

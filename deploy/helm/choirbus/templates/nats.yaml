@@ -1,6 +1,8 @@
 {{- if .Values.nats.bundled }}
 {{- $c := dict "root" . "component" "nats" -}}
 {{- $n := .Values.nats -}}
+{{- $np := default dict $n.probes -}}
+{{- if $np.liveness }}{{ fail "nats.probes.liveness: NATS has only a readiness probe (nats.probes.readiness)" }}{{ end -}}
 {{- $name := include "choirbus.name" $c -}}
 {{- $reloader := "" -}}
 {{- if $n.reloader.enabled -}}
@@ -77,7 +79,7 @@ spec:
             - {name: nats, containerPort: 4222}
           readinessProbe:
             tcpSocket: {port: nats}
-            {{- with (include "choirbus.probeTimings" (dict "set" $n.probes.readiness "path" "nats.probes.readiness")) }}
+            {{- with (include "choirbus.probeTimings" (dict "set" $np.readiness "path" "nats.probes.readiness")) }}
             {{- . | nindent 12 }}
             {{- end }}
           resources: {{- toYaml $n.resources | nindent 12 }}

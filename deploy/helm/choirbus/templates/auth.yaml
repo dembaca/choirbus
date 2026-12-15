@@ -1,5 +1,6 @@
 {{- $c := dict "root" . "component" "auth" -}}
 {{- $a := .Values.auth -}}
+{{- $ap := default dict $a.probes -}}
 {{- $name := include "choirbus.name" $c -}}
 {{- $files := list
       (dict "file" "nats.seed" "ref" $a.secrets.natsSeed "env" "CB_AUTH_NATS_SEED_FILE")
@@ -116,12 +117,12 @@ spec:
             {{- end }}
           livenessProbe:
             httpGet: {path: /healthz, port: http}
-            {{- with (include "choirbus.probeTimings" (dict "set" $a.probes.liveness "path" "auth.probes.liveness")) }}
+            {{- with (include "choirbus.probeTimings" (dict "set" $ap.liveness "path" "auth.probes.liveness")) }}
             {{- . | nindent 12 }}
             {{- end }}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
-            {{- with (include "choirbus.probeTimings" (dict "set" $a.probes.readiness "path" "auth.probes.readiness")) }}
+            {{- with (include "choirbus.probeTimings" (dict "set" $ap.readiness "path" "auth.probes.readiness")) }}
             {{- . | nindent 12 }}
             {{- end }}
           resources: {{- toYaml $a.resources | nindent 12 }}

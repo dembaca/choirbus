@@ -987,3 +987,33 @@ def test_the_bridge_console_url_can_be_left_empty():
 def test_the_console_needs_no_ca_secret_and_extra_env_still_refuses_the_file():
     assert "CB_CONSOLE_NATS_CA_FILE" not in env_of(render(*EXTRA_CONSOLE), "console")
     assert "set by the chart" in fails(*EXTRA_CONSOLE, "--set", "console.extraEnv.CB_CONSOLE_NATS_CA_FILE=/x")
+
+
+def container(docs: list[dict], component: str) -> dict:
+    return of_kind(docs, "Deployment" if component != "nats" else "StatefulSet", component)["spec"]["template"]["spec"]["containers"][0]
+
+
+def test_probe_path_is_only_for_the_bridge_liveness():
+    for comp in ("auth", "console", "bridge"):
+        assert "is not a probe setting" in fails(*EXTRA_CONSOLE, "--set", f"{comp}.probes.readiness.path=/x")
+    assert "is not a probe setting" in fails("--set", "auth.probes.liveness.path=/x")
+    assert "is not a probe setting" in fails(*EXTRA_CONSOLE, "--set", "console.probes.liveness.path=/x")
+    assert "is not a probe setting" in fails("--set", "nats.probes.readiness.path=/x")
+    live = container(render("--set", "bridge.probes.liveness.path=/livez"), "bridge")["livenessProbe"]
+    assert live["httpGet"]["path"] == "/livez"
+
+
+def test_nats_has_no_liveness_probe_to_set():
+    assert "nats.probes.liveness" in fails("--set", "nats.probes.liveness.periodSeconds=5")
+
+
+@pytest.mark.parametrize("comp", ["auth", "bridge", "console", "nats"])
+def test_null_probes_render_like_empty(comp):
+    assert render(*EXTRA_CONSOLE, "--set", f"{comp}.probes=null") == render(*EXTRA_CONSOLE)
+
+
+def test_probe_timings_must_be_numbers():
+    assert "must be a number" in fails("--set-string", "auth.probes.readiness.periodSeconds=10")
+    assert "must be a number" in fails("--set", "bridge.probes.readiness.timeoutSeconds=true")
+    probe = container(render("--set", "auth.probes.readiness.periodSeconds=10"), "auth")["readinessProbe"]
+    assert probe["periodSeconds"] == 10

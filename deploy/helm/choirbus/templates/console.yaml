@@ -1,6 +1,7 @@
 {{- if .Values.console.enabled }}
 {{- $c := dict "root" . "component" "console" -}}
 {{- $k := .Values.console -}}
+{{- $kp := default dict $k.probes -}}
 {{- $name := include "choirbus.name" $c -}}
 {{- $metricsOn := or $k.metrics.seed $k.metrics.token -}}
 {{- if and $metricsOn (not .Values.nats.keys.metricsUser) .Values.nats.bundled -}}
@@ -136,12 +137,12 @@ spec:
           # must not put the console into a restart loop.
           livenessProbe:
             httpGet: {path: /livez, port: http}
-            {{- with (include "choirbus.probeTimings" (dict "set" $k.probes.liveness "path" "console.probes.liveness")) }}
+            {{- with (include "choirbus.probeTimings" (dict "set" $kp.liveness "path" "console.probes.liveness")) }}
             {{- . | nindent 12 }}
             {{- end }}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
-            {{- with (include "choirbus.probeTimings" (dict "set" $k.probes.readiness "path" "console.probes.readiness")) }}
+            {{- with (include "choirbus.probeTimings" (dict "set" $kp.readiness "path" "console.probes.readiness")) }}
             {{- . | nindent 12 }}
             {{- end }}
           resources: {{- toYaml $k.resources | nindent 12 }}
