@@ -3,8 +3,8 @@
 // bytes), the two kinds a person registers a key with (`key-added`, and the login service's own
 // `first-key`), the envelope that carries them and a passkey's assertion over their bytes. It is the
 // Go twin of mcp/src/choirbus/signedobj.py and pinning.py, held to it by the shared vectors
-// (tests/vectors/signed-approval.json, signedobj_test.go): the same bytes are accepted or refused
-// with the same rule word. Nothing here reads a clock or a store.
+// (tests/vectors/signed-approval.json, signedobj_test.go): every vector gets the same verdict and rule
+// word; at the edges the vectors do not cover this reader is stricter (RT-6.55 step 4). Nothing here reads a clock or a store.
 package signedobj
 
 import (

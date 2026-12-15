@@ -252,14 +252,19 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 		}
 		s.Callout.Console.Metrics = on
 	}
-	if c := s.Callout.Console.ClientID; c != "" && (c == s.Token.ClientID || c == s.Token.Audience) {
-		return Settings{}, true, fmt.Errorf("%w: CB_AUTH_CONSOLE_CLIENT_ID must differ from the bus's client and audience", ErrConfig)
-	}
-	if err := consoleRelying(get, &s); err != nil {
+	if err := checkConsole(get, &s); err != nil {
 		return Settings{}, true, err
 	}
 	s.Callout = s.Callout.WithDefaults()
 	return s, true, nil
+}
+
+// checkConsole holds the console's client apart from the bus's and reads its relying party.
+func checkConsole(get func(string) string, s *Settings) error {
+	if c := s.Callout.Console.ClientID; c != "" && (c == s.Token.ClientID || c == s.Token.Audience) {
+		return fmt.Errorf("%w: CB_AUTH_CONSOLE_CLIENT_ID must differ from the bus's client and audience", ErrConfig)
+	}
+	return consoleRelying(get, s)
 }
 
 // consoleRelying reads the relying party id and origin a person's first passkey is made for

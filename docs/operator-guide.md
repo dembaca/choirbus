@@ -1144,7 +1144,7 @@ also makes the stream `KEYS` and one consumer per agent (`<agent>_keys`).
    ([`services/auth/nats-server.example.conf`](../services/auth/nats-server.example.conf); `presence`
    is the example's prefix: use your own, the records' subject is that prefix with `_keys` after
    it). No agent, console login or bridge user gets them.
-2. **Set the relying party** (`CB_AUTH_CONSOLE_RP_ID` and `CB_AUTH_CONSOLE_ORIGIN`, the Helm chart's `auth.consoleRpId` and `auth.consoleOrigin`): the host name the console is served from, and its origin. A first key is made for exactly this pair; a person cannot name another. Unset, registering a key answers 503 and everything else goes on. Set them to what the console's page asks the browser for, as the id and origin cannot change for a key later (a list made for another pair refuses a first key).
+2. **Set the relying party** (`CB_AUTH_CONSOLE_RP_ID` and `CB_AUTH_CONSOLE_ORIGIN`, the Helm chart's `auth.consoleRpId` and `auth.consoleOrigin`): the host name the console is served from, and its origin. A first key is made for exactly this pair; a person cannot name another. Unset, registering a key answers 503 and everything else goes on. Set them to what the console's page asks the browser for, as a key is bound to them: after a change, people re-register their keys (a list with no live key takes the new pair; a host that remembers the old pair counts the new record as nothing).
 3. **Without the rights** the logins go on: the service logs that the key list records are off, writes
    none and makes the stream once a reload grants the rights; a registered key is kept
    in the directory all the same and its record follows once the stream is there.

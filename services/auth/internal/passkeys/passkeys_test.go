@@ -113,7 +113,6 @@ func TestAFirstKeyIsRefusedWhere(t *testing.T) {
 		"too old":           {empty, firstKey(t, k, anchor, now.Unix()-700), 400, "stale"},
 		"in the future":     {empty, firstKey(t, k, anchor, now.Unix()+3600), 400, "iat-future"},
 		"keys already held": {directory.PersonKeys{Sub: "sub-ann", RPID: rp, Origin: origin, Keys: []directory.PersonKey{{CredentialID: "x", Alg: "ES256", PublicKey: "y", Label: "l"}}}, firstKey(t, k, anchor, now.Unix()), 409, "has-keys"},
-		"another origin":    {directory.PersonKeys{Sub: "sub-ann", RPID: rp, Origin: "https://other.example.org"}, firstKey(t, k, anchor, now.Unix()), 409, "relying-party"},
 		"a removed id":      {directory.PersonKeys{Sub: "sub-ann", Removed: []directory.RemovedKey{{CredentialID: k.CredID(), At: 1}}}, firstKey(t, k, anchor, now.Unix()), 409, "removed"},
 		"not an envelope":   {empty, "AAAA", 400, "json"},
 		"not base64url":     {empty, "AA==", 400, "base64url"},
@@ -246,5 +245,16 @@ func TestARelyingPartyIsAWebOrigin(t *testing.T) {
 		if err := checkRelyingParty(bad[0], bad[1]); err == nil {
 			t.Errorf("%v accepted", bad)
 		}
+	}
+}
+
+// A list with no live key takes the operator's pair as it stands now: a console that moved to
+// another domain does not lock out a person who removed every key.
+func TestAFirstKeyAfterTheLastWasRemovedTakesTheOperatorsPairOfNow(t *testing.T) {
+	old := directory.PersonKeys{Sub: "sub-ann", RPID: "old.example.org", Origin: "https://old.example.org"}
+	k := sigtest.New(t, "ES256")
+	list, err := Register(Relying{rp, origin}, old, anchor, firstKey(t, k, anchor, now.Unix()), now)
+	if err != nil || list.RPID != rp || list.Origin != origin || len(list.Keys) != 1 {
+		t.Fatalf("%+v %v", list, err)
 	}
 }

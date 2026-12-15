@@ -112,9 +112,6 @@ func registerFirst(rely Relying, cur directory.PersonKeys, anchor string, env si
 	if rp != rely.RPID || origin != rely.Origin {
 		return cur, refuse(http.StatusBadRequest, "relying-party", "the keys of this service are made for %s at %s", rely.RPID, rely.Origin)
 	}
-	if (cur.RPID != "" || cur.Origin != "") && (cur.RPID != rp || cur.Origin != origin) {
-		return cur, conflict("relying-party", "your keys were made for %s at %s", cur.RPID, cur.Origin)
-	}
 	key, err := newKey(cur, o, now)
 	if err != nil {
 		return cur, err
