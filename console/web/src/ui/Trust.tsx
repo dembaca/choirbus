@@ -104,11 +104,24 @@ export function TrustPanel({ api, me, cards, homes }: {
       {anchor === "" && <p className="homes-note">Your login's anchor is not known yet: these actions wait for it.</p>}
       {yourKeys && <YourKeys api={api} anchor={anchor} {...(me.freshLogin ? { freshLogin: me.freshLogin } : {})} />}
       {yourKeys && legacy.length > 0 && <p className="homes-note">For the homes {legacy.join(", ")} (no agent of yours runs {KEYS_FROM} there) the steps below still send your key to the host's carrier.</p>}
-      {anchor !== "" && !yourKeys && ready.length === 0
-        ? <p className="homes-note">No agent of yours runs {TRUST_FROM} or later yet: only hosts of that release read your key.</p>
-        : anchor !== "" && legacy.length > 0 && <><OwnerKeyStep api={api} homes={legacy} anchor={anchor} /><KeysStep api={api} homes={legacy} anchor={anchor} /><LostKeyStep api={api} homes={legacy} anchor={anchor} /></>}
-      {anchor !== "" && !operator && ready.length > 0 && <p className="homes-note">Choose a home in which an agent of yours runs {TRUST_FROM} or later: the bus refuses any other.</p>}
+      <HostSteps api={api} anchor={anchor} ready={ready} legacy={legacy} yourKeys={yourKeys} operator={operator} />
       {ready.length > 0 && old.length > 0 && <p className="homes-note">Not offered for {old.join(", ")}: no agent of yours there runs {TRUST_FROM} or later.</p>}
+    </>
+  )
+}
+
+/** The earlier steps (the owner-key, another device, a lost key) for the homes whose hosts read only the carrier. */
+function HostSteps({ api, anchor, ready, legacy, yourKeys, operator }: {
+  api: ConsoleApi; anchor: string; ready: string[]; legacy: string[]; yourKeys: boolean; operator: boolean
+}) {
+  if (anchor === "") return null
+  if (ready.length === 0) {
+    return yourKeys ? null : <p className="homes-note">No agent of yours runs {TRUST_FROM} or later yet: only hosts of that release read your key.</p>
+  }
+  return (
+    <>
+      {legacy.length > 0 && <><OwnerKeyStep api={api} homes={legacy} anchor={anchor} /><KeysStep api={api} homes={legacy} anchor={anchor} /><LostKeyStep api={api} homes={legacy} anchor={anchor} /></>}
+      {!operator && <p className="homes-note">Choose a home in which an agent of yours runs {TRUST_FROM} or later: the bus refuses any other.</p>}
     </>
   )
 }
