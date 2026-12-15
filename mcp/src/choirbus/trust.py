@@ -300,8 +300,9 @@ def trusted(now: float | None = None) -> dict[str, str]:
 # comes from names there, and only the person at the host's terminal can pin.
 UNPINNED_WARNING = ("this host pins nobody: who is trusted still comes from names (CB_TRUSTED_HUMANS, "
                     "the login service), which an administrator who rebinds a chat account can change. "
-                    "Your human pins their passkey with `choirbus-trust init` in their own shell on the "
-                    "host, never you (ADR-024 point 3)")
+                    "Your human registers their passkey in the console's \"Your keys\" page: once the login "
+                    "service lists a key, this host is pinned to it without a command here, and only that "
+                    "key's owner counts then (RT-6.55, ADR-024 point 3); never you")
 
 
 def info(now: float | None = None) -> dict[str, Any]:
@@ -320,7 +321,7 @@ def info(now: float | None = None) -> dict[str, Any]:
             out["ignored"] = (f"{st.ignored} pin(s) of other persons from before 0.123.0 are in the file and "
                               "trust nobody: inviting other persons is gone (ADR-024)")
     if st.problem:
-        out["problem"] = f"{st.problem}: nobody is trusted on this host until `choirbus-trust` is run"
+        out["problem"] = f"{st.problem}: nobody is trusted on this host until the owner's keys are read from the console (RT-6.55)"
     if st.hidden:
         out["hidden"] = ("the settings directory is not visible here, so whether this host pins cannot be "
                          "told: grant ~/.config/choirbus read-only (providers.paths.ro)")

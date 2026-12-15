@@ -323,12 +323,12 @@ def test_bus_info_shows_the_pins_on_a_host_that_pins(folder: Path) -> None:
     assert "warning" not in line["trust"]
 
 
-def test_bus_info_warns_on_a_host_without_a_pin_and_names_init(folder: Path) -> None:
+def test_bus_info_warns_on_a_host_without_a_pin_and_names_the_keys_page(folder: Path) -> None:
     """RT-6.52 step 1, ADR-024 point 9: an unpinned host says so in bus_info, names
     `choirbus-trust init` for the human, and tells the agent never to run it."""
     line = server._trust_line()["trust"]
     assert line["pinned"] is False
-    assert "pins nobody" in line["warning"] and "`choirbus-trust init`" in line["warning"]
+    assert "pins nobody" in line["warning"] and "Your keys" in line["warning"] and "choirbus-trust" not in line["warning"]
     assert "never you" in line["warning"]
     assert trust.note() == ""  # the session's start line stays as it was: bus_info says it
 
