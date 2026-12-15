@@ -17,6 +17,10 @@ before 0.5.0 are described in the git history.
 
 - **The Helm chart takes the probe timings, the sizes of its emptyDirs, the init containers' resources and two env settings as values (#1100):** `probes.liveness` and `probes.readiness` (initialDelaySeconds, periodSeconds, timeoutSeconds, failureThreshold, successThreshold) in `auth`, `bridge`, `console` and `nats` (readiness); `bridge.probes.liveness` adds the bridge's liveness probe, which is off unless set, since its `/healthz` answers 503 while one home is stuck and a restart would not mend that; `secretMounts.initResources`, `secretMounts.sizeLimit`, `console.tmpSizeLimit` and `nats.runSizeLimit`; `bridge.deriveConsoleUrl: false` leaves `CB_BRIDGE_CONSOLE_URL` unset; and the console needs no CA Secret for NATS (system roots). A render without them is the one before. The operator guide's chapter 13 says that the login service's health port 8080 needs a network rule beside 8443 and that the move to the chart's selectors deletes and recreates the three Deployments.
 
+### Fixed
+
+- **The bridge notes a signed console answer too (RT-6.42 step 14):** a console answer that carries a `proof` (a signed approval's envelope, ADR-022 point 4), in a body of up to 8 KiB, was refused as an unknown key over 1024 bytes, so Mattermost showed no note for any signed answer. The bridge takes `proof` when it is a base64url string, checks no signature and writes none of it to Mattermost: the note names the choice as before. Any other key stays a refusal; a body without `proof` stays at 1024 bytes.
+
 ## 0.124.0
 
 ### Added

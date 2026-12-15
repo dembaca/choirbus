@@ -16,6 +16,7 @@ package mirror
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,9 +34,14 @@ import (
 )
 
 const (
-	// MaxAnswer is a console answer's largest body, the person's payload
-	// limit (the login service's callout.MaxAnswer).
+	// MaxAnswer is a console answer's largest body without a `proof`, the
+	// person's payload limit (the login service's callout.MaxAnswer).
 	MaxAnswer = 1024
+	// MaxProofAnswer is a console answer's largest body with a `proof`, a
+	// signed approval's envelope (ADR-022 point 4): the person's raised
+	// payload limit (the login service's MaxPersonPayload, the MCP server's
+	// ANSWER_PROOF_MAX).
+	MaxProofAnswer = 8 * 1024
 	// AnswerLookupWait bounds how long one console answer waits for its
 	// person's name (the account records read, the username read): after it
 	// the note goes out naming the anchor, so the home's mirror never waits
@@ -140,7 +146,10 @@ type NoteCheck interface {
 }
 
 var (
-	answerKeys    = map[string]bool{"v": true, "kind": true, "ask": true, "choice": true, "card": true, "name": true}
+	answerKeys = map[string]bool{"v": true, "kind": true, "ask": true, "choice": true, "card": true, "name": true}
+	// proofKey is the one key a console answer may carry beyond answerKeys.
+	proofKey      = "proof"
+	proofRE       = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	answerChoices = map[string]bool{"go": true, "no": true, "A": true, "B": true, "C": true, "D": true}
 	askSeqRE      = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
 	cardRE        = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -153,14 +162,20 @@ var (
 
 // DecodeAnswer reads a console answer's body and takes every body the MCP
 // server's decoder takes (natsbus.decode_console_answer; the shared cases in
-// tests/vectors/console-answer.json): format v1 (`v` the integer 1), at most
-// MaxAnswer bytes of UTF-8, exactly the six keys, none twice, `ask` an integer
+// tests/vectors/console-answer.json): format v1 (`v` the integer 1), UTF-8,
+// the six keys and an optional `proof` (below), none twice, no other, `ask` an integer
 // sequence of at most 18 digits, `choice` one of go, no, A to D, `card` 64
 // lower-case hex. `name` is not checked: it is never shown, and a body the
 // server refuses only for it makes a note too many, never one too few. The
 // reason is fixed text, never the body's.
+//
+// From 0.125.0 a signed answer carries a seventh key, `proof` (ADR-022 point
+// 4, #1113): a base64url string, the body then at most MaxProofAnswer bytes.
+// The bridge checks its form and nothing else: the asking agent's host checks
+// the signature, the note names the choice alone, and a body whose proof the
+// host refuses makes a note too many, never one too few.
 func DecodeAnswer(data []byte) (ConsoleAnswer, string) {
-	if len(data) > MaxAnswer {
+	if len(data) > MaxProofAnswer {
 		return ConsoleAnswer{}, "answer too big"
 	}
 	if !utf8.Valid(data) {
@@ -168,6 +183,9 @@ func DecodeAnswer(data []byte) (ConsoleAnswer, string) {
 	}
 	fields, reason := answerFields(data)
 	if reason != "" {
+		return ConsoleAnswer{}, reason
+	}
+	if reason := answerProof(fields, len(data)); reason != "" {
 		return ConsoleAnswer{}, reason
 	}
 	if string(fields["v"]) != "1" {
@@ -190,8 +208,30 @@ func DecodeAnswer(data []byte) (ConsoleAnswer, string) {
 	return ConsoleAnswer{Ask: ask, Choice: choice}, ""
 }
 
-// answerFields splits one JSON object into its six keys' raw values, refusing
-// an unknown, a duplicate or a missing key and anything after the object.
+// answerProof checks a console answer's `proof`, if any, and its body's size:
+// without one (or with a JSON null) at most MaxAnswer bytes; with one a base64url string, whose
+// bytes are not kept.
+func answerProof(fields map[string]json.RawMessage, size int) string {
+	raw, ok := fields[proofKey]
+	if !ok || string(raw) == "null" { // a null proof is none, as the MCP server's decoder pops it
+		if size > MaxAnswer {
+			return "answer too big"
+		}
+		return ""
+	}
+	var proof string
+	if json.Unmarshal(raw, &proof) != nil || !proofRE.MatchString(proof) {
+		return "proof is not base64url"
+	}
+	if _, err := base64.RawURLEncoding.DecodeString(proof); err != nil {
+		return "proof is not base64url"
+	}
+	return ""
+}
+
+// answerFields splits one JSON object into its six keys' raw values and an
+// optional `proof`, refusing an unknown, a duplicate or a missing key and
+// anything after the object.
 func answerFields(data []byte) (map[string]json.RawMessage, string) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -205,7 +245,7 @@ func answerFields(data []byte) (map[string]json.RawMessage, string) {
 		if err != nil || !ok {
 			return nil, "not a JSON object"
 		}
-		if !answerKeys[key] {
+		if !answerKeys[key] && key != proofKey {
 			return nil, "not exactly the fields of its kind"
 		}
 		if _, dup := fields[key]; dup {
@@ -223,8 +263,10 @@ func answerFields(data []byte) (map[string]json.RawMessage, string) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, "not a JSON object"
 	}
-	if len(fields) != len(answerKeys) {
-		return nil, "not exactly the fields of its kind"
+	for key := range answerKeys {
+		if _, ok := fields[key]; !ok {
+			return nil, "not exactly the fields of its kind"
+		}
 	}
 	return fields, ""
 }

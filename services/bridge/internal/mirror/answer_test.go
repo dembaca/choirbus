@@ -850,3 +850,66 @@ func TestTheNoteNamesTheChosenAnswersTextFromTheAsksCopy(t *testing.T) {
 		t.Fatalf("the second note: %+v", sink.posts)
 	}
 }
+
+func proofBody(ask int, choice, proof string) []byte {
+	return []byte(fmt.Sprintf(`{"v":1,"kind":"answer","ask":%d,"choice":%q,"card":%q,"name":"Mallory","proof":%q}`,
+		ask, choice, answerCard, proof))
+}
+
+// From 0.125.0 (ADR-022 point 4, #1113): a signed answer carries `proof`, a signed approval's
+// envelope (ADR-022 point 4), in a body of up to MaxProofAnswer bytes. The
+// bridge takes it by its form, checks no signature, and notes the choice alone:
+// the proof never reaches Mattermost.
+func TestASignedConsoleAnswerIsNotedWithoutItsProof(t *testing.T) {
+	proof := strings.Repeat("QUJD", 1500) + "_-x" // 6003 characters of base64url, unpadded
+	body := proofBody(7, "go", proof)
+	if len(body) <= MaxAnswer || len(body) > MaxProofAnswer {
+		t.Fatalf("the body is %d bytes", len(body))
+	}
+	if a, reason := DecodeAnswer(body); reason != "" || a.Ask != 7 || a.Choice != "go" {
+		t.Fatalf("refused: %q %+v", reason, a)
+	}
+	// a null proof is none, as the MCP server's decoder takes it: within 1 KiB; non-zero
+	// trailing bits are taken, as Python's urlsafe_b64decode takes them
+	for _, ok := range [][]byte{[]byte(strings.Replace(string(proofBody(7, "go", "x")), `"x"`, `null`, 1)), proofBody(7, "go", "AB")} {
+		if _, reason := DecodeAnswer(ok); reason != "" {
+			t.Fatalf("%s refused: %s", ok, reason)
+		}
+	}
+	m, sink, _, _ := answerMirror(t)
+	consoleAnswer(t, m, "alice~k", 9, body)
+	if len(sink.posts) != 1 || sink.posts[0].text != "answered in the console by @alice: go at 2026-12-05 13:03:07 UTC" {
+		t.Fatalf("the note: %+v", sink.posts)
+	}
+	if strings.Contains(fmt.Sprint(sink.posts), "QUJD") {
+		t.Fatalf("the proof reached Mattermost: %+v", sink.posts)
+	}
+}
+
+func TestAConsoleAnswerOfAWrongProofOrSizeIsRefused(t *testing.T) {
+	big := strings.Repeat("A", MaxProofAnswer)
+	for why, body := range map[string][]byte{
+		"over the raised limit":     proofBody(7, "go", big),
+		"without proof, over 1 KiB": []byte(strings.Replace(string(answerBody(7, "go")), `"Mallory"`, `"`+strings.Repeat("M", MaxAnswer)+`"`, 1)),
+		"proof not a string":        []byte(strings.Replace(string(proofBody(7, "go", "x")), `"proof":"x"`, `"proof":7`, 1)),
+		"proof empty":               proofBody(7, "go", ""),
+		"proof padded":              proofBody(7, "go", "QUI="),
+		"proof standard base64":     proofBody(7, "go", "QU+/"),
+		"proof of a bad length":     proofBody(7, "go", "QUJDR"),
+		"null proof over 1 KiB": []byte(strings.NewReplacer(`"x"`, `null`, `"Mallory"`, `"`+strings.Repeat("M", MaxAnswer)+`"`).
+			Replace(string(proofBody(7, "go", "x")))),
+		"proof twice":               []byte(strings.Replace(string(proofBody(7, "go", "QUJD")), `}`, `,"proof":"QUJD"}`, 1)),
+		"an unknown key with proof": []byte(strings.Replace(string(proofBody(7, "go", "QUJD")), `}`, `,"sig":"QUJD"}`, 1)),
+		"proof but no card":         []byte(strings.Replace(string(proofBody(7, "go", "QUJD")), `"card":"`+answerCard+`",`, ``, 1)),
+	} {
+		if _, reason := DecodeAnswer(body); reason == "" {
+			t.Errorf("%s: taken", why)
+			continue
+		}
+		m, sink, st, _ := answerMirror(t)
+		consoleAnswer(t, m, "alice~k", 9, body)
+		if len(sink.posts) != 0 || st.pos != 9 {
+			t.Errorf("%s: %d notes, position %d", why, len(sink.posts), st.pos)
+		}
+	}
+}
