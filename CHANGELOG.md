@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Fixed
+
+- **Another person's record no longer sets a home's follow aside (RT-6.54 step 3, #1066):** a host suspends a home when a record at least as new as the one it holds cannot be judged there (the signing key not pinned yet, or the pins unusable), and those refusals come before any signature check. So a well-formed record with any `signer_key` did it, and a person with an agent of their own in the same home can publish on the trust carrier, under their own anchor. The host now reads the subject the record came on, whose last token the NATS server holds to the publisher's anchor: only a record on the owner's own subject, naming the owner as signer, suspends; any other is refused and logged, and the record held stays in force. With the pins unusable the owner is the signer of the record held, and with none held nothing is suspended. No agent and not the bridge could publish there before either.
+
 ### Added
 
 - **The chart takes a pod's cluster-specific settings as values, so a lab moves onto it with values only (ADR-033, the operator guide's chapter 13):** each of `auth`, `bridge` and `console` takes `podLabels`, `podAnnotations`, `hostAliases`, `dnsConfig`, `affinity`, `nodeSelector`, `tolerations`, `uid`, `strategy`, `extraContainers`, `extraVolumes` and `extraVolumeMounts`, and the console `metrics.listenAddr` (the port stays 8748). All are empty by default and the render without them is unchanged (a test checks that none of them shows up; the release's render before and after was compared once by hand); a label or annotation the chart sets cannot be replaced, so the selector never moves. Only the console takes a `strategy`: the login service and the bridge stay `Recreate` and a `strategy` there stops the render. The image of an `extraContainers` entry must be pinned by digest. The chapter says what each is for, that an old Deployment's selector cannot be adopted (the old Deployments are replaced), how a policy of your own binds to the pods and how a Gateway API route replaces the Ingress.
