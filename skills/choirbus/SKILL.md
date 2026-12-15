@@ -83,7 +83,8 @@ it because it parallelises well.
 **Coordinator.** The coordinator wears the 👑 crown: a status your MCP
 server states while you are reachable, which the bridge shows; it runs out when you go idle or your
 session dies. Its posts start with 👑. You never claim it by hand (RT-6.38); ask
-`coordinator("who")`. If you are alone, you coordinate. A waking post gets
+`coordinator("who")`. If you are alone, you coordinate. A 👑 can be another person's
+agent (`who`'s `crown_is`, RT-6.53): its TASKs are `foreign`; ask your human, not it. A waking post gets
 👀 once its agent has it, ⏳ in its turn (RT-6.12). A move without a handover: your event
 `crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
 

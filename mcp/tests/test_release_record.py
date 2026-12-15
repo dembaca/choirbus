@@ -81,9 +81,10 @@ def test_a_withdrawn_claim_added_after_signing_is_refused() -> None:
 # runs; without them (CI's shallow checkout) PROVEN, the sha256 of today's reader
 # files and of the bridge's fixtures as they were when the older readers last
 # passed with the tags, lets today's code stand in, and CI fails once one changed.
-# attest.py and release.py are proven whole, as #559 did.
+# attest.py and release.py are proven whole, as #559 did. ADR-030 part A (0.123.0):
+# CrownRecord's docstring names the home-wide holder rule; the tags pass again.
 PROVEN = {
-    "attest.py": "391534a4e670bc25a59e00784221900fb44a7749826e0df6efe0322c12fce90c",
+    "attest.py": "9ecff5c0fde8f797d1bd9e794e80ec7bf0fad81f505a4283a3ff27ac1daa2f70",
     "release.py": "5c979b7997566849e398cd1bfbb4499887279c690056ec316caa6d31de232f36",
     "release_record.txt": "ff63346d2a4439ed08d430d58cf3e69ee8af642cfbff5f533bd91111629b8950",
     "release_record_withdrawn.txt": "41a5222600f780ed095452f5a5b5ebe496855dd3d4e8e72f6abe4895c308dfa2",

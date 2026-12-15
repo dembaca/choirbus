@@ -46,7 +46,7 @@ func (s *Server) CrownRecord(ctx context.Context, id string) (string, error) {
 	c, ok, err := s.crowns.Of(ctx, id)
 	switch {
 	case errors.Is(err, presence.ErrClaimsUnread), errors.Is(err, presence.ErrNATSDown),
-		errors.Is(err, presence.ErrHomeUnresolved), errors.Is(err, presence.ErrRecordsMissing):
+		errors.Is(err, presence.ErrHomeUnresolved):
 		return "", errNotYet
 	case err != nil:
 		return "", err

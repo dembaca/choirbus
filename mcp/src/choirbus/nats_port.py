@@ -231,6 +231,13 @@ REPLAY_SEEN_MAX = 5000  # people's events the replay remembers by count, not tim
 MM_CHANNEL_MAX = 10_000  # Mattermost post ids whose channel is kept for thread and reactions
 
 
+def _holder_owner(circle: owners.Owner | None) -> tuple[str, str]:
+    """(owner as people read it, owner anchor) of the crown's holder (RT-6.53 step 2,
+    CrownView.holder_owner and holder_anchor): the anchor only from a login record, '' else."""
+    if circle is None:
+        return "", ""
+    return circle.display(), circle.owner if circle.by_anchor else ""
+
 
 def _handover_of(got: tuple[str, str, float] | None, now: float, me: str, standing: Sequence[str],
                  pending: Callable[[str], bool]) -> tuple[tuple[str, str, float] | None, str]:
@@ -780,8 +787,7 @@ class NatsPort:
         self._names: AbstractSet[str] | None = None  # this session's trusted humans, read by prime (RT-6.38)
         self._ambiguous: set[str] = set()  # link tags that fit more than one fresh name (RT-6.37)
         self._own_missing = False  # plan B piece 4: the missing own attestation was logged
-        self._crown_unread = ""  # who lacks a usable record while the crown is unknown, logged (#397)
-        self._crown_why = ""  # why the last crown_view was unknown for the records, '' otherwise (#397)
+        self._crown_unread = ""  # the claimants the crown passes over for want of a record, logged (RT-6.53)
         # People over NATS (RT-6.42)
         self._keys = _Keys()
         self._person_names: dict[str, str] = {}  # person id -> the name the bridge last showed
@@ -4835,21 +4841,21 @@ class NatsPort:
     def crown_view(self, home: str) -> lease.CrownView | None:
         """The crown of the NATS home `home` as the bus says it (RT-6.38 step 2): the claimants
         with a fresh presence that are members of the channel, in claim order, of which those
-        that stand by the Mattermost election's rule (lease.standing, owners from the
-        presence subjects) may hold it; the holder is the first, or the taker of a handover that
-        counts (_view_holder, #588). None, which is neither free
+        that stand by the home-wide rule (lease.holder_order, RT-6.53 step 1: a usable login
+        record with an owner; no server's own trust enters) may hold it; the holder is the first,
+        or the taker of a handover that counts (_view_holder, #588), and holder_is says what it is
+        for this session's agent (lease.holder_is, RT-6.53 step 2). None, which is neither free
         nor mine, while the bus is not attached, failed, not connected or not synced, or the
         trusted humans were not read yet, or the echo of this agent's own presence (published
         every 30 s) has not come back for more than OWN_ECHO_SEC by the monotonic clock: a
-        half-open connection delivers nothing, and the others take over after 90 s. Also None
-        with records on (RT-6.38 step 1, #397) while this session's own attestation is not usable
-        or a claimant's is missing or expired (not read yet, an outage of the login service):
-        each session would otherwise see itself as the only claimant and hold the crown. A
-        claimant whose fresh attestation names another anchor than its presence does not stand.
+        half-open connection delivers nothing, and the others take over after 90 s. A claimant
+        whose login record is missing or expired (not read yet, an outage of the login service),
+        or names another anchor than its presence, this session's own included, is passed over
+        and blocks nobody (`passed`); before ADR-030 it made the view unknown (#397), which let
+        one lapsed record stop the crown of the whole home.
         The handover (step 12): a recorded one younger than HANDOVER_SEC whose holder and taker stand and
         has a claim marked `take` younger than TAKE_PENDING_SEC; take_pending: this session's
         own claim is such a pending take."""
-        self._crown_why = ""
         bus = self._bus
         if (bus is None or self._fatal is not None or not bus.connected or not bus.synced
                 or self._names is None or home not in self._homes
@@ -4860,35 +4866,18 @@ class NatsPort:
         order = natsbus.crown_candidates({a: seq for a, (seq, _) in info.items()}, bus.presence_snapshot(),
                                          bus.server_now, partial(bus.is_member, home),
                                          at={a: t for a, (_, t) in info.items()})
-        agents: dict[str, owners.Owner | None] = {}
         records_on = self._records_on()
-        if records_on:
-            # With records the crown fails closed (#397): without a usable record of this
-            # session, or with a claimant's record not known (none, expired), nobody can tell
-            # who stands, so the view is unknown (never free, never mine) until they arrive. A
-            # claimant whose fresh record names another anchor than its presence does not
-            # stand at all, also when it is the only one (it would otherwise show as the holder).
-            unread = [a for a in order if a != me and bus.attestation_of(a) is None]
-            if self._circle(me) is None:
-                unread.insert(0, me)
-            if unread:
-                said = ", ".join(unread)
-                if said != self._crown_unread:
-                    self._crown_unread = said
-                    log.warning("crown over NATS not known: no usable login record of %s (RT-6.38)", said)
-                self._crown_why = f"no usable login record of {said}: missing or expired"
-                return None
-            self._crown_unread = ""
-            order = [a for a in order if self._circle(a) is not None]
-        for a in dict.fromkeys([*order, me]):
-            agents[a] = self._crown_owner(bus, a, records_on)
-        election = lease.standing(order, me, self._names, agents, self._own_anchors())
-        standing = election.ids
+        # RT-6.53 step 1 (ADR-030 point 1): one holder for every server. A claimant without a
+        # usable login record (none, expired, another anchor than its presence's) is passed over
+        # and blocks nobody, this session's own included; no server's own trust enters.
+        agents = {a: self._crown_owner(bus, a, records_on) for a in dict.fromkeys([*order, me])}
+        held = lease.holder_order(order, agents)
+        standing = held.ids
+        self._note_passed(held.passed)
         why = ""
         if not standing:
             why = ("no claimant has a fresh presence and a membership of the home" if not order
-                   else "this session has no owner beside an agent with an owner (its login record is not usable)"
-                   if election.unbound else "the home has an agent of a foreign owner circle")
+                   else "no claimant has a usable login record (missing, expired, or not its presence's owner)")
         mine = info.get(me)
         seen = dict.fromkeys([*info, *bus.presence_snapshot()])
         flags = bus.claim_flags(home)
@@ -4900,36 +4889,39 @@ class NatsPort:
 
         handover, handed_by, holder, awaited = self._crown_handover(bus, home, (me, order, standing), agents,
                                                                     records_on, info, pending)
+        circle = agents.get(holder) if holder else None
+        shown, anchor = _holder_owner(circle)
         return lease.CrownView(me=me, holder=holder, candidates=tuple(standing),
                                member=bus.is_member(home, me),
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
                                why=why, take_pending=pending(me), handover=handover,
                                takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by,
-                               awaited=awaited, foreign=self._crown_foreign(election, order, me, agents))
+                               awaited=awaited, passed=held.passed,
+                               holder_owner=shown, holder_anchor=anchor,
+                               holder_is=lease.holder_is(holder, me, circle, self._names, self._own_anchors()))
 
-    def _crown_foreign(self, election: lease.Election, order: Sequence[str], me: str,
-                       agents: Mapping[str, owners.Owner | None]) -> tuple[tuple[str, str], ...]:
-        """The claimants that keep everyone from the crown as a foreign owner circle (crown_view,
-        RT-6.38 step 4): (NATS name, owner as people read it) in claim order, those with an owner
-        that are no peer of this session (owners.is_peer, as lease.standing judges them); () while
-        somebody stands or nobody does for another reason."""
-        if election.ids or election.unbound or not order:
-            return ()
-        anchors = self._own_anchors()
-        names = self._names or frozenset()
-        return tuple((a, o.display()) for a in order
-                     if a != me and (o := agents.get(a)) is not None and o.owner
-                     and not owners.is_peer(o, names, anchors))
+    def _note_passed(self, passed: Sequence[str]) -> None:
+        """Log once per change which claimants the crown passes over for want of a usable login
+        record (RT-6.53 step 1; before ADR-030 they made the crown unknown, #397)."""
+        said = ", ".join(passed)
+        if said != self._crown_unread:
+            self._crown_unread = said
+            if said:
+                log.warning("crown over NATS: passed over for want of a usable login record: %s (RT-6.53)", said)
 
-    def _crown_owner(self, bus: BusLike, agent: str, records_on: bool) -> owners.Owner:
-        """The owner the standing rule reads of `agent` (crown_view): its login record's circle, else,
-        with records on, none (not a name match), else its presence's owner."""
+    def _crown_owner(self, bus: BusLike, agent: str, records_on: bool) -> owners.Owner | None:
+        """The owner the holder rule reads of `agent` (crown_view, RT-6.53 step 1): its login
+        record's circle, by anchor, with its owner's name to show; None without a usable record
+        (passed over). Without records (no login service writes them) its presence's owner."""
         circle = self._circle(agent)
         if circle is not None:
             return owners.Owner(owner=circle.owner_anchor, trusts=circle.trusted_anchors, cut=circle.cut,
-                                attested=True, by_anchor=True)
-        return owners.Owner(owner="" if records_on else bus.owner_of(agent), trusts=frozenset(), cut=False)
+                                attested=True, by_anchor=True, shown=circle.owner_name,
+                                shown_trusts=circle.trusted_names)
+        if records_on:
+            return None
+        return owners.Owner(owner=bus.owner_of(agent), trusts=frozenset(), cut=False)
 
     def _crown_handover(self, bus: BusLike, home: str, who: tuple[str, Sequence[str], Sequence[str]],
                         agents: Mapping[str, owners.Owner | None], records_on: bool,
@@ -4960,17 +4952,12 @@ class NatsPort:
         """The releaser of a handover is no claimant now (its bye, or its presence turned stale) yet
         stood when it released: the bus recorded the handover only while it was the first of the fresh
         members (natsbus), and its login record still makes it stand beside the claimants
-        (lease.standing over them and it, as crown_view's own rule)."""
+        (lease.holder_order over them and it, as crown_view's own rule)."""
         me, order, _ = who
         if releaser in order or self._names is None or (records_on and self._circle(releaser) is None):
             return False
         both = {**agents, releaser: self._crown_owner(bus, releaser, records_on)}
-        return releaser in lease.standing([*order, releaser], me, self._names, both, self._own_anchors()).ids
-
-    def crown_unknown_why(self, home: str) -> str:
-        """Why the last crown_view of a home was unknown for the login records (#397): '' when
-        that was not the reason."""
-        return self._crown_why
+        return releaser in lease.holder_order([*order, releaser], both).ids
 
     def lowest_claim(self, home: str, names: Iterable[str]) -> str:
         """Of `names`, the one whose claim is first in claim order (server time, sequence) in

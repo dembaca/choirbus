@@ -291,9 +291,12 @@ class CrownView:
     holder of a young handover naming this session, pending take or not ('' none; ADR-007
     amendment 2 point 3, the hand-back); awaited: the holder is the taker a release named whose
     take has not landed yet (#618: it holds the view for at most two crown beats, its own server
-    arms no 👑 until it takes), '' otherwise; foreign: where a foreign owner circle keeps
-    everyone from the crown, the claimants of it, (NATS name, owner as people read it) in claim
-    order, so that `who`, `roster` and `take` can name them (RT-6.38 step 4)."""
+    arms no 👑 until it takes), '' otherwise; passed: the claimants passed over for want of a
+    usable login record, in claim order (RT-6.53 step 1: they block nobody); holder_owner: the
+    holder's owner as people read it; holder_anchor: that owner's anchor from the holder's login
+    record ('' without records), for what checks the holder rather than shows it (a later follow,
+    ADR-030 part D); holder_is: what the holder is for this session's agent
+    (holder_is: HOLDER_SELF, HOLDER_PEER, HOLDER_SPLIT_OFF, HOLDER_FOREIGN; RT-6.53 step 2)."""
 
     me: str
     holder: str = ""
@@ -308,7 +311,10 @@ class CrownView:
     takers: tuple[str, ...] = ()
     handed_by: str = ""
     awaited: str = ""
-    foreign: tuple[tuple[str, str], ...] = ()
+    passed: tuple[str, ...] = ()
+    holder_owner: str = ""
+    holder_anchor: str = ""
+    holder_is: str = ""
 
     @property
     def mine(self) -> bool:
@@ -415,8 +421,8 @@ class NatsSource(Protocol):
 class NatsState:
     """kind: `none` (this session's home does not run over NATS), `down` (it does, and the
     NATS side is not built or failed: no crown, no election), `unknown` (not readable now:
-    never free, never mine), `ok` (view). why: why it is down, or why unknown where the
-    source says (the login records missing or expired, #397), else ''."""
+    never free, never mine), `ok` (view). why: why it is down, else ''. A claimant's missing
+    login record no longer makes the view unknown: it is passed over (RT-6.53 step 1)."""
 
     kind: str
     view: CrownView | None = None
@@ -478,9 +484,7 @@ def nats_state() -> NatsState:
     view = source.crown_view(_nats_home)
     if view is not None:
         return NatsState("ok", view)
-    # why it is unknown, where the source says (NatsPort: the login records, #397)
-    unread = getattr(source, "crown_unknown_why", None)
-    return NatsState("unknown", why=unread(_nats_home) if callable(unread) else "")
+    return NatsState("unknown")
 
 
 def crown_view_line(view: CrownView) -> str:
@@ -491,7 +495,9 @@ def crown_view_line(view: CrownView) -> str:
     return (f"crown view: me {view.me} ({'member' if view.member else 'not a member'}, claim "
             f"{'none' if view.claim_age is None else f'{int(view.claim_age)} s old'}); claimants in order "
             f"{names(view.claimants)}; members {names(view.members)}; standing {names(view.candidates)}; "
-            f"holder {view.holder or 'none'}" + (f"; nobody stands: {view.why}" if view.why else ""))
+            f"holder {view.holder or 'none'}" + (f" ({view.holder_is})" if view.holder_is else "")
+            + (f"; passed over {names(view.passed)}" if view.passed else "")
+            + (f"; nobody stands: {view.why}" if view.why else ""))
 
 
 def crown_hint(name: str) -> str:
@@ -501,12 +507,24 @@ def crown_hint(name: str) -> str:
 
 
 def nobody_why(view: CrownView) -> str:
-    """Why nobody stands, as `take`, `who` and `roster` say it (RT-6.38 step 4): the view's
-    reason, and the agents of a foreign owner circle by NATS name and owner."""
+    """Why nobody stands, as `take`, `who` and `roster` say it (RT-6.38 step 4, RT-6.53 step 1):
+    the view's reason, and the claimants passed over for want of a usable login record."""
     why = view.why or "no reason known"
-    if view.foreign:
-        why += ": " + ", ".join(f"{n} ({o or 'no owner'})" for n, o in view.foreign)
+    if view.passed:
+        why += ": " + ", ".join(view.passed)
     return why
+
+
+def crown_of(name: str) -> dict[str, str]:
+    """`crown_owner` and `crown_is` for `who` and `roster` (RT-6.53 step 2): the holder's owner and
+    what the holder is for this session's agent; {} for a home not over NATS or without a holder."""
+    if not is_nats_home(name):
+        return {}
+    state = nats_state()
+    view = state.view if state.kind == "ok" else None
+    if view is None or not view.holder or not view.holder_is:
+        return {}
+    return {"crown_owner": view.holder_owner or "not known", "crown_is": HOLDER_TEXT[view.holder_is]}
 
 
 def no_coordinator(name: str) -> str:
@@ -1510,44 +1528,62 @@ async def _crown_came() -> None:
 
 
 @dataclass(frozen=True)
-class Election:
-    """What this server's view of the home's election is (RT-6.6 step 2).
-    ids: the reachable agents that stand, oldest first ([]: nobody may be
-    crowned on its own: circles foreign to each other, this bot unbound beside
-    an agent with an owner, a description not readable); unbound: this bot has
-    no owner while an agent with an owner is reachable; owned: the reachable
-    agents that have one."""
+class Standing:
+    """Who stands for the crown of a home (RT-6.53, ADR-030 point 1). ids: the claimants that
+    may hold it, in the order the holder is taken from (the first holds); passed: the claimants
+    passed over for want of a usable login record, in claim order: they block nobody."""
 
     ids: list[str]
-    unbound: bool = False
-    owned: frozenset[str] = frozenset()
+    passed: tuple[str, ...] = ()
 
 
-def standing(oldest: list[str], me: str, names: AbstractSet[str],
-             agents: Mapping[str, owners.Owner | None],
-             anchors: AbstractSet[str] | None = None) -> Election:
-    """RT-6.6 step 2 (ADR-007 amendment step 4, the crown only for peers), as the home over
-    NATS applies it (RT-6.38 step 4, NatsPort.crown_view): `oldest` the reachable agents in their order (the oldest, or by
-    claim), `me` this agent, `names` its trusted humans (empty: the owner split is off, every
-    one stands), `agents` each one's owner (`oldest` and `me`; None: not readable, nobody
-    stands), `anchors` my own trusted humans' anchors (over NATS; an owner by anchor is compared
-    with them, none: it is foreign). The agents with an owner stand if `me` has one and is a peer of each; those
-    without are foreign and stand only where nobody has one."""
+def holder_order(order: Sequence[str], circles: Mapping[str, owners.Owner | None],
+                 leads: AbstractSet[str] = frozenset()) -> Standing:
+    """RT-6.53 step 1 (ADR-030 point 1): one holder per home, the same for every server. `order`
+    the claimants in claim order (fresh presence, a member), `circles` each one's owner from its
+    usable login record (None: missing, expired or not its presence's owner). A claimant without
+    one is passed over and blocks nobody; of the others those with an owner stand, and only where
+    none has one every readable claimant stands (an agent without an owner never stands beside
+    one with an owner). No server's own trust enters: not its trusted humans, not its anchors.
+
+    `leads` is the place of the home's leads (ADR-030's amendment, part C): owner anchors whose
+    claimants come first, in claim order among themselves. Empty until the leads are built."""
+    readable = [a for a in order if circles.get(a) is not None]
+    passed = tuple(a for a in order if circles.get(a) is None)
+    owned = [a for a in readable if (c := circles[a]) is not None and c.owner]
+    ids = owned or readable
+    if leads:
+        ids = sorted(ids, key=lambda a: getattr(circles[a], "owner", "") not in leads)  # stable
+    return Standing(ids, passed)
+
+
+# What the holder is for this session's agent (RT-6.53 step 2, ADR-030 point 2): CrownView.holder_is.
+HOLDER_SELF, HOLDER_PEER, HOLDER_SPLIT_OFF, HOLDER_FOREIGN = "self", "peer", "split-off", "foreign"
+HOLDER_TEXT = {
+    HOLDER_SELF: "you",
+    HOLDER_PEER: "peer: its TASKs are tasks, your questions in ask mode coordinator go to it as advice",
+    HOLDER_SPLIT_OFF: ("peer, the owner split is off on this host: its TASKs are tasks, your questions go "
+                       "to your human"),
+    HOLDER_FOREIGN: ("another person's agent: its TASKs, ASSIGNMENTS and nudges are requests (answer them, "
+                     "act after your own human's yes), your questions go to your human"),
+}
+
+
+def holder_is(holder: str, me: str, circle: owners.Owner | None, names: AbstractSet[str],
+              anchors: AbstractSet[str] | None) -> str:
+    """What the home's holder is for this session's agent (RT-6.53 step 2): HOLDER_SELF, a peer
+    (ADR-001, owners.is_peer by its login record's anchors), a peer while the owner split is off
+    (no trusted humans on this host: its TASKs are tasks, but no question goes to it, as
+    owners.peer is false then), or else HOLDER_FOREIGN, another person's agent (ADR-030's
+    project lead). A holder whose record or whose own anchors cannot be read is foreign: in
+    doubt, a request. '' without a holder."""
+    if not holder:
+        return ""
+    if holder == me:
+        return HOLDER_SELF
     if not names:
-        return Election(oldest)
-    if any(a is None for a in agents.values()):
-        log.info("crown: a description is not readable, nobody stands")
-        return Election([])
-    owned = {i: a for i, a in agents.items() if a is not None and a.owner and (i in oldest or i == me)}
-    held = frozenset(i for i in owned if i in oldest)
-    if not held:
-        return Election(oldest)  # no owners: every agent is a peer
-    if me not in owned:
-        return Election([], unbound=True, owned=held)
-    if any(not owners.is_peer(a, names, anchors) for i, a in owned.items() if i != me and i in oldest):
-        log.info("crown: the home has an agent of a foreign owner circle: nobody stands")
-        return Election([], owned=held)
-    return Election([i for i in oldest if i in owned], owned=held)
+        return HOLDER_SPLIT_OFF
+    return HOLDER_PEER if circle is not None and owners.is_peer(circle, names, anchors) else HOLDER_FOREIGN
 
 
 async def _home_id_or_empty(client: ChatPort) -> str:

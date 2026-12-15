@@ -2,10 +2,10 @@
 where records only hold, a mandate for another home's crown finds its holder through the
 crown record the bridge signs for that home (`GET <records base>/crowns/<channel id>`, typ
 mm-agent-crown2+jwt, the same key as the mandate record). A sound record lists the candidates
-in the RT-6.38 order; the holder is the one the home's own rule (lease.standing) elects
-over them with this session's trust (#390 point 6, the owner's decision of 2026-11-29), and
-only that name's posts over NATS are mandated, after this session's own peer check; none, a refused, stale or
-unreadable record, an empty list or no peer in it: no holder. Without
+in the RT-6.38 order; the holder is the one every server of that home sees (lease.holder_order,
+RT-6.53 step 1, ADR-030 point 1: no reader's own trust enters), and only that name's posts over
+NATS are mandated, after this session's own peer check (a foreign holder is never mandated);
+none, a refused, stale or unreadable record or an empty list: no holder. Without
 CB_RECORDS_URL nothing is read (OTHER_HOME). A read is kept at most CROWN_CACHE_SEC; no
 read goes to Mattermost."""
 
@@ -321,7 +321,7 @@ async def test_a_failed_refresh_drops_the_kept_record_while_unexpired(hub):
     assert hub.fetched_crowns == [HUB, HUB]
 
 
-# --- the candidate list: the home's own rule, lease.standing (#390 point 6) -----------
+# --- the candidate list: the home-wide rule, lease.holder_order (RT-6.53 step 1) -----------
 
 def _two(hub, first, second):
     """A record with `first` then `second` ((name, owner, description) each), both agents."""
@@ -337,31 +337,36 @@ OWNERLESS = "unbound · via agent-registrar"  # a description that names no owne
 ALIEN = (FOREIGN_NAME, "carol", FOREIGN)
 
 
-async def test_a_foreign_earliest_candidate_means_no_holder(hub):
-    """RT-6.26 step 10, the owner's decision of 2026-11-29: the home's own rule
-    (lease.standing) elects nobody where an agent of a foreign owner circle is among the
-    candidates, so neither its post nor the peer's after it is mandated."""
+async def test_a_foreign_earliest_candidate_holds_and_is_never_mandated(hub):
+    """RT-6.53 steps 1 and 2, RT-6.26 step 4: the earliest candidate with an owner holds for
+    every reader, an agent of a foreign owner circle too (before ADR-030 nobody held). To this
+    session it is a foreign holder: neither its post nor the peer's after it is mandated."""
     _two(hub, ALIEN, PEER)
     m, _ = await mandate.current(hub, hub.t)
-    assert await mandate.holder(hub, m, now=hub.t) == ("", mandate.CROWN_FOREIGN.format(home="hub"))
+    assert await mandate.holder(hub, m, now=hub.t) == (FOREIGN_NAME, "")
     items = await _items(_event(_nats_post(FOREIGN_NAME, 7), "mention"),
                          _event(_nats_post(HUB_NAME, 8), "mention"))
     assert [i.get("mandated") for i in items] == [None, None]
+    # ADR-030's test per right: the holder's TASK reaches this agent as a foreign request
+    assert items[0].get("foreign") is True and not items[0]["from_trusted_human"]
     info = await mandate.info(hub, hub.t)
-    assert info["holder"] is None and info["why"] == mandate.CROWN_FOREIGN.format(home="hub")
+    assert info["holder"] is None and info["why"].startswith(f"{FOREIGN_NAME} is foreign")
 
 
-async def test_a_peer_first_then_a_foreign_one_is_no_holder_too(hub):
-    """The home's rule looks at every candidate, not only those before the holder: a peer
-    first and a foreign one after it elect nobody either, as in the home itself."""
+async def test_a_peer_first_then_a_foreign_one_holds_for_the_peer(hub):
+    """RT-6.53 step 1: a foreign candidate behind the holder blocks nobody (before ADR-030 it
+    stopped the crown wherever it stood): the peer holds, and its post is mandated."""
     _two(hub, PEER, ALIEN)
     m, _ = await mandate.current(hub, hub.t)
-    assert await mandate.holder(hub, m, now=hub.t) == ("", mandate.CROWN_FOREIGN.format(home="hub"))
+    assert await mandate.holder(hub, m, now=hub.t) == (HUB_NAME, "")
+    items = await _items(_event(_nats_post(FOREIGN_NAME, 7), "mention"),
+                         _event(_nats_post(HUB_NAME, 8), "mention"))
+    assert [i.get("mandated") for i in items] == [None, REG]
 
 
 async def test_the_records_no_owner_never_beats_the_readers_own_read(hub):
     """The record says the first candidate has no owner, this session reads a foreign one:
-    they disagree on whether there is an owner at all, so no holder (never skipped)."""
+    they disagree on who comes first, so no holder (never skipped)."""
     _two(hub, (FOREIGN_NAME, "", FOREIGN), PEER)
     m, _ = await mandate.current(hub, hub.t)
     assert await mandate.holder(hub, m, now=hub.t) == (
@@ -390,9 +395,10 @@ async def test_an_ownerless_first_candidate_is_skipped_for_the_peer(hub):
 
 
 @pytest.mark.parametrize("order", [("a", "p"), ("p", "a")])
-async def test_two_trust_lists_agree_with_the_homes_rule(hub, monkeypatch, order):
-    """A trusts X and Z, P trusts X, this session trusts X (all compared by anchor): the
-    reader's pick equals lease.standing's over the same view, whichever claimed first."""
+async def test_two_trust_lists_give_one_holder(hub, monkeypatch, order):
+    """A trusts X and Z, P trusts X, this session trusts X (all compared by anchor): the first
+    claim holds whichever it is, as lease.holder_order gives it to every server of the home
+    (RT-6.53 step 1); whether this session follows it is its own peer check (step 2)."""
     names = {"a": "agent-a-" + "a" * 26, "p": "agent-p-" + "p" * 26}
     circles = {names["a"]: owners.Owner(owner="x", trusts=frozenset({"x", "z"}), cut=False, by_anchor=True),
                names["p"]: owners.Owner(owner="x", trusts=frozenset({"x"}), cut=False, by_anchor=True)}
@@ -409,23 +415,15 @@ async def test_two_trust_lists_agree_with_the_homes_rule(hub, monkeypatch, order
     hub.crown_records[HUB] = crown(candidates=[cand(n, "x", NOW_MS - 60_000 + i) for i, n in enumerate(seq)])
     m, _ = await mandate.current(hub, hub.t)
     got = await mandate.holder(hub, m, now=hub.t)
-    trust, me = await owners.names_in_doubt(hub)
-    view = {n: circles[n] for n in seq} | {me: me_owner}
-    want = lease.standing(seq, me, trust, view, frozenset({"x"})).ids
-    assert got[0] == (want[0] if want else "")
-    assert got == ("", mandate.CROWN_FOREIGN.format(home="hub"))  # A's Z is no trust of mine
-    # Without A, P holds by both.
-    hub.crown_records[HUB] = crown(candidates=[cand(names["p"], "x")])
-    mandate._crowns.clear()
-    assert (await mandate.holder(hub, m, now=hub.t))[0] == names["p"]
-    assert lease.standing([names["p"]], me, trust, view, frozenset({"x"})).ids[0] == names["p"]
+    assert got == (seq[0], "") and lease.holder_order(seq, circles).ids[0] == seq[0]
+    assert lease.holder_is(names["a"], "me", circles[names["a"]], {"dembaca"}, frozenset({"x"})) == lease.HOLDER_FOREIGN
+    assert lease.holder_is(names["p"], "me", circles[names["p"]], {"dembaca"}, frozenset({"x"})) == lease.HOLDER_PEER
 
 
-async def test_a_cut_list_is_no_holder_where_the_rule_needs_what_was_cut(hub):
-    """More than 16 qualified: the record lists the first 16 and says so. The home's rule
-    reads every candidate (a foreign one behind the cut would elect nobody), so with the
-    owner split on a cut list never gives a holder: CROWN_CUT, or the visible part's own
-    reason where that already elects nobody."""
+async def test_a_cut_list_is_no_holder_only_where_the_rule_needs_what_was_cut(hub):
+    """More than 16 qualified: the record lists the first 16 and says so. The holder is the
+    first visible candidate with an owner (a candidate behind the cut could only come later);
+    only where no visible candidate has one could the holder be behind the cut: CROWN_CUT."""
     peers = [f"agent-dembaca-{i:02d}" for i in range(attest.CROWN_MAX_CANDIDATES)]
     hub._agents |= set(peers)
     for n in peers:
@@ -433,10 +431,6 @@ async def test_a_cut_list_is_no_holder_where_the_rule_needs_what_was_cut(hub):
     listed = [cand(n, "anchor-dembaca", NOW_MS - 60_000 + i) for i, n in enumerate(peers)]
     hub.crown_records[HUB] = crown(candidates=listed, truncated=True)
     m, _ = await mandate.current(hub, hub.t)
-    assert await mandate.holder(hub, m, now=hub.t) == ("", mandate.CROWN_CUT.format(home="hub", max=16))
-    # Not cut, the same 16 peers: the first holds.
-    hub.crown_records[HUB] = crown(candidates=listed)
-    mandate._crowns.clear()
     assert await mandate.holder(hub, m, now=hub.t) == (peers[0], "")
     # Cut, and only owner-less agents visible: one behind the cut may have an owner.
     for n in peers:
@@ -445,7 +439,7 @@ async def test_a_cut_list_is_no_holder_where_the_rule_needs_what_was_cut(hub):
                                                for i, n in enumerate(peers)], truncated=True)
     mandate._crowns.clear()
     assert (await mandate.holder(hub, m, now=hub.t))[1] == mandate.CROWN_CUT.format(home="hub", max=16)
-    # Cut, with a foreign agent visible: nobody whatever was cut, by the visible reason.
+    # Cut, with a foreign agent visible first: it holds, whatever was cut.
     hub._agents |= {FOREIGN_NAME}
     hub.descriptions[FOREIGN_NAME] = FOREIGN
     for n in peers:
@@ -453,7 +447,7 @@ async def test_a_cut_list_is_no_holder_where_the_rule_needs_what_was_cut(hub):
     hub.crown_records[HUB] = crown(candidates=[cand(FOREIGN_NAME, "carol", NOW_MS - 70_000), *listed[:15]],
                                    truncated=True)
     mandate._crowns.clear()
-    assert await mandate.holder(hub, m, now=hub.t) == ("", mandate.CROWN_FOREIGN.format(home="hub"))
+    assert await mandate.holder(hub, m, now=hub.t) == (FOREIGN_NAME, "")
 
 
 def test_equal_claim_times_are_in_order():
@@ -492,34 +486,33 @@ def _n(k: str) -> str:
 
 
 # (case, [(key, the reader's read, the record's owner)], my owner, my names, my anchors,
-#  truncated, the holder's key or "", the reason, whether the home's rule gives the same holder)
+#  truncated, the holder's key or "", the reason)
 _VIEWS = [
-    ("foreign first", [("f", _F, "carol"), ("p", _P, "x")], _P, {"dembaca"}, _X, False, "",
-     mandate.CROWN_FOREIGN, True),
-    ("foreign after a peer", [("p", _P, "x"), ("f", _F, "carol")], _P, {"dembaca"}, _X, False, "",
-     mandate.CROWN_FOREIGN, True),
-    ("owner-less then a peer", [("n", _N, ""), ("p", _P, "x")], _P, {"dembaca"}, _X, False, "p", "", True),
-    ("two trust lists", [("a", _A, "x"), ("p", _P, "x")], _P, {"dembaca"}, _X, False, "",
-     mandate.CROWN_FOREIGN, True),
-    ("no own anchors", [("p", _P, "x")], _P, {"dembaca"}, None, False, "", mandate.CROWN_FOREIGN, True),
-    ("an empty own-anchor list", [("p", _P, "x")], _P, {"dembaca"}, frozenset(), False, "",
-     mandate.CROWN_FOREIGN, True),
-    ("this session without an owner", [("p", _P, "x")], _N, {"dembaca"}, _X, False, "",
-     mandate.CROWN_UNBOUND, True),
-    ("an owner not readable", [("p", None, "x"), ("q", _P, "x")], _P, {"dembaca"}, _X, False, "",
-     mandate.CROWN_UNREADABLE, True),
-    ("the owner split off, a cut list", [("f", _F, "carol"), ("p", _P, "x")], _P, set(), _X, True,
-     "f", "", True),
-    ("the owner split on, a cut list", [("p", _P, "x"), ("q", _P, "x")], _P, {"dembaca"}, _X, True, "",
-     mandate.CROWN_CUT, False),  # the home sees what was cut; the reader fails closed
-    ("an owner that differs behind a peer", [("p", _P, "x"), ("q", _P, "")], _P, {"dembaca"}, _X, False,
-     "", mandate.CROWN_OWNER_DIFFERS, False),  # the record and the read disagree: fails closed
+    ("foreign first", [("f", _F, "carol"), ("p", _P, "x")], _P, {"dembaca"}, _X, False, "f", ""),
+    ("foreign after a peer", [("p", _P, "x"), ("f", _F, "carol")], _P, {"dembaca"}, _X, False, "p", ""),
+    ("owner-less then a peer", [("n", _N, ""), ("p", _P, "x")], _P, {"dembaca"}, _X, False, "p", ""),
+    ("two trust lists", [("a", _A, "x"), ("p", _P, "x")], _P, {"dembaca"}, _X, False, "a", ""),
+    ("no own anchors", [("p", _P, "x")], _P, {"dembaca"}, None, False, "p", ""),
+    ("an empty own-anchor list", [("p", _P, "x")], _P, {"dembaca"}, frozenset(), False, "p", ""),
+    ("this session without an owner", [("p", _P, "x")], _N, {"dembaca"}, _X, False, "p", ""),
+    ("an owner not readable yet", [("p", None, "x"), ("q", _P, "x")], _P, {"dembaca"}, _X, False, "p", ""),
+    ("the owner split off, a cut list", [("f", _F, "carol"), ("p", _P, "x")], _P, set(), _X, True, "f", ""),
+    ("the owner split on, a cut list", [("p", _P, "x"), ("q", _P, "x")], _P, {"dembaca"}, _X, True, "p", ""),
+    ("a cut list without an owner", [("n", _N, ""), ("o", _N, "")], _P, {"dembaca"}, _X, True, "",
+     mandate.CROWN_CUT),
+    ("an owner that differs behind the holder", [("p", _P, "x"), ("q", _P, "")], _P, {"dembaca"}, _X, False,
+     "p", ""),  # behind the holder: it decides nothing
+    ("an owner that differs ahead of a peer", [("q", _P, ""), ("p", _P, "x")], _P, {"dembaca"}, _X, False,
+     "", mandate.CROWN_OWNER_DIFFERS),  # who comes first is in dispute: fails closed
 ]
 
 
-@pytest.mark.parametrize("case,cands,mine,names,anchors,cut,want,why,agree", _VIEWS, ids=[v[0] for v in _VIEWS])
-async def test_the_reader_agrees_with_the_homes_rule(hub, monkeypatch, case, cands, mine, names, anchors,
-                                                    cut, want, why, agree):
+@pytest.mark.parametrize("case,cands,mine,names,anchors,cut,want,why", _VIEWS, ids=[v[0] for v in _VIEWS])
+async def test_the_reader_finds_the_home_wide_holder(hub, monkeypatch, case, cands, mine, names, anchors,
+                                                     cut, want, why):
+    """RT-6.53 step 1: the reader's holder is lease.holder_order over the record's owners, the
+    same whatever the reader's own owner, trusted humans or anchors (only the cross-check of the
+    candidates up to the holder reads its own view of them)."""
     reads = {_n(k): o for k, o, _ in cands} | {_ME: mine}
 
     async def known(_client, name, *, at=None):
@@ -533,7 +526,6 @@ async def test_the_reader_agrees_with_the_homes_rule(hub, monkeypatch, case, can
     monkeypatch.setattr(owners, "known", known)
     monkeypatch.setattr(owners, "names_in_doubt", in_doubt)
     monkeypatch.setattr(type(hub), "own_anchors", own_anchors)
-    order = [_n(k) for k, _, _ in cands]
     hub.crown_records[HUB] = crown(candidates=[cand(_n(k), rec, NOW_MS - 60_000 + i)
                                                for i, (k, _, rec) in enumerate(cands)], truncated=cut)
     m, _ = await mandate.current(hub, hub.t)
@@ -541,6 +533,9 @@ async def test_the_reader_agrees_with_the_homes_rule(hub, monkeypatch, case, can
         hub.crown_records[HUB], attest.pinned(), channel_id=HUB)[0])
     fmt = {"home": "hub", "max": 16, "name": _n("q")}
     assert (name, reason) == ((_n(want) if want else ""), why.format(**fmt) if why else "")
-    # The home's own sessions, with the same trust and the agents' true owners (the reads):
-    home = lease.standing(order, _ME if names else "", names, reads if names else {}, anchors).ids
-    assert (name == (home[0] if home else "")) is agree
+    # The home's own servers over the record's owners, whoever reads: the same holder.
+    if not why:
+        order = [_n(k) for k, _, _ in cands]
+        circles = {_n(k): owners.Owner(owner=rec, trusts=frozenset(), cut=False, by_anchor=True)
+                   for k, _, rec in cands}
+        assert lease.holder_order(order, circles).ids[0] == name

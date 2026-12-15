@@ -499,8 +499,9 @@ class CrownRecord:
     """A verified crown record: the bridge's word on who may hold the crown of the home
     `channel_id` (`home`, its name, lower case) over NATS: the qualified claimants in the
     RT-6.38 order (claim time, stream sequence, name), at most CROWN_MAX_CANDIDATES,
-    `truncated` when more qualified; none: nobody. The bridge applies no owner rule: the
-    reader applies the home's own (lease.standing) with its own trust (mandate._record_holder)."""
+    `truncated` when more qualified; none: nobody. The bridge has left out the claimants without
+    a usable login record (RT-6.53 step 5); the reader takes the home-wide holder over the listed
+    owners (lease.holder_order, mandate._record_holder), with no trust of its own."""
 
     channel_id: str
     home: str

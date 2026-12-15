@@ -337,8 +337,8 @@ type PresenceOf interface {
 // not offline, not bye) and, with member set, that are members of channel, the
 // first by (claim time, stream sequence, name); "" for none, and before the
 // claims were read. It is the MCP server's natsbus.crown_candidates, first
-// entry, except while a handover names its taker (HolderClaim, #597). The MCP server's own view also leaves out a claimant that does not
-// stand by the owner rule (lease.standing): where that differs, the bridge
+// entry, except while a handover names its taker (HolderClaim, #597). The MCP server's own view also passes over a claimant without
+// a usable login record (lease.holder_order, RT-6.53 step 1): where that differs, the bridge
 // names another holder than the sessions, so no crown shows and no header
 // line is written.
 func (c *Claims) Holder(channel string, p PresenceOf, window time.Duration,
@@ -374,7 +374,7 @@ func (c *Claims) HolderClaim(channel string, p PresenceOf, window time.Duration,
 // qualifies or left after its release (its bye, a stale presence: release(to=)
 // and then session_end is the normal way): the handover was recorded only
 // while it was first of the claim order, so it stood when it released
-// (_left_releaser); the bridge applies no standing rule (lease.standing).
+// (_left_releaser); the bridge applies no record rule here (lease.holder_order).
 func (c *Claims) taker(channel string, q []Claimant) (Claimant, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -416,9 +416,9 @@ type Claimant struct {
 // a claim younger than ClaimKeep, a fresh presence (younger than window, not
 // offline, not bye) and, with member set, a member of channel; ordered by
 // (claim time, stream sequence, name). nil before the claims were read. The
-// crown record signs this list (RT-6.38 step 11); a reading session applies the
-// home's own standing rule (lease.standing) to it with its own trust, which
-// looks at every candidate, not only the first that stands.
+// crown record signs this list less the claimants without a usable login record
+// (CrownView.usable, RT-6.53 step 5); a reading session takes the home-wide holder
+// from it (lease.holder_order), which looks past owner-less candidates.
 func (c *Claims) Qualified(channel string, p PresenceOf, window time.Duration,
 	member func(channel, name string) bool) []Claimant {
 	if !c.Read() {
