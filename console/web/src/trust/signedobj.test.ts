@@ -83,8 +83,8 @@ describe("the objects", () => {
     expect(new Set(Object.keys(SCHEMAS))).toEqual(new Set(KINDS))
     expect(new Set(Object.keys(LIFE))).toEqual(new Set(KINDS))
   })
-  it("knows the three kinds of a person's own key, and none that invited another person", () => {
-    expect([...KINDS].sort()).toEqual(["key-added", "key-removed", "owner-key"])
+  it("knows the three kinds of a person's own key and the follow record, and none that invited another person", () => {
+    expect([...KINDS].sort()).toEqual(["follow", "key-added", "key-removed", "owner-key"])
     const gone = VECTORS.bad_objects.filter((c) => String(c.why).endsWith("no kind since 0.123.0"))
     expect(gone).toHaveLength(5)
     for (const c of gone) expect(() => parse(text(c.raw))).toThrow(/kind/)

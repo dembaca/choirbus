@@ -168,7 +168,8 @@ def test_the_five_kinds_that_left_with_0_123_0_are_refused_as_unknown() -> None:
         with pytest.raises(so.SignedObjectError) as e:
             so.parse(c["raw"].encode())
         assert e.value.rule == "kind", c["why"]
-    assert set(so.KINDS) == {"owner-key", "key-added", "key-removed"}
+    # the person's own key (ADR-024) and the follow record (ADR-030, RT-6.54): nothing that invites
+    assert set(so.KINDS) == {"owner-key", "key-added", "key-removed", "follow"}
 
 
 def test_a_raw_number_is_not_read_as_a_boolean() -> None:

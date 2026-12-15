@@ -110,9 +110,9 @@ def test_an_envelope_carries_exactly_the_proofs_of_its_kind() -> None:
     assert _rule(pinning.parse_envelope, json.dumps(env, sort_keys=True, separators=(",", ":")).encode()) == "envelope"
 
 
-def test_the_proofs_are_those_of_the_three_kinds_and_no_more() -> None:
+def test_the_proofs_are_those_of_the_own_keys_kinds_and_the_follow_record_and_no_more() -> None:
     assert pinning.PROOFS == {"owner-key": {"assertion", "mac"}, "key-added": {"assertion", "new_key_assertion"},
-                              "key-removed": {"assertion"}}
+                              "key-removed": {"assertion"}, "follow": {"assertion"}}
 
 
 def test_an_envelope_of_a_kind_that_left_with_0_123_0_is_refused_as_unknown() -> None:

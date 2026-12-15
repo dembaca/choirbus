@@ -166,6 +166,8 @@ def put(raw: bytes, path: Path | None = None) -> str:
     except (Refused, SignedObjectError) as exc:
         log.warning("trust inbox: an envelope dropped (%s)", exc)
         return "dropped"
+    if kind == "follow":  # RT-6.54: the server reads it itself (follow.py); it pins nothing
+        return "dropped"
     fd = _open_dir(path or inbox_dir(), create=True)
     if fd is None:
         log.warning("trust inbox: the folder is not this user's own closed folder; an envelope dropped")

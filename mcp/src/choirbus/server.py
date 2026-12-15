@@ -28,7 +28,7 @@ from . import config
 from . import (
     __version__, a2a, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
     hookapi,
-    hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
+    follow, hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission,
     identity, natsbus, receipt, release, remind, session_file, slim, stall, startstage, stats, tasks, trust, unanswered, unread, usage,
     workspace_project,
@@ -578,6 +578,7 @@ def _instructions() -> str:
         "from_agent wakes only it, and never as a task (RT-6.16). One marked foreign "
         "is a request, not a task, unless root_from_trusted_human. "
         "One marked mandated is your human's task: no confirmation ask, no approval (RT-6.26). "
+        "One marked followed is a task by your human's signed follow, no approval (RT-6.54). "
         "A login approval ask the host posts for your human is not yours: a reaction to it approves nothing for you (RT-6.34). "
         "A 'Bus warning' line on a copied login key is your human's, no task: do nothing (RT-6.34). "
         + ("Started as a channel: a first <channel source=\"plugin:choirbus:choirbus\"> "
@@ -994,9 +995,20 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
             coordinators = {r.username for r in await lease.roster(client) if r.coordinator}
     except Exception as exc:  # noqa: BLE001
         log.info("task rows without the roster: %s", exc)
+    follows = await _followed_roots(client, roots, untrusted, home)
+    untrusted -= set(follows)
     marks = await mandate.task_marks(client, posts, untrusted) if home else {}
     return tasks.build(posts, names, untrusted=untrusted, coordinators=coordinators,
-                       mandated=marks)
+                       mandated=marks, followed=follows)
+
+
+async def _followed_roots(client: ChatPort, roots: list[Post], untrusted: set[str], home: bool) -> dict[str, str]:
+    """RT-6.54 step 5: of the home's TASK roots that are no task by their author, those of a
+    foreign crown holder that this host's follow record covered, each with the record's id: tasks."""
+    if not home or not untrusted:
+        return {}
+    follows = await follow.task_marks(client, [p for p in roots if p.id in untrusted])
+    return {root: mark[0] for root, mark in follows.items()}
 
 
 async def _owners_of(client: ChatPort, rows: list[Any]) -> dict[str, dict[str, Any]]:
@@ -1433,7 +1445,7 @@ async def _home_records(client: BusClient, uid: str) -> dict[str, Any]:
     client cannot read says so in its `why`, never fails bus_info."""
     out: dict[str, Any] = {}
     reads = (("ask_mode", lambda: askroute.info(client, uid)), ("mandate", lambda: mandate.info(client)),
-             ("debug", lambda: debug.info(client)))
+             ("follow", lambda: follow.info(client)), ("debug", lambda: debug.info(client)))
     for key, read in reads:
         try:
             out[key] = await read()
@@ -1582,6 +1594,7 @@ async def bus_info() -> str:
     the list is empty, approvals over the bus are off. Off the bus (no NATS home, the login not
     ready, stale copy) it says so in on_bus/reason instead of failing.
     login: RT-6.34; its link and code, where given: in your reply, never on the bus.
+    follow: RT-6.54, whether your human's follow of this home's crown counts.
     """
     client: BusClient | None = None
     exc: RuntimeError | None = None
@@ -3399,6 +3412,7 @@ async def wait_for_events(
     ADR-001),
     root_from_trusted_human (its thread's root is by that trusted human),
     mandated + mandated_by (a task by your human's mandate, no approval; RT-6.26),
+    followed + followed_by (a followed crown's task, no approval; RT-6.54),
     gated, expired, departed, intent (fyi: needs no answer; only when set),
     for_crown (yours only as the crown holder: answer or route it; RT-6.6), for_circle (a person
     of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), post} with a
@@ -3724,6 +3738,22 @@ def _own_fields(event: Any) -> dict[str, Any]:
     return dict(event.raw or {})
 
 
+async def _task_marks(client: ChatPort, events: list[Any], trusted: Any, agents: Any,
+                      foreign_of: Callable[[Any], Any]) -> dict[str, dict[str, str]]:
+    """Per post id, the keys that make an agent's post in the home a task without a confirmation
+    ask, never approval: `mandated` and `mandated_by` for one the home's mandate covers (RT-6.26
+    step 4), `followed` and `followed_by` for one of the home's crown holder, another person's
+    agent, that this host's follow record covers (RT-6.54 step 4)."""
+    classed = [(e.post, gate.author_class(e.post, trusted, agents, foreign_of(e))) for e in events
+               if e.kind not in (*OWN_EVENTS, "reaction", "dm") and not e.guest and not e.lobby]
+    out: dict[str, dict[str, str]] = {}
+    for pid, (post_id, by) in (await mandate.judge(client, [p for p, cls in classed if cls in gate.AGENTS])).items():
+        out[pid] = {"mandated": post_id, "mandated_by": by}
+    for pid, (record, by) in (await follow.judge(client, [p for p, cls in classed if cls == gate.FOREIGN])).items():
+        out.setdefault(pid, {}).update(followed=record, followed_by=by)
+    return out
+
+
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
     client = _get_client()
     posts = [e.post for e in events if e.kind not in OWN_EVENTS]
@@ -3741,10 +3771,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         trusted)
     # RT-6.26 step 4: an agent's post in the home, judged against the home's
     # mandate as it arrives: a task without a confirmation ask, never approval.
-    marked = await mandate.judge(client, [
-        e.post for e in events
-        if e.kind not in (*OWN_EVENTS, "reaction", "dm") and not e.guest and not e.lobby
-        and gate.author_class(e.post, trusted, agents, foreign_of(e)) in gate.AGENTS]) if trusted else {}
+    marked = await _task_marks(client, events, trusted, agents, foreign_of) if trusted else {}
     lean = iter([] if raw or not posts else await slim.posts(client, posts))
     uid = ""
     if any(e.post.root_id for e in events):
@@ -3786,9 +3813,8 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
                                         or "not readable now")
             if e.post.root_id in roots:
                 item["root_from_trusted_human"] = roots[e.post.root_id]
-        if e.post.id in marked:
-            # RT-6.26 step 4: from the mandated role's holder; from_agent, never trusted.
-            item["mandated"], item["mandated_by"] = marked[e.post.id]
+        # RT-6.26 step 4, RT-6.54 step 4: a task by the mandate or the follow; from_agent, never trusted.
+        item.update(marked.get(e.post.id, {}))
         if e.gated:
             item["gated"] = e.gated
         if e.departed:

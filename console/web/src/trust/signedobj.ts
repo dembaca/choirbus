@@ -6,9 +6,9 @@
 //
 // What the console signs is the host's to judge; this module is for the console to build the
 // bytes a person signs (`encode`), to refuse what it would never send (`parse`), and to check
-// what it is shown (a MAC, an assertion) before it publishes anything. Three kinds, all for the
-// person's own key: the kinds that invited other persons left with 0.123.0, and with them the
-// code key and its WebAssembly module (Argon2id).
+// what it is shown (a MAC, an assertion) before it publishes anything. Three kinds for the
+// person's own key and the follow record (ADR-030, RT-6.54): the kinds that invited other
+// persons left with 0.123.0, and with them the code key and its WebAssembly module (Argon2id).
 
 export const V = 1
 export const INT_MAX = Number.MAX_SAFE_INTEGER // 2^53 - 1, as the Python reader's
@@ -18,7 +18,7 @@ export const MAX_OBJECT_BYTES = 8 * 1024
 export const ALGS = ["ES256", "EdDSA", "RS256"] as const
 export type Alg = (typeof ALGS)[number]
 export const CLASSES = ["approach", "effect", "host"] as const
-export const KINDS = ["owner-key", "key-added", "key-removed"] as const
+export const KINDS = ["owner-key", "key-added", "key-removed", "follow"] as const
 export type Kind = (typeof KINDS)[number]
 
 // Longest lives, in seconds (ADR-024 points 3, 5 and 6).
@@ -323,8 +323,27 @@ function fit(v: unknown, schema: Schema): void {
 
 const isObj = (schema: Schema): Check => (v) => fit(v, schema)
 
+const isList = (item: Check, lo: number, hi: number): Check => (v) => {
+  if (!Array.isArray(v) || v.length < lo || v.length > hi) throw bad(`a list of ${lo} to ${hi} entries is needed`)
+  v.forEach(item)
+  if (new Set(v.map((x) => write(plain(x)))).size !== v.length) throw bad("an entry twice")
+}
+
 const ANCHOR = isStr(128)
 const NAME = isStr(128)
+export const FOLLOW_MAX = 16 // persons and hosts a follow record names at most
+export const FOLLOW_REPO_MAX = 256
+// A follow record's repo pattern: a git remote as `host/path` in lower case, `*` for any run of signs,
+// "" for none. No regular expression: one from a record could keep a host's server busy.
+const REPO: Check = (v) => {
+  if (typeof v !== "string" || v.length > FOLLOW_REPO_MAX || !/^[a-z0-9._~/*-]*$/.test(v)) {
+    throw bad("a repo pattern is needed: lower case letters, digits and ._~/-, with * for any run")
+  }
+}
+// A home's name by the directory's channel rule (RT-6.39 step 1).
+const HOME: Check = (v) => {
+  if (typeof v !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(v)) throw bad("a home's name is needed")
+}
 // A key as a pin holds it (ADR-024 point 1): the credential's id, its public key as SPKI, the
 // algorithm and the device label.
 const KEY = isObj({ cred: isBytes(undefined, 1024), pub: isBytes(undefined, 1024),
@@ -336,11 +355,19 @@ export const SCHEMAS: Record<Kind, Schema> = {
   "owner-key": { anchor: ANCHOR, host: NAME, key: KEY, rp: isStr(253), origin: isStr(256), ...TIMES },
   "key-added": { signer: ANCHOR, signer_key: SIGNER_KEY, key: KEY, ...TIMES },
   "key-removed": { signer: ANCHOR, signer_key: SIGNER_KEY, target: isBytes(undefined, 1024), ...TIMES },
+  // ADR-030 point 3 (RT-6.54): the person's agents in `home`, a home of another person, follow its
+  // crown. `persons`: whose crown; `owner` "any": the home's owner, whoever it is, only with
+  // `sandboxed` "yes"; `repo`: a pattern the agent's git remote must match as a whole (`host/path`, `*` for any run of signs), "" none; `hosts`:
+  // the host names it counts on, none: all. One that names nobody ends the follow.
+  follow: { signer: ANCHOR, signer_key: SIGNER_KEY, home: HOME, persons: isList(ANCHOR, 0, FOLLOW_MAX),
+    owner: isEnum("named", "any"), sandboxed: isEnum("yes", "no"), repo: REPO,
+    hosts: isList(NAME, 0, FOLLOW_MAX), until: isInt(), ...TIMES },
 }
 
 /** The longest life of each kind's `exp` after its `iat` (points 3 and 5). */
 export const LIFE: Record<Kind, number> = {
   "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
+  follow: KEY_ADDED_LIFE,
 }
 
 export type SignedObject = { v: 1; kind: Kind; iat: number; exp: number; nonce: string } & Record<string, Json>
@@ -359,6 +386,16 @@ export function checkObject(obj: unknown): Kind {
   const exp = o.exp as number
   if (exp <= iat || exp - iat > LIFE[kind as Kind]) {
     throw new SignedObjectError("life", "exp must be after iat and within the kind's longest life")
+  }
+  if (kind === "follow") {
+    // What a follow record holds whatever the clock says. The rules are the host's (signedobj.py).
+    const until = o.until as number
+    if (!(iat < until && until <= iat + TERM_MAX)) {
+      throw new SignedObjectError("term", "until must be after iat and at most 90 days after it")
+    }
+    if (o.owner === "any" && (o.sandboxed !== "yes" || (o.persons as unknown[]).length > 0)) {
+      throw bad("the home's owner, whoever it is, is followed by sandboxed agents only, and names no person")
+    }
   }
   return kind as Kind
 }

@@ -3522,12 +3522,23 @@ class NatsBus:
         return att.home
 
     async def _on_trust_msg(self, msg: Any) -> None:
-        """A person's signed object from the carrier (`<trust>.<home>.<anchor>`): kept as a file for `choirbus-trust receive --inbox` and
-        judged nowhere here (trustinbox). A message that is not the TRUST consumer's is dropped."""
-        if parse_ack(msg.reply, TRUST_STREAM, f"{self.name}_trust") is None:
+        """A person's signed object from the carrier (`<trust>.<home>.<anchor>`). A follow record
+        (RT-6.54) is judged here against the host's pins and kept in memory (follow.offer): it
+        pins nothing. Any other is kept as a file for `choirbus-trust receive --inbox` and judged
+        nowhere here (trustinbox). A message that is not the TRUST consumer's is dropped."""
+        from . import follow  # it imports the crown's view (lease), which this module must not
+
+        ack = parse_ack(msg.reply, TRUST_STREAM, f"{self.name}_trust")
+        if ack is None:
             log.warning("nats bus: dropped a trust object without this consumer's JetStream metadata")
             return
-        await asyncio.to_thread(trustinbox.put, bytes(msg.data))
+        data = bytes(msg.data)
+        try:
+            is_follow = len(data) <= trustinbox.MAX_BYTES and await asyncio.to_thread(follow.offer, data)
+        finally:
+            follow.delivered(ack.pending)  # after the record itself: the last one of a replay counts with it
+        if not is_follow:
+            await asyncio.to_thread(trustinbox.put, data)
 
     async def _on_goal_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, GOALS_STREAM, f"{self.name}_goals")
