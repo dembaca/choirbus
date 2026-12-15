@@ -17,6 +17,8 @@ from test_trust import _Tty
 
 from choirbus import joinfile, pinning, signedobj, trust, trustcmd, trustinbox
 
+pytestmark = pytest.mark.usefixtures("file_pins_only")  # the file's own reading, no key list record (RT-6.55)
+
 CONSOLE = ORIGIN  # https://console.example.org: the join file's console
 HOST = "host-1"
 

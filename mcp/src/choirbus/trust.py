@@ -85,6 +85,9 @@ class Pin:
     keys: tuple[Mapping[str, str], ...]  # cred, pub, alg, label of each key
     until: int
     confirmed: int
+    # the credential ids that count for approvals (RT-6.55); None: every key does (a pin of
+    # `choirbus-trust`, or a fixed pin). Following counts every key of the pin.
+    approves: frozenset[str] | None = None
 
     def live(self, now: float) -> bool:
         return self.until > now
@@ -227,8 +230,17 @@ _cache: tuple[tuple[Any, ...], State] | None = None
 
 
 def load() -> State:
-    """The host's pin state, read from disk; re-read only when the file or the mark changed (its
-    inode, size or time), so the server sees a removal at the terminal at its next look."""
+    """The host's pin state: the environment's fixed pin, a `trust.json` read as one, or the memory of
+    the owner's keys, each against the login service's key list record (`ownerkeys.overlay`, RT-6.55);
+    what the settings directory says (`load_file`) when none applies."""
+    from . import ownerkeys  # it imports this module
+
+    return ownerkeys.overlay(load_file())
+
+
+def load_file() -> State:
+    """The settings directory's own reading, from disk; re-read only when the file or the mark changed
+    (its inode, size or time), so the server sees a removal at the terminal at its next look."""
     global _cache
     try:
         folder = joinfile.directory()
@@ -288,8 +300,9 @@ def trusted(now: float | None = None) -> dict[str, str]:
 # comes from names there, and only the person at the host's terminal can pin.
 UNPINNED_WARNING = ("this host pins nobody: who is trusted still comes from names (CB_TRUSTED_HUMANS, "
                     "the login service), which an administrator who rebinds a chat account can change. "
-                    "Your human pins their passkey with `choirbus-trust init` in their own shell on the "
-                    "host, never you (ADR-024 point 3)")
+                    "Your human registers their passkey in the console's \"Your keys\" page: once the login "
+                    "service lists a key, this host is pinned to it without a command here, and only that "
+                    "key's owner counts then (RT-6.55, ADR-024 point 3); never you")
 
 
 def info(now: float | None = None) -> dict[str, Any]:
@@ -308,7 +321,7 @@ def info(now: float | None = None) -> dict[str, Any]:
             out["ignored"] = (f"{st.ignored} pin(s) of other persons from before 0.123.0 are in the file and "
                               "trust nobody: inviting other persons is gone (ADR-024)")
     if st.problem:
-        out["problem"] = f"{st.problem}: nobody is trusted on this host until `choirbus-trust` is run"
+        out["problem"] = f"{st.problem}: nobody is trusted on this host until the owner's keys are read from the console (RT-6.55)"
     if st.hidden:
         out["hidden"] = ("the settings directory is not visible here, so whether this host pins cannot be "
                          "told: grant ~/.config/choirbus read-only (providers.paths.ro)")
@@ -317,6 +330,10 @@ def info(now: float | None = None) -> dict[str, Any]:
                            "against nobody it runs as (ADR-024 point 2)")
     if not st.pinned and not st.hidden:
         out["warning"] = UNPINNED_WARNING
+    from . import ownerkeys  # it imports this module
+
+    if keys := ownerkeys.info(at):
+        out["keys"] = keys  # where the owner's keys come from and which count (RT-6.55), never a key's bytes
     return out
 
 
@@ -324,9 +341,14 @@ def note() -> str:
     """The line a session's start says of the pins (RT-6.52), '' on a host that does not pin or
     whose pins are in order: a pin file that cannot be read (nobody is trusted), or one this
     process could write. Never a key."""
+    from . import ownerkeys  # it imports this module
+
     st = load()
+    shown = ownerkeys.info()
+    if shown.get("source") == "trust.json" and shown.get("notice"):
+        return f"trust: {shown['notice']}"
     if st.problem:
-        return f"trust: {st.problem}; nobody is trusted on this host until `choirbus-trust` is run in your terminal"
+        return f"trust: {st.problem}; nobody is trusted on this host until the owner's key list is read, or the fixed pin or the memory is put right (RT-6.55)"
     if st.pinned and st.writable:
         return "trust: this process can write " + ", ".join(st.writable) + ": the pins protect against nobody it runs as"
     return ""

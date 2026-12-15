@@ -677,7 +677,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # `followed_by` and `bus_info.follow`, and the pushed tag carries them.
 # RT-6.54 step 8: coordinator.md names a follower's roster row (`follows: true`).
 # #1057 (0.124.0): turnend.py, which the hash reads whole, gained the `plain` argument of wake().
-_MODEL_TEXT_SHA256 = "66be5d003d7ea44f460b2cc70474929a0fd9bc461b20e52eb7376935b9bbaeb1"
+# 0.125.0 (RT-6.55): the bus_info.trust warning, the instructions, SKILL.md and follow.py's reason send a
+# person to the console's "Your keys" page instead of `choirbus-trust init`.
+_MODEL_TEXT_SHA256 = "73e99e24a3ecc133c84745c631c6b1ff24bc9ac9ea3678b6736a8c72fdf8c127"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
