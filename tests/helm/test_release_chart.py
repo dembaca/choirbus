@@ -284,3 +284,10 @@ def test_only_a_missing_manifest_counts_as_not_published():
     text = WORKFLOW.read_text()
     assert text.count("MANIFEST_UNKNOWN|NAME_UNKNOWN|status code 404") == 2
     assert "|404'" not in text and "NOT_FOUND" not in text
+
+
+def test_a_failed_registry_lookup_stops_the_job_and_the_pack_job_restores_no_cache():
+    text = WORKFLOW.read_text()
+    assert text.count('"$(remote_digest "$ref:$VERSION")" || exit 1') == 2
+    (uv,) = [s for s in steps_of("pack") if s.get("uses", "").startswith("astral-sh/setup-uv")]
+    assert uv["with"]["enable-cache"] is False

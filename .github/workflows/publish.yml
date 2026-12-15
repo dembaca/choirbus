@@ -194,6 +194,8 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
         with:
           version: "0.13.4"
+          # no cache restored from another run: this job's output is what gets published
+          enable-cache: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: "24.22.3"
@@ -337,7 +339,7 @@ jobs:
           for svc in auth bridge console; do
             case $svc in auth) want="$AUTH" ;; bridge) want="$BRIDGE" ;; console) want="$CONSOLE" ;; esac
             ref="ghcr.io/$OWNER/choirbus-$svc"
-            have="$(remote_digest "$ref:$VERSION")"
+            have="$(remote_digest "$ref:$VERSION")" || exit 1
             if [ -n "$have" ] && [ "$have" != "$want" ]; then
               echo "::error::$ref:$VERSION is already published as $have, this build is $want: a published version is never replaced; publish a new version from a new signed tag."
               exit 1
@@ -348,7 +350,7 @@ jobs:
               tar -xf "$RUNNER_TEMP/images/$svc.tar" -C "$layout"
               crane push "$layout" "$ref:$VERSION"
             fi
-            got="$(remote_digest "$ref:$VERSION")"
+            got="$(remote_digest "$ref:$VERSION")" || exit 1
             [ "$got" = "$want" ] || { echo "::error::$ref:$VERSION is $got after the push, the build made $want"; exit 1; }
             echo "$svc=$got" >> "$GITHUB_OUTPUT"
             echo "$ref@$got"
