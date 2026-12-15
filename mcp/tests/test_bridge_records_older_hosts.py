@@ -66,8 +66,10 @@ PROVEN = {
         # records the own membership once published, which this walk reaches; no reader's behaviour;
         # ADR-024's amendment of 2026-12-15 (0.123.0): inviting other persons left signedobj, trust and
         # the trust handler's text, which this walk reaches through natsbus; no reader of a bridge
-        # record changed: the tags pass again
-        "652d790f6ba97ae6bae7ba100567459455704e9dc7e1b08feff8fea8d148171f",
+        # record changed: the tags pass again; ADR-030 part D (0.123.0): signedobj gained the `follow`
+        # kind and the trust handler hands such a record to follow.py, which this walk reaches through
+        # natsbus; no reader of a bridge record changed: the tags pass again
+        "27830e94bfafa608c7e72d6448a9d68fec905f33660ffbebcfbdf066c7b6ec1b",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
         "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",

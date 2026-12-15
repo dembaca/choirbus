@@ -45,7 +45,7 @@ MAX_OBJECT_BYTES = 8 * 1024  # ADR-022 point 4's limit of a signed answer, an ob
 
 ALGS = ("ES256", "EdDSA", "RS256")
 CLASSES = ("approach", "effect", "host")  # ADR-021
-KINDS = ("owner-key", "key-added", "key-removed")
+KINDS = ("owner-key", "key-added", "key-removed", "follow")
 
 # Longest lives, in seconds (ADR-024 points 3, 5 and 6).
 OWNER_KEY_LIFE = 10 * 60
@@ -250,6 +250,15 @@ def _fit(v: Any, schema: Mapping[str, Check]) -> None:
 
 _ANCHOR = _str(128)
 _NAME = _str(128)
+FOLLOW_MAX = 16       # persons and hosts a follow record names at most
+FOLLOW_REPO_MAX = 256
+_HOME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+
+
+def _HOME(v: Any) -> None:  # noqa: N802 — a check like _ANCHOR and _NAME
+    """A home's name by the directory's channel rule (RT-6.39 step 1)."""
+    if not isinstance(v, str) or not _HOME_RE.fullmatch(v):
+        raise _bad("a home's name is needed")
 # A key as a pin holds it (ADR-024 point 1): the credential's id, its public key as SPKI (what
 # `getPublicKey()` gives, so the host parses no CBOR), the algorithm and the device label.
 KEY = _obj({"cred": _bytes(maxlen=1024), "pub": _bytes(maxlen=1024), "alg": _enum(*ALGS),
@@ -266,6 +275,14 @@ SCHEMAS: dict[str, dict[str, Check]] = {
     "key-added": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "key": KEY, **_TIMES},
     "key-removed": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024),
                     "target": _bytes(maxlen=1024), **_TIMES},
+    # ADR-030 point 3 (RT-6.54): the person's agents in `home`, a home of another person, follow
+    # its crown. `persons`: whose crown (anchors); `owner` "any": the home's owner, whoever it is,
+    # only with `sandboxed` "yes"; `repo`: an expression the agent's git remote must match, ""
+    # none; `hosts`: the host names it counts on, none: all. One that names nobody ends the follow.
+    "follow": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "home": _HOME,
+               "persons": _list(_ANCHOR, 0, FOLLOW_MAX), "owner": _enum("named", "any"),
+               "sandboxed": _enum("yes", "no"), "repo": _str(FOLLOW_REPO_MAX, 0),
+               "hosts": _list(_NAME, 0, FOLLOW_MAX), "until": _int(), **_TIMES},
 }
 # Exactly these kinds are ADR-024's: a test holds the two lists together.
 assert set(SCHEMAS) == set(KINDS)
@@ -273,6 +290,7 @@ assert set(SCHEMAS) == set(KINDS)
 # The longest life of each kind's `exp` after its `iat` (points 3 and 5).
 LIFE: dict[str, int] = {
     "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
+    "follow": KEY_ADDED_LIFE,
 }
 
 
@@ -291,7 +309,20 @@ def check_object(obj: Any) -> str:
     # longest (ADR-024 points 3 and 5).
     if obj["exp"] <= obj["iat"] or obj["exp"] - obj["iat"] > LIFE[kind]:
         raise SignedObjectError("life", "exp must be after iat and within the kind's longest life")
+    if kind == "follow":
+        _check_follow(obj)
     return kind
+
+
+def _check_follow(obj: Mapping[str, Any]) -> None:
+    """What a follow record holds whatever the clock says: a term of at most 90 days, "the home's
+    owner, whoever it is" only for sandboxed agents and with no person named beside it. Whether
+    the repo expression compiles is the reader's at its use (follow.py): the engines of the host
+    and the browser differ, and these rules are the same for both."""
+    if not obj["iat"] < obj["until"] <= obj["iat"] + TERM_MAX:
+        raise SignedObjectError("term", "until must be after iat and at most 90 days after it")
+    if obj["owner"] == "any" and (obj["sandboxed"] != "yes" or obj["persons"]):
+        raise _bad("the home's owner, whoever it is, is followed by sandboxed agents only, and names no person")
 
 
 def encode(obj: Mapping[str, Any]) -> bytes:

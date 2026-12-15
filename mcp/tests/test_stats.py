@@ -68,7 +68,10 @@ def test_tool_results_and_posts_are_counted():
 # data (13,795 measured with push, trusted humans and a NATS home).
 # + 100 (#650, RT-6.13 step 8): the instructions' clause that a refusal by auto mode is asked about,
 # never worked around (13,887 measured with push, trusted humans and a NATS home).
-STATIC_BOUND = 13_900
+# + 250 (RT-6.54, ADR-030 part D): the instructions' clause that an event marked followed is a task by
+# the human's signed follow, never an approval (80); wait_for_events names followed and followed_by,
+# bus_info its `follow` field (14,124 measured with push, trusted humans and a NATS home).
+STATIC_BOUND = 14_150
 
 
 def static_text_in(env_overrides: dict[str, str]) -> int:

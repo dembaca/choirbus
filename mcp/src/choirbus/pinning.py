@@ -35,6 +35,7 @@ PROOFS: dict[str, frozenset[str]] = {
     "owner-key": frozenset({"assertion", "mac"}),
     "key-added": frozenset({"assertion", "new_key_assertion"}),
     "key-removed": frozenset({"assertion"}),
+    "follow": frozenset({"assertion"}),  # ADR-030 point 3
 }
 
 
@@ -247,6 +248,20 @@ def key_removed(c: Checked, host: Host) -> trust.State:
         raise _refuse("target", "no such key is pinned for the signer")
     keys = tuple(k for k in pin.keys if k["cred"] != obj["target"])
     return _with(host.state, _replace(host.state, dataclasses.replace(pin, keys=keys)))
+
+
+# --- ADR-030 point 3: the follow record ---------------------------------------------------------
+
+def follow(c: Checked, host: Host) -> Mapping[str, Any]:
+    """A `follow` (RT-6.54): signed by a live pinned key of this host's owner with a fresh gesture,
+    not in the future, and no older than a removal at the terminal. Returns the object. It pins
+    nothing and changes no state: the server judges it in memory (follow.py), at every use again,
+    so a key removed since, a pin that ended or a host that is no longer pinned ends it."""
+    _kind(c, "follow")
+    check_signed_times(c.obj, host.now)
+    pin = _signer(host, c)
+    _not_removed(host.state, pin.anchor, c.obj["iat"])
+    return c.obj
 
 
 # --- point 7: the removal at the terminal, noted ----------------------------------------------

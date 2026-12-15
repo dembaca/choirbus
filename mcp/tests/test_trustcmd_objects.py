@@ -260,7 +260,7 @@ def _store_file(d: Path, body: dict[str, Any]) -> None:
     (d / trustwrite.STORE).chmod(0o600)
 
 
-def test_a_store_of_form_1_is_read_dropped_of_what_is_gone_and_written_as_form_2(host: Path) -> None:
+def test_a_store_of_form_1_is_read_dropped_of_what_is_gone_and_written_without_invitations(host: Path) -> None:
     ka = _key_added()
     old = next(c["raw"] for c in VECTORS["bad_objects"] if c["why"].startswith("an acceptance as it was valid"))
     _store_file(host, {"form": 1, "invitations": [signedobj.b64u(b"an invitation of 0.122.0")],
@@ -270,7 +270,8 @@ def test_a_store_of_form_1_is_read_dropped_of_what_is_gone_and_written_as_form_2
     code, out, shown = _run(["confirm"], "yes\n")
     assert code == 0 and "dropped:" in out and "a new key for" in shown and OWN_PHONE.cred in _creds()
     on_disk = json.loads((host / trustwrite.STORE).read_bytes())
-    assert on_disk == {"form": 2, "items": []}
+    # form 1 with no invitation: `choirbus-trust` of 0.122.0 reads it after a downgrade
+    assert on_disk == {"form": 1, "invitations": [], "items": []}
 
 
 def test_the_store_is_read_strictly(host: Path) -> None:

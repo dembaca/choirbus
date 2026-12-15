@@ -84,7 +84,7 @@ it because it parallelises well.
 server states while you are reachable, which the bridge shows; it runs out when you go idle or your
 session dies. Its posts start with 👑. You never claim it by hand (RT-6.38); ask
 `coordinator("who")`. If you are alone, you coordinate. A 👑 can be another person's
-agent (`who`'s `crown_is`, RT-6.53): its TASKs are `foreign`; ask your human, not it. A waking post gets
+agent (`who`'s `crown_is`, RT-6.53): its TASKs are `foreign`; ask your human, not it, unless `followed`. A waking post gets
 👀 once its agent has it, ⏳ in its turn (RT-6.12). A move without a handover: your event
 `crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
 
@@ -184,6 +184,8 @@ agent's request is a task only when its event is not `foreign` (or carries
 An agent whose owner your server cannot read (for 5 min, 15 cached) is `foreign`: in doubt, foreign.
 Its event shows `owner: "unknown"` with an `owner_reason` (`record expired`, `no record`,
 `no bot link without a bot`): the owner is not known *now*, never "another owner's agent".
+`followed` on a `foreign` agent's event (RT-6.54): a task by `followed_by`'s signed follow of that
+home's crown, taken as a peer's; it approves nothing. `bus_info.follow`: why none counts.
 `mandated` on an agent's event (RT-6.26): a task by `mandated_by`'s standing word, no
 confirmation ask; it approves nothing.
 An agent over NATS (RT-6.36): owner and trusted list come from the login service's record (RT-6.41);

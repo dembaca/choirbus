@@ -1,0 +1,370 @@
+"""RT-6.54: a person's agents follow the crown of another person's home by a signed record that
+this host's server judges against its owner's pinned key (ADR-030 point 3 and its amendments).
+Forged and replayed records, the conditions, and what a followed task is and is not."""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from choirbus import follow, gate, lease, natsbus, pinning, signedobj, trust, trustinbox, trustops
+from choirbus.model import Post
+from choirbus.signedobj import SignedObjectError as Refused
+from choirbus.signedobj import b64u
+from choirbus.trustwrite import Store
+
+from test_pinning import ANN_PC, DAY, NOW, OWN, OWN_PHONE, OWNER, _pin, _rule, _signed, _state, _times, _wrap
+
+HOME, HOME_ID = "projekt-x", "projekt-x"
+ALICE, BOB = "hu:alice", "hu:bob"       # the home's owner, and someone else
+HOLDER = "a" * 25                       # the NATS name that holds the crown: alice's agent
+
+
+def _obj(**kw: Any) -> dict[str, Any]:
+    return {"v": 1, "kind": "follow", "signer": OWNER, "signer_key": OWN.cred, "home": HOME, "persons": [ALICE],
+            "owner": "named", "sandboxed": "no", "repo": "", "hosts": [], "until": NOW + 30 * DAY, **_times()} | kw
+
+
+def _raw(obj: dict[str, Any], dev: Any = OWN) -> bytes:
+    return pinning.make_envelope(obj, {"assertion": dev.assertion(signedobj.canonical(obj))})
+
+
+@pytest.fixture(autouse=True)
+def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """A pinned host whose owner's agent sits in alice's home, where alice's agent holds the crown."""
+    follow.reset()
+    w = SimpleNamespace(state=_state(_pin(OWNER, OWN)), sandboxed=False, remote="git@github.com:acme/app.git",
+                        host="mac-studio",
+                        view=lease.CrownView(me="me", holder=HOLDER, holder_anchor=ALICE,
+                                             holder_is=lease.HOLDER_FOREIGN))
+    monkeypatch.setattr(trust, "load", lambda: w.state)
+    monkeypatch.setattr(follow.hostjoin, "sandboxed", lambda: w.sandboxed)
+    monkeypatch.setattr(follow.workspace_project, "remote_url", lambda: w.remote)
+    monkeypatch.setattr(follow, "host_name", lambda: w.host)
+    monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("ok", w.view) if w.view else lease.NatsState("unknown"))
+    return w
+
+
+def _keep(obj: dict[str, Any], dev: Any = OWN, *, now: int = NOW + 60) -> bool:
+    got = follow.offer(_raw(obj, dev), now)
+    follow.delivered(0)
+    return got
+
+
+def _now(home: str = HOME, now: int = NOW + 120) -> tuple[follow.Record | None, str]:
+    return follow.current(home, now)
+
+
+# --- the object ------------------------------------------------------------------------------
+
+def test_a_follow_record_has_its_shape_a_term_and_the_any_owner_rule() -> None:
+    assert signedobj.parse(signedobj.encode(_obj()))[0] == "follow"
+    assert pinning.PROOFS["follow"] == {"assertion"}
+    for bad, rule in ((_obj(until=NOW), "term"), (_obj(until=NOW + 91 * DAY), "term"),
+                      (_obj(owner="any"), "schema"),                                   # not sandboxed only
+                      (_obj(owner="any", sandboxed="yes"), "schema"),                  # and still a person named
+                      (_obj(home="Projekt X"), "schema"), (_obj(home=""), "schema"),
+                      (_obj(persons=[ALICE] * 2), "schema"), (_obj(persons=[f"hu:{i}" for i in range(17)]), "schema"),
+                      (_obj(sandboxed=True), "schema"), (_obj(repo="x" * 257), "schema"),
+                      (_obj(exp=NOW + 8 * DAY), "life"), ({**_obj(), "approves": "yes"}, "schema")):
+        assert _rule(signedobj.encode, bad) == rule, bad
+    assert signedobj.parse(signedobj.encode(_obj(owner="any", sandboxed="yes", persons=[])))[0] == "follow"
+    assert signedobj.parse(signedobj.encode(_obj(persons=[])))[0] == "follow"   # names nobody: the end
+
+
+def test_only_the_pinned_owners_live_key_signs_a_follow_record() -> None:
+    host = pinning.Host(_state(_pin(OWNER, OWN)), NOW + 60)
+    assert pinning.follow(_signed(_obj(), OWN), host)["home"] == HOME
+    assert _rule(pinning.follow, _signed(_obj(), ANN_PC), host) == "signature"            # a stranger's key
+    assert _rule(pinning.follow, _signed(_obj(signer_key=ANN_PC.cred), ANN_PC), host) == "signer-key"
+    assert _rule(pinning.follow, _signed(_obj(signer=ALICE), OWN), host) == "signer"      # not this host's owner
+    assert _rule(pinning.follow, _signed(_obj(**_times(NOW + 600)), OWN), host) == "iat-future"
+    assert _rule(pinning.follow, _wrap(_obj(), assertion=OWN.assertion(b"other bytes")), host) == "challenge"
+    assert _rule(pinning.follow, _signed(_obj(), OWN),
+                 pinning.Host(_state(_pin(OWNER, OWN), removed={OWNER: NOW}), NOW + 60)) == "removed"
+    assert _rule(pinning.follow, _signed(_obj(), OWN),
+                 pinning.Host(_state(_pin(OWNER, OWN, until=NOW - 1)), NOW + 60)) == "signer"   # the pin ended
+    assert _rule(pinning.follow, _signed(_obj(), OWN), pinning.Host(trust.UNPINNED, NOW + 60)) == "not-pinned"
+    # a host that pins another person: the record's signer is not its owner
+    assert _rule(pinning.follow, _signed(_obj(), OWN), pinning.Host(_state(_pin(ALICE, ANN_PC)), NOW + 60)) == "signer"
+
+
+# --- what the server keeps -------------------------------------------------------------------
+
+def test_a_record_counts_only_once_the_carrier_has_caught_up() -> None:
+    assert follow.offer(_raw(_obj()), NOW + 60) is True
+    rec, why = _now()
+    assert rec is None and "not been read to its end" in why
+    follow.delivered(3)
+    assert _now()[0] is None
+    follow.delivered(0)
+    rec, why = _now()
+    assert rec is not None and why == "" and rec.persons == {ALICE} and rec.by == OWNER and rec.until == NOW + 30 * DAY
+
+
+def test_the_newest_record_by_iat_wins_and_an_older_one_replayed_changes_nothing() -> None:
+    wide = _obj(persons=[ALICE, BOB])
+    narrow = _obj(persons=[BOB], **_times(NOW + 10))
+    assert _keep(wide) and _keep(narrow)
+    assert _now()[0].persons == {BOB}  # type: ignore[union-attr]
+    assert _keep(wide)                                       # the carrier keeps 32 a subject: replayed
+    assert _now()[0].persons == {BOB}  # type: ignore[union-attr]
+    assert _keep(_obj(persons=[ALICE], **_times(NOW + 10)))  # the same iat: the held one stays
+    assert _now()[0].persons == {BOB}  # type: ignore[union-attr]
+
+
+def test_a_record_that_names_nobody_ends_the_follow() -> None:
+    _keep(_obj())
+    _keep(_obj(persons=[], **_times(NOW + 10)))
+    rec, why = _now()
+    assert rec is None and "was ended" in why
+    _keep(_obj())                                            # the old one again: still ended
+    assert _now()[0] is None
+
+
+def test_a_record_that_does_not_verify_is_never_kept_and_displaces_none() -> None:
+    _keep(_obj())
+    forged = _obj(persons=[BOB], **_times(NOW + 30))
+    assert _keep(forged, ANN_PC) is True                     # a follow record: not for the inbox either
+    assert _keep(_obj(signer=ALICE, signer_key=ANN_PC.cred, persons=[BOB], **_times(NOW + 30)), ANN_PC) is True
+    assert _now()[0].persons == {ALICE}  # type: ignore[union-attr]
+    assert follow.offer(b"{}") is False and follow.offer(b"not json") is False
+    removed = {"v": 1, "kind": "key-removed", "signer": OWNER, "signer_key": OWN.cred, "target": OWN_PHONE.cred, **_times()}
+    assert follow.offer(_raw(removed)) is False              # another kind: the inbox's
+
+
+def test_each_use_judges_the_kept_record_against_the_pins_as_they_are_then(world: SimpleNamespace) -> None:
+    world.state = _state(_pin(OWNER, OWN, keys=(OWN_PHONE,)))
+    _keep(_obj(signer_key=OWN_PHONE.cred), OWN_PHONE)
+    assert _now()[0] is not None
+    world.state = _state(_pin(OWNER, OWN))                   # the phone's key was removed since
+    assert "no longer verifies" in _now()[1]
+    world.state = _state(_pin(OWNER, OWN, keys=(OWN_PHONE,)), removed={OWNER: NOW + 5})
+    assert "no longer verifies" in _now()[1]                 # a removal at the terminal after it was signed
+    world.state = _state(_pin(OWNER, OWN, keys=(OWN_PHONE,), until=NOW + 100))
+    assert _now(now=NOW + 99)[0].until == NOW + 100          # type: ignore[union-attr]  # never past the pin
+    assert _now(now=NOW + 101)[0] is None
+    world.state = trust.State(True, (), problem="the file does not decode")
+    assert "cannot be used" in _now()[1]
+    world.state = trust.UNPINNED
+    assert "follows nobody" in _now()[1]
+
+
+def test_a_host_without_a_pin_keeps_nothing(world: SimpleNamespace) -> None:
+    world.state = trust.UNPINNED
+    assert _keep(_obj()) is True
+    world.state = _state(_pin(OWNER, OWN))                   # pinned later: the record counts after a restart
+    assert "no follow record" in _now()[1]
+    assert _now(now=NOW + 31 * DAY)[0] is None
+
+
+def test_a_record_runs_out_and_is_per_home() -> None:
+    _keep(_obj(until=NOW + DAY))
+    assert _now(now=NOW + DAY - 1)[0] is not None and "run out" in _now(now=NOW + DAY)[1]
+    assert "no follow record" in _now("other-home")[1]
+
+
+# --- the conditions --------------------------------------------------------------------------
+
+def _rec(**kw: Any) -> follow.Record:
+    _keep(_obj(**_times(NOW + len(follow._kept) + 1) | kw))
+    rec = _now()[0]
+    assert rec is not None
+    follow.reset()
+    return rec
+
+
+def test_whose_crown(world: SimpleNamespace) -> None:
+    assert follow.mismatch(_rec(), ALICE) == ""
+    assert "none of the persons" in follow.mismatch(_rec(), BOB)
+    assert "none of the persons" in follow.mismatch(_rec(), "")           # the owner not known: no
+    world.sandboxed = True
+    anyone = _rec(owner="any", sandboxed="yes", persons=[])
+    assert follow.mismatch(anyone, BOB) == "" and "not known" in follow.mismatch(anyone, "")
+
+
+def test_sandboxed_only_and_unknown_is_no(world: SimpleNamespace) -> None:
+    assert "does not run in a sandbox" in follow.mismatch(_rec(sandboxed="yes"), ALICE)
+    world.sandboxed = True
+    assert follow.mismatch(_rec(sandboxed="yes"), ALICE) == ""
+
+
+def test_the_hosts_condition_checks_this_hosts_own_name(world: SimpleNamespace) -> None:
+    assert follow.mismatch(_rec(hosts=["Mac-Studio", "hogan"]), ALICE) == ""
+    assert "none of the record's hosts" in follow.mismatch(_rec(hosts=["lab2"]), ALICE)
+
+
+def test_the_repo_expression_filters_by_the_git_remote(world: SimpleNamespace) -> None:
+    assert follow.mismatch(_rec(repo=r"github\.com[:/]acme/"), ALICE) == ""
+    assert "does not match" in follow.mismatch(_rec(repo=r"github\.com[:/]other/"), ALICE)
+    assert "does not compile" in follow.mismatch(_rec(repo="acme/("), ALICE)
+    world.remote = ""
+    assert "no git remote" in follow.mismatch(_rec(repo="acme"), ALICE)
+
+
+# --- what a followed task is -----------------------------------------------------------------
+
+class _Client:
+    def __init__(self, posts: list[Post]) -> None:
+        self.posts = posts
+
+    async def work_channel_id(self) -> str:
+        return HOME_ID
+
+    async def get_channel(self, _cid: str) -> SimpleNamespace:
+        return SimpleNamespace(name=HOME)
+
+    async def thread(self, root: str) -> SimpleNamespace:
+        return SimpleNamespace(posts=[p for p in self.posts if root in (p.id, p.root_id)])
+
+
+def _post(seq: int, user: str = HOLDER, *, kind: str | None = "TASK", root: str = "", at: int = NOW + 300,
+          channel: str = HOME_ID) -> Post:
+    return Post(id=f"n1:{HOME}:{seq}", channel_id=channel, root_id=root, user_id=user, create_at=at * 1000,
+                message="TASK review #212", kind=kind)
+
+
+def _judge(posts: list[Post], now: int = NOW + 400) -> dict[str, tuple[str, str]]:
+    return asyncio.run(follow.judge(_Client(posts), posts, now))  # type: ignore[arg-type]
+
+
+def test_a_task_of_the_followed_crown_is_a_task_in_the_followers_name(world: SimpleNamespace) -> None:
+    _keep(_obj())
+    task, other, plain = _post(1), _post(2, "b" * 25), _post(3, kind=None)
+    reply = _post(4, kind=None, root=task.id)
+    got = _judge([task, other, plain, reply])
+    assert set(got) == {task.id, reply.id}                   # the holder's task and its reply in it
+    record, by = got[task.id]
+    assert record.startswith("follow-") and by == OWNER
+    assert _judge([_post(5, at=NOW - 10)]) == {}             # posted before the record was signed
+    assert _judge([_post(6, channel="elsewhere")]) == {}     # not in the home
+    assert _judge([Post(id="mm-post-id-000000000000000", channel_id=HOME_ID, user_id=HOLDER, kind="TASK",
+                        create_at=(NOW + 300) * 1000)]) == {}  # not a post over NATS
+
+
+def test_without_a_matching_record_the_task_stays_a_request(world: SimpleNamespace) -> None:
+    assert _judge([_post(1)]) == {}                          # no record at all
+    follow.reset()
+    _keep(_obj(persons=[BOB]))
+    assert _judge([_post(2)]) == {}                          # the record names another person
+    follow.reset()
+    _keep(_obj(sandboxed="yes"))
+    assert _judge([_post(3)]) == {}                          # this session is not sandboxed
+    world.sandboxed = True
+    assert set(_judge([_post(4)])) == {f"n1:{HOME}:4"}
+
+
+def test_a_peers_or_an_unknown_crown_needs_and_gets_no_follow(world: SimpleNamespace) -> None:
+    _keep(_obj())
+    for view in (lease.CrownView(me="me", holder=HOLDER, holder_anchor=ALICE, holder_is=lease.HOLDER_PEER),
+                 lease.CrownView(me="me", holder="", holder_anchor="", holder_is=""),
+                 lease.CrownView(me="me", holder=HOLDER, holder_anchor=ALICE, holder_is=lease.HOLDER_FOREIGN,
+                                 awaited="c" * 25),
+                 None):
+        world.view = view
+        assert _judge([_post(1 + len(follow._judged))]) == {}
+
+
+def test_a_task_taken_stays_a_task_when_the_follow_ends_and_nothing_new_comes(world: SimpleNamespace) -> None:
+    _keep(_obj())
+    task = _post(1)
+    client = _Client([task])
+    assert set(asyncio.run(follow.task_marks(client, [task], NOW + 400))) == {task.id}  # type: ignore[arg-type]
+    _keep(_obj(persons=[], **_times(NOW + 500)), now=NOW + 560)  # the person ends the follow
+    later = _post(2, at=NOW + 600)
+    marks = asyncio.run(follow.task_marks(_Client([task, later]), [task, later], NOW + 700))  # type: ignore[arg-type]
+    assert set(marks) == {task.id}
+    reply = _post(3, kind=None, root=later.id, at=NOW + 650)
+    assert _judge([reply], NOW + 700) == {}
+
+
+def test_a_reply_in_a_task_of_a_trusted_human_counts_and_one_in_a_strangers_does_not(
+        world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    _keep(_obj())
+    root = _post(1, "human")
+    reply = _post(2, kind=None, root=root.id)
+    cls = {"v": gate.TRUSTED}
+
+    async def classes(_c: Any, posts: list[Post], **_kw: Any) -> list[str]:
+        return [cls["v"] for _ in posts]
+
+    monkeypatch.setattr(gate, "author_classes", classes)
+    client = _Client([root, reply])
+    assert set(asyncio.run(follow.judge(client, [reply], NOW + 400))) == {reply.id}  # type: ignore[arg-type]
+    cls["v"] = gate.OTHER
+    assert asyncio.run(follow.judge(client, [reply], NOW + 400)) == {}  # type: ignore[arg-type]
+
+
+def test_bus_info_says_what_the_record_names_and_why_it_does_not_count(world: SimpleNamespace) -> None:
+    client = _Client([])
+    follow.delivered(0)
+    assert "no follow record" in asyncio.run(follow.info(client, NOW + 120))["why"]  # type: ignore[arg-type]
+    _keep(_obj(hosts=["lab2"], repo="acme"))
+    got = asyncio.run(follow.info(client, NOW + 120))  # type: ignore[arg-type]
+    assert got["home"] == HOME and got["whose_crown"] == [ALICE] and got["hosts"] == ["lab2"] and got["repo"] == "acme"
+    assert got["counts"] is False and "none of the record's hosts" in got["why"] and "holder" not in got
+    world.host = "lab2"
+    got = asyncio.run(follow.info(client, NOW + 120))  # type: ignore[arg-type]
+    assert got["counts"] is True and got["holder"] == HOLDER and "why" not in got
+
+
+# --- it pins nothing and is not the trust inbox's --------------------------------------------
+
+def test_a_follow_record_is_judged_by_the_server_and_never_put_into_the_inbox(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    inbox = tmp_path / "trust-inbox"
+    monkeypatch.setattr(trustinbox, "inbox_dir", lambda: inbox)
+    monkeypatch.setattr(follow.time, "time", lambda: float(NOW + 60))
+    bus = SimpleNamespace(name="agent-a")
+    raw = _raw(_obj())
+    reply = "$JS.ACK.TRUST.agent-a_trust.1.{seq}.{seq}." + str(NOW * 10**9) + ".{pending}"
+    asyncio.run(natsbus.NatsBus._on_trust_msg(bus, SimpleNamespace(reply=None, data=raw)))  # type: ignore[arg-type]
+    assert follow._kept == {}                                # not this consumer's delivery: dropped
+    asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
+        bus, SimpleNamespace(reply=reply.format(seq=1, pending=1), data=raw)))
+    assert set(follow._kept) == {HOME} and _now()[0] is None  # kept, and one more is to come
+    newer = _raw(_obj(persons=[BOB], **_times(NOW + 10)))
+    asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
+        bus, SimpleNamespace(reply=reply.format(seq=2, pending=0), data=newer)))
+    assert _now()[0].persons == {BOB}  # type: ignore[union-attr]
+    assert not inbox.exists() or trustinbox.items(inbox) == []
+    assert trustinbox.put(raw, inbox) == "dropped"
+
+
+def test_choirbus_trust_receive_refuses_a_follow_record_and_changes_nothing() -> None:
+    state = _state(_pin(OWNER, OWN))
+    with pytest.raises(Refused) as e:
+        trustops.receive(_raw(_obj()), state, Store(()), NOW + 60)
+    assert e.value.rule == "follow"
+    assert b64u(b"x")  # the helper is the vectors' too
+
+
+def test_the_event_of_a_followed_task_carries_followed_and_followed_by_and_a_peers_none(
+        world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.54 step 4: the server marks the foreign crown holder's TASK with the record's id and the
+    follower's name; a peer's post goes to the mandate's check only, a foreign post that is not the
+    holder's gets nothing."""
+    from choirbus import mandate, server
+
+    _keep(_obj())
+    task, stranger, peer = _post(1), _post(2, "b" * 25), _post(3, "c" * 25)
+    classes = {task.id: gate.FOREIGN, stranger.id: gate.FOREIGN, peer.id: gate.AGENT}
+    monkeypatch.setattr(gate, "author_class", lambda post, *_a: classes[post.id])
+    seen: list[list[str]] = []
+
+    async def no_mandate(_client: Any, posts: list[Post]) -> dict[str, tuple[str, str]]:
+        seen.append([p.id for p in posts])
+        return {}
+
+    monkeypatch.setattr(mandate, "judge", no_mandate)
+    monkeypatch.setattr(follow.time, "time", lambda: NOW + 400)
+    events = [SimpleNamespace(kind="post", guest=False, lobby=False, post=p) for p in (task, stranger, peer)]
+    events.append(SimpleNamespace(kind="post", guest=True, lobby=False, post=_post(1)))   # a guest channel: never
+    got = asyncio.run(server._task_marks(_Client([task, stranger, peer]), events, {"x": "y"}, {},  # type: ignore[arg-type]
+                                         lambda _e: {}))
+    assert seen == [[task.id, stranger.id, peer.id]]
+    assert set(got) == {task.id} and set(got[task.id]) == {"followed", "followed_by"}
+    assert got[task.id]["followed"].startswith("follow-") and got[task.id]["followed_by"] == OWNER

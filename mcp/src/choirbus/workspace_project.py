@@ -26,15 +26,34 @@ def remote_project(url: str) -> str:
     return f"{m[1]}/{m[2]}"
 
 
-@functools.lru_cache(maxsize=8)
-def _of(path: str) -> str:
+def _remote(path: str) -> str:
     env = {**os.environ, "GIT_CEILING_DIRECTORIES": os.path.dirname(path), "GIT_TERMINAL_PROMPT": "0"}
     try:
         out = subprocess.run(["git", "-C", path, "config", "--get", "remote.origin.url"],
                              capture_output=True, text=True, timeout=2, env=env, check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
-    return remote_project(out.stdout) if out.returncode == 0 else ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+@functools.lru_cache(maxsize=8)
+def _of(path: str) -> str:
+    return remote_project(_remote(path))
+
+
+@functools.lru_cache(maxsize=8)
+def _url(path: str) -> str:
+    return _remote(path)
+
+
+def remote_url() -> str:
+    """The workspace's git remote `origin` as git has it, '' when it has none or the workspace
+    is too broad to key on: what a follow record's repo expression is matched against
+    (RT-6.54). The agent can change it: a filter, never a boundary."""
+    path, _ = session_file.workspace()
+    if session_file.too_broad(path):
+        return ""
+    return _url(path)
 
 
 def from_workspace() -> str:

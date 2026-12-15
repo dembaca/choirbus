@@ -7,10 +7,12 @@ the **store**: the envelopes of the owner's new keys (`key-added`) waiting for t
 (point 5). The store holds the signed objects as they came; what a waiting key shows the owner is read
 from them again at each look, never from a note beside them.
 
-The store is written as form 2, `{"form": 2, "items": [...]}`. A file of form 1 (0.119.0 to 0.122.0)
-also held invitations to other persons and their acceptances: its invitations are not read, and an
+The store keeps form 1, `{"form": 1, "invitations": [], "items": [...]}`, so that `choirbus-trust` of
+0.122.0 still reads it after a downgrade; its `invitations` are always written empty and never read.
+A file of 0.119.0 to 0.122.0 also held invitations to other persons and their acceptances: an
 acceptance among its items is of no known kind any more, so the next look drops it and nothing of it
-is ever pinned (ADR-024's amendment of 2026-12-15).
+is ever pinned (ADR-024's amendment of 2026-12-15). Form 2 (`{"form": 2, "items": [...]}`), which
+builds of the 0.123.0 release branch wrote for a few hours, is read too.
 """
 from __future__ import annotations
 
@@ -27,7 +29,7 @@ from .served import Refused
 
 STORE = "trust.pending.json"
 LOCK = "trust.lock"
-STORE_FORM = 2
+STORE_FORM = 1
 # The keys of each form the reader takes; form 1's `invitations` are never read (they invited other persons).
 _STORE_KEYS = {1: {"form", "invitations", "items"}, 2: {"form", "items"}}
 STORE_MAX = 1024 * 1024
@@ -144,5 +146,6 @@ def read_store() -> Store:
 
 
 def write_store(store: Store) -> None:
-    body = signedobj.canonical({"form": STORE_FORM, "items": [signedobj.b64u(e) for e in store.items]})
+    body = signedobj.canonical({"form": STORE_FORM, "invitations": [],
+                                "items": [signedobj.b64u(e) for e in store.items]})
     _atomic(_folder(), STORE, body)

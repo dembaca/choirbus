@@ -50,6 +50,8 @@ def receive(raw: bytes, state: trust.State, store: Store, now: int) -> tuple[tru
     host = pinning.Host(state, now)
     if c.kind == "owner-key":
         raise Refused("owner-key", "the owner's first key is made with `choirbus-trust init`")
+    if c.kind == "follow":
+        raise Refused("follow", "a follow record pins nothing: this host's servers read it from the bus themselves")
     if c.kind == "key-added":
         pinning.key_added(c, host)
         return state, Store(_add(store.items, raw)), "a new key waits for your yes: `choirbus-trust confirm`"
