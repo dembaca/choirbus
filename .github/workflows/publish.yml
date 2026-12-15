@@ -235,7 +235,7 @@ jobs:
       # crane pushes the layouts with their manifests unchanged. A fixed release, whose
       # archive's sha256 is checked before it runs, as an action is pinned by its commit.
       CRANE_VERSION: v0.22.1
-      CRANE_SHA256: "@@crane-sha256@@"
+      CRANE_SHA256: "0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0"  # go-containerregistry_Linux_x86_64.tar.gz, checksums.txt of the release
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
