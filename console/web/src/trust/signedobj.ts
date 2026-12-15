@@ -333,6 +333,13 @@ const ANCHOR = isStr(128)
 const NAME = isStr(128)
 export const FOLLOW_MAX = 16 // persons and hosts a follow record names at most
 export const FOLLOW_REPO_MAX = 256
+// A follow record's repo pattern: a git remote as `host/path` in lower case, `*` for any run of signs,
+// "" for none. No regular expression: one from a record could keep a host's server busy.
+const REPO: Check = (v) => {
+  if (typeof v !== "string" || v.length > FOLLOW_REPO_MAX || !/^[a-z0-9._~/*-]*$/.test(v)) {
+    throw bad("a repo pattern is needed: lower case letters, digits and ._~/-, with * for any run")
+  }
+}
 // A home's name by the directory's channel rule (RT-6.39 step 1).
 const HOME: Check = (v) => {
   if (typeof v !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(v)) throw bad("a home's name is needed")
@@ -350,10 +357,10 @@ export const SCHEMAS: Record<Kind, Schema> = {
   "key-removed": { signer: ANCHOR, signer_key: SIGNER_KEY, target: isBytes(undefined, 1024), ...TIMES },
   // ADR-030 point 3 (RT-6.54): the person's agents in `home`, a home of another person, follow its
   // crown. `persons`: whose crown; `owner` "any": the home's owner, whoever it is, only with
-  // `sandboxed` "yes"; `repo`: an expression the agent's git remote must match, "" none; `hosts`:
+  // `sandboxed` "yes"; `repo`: a pattern the agent's git remote must match as a whole (`host/path`, `*` for any run of signs), "" none; `hosts`:
   // the host names it counts on, none: all. One that names nobody ends the follow.
   follow: { signer: ANCHOR, signer_key: SIGNER_KEY, home: HOME, persons: isList(ANCHOR, 0, FOLLOW_MAX),
-    owner: isEnum("named", "any"), sandboxed: isEnum("yes", "no"), repo: isStr(FOLLOW_REPO_MAX, 0),
+    owner: isEnum("named", "any"), sandboxed: isEnum("yes", "no"), repo: REPO,
     hosts: isList(NAME, 0, FOLLOW_MAX), until: isInt(), ...TIMES },
 }
 
@@ -381,8 +388,7 @@ export function checkObject(obj: unknown): Kind {
     throw new SignedObjectError("life", "exp must be after iat and within the kind's longest life")
   }
   if (kind === "follow") {
-    // What a follow record holds whatever the clock says. Whether the repo expression compiles is
-    // the reader's at its use: the engines of the host and the browser differ.
+    // What a follow record holds whatever the clock says. The rules are the host's (signedobj.py).
     const until = o.until as number
     if (!(iat < until && until <= iat + TERM_MAX)) {
       throw new SignedObjectError("term", "until must be after iat and at most 90 days after it")

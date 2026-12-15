@@ -4,6 +4,7 @@ Forged and replayed records, the conditions, and what a followed task is and is 
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -96,10 +97,9 @@ def test_only_the_pinned_owners_live_key_signs_a_follow_record() -> None:
 
 def test_a_record_counts_only_once_the_carrier_has_caught_up() -> None:
     assert follow.offer(_raw(_obj()), NOW + 60) is True
+    follow.delivered(3)                                      # three more to come
     rec, why = _now()
     assert rec is None and "not been read to its end" in why
-    follow.delivered(3)
-    assert _now()[0] is None
     follow.delivered(0)
     rec, why = _now()
     assert rec is not None and why == "" and rec.persons == {ALICE} and rec.by == OWNER and rec.until == NOW + 30 * DAY
@@ -157,8 +157,48 @@ def test_a_host_without_a_pin_keeps_nothing(world: SimpleNamespace) -> None:
     world.state = trust.UNPINNED
     assert _keep(_obj()) is True
     world.state = _state(_pin(OWNER, OWN))                   # pinned later: the record counts after a restart
-    assert "no follow record" in _now()[1]
+    assert _now()[1].startswith("suspended:")                # it came while this host could not judge it
     assert _now(now=NOW + 31 * DAY)[0] is None
+
+
+def test_a_newer_record_this_host_cannot_judge_suspends_the_home(world: SimpleNamespace) -> None:
+    """The coordinator's decision on the read of #1063: an end of the follow signed by a second device
+    that is not confirmed at this host yet, or one that arrives while the pins are unusable, must not
+    leave the older, wider record in force. Fail safe: nothing counts until this host can judge."""
+    _keep(_obj())
+    assert _now()[0] is not None
+    end = _obj(persons=[], signer_key=OWN_PHONE.cred, **_times(NOW + 30))
+    assert _keep(end, OWN_PHONE) is True                     # the phone's key is not pinned here
+    rec, why = _now()
+    assert rec is None and why.startswith("suspended:") and "not pinned" in why
+    _keep(_obj(**_times(NOW + 20)))                          # one older than the unjudged one lifts nothing
+    assert _now()[0] is None
+    _keep(_obj(**_times(NOW + 40)))                          # the person signs anew with the pinned key
+    assert _now()[0] is not None
+
+    follow.reset()
+    _keep(_obj())
+    world.state = trust.State(True, (), problem="the file does not decode")
+    _keep(_obj(persons=[], **_times(NOW + 30)))              # the end arrives while the pins are unusable
+    world.state = _state(_pin(OWNER, OWN))
+    assert _now()[1].startswith("suspended:")
+
+    follow.reset()                                           # what is not this host's does not suspend
+    _keep(_obj())
+    _keep(_obj(persons=[BOB], **_times(NOW + 30)), ANN_PC)   # a wrong signature
+    _keep(_obj(signer=ALICE, signer_key=ANN_PC.cred, **_times(NOW + 30)), ANN_PC)   # not this host's owner
+    _keep(_obj(persons=[], signer_key=OWN_PHONE.cred, **_times(NOW - 30)), OWN_PHONE, now=NOW + 60)  # older than held
+    assert _now()[0] is not None
+
+
+def test_of_two_records_of_one_second_the_end_wins() -> None:
+    _keep(_obj())
+    _keep(_obj(persons=[]))
+    assert "was ended" in _now()[1]
+    _keep(_obj())                                            # the follow of that second again: still ended
+    assert "was ended" in _now()[1]
+    _keep(_obj(persons=[BOB]))                               # nor another follow of that second
+    assert "was ended" in _now()[1]
 
 
 def test_a_record_runs_out_and_is_per_home() -> None:
@@ -197,12 +237,52 @@ def test_the_hosts_condition_checks_this_hosts_own_name(world: SimpleNamespace) 
     assert "none of the record's hosts" in follow.mismatch(_rec(hosts=["lab2"]), ALICE)
 
 
-def test_the_repo_expression_filters_by_the_git_remote(world: SimpleNamespace) -> None:
-    assert follow.mismatch(_rec(repo=r"github\.com[:/]acme/"), ALICE) == ""
-    assert "does not match" in follow.mismatch(_rec(repo=r"github\.com[:/]other/"), ALICE)
-    assert "does not compile" in follow.mismatch(_rec(repo="acme/("), ALICE)
+def test_the_repo_pattern_filters_by_the_whole_git_remote(world: SimpleNamespace) -> None:
+    assert follow.mismatch(_rec(repo="github.com/acme/*"), ALICE) == ""
+    assert follow.mismatch(_rec(repo="github.com/acme/app"), ALICE) == ""
+    assert "does not match" in follow.mismatch(_rec(repo="github.com/other/*"), ALICE)
+    assert "does not match" in follow.mismatch(_rec(repo="acme/app"), ALICE)      # the whole remote, never a part
+    world.remote = "https://evil.example/github.com/acme/app-fork"
+    assert "does not match" in follow.mismatch(_rec(repo="github.com/acme/app"), ALICE)
     world.remote = ""
-    assert "no git remote" in follow.mismatch(_rec(repo="acme"), ALICE)
+    assert "no git remote" in follow.mismatch(_rec(repo="github.com/acme/*"), ALICE)
+    world.remote = "/srv/git/app.git"                                             # a local path is no remote
+    assert "no git remote" in follow.mismatch(_rec(repo="*"), ALICE)
+
+
+@pytest.mark.parametrize("url,shape", [
+    ("git@github.com:Acme/App.git", "github.com/acme/app"),
+    ("https://github.com/acme/app.git", "github.com/acme/app"),
+    ("https://user:secret@git.example.org:8443/team/sub/app/", "git.example.org/team/sub/app"),
+    ("ssh://git@git.example.org:2222/team/app", "git.example.org/team/app"),
+    ("git.example.org:team/app.git", "git.example.org/team/app"),
+    ("https://github.com/acme/app?x=1", ""), ("file:///srv/app.git", ""), ("../app", ""), ("", ""),
+    ("https://github.com/" + "a" * 300, ""),
+])
+def test_a_remote_is_compared_in_one_plain_shape(url: str, shape: str) -> None:
+    assert follow.remote_shape(url) == shape
+
+
+@pytest.mark.parametrize("pattern,yes", [
+    ("github.com/acme/app", True), ("github.com/acme/*", True), ("*/acme/app", True), ("*", True),
+    ("github.com/*/app", True), ("git*com/a*e/a*p", True), ("github.com/acme/app*", True),
+    ("github.com/acme/ap", False), ("github.com/acme", False), ("acme/*", False), ("*acme", False),
+    ("github.com/acme/app/*", False), ("github.com/*/*/app", False), ("", False),
+    ("github.com/acme/a*pp*p", False),   # the parts in order, and none of them twice
+])
+def test_a_repo_pattern_knows_only_the_star(pattern: str, yes: bool) -> None:
+    assert follow.repo_match(pattern, "git@github.com:acme/app.git") is yes
+
+
+def test_a_repo_pattern_is_no_regular_expression_and_costs_no_time() -> None:
+    """The read of #1063: `re.search` on a record's expression kept the event loop for 10 s. A record
+    with such an expression is refused by its schema now, and a pattern is matched in linear time."""
+    with pytest.raises(Refused) as e:
+        signedobj.encode(_obj(repo=r"github\.com[:/](\w+-?)+/repo"))
+    assert e.value.rule == "schema"
+    started = time.perf_counter()
+    assert follow.repo_match("*a" * 120 + "b", "https://github.com/" + "a" * 230) is False
+    assert time.perf_counter() - started < 0.5
 
 
 # --- what a followed task is -----------------------------------------------------------------
@@ -300,11 +380,14 @@ def test_a_reply_in_a_task_of_a_trusted_human_counts_and_one_in_a_strangers_does
 
 def test_bus_info_says_what_the_record_names_and_why_it_does_not_count(world: SimpleNamespace) -> None:
     client = _Client([])
+    # a carrier that delivered nothing (no stream, an empty subject) is "no record", not "not read"
+    assert "delivered nothing" in asyncio.run(follow.info(client, NOW + 120))["why"]  # type: ignore[arg-type]
     follow.delivered(0)
     assert "no follow record" in asyncio.run(follow.info(client, NOW + 120))["why"]  # type: ignore[arg-type]
-    _keep(_obj(hosts=["lab2"], repo="acme"))
+    _keep(_obj(hosts=["lab2"], repo="github.com/acme/*"))
     got = asyncio.run(follow.info(client, NOW + 120))  # type: ignore[arg-type]
-    assert got["home"] == HOME and got["whose_crown"] == [ALICE] and got["hosts"] == ["lab2"] and got["repo"] == "acme"
+    assert got["home"] == HOME and got["whose_crown"] == [ALICE] and got["hosts"] == ["lab2"]
+    assert got["repo"] == "github.com/acme/*"
     assert got["counts"] is False and "none of the record's hosts" in got["why"] and "holder" not in got
     world.host = "lab2"
     got = asyncio.run(follow.info(client, NOW + 120))  # type: ignore[arg-type]
@@ -368,3 +451,34 @@ def test_the_event_of_a_followed_task_carries_followed_and_followed_by_and_a_pee
     assert seen == [[task.id, stranger.id, peer.id]]
     assert set(got) == {task.id} and set(got[task.id]) == {"followed", "followed_by"}
     assert got[task.id]["followed"].startswith("follow-") and got[task.id]["followed_by"] == OWNER
+
+
+def test_a_task_is_judged_again_while_nothing_could_be_said(world: SimpleNamespace) -> None:
+    """The read of #1063: at a start the backlog's TASKs arrive before the carrier is read to its
+    end; a "no" for that passing reason must not be kept (RT-6.54 step 5 keeps a verdict only)."""
+    task = _post(1)
+    follow.offer(_raw(_obj()), NOW + 60)
+    follow.delivered(3)                                      # three more to come: not caught up
+    assert _judge([task]) == {} and task.id not in follow._judged
+    follow.delivered(0)
+    assert set(_judge([task])) == {task.id}
+
+    for unsure in (lambda: setattr(world, "view", None),                                     # the crown not known
+                   lambda: setattr(world, "view", lease.CrownView(me="me", awaited=HOLDER)),  # a handover
+                   lambda: setattr(world, "state", trust.State(True, (), problem="broken"))):  # the pins unusable
+        follow.reset()
+        _keep(_obj())
+        was = (world.view, world.state)
+        unsure()
+        other = _post(2)
+        assert _judge([other]) == {} and other.id not in follow._judged
+        world.view, world.state = was
+        assert set(_judge([other])) == {other.id}
+
+    follow.reset()                                           # a verdict is kept: no record, so a request for good
+    follow.delivered(0)
+    third = _post(3)
+    assert _judge([third]) == {} and follow._judged[third.id] == ("", "")
+    _keep(_obj(**_times(NOW + 200)))
+    assert asyncio.run(follow.task_marks(_Client([third]), [third], NOW + 400)) == {}  # type: ignore[arg-type]
+

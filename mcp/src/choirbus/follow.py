@@ -16,6 +16,11 @@ it, and nothing counts before the carrier has caught up, so an old wide record i
 for the moment before the narrower one that followed it arrives. One that names nobody ends the
 follow. Each use judges the kept record again against the pins as they are then: a key removed
 since, a pin that ended, a removal at the terminal or a host no longer pinned ends it.
+
+A newer record that this host cannot judge (its pins are unusable, or the key that signed it is
+not pinned here, as a second device's before its yes at the terminal) **suspends** the home: it
+may be the end of the follow, so nothing counts there until a record at least as new verifies
+or the server starts anew. A record's `exp` means nothing here beyond the schema: `until` is its term.
 """
 
 from __future__ import annotations
@@ -41,7 +46,10 @@ log = logging.getLogger(__name__)
 TASK = "TASK"
 HOMES_MAX = 64       # homes a record is kept for; the one with the oldest record goes first
 JUDGED_MAX = 5_000   # task roots judged once (step 5); the oldest go first
-REPO_URL_MAX = 2048  # a remote longer than this matches no expression
+REPO_URL_MAX = 256   # a remote longer than this, in its plain shape, matches no pattern
+_SCHEME = re.compile(r"[a-z][a-z0-9+.-]*://")
+_PLAIN = re.compile(r"[a-z0-9._~/-]+")
+_HOST = re.compile(r"[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+")
 
 
 @dataclass(frozen=True)
@@ -71,18 +79,24 @@ class Record:
 
 
 _kept: dict[str, pinning.Checked] = {}  # home -> the newest envelope that verified when it came
+_suspended: dict[str, tuple[int, str]] = {}  # home -> (iat, why) of a newer record this host could not judge
 _caught_up = False
+_delivered = False  # the carrier delivered anything at all since this server's start
+# The refusals that say something about this host, not about the record: its pins are missing or
+# unusable, or the signing credential is not (yet) one of the owner's pinned keys.
+HOST_SIDE = frozenset({"not-pinned", "signer-key"})
 _judged: dict[str, tuple[str, str]] = {}  # TASK root id -> (record id, by), ('', '') none
 _noted: set[tuple[str, ...]] = set()
 
 
 def reset() -> None:
     """Forget everything (tests, and a server that starts anew reads the carrier again)."""
-    global _caught_up
+    global _caught_up, _delivered
     _kept.clear()
+    _suspended.clear()
     _judged.clear()
     _noted.clear()
-    _caught_up = False
+    _caught_up = _delivered = False
 
 
 def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
@@ -103,7 +117,8 @@ def _record(c: pinning.Checked, state: trust.State, now: int) -> Record:
 def delivered(pending: int) -> None:
     """A delivery of the trust consumer with JetStream's count of what it still has to deliver:
     at zero the carrier has caught up, and the kept records count from then on."""
-    global _caught_up
+    global _caught_up, _delivered
+    _delivered = True
     if pending == 0:
         _caught_up = True
 
@@ -124,16 +139,43 @@ def offer(raw: bytes, now: float | None = None) -> bool:
         rec = _record(c, trust.load(), int(time.time() if now is None else now))
     except SignedObjectError as exc:
         _note(("refused", c.digest), "follow: a record for ~%s refused: %s", home, exc)
+        _suspend(c, exc)
         return True
     held = _kept.get(home)
-    if held is not None and held.obj["iat"] >= rec.iat:
+    if held is not None and not _newer(c, held):
         return True  # the same again, or an older one replayed: the newer one stays
     _kept[home] = c
+    if home in _suspended and _suspended[home][0] <= rec.iat:
+        del _suspended[home]  # a record at least as new as the one this host could not judge
     while len(_kept) > HOMES_MAX:
         _kept.pop(min(_kept, key=lambda h: _kept[h].obj["iat"]))
     log.info("follow: a record for ~%s kept (%s, until %d)", home,
              "ends the follow" if rec.ended else "follows", rec.until)
     return True
+
+
+def _newer(c: pinning.Checked, held: pinning.Checked) -> bool:
+    """By `iat`; of two of the same second, the one that ends the follow wins."""
+    if c.obj["iat"] != held.obj["iat"]:
+        return bool(c.obj["iat"] > held.obj["iat"])
+    return not c.obj["persons"] and c.obj["owner"] != "any" and c.digest != held.digest
+
+
+def _suspend(c: pinning.Checked, exc: SignedObjectError) -> None:
+    """A record refused for a reason of this host's, at least as new as the one held: it may end
+    or narrow the follow, and this host cannot tell. Fail safe: nothing counts for its home."""
+    home, iat = c.obj["home"], c.obj["iat"]
+    held = _kept.get(home)
+    if exc.rule not in HOST_SIDE or (held is not None and held.obj["iat"] > iat):
+        return
+    if home in _suspended or len(_suspended) < HOMES_MAX:
+        _suspended[home] = (max(iat, _suspended.get(home, (0, ""))[0]), str(exc))
+        log.warning("follow: ~%s suspended, a newer record could not be judged here: %s", home, exc)
+
+
+class _Unsure(Exception):
+    """Nothing can be said now (the carrier not read, the crown not known, the pins unusable, a
+    suspended home): a post stays a request and is judged again later (step 5 keeps only a verdict)."""
 
 
 def current(home: str, now: float | None = None) -> tuple[Record | None, str]:
@@ -144,8 +186,12 @@ def current(home: str, now: float | None = None) -> tuple[Record | None, str]:
         return None, "this host has no pinned key: `choirbus-trust init` in your own shell (it follows nobody)"
     if state.problem:
         return None, f"the pins cannot be used ({state.problem})"
+    if not _delivered:
+        return None, f"no follow record for ~{home}: the trust carrier has delivered nothing since this server's start"
     if not _caught_up:
         return None, "the trust carrier has not been read to its end yet"
+    if home in _suspended:
+        return None, f"suspended: a newer follow record for ~{home} could not be judged here ({_suspended[home][1]})"
     c = _kept.get(home)
     if c is None:
         return None, f"no follow record of this host's owner for ~{home}"
@@ -161,13 +207,60 @@ def current(home: str, now: float | None = None) -> tuple[Record | None, str]:
 
 
 def host_name() -> str:
+    """This host's name as `socket.gethostname` gives it, lower case: the short or the full name,
+    as the system has it. A record that names the other form does not match (the safe side);
+    `bus_info.follow.why` shows the name this host compares."""
     return socket.gethostname().lower()
+
+
+def remote_shape(url: str) -> str:
+    """A git remote as `host/path`, lower case: the scheme, `user@`, a port and a trailing `.git`
+    dropped, `host:path` read as `host/path`. '' for anything else (a local path, signs outside
+    letters, digits and `._~/-`, more than REPO_URL_MAX): such a remote matches no pattern."""
+    u = url.strip().lower()
+    m = _SCHEME.match(u)
+    host, sep, path = (u[m.end():] if m else u).partition("/")
+    host = host.rpartition("@")[2]
+    if m:
+        host = host.partition(":")[0]
+    elif not sep and ":" in host:
+        host, _, path = host.partition(":")  # git@host:owner/repo
+    elif ":" in host:
+        host, _, first = host.partition(":")
+        path = f"{first}/{path}"
+    path = path.strip("/").removesuffix(".git")
+    shape = f"{host}/{path}"
+    if not _HOST.fullmatch(host) or not path or len(shape) > REPO_URL_MAX or not _PLAIN.fullmatch(shape):
+        return ""
+    return shape
+
+
+def repo_match(pattern: str, url: str) -> bool:
+    """The record's repo pattern against the whole of the remote's plain shape; `*` stands for any
+    run of signs, nothing else is special. No regular expression: one from a record could keep
+    this server busy for as long as it liked. Linear in the lengths."""
+    shape = remote_shape(url)
+    if not shape:
+        return False
+    first, *rest = pattern.lower().split("*")
+    if not rest:
+        return shape == first
+    last = rest.pop()
+    if not shape.startswith(first) or len(shape) < len(first) + len(last) or not shape.endswith(last):
+        return False
+    at, end = len(first), len(shape) - len(last)
+    for part in rest:
+        at = shape.find(part, at, end)
+        if at < 0:
+            return False
+        at += len(part)
+    return True
 
 
 def mismatch(rec: Record, holder_anchor: str) -> str:
     """Why the record does not cover this session and this holder, '' when it does. A missing
     fact is the safe value: an unknown owner of the crown, a server that cannot say it is
-    sandboxed, a workspace without a remote or an expression that does not compile match nothing."""
+    sandboxed or a workspace without a remote match nothing."""
     if not rec.any_owner and (not holder_anchor or holder_anchor not in rec.persons):
         return "the crown's owner is none of the persons the record names"
     if rec.any_owner and not holder_anchor:
@@ -178,13 +271,10 @@ def mismatch(rec: Record, holder_anchor: str) -> str:
         return f"this host ({host_name()}) is none of the record's hosts"
     if rec.repo:
         url = workspace_project.remote_url()
-        if not url or len(url) > REPO_URL_MAX:
+        if not remote_shape(url):
             return "the record names a repo, and this workspace has no git remote to match"
-        try:
-            if re.search(rec.repo, url) is None:
-                return "this workspace's git remote does not match the record's repo expression"
-        except (re.error, RecursionError, OverflowError):
-            return "the record's repo expression does not compile here"
+        if not repo_match(rec.repo, url):
+            return f"this workspace's git remote ({remote_shape(url)}) does not match the record's repo pattern"
     return ""
 
 
@@ -205,7 +295,7 @@ def _holder() -> tuple[str, str, str]:
     if not view.holder:
         return "", "", "the crown is not held"
     if view.holder_is != lease.HOLDER_FOREIGN:
-        return "", "", "the crown's holder is no other person's agent: nothing to follow"
+        return view.holder, "", "the crown's holder is no other person's agent: nothing to follow"
     return view.holder, view.holder_anchor, ""
 
 
@@ -226,34 +316,55 @@ async def _in_task(client: ChatPort, post: Post, home_id: str, holder: str, now:
 
 async def _judge(client: ChatPort, posts: Sequence[Post], now: float) -> dict[str, tuple[str, str]]:
     holder, anchor, why = _holder()
+    if why and not holder:
+        raise _Unsure(why)
     if why:
-        return {}
+        return {}  # the holder is no other person's agent: nothing of it is followed
     home_id, home = await _home(client)
-    rec, why = current(home, now)
+    rec = _covering(home, anchor, now)
     if rec is None:
-        return {}
-    if why := mismatch(rec, anchor):
-        _note(("mismatch", rec.digest, why), "follow %s for ~%s does not count here: %s", rec.id, home, why)
         return {}
     out: dict[str, tuple[str, str]] = {}
     for p in posts:
-        if (NATS_POST.fullmatch(p.id) and p.user_id == holder and p.channel_id == home_id and not p.type
-                and not p.from_webhook and not p.delete_at
-                and rec.iat * 1000 <= p.create_at < rec.until * 1000
-                and await _in_task(client, p, home_id, holder, now)):
+        if _holders_post(p, holder, home_id, rec) and await _in_task(client, p, home_id, holder, now):
             out[p.id] = (rec.id, rec.by)
     return out
+
+
+def _covering(home: str, anchor: str, now: float) -> Record | None:
+    """The record that covers this session and a holder of this owner now, None when none does
+    (a verdict), _Unsure while this host cannot say."""
+    rec, why = current(home, now)
+    if rec is None:
+        state = trust.load()
+        if state.pinned and (state.problem or not _caught_up or home in _suspended):
+            raise _Unsure(why)
+        return None
+    if why := mismatch(rec, anchor):
+        _note(("mismatch", rec.digest, why), "follow %s for ~%s does not count here: %s", rec.id, home, why)
+        return None
+    return rec
+
+
+def _holders_post(p: Post, holder: str, home_id: str, rec: Record) -> bool:
+    """The holder's own post over NATS in the home, written within the record's time."""
+    return bool(NATS_POST.fullmatch(p.id) and p.user_id == holder and p.channel_id == home_id and not p.type
+                and not p.from_webhook and not p.delete_at
+                and rec.iat * 1000 <= p.create_at < rec.until * 1000)
 
 
 async def judge(client: ChatPort, posts: Sequence[Post], now: float | None = None) -> dict[str, tuple[str, str]]:
     """Step 4, when the events arrive: of these posts, the ones by the home's crown holder,
     another person's agent, that this host's follow record covers now, each with (record id, the
-    follower's name). A TASK root is judged once and kept so (step 5). Never raises: unsure, no
-    marker, and the post stays a request."""
+    follower's name). A TASK root is judged once and kept so (step 5), but only by a verdict: while
+    nothing can be said (the carrier not read, the crown not known, the pins unusable) it is
+    judged again at its next sight. Never raises: unsure, no marker, and the post stays a request."""
     if not posts:
         return {}
     try:
         out = await _judge(client, posts, time.time() if now is None else now)
+    except _Unsure:
+        return {}
     except Exception as exc:  # noqa: BLE001 — unsure: no marker
         log.info("follow: events not judged: %s", exc)
         return {}

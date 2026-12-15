@@ -69,7 +69,7 @@ PROVEN = {
         # record changed: the tags pass again; ADR-030 part D (0.123.0): signedobj gained the `follow`
         # kind and the trust handler hands such a record to follow.py, which this walk reaches through
         # natsbus; no reader of a bridge record changed: the tags pass again
-        "27830e94bfafa608c7e72d6448a9d68fec905f33660ffbebcfbdf066c7b6ec1b",
+        "6cf00cec3132c0378238b71ebc225236b95f8074583dc06bfd6afbc051f990d5",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
         "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",

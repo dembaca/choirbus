@@ -118,8 +118,8 @@
   {
    "why": "a valid follow that names a person",
    "kind": "follow",
-   "bytes": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github\\\\.com[:/]acme/\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
-   "digest": "1e5c9771f475dfbfc317da236155510178385c569d7b9bc01ec7dd359cdfc22f"
+   "bytes": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github.com/acme/*\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "f950a0d29d141290b6ca403efd52426f19d538203cf83070a080d58d76ee3401"
   },
   {
    "why": "a valid follow of the home's owner, whoever it is, for sandboxed agents",
@@ -348,52 +348,62 @@
   {
    "why": "a follow of the home's owner, whoever it is, that is not for sandboxed agents only",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"any\",\"persons\":[],\"repo\":\"github\\\\.com[:/]acme/\",\"sandboxed\":\"no\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"any\",\"persons\":[],\"repo\":\"github.com/acme/*\",\"sandboxed\":\"no\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   },
   {
    "why": "a follow of the home's owner, whoever it is, that also names a person",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"any\",\"persons\":[\"hu:alice\"],\"repo\":\"github\\\\.com[:/]acme/\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"any\",\"persons\":[\"hu:alice\"],\"repo\":\"github.com/acme/*\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   },
   {
    "why": "a follow valid over 90 days",
    "rule": "term",
-   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github\\\\.com[:/]acme/\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1807862400,\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github.com/acme/*\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1807862400,\"v\":1}"
   },
   {
    "why": "a follow whose term ends where it begins",
    "rule": "term",
-   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github\\\\.com[:/]acme/\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1800000000,\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github.com/acme/*\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1800000000,\"v\":1}"
   },
   {
    "why": "a follow for a home's name off the directory's rule",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"home\":\"Projekt X\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github\\\\.com[:/]acme/\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"home\":\"Projekt X\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github.com/acme/*\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   },
   {
    "why": "a follow that names a person twice",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\",\"hu:alice\"],\"repo\":\"github\\\\.com[:/]acme/\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\",\"hu:alice\"],\"repo\":\"github.com/acme/*\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   },
   {
    "why": "a follow that names seventeen hosts",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"h0\",\"h1\",\"h2\",\"h3\",\"h4\",\"h5\",\"h6\",\"h7\",\"h8\",\"h9\",\"h10\",\"h11\",\"h12\",\"h13\",\"h14\",\"h15\",\"h16\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github\\\\.com[:/]acme/\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"h0\",\"h1\",\"h2\",\"h3\",\"h4\",\"h5\",\"h6\",\"h7\",\"h8\",\"h9\",\"h10\",\"h11\",\"h12\",\"h13\",\"h14\",\"h15\",\"h16\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github.com/acme/*\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   },
   {
    "why": "a follow with sandboxed as a boolean",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github\\\\.com[:/]acme/\",\"sandboxed\":true,\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github.com/acme/*\",\"sandboxed\":true,\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   },
   {
-   "why": "a follow with a repo expression over 256 characters",
+   "why": "a follow with a repo pattern over 256 characters",
    "rule": "schema",
    "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   },
   {
+   "why": "a follow with a regular expression for a repo pattern",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github\\\\.com[:/](\\\\w+-?)+/repo\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a follow with an upper case letter in its repo pattern",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github.com/Acme/*\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
    "why": "a follow that claims to approve",
    "rule": "schema",
-   "raw": "{\"approves\":\"yes\",\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github\\\\.com[:/]acme/\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+   "raw": "{\"approves\":\"yes\",\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github.com/acme/*\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   }
  ],
  "assertions": [
