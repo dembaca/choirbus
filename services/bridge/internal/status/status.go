@@ -96,7 +96,7 @@ type Mirror struct {
 
 // read says the claims and the memberships were read to their end (#597).
 func (m *Mirror) read() bool {
-	return m.Claims != nil && m.Claims.Read() && (m.MembersRead == nil || m.MembersRead())
+	return m.Claims != nil && m.Claims.Read() && m.holders().Ready() && (m.MembersRead == nil || m.MembersRead())
 }
 
 func (m *Mirror) window() time.Duration {

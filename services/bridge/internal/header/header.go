@@ -222,7 +222,7 @@ type Writer struct {
 // unread says what the holder check still waits for: the crown claims, then
 // the memberships (#597); nil once both were read.
 func (w *Writer) unread() error {
-	if !w.Claims.Read() {
+	if !w.Claims.Read() || !w.holders().Ready() {
 		return errors.New("the crown claims are not read yet; try again")
 	}
 	if w.MembersRead != nil && !w.MembersRead() {
@@ -285,7 +285,7 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 		window = 90 * time.Second
 	}
 	if holder := w.holders().Holder(p.Channel, w.Presence, window, w.Member); holder != agent {
-		return nil, fmt.Errorf("not the crown holder of ~%s by the claims (RT-6.38)", p.Channel)
+		return nil, fmt.Errorf("not the crown holder of ~%s (RT-6.38, RT-6.53)", p.Channel)
 	}
 	cid, err := w.ChannelID(ctx, p.Channel)
 	if err != nil {

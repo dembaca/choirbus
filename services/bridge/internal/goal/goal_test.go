@@ -477,6 +477,13 @@ func TestARecordBeforeTheMembershipsWereReadIsRetried(t *testing.T) {
 
 type holderIs string
 
+func (holderIs) Ready() bool { return true }
+
+// unreadHolders is a holder source whose attestations were not read yet.
+type unreadHolders struct{ holderIs }
+
+func (unreadHolders) Ready() bool { return false }
+
 func (h holderIs) Holder(string, presence.PresenceOf, time.Duration, func(channel, name string) bool) string {
 	return string(h)
 }
@@ -490,6 +497,20 @@ func TestTheRecordIsAcceptedFromTheHolderTheHostsName(t *testing.T) {
 		t.Fatalf("the claims' first is not the holder: %v", err)
 	}
 	if _, err := e.w.Piece(context.Background(), "agent-b", req(t, payload(validGoals()))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The holder source unread: a retry ("not read yet"), never a refusal as not the holder.
+func TestARecordWhileTheHolderSourceIsUnreadIsRetried(t *testing.T) {
+	e := newEnv(t)
+	e.w.Holders = unreadHolders{"agent-a"}
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(validGoals()))); err == nil ||
+		!strings.Contains(err.Error(), "not read yet; try again") {
+		t.Fatalf("unread: %v", err)
+	}
+	e.w.Holders = holderIs("agent-a")
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(validGoals()))); err != nil {
 		t.Fatal(err)
 	}
 }

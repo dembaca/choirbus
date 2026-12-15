@@ -341,6 +341,13 @@ func TestTheCrownShowsOnTheTakerRightAfterTheRelease(t *testing.T) {
 
 type holderIs string
 
+func (holderIs) Ready() bool { return true }
+
+// unreadHolders is a holder source whose attestations were not read yet.
+type unreadHolders struct{ holderIs }
+
+func (unreadHolders) Ready() bool { return false }
+
 func (h holderIs) Holder(string, presence.PresenceOf, time.Duration, func(channel, name string) bool) string {
 	return string(h)
 }
@@ -355,4 +362,13 @@ func TestTheCrownShowsOnTheHolderTheHostsNameNotTheFirstClaimant(t *testing.T) {
 		Until: now.Add(10 * time.Minute), Crown: true}, now.Add(time.Second))
 	e.pass(t, 1)
 	e.want(t, "a", "status online", fmt.Sprintf("custom crown|coordinator · working · ~home|%d", unix(10*time.Minute)))
+}
+
+// The holder source unread (the attestations after a dropped connection): nothing is written, so no 👑 blinks.
+func TestNothingIsWrittenWhileTheHolderSourceIsUnread(t *testing.T) {
+	e := newEnv(t)
+	e.m.Holders = unreadHolders{"a"}
+	e.pass(t, 0)
+	e.m.Holders = holderIs("a")
+	e.pass(t, 1)
 }

@@ -268,7 +268,7 @@ func (w *Writer) holds(agent string, req requests.Request) (Payload, error) {
 	if !w.Homes.Has(p.Home) {
 		return p, fmt.Errorf("the bridge serves no home %.64q", p.Home)
 	}
-	if w.Claims == nil || !w.Claims.Read() {
+	if w.Claims == nil || !w.Claims.Read() || !w.holders().Ready() {
 		return p, errors.New("the crown claims are not read yet; try again")
 	}
 	if w.MembersRead != nil && !w.MembersRead() {
@@ -279,7 +279,7 @@ func (w *Writer) holds(agent string, req requests.Request) (Payload, error) {
 		window = Window
 	}
 	if holder := w.holders().Holder(p.Home, w.Presence, window, w.Member); holder != agent {
-		return p, fmt.Errorf("not the crown holder of ~%.64s by the claims (RT-6.38)", p.Home)
+		return p, fmt.Errorf("not the crown holder of ~%.64s (RT-6.38, RT-6.53)", p.Home)
 	}
 	return p, nil
 }
