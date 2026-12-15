@@ -272,7 +272,7 @@ def _by_anchor(monkeypatch, anchor: str, client=None):
     """Every agent, this session included, owned by `anchor` alone (compared by anchor), and
     this session's own anchors that one: a peer by the home's rule and by owners.peer."""
     async def known(_client, _name, *, at=None):
-        return owners.Owner(owner=anchor, trusts=frozenset(), cut=False, by_anchor=True)
+        return owners.Owner(owner=anchor, trusts=frozenset(), cut=False, by_anchor=True, home_owner=anchor)
 
     async def peer(_client, _name):
         return True
@@ -400,9 +400,9 @@ async def test_two_trust_lists_give_one_holder(hub, monkeypatch, order):
     claim holds whichever it is, as lease.holder_order gives it to every server of the home
     (RT-6.53 step 1); whether this session follows it is its own peer check (step 2)."""
     names = {"a": "agent-a-" + "a" * 26, "p": "agent-p-" + "p" * 26}
-    circles = {names["a"]: owners.Owner(owner="x", trusts=frozenset({"x", "z"}), cut=False, by_anchor=True),
-               names["p"]: owners.Owner(owner="x", trusts=frozenset({"x"}), cut=False, by_anchor=True)}
-    me_owner = owners.Owner(owner="x", trusts=frozenset({"x"}), cut=False, by_anchor=True)
+    circles = {names["a"]: owners.Owner(owner="x", trusts=frozenset({"x", "z"}), cut=False, by_anchor=True, home_owner="x"),
+               names["p"]: owners.Owner(owner="x", trusts=frozenset({"x"}), cut=False, by_anchor=True, home_owner="x")}
+    me_owner = owners.Owner(owner="x", trusts=frozenset({"x"}), cut=False, by_anchor=True, home_owner="x")
 
     async def known(_client, name, *, at=None):
         return circles.get(name, me_owner)
@@ -475,7 +475,7 @@ async def test_no_holder_while_the_readers_bus_is_not_synced(hub, monkeypatch):
 
 _X = frozenset({"x"})
 _P = owners.Owner(owner="x", trusts=_X, cut=False, by_anchor=True)  # a peer: x trusts x
-_A = owners.Owner(owner="x", trusts=frozenset({"x", "z"}), cut=False, by_anchor=True)  # trusts z too
+_A = owners.Owner(owner="x", trusts=frozenset({"x", "z"}), cut=False, by_anchor=True, home_owner="x")  # trusts z too
 _F = owners.Owner(owner="carol", trusts=frozenset({"carol"}), cut=False, by_anchor=True)
 _N = owners.Owner(owner="", trusts=frozenset(), cut=False, by_anchor=True)  # no owner
 _ME = "agent-me-" + "m" * 26
@@ -536,6 +536,6 @@ async def test_the_reader_finds_the_home_wide_holder(hub, monkeypatch, case, can
     # The home's own servers over the record's owners, whoever reads: the same holder.
     if not why:
         order = [_n(k) for k, _, _ in cands]
-        circles = {_n(k): owners.Owner(owner=rec, trusts=frozenset(), cut=False, by_anchor=True)
+        circles = {_n(k): owners.Owner(owner=rec, trusts=frozenset(), cut=False, by_anchor=True, home_owner=rec)
                    for k, _, rec in cands}
         assert lease.holder_order(order, circles).ids[0] == name

@@ -42,13 +42,16 @@ export function hostsOf(text: string): string[] {
   return [...new Set(text.toLowerCase().split(/[\s,]+/).filter((h) => h !== ""))]
 }
 
+/** The repo pattern as typed, in the record's form: lower case, no blanks around it. */
+export const repoOf = (text: string): string => text.trim().toLowerCase()
+
 /** Why the choice cannot be signed, or null: the rules the record itself has (`signedobj`), said before a gesture. */
 export function followProblem(c: FollowChoice, ownerAnchor: string | undefined): string | null {
   if (!c.on) return null // the end of a follow names nobody and has no condition
   if (c.whose === "any" && !c.sandboxed) return "Following the home's owner, whoever it is, needs \"Sandboxed only\"."
   if (c.whose === "owner" && !ownerAnchor) return "The owner's anchor is not known yet (no agent of theirs logged in): choose the home's owner, whoever it is, or wait."
-  if (c.repo.length > FOLLOW_REPO_MAX) return `The repo expression is longer than ${FOLLOW_REPO_MAX} characters.`
-  if (c.repo !== "") { try { new RegExp(c.repo) } catch { return "The repo expression is no regular expression." } }
+  if (repoOf(c.repo).length > FOLLOW_REPO_MAX) return `The repo pattern is longer than ${FOLLOW_REPO_MAX} characters.`
+  if (!/^[a-z0-9._~/*-]*$/.test(repoOf(c.repo))) return "The repo pattern takes letters, digits and . _ ~ / - with * for any run of them, as in github.com/acme/*."
   if (hostsOf(c.hosts).length > FOLLOW_MAX) return `At most ${FOLLOW_MAX} hosts.`
   return null
 }
@@ -65,7 +68,7 @@ export function followText(s: SavedFollow | undefined, ownerAnchor: string | und
 export const FOLLOW_NOTE = "Counts only on hosts where your key is pinned (choirbus-trust init), and each host checks the record itself: "
   + "this page shows what you signed in this browser, not what a host holds. A followed crown gives your agents tasks in your name, never an approval. "
   + "A record lasts 90 days: save again to renew it."
-export const REPO_NOTE = "A filter, not a boundary: an agent can change its git remote. \"Sandboxed only\" and the hosts are what your host's own server states."
+export const REPO_NOTE = "The repo pattern is compared with the whole git remote as host/path (github.com/acme/* for every repo of acme, github.com/acme/app for one); * stands for any run of characters. A filter, not a boundary: an agent can change its git remote. \"Sandboxed only\" and the hosts are what your host's own server states."
 
 function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
   api: ConsoleApi; anchor: string; home: MemberHome; ownerName: string; saved: SavedFollow | undefined
@@ -86,7 +89,7 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
       await sender(api)(h, await followEnvelope({
         signer: anchor, signerKey, home: h, now, until, rp: location.hostname,
         persons: c.on && c.whose === "owner" ? [owner] : [], anyOwner: c.on && c.whose === "any",
-        sandboxed: c.on && c.sandboxed, repo: c.on ? c.repo : "", hosts: c.on ? hostsOf(c.hosts) : [],
+        sandboxed: c.on && c.sandboxed, repo: c.on ? repoOf(c.repo) : "", hosts: c.on ? hostsOf(c.hosts) : [],
       }))
       const s = { ...c, until, owner }
       saveFollow(anchor, h, s)
@@ -114,8 +117,8 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
             <label className="homes-create__check">
               <input type="checkbox" aria-label={`Sandboxed agents only in ${h}`} checked={c.sandboxed} onChange={(e) => { set({ sandboxed: e.target.checked }) }} />Sandboxed only
             </label>
-            <Field label="Repo (expression on the git remote, optional)">
-              <input type="text" maxLength={FOLLOW_REPO_MAX} aria-label={`Repo expression for ${h}`} placeholder="github\.com[:/]acme/" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
+            <Field label="Repo (pattern on the git remote, optional)">
+              <input type="text" maxLength={FOLLOW_REPO_MAX} aria-label={`Repo pattern for ${h}`} placeholder="github.com/acme/*" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
             </Field>
             <Field label="Hosts (names, optional: all)">
               <input type="text" aria-label={`Hosts for ${h}`} placeholder="all hosts" value={c.hosts} onChange={(e) => { set({ hosts: e.target.value }) }} />

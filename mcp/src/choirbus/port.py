@@ -32,6 +32,7 @@ class AttestedCircle:
     cut: bool
     owner_name: str = ""  # the owner's name now, to show; never compared
     trusted_names: frozenset[str] = frozenset()  # the trusted entries' names, to show; never compared
+    home_owner: str = ""  # the anchor of the home's owner as attested (ADR-030 part C); '' when none
 
 
 class BotSession(Protocol):

@@ -902,6 +902,9 @@ class Attestation:
     # (an older service, or nothing fit); a malformed one is ignored, the record stands —
     # it decides nothing of trust, and dropping a whole record over it would un-peer an agent.
     alias: str | None = None
+    # The anchor of the granted home's owner (ADR-030 part C, RT-6.41): the login service's word,
+    # '' when the record states none (an older service, an ownerless home, a malformed value).
+    home_owner: str = ""
 
 
 def _person(obj: Any, what: str) -> tuple[str, str]:
@@ -922,6 +925,22 @@ def _int(obj: dict[str, Any], key: str) -> int:
     return v
 
 
+def _attested_alias(obj: dict[str, Any]) -> str | None:
+    """#413: the alias counts only in the service's form, and a malformed one is ignored — never
+    a reason to drop the record (it decides nothing of trust)."""
+    raw = obj.get("alias")
+    if isinstance(raw, str) and _ALIAS_RE.fullmatch(raw) and "-" in raw:  # #523's read, 6: no bare reserved or name form
+        return raw
+    return None
+
+
+def _attested_home_owner(obj: dict[str, Any]) -> str:
+    """ADR-030 part C: the anchor of the home's owner, '' when absent or malformed (like the alias,
+    it decides no trust of the record's own)."""
+    raw = obj.get("home_owner")
+    return raw if isinstance(raw, str) and OWNER_RE.fullmatch(raw) else ""
+
+
 def decode_attestation(data: bytes, agent: str) -> Attestation:
     """Strict: anything that is not a well-formed v1 attestation of `agent` raises MessageError."""
     obj = _obj(data)  # refuses any `v` but 1, as for every message
@@ -934,16 +953,6 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     cut = obj.get("cut")
     if not isinstance(cut, bool):
         raise MessageError("cut is not a boolean")
-    # #413: the alias counts only in the service's form, and a malformed one is
-    # ignored — never a reason to drop the record (it decides nothing of trust).
-    raw_alias = obj.get("alias")
-    if raw_alias is None:
-        alias: str | None = None
-    elif (isinstance(raw_alias, str) and _ALIAS_RE.fullmatch(raw_alias)
-          and "-" in raw_alias):  # #523's read, 6: no bare reserved or name form
-        alias = raw_alias
-    else:
-        alias = None
     home: str | None = None
     if "home" in obj:  # absent: an older login service states none, which is not "no home"
         home = obj["home"]
@@ -952,7 +961,8 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     _int(obj, "iat")
     return Attestation(owner_anchor=owner[0], owner_name=owner[1],
                        trusted=tuple(_person(t, "a trusted entry") for t in trusted),
-                       cut=cut, exp=float(_int(obj, "exp")), home=home, alias=alias)
+                       cut=cut, exp=float(_int(obj, "exp")), home=home, alias=_attested_alias(obj),
+                       home_owner=_attested_home_owner(obj))
 
 
 # An agent's readable name as the service issues it (#413): lower-case, a

@@ -155,8 +155,11 @@ class FakeNats:
         return {a: (self.server_now, s) for a, s in self.presence.items()}
 
     def home_of(self, agent: str) -> str | None:
-        """The home a record states (RT-6.41, #255): this fake's map, absent as no word."""
-        return self.homes.get(agent)
+        """The home a record states (RT-6.41, #255): this fake's map; absent, the home the agent
+        claims in (the worlds' records state the home they are claimed in), else no word."""
+        if agent in self.homes:
+            return self.homes[agent]
+        return next((c for c, claims in self.claims.items() if agent in claims), None)
 
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]:
         return dict(self.claims.get(channel, {}))
@@ -203,8 +206,12 @@ class FakeNats:
         return self.owners.get(agent, "")
 
     def attestation_of(self, agent: str) -> Attestation | None:
+        """The fake's world: unless a test states the home's owner, the claimant's own owner owns the
+        home (ADR-030 part C, RT-6.53 step 1: only its agents stand), so the older cases hold."""
         att = self.attestations.get(agent)
-        return att if att is not None and att.exp > self.server_now else None
+        if att is None or att.exp <= self.server_now:
+            return None
+        return att if att.home_owner else dataclasses.replace(att, home_owner=att.owner_anchor)
 
     def attestations_of(self, agent: str) -> list[Attestation]:
         return ([self.attestations[agent]] if agent in self.attestations else [])

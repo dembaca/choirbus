@@ -53,11 +53,11 @@ describe("RT-6.52 the page's objects", () => {
 
   it("RT-6.54 a follow names the home, whose crown and the conditions, signed by the person's key alone", async () => {
     const base = { signer: "ann", signerKey: "b2xk", home: "projekt-x", now: 1_800_000_000, until: 1_800_000_000 + 90 * 86400, rp: "console.example" }
-    const env = dec(await followEnvelope({ ...base, persons: ["alice"], anyOwner: false, sandboxed: true, repo: "acme/", hosts: ["mac-studio"] }))
+    const env = dec(await followEnvelope({ ...base, persons: ["alice"], anyOwner: false, sandboxed: true, repo: "github.com/acme/*", hosts: ["mac-studio"] }))
     const [kind, obj] = parse(unb64u(env.object))
     expect(kind).toBe("follow")
     expect(obj).toMatchObject({ signer: "ann", signer_key: "b2xk", home: "projekt-x", persons: ["alice"], owner: "named",
-      sandboxed: "yes", repo: "acme/", hosts: ["mac-studio"], until: base.until, iat: base.now })
+      sandboxed: "yes", repo: "github.com/acme/*", hosts: ["mac-studio"], until: base.until, iat: base.now })
     expect(Object.keys(env.proofs)).toEqual(["assertion"])
     // the home's owner, whoever it is: only for sandboxed agents, the record's own rule, before any gesture
     const any = parse(unb64u(dec(await followEnvelope({ ...base, persons: [], anyOwner: true, sandboxed: true, repo: "", hosts: [] })).object))[1]

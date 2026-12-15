@@ -5,6 +5,7 @@ owner's name behind an anchor, and peers and the crown compared by anchors, not 
 Unit tests on the fakes of test_natsbus.py, test_nats_port.py and test_crown_nats.py.
 """
 
+import dataclasses
 import json
 import logging
 from typing import Any
@@ -80,6 +81,20 @@ async def test_a_valid_attestation_is_kept_and_makes_no_warning(caplog: pytest.L
     att = bus.attestation_of(AGENT)
     assert att == Attestation("u1", "alice", (("u1", "alice"), ("u2", "bob")), False, float(int(T0) + 900))
     assert bus.attestation_of("agent-other") is None
+
+
+def test_the_homes_owner_is_read_from_the_record_and_a_malformed_one_is_ignored() -> None:
+    """ADR-030 part C (RT-6.41): the anchor of the home's owner counts only in the login service's
+    form, and a malformed or absent one is no reason to drop the record (it decides no trust)."""
+    def decoded(**extra: Any) -> Attestation:
+        raw = json.loads(body())
+        raw.update(extra)
+        return decode_attestation(json.dumps(raw).encode(), AGENT)
+
+    assert decoded(home_owner="u7").home_owner == "u7"
+    assert decoded().home_owner == ""  # an older login service
+    for bad in (1, True, None, [], "Bad Anchor", "x" * 65, ""):
+        assert decoded(home_owner=bad).home_owner == ""
 
 
 @pytest.mark.parametrize("bad", [
@@ -244,16 +259,26 @@ async def test_the_crown_over_nats_stands_for_peers_by_anchor_and_not_for_a_fore
     view = w.view()
     assert view is not None and view.holder == NAME_B and view.candidates == (NAME_B, NAME_ME)
     assert view.holder_is == lease.HOLDER_PEER
-    # an older claimant of another anchor, though it is called alice: it holds for every server
-    # (RT-6.53 step 1), and to this session it is a foreign holder, never a peer by its name (step 2)
+    # an older claimant of another anchor, though it is called alice: since ADR-030 part C (second
+    # amendment) it never holds, the home's owner being u1 (RT-6.53 step 1)
     attested(w.fake, NAME_A, ("u2", "alice"), (("u2", "alice"),))
+    w.fake.attestations[NAME_A] = dataclasses.replace(w.fake.attestations[NAME_A], home_owner="u1")
     claimant(w.fake, NAME_A, 10, owner="u2")
     view = w.view()
-    assert view is not None and view.holder == NAME_A and view.candidates == (NAME_A, NAME_B, NAME_ME)
-    assert view.holder_is == lease.HOLDER_FOREIGN
+    assert view is not None and view.holder == NAME_B and view.candidates == (NAME_B, NAME_ME)
+    assert view.holder_is == lease.HOLDER_PEER
     # the view keeps the holder owner's anchor beside the name people read (Fable's point 2,
     # n1:ai-agent-bus-dev:21756): a later follow checks the anchor, never the name
-    assert (view.holder_owner, view.holder_anchor) == ("alice", "u2")
+    assert (view.holder_owner, view.holder_anchor) == ("alice", "u1")
+    # ADR-030 part C: the home's owner as the holder's record states it
+    assert view.home_owner == "u1"
+    # no home owner stated anywhere (an older login service): nobody holds
+    for n in (NAME_ME, NAME_B, NAME_A):
+        w.fake.attestations[n] = dataclasses.replace(w.fake.attestations[n], home_owner="")
+    w.fake.attestation_of = lambda agent: (  # type: ignore[method-assign]
+        w.fake.attestations.get(agent))
+    view = w.view()
+    assert view is None or view.holder == ""
 
 
 async def test_the_crown_over_nats_without_my_own_attestation_passes_me_over(w: World) -> None:
