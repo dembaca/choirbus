@@ -118,11 +118,23 @@ Takes {base, extra, path, comment}; renders nothing when both are empty.
 {{- end }}
 {{- with $all -}}
 annotations:
-{{- with $.comment }}
-  # {{ . }}
+{{- if and $.comment $.base }}
+  # {{ $.comment }}
 {{- end }}
 {{- toYaml $all | nindent 2 }}
 {{- end }}
+{{- end -}}
+
+{{/*
+A pod's own extra containers: each image is pinned by digest like every other image of the chart
+(choirbus.pinned); the rest is the cluster's own. Takes {list, path}.
+*/}}
+{{- define "choirbus.extraContainers" -}}
+{{- $path := .path }}
+{{- range $i, $c := .list }}
+{{- $_ := include "choirbus.pinned" (dict "ref" ($c.image | default "") "path" (printf "%s.extraContainers[%d].image" $path $i)) }}
+{{- end }}
+{{- toYaml .list }}
 {{- end -}}
 
 {{/*

@@ -24,9 +24,8 @@ auth:
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
   # the pod's own; affinity, nodeSelector and tolerations place it. uid replaces secretMounts.uid
-  # (the pod's user, group and fsGroup) for this service. strategy replaces the Deployment's
-  # (Recreate for the login service and the bridge, the cluster's default for the console).
-  # extraContainers (e.g. a metrics sidecar), extraVolumes and extraVolumeMounts (mounted into the
+  # (the pod's user, group and fsGroup) for this service. extraContainers (e.g. a metrics sidecar;
+  # each image pinned by digest), extraVolumes and extraVolumeMounts (mounted into the
   # login service's own container) are Kubernetes objects as they are: the chart checks nothing of them.
   podLabels: {}
   podAnnotations: {}
@@ -36,7 +35,6 @@ auth:
   nodeSelector: {}
   tolerations: []
   uid: ""
-  strategy: {}
   extraContainers: []
   extraVolumes: []
   extraVolumeMounts: []
@@ -162,9 +160,8 @@ bridge:
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
   # the pod's own; affinity, nodeSelector and tolerations place it. uid replaces secretMounts.uid
-  # (the pod's user, group and fsGroup) for this service. strategy replaces the Deployment's
-  # (Recreate for the login service and the bridge, the cluster's default for the console).
-  # extraContainers (e.g. a metrics sidecar), extraVolumes and extraVolumeMounts (mounted into the
+  # (the pod's user, group and fsGroup) for this service. extraContainers (e.g. a metrics sidecar;
+  # each image pinned by digest), extraVolumes and extraVolumeMounts (mounted into the
   # bridge's own container) are Kubernetes objects as they are: the chart checks nothing of them.
   podLabels: {}
   podAnnotations: {}
@@ -174,7 +171,6 @@ bridge:
   nodeSelector: {}
   tolerations: []
   uid: ""
-  strategy: {}
   extraContainers: []
   extraVolumes: []
   extraVolumeMounts: []
@@ -220,9 +216,8 @@ console:
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
   # the pod's own; affinity, nodeSelector and tolerations place it. uid replaces secretMounts.uid
-  # (the pod's user, group and fsGroup) for this service. strategy replaces the Deployment's
-  # (Recreate for the login service and the bridge, the cluster's default for the console).
-  # extraContainers (e.g. a metrics sidecar), extraVolumes and extraVolumeMounts (mounted into the
+  # (the pod's user, group and fsGroup) for this service. extraContainers (e.g. a metrics sidecar;
+  # each image pinned by digest), extraVolumes and extraVolumeMounts (mounted into the
   # console's own container) are Kubernetes objects as they are: the chart checks nothing of them.
   podLabels: {}
   podAnnotations: {}
@@ -232,6 +227,8 @@ console:
   nodeSelector: {}
   tolerations: []
   uid: ""
+  # The console's Deployment strategy (the cluster's default when empty). The login service and the
+  # bridge are one instance each and stay Recreate: a strategy there stops the render.
   strategy: {}
   extraContainers: []
   extraVolumes: []

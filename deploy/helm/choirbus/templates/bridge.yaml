@@ -58,7 +58,9 @@ metadata:
 spec:
   # One bridge: a second would carry every post twice (ADR-033, point 1).
   replicas: 1
-  strategy: {{- toYaml (default (dict "type" "Recreate") $b.strategy) | nindent 4 }}
+  {{- if $b.strategy }}{{ fail "bridge.strategy: the bridge is one instance and stays Recreate, a second one beside the old would carry every post twice (ADR-033, point 5)" }}{{ end }}
+  strategy:
+    type: Recreate
   selector:
     matchLabels: {{- include "choirbus.selector" $c | nindent 6 }}
   template:
@@ -115,7 +117,7 @@ spec:
             - {name: release-signers, mountPath: /etc/choirbus, readOnly: true}
             {{- end }}
             {{- with $b.extraVolumeMounts }}{{ toYaml . | nindent 12 }}{{ end }}
-      {{- with $b.extraContainers }}{{ toYaml . | nindent 8 }}{{ end }}
+      {{- with $b.extraContainers }}{{ include "choirbus.extraContainers" (dict "list" . "path" "bridge") | nindent 8 }}{{ end }}
       volumes:
         - name: seeds-in
           projected:

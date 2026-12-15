@@ -722,6 +722,7 @@ def test_the_lab_example_renders_with_the_services_and_no_nats():
         "--set", f"secretMounts.initImage=example.invalid/shell@{sha}",
         "--set", f"auth.image.digest={sha}", "--set", f"bridge.image.digest={sha}",
         "--set", f"console.image.digest={sha}",
+        "--set", f"console.extraContainers[0].image=example.invalid/scrape@{sha}",
         "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24", values=example,
     )
     kinds = {(d["kind"], d["metadata"]["labels"]["app.kubernetes.io/name"]) for d in docs}
@@ -808,12 +809,13 @@ LAB = {
     "extraVolumes": [{"name": "side-config", "configMap": {"name": "side"}}],
     "extraVolumeMounts": [{"name": "side-config", "mountPath": "/etc/side"}],
 }
+PER_SERVICE = {"console": {"strategy": {"type": "Recreate"}}}
 SERVICES = ["auth", "bridge", "console"]
 
 
 def lab_values(tmp_path: Path, **per_service: dict) -> Path:
     p = tmp_path / "lab.yaml"
-    p.write_text(yaml.safe_dump({s: {**LAB, **per_service.get(s, {})} for s in SERVICES}))
+    p.write_text(yaml.safe_dump({s: {**LAB, **PER_SERVICE.get(s, {}), **per_service.get(s, {})} for s in SERVICES}))
     return p
 
 
@@ -873,12 +875,32 @@ def test_the_login_services_restart_annotation_stays_beside_the_podAnnotations(t
     assert set(ann) == {"checksum/nats-config", "example.test/scrape"}
 
 
-def test_a_strategy_replaces_the_default(tmp_path):
-    p = lab_values(tmp_path, console={"strategy": {"type": "Recreate"}}, bridge={"strategy": {"type": "RollingUpdate"}})
-    docs = render(*EXTRA_CONSOLE, "-f", str(p))
+def test_only_the_console_takes_a_strategy(tmp_path):
+    docs = render(*EXTRA_CONSOLE, "--set", "console.strategy.type=Recreate")
     assert of_kind(docs, "Deployment", "console")["spec"]["strategy"] == {"type": "Recreate"}
-    assert of_kind(docs, "Deployment", "bridge")["spec"]["strategy"] == {"type": "RollingUpdate"}
-    assert of_kind(docs, "Deployment", "auth")["spec"]["strategy"] == {"type": "Recreate"}
+    for component in ("auth", "bridge"):
+        assert of_kind(docs, "Deployment", component)["spec"]["strategy"] == {"type": "Recreate"}
+        err = fails(*EXTRA_CONSOLE, "--set", f"{component}.strategy.type=RollingUpdate")
+        assert f"{component}.strategy:" in err and "one instance" in err
+
+
+def test_a_sidecar_image_is_pinned_by_digest(tmp_path):
+    p = lab_values(tmp_path, console={"extraContainers": [{"name": "side", "image": "example.invalid/side:latest"}]})
+    err = fails(*EXTRA_CONSOLE, "-f", str(p))
+    assert "console.extraContainers[0].image" in err and "pinned by digest" in err
+    p = lab_values(tmp_path, bridge={"extraContainers": [{"name": "side"}]})
+    assert "bridge.extraContainers[0].image" in fails(*EXTRA_CONSOLE, "-f", str(p))
+
+
+def test_the_restart_comment_comes_only_with_the_checksum(tmp_path):
+    out = subprocess.run(["helm", "template", "t", str(CHART), "-f", str(LINT_VALUES),
+                          "-f", str(lab_values(tmp_path)), "--set", "nats.bundled=false"],
+                         check=True, capture_output=True, text=True).stdout
+    assert "A changed NATS configuration restarts" not in out and "checksum/nats-config" not in out
+    assert "example.test/scrape" in out
+    out = subprocess.run(["helm", "template", "t", str(CHART), "-f", str(LINT_VALUES)],
+                         check=True, capture_output=True, text=True).stdout
+    assert "A changed NATS configuration restarts" in out
 
 
 def test_the_metrics_page_listens_where_it_is_told_and_the_port_stays(tmp_path):

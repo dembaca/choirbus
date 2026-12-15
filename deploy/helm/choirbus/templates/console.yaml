@@ -149,7 +149,7 @@ spec:
             {{- end }}
             - {name: tmp, mountPath: /tmp}
             {{- with $k.extraVolumeMounts }}{{ toYaml . | nindent 12 }}{{ end }}
-      {{- with $k.extraContainers }}{{ toYaml . | nindent 8 }}{{ end }}
+      {{- with $k.extraContainers }}{{ include "choirbus.extraContainers" (dict "list" . "path" "console") | nindent 8 }}{{ end }}
       volumes:
         - name: tmp
           emptyDir: {}

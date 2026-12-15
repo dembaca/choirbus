@@ -1588,8 +1588,8 @@ Install by digest, as you deploy the images.
 A cluster has rules of its own that the chart cannot know: policies that select pods by a label,
 a certificate that names one host, a resolver setting, a sidecar that ships metrics. Each of
 the three services (`auth`, `bridge`, `console`) takes the same values for them, all empty by
-default, and with none set the render is byte for byte what it was before they existed (a test
-compares it):
+default, and with none set the render is what it was before they existed (a test checks that none of them
+shows up in a render; the same render of the release before and after was compared once by hand):
 
 | Value | What it is for |
 |---|---|
@@ -1598,9 +1598,9 @@ compares it):
 | `dnsConfig` | the pod's resolver options, e.g. `{options: [{name: ndots, value: "1"}]}` when the network's DNS rules rely on it |
 | `affinity`, `nodeSelector`, `tolerations` | where the pod runs |
 | `uid` | the pod's user, group and `fsGroup`, in place of `secretMounts.uid` |
-| `strategy` | the Deployment's strategy; the login service and the bridge keep `Recreate` unless it says otherwise, the console the cluster's default |
-| `extraContainers`, `extraVolumes`, `extraVolumeMounts` | a sidecar (a metrics scraper, say) with its own volumes, and mounts added to the service's own container. Kubernetes objects as they are: the chart checks nothing of them, and a name the chart uses (`seeds`, `seeds-in`, `tmp`, `release-signers`) is yours to avoid |
-| `console.metrics.listenAddr` | where the console's metrics page listens (`CB_CONSOLE_METRICS_LISTEN_ADDR`): `127.0.0.1:8748` keeps it inside the pod for a sidecar. The port stays 8748, since the Service and the policy use it; another port stops the render |
+| `strategy` | the console's Deployment strategy (the cluster's default when empty). The login service and the bridge are one instance each and stay `Recreate`: a `strategy` there stops the render, since a second one beside the old would split the login service's locks or carry every post twice |
+| `extraContainers`, `extraVolumes`, `extraVolumeMounts` | a sidecar (a metrics scraper, say) with its own volumes, and mounts added to the service's own container. The image of each sidecar must be pinned by digest like the chart's own; the rest is Kubernetes objects as they are, which the chart does not check, and a name the chart uses (`seeds`, `seeds-in`, `tmp`, `release-signers`) is yours to avoid. **A sidecar runs as the service's user and group** (`uid`) and gets no securityContext from the chart: whatever pod volume it mounts it can read, and the seeds in `seeds` (mode 0400, same user) are one of them. Mount only what it needs and set its own securityContext |
+| `console.metrics.listenAddr` | where the console's metrics page listens (`CB_CONSOLE_METRICS_LISTEN_ADDR`): `127.0.0.1:8748` keeps it inside the pod for a sidecar. The port stays 8748, since the Service and the policy use it; another port stops the render. With `127.0.0.1` the console's metrics Service and the policy's `networkPolicy.console.metricsFrom` still render but reach nothing from outside the pod: the sidecar scrapes it locally |
 
 [`values-lab.example.yaml`](../deploy/helm/values-lab.example.yaml) shows them together.
 
