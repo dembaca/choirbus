@@ -4895,7 +4895,7 @@ class NatsPort:
         # RT-6.53 step 1 (ADR-030 point 1): one holder for every server. A claimant without a
         # usable login record (none, expired, another anchor than its presence's) is passed over
         # and blocks nobody, this session's own included; no server's own trust enters.
-        agents = {a: self._crown_owner(bus, a, records_on) for a in dict.fromkeys([*order, me])}
+        agents = {a: self._crown_owner(bus, a, records_on, home) for a in dict.fromkeys([*order, me])}
         held = lease.holder_order(order, agents)
         standing = held.ids
         self._note_passed(held.passed)
@@ -4937,15 +4937,19 @@ class NatsPort:
             if said:
                 log.warning("crown over NATS: passed over for want of a usable login record: %s (RT-6.53)", said)
 
-    def _crown_owner(self, bus: BusLike, agent: str, records_on: bool) -> owners.Owner | None:
+    def _crown_owner(self, bus: BusLike, agent: str, records_on: bool, home: str) -> owners.Owner | None:
         """The owner the holder rule reads of `agent` (crown_view, RT-6.53 step 1): its login
         record's circle, by anchor, with its owner's name to show; None without a usable record
-        (passed over). Without records (no login service writes them) its presence's owner."""
+        (passed over). Without records (no login service writes them) its presence's owner. The
+        record's home owner counts only when the record's home is `home`, the crown being decided
+        (a claim lasts 24 h: one made in this home under an earlier credential, then a login for
+        the agent's own home, says nothing of this home's owner, so it does not stand here)."""
         circle = self._circle(agent)
         if circle is not None:
+            home_owner = circle.home_owner if bus.home_of(agent) == home else ""
             return owners.Owner(owner=circle.owner_anchor, trusts=circle.trusted_anchors, cut=circle.cut,
                                 attested=True, by_anchor=True, shown=circle.owner_name,
-                                shown_trusts=circle.trusted_names, home_owner=circle.home_owner)
+                                shown_trusts=circle.trusted_names, home_owner=home_owner)
         if records_on:
             return None
         return owners.Owner(owner=bus.owner_of(agent), trusts=frozenset(), cut=False)
@@ -4967,7 +4971,7 @@ class NatsPort:
         if got is not None:
             since = max(got[2], info.get(got[1], (0, 0.0))[1])
             within = bus.server_now - since < 2 * lease.crown_beat_sec()
-            if within and self._left_releaser(bus, got[0], who, agents, records_on):
+            if within and self._left_releaser(bus, got[0], who, agents, (records_on, home)):
                 ids = [*standing, got[0]]
         handover, handed_by = _handover_of(got, bus.server_now, me, ids, pending)
         awaited = "" if handover is not None else _awaited_of(
@@ -4975,15 +4979,16 @@ class NatsPort:
         return handover, handed_by, _view_holder(standing, handover, within, awaited), awaited
 
     def _left_releaser(self, bus: BusLike, releaser: str, who: tuple[str, Sequence[str], Sequence[str]],
-                       agents: Mapping[str, owners.Owner | None], records_on: bool) -> bool:
+                       agents: Mapping[str, owners.Owner | None], on_home: tuple[bool, str]) -> bool:
         """The releaser of a handover is no claimant now (its bye, or its presence turned stale) yet
         stood when it released: the bus recorded the handover only while it was the first of the fresh
         members (natsbus), and its login record still makes it stand beside the claimants
         (lease.holder_order over them and it, as crown_view's own rule)."""
         me, order, _ = who
+        records_on, home = on_home
         if releaser in order or self._names is None or (records_on and self._circle(releaser) is None):
             return False
-        both = {**agents, releaser: self._crown_owner(bus, releaser, records_on)}
+        both = {**agents, releaser: self._crown_owner(bus, releaser, records_on, home)}
         return releaser in lease.holder_order([*order, releaser], both).ids
 
     def lowest_claim(self, home: str, names: Iterable[str]) -> str:

@@ -57,7 +57,7 @@ func TestTheCrownViewFollowsTheNATSConnection(t *testing.T) {
 	t.Cleanup(nc.Close)
 	claims := &presence.Claims{}
 	attests := recordsRead()
-	attests.Observed("agent-a", presence.Attestation{Owner: "anchor.a", HomeOwner: "anchor.a", Trusted: []string{}, Exp: time.Now().Add(time.Hour)}, 1)
+	attests.Observed("agent-a", presence.Attestation{Owner: "anchor.a", HomeOwner: "anchor.a", Home: "home", HasHome: true, Trusted: []string{}, Exp: time.Now().Add(time.Hour)}, 1)
 	unreadOnDisconnect(nc, claims, attests)
 	claims.Begin()
 	claims.Observed("home", "agent-a", 1, time.Now().Add(-time.Minute))

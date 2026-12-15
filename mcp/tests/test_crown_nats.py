@@ -1547,6 +1547,27 @@ async def test_a_plain_post_wakes_the_persons_own_agent_in_another_persons_home(
     assert woke and items[0].get("for_circle") is True
 
 
+async def test_a_claimant_whose_record_states_another_home_does_not_stand(w: World) -> None:
+    """RT-6.53 step 1 (ADR-030 part C): the record's home owner counts only for the home the record
+    states. A claim lasts 24 h: an agent that claimed here and then logged in for its own home (same
+    NATS name) has a record whose home_owner is its own owner's, which says nothing of this home."""
+    claimant(w.fake, NAME_ME, 20)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "carol")
+    _circle(w, NAME_A, "mallory")  # claimed first, now states its own home, owned by itself
+    w.fake.attestations[NAME_ME] = dataclasses.replace(w.fake.attestations[NAME_ME], home_owner="carol")
+    w.fake.attestations[NAME_A] = dataclasses.replace(w.fake.attestations[NAME_A], home_owner="mallory")
+    w.fake.homes[NAME_A] = "elsewhere"
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    view = w.view()
+    # carol's agent states this home but the home's owner is read from each record for its own home:
+    # here both owners are their own home's, so only the one whose record states this home stands
+    assert view is not None and view.candidates == (NAME_ME,) and view.holder == NAME_ME
+    w.fake.homes.pop(NAME_A)
+    view = w.view()
+    assert view is not None and view.holder == NAME_A  # the same record, stated for this home: stands
+
+
 async def test_a_change_of_the_circles_rechecks_the_held_posts(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.53 step 6: a login record that arrives moves a person's plain post to this session; the
     next tick sees the circles change and re-checks the held posts as on a crown move."""

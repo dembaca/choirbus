@@ -510,12 +510,12 @@ func noRecords() *Attestations {
 
 // attested is an attestation of an agent whose owner is anchor, valid until exp.
 func attested(anchor string, exp time.Time) Attestation {
-	return Attestation{Owner: anchor, HomeOwner: anchor, Trusted: []string{}, Exp: exp}
+	return Attestation{Owner: anchor, HomeOwner: anchor, Home: "home", HasHome: true, Trusted: []string{}, Exp: exp}
 }
 
 // attestedIn is an attestation of an agent whose owner is anchor in a home that homeOwner owns.
 func attestedIn(anchor, homeOwner string, exp time.Time) Attestation {
-	return Attestation{Owner: anchor, HomeOwner: homeOwner, Trusted: []string{}, Exp: exp}
+	return Attestation{Owner: anchor, HomeOwner: homeOwner, Home: "home", HasHome: true, Trusted: []string{}, Exp: exp}
 }
 
 // recordsView is a crown view over claimants agent-a (first) and agent-b, both
@@ -674,5 +674,22 @@ func TestOnlyTheHomeOwnersClaimantsStand(t *testing.T) {
 	b.CaughtUp()
 	if got, ok, err = recordsView(b).Of(context.Background(), idHome); err != nil || !ok || len(got.Candidates) != 0 {
 		t.Fatalf("without a stated home owner: %+v %v %v", got, ok, err)
+	}
+}
+
+// A record that states another home says nothing of this one: a claim lasts 24 h, so an agent that
+// claimed in this home and then logged in again for its own (same NATS name) must not stand here
+// as the owner of "its" home (ADR-030 part C).
+func TestARecordOfAnotherHomeDoesNotStand(t *testing.T) {
+	a := &Attestations{Now: func() time.Time { return t0 }}
+	other := attestedIn("anchor-a", "anchor-a", t0.Add(time.Hour))
+	other.Home = "elsewhere"
+	a.Observed("agent-a", other, 1)
+	a.Observed("agent-b", attestedIn("anchor-b", "anchor-b", t0.Add(time.Hour)), 2)
+	a.CaughtUp()
+	got, ok, err := recordsView(a).Of(context.Background(), idHome)
+	want := []Candidate{{Name: "agent-b", Owner: "anchor-b", Since: t0.Add(-time.Hour)}}
+	if err != nil || !ok || !reflect.DeepEqual(got.Candidates, want) {
+		t.Fatalf("crown %+v %v %v, want %+v", got, ok, err, want)
 	}
 }

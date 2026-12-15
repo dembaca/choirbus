@@ -155,8 +155,11 @@ class FakeNats:
         return {a: (self.server_now, s) for a, s in self.presence.items()}
 
     def home_of(self, agent: str) -> str | None:
-        """The home a record states (RT-6.41, #255): this fake's map, absent as no word."""
-        return self.homes.get(agent)
+        """The home a record states (RT-6.41, #255): this fake's map; absent, the home the agent
+        claims in (the worlds' records state the home they are claimed in), else no word."""
+        if agent in self.homes:
+            return self.homes[agent]
+        return next((c for c, claims in self.claims.items() if agent in claims), None)
 
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]:
         return dict(self.claims.get(channel, {}))

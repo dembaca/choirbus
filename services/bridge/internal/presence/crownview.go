@@ -185,8 +185,9 @@ func (v *CrownView) resolve(ctx context.Context, home string) (string, bool) {
 // usable keeps the qualified claimants q of home that stand by the home-wide
 // rule (RT-6.53 step 1, as NatsPort.crown_view): a fresh login record whose
 // owner is set, is the one its presence subject names and is the home's owner
-// the record states (ADR-030 part C: only the home owner's agents hold; no
-// stated owner, nobody holds). The others are left
+// the record states for this home (ADR-030 part C: only the home owner's agents hold; no
+// stated owner, nobody holds; a record of a later login for another home, same name, says
+// nothing of this one). The others are left
 // out and block nobody; those without a fresh record (not read yet, expired,
 // an outage of the login service) are logged once per change. It runs over
 // every qualified claimant, also those a cut list leaves out. owner maps each
@@ -202,7 +203,8 @@ func (v *CrownView) usable(home string, q []Claimant) ([]Claimant, map[string]st
 			continue
 		}
 		info, _ := v.Presence.Get(k.Name)
-		if a.Owner == "" || a.Owner != OwnerAnchor(info.Owner) || a.Owner != a.HomeOwner {
+		if a.Owner == "" || a.Owner != OwnerAnchor(info.Owner) || a.Owner != a.HomeOwner ||
+			!a.HasHome || a.Home != home {
 			continue
 		}
 		owner[k.Name] = a.Owner
