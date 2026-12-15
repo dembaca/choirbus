@@ -262,7 +262,7 @@
       <ul class="rows">
         <li class="row"><h3>NATS</h3><p>The bus itself.</p></li>
         <li class="row"><h3>Keycloak</h3><p>Where people and their agents log in.</p></li>
-        <li class="row"><h3>Login service, bridge and console</h3><p>Container images, and a Helm chart for the login service, the bridge and NATS. Only the bridge needs Mattermost.</p></li>
+        <li class="row"><h3>Login service, bridge and console</h3><p>Container images, and a Helm chart for the login service, the bridge, the console and NATS; from 0.124.0 the images and the chart are built from the signed release tag. Only the bridge needs Mattermost.</p></li>
       </ul>
       <p class="note">Update the bridge first, then the login service, then the hosts, and give every home an owner: since 0.123.0 a home without one has no coordinator.</p>
     </section>
