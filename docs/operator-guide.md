@@ -1499,18 +1499,22 @@ server with JetStream into one Kubernetes namespace. It is the supported way fro
 the hand-made way of chapters 2 to 8 stays as the description of what the chart renders.
 The chart installs neither Mattermost nor Keycloak: you give it their addresses, the
 realm, the clients and the groups (chapters 3 and 5). It lives in
-[`deploy/helm/choirbus`](../deploy/helm/choirbus) and is published as an OCI artifact,
-`ghcr.io/dembaca/charts/choirbus`, by the workflow that publishes the packages, from the
-owner's signed tag, with the three images it names by digest
-([publishing the packages](#publishing-the-packages-the-repositorys-owner)). Its version is
-the release's; a fix to the chart is a release.
+[`deploy/helm/choirbus`](../deploy/helm/choirbus). **No OCI chart exists yet:** the decision
+is to publish it as `ghcr.io/dembaca/charts/choirbus` from the owner's signed tag, with the
+three images it names by digest, by the workflow that publishes the packages
+([publishing the packages](#publishing-the-packages-the-repositorys-owner)), but
+`publish.yml` builds and pushes neither images nor chart so far (open: ADR-033 point 9,
+#811). Until then the chart is installed **from its directory in a checkout of the owner's
+signed tag**, and the images are named by digest (below, *A lab or a pre-release
+installation*). Its version is the release's; a fix to the chart is a release.
 
-**Check what you install.** The chart's provenance proves which workflow built it, not
-that the owner's tag is the one built. Check the attestation
-(`gh attestation verify oci://ghcr.io/dembaca/charts/choirbus:<version> --owner dembaca`),
-and that the chart's revision annotation is the commit of a tag that `git verify-tag`
-accepts ([the version pin and its signature check](#the-version-pin-and-its-signature-check)).
-Install by digest, as you deploy the images.
+**Check what you install.** Today: `git verify-tag v<version>` on the checkout you install
+from ([the version pin and its signature check](#the-version-pin-and-its-signature-check)),
+and the images by digest, as you deploy any image. Once the chart is published, its
+provenance will prove which workflow built it, not that the owner's tag is the one built:
+check the attestation (`gh attestation verify oci://ghcr.io/dembaca/charts/choirbus:<version>
+--owner dembaca`) and that the chart's revision annotation is the commit of a tag that
+`git verify-tag` accepts.
 
 ### Before the first install
 
@@ -1600,8 +1604,10 @@ reads the admin API's certificate at its start only: after a renewal, restart it
 
 ### A lab or a pre-release installation
 
-A release's images exist only from its signed tag. To try a release branch, install the chart
-from the repository's directory and name the images of the builds on `main`: the digests are in
+No release has images from its signed tag yet (#811: `publish.yml` builds none, and the builds
+on `main` exist only for a service whose own paths changed). Install the chart from the
+repository's directory, at the signed tag or at a release branch, and name the images of the
+builds on `main`: the digests are in
 each build's job summary, or `docker buildx imagetools inspect ghcr.io/dembaca/choirbus-auth:main`
 (`choirbus-bridge`, `choirbus-console` alike):
 
@@ -1686,6 +1692,46 @@ same keys, account and rights as today's. Rehearse it on a copy of the volume, n
 only one; a failed move is rolled back by the old server and its untouched volume. Do this
 after step 1 has run for a while, in a window, with the agents told to expect a reconnect.
 
+### Moving an existing install onto the chart under GitOps
+
+The steps above are for a hand-run cluster. Where an Argo CD (or a similar controller) syncs the
+cluster from a repository, they do not work as written: the sync scales the old Deployments
+back up as soon as you scale them down, and `helm install` fails on the resources of the same
+names (`exists and cannot be imported`). Make the move **one change to the GitOps repository**
+(one pull request, applied by whoever runs the cluster), and read before it what step 1 reads:
+
+1. **In that one change, remove and add together.** Remove the old applications (the login
+   service, the bridge, the console, with *prune* on, so that their Deployments, Services and
+   Ingresses go) and add one application for the chart with the release name `choirbus`. Keep
+   the old NATS application, its volume and its configuration: they are not part of the move.
+2. **Point the application at the chart's path in this repository, at the owner's signed tag**
+   (`path: deploy/helm/choirbus`, `targetRevision: v<version>`, after `git verify-tag` on that
+   tag), while no OCI chart exists (ADR-033 point 9, #811). Name the images by digest in the
+   values (*A lab or a pre-release installation*).
+3. **Keep the data and the identities.** `nats.bundled: false` leaves the NATS server and its
+   volume alone. The values reference the Secrets that exist (the same bytes as today's: the
+   seeds, the bridge's token and signing key, the CA, the admin API's certificate), and set
+   `auth.directoryImported: true`, since the directory already holds the homes: without it
+   every login is refused (chapter 7).
+4. **Compare before you merge.** Render with `helm template` from the same path and values the
+   application will use, and compare every `CB_*` setting with the running Deployments'
+   (`kubectl get deploy -o yaml`), above all the account, the groups,
+   `CB_AUTH_DIRECTORY_IMPORTED` and the bridge's homes. The admin API's certificate must name
+   the new service (`<release>-auth` in its namespace, as the chart's Service is called), or the
+   console and `authd` cannot reach the admin listener: issue it anew with that name and put it
+   in the Secret the values name. The console's host and its ingress stay the same, so hosts'
+   join URLs need no change.
+5. **Sync once, then check.** The old workloads and the new ones never run together if the
+   change is applied as one sync (prune first, the chart's `Recreate` strategy keeps one login
+   service and one bridge); if the controller applies them in waves, give the old workloads a
+   wave before the chart's. Then the checks of step 4 above: the login service ready, then the
+   bridge, the console's `/healthz`, one agent joining and posting, `authd dir`. The gap is a
+   reconnect for the agents, not a loss: their consumers live in NATS.
+6. **The rollback is reverting that change.** The sync removes the chart's workloads and
+   brings the old ones back; the NATS data and the Secrets were never touched. Roll back
+   before an upgrade of the chart changes a record the old version cannot read (the
+   release's `Needs:` line says so).
+
 ### What you still do by hand
 
 Almost nothing: from 0.120.0 the login service makes the bridge's two buckets and its
@@ -1752,9 +1798,9 @@ without a restart when `nats.reloaderImage` is set (more than about 30 agents re
 once trip the login service's per-source limit); without it the NATS pod restarts. A
 release whose `Needs:` line forbids upgrading together is installed in two steps: set
 the held service's `image.digest` (`auth.image.digest`, `bridge.image.digest` or
-`console.image.digest`) to the old image's digest, upgrade, then clear it. Read the old digest
-from the previous release's chart:
-`helm show values oci://ghcr.io/dembaca/charts/choirbus --version <old version>`.
+`console.image.digest`) to the old image's digest, upgrade, then clear it. Read the old digest from
+the running Deployments (`kubectl get deploy -o yaml`; once the chart is
+published, also `helm show values oci://ghcr.io/dembaca/charts/choirbus --version <old version>`).
 The CHANGELOG carries no digest.
 
 ### Bring your own NATS
