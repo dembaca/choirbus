@@ -590,7 +590,8 @@ class Admin:
                      {"v": 1, "agent": a.name, "channels": {home: CHANNEL}, "iat": 1,
                       "exp": 2**40}) for a in agents]
         records += [(f"presence.attest.{a.name}.v1",
-                     {"v": 1, "agent": a.name, "home": home, "owner": {"anchor": OWNER, "name": OWNER},
+                     {"v": 1, "agent": a.name, "home": home, "home_owner": OWNER,  # ADR-030 part C: the home has an owner
+                      "owner": {"anchor": OWNER, "name": OWNER},
                       "trusted": [{"anchor": OWNER, "name": OWNER}], "cut": False, "iat": now, "exp": now + 4 * int(PLANB_REFRESH_SEC)})
                     for a in agents]
         for subject, body in records:
