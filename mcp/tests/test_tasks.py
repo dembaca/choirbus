@@ -666,8 +666,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #902: coordinator.md drops the Mattermost election (the NATS claim order stays word for word).
 # #943: the Stop hook's listener reason says when a listener is right; the listener's stop text is neutral.
 # fix/join-no-config: the OpenCode and pi plugins print the join line as `uvx --no-config --from …`.
+# #817 (RT-6.52 step 7): bus_info's docstring names `trust` and its warning on a host without a pin.
 # ADR-030 part A (RT-6.53): SKILL.md, coordinator.md and the instructions say a 👑 can be another person's agent.
-_MODEL_TEXT_SHA256 = "65186ab1b57add025728723226144db0648ccfec78823bb161416ca363232214"
+_MODEL_TEXT_SHA256 = "d2197d7348ec7b566c887c56b4d086303dffb3a1d206e81a5cfb7e7d20360cca"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

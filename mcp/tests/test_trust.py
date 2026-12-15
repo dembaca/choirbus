@@ -57,7 +57,7 @@ def _write(folder: Path, body: bytes, *, mark: bool = True, mode: int = 0o600) -
 def test_a_host_without_the_file_or_the_mark_pins_nothing(folder: Path) -> None:
     st = trust.load()
     assert st == trust.UNPINNED and not trust.pinned() and trust.trusted() == {}
-    assert trust.note() == "" and trust.info() == {"pinned": False} and server._trust_line() == {}
+    assert trust.note() == "" and trust.info() == {"pinned": False, "warning": trust.UNPINNED_WARNING}
 
 
 def test_the_pins_are_the_live_pins_of_the_file(folder: Path) -> None:
@@ -259,11 +259,30 @@ def test_an_unpinned_host_refuses_no_answer(folder: Path) -> None:
 
 # --- bus_info and the terminal's command -----------------------------------------------------
 
-def test_bus_info_shows_the_pins_only_on_a_host_that_pins(folder: Path) -> None:
-    assert server._trust_line() == {}
+def test_bus_info_shows_the_pins_on_a_host_that_pins(folder: Path) -> None:
     _write(folder, _file([_pin()]))
     line = server._trust_line()
     assert line["trust"]["pinned"] is True and line["trust"]["pins"][0]["anchor"] == "u2"
+    assert "warning" not in line["trust"]
+
+
+def test_bus_info_warns_on_a_host_without_a_pin_and_names_init(folder: Path) -> None:
+    """RT-6.52 step 1, ADR-024 point 9: an unpinned host says so in bus_info, names
+    `choirbus-trust init` for the human, and tells the agent never to run it."""
+    line = server._trust_line()["trust"]
+    assert line["pinned"] is False
+    assert "pins nobody" in line["warning"] and "`choirbus-trust init`" in line["warning"]
+    assert "never you" in line["warning"]
+    assert trust.note() == ""  # the session's start line stays as it was: bus_info says it
+
+
+def test_bus_info_does_not_warn_where_the_pins_cannot_be_seen(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Under corral without the settings directory the host may pin: no warning to pin, the
+    advice to grant the directory instead."""
+    monkeypatch.setattr(joinfile, "directory", lambda: folder / "absent")
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    line = server._trust_line()["trust"]
+    assert "warning" not in line and "providers.paths.ro" in line["hidden"]
 
 
 class _Tty(io.StringIO):
