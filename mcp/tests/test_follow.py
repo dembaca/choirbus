@@ -502,3 +502,18 @@ def test_the_homes_owner_whoever_it_is_follows_no_holder_who_is_not_that_owner(w
     world.view = lease.CrownView(me="me", holder=HOLDER, holder_anchor=BOB, home_owner=BOB, holder_is=lease.HOLDER_FOREIGN)
     assert set(_judge([_post(9)])) == {"n1:projekt-x:9"}         # the home got a new owner: followed, sandboxed
 
+
+def test_a_dotted_owner_is_named_with_its_dot_as_the_login_record_has_it(world: SimpleNamespace) -> None:
+    """The read of #1064: the holder's owner anchor comes from its login record with the dot kept
+    (the callout writes the identity's anchor unchanged), and the record's persons are compared as
+    they are. A record that names the subject token (`a~dembach`) verifies and never matches, so
+    the login service's home list gives the console the dotted form (`owner_anchor`)."""
+    world.view = lease.CrownView(me="me", holder=HOLDER, holder_anchor="a.dembach", home_owner="a.dembach",
+                                 holder_is=lease.HOLDER_FOREIGN)
+    _keep(_obj(persons=["a.dembach"]))
+    assert set(_judge([_post(1)])) == {"n1:projekt-x:1"}
+    follow.reset()
+    _keep(_obj(persons=["a~dembach"]))
+    assert _judge([_post(2)]) == {}
+    assert "none of the persons" in follow.mismatch(_now()[0], "a.dembach", "a.dembach")  # type: ignore[arg-type]
+

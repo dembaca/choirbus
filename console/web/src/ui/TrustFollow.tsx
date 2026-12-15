@@ -49,10 +49,11 @@ export const repoOf = (text: string): string => text.trim().toLowerCase()
 export function followProblem(c: FollowChoice, ownerAnchor: string | undefined): string | null {
   if (!c.on) return null // the end of a follow names nobody and has no condition
   if (c.whose === "any" && !c.sandboxed) return "Following the home's owner, whoever it is, needs \"Sandboxed only\"."
-  if (c.whose === "owner" && !ownerAnchor) return "The owner's anchor is not known yet (no agent of theirs logged in): choose the home's owner, whoever it is, or wait."
+  if (c.whose === "owner" && !ownerAnchor) return "The owner's anchor is not known here (the owner has not logged in over the bus yet, or the login service is older than 0.123.0): choose the home's owner, whoever it is, or wait."
   if (repoOf(c.repo).length > FOLLOW_REPO_MAX) return `The repo pattern is longer than ${FOLLOW_REPO_MAX} characters.`
   if (!/^[a-z0-9._~/*-]*$/.test(repoOf(c.repo))) return "The repo pattern takes letters, digits and . _ ~ / - with * for any run of them, as in github.com/acme/*."
   if (hostsOf(c.hosts).length > FOLLOW_MAX) return `At most ${FOLLOW_MAX} hosts.`
+  if (hostsOf(c.hosts).some((x) => x.length > 128)) return "A host name has at most 128 characters."
   return null
 }
 
@@ -70,33 +71,47 @@ export const FOLLOW_NOTE = "Counts only on hosts where your key is pinned (choir
   + "A record lasts 90 days: save again to renew it."
 export const REPO_NOTE = "The repo pattern is compared with the whole git remote as host/path (github.com/acme/* for every repo of acme, github.com/acme/app for one); * stands for any run of characters. A filter, not a boundary: an agent can change its git remote. \"Sandboxed only\" and the hosts are what your host's own server states."
 
+/** The button's word: with the switch off, saving signs the record that ends the follow, and says so. */
+export const saveLabel = (c: FollowChoice): string => c.on ? "Save with passkey" : "End the follow with passkey"
+
+/** Builds the record for `choice`, has the passkey sign it, sends it to the home's trust subject and only then
+ * keeps what was signed in this browser; a cancelled gesture or a refused send keeps nothing. The person
+ * followed is named by `owner_anchor` exactly as the login service gave it: the hosts compare it as it is. */
+export async function signFollow(i: {
+  api: ConsoleApi; anchor: string; signerKey: string; home: MemberHome; choice: FollowChoice; now: number; rp: string
+}): Promise<SavedFollow> {
+  const c = i.choice, until = i.now + TERM_MAX, owner = i.home.owner_anchor ?? ""
+  await sender(i.api)(i.home.name, await followEnvelope({
+    signer: i.anchor, signerKey: i.signerKey, home: i.home.name, now: i.now, until, rp: i.rp,
+    persons: c.on && c.whose === "owner" ? [owner] : [], anyOwner: c.on && c.whose === "any",
+    sandboxed: c.on && c.sandboxed, repo: c.on ? repoOf(c.repo) : "", hosts: c.on ? hostsOf(c.hosts) : [],
+  }))
+  const s: SavedFollow = { ...c, until, owner }
+  saveFollow(i.anchor, i.home.name, s)
+  return s
+}
+
 function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
   api: ConsoleApi; anchor: string; home: MemberHome; ownerName: string; saved: SavedFollow | undefined
   onSaved: (s: SavedFollow) => void
 }) {
   const [c, setC] = useState<FollowChoice>(saved ?? FOLLOW_DEFAULT)
   const [state, setState] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const set = (patch: Partial<FollowChoice>): void => { setC((was) => ({ ...was, ...patch })) }
   const signerKey = loadKey(anchor)?.cred ?? null
   const problem = followProblem(c, home.owner_anchor)
   const h = home.name
   const save = async (): Promise<void> => {
-    if (signerKey === null || problem !== null) return
+    if (signerKey === null || problem !== null || busy) return
+    setBusy(true) // one gesture at a time: a second click starts no second passkey request
     setState("Waiting for your passkey…")
     try {
-      const now = nowSec(), until = now + TERM_MAX
-      const owner = home.owner_anchor ?? ""
-      await sender(api)(h, await followEnvelope({
-        signer: anchor, signerKey, home: h, now, until, rp: location.hostname,
-        persons: c.on && c.whose === "owner" ? [owner] : [], anyOwner: c.on && c.whose === "any",
-        sandboxed: c.on && c.sandboxed, repo: c.on ? repoOf(c.repo) : "", hosts: c.on ? hostsOf(c.hosts) : [],
-      }))
-      const s = { ...c, until, owner }
-      saveFollow(anchor, h, s)
-      onSaved(s)
+      onSaved(await signFollow({ api, anchor, signerKey, home, choice: c, now: nowSec(), rp: location.hostname }))
       setState(c.on ? "Sent. Your hosts with your pinned key follow from their next look; bus_info on a host says whether it counts there."
         : "Sent. Your hosts take the crown's tasks as requests again.")
     } catch (e: unknown) { setState(failureText(e)) }
+    setBusy(false)
   }
   return (
     <div className="home-row__edit">
@@ -128,8 +143,9 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
         </fieldset>
       )}
       <div className="homes-create">
-        <button type="button" className="homes-primary" disabled={signerKey === null || problem !== null}
-          aria-label={`Save the follow of ${h} with your passkey`} onClick={() => { void save() }}>Save with passkey</button>
+        <button type="button" className="homes-primary" disabled={signerKey === null || problem !== null || busy}
+          aria-label={c.on ? `Save the follow of ${h} with your passkey` : `End the follow of ${h} with your passkey`}
+          onClick={() => { void save() }}>{saveLabel(c)}</button>
       </div>
       {problem !== null && <p className="homes-note" role="alert">{problem}</p>}
       {signerKey === null && <p className="homes-note">No key of yours is known in this browser: pin one under "Your key at a host", or use the browser where you pinned it.</p>}
@@ -144,6 +160,14 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
  * the home's trust subject under their own login; without `api` and `me` (or an anchor) the rows are the list only. */
 export function OtherHomes({ member, names, api, me, now = Date.now() }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
+}) {
+  // keyed by the anchor: it arrives after the first paint (`/v1/me`) and again on a reconnect, and rows read
+  // before it would show "requests only" with the switch off, one click from signing an end by mistake
+  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} />
+}
+
+function OtherHomesOf({ member, names, api, me, now }: {
+  member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
 }) {
   const anchor = me?.anchor ?? ""
   const [open, setOpen] = useState<string | null>(null)
