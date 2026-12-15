@@ -63,8 +63,10 @@ PROVEN = {
         # plan B's reader (decode_planb, planb_held), which this walk reaches; no reader's behaviour;
         # #902 (0.123.0): NatsBus.link_bot went (no caller since no session holds a bot), which this
         # walk reaches; no reader's behaviour: the tags pass again; #378 (0.123.0): `_announce_once`
-        # records the own membership once published, which this walk reaches; no reader's behaviour
-        "f5d7e98f4550af753be640b396d6d05933c00a172dab6a2c6bebcf57565e8dec",
+        # records the own membership once published, which this walk reaches; no reader's behaviour;
+        # ADR-030 part C (0.123.0): `decode_attestation` reads the optional `home_owner` (`_attested_alias`
+        # split out), which this walk reaches; an older reader ignores the key: the tags pass again
+        "26cde1f244791ea3a719f83474c24db4042d721ceb1175a4c253c7d781aead5e",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
         "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",
