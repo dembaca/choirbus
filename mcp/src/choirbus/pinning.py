@@ -2,8 +2,8 @@
 to 7, RT-6.52): the envelope, the signatures, the order, the terms.
 
 Pure functions over a `trust.State` and the host's own facts (`Host`): they read no file, no clock and
-no network and write nothing; `choirbus-trust` (slice 3b) holds the files and the person's yes, and
-the carrier that brings the objects is slices 4 to 6. Nothing here is called by the bus's paths yet.
+no network and write nothing; `choirbus-trust` holds the files and the person's yes, the host's inbox
+(`trustinbox.py`) keeps what the carrier brings, and the gate on a pinned host is `nats_port._pinned` (RT-6.52).
 
 An object reaches the host in an **envelope**: the canonical bytes of the object (base64url) and the
 proofs its kind needs, exactly those: an assertion of a passkey over the bytes, and, per kind, the code

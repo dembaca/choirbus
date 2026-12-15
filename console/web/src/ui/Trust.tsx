@@ -9,7 +9,7 @@ import { HOME_NAME, namesOf } from "./Homes"
 export { failureText } from "./TrustParts"
 import "./Homes.css"
 
-/** The first release whose hosts read the carrier (#817 slice 4b): older hosts get no action. */
+/** The first release whose hosts read the carrier (#817, RT-6.52 step 10b): older hosts get no action. */
 export const TRUST_FROM = "0.120.0"
 
 /** `version` is at least `from` as x.y.z numbers; anything else (empty, a suffix) is not. */
