@@ -1,5 +1,6 @@
 {{- $c := dict "root" . "component" "auth" -}}
 {{- $a := .Values.auth -}}
+{{- $ap := default dict $a.probes -}}
 {{- $name := include "choirbus.name" $c -}}
 {{- $files := list
       (dict "file" "nats.seed" "ref" $a.secrets.natsSeed "env" "CB_AUTH_NATS_SEED_FILE")
@@ -95,6 +96,9 @@ spec:
             - |
               set -eu
               {{- include "choirbus.copyScript" $files | nindent 14 }}
+          {{- with .Values.secretMounts.initResources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -113,8 +117,14 @@ spec:
             {{- end }}
           livenessProbe:
             httpGet: {path: /healthz, port: http}
+            {{- with (include "choirbus.probeTimings" (dict "set" $ap.liveness "path" "auth.probes.liveness")) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
+            {{- with (include "choirbus.probeTimings" (dict "set" $ap.readiness "path" "auth.probes.readiness")) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           resources: {{- toYaml $a.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -132,6 +142,9 @@ spec:
         - name: seeds
           emptyDir:
             medium: Memory
+            {{- with (include "choirbus.sizeLimit" .Values.secretMounts.sizeLimit) }}
+            {{ . }}
+            {{- end }}
         {{- with $a.extraVolumes }}{{ toYaml . | nindent 8 }}{{ end }}
 ---
 apiVersion: v1
