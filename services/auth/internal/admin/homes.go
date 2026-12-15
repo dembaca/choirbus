@@ -283,6 +283,11 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		h.storeError(w, err)
 		return
 	}
+	for i := range member {
+		// a row whose owner's identity cannot be read now goes without its anchor: the page then
+		// cannot name that owner in a follow record, and the rest of the list is still her list
+		member[i].OwnerAnchor, _ = h.anchorRaw(r.Context(), member[i].Owner)
+	}
 	// limit and held let a page say "3 of 5"; limit 0: creating homes is off
 	out := map[string]any{"owned": owned, "offered": offered, "member": member, "names": names,
 		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject)}
@@ -304,11 +309,19 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 // a request parameter, never the login name (a held or renamed name differs from it), never another
 // login's. "" when the directory holds no anchor for the caller yet: the field is then left out.
 func (h *handler) anchorToken(ctx context.Context, sub string) (string, error) {
+	anchor, err := h.anchorRaw(ctx, sub)
+	return strings.ReplaceAll(anchor, ".", "~"), err
+}
+
+// anchorRaw is the anchor the identity record of `sub` holds, as it is (a dot stays a dot): the
+// form the callout writes into an agent's login record as its owner (`Attestation.Owner.Anchor`,
+// `directory.AgentTrust.Owner`) and every host reads there. "" when the directory holds none.
+func (h *handler) anchorRaw(ctx context.Context, sub string) (string, error) {
 	id, _, ok, err := h.store.Identity(ctx, sub)
-	if err != nil || !ok || id.Anchor == "" {
+	if err != nil || !ok {
 		return "", err
 	}
-	return strings.ReplaceAll(id.Anchor, ".", "~"), nil
+	return id.Anchor, nil
 }
 
 // myAgentRow is one of the caller's own agents that holds a credential now (#927): the name its
@@ -358,11 +371,16 @@ func homeState(c directory.Channel) string {
 
 // memberHome is a home the caller belongs to and neither owns nor is offered (#927): its name,
 // its owner's sub and its state, read-only; nothing else of the record (no members, bindings,
-// chat ids, halt or offer).
+// chat ids, halt or offer). OwnerAnchor is the owner's anchor as the identity record holds it,
+// a dot kept (never the subject token with "~"): the form the agents in the home read from the
+// owner's agents' login records, and so what a follow record of the caller must name as the
+// person whose crown is followed (ADR-030 point 3, RT-6.54: a host compares the two as they
+// are); left out while the directory holds no anchor for the owner.
 type memberHome struct {
-	Name  string `json:"name"`
-	Owner string `json:"owner"`
-	State string `json:"state"`
+	Name        string `json:"name"`
+	Owner       string `json:"owner"`
+	OwnerAnchor string `json:"owner_anchor,omitempty"`
+	State       string `json:"state"`
 }
 
 // namesOf maps every `sub` the records name (owner, members, the halt's,

@@ -851,8 +851,8 @@ func TestHomeListNamesThePeople(t *testing.T) {
 	}
 }
 
-// A member sees the homes she belongs to, read-only (#927): name, owner and state, the owner's
-// name beside it, and nothing of the record's other people; a person outside the home sees none.
+// A member sees the homes she belongs to, read-only (#927): name, owner, the owner's anchor
+// (RT-6.54: whose crown a follow record names) and state, the owner's name beside it, and nothing of the record's other people; a person outside the home sees none.
 func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	e := setupHomes(t, Config{})
 	e.create(t, e.console("carol", false), "mine")
@@ -879,8 +879,14 @@ func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	}
 	states := map[string]string{}
 	for _, m := range got.Member {
-		if len(m) != 3 || m["owner"] != "sub-carol" { // name, owner, state: nothing else
-			t.Fatalf("a member row carries more or another owner: %v", m)
+		// name, owner, the owner's anchor and state: nothing else. The anchor is the identity
+		// record's (here the one the setup wrote), what a follow record names (RT-6.54 step 1)
+		want, _, ok, err := e.store.Identity(ctx(t), "sub-carol")
+		if err != nil || !ok || want.Anchor == "" {
+			t.Fatalf("carol's identity: %+v %v %v", want, ok, err)
+		}
+		if len(m) != 4 || m["owner"] != "sub-carol" || m["owner_anchor"] != want.Anchor {
+			t.Fatalf("a member row carries more, another owner or another anchor: %v", m)
 		}
 		states[m["name"].(string)], _ = m["state"].(string)
 	}
@@ -1046,6 +1052,29 @@ func TestHomeListNamesTheCallersOwnAnchor(t *testing.T) {
 	})
 	if a, ok := anchorField(dotted); !ok || a != "first~last" {
 		t.Fatalf("a dotted anchor: %q %v", a, ok)
+	}
+	// A member of the dotted person's home reads the owner's anchor as it is, the dot kept (RT-6.54
+	// step 7, the read of #1064): a host compares a follow record's persons with the owner anchor
+	// of the holder's login record, which the callout writes from the identity's anchor unchanged.
+	// The subject token "first~last" in a record would verify and never match.
+	e.send(t, "POST", "/v1/homes", dotted, `{"name":"dotted"}`, 201)
+	c := e.home(t, "dotted")
+	c.Members = append(c.Members, "sub-bob")
+	if _, err := e.store.PutChannel(ctx(t), c, mustRev(t, e, "dotted")); err != nil {
+		t.Fatal(err)
+	}
+	owner, _, _, err := e.store.Identity(ctx(t), "sub-firstlast")
+	if err != nil || owner.Anchor != "first.last" {
+		t.Fatalf("the identity's anchor: %+v %v", owner, err)
+	}
+	var list struct {
+		Member []map[string]any `json:"member"`
+	}
+	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", e.console("bob", false), "", 200)), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Member) != 1 || list.Member[0]["owner_anchor"] != "first.last" {
+		t.Fatalf("the owner's anchor of a member row: %v", list.Member)
 	}
 	// an anchor that is not the login name (here the sub's own value, as for a name that was held): the
 	// directory's, never the login name; and two logins are never told the same one

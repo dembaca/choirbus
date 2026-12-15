@@ -5,7 +5,8 @@ import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
 import { NAV, VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
 import { AdminLater, ADMIN_TEXT, noAgentsText, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
-  HomeActions, HomeRow, Inbox, MemberHomes, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
+  HomeActions, HomeRow, Inbox, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
+import { OtherHomes } from "./TrustFollow"
 import { mockApi } from "../api/mock"
 
 type Props = { children?: ReactNode; [k: string]: unknown }
@@ -179,9 +180,9 @@ describe("the Homes page", () => {
   })
 
   it("lists the homes she belongs to, read-only, with the owner's name and a closed state (#927)", () => {
-    const html = renderToStaticMarkup(<MemberHomes names={{ "sub-carol": "carol" }}
+    const html = renderToStaticMarkup(<OtherHomes names={{ "sub-carol": "carol" }}
       member={[{ name: "mine", owner: "sub-carol", state: "active" }, { name: "old", owner: "sub-x", state: "halted" }]} />)
-    expect(html).toContain("Homes you belong to")
+    expect(html).toContain("Homes of other people")
     expect(html).toContain("mine")
     expect(html).toContain("owner carol")
     expect(html).toContain("owner unknown")
@@ -190,7 +191,7 @@ describe("the Homes page", () => {
     // the owner's notes about a home that carries no agents are not the member's to see (#855, the read of #1041)
     expect(html).not.toContain("carries no agents")
     expect(html).not.toContain("no members")
-    expect(renderToStaticMarkup(<MemberHomes names={{}} member={[]} />)).toBe("")
+    expect(renderToStaticMarkup(<OtherHomes names={{}} member={[]} />)).toBe("")
   })
 
   it("lists her own agents signed in now, saying an empty list is not none (#927)", () => {

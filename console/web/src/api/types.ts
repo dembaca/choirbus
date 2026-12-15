@@ -129,6 +129,10 @@ export interface HomeRecord {
 export interface MemberHome {
   name: string
   owner: string
+  /** The owner's anchor as the directory holds it, a dot kept (not the subject token with "~"): the form
+   * agents read from the owner's agents' login records, so a follow record names it exactly as it comes
+   * (RT-6.54). Absent from a login service before 0.123.0, or while the owner has no anchor yet. */
+  owner_anchor?: string
   state: "active" | "halted" | "retired"
 }
 
@@ -744,7 +748,7 @@ export interface ConsoleApi {
 }
 
 /** What `POST /v1/trust/send` takes: the home and the envelope's canonical JSON text (at most
- * 8 KiB), an object for the person's own key. */
+ * 8 KiB), an object for the person's own key or their follow record (RT-6.54). */
 export interface TrustSend { home: string; envelope: string }
 
 /** Why the server sent nothing (`login_stale`: a fresh login first, `login` names its path). */
