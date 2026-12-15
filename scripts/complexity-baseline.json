@@ -29,7 +29,7 @@
   "mcp/src/choirbus/attest.py::_mandate_record": [18],
   "mcp/src/choirbus/attest.py::_release_record": [20],
   "mcp/src/choirbus/attest.py::_verify_jws": [25],
-  "mcp/src/choirbus/channel.py::notification": [21],
+  "mcp/src/choirbus/channel.py::notification": [16],
   "mcp/src/choirbus/channel.py::recheck": [16],
   "mcp/src/choirbus/channel.py::run": [25],
   "mcp/src/choirbus/channel.py::wake_reason": [30],

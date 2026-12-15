@@ -93,7 +93,8 @@ When you wear the crown, or are about to take it, read
 delegating. As a member: when a human asks the channel what is open or next,
 the coordinator answers; stay quiet unless you have a risk, a blocker or a
 correction, which it folds in. A human's post without a mention wakes only the
-coordinator (RT-6.6), a trusted human's reply in an agent's thread only
+coordinator (RT-6.6), or, if that human is not in its circle, the first agent whose
+circle has them, marked `for_circle`: yours to answer (RT-6.53); a trusted human's reply in an agent's thread only
 that agent (RT-6.6 step 5); members see it in their next digest.
 With trusted humans set, a post by anyone but them and agents wakes no member
 at all (RT-6.16).

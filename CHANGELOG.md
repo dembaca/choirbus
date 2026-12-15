@@ -43,6 +43,15 @@ Needs: 0.123.0 on every host of a home with agents of several owners.
   `not known yet`, and a reader of another home's record takes its holder by the same rule, without its own trust;
   a holder of another circle is still never mandated. During a rollout, a host before 0.123.0 in a home with agents
   of several owners keeps the old rule and can show a second 👑 until it updates (the `Needs:` line).
+- **A person's plain post wakes the first agent of that person's circle (ADR-030 part B, RT-6.53 step 6, MCP
+  server):** a post in the home with no mention and not in an agent's thread still wakes the 👑 holder, marked
+  `for_crown`, where the holder's login record lists its author (owner or trusted human). Otherwise it now wakes the
+  first standing agent, in claim order, whose record lists the author, marked `for_circle` (a new attribute of the
+  push and of `wait_for_events`): a person of its circle posted in its home, its to answer. The holder gets that post
+  only with its digest and owes no receipt for it. An author nobody's record lists stays the holder's, never a task
+  (RT-6.16). `coordinator("who")` and `roster` add `my_owner_wakes`: which agent a plain post of your own human wakes.
+  Every server decides from the login records it reads, so for a moment, while one has not read a new record, a post
+  may wake two agents or none until its next tick. The turn hooks' wake (the listener) still follows the 👑 alone.
 - **A host without a pin says so, and the first login offers to pin (#817, ADR-024 point 9, RT-6.52 steps 7 and 9, RT-6.51 step 2):**
   `bus_info.trust` is now there on every host: on one without `trust.json` or its mark its `warning` says that
   who is trusted still comes from names an administrator can rebind, and that the person pins with

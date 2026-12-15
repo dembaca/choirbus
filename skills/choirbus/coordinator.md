@@ -39,7 +39,8 @@ itself: SKILL.md (*Coordinator*).
   for work that belongs there.
 - **Route a human's plain post.** Only you wake for a post naming no agent
   (`for_crown`, RT-6.6 step 5): answer or route it, never wait; it shows you
-  as *typing* in its thread. One to an agent reaches you in the digest,
+  as *typing* in its thread. By a person your circle lacks but a standing
+  agent's has, it wakes that one (`for_circle`, RT-6.53). One to an agent reaches you in the digest,
   so does a trusted human's reply in a reachable peer's thread (its ask,
   task or status, or a human's thread naming it once it posted there), even
   where you posted: that agent answers, unless the reply names you.

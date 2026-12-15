@@ -490,7 +490,8 @@ async def test_who_and_roster_name_a_foreign_holder(w: World, monkeypatch: pytes
     claimant(w.fake, NAME_A, 10, owner="carol")
     monkeypatch.setattr(server, "_get_client", lambda: w.port)
     assert lease.no_coordinator(HOME) == ""
-    assert lease.crown_of(HOME) == {"crown_owner": "carol", "crown_is": lease.HOLDER_TEXT[lease.HOLDER_FOREIGN]}
+    assert lease.crown_of(HOME) == {"crown_owner": "carol", "crown_is": lease.HOLDER_TEXT[lease.HOLDER_FOREIGN],
+                                    "my_owner_wakes": "you"}  # RT-6.53 step 6: alice is not in carol's circle
     who = json.loads(await server.coordinator("who"))
     assert who["result"] == NAME_A and "no_coordinator" not in who
     assert who["crown_owner"] == "carol" and who["crown_is"].startswith("another person's agent:")
@@ -1385,3 +1386,191 @@ async def test_a_crown_that_returns_after_a_nats_release_writes_gained(
     assert log is not None
     got = [(json.loads(ln)["event"], json.loads(ln)["way"]) for ln in log.read_text().splitlines()]
     assert got[-2:] == [("lost", "release"), ("gained", "nats")], got
+
+
+# --- RT-6.53 step 6 (ADR-030 point 5, part B): whom a person's plain post wakes ------------------
+
+def _circle(w: World, name: str, owner: str, *trusted: str) -> None:
+    """`name`'s login record: its owner anchor and its trusted anchors (names alike)."""
+    w.fake.owners[name] = owner
+    w.fake.attestations[name] = natsbus.Attestation(owner, owner, ((owner, owner), *((t, t) for t in trusted)),
+                                                    False, w.fake.server_now + 3600)
+
+
+def test_whom_a_plain_post_wakes_by_itself() -> None:
+    """RT-6.53 step 6: lease.plain_post_wakes. The holder where its list holds the person; else the
+    first standing candidate in claim order whose list does; else the holder. An agent's post, an
+    id without an anchor and a view without a holder: the holder, as before."""
+    view = lease.CrownView(me="me", holder="a", candidates=("a", "me", "b"),
+                           circles=(("a", frozenset({"carol", "dave"})), ("me", frozenset({"alice", "bob"})),
+                                    ("b", frozenset({"erin", "bob", "frank"}))))
+    wakes = {who: lease.plain_post_wakes(view, who) for who in
+             ("hu:carol", "hu:dave", "hu:bob", "hu:frank", "hu:zed", "hu:", "b", "carol")}
+    assert wakes == {"hu:carol": "a", "hu:dave": "a", "hu:bob": "me", "hu:frank": "b", "hu:zed": "a",
+                     "hu:": "a", "b": "a", "carol": "a"}
+    assert lease.plain_post_wakes(lease.CrownView(me="me"), "hu:bob") == ""
+    # the holder outside the standing candidates (a handover's taker, #588) is read by its own circle
+    taker = lease.CrownView(me="me", holder="t", candidates=("me",),
+                            circles=(("me", frozenset({"bob"})), ("t", frozenset({"bob"}))))
+    assert lease.plain_post_wakes(taker, "hu:bob") == "t"
+    assert lease.my_owner_wakes(lease.CrownView(me="me", holder="a", candidates=("a", "me"),
+                                                circles=view.circles, my_anchor="alice")) == "you"
+    assert lease.my_owner_wakes(lease.CrownView(me="me", holder="a", circles=view.circles, my_anchor="dave")) == "a"
+    assert lease.my_owner_wakes(lease.CrownView(me="me", holder="a")) == ""  # no own record
+    from choirbus import nats_port
+    assert lease.PERSON == nats_port.PERSON
+
+
+async def _person_post(w: World, monkeypatch: pytest.MonkeyPatch, author: str,
+                       text: str = "deploy now?") -> tuple[list[Any], list[dict[str, Any]], bool]:
+    """A plain post by `author` in the home, as wait_for_events marks it and as the push decides
+    it: (events, items marked by _crown_events, whether the push wakes this agent)."""
+    from choirbus.mmjson import post_of
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    monkeypatch.setattr(server, "_get_client", lambda: w.port)
+    post = post_of({"id": "p" * 26, "user_id": author, "channel_id": WORK, "message": text,
+                    "create_at": int(time.time() * 1000)})
+    events = [ClassifiedEvent(kind="watched_channel", post=post)]
+    items = await server._event_items(events)
+    pushed = server._PushItem(dict(items[0]))
+    pushed.event = events[0]
+    pushed[server.channel.CHANNEL_ID] = WORK
+    await server._crown_events(events, items)
+    return events, items, await server._push_addressed(pushed)
+
+
+async def test_a_plain_post_of_the_holders_circle_wakes_the_holder(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 step 6 (ADR-030 point 5): this session holds the crown; a person its list holds wakes
+    it, marked for_crown, as before; a person only agent-a's list holds wakes agent-a, not the
+    holder (it gets the post with its digest); a person nobody's list holds and an agent's plain
+    post wake the holder (RT-6.16 step 5: no task from the former)."""
+    claimant(w.fake, NAME_ME, 5)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "alice", "bob")
+    _circle(w, NAME_A, "carol", "dave")
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    _file_crown()
+    view = w.view()
+    assert view is not None and view.holder == NAME_ME and lease.crown_held(NAME_ME)
+    assert dict(view.circles) == {NAME_ME: frozenset({"alice", "bob"}), NAME_A: frozenset({"carol", "dave"})}
+    _, items, woke = await _person_post(w, monkeypatch, "hu:bob")
+    assert woke and items[0].get("for_crown") is True and "for_circle" not in items[0]
+    events, items, woke = await _person_post(w, monkeypatch, "hu:dave")
+    assert not woke and "for_crown" not in items[0] and "for_circle" not in items[0]
+    assert lease.plain_wake(NAME_ME, "hu:dave") == ""
+    # agent-a's to receipt: the holder owes none, so it never yields over it (RT-6.38 step 5)
+    assert await receipt._owes(w.port, events[0].post, NAME_ME, "agent-me", "trusted", False, "") == ""  # type: ignore[arg-type]
+    _, items, woke = await _person_post(w, monkeypatch, "hu:zed")  # nobody's: the holder's
+    assert woke and items[0].get("for_crown") is True
+    assert lease.plain_wake(NAME_ME, NAME_A) == lease.WAKE_CROWN  # an agent's post: the holder, as before
+
+
+async def test_a_plain_post_of_a_later_claimants_circle_wakes_it_for_circle(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 step 6 (ADR-030 point 5): agent-a of carol holds the crown; this session of alice
+    stands second. bob, in this session's list and not in the holder's, wakes this session, marked
+    for_circle and never for_crown; carol's own post and a person nobody's list holds do not wake
+    it (the holder's); `who` says a post of alice wakes this session (my_owner_wakes)."""
+    claimant(w.fake, NAME_ME, 20)
+    claimant(w.fake, NAME_A, 10)
+    claimant(w.fake, NAME_B, 30)
+    _circle(w, NAME_ME, "alice", "bob")
+    _circle(w, NAME_A, "carol", "dave")
+    _circle(w, NAME_B, "erin", "bob", "frank")
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    view = w.view()
+    assert view is not None and view.holder == NAME_A and view.candidates == (NAME_A, NAME_ME, NAME_B)
+    events, items, woke = await _person_post(w, monkeypatch, "hu:bob")
+    assert woke and items[0].get("for_circle") is True and "for_crown" not in items[0]
+    # its receipt is owed as an addressee's, never as the holder's (no self-yield over it)
+    assert await receipt._owes(w.port, events[0].post, NAME_ME, "agent-me", "trusted", False, "") == receipt.ADDRESSED  # type: ignore[arg-type]
+    assert server.channel.notification(items[0])["meta"]["for_circle"] == "true"
+    for author in ("hu:carol", "hu:frank", "hu:zed"):  # the holder's, agent-b's, the holder's
+        _, items, woke = await _person_post(w, monkeypatch, author)
+        assert not woke and "for_circle" not in items[0] and "for_crown" not in items[0], author
+    assert lease.plain_wake(NAME_ME, NAME_B) == ""  # an agent's post: the holder's, as before
+    assert lease.my_owner_wakes(view) == "you"
+    who = json.loads(await server.coordinator("who"))
+    assert who["result"] == NAME_A and who["my_owner_wakes"] == "you"
+    _circle(w, NAME_ME, "alice")  # bob leaves this session's list: agent-b is bob's first agent now
+    assert lease.plain_post_wakes(w.view(), "hu:bob") == NAME_B  # type: ignore[arg-type]
+
+
+async def test_a_change_of_the_circles_rechecks_the_held_posts(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 step 6: a login record that arrives moves a person's plain post to this session; the
+    next tick sees the circles change and re-checks the held posts as on a crown move."""
+    claimant(w.fake, NAME_ME, 20)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "alice")
+    _circle(w, NAME_A, "carol")
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    came: list[bool] = []
+
+    async def crown_came() -> None:
+        came.append(True)
+
+    monkeypatch.setattr(lease, "_crown_came", crown_came)
+    monkeypatch.setattr(lease, "_circles_seen", None)
+    await w.tick()
+    await w.tick()
+    assert came == []  # nothing changed
+    _circle(w, NAME_ME, "alice", "bob")
+    await w.tick()
+    assert came == [True]
+
+
+def _post_by(author: str, pid: str) -> Any:
+    from choirbus.mmjson import post_of
+    return post_of({"id": pid * 26, "user_id": author, "channel_id": WORK, "message": "deploy now?",
+                    "create_at": int(time.time() * 1000)})
+
+
+async def test_the_circles_agent_types_and_owes_an_answer_for_its_post(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 step 6: for a post its circle takes (for_circle), the second claimant shows typing
+    in its home (RT-6.5), the delivery counts for its sign-off (RT-6.2 step 2) and the post waits
+    for its answer (unanswered)."""
+    from choirbus import ownpost, unanswered
+
+    claimant(w.fake, NAME_ME, 20)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "alice", "bob")
+    _circle(w, NAME_A, "carol")
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    events, items, woke = await _person_post(w, monkeypatch, "hu:bob")
+    assert woke and items[0].get("for_circle") is True
+    assert await server._plain_post_mine(w.port, NAME_ME, events[0])  # type: ignore[arg-type]
+    delivered: list[str] = []
+    waiting: list[str] = []
+    monkeypatch.setattr(ownpost, "delivered", lambda uid: delivered.append(uid))
+    monkeypatch.setattr(unanswered, "add", lambda uid, post, **k: waiting.append(post.id))
+    await server._note_delivered(events, items)
+    await server._note_unanswered(events, items)
+    assert delivered == [NAME_ME] and waiting == [events[0].post.id]
+
+
+async def test_the_holder_neither_types_nor_yields_over_another_circles_post(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 step 6, RT-6.38 step 5: this session holds; a post agent-a's circle takes shows no
+    typing here and is owed no receipt, so the silent holder's self-yield never fires over it; a
+    post of its own circle is owed as the crown's, as before."""
+    from choirbus import life
+
+    claimant(w.fake, NAME_ME, 5)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "alice", "bob")
+    _circle(w, NAME_A, "carol", "dave")
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    _file_crown()
+    events, _, woke = await _person_post(w, monkeypatch, "hu:dave")
+    assert not woke and not await server._plain_post_mine(w.port, NAME_ME, events[0])  # type: ignore[arg-type]
+    theirs, mine = _post_by("hu:dave", "q"), _post_by("hu:bob", "r")
+    await receipt.arrived(w.port, theirs, NAME_ME, False)  # type: ignore[arg-type]
+    await receipt.arrived(w.port, mine, NAME_ME, False)  # type: ignore[arg-type]
+    assert theirs.id not in receipt._owed and theirs.id not in receipt._crown_owed
+    assert mine.id in receipt._crown_owed  # the contrast: the holder's own circle, as before
+    receipt._owed.pop(mine.id)
+    receipt._crown_owed.discard(mine.id)
+    monkeypatch.setattr(life, "ack_wait_sec", lambda: 0)
+    assert not await receipt.silent_holder(w.port, NAME_ME)  # type: ignore[arg-type]

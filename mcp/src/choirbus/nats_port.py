@@ -240,6 +240,18 @@ def _holder_owner(circle: owners.Owner | None) -> tuple[str, str, str]:
     return circle.display(), circle.owner if circle.by_anchor else "", circle.home_owner
 
 
+def _attested_circles(names: Sequence[str], agents: Mapping[str, owners.Owner | None],
+                      ) -> tuple[tuple[str, frozenset[str]], ...]:
+    """CrownView.circles (RT-6.53 step 6): each name's owner anchor and trusted anchors from its
+    login record, in the given order; a name without one (no record, records not written) has none."""
+    out = []
+    for name in dict.fromkeys(names):
+        circle = agents.get(name)
+        if name and circle is not None and circle.by_anchor:
+            out.append((name, frozenset(circle.circle())))
+    return tuple(out)
+
+
 def _handover_of(got: tuple[str, str, float] | None, now: float, me: str, standing: Sequence[str],
                  pending: Callable[[str], bool]) -> tuple[tuple[str, str, float] | None, str]:
     """RT-6.38 step 12: (the handover that counts, the holder that handed back to this session).
@@ -4901,7 +4913,9 @@ class NatsPort:
                                awaited=awaited, passed=held.passed,
                                holder_owner=shown, holder_anchor=anchor,
                                home_owner=home_owner,
-                               holder_is=lease.holder_is(holder, me, circle, self._names, self._own_anchors()))
+                               holder_is=lease.holder_is(holder, me, circle, self._names, self._own_anchors()),
+                               circles=_attested_circles([*standing, holder], agents),
+                               my_anchor=_holder_owner(agents.get(me))[1])
 
     def _note_passed(self, passed: Sequence[str]) -> None:
         """Log once per change which claimants the crown passes over for want of a usable login

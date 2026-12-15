@@ -297,7 +297,11 @@ class CrownView:
     record ('' without records), for what checks the holder rather than shows it (a later follow,
     ADR-030 part D); home_owner: the anchor of the home's owner as that record states it ('' when
     it states none; ADR-030 part C, for the follow's condition "the home's owner"); holder_is: what the holder is for this session's agent
-    (holder_is: HOLDER_SELF, HOLDER_PEER, HOLDER_SPLIT_OFF, HOLDER_FOREIGN; RT-6.53 step 2)."""
+    (holder_is: HOLDER_SELF, HOLDER_PEER, HOLDER_SPLIT_OFF, HOLDER_FOREIGN; RT-6.53 step 2);
+    circles: (name, owner anchor and trusted anchors) from the login record of each standing
+    candidate, in the candidates' order, and of the holder where it is none of them: whom a
+    person's plain post wakes (plain_post_wakes, RT-6.53 step 6); a claimant without a record
+    has none; my_anchor: this session's own owner anchor from its login record ('' without one)."""
 
     me: str
     holder: str = ""
@@ -317,6 +321,8 @@ class CrownView:
     holder_anchor: str = ""
     home_owner: str = ""
     holder_is: str = ""
+    circles: tuple[tuple[str, frozenset[str]], ...] = ()
+    my_anchor: str = ""
 
     @property
     def mine(self) -> bool:
@@ -526,7 +532,10 @@ def crown_of(name: str) -> dict[str, str]:
     view = state.view if state.kind == "ok" else None
     if view is None or not view.holder or not view.holder_is:
         return {}
-    return {"crown_owner": view.holder_owner or "not known", "crown_is": HOLDER_TEXT[view.holder_is]}
+    out = {"crown_owner": view.holder_owner or "not known", "crown_is": HOLDER_TEXT[view.holder_is]}
+    if wakes := my_owner_wakes(view):
+        out["my_owner_wakes"] = wakes  # RT-6.53 step 6: whom a plain post of your own human wakes
+    return out
 
 
 def no_coordinator(name: str) -> str:
@@ -689,6 +698,63 @@ def wakes_as_crown(user_id: str) -> bool:
     state = nats_state()
     view = state.view
     return state.kind == "ok" and view is not None and bool(view.awaited) and view.awaited == view.me
+
+
+# A person's author id over NATS: PERSON + anchor (nats_port.PERSON, RT-6.42).
+PERSON = "hu:"
+# How a person's plain post in the home wakes this session (plain_wake, RT-6.53 step 6): as the
+# crown's holder (marked for_crown) or as the first agent of the author's circle (for_circle).
+WAKE_CROWN, WAKE_CIRCLE = "crown", "circle"
+
+
+def plain_post_wakes(view: CrownView, author: str, follows: Mapping[str, str] | None = None) -> str:
+    """RT-6.53 step 6 (ADR-030 point 5): the NATS name a person's plain post in the home wakes, the
+    same on every server that reads the same login records (RT-6.41). The holder where its
+    attested list (owner anchor and trusted anchors) holds the author; else the first standing
+    candidate, in claim order, whose list holds it; else the holder, which answers it as today
+    (RT-6.16 step 5: no task from it). The holder is the view's, the awaited taker included (#618).
+    An author that is no person (an agent) wakes the holder, as before. '' without a holder.
+    `follows` is the place of ADR-030 part D's follow (a person's anchor -> the agent it follows,
+    "the author follows the holder -> the holder"): not read until part D is built."""
+    anchor = author[len(PERSON):] if author.startswith(PERSON) else ""
+    if not anchor or not view.holder:
+        return view.holder
+    circles = dict(view.circles)
+    if anchor in circles.get(view.holder, frozenset()):
+        return view.holder
+    return next((a for a in view.candidates if anchor in circles.get(a, frozenset())), view.holder)
+
+
+def _plain_view(author: str) -> CrownView | None:
+    """The known crown view of this session's NATS home with a holder, for a person's post
+    (RT-6.53 step 6); None otherwise: the crown's rule alone decides then."""
+    if not _nats_home or not author.startswith(PERSON):
+        return None
+    state = nats_state()
+    view = state.view if state.kind == "ok" else None
+    return view if view is not None and view.holder and view.me else None
+
+
+def plain_wake(user_id: str, author: str) -> str:
+    """How a person's plain post in the home (no mention, not in an agent's thread) wakes this
+    session (RT-6.53 step 6): WAKE_CROWN as the holder (wakes_as_crown, RT-6.6 step 5), WAKE_CIRCLE
+    as the first agent of the author's circle that is not the holder (plain_post_wakes), or '':
+    another agent is woken and this one gets it with its digest. An agent's post, a view not known
+    or a home not over NATS: the crown's rule, as before."""
+    view = _plain_view(author)
+    woken = plain_post_wakes(view, author) if view is not None else ""
+    if view is not None and woken != view.holder:
+        return WAKE_CIRCLE if woken == view.me else ""
+    return WAKE_CROWN if wakes_as_crown(user_id) else ""
+
+
+def my_owner_wakes(view: CrownView) -> str:
+    """`who`'s my_owner_wakes (RT-6.53 step 6): the agent a plain post of this session's own owner
+    wakes, 'you' for this one; '' without a holder or an own record."""
+    if not view.holder or not view.my_anchor:
+        return ""
+    woken = plain_post_wakes(view, PERSON + view.my_anchor)
+    return "you" if woken == view.me else woken
 
 
 def crown_held(user_id: str, home: str | None = None) -> bool:
@@ -1501,9 +1567,31 @@ async def command(client: ChatPort, action: str, to: str = "") -> str:
         log.debug("lease %s: %s", action, exc)
         return ""
     await _tell_moves(client)
-    if passed:
+    if passed or (action == "tick" and _circles_moved()):
         await _crown_came()
     return out
+
+
+# The holder and the standing candidates' circles at the last tick (RT-6.53 step 6).
+_circles_seen: tuple[str, tuple[tuple[str, frozenset[str]], ...]] | None = None
+
+
+def _circles_moved() -> bool:
+    """RT-6.53 step 6: the holder or a standing candidate's attested circle changed since the last
+    tick (a login record arrived or lapsed, a claimant came or went) while this session stands or
+    holds: the held posts are re-checked as on a crown move (_crown_came), so a person's plain post
+    that is now this agent's wakes it within a beat."""
+    global _circles_seen
+    if not _nats_home:
+        return False
+    state = nats_state()
+    view = state.view if state.kind == "ok" else None
+    if view is None:
+        return False
+    seen = (view.holder, view.circles)
+    moved = _circles_seen is not None and seen != _circles_seen
+    _circles_seen = seen
+    return moved and (view.me in view.candidates or view.holder == view.me)
 
 
 # Called when the crown passes to this agent (RT-6.12 step 3): the server
