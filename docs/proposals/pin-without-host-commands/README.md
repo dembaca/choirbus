@@ -59,8 +59,13 @@ n1:ai-agent-bus-dev:22600. In summary, not his words except where quoted:
    - **The fixed pin is set by `CB_OWNER_PIN` or `CB_OWNER_PIN_FILE`**: a `cbpin1-…` line the console
      creates and shows. No command at the host makes or checks it.
    - **`choirbus-trust` goes.** An existing `trust.json` counts as a fixed pin for a few releases.
-   - **A fixed pin ignores removals on the server.** The server side has no say over it, also not to
-     take a key away.
+   - **The server cannot widen a fixed pin; a removal on the server takes a key out of it.** A
+     fixed pin counts only for the keys that the current record also lists. The owner decided this
+     in ask n1:ai-agent-bus-dev:22713 ("Schnittmenge immer"), which amends his earlier answer in ask
+     n1:ai-agent-bus-dev:22669 that a fixed pin ignores removals on the server. An agent that can
+     write the pin's variable could otherwise approve for itself; with the intersection a forgery
+     needs the agent and the server side together. The accepted price: a taken-over server side can
+     take keys away and so block approvals, never add one.
 
 ## The trust model
 
@@ -73,8 +78,9 @@ n1:ai-agent-bus-dev:22600. In summary, not his words except where quoted:
   makes the passkey and could pass on a key of its own (ADR-024 point 9 names this). Without a fixed
   pin it is also trusted at each host's first use; after that the local memory stands against it.
 - **The fixed pin adds:** once copied, nothing on the server side can add or change a key: not the
-  console, the login service, NATS's operator or Keycloak. Its cost: a lost key is removed by
-  editing the pin on each host.
+  console, the login service, NATS's operator or Keycloak. The server side can only take a pinned
+  key out of the count, by removing it from the record; a lost key is removed that way on every host
+  at once.
 - **Unchanged:** an agent outside a sandbox runs as the person and can change any setting, and an
   agent that rewrote its own MCP server can mark anything trusted (RISK-37). The sandbox is the
   boundary, as ADR-024 point 2 says.
@@ -153,9 +159,9 @@ gesture each. A passkey the person does not send is not in the record and counts
   and moved into place; a link or another user's file is not read.
 - **Format:** `{"form":1, "owners":{"<anchor>":{"rp_id", "origin", "first_seen", "first_keys":[…],
   "keys":[{"credential_id", "alg", "public_key", "label", "seen", "approvals_since"}],
-  "removed":[{"credential_id", "at"}], "newest_iat", "pin"}}}`. `rp_id` and `origin` are fixed at
+  "removed":[{"credential_id", "at"}], "newest_iat"}}}`. `rp_id` and `origin` are fixed at
   first use: a record that names another relying party id or origin counts nothing, with the
-  reason. `pin` is the fixed pin last taken for this anchor, if any (below). One entry per anchor, at most eight anchors. An entry is never replaced
+  reason. One entry per anchor, at most eight anchors. An entry is never replaced
   and never emptied by the server: a host whose owner changes gets a second entry beside the first.
   A ninth anchor finds no room: nothing counts for it, and `bus_info` says to delete the file.
 - **First use, only for a missing file or a missing entry:** the server takes the newest record's
@@ -226,20 +232,19 @@ gesture each. A passkey the person does not send is not in the record and counts
   where it sits outside that reach: a file the sandbox mounts read-only, an environment the host sets
   outside the sandbox (a pod's or a cloud environment's start configuration, corral's configuration
   on the host's side).
-- **A changed pin adds no key (proposed rule, needs the owner's yes).** A pin that differs from the
-  `pin` the memory last held for the anchor counts only for keys that are in the current record or
-  in the memory. So a pin written by the agent can only take keys away, never bring its own in. The
-  server side still cannot change a pin once it is taken. This softens the decision that a fixed pin
-  ignores the server for a changed pin, and so waits for the owner. It holds only where the memory
-  survives: with no memory at all (a short-lived host, or a deleted file) the pin is taken as it is
-  and becomes the memory's `pin`.
+- **Always the intersection with the record (decided).** A fixed pin counts only for its keys that
+  the current record also lists. A pin written by the agent can so only take keys away; its own
+  software key counts only if the server side lists it too. No record read yet, or one past `exp`:
+  nothing counts, as without a pin.
 - **What the server does:** a line that does not parse refuses the start, as a malformed
   `CB_SETTINGS_FINGERPRINT` does. An anchor that is not this session's owner leaves no key counting,
-  with the reason in `bus_info`. Otherwise its keys count for following and approvals, and nothing
-  else does. The key list record is still read and its differences shown, for information only.
-- **No term, and no say for the server:** only the person changes it, so there is no withheld
-  removal to bound. A key the server removes still counts at this host, by the owner's decision; the
-  record's difference is shown.
+  with the reason in `bus_info`. Otherwise its keys that the record lists count for following and
+  approvals, and nothing else does. For approvals they need no `key-added` chain: the pin is the
+  owner's own word, and the record only confirms it. The record's other keys are shown, and count
+  nothing.
+- **No term of its own:** only the person changes the pin. A withheld removal is bounded by the
+  record's `exp`, as without a pin. A key the server removes stops counting at this host, by the
+  owner's decision, and the person is told to take it out of the pin too.
 - **A place the agent could write:** the file must be this user's regular file, not a link, not
   writable by group or others, at most 16 KiB, as `trust.json` is checked (RT-6.52 step 7); under a
   sandbox the server also refuses a file, or a folder around it, that its own process can write. A
@@ -252,14 +257,14 @@ gesture each. A passkey the person does not send is not in the record and counts
 
 | | Without a fixed pin | With a fixed pin |
 |---|---|---|
-| Keys for following | in the record and in the memory | the pin's |
-| Keys for approvals | as above, first seen at first use or signed in by a key that counted then | the pin's |
+| Keys for following | in the record and in the memory | in the pin and in the record |
+| Keys for approvals | as above, first seen at first use or signed in by a key that counted then | in the pin and in the record, no `key-added` needed |
 | A key added on the server | counts for following, reported; for approvals only with a signed `key-added` | reported, counts nothing |
-| A key removed on the server | stops counting with the next record, and for approvals never again | reported, still counts |
+| A key removed on the server | stops counting with the next record, and for approvals never again | reported, counts no longer |
 
 ### Existing pins and `choirbus-trust`
 
-- **`trust.json`** is read as a fixed pin (its owner's live keys, until the pin's term ends) for a
+- **`trust.json`** is read as a fixed pin (its owner's live keys that the record lists, until the pin's term ends) for a
   transition of a few releases, with a notice at each start that the console's pin line replaces it.
   Which wins: `CB_OWNER_PIN` or `CB_OWNER_PIN_FILE` over `trust.json`, and `trust.json` over the
   memory, which is not used while it counts. As today, either `trust.json` or the mark
@@ -307,17 +312,18 @@ start's line and an ask on the bus, read in the chat or on the console's Asks pa
 
 | Who or what | Without a fixed pin | With a fixed pin |
 |---|---|---|
-| **An agent in a sandbox** | Can remove keys from the memory, never add one that counts. Deleting the memory makes the next start a first use, and writing a credential id into `first_keys` or an `approvals_since` makes that key count for approvals: both harm only together with a taken-over server side, since a key counts only while the record holds it. Cannot register a key: only the console's client can. | Cannot change a variable set outside the sandbox; a pin file it could write counts nothing. A variable it can write (the harness's settings, `.corral.yml`) lets it pin its own key and approve itself; with the proposed rule for a changed pin, only on a host without a memory. |
+| **An agent in a sandbox** | Can remove keys from the memory, never add one that counts. Deleting the memory makes the next start a first use, and writing a credential id into `first_keys` or an `approvals_since` makes that key count for approvals: both harm only together with a taken-over server side, since a key counts only while the record holds it. Cannot register a key: only the console's client can. | Cannot change a variable set outside the sandbox; a pin file it could write counts nothing. A variable it can write (the harness's settings, `.corral.yml`) can pin its own key, which counts only while the record lists it: harmful only together with a taken-over server side. |
 | **An agent without a sandbox**, or one that rewrote its server (RISK-37) | Nothing holds, as today (ADR-024 point 2); `bus_info` warns. | The same. |
-| **The console server taken over** | At a host's first use, its own key counts. Later, a key it adds counts for following, reported on every host; for approvals only with a `key-added` signed by an older key, which it gets only by making the person sign on its page while showing something else (ADR-024 point 9). Removing keys stops approvals and follows. | Cannot add or change a key. A wrong line shown at the moment of copying is the remaining risk. |
-| **Keycloak taken over** | Logs in as the person and registers keys through the console: as above. Trusted by the owner's decision. | Cannot add a key; still decides who the host's owner is. |
-| **NATS's or the login service's operator** | Can write a key list record: as the console's row. Can withhold a removal until the held record's `exp`. Cannot bring back a removed key, neither by an older record nor by an old `key-added`. Can drop follow records, as today. | Cannot add a key. Can drop or suspend a follow, as today (RT-6.54 step 3). |
-| **A lost key** | Removed on the console's page with a fresh login. A passkey needs the device's user verification, so a lost device is not a usable key by itself. | The person writes the new line on each host; until then the lost key counts there. |
-| **How fast a removal arrives** | At once on a connected host, at the next connection otherwise; withheld at most until `exp`. | Only by the person's edit, host by host. |
+| **The console server taken over** | At a host's first use, its own key counts. Later, a key it adds counts for following, reported on every host; for approvals only with a `key-added` signed by an older key, which it gets only by making the person sign on its page while showing something else (ADR-024 point 9). Removing keys stops approvals and follows. | Can block, never forge: cannot add a key, can take pinned keys out of the count. A wrong line shown at the moment of copying is the remaining risk. |
+| **Keycloak taken over** | Logs in as the person and registers keys through the console: as above. Trusted by the owner's decision. | Cannot add a key, can block by removing one; still decides who the host's owner is. |
+| **NATS's or the login service's operator** | Can write a key list record: as the console's row. Can withhold a removal until the held record's `exp`. Cannot bring back a removed key, neither by an older record nor by an old `key-added`. Can drop follow records, as today. | Can block, never forge: cannot add a key, can take pinned keys out of the count by a record without them or by withholding the record past `exp`. Can drop or suspend a follow, as today (RT-6.54 step 3). |
+| **A lost key** | Removed on the console's page with a fresh login. A passkey needs the device's user verification, so a lost device is not a usable key by itself. | Removed on the console's page, it stops counting on every host; the person updates the pin line at leisure. |
+| **How fast a removal arrives** | At once on a connected host, at the next connection otherwise; withheld at most until `exp`. | As without a pin: the record takes the key out of the count. |
 
-Against the pin from the terminal: the fixed pin is as strong once copied, and needs the console
-honest when copied, as `init` needs it honest at the gesture. Without a fixed pin a host trusts the
-server side at first use, and gains a removal that reaches every host at once.
+Against the pin from the terminal: the fixed pin is as strong against an added key once copied,
+and needs the console honest when copied, as `init` needs it honest at the gesture; unlike it, the
+server side can take a pinned key out of the count. Without a fixed pin a host trusts the server
+side at first use. Both gain a removal that reaches every host at once.
 
 ## When built
 
@@ -367,8 +373,9 @@ login service's `_test.go` files):
 - A key signed in keeps approvals when its signer is removed later; a removed first key leaves
   `first_keys` and stays out after its removal note is pushed out.
 - A record with another relying party id or origin than the memory's counts nothing.
-- A changed fixed pin with a key that neither the record nor the memory holds leaves that key out
-  (once the owner agrees to the rule).
+- A fixed pin's key that the record does not list counts nothing; a key removed on the server stops
+  counting also with a fixed pin; the pin's keys that the record lists count for approvals without
+  a `key-added`.
 - `CB_OWNER_PIN` and `CB_OWNER_PIN_FILE` in a served answer and in a join file are refused
   (`test_served.py`, `test_hostsettings.py`).
 - Approvals derived from the chain: a server-added key without a `key-added` counts for following
