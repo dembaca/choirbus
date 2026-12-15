@@ -5,9 +5,8 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
-  type Bytes, ALGS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, checkSignedTimes, checkWindow, deriveCodeKey,
-  digest, encode, fromHex, normaliseCode, ownerKeyMac, parse, unb64u, verifyAssertion, verifyEd25519,
-  verifyOwnerKeyMac,
+  type Bytes, ALGS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, checkSignedTimes, checkWindow,
+  digest, encode, fromHex, ownerKeyMac, parse, unb64u, verifyAssertion, verifyOwnerKeyMac,
 } from "./signedobj"
 
 type Case = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -84,6 +83,12 @@ describe("the objects", () => {
     expect(new Set(Object.keys(SCHEMAS))).toEqual(new Set(KINDS))
     expect(new Set(Object.keys(LIFE))).toEqual(new Set(KINDS))
   })
+  it("knows the three kinds of a person's own key, and none that invited another person", () => {
+    expect([...KINDS].sort()).toEqual(["key-added", "key-removed", "owner-key"])
+    const gone = VECTORS.bad_objects.filter((c) => String(c.why).endsWith("no kind since 0.123.0"))
+    expect(gone).toHaveLength(5)
+    for (const c of gone) expect(() => parse(text(c.raw))).toThrow(/kind/)
+  })
 })
 
 describe("the clock", () => {
@@ -115,27 +120,7 @@ describe("the assertions", () => {
   })
 })
 
-describe("the code key and the owner-key MAC", () => {
-  for (const c of VECTORS.code_key) {
-    it(`derives the vector's key: ${c.normalised}`, async () => {
-      expect(c.argon2id).toEqual({ iterations: 3, memory_kib: 65536, lanes: 1, length: 32 })
-      expect(normaliseCode(c.code, 26)).toBe(c.normalised)
-      const { seed, pub } = await deriveCodeKey(c.code, unb64u(c.salt))
-      expect([b64u(seed), b64u(pub)]).toEqual([c.seed, c.public])
-    }, 60_000)
-  }
-  it("needs the whole code and a salt of its length", async () => {
-    for (const bad of ["ABC", `${"A".repeat(25)}1`, "A".repeat(27), ""]) {
-      expect(await ruleOf(() => deriveCodeKey(bad, new Uint8Array(16)))).toBe("code")
-    }
-    expect(await ruleOf(() => deriveCodeKey("A".repeat(26), new Uint8Array(15)))).toBe("salt")
-  })
-  for (const c of VECTORS.ed25519) {
-    it(`code key signature, ${c.accepted ? "accepted" : "refused"}: ${c.why}`, async () => {
-      const rule = await ruleOf(() => verifyEd25519(unb64u(c.public), unb64u(c.message), unb64u(c.signature)))
-      expect(rule).toBe(c.accepted ? null : "signature")
-    })
-  }
+describe("the owner-key MAC", () => {
   for (const c of VECTORS.mac) {
     it(`owner-key MAC, ${c.accepted ? "accepted" : "refused"}: ${c.why}`, async () => {
       const rule = await ruleOf(() => verifyOwnerKeyMac(c.code, unb64u(c.message), unb64u(c.mac)))
@@ -148,13 +133,13 @@ describe("the code key and the owner-key MAC", () => {
 })
 
 describe("what the review of #961 found (names of Object, holes, the browser's limits)", () => {
-  const body = { exp: 1800000600, iat: 1800000000, nonce: "AAECAwQFBgcICQoLDA0ODw", signer: "hu:ann", signer_key: "Y3JlZC1FZERTQQ" }
+  const body = { exp: 1800000600, iat: 1800000000, nonce: "AAECAwQFBgcICQoLDA0ODw", signer: "hu:ann", signer_key: "Y3JlZC1FZERTQQ", target: "Y3JlZC1SUzI1Ng" }
   it("knows no kind and no key by an Object name", async () => {
     for (const kind of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
       expect(await ruleOf(() => encode({ v: 1, kind, ...body }))).toBe("kind")
     }
     for (const extra of ["constructor", "toString", "hasOwnProperty"]) {
-      expect(await ruleOf(() => encode({ v: 1, kind: "withdrawal", ...body, [extra]: 1 }))).toBe("schema")
+      expect(await ruleOf(() => encode({ v: 1, kind: "key-removed", ...body, [extra]: 1 }))).toBe("schema")
     }
   })
   it("writes a key named __proto__ as data, never as a prototype", () => {
@@ -165,7 +150,7 @@ describe("what the review of #961 found (names of Object, holes, the browser's l
     // `signer` is a valid name on its first read and a different one after: encode must check
     // and write the same value, so the bytes carry the first read, never a second.
     let reads = 0
-    const obj = { v: 1, kind: "withdrawal", ...body }
+    const obj = { v: 1, kind: "key-removed", ...body }
     Object.defineProperty(obj, "signer", { enumerable: true, get: () => (++reads === 1 ? "hu:ann" : "hu:eve") })
     const out = new TextDecoder().decode(encode(obj))
     expect(out).toContain('"signer":"hu:ann"')
@@ -185,14 +170,5 @@ describe("what the review of #961 found (names of Object, holes, the browser's l
     expect(await ruleOf(() => canonical(new Uint8Array(2)))).toBe("encoding")
     expect(await ruleOf(() => canonical(new Date(0)))).toBe("encoding")
     expect(await ruleOf(() => canonical(new Map()))).toBe("encoding")
-  })
-  it("names a browser without Ed25519 `unsupported`, not a raw exception", async () => {
-    const real = crypto.subtle.importKey.bind(crypto.subtle)
-    crypto.subtle.importKey = (() => Promise.reject(new DOMException("no", "NotSupportedError"))) as typeof crypto.subtle.importKey
-    try {
-      expect(await ruleOf(() => deriveCodeKey("ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ", new Uint8Array(16)))).toBe("unsupported")
-    } finally {
-      crypto.subtle.importKey = real
-    }
   })
 })

@@ -1,19 +1,21 @@
-"""What a host checks of a person's signed objects, and what each does to the pins (ADR-024 points 3
-to 7, RT-6.52): the envelope, the signatures, the order, the terms.
+"""What a host checks of its owner's signed objects, and what each does to the pin (ADR-024 points 3
+and 5, RT-6.52): the envelope, the signatures, the order. Three kinds: the owner's first key
+(`owner-key`), another key of theirs (`key-added`) and a lost one taken away (`key-removed`).
+Inviting other persons is gone since 0.123.0 (ADR-024's amendment of 2026-12-15): an invitation, an
+acceptance, a renewal, a removal or a withdrawal is of no known kind and refused where it is parsed.
 
 Pure functions over a `trust.State` and the host's own facts (`Host`): they read no file, no clock and
 no network and write nothing; `choirbus-trust` holds the files and the person's yes, the host's inbox
 (`trustinbox.py`) keeps what the carrier brings, and the gate on a pinned host is `nats_port._pinned`, `permission_approves` and `server._unsigned_approval` (RT-6.52 step 8).
 
 An object reaches the host in an **envelope**: the canonical bytes of the object (base64url) and the
-proofs its kind needs, exactly those: an assertion of a passkey over the bytes, and, per kind, the code
-key's signature (an acceptance), the new key's own assertion (`key-added`) or the code's MAC (an
-`owner-key`). The host judges only what it parsed from those bytes, by its own clock, never the
+proofs its kind needs, exactly those: an assertion of a passkey over the bytes, and, per kind, the new
+key's own assertion (`key-added`) or the code's MAC (an `owner-key`). The host judges only what it parsed from those bytes, by its own clock, never the
 console's words about them.
 
-A check that passes returns what it means (a pin, a pending pin, a new state); one that fails raises
-`SignedObjectError` with a `rule`. Order does not matter, since every grant is bound by the removal
-that came later (point 7: an `iat` equal to a removal's counts as older).
+A check that passes returns what it means (a waiting key, a new state); one that fails raises
+`SignedObjectError` with a `rule`. Order does not matter, since a new key is bound by the removal at
+the terminal that came later (point 7: an `iat` equal to a removal's counts as older).
 """
 from __future__ import annotations
 
@@ -26,18 +28,13 @@ from typing import Any
 from . import signedobj, trust
 from .signedobj import SignedObjectError, check_signed_times, unb64u
 
-PENDING_GRACE = 7 * 24 * 3600  # a pending pin lives to its object's `exp` plus a week (point 4)
+PENDING_GRACE = 7 * 24 * 3600  # a waiting key lives to its object's `exp` plus a week (point 5)
 _ASSERTION = {"authenticator_data", "client_data_json", "signature"}
-# The proofs each kind's envelope holds, exactly (ADR-024 points 3 to 7).
+# The proofs each kind's envelope holds, exactly (ADR-024 points 3 and 5).
 PROOFS: dict[str, frozenset[str]] = {
     "owner-key": frozenset({"assertion", "mac"}),
-    "invitation": frozenset({"assertion"}),
-    "acceptance": frozenset({"assertion", "code_sig"}),
     "key-added": frozenset({"assertion", "new_key_assertion"}),
     "key-removed": frozenset({"assertion"}),
-    "renewal": frozenset({"assertion"}),
-    "removal": frozenset({"assertion"}),
-    "withdrawal": frozenset({"assertion"}),
 }
 
 
@@ -61,32 +58,22 @@ class Checked:
 
 @dataclass(frozen=True)
 class Host:
-    """What a host knows when it judges an object: its pins, this host's agents and the homes of
-    them (ADR-024 point 4.3), and its own clock."""
+    """What a host knows when it judges an object: its pin and its own clock."""
 
     state: trust.State
-    agents: frozenset[str]
-    homes: frozenset[str]
     now: int
 
 
 @dataclass(frozen=True)
 class Pending:
-    """A person's acceptance the owner has not confirmed yet (point 4.4), or a new key of theirs
-    (point 5). `expires` is the end of its life: the object's `exp` plus a week."""
+    """A new key of the owner that they have not confirmed at the host yet (point 5). `expires`
+    is the end of its life: the object's `exp` plus a week."""
 
-    person: str
+    person: str  # the owner's anchor
     key: Mapping[str, str]
-    classes: tuple[str, ...]
-    agents: tuple[str, ...]
-    homes: tuple[str, ...]
-    until: int
-    invitation: str  # the invitation's digest, '' for a key
-    inviter: str  # the owner's anchor and the credential that signed the invitation
-    inviter_cred: str
-    signed: int  # `iat` of the acceptance or `key-added`, for the removal's order
+    until: int  # the pin's term: a key adds none
+    signed: int  # `iat` of the `key-added`, for the removal's order
     expires: int
-    invited: int = 0  # `iat` of the invitation: a removal no earlier than it outdates the whole grant
 
 
 # --- the envelope -----------------------------------------------------------------------------
@@ -112,9 +99,8 @@ def parse_envelope(raw: bytes) -> Checked:
     for name in ("assertion", "new_key_assertion"):
         if name in proofs:
             _assertion(proofs[name])
-    for name in ("mac", "code_sig"):
-        if name in proofs:
-            unb64u(proofs[name])
+    if "mac" in proofs:
+        unb64u(proofs["mac"])
     return Checked(kind, MappingProxyType(obj), obj_raw, MappingProxyType(dict(proofs)))
 
 
@@ -139,17 +125,15 @@ def _pin_of(state: trust.State, anchor: str) -> trust.Pin | None:
     return next((p for p in state.pins if p.anchor == anchor), None)
 
 
-def _signer(host: Host, c: Checked, *, owner: bool = False) -> trust.Pin:
-    """The pin of the object's signer, which must be live, hold the credential the object names and,
-    where `owner`, be the owner's; the assertion over the bytes is by that pinned key."""
+def _signer(host: Host, c: Checked) -> trust.Pin:
+    """The owner's pin as the object's signer: live, and holding the credential the object names;
+    the assertion over the bytes is by that pinned key. A host pins nobody else, so no one else signs."""
     st = host.state
     if not st.pinned or st.problem or not st.rp or not st.origin:
         raise _refuse("not-pinned", "this host has no usable pins")
     pin = _pin_of(st, c.obj["signer"])
     if pin is None or not pin.live(host.now):
-        raise _refuse("signer", "the signer is not a pinned person with a live pin")
-    if owner and not pin.owner:
-        raise _refuse("signer", "only the owner may sign this")
+        raise _refuse("signer", "the signer is not this host's owner with a live pin")
     key = next((k for k in pin.keys if k["cred"] == c.obj["signer_key"]), None)
     if key is None:
         raise _refuse("signer-key", "the credential is not pinned for the signer")
@@ -158,10 +142,10 @@ def _signer(host: Host, c: Checked, *, owner: bool = False) -> trust.Pin:
 
 
 def _not_removed(state: trust.State, anchor: str, iat: int) -> None:
-    """Point 7: a grant for a person signed no later than a removal of them is refused, so a
-    removal that arrives first is not undone by an older grant."""
+    """Point 7: a new key signed no later than a removal at the terminal is refused, so the
+    removal is not undone by an older object that comes after it."""
     if state.removed.get(anchor, -1) >= iat:
-        raise _refuse("removed", "a removal of this person is later than this object")
+        raise _refuse("removed", "a removal at the terminal is later than this object")
 
 
 def _cred_free(state: trust.State, cred: str) -> None:
@@ -189,15 +173,13 @@ def owner_key(c: Checked, *, code: str, login_anchor: str, name: str, rp: str, o
     """The host's check of an `owner-key` (ADR-024 point 3.4) against the code it made, the
     anchor its own login runs as, the console's origin and the host name it printed (`host`, given by
     `choirbus-trust init`), and the state it would
-    pin: the owner's pin with all classes and all of the host's agents, a term of 90 days from now
+    pin: the owner's pin (all classes and all of the host's agents), a term of 90 days from now
     and `confirmed` now. The person's yes at the prompt is the caller's. A host pins one owner:
     another needs `choirbus-trust reset` or the owner's key removed at the terminal first."""
     _kind(c, "owner-key")
     obj = c.obj
-    if any(p.owner for p in state.pins):
+    if state.pins:
         raise _refuse("owner-pinned", "this host has an owner's key; reset it at the terminal first")
-    if _pin_of(state, login_anchor) is not None:
-        raise _refuse("pinned", "this anchor is pinned already as a person; remove that pin first")
     signedobj.check_window(obj, now)
     if obj["anchor"] != login_anchor:
         raise _refuse("anchor", "not the anchor this host's own login runs as")
@@ -210,87 +192,17 @@ def owner_key(c: Checked, *, code: str, login_anchor: str, name: str, rp: str, o
     probe = dataclasses.replace(state, rp=rp, origin=origin)
     _check_assertion(c.proofs["assertion"], key, c, probe)  # the key signs its own enrolment
     _cred_free(state, key["cred"])
-    pin = trust.Pin(login_anchor, name, True, (key,), signedobj.CLASSES, (), (),
-                    now + signedobj.TERM_MAX, now, "")
-    return dataclasses.replace(probe, pinned=True, pins=(*state.pins, pin))
-
-
-# --- point 4: invitation, acceptance, confirmation --------------------------------------------
-
-def invitation(c: Checked, host: Host) -> Checked:
-    """An `invitation` signed with a fresh gesture by a pinned key of the owner, naming agents that
-    are this host's and homes of its agents, for a person no removal outdates (point 4.3)."""
-    _kind(c, "invitation")
-    obj = c.obj
-    check_signed_times(obj, host.now)
-    _signer(host, c, owner=True)
-    if obj["person"] == obj["signer"]:
-        raise _refuse("person", "the owner invites no one but another person")
-    if not set(obj["agents"]) <= host.agents or not set(obj["homes"]) <= host.homes:
-        raise _refuse("scope", "an agent or home that is not this host's")
-    _not_removed(host.state, obj["person"], obj["iat"])
-    return c
-
-
-def acceptance(c: Checked, inv: Checked, host: Host) -> Pending:
-    """An `acceptance` of a checked invitation (point 4.3): it names its digest, is signed by the
-    invited person's accepted key (which proves they hold it) and by the code key (which proves
-    they know the code), within the invitation's time and no older than a removal. A host takes
-    one acceptance per invitation: the caller refuses a second. The result is a pending pin."""
-    _kind(c, "acceptance")
-    invitation(inv, host)  # the invitation is checked here too: its signature, signer and scope
-    obj, iv = c.obj, inv.obj
-    st = host.state
-    if obj["invitation"] != inv.digest:
-        raise _refuse("invitation", "the acceptance names another invitation")
-    if obj["signer"] != iv["person"]:
-        raise _refuse("person", "the acceptance is not by the invited person")
-    if obj["exp"] != iv["exp"] or not iv["iat"] <= obj["iat"] <= iv["exp"]:
-        raise _refuse("time", "the acceptance was not signed within the invitation's time")
-    check_signed_times(obj, host.now)
-    if _pin_of(st, obj["signer"]) is not None:
-        raise _refuse("pinned", "this person is pinned already: another device is a key-added")
-    _cred_free(st, obj["key"]["cred"])
-    _not_removed(st, obj["signer"], obj["iat"])
-    _not_removed(st, obj["signer"], iv["iat"])
-    key = dict(obj["key"])
-    _check_assertion(c.proofs["assertion"], key, c, st)  # the accepted key signs its own acceptance
-    signedobj.verify_ed25519(unb64u(iv["code_key"]), c.raw, unb64u(c.proofs["code_sig"]))
-    return Pending(obj["signer"], key, tuple(iv["classes"]), tuple(iv["agents"]), tuple(iv["homes"]),
-                   iv["until"], inv.digest, iv["signer"], iv["signer_key"], obj["iat"],
-                   iv["exp"] + PENDING_GRACE, iv["iat"])
-
-
-def confirm(p: Pending, host: Host) -> trust.State:
-    """The owner's yes at the host (point 4.4), after the check again: the pending pin alive, the
-    owner's key that signed the invitation still pinned, no removal of the person since, the person
-    not pinned meanwhile. It writes the pin, with a term of at most 90 days from now."""
-    st = host.state
-    if host.now > p.expires:
-        raise _refuse("expired", "the pending pin has run out")
-    owner = _pin_of(st, p.inviter)
-    if owner is None or not owner.owner or not owner.live(host.now) \
-            or not any(k["cred"] == p.inviter_cred for k in owner.keys):
-        raise _refuse("inviter", "the owner's key that signed the invitation is no longer pinned")
-    # every grant signed no later than a removal is refused (point 7), the invitation's too: a
-    # removal that came after the invitation and before the acceptance outdates both
-    _not_removed(st, p.person, min(p.signed, p.invited) if p.invited else p.signed)
-    if _pin_of(st, p.person) is not None:
-        raise _refuse("pinned", "this person is pinned already")
-    _cred_free(st, p.key["cred"])
-    pin = trust.Pin(p.person, p.person, False, (dict(p.key),), p.classes, p.agents, p.homes,
-                    min(p.until, host.now + signedobj.TERM_MAX), host.now, p.invitation)
-    if pin.until <= host.now:
-        raise _refuse("expired", "the term has ended")
-    return _with(st, (*st.pins, pin))
+    pin = trust.Pin(login_anchor, name, (key,), now + signedobj.TERM_MAX, now)
+    return dataclasses.replace(probe, pinned=True, pins=(pin,), ignored=0)
 
 
 # --- point 5: another device, a lost key ------------------------------------------------------
 
 def key_added(c: Checked, host: Host) -> Pending:
-    """A `key-added`: a pinned key of the person signs the new key in, which signs the same bytes
-    as its proof of possession. It is pending until the owner confirms it at the host: a new key
-    never pins without that step (point 5)."""
+    """A `key-added`: a pinned key of the owner signs the new key in, which signs the same bytes
+    as its proof of possession. It waits until the owner confirms it at the host: a new key
+    never pins without that step (point 5), since the console could have had it signed while
+    showing something else."""
     _kind(c, "key-added")
     obj = c.obj
     check_signed_times(obj, host.now)
@@ -301,12 +213,11 @@ def key_added(c: Checked, host: Host) -> Pending:
     key = dict(obj["key"])
     _cred_free(host.state, key["cred"])
     _check_assertion(c.proofs["new_key_assertion"], key, c, host.state)
-    return Pending(pin.anchor, key, pin.classes, pin.agents, pin.homes, pin.until, "", "", "",
-                   obj["iat"], obj["exp"] + PENDING_GRACE)
+    return Pending(pin.anchor, key, pin.until, obj["iat"], obj["exp"] + PENDING_GRACE)
 
 
 def confirm_key(p: Pending, host: Host) -> trust.State:
-    """The owner's yes for a new key, after the check again: the pending key alive, the person's pin
+    """The owner's yes for a new key, after the check again: the waiting key alive, the owner's pin
     still there and live, no removal since, a room for it. The pin keeps its last confirmation: only
     `choirbus-trust renew`, which shows the whole pin, resets the 90 days (a console that gets a new key
     signed must not stretch the window)."""
@@ -315,7 +226,7 @@ def confirm_key(p: Pending, host: Host) -> trust.State:
         raise _refuse("expired", "the pending key has run out")
     pin = _pin_of(st, p.person)
     if pin is None or not pin.live(host.now):
-        raise _refuse("signer", "the person has no live pin any more")
+        raise _refuse("signer", "the owner has no live pin any more")
     _not_removed(st, p.person, p.signed)
     _cred_free(st, p.key["cred"])
     if len(pin.keys) >= trust.MAX_KEYS:
@@ -324,7 +235,7 @@ def confirm_key(p: Pending, host: Host) -> trust.State:
 
 
 def key_removed(c: Checked, host: Host) -> trust.State:
-    """A `key-removed`: another pinned key of the person removes one, which only takes away: the host
+    """A `key-removed`: another pinned key of the owner removes one, which only takes away: the host
     acts at once and needs no confirmation (point 5)."""
     _kind(c, "key-removed")
     obj = c.obj
@@ -338,93 +249,19 @@ def key_removed(c: Checked, host: Host) -> trust.State:
     return _with(host.state, _replace(host.state, dataclasses.replace(pin, keys=keys)))
 
 
-# --- point 6: a term, renewing it -------------------------------------------------------------
+# --- point 7: the removal at the terminal, noted ----------------------------------------------
 
-def renewal(c: Checked, host: Host) -> trust.State:
-    """A `renewal` signed by the owner with a fresh gesture: it extends live pins of other people to
-    a new `until` and adds no key, class or scope. At most 90 days after each pin's last
-    confirmation at the host: past that, and for the owner's own pin, only `choirbus-trust renew`."""
-    _kind(c, "renewal")
-    obj = c.obj
-    check_signed_times(obj, host.now)
-    if host.now > obj["exp"] + PENDING_GRACE:
-        # it needs no confirmation, so one held back would act whenever it came: a grant is no
-        # older than two weeks, which is what makes the removal notes' month safe (the review of #926)
-        raise _refuse("expired", "a renewal that came more than a week after its exp is no renewal")
-    owner = _signer(host, c, owner=True)
-    st = host.state
-    new: dict[str, trust.Pin] = {}
-    for anchor in obj["persons"]:
-        pin = _pin_of(st, anchor)
-        if pin is None or pin.owner or anchor == owner.anchor or not pin.live(host.now):
-            raise _refuse("person", "a renewal extends the live pins of other people")
-        _not_removed(st, anchor, obj["iat"])
-        if obj["until"] <= pin.until or obj["until"] > pin.confirmed + signedobj.TERM_MAX:
-            raise _refuse("term", "a renewal extends a pin, to at most 90 days after its last "
-                                  "confirmation at the host")
-        new[anchor] = dataclasses.replace(pin, until=obj["until"])
-    return _with(st, tuple(new.get(p.anchor, p) for p in st.pins))
-
-
-# --- point 7: removal acts at once ------------------------------------------------------------
-
-NOTE_KEEP = 30 * 24 * 3600  # a grant lives 7 days and waits 7 more: a note older than a month outdates none
+NOTE_KEEP = 30 * 24 * 3600  # a new key lives 7 days and waits 7 more: a note older than a month outdates none
 
 
 def noted(removed: Mapping[str, int], anchor: str, iat: int, now: int) -> Mapping[str, int]:
-    """The removal notes with this removal added (point 7). A removal always acts: when the notes would
-    pass what the file holds (`trust.MAX_REMOVED`), the notes older than a month go first, since every
-    grant they could outdate has run out, then the oldest."""
+    """The removal notes with this removal added (point 7; `choirbus-trust remove`). A removal always
+    acts: when the notes would pass what the file holds (`trust.MAX_REMOVED`, notes of other persons
+    from before 0.123.0 among them), the notes older than a month go first, since every object they
+    could outdate has run out, then the oldest."""
     notes = {**removed, anchor: max(iat, removed.get(anchor, -1))}
     if len(notes) > trust.MAX_REMOVED:
         notes = {a: t for a, t in notes.items() if t >= now - NOTE_KEEP or a == anchor}
     while len(notes) > trust.MAX_REMOVED:
         del notes[min((a for a in notes if a != anchor), key=lambda a: notes[a])]
     return MappingProxyType(notes)
-
-
-def _note(st: trust.State, anchor: str, iat: int, now: int) -> Mapping[str, int]:
-    return noted(st.removed, anchor, iat, now)
-
-
-def removal(c: Checked, host: Host) -> trust.State:
-    """A `removal` signed by the owner: of a person (empty `target`) or of one key. The host acts at
-    once and notes the removal's `iat` for that anchor, also for a person it does not pin (a
-    removal that comes before an acceptance refuses it). The owner's own pin goes at the terminal."""
-    _kind(c, "removal")
-    obj = c.obj
-    check_signed_times(obj, host.now)
-    owner = _signer(host, c, owner=True)
-    st, anchor = host.state, obj["person"]
-    if anchor == owner.anchor:
-        raise _refuse("person", "the owner's own pin is removed at the terminal")
-    pin = _pin_of(st, anchor)
-    pins = st.pins
-    if pin is not None:
-        if obj["target"] == "":
-            pins = tuple(p for p in st.pins if p.anchor != anchor)
-        else:
-            keys = tuple(k for k in pin.keys if k["cred"] != obj["target"])
-            if len(keys) == len(pin.keys):
-                raise _refuse("target", "no such key is pinned for this person")
-            pins = tuple(p for p in st.pins if p.anchor != anchor) if not keys else _replace(
-                st, dataclasses.replace(pin, keys=keys))
-    return _with(st, pins, removed=_note(st, anchor, obj["iat"], host.now))
-
-
-def withdrawal(c: Checked, host: Host) -> trust.State:
-    """A `withdrawal`: the person leaves, signed with any key pinned for them. Acts at once and notes
-    the `iat`. The owner withdraws at the terminal."""
-    _kind(c, "withdrawal")
-    obj = c.obj
-    check_signed_times(obj, host.now)
-    pin = _signer(host, c)
-    if pin.owner:
-        raise _refuse("person", "the owner's own pin is removed at the terminal")
-    return _with(host.state, tuple(p for p in host.state.pins if p.anchor != pin.anchor),
-                 removed=_note(host.state, pin.anchor, obj["iat"], host.now))
-
-
-def drop_pending(pending: tuple[Pending, ...], anchor: str) -> tuple[Pending, ...]:
-    """The pending pins left after a removal or withdrawal of `anchor`: none of theirs (point 4)."""
-    return tuple(p for p in pending if p.person != anchor)

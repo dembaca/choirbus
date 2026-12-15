@@ -35,7 +35,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Accepted 2026-12-08; not built | no-remote-control |
 | ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; not built | no-remote-control |
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; the login service's routes for a person's own homes built for 0.114.0 (RT-6.50); amended for 0.119.0 (#927, the owner's word of 2026-12-13): a member also reads, read-only, the homes she belongs to (name, owner, state), never their other people, and her own agents that hold a credential now (`GET /v1/my-agents`: name, home, last credential; owner decided 2026-12-13, ask n1:ai-agent-bus-dev:16940) | no-remote-control, #318 |
-| ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner pins their own passkey at each host with a one-time code; the agent's owner signs an invitation, the person accepts with their own key and proves a code passed outside the bus without sending it, and the owner confirms at the host; on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor | Accepted 2026-12-08; built in 0.119.0 to 0.122.0 (#817: the host's pins and checks, the carrier, the console's Manage page, `choirbus-trust init`; in 0.123.0 the host's notice and `init` at the first login (#1051) and removing a lost key on the Manage page (#1050); still open: the console's flag, the whole chain tested end to end in the lab, signed approvals (ADR-022, #1047); point 2's read-only mount of the server's code is not possible under corral, amended 2026-12-13) | no-remote-control |
+| ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner pins their own passkey at each host with a one-time code; the agent's owner signs an invitation, the person accepts with their own key and proves a code passed outside the bus without sending it, and the owner confirms at the host; on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor. **Amended 2026-12-15: inviting other persons is withdrawn and removed in 0.123.0; a host pins its owner's own keys only** | Accepted 2026-12-08; built in 0.119.0 to 0.122.0 (#817: the host's pins and checks, the carrier, the console's Manage page, `choirbus-trust init`; in 0.123.0 the host's notice and `init` at the first login (#1051), removing a lost key on the Manage page (#1050), and the removal of the invitation with the page's flag (amendment of 2026-12-15); still open: the whole chain tested end to end in the lab, signed approvals (ADR-022, #1047); point 2's read-only mount of the server's code is not possible under corral, amended 2026-12-13) | no-remote-control |
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; nothing built | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; nothing built | orchestration-modes |
@@ -7868,7 +7868,7 @@ Design 4c's; how a person's key reaches the host is Design 4b's.
 ## ADR-024: Trusted people by invitation, pinned at the agent's host
 
 **Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288), proposed the same day; Design 4b of the goal *no-remote-control*
-(ADR-020, its consequences). **Built in 0.119.0 to 0.122.0 (#817):** the signed objects and the host's checks and pins (0.119.0: `signedobj.py`, `pinning.py`, `trust.json`, `choirbus-trust receive/confirm/renew/remove`), the carrier and the console's Manage page (0.120.0: the `TRUST` stream, the host's inbox, invitation, acceptance, renewal, removal, withdrawal and a new key, the send-only credential, `choirbus-trust init`; RT-6.52), and a fix to how objects are read (0.121.0, 0.122.0). **0.123.0** adds `bus_info.trust.warning` on a host without a pin and the offer of `init` after `choirbus join` (#1051; RT-6.51 step 2, RT-6.52 steps 7 and 9), and removing a lost key on the Manage page (#1050; RT-6.52 step 10c). **Open:** the Manage page's actions still sit behind `?trust=1`; the whole chain is tested in pieces only; **signed approvals** (the session key and the signed reply of ADR-022) are not built, so on a host with pins only its terminal approves (RT-6.52 step 8; #1047); and the read-only mount of the server's code needs a feature of corral (#1048). It refines the signed objects of
+(ADR-020, its consequences). **Built in 0.119.0 to 0.122.0 (#817):** the signed objects and the host's checks and pins (0.119.0: `signedobj.py`, `pinning.py`, `trust.json`, `choirbus-trust receive/confirm/renew/remove`), the carrier and the console's Manage page (0.120.0: the `TRUST` stream, the host's inbox, invitation, acceptance, renewal, removal, withdrawal and a new key, the send-only credential, `choirbus-trust init`; RT-6.52), and a fix to how objects are read (0.121.0, 0.122.0). **0.123.0** adds `bus_info.trust.warning` on a host without a pin and the offer of `init` after `choirbus join` (#1051; RT-6.51 step 2, RT-6.52 steps 7 and 9), and removing a lost key on the Manage page (#1050; RT-6.52 step 10c). **Amended 2026-12-15, in 0.123.0: inviting other persons is withdrawn and its code removed; what stays is the owner's own key at each host, a second device and a lost key (the amendment at the end of this ADR, which says what of the points below no longer holds).** **Open:** the whole chain is tested in pieces only; **signed approvals** (the session key and the signed reply of ADR-022) are not built, so on a host with pins only its terminal approves (RT-6.52 step 8; #1047); and the read-only mount of the server's code needs a feature of corral (#1048). It refines the signed objects of
 ADR-022 point 6 (invitation, acceptance, confirmation, removal), uses ADR-021's
 `trust` action, and takes from ADR-023 that a home's owner invites nobody and
 that a home's name is never given twice. It starts from the input record's
@@ -8109,8 +8109,8 @@ pages for it, the log and the standing rule are Design 4c's.
      removes it, with a fresh gesture. The host acts at once and needs no
      confirmation, since it only takes away. The owner can remove it at the
      terminal too, or by a removal (point 7).
-     The console's Manage page has the form ("Remove a lost key", behind the
-     `?trust=1` flag, RT-6.52 step 10c).
+     The console's Manage page has the form ("Remove a lost key",
+     RT-6.52 step 10c).
    - **No key left:** the owner invites the person again; it is a new
      invitation, code and confirmation.
    - **The owner's own key lost:** at the terminal `choirbus-trust` removes it,
@@ -8249,6 +8249,53 @@ can fill their own subject (bounded by the stream's limits, point 8), as an oper
 and **the stream's shared total is now open to every member with such a right**, not only to
 operators: the members together can push out an owner's removal that an absent host has
 not read yet (point 8). The stream's size and its 75 % warning are the bound (RISK-15).
+
+**Amendment 2026-12-15 (the owner's decision in the thread of ask n1:ai-agent-bus-dev:21664,
+passed on by the coordinator; built in 0.123.0): inviting other persons is withdrawn, and
+removed rather than hidden.** A host pins its owner's own keys and nobody else's. Why: whom
+an agent listens to beside its owner is decided by the follow record (ADR-030, amended the
+same day), which the owner signs with the key pinned here and each host checks against
+that key; a second way to make another person count at a host, with its own objects, code
+and console pages, was the larger part of this ADR's code and was never used outside tests.
+Code that is not there cannot be turned on by a flag or reached by a forged object.
+
+- **Withdrawn:** point 4 (the invitation, its code and code key, the acceptance and the
+  owner's confirmation of a person), point 6 as far as it renews other persons, point 7 as
+  far as it removes or withdraws another person, the member's side of point 8's carrier, and
+  in point 5 "no key left: the owner invites the person again". The kinds `invitation`,
+  `acceptance`, `renewal`, `removal` and `withdrawal` are no kinds any more: a host refuses
+  each as unknown. The follow-ups named below for Design 4c that rest on invitations (the
+  console's view of each person's invitations and pending pins) fall with them.
+- **Stays:** points 1 to 3 (the pins at the host, read strictly and fail closed; only
+  `choirbus-trust` at the person's terminal writes them; the owner's first key with the
+  host's one-time code), point 5 for the owner (another device signed in by a pinned key and
+  confirmed at the host; a lost key removed by another pinned key, at once), the owner's
+  `renew`, `remove` and `reset` at the terminal, point 8's carrier for the owner's own
+  objects, point 9, and the gate of a pinned host (nobody's unsigned answer approves).
+- **`trust.json` keeps form 1**, so a host of 0.122.0 and one of 0.123.0 read the same
+  file, and a file that does not decode still leaves nobody trusted. A host of 0.123.0
+  checks the whole file as before and then counts the owner's pin alone: a person an older
+  release pinned by invitation is not trusted, approves nothing, and the host says how many
+  pins it ignored. No agent's action writes the file; `choirbus-trust` writes the owner's
+  pin alone at its next write. A store of waiting envelopes of an older release
+  (`trust.pending.json`) is read without its invitations.
+- **The carrier:** `<trust>.in.<home>.<anchor>` is gone; nobody holds a right on it and no
+  consumer reads it. A person may publish on `<trust>.<home>.<own anchor>` in the homes of
+  their own agents, and nowhere for a home they are only a member of. **The send-only
+  credential of the amendment of 2026-12-13 stays, narrowed to that** (the coordinator's
+  decision of 2026-12-15): it is how a person outside the operators group pins their own
+  key, adds a device and removes a lost key at the hosts of their own agents.
+- **The console:** the Manage page keeps "Your key at a host", "Add another key" and
+  "Remove a lost key", without the `?trust=1` flag, for everyone with a home; the browser
+  loads no Argon2id module, and the page's script policy drops `'wasm-unsafe-eval'`.
+- **Mixed versions:** a host of 0.122.0 behind a login service of 0.123.0 gets no
+  invitation, acceptance or withdrawal any more and keeps the pins it has until their
+  terms end; a host of 0.123.0 behind a login service of 0.122.0 refuses whatever still
+  arrives of the five kinds (RT-6.52 step 10a).
+- **What this closes and opens:** it closes every way in which an object, a code, a
+  member of a home or the console could make a second person trusted at a host. It opens
+  nothing: the stream's shared total (point 8) is now reachable only by persons with an
+  agent of their own in a home, fewer than before.
 
 **What Design 4c and the build take from this (named, not designed):**
 

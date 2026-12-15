@@ -99,29 +99,20 @@ func (p Persons) Answerable(ctx context.Context, sub string) ([]string, error) {
 }
 
 // TrustHomes lists, sorted, the homes where the identity `sub` may publish trust objects to
-// the agent's host (ADR-024, RT-6.52): `owned` are the homes of the agents that are the
-// person's own, by the trust index (the owner's anchor the login service recorded itself,
-// never the host's trust list), `member` the homes whose directory record names the person
-// as a member (RT-6.39, RT-6.50; no public channel, no guest channel). Halted and retired
-// channels are in neither. Only a coarse filter: the host checks every object by its own
-// pins. Fails closed like Answerable.
-func (p Persons) TrustHomes(ctx context.Context, sub string) (owned, member []string, err error) {
+// the agent's host (ADR-024, RT-6.52): the homes of the agents that are the person's own, by
+// the trust index (the owner's anchor the login service recorded itself, never the host's
+// trust list). Halted and retired channels are not among them, and a membership of a home
+// gives no right (inviting other persons is gone since 0.123.0). Only a coarse filter: the
+// host checks every object by its own pin. Fails closed like Answerable.
+func (p Persons) TrustHomes(ctx context.Context, sub string) ([]string, error) {
 	if err := checkKey(sub); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	id, _, ok, err := p.Store.Identity(ctx, sub)
-	if err != nil {
-		return nil, nil, err
+	if err != nil || !ok || id.Anchor == "" {
+		return nil, err
 	}
-	if ok && id.Anchor != "" {
-		if owned, err = p.ownedHomes(ctx, id.Anchor); err != nil {
-			return nil, nil, err
-		}
-	}
-	if member, err = p.memberHomes(ctx, sub); err != nil {
-		return nil, nil, err
-	}
-	return owned, member, nil
+	return p.ownedHomes(ctx, id.Anchor)
 }
 
 // ownedHomes are the homes of the unexpired agents whose owner is anchor, open ones only.
@@ -142,22 +133,6 @@ func (p Persons) ownedHomes(ctx context.Context, anchor string) ([]string, error
 	}
 	slices.Sort(homes)
 	return p.open(ctx, slices.Compact(homes))
-}
-
-// memberHomes are the open channels whose directory record names sub a member.
-func (p Persons) memberHomes(ctx context.Context, sub string) ([]string, error) {
-	all, err := p.Store.ListChannels(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var homes []string
-	for _, c := range all {
-		if checkChannel(c.Name) == nil && c.Halt == nil && c.Retired == nil && !c.Public && slices.Contains(c.Members, sub) {
-			homes = append(homes, c.Name)
-		}
-	}
-	slices.Sort(homes)
-	return slices.Compact(homes), nil
 }
 
 // open drops, from names the trust index gave, the channels that are halted
