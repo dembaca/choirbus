@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Changed
+
+- **The console's browser app tests with vitest 4.1.12 (dev tool only, #823):** `console/web` moves from vitest 3.2.7 to 4.1.12 (with `@vitest/mocker` 4.1.12), which clears the last three open dev-only Dependabot alerts (fixed in vitest 4.1.11 and `@vitest/mocker` 4.1.12; no 3.x fix exists) and drops the `tinypool` override, since vitest 4 no longer uses it. No test changed, nothing the console serves or does changes.
+
 ### Added
 
 - **The login service states a person's passkeys in a key list record (ADR-024's amendment of 2026-12-15, RT-6.55 steps 1 to 3, the first of two parts):** a person's key list (up to eight keys with credential id, algorithm, public key, label and, after the first, the `key-added` an older key signed; the relying party id and origin; up to 256 removed credential ids) lives in the directory under `keys.<sub>`, and the login service publishes it on `<presence>_keys.<anchor>.v1`, on a stream of its own, `KEYS` (a record in its bounds, about 200 KiB, does not fit `PRESENCE`'s 4 KiB; 90 days, one record per subject, 64 MiB), in the canonical bytes of ADR-022 point 3 (`v`, `anchor`, `rp_id`, `origin`, `iat`, `exp` seven days later, `keys`, `removed`): at each console login, at each credential issue, and by a refresh every six hours. A record with no keys is a record; a person who never registered a key has none. Its own JetStream user needs the new right `presence_keys.*.v1` and the five rights of `KEYS` (`services/auth/nats-server.example.conf`, the operator guide's "Upgrading to 0.125.0"): without them the logins go on, the carrier stays off and the stream is made once a reload grants them. No agent, console login or bridge may publish there (a test per credential), and every agent gets its own consumer `<agent>_keys` (deliver subject `deliver.<agent>.keys`, the last record of each subject). Nothing writes a key list yet: `PUT /v1/me/keys` and the removal route are the second part, and no host reads the record yet.
