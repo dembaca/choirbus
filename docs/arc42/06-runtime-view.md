@@ -2224,7 +2224,15 @@ The rule that an operator reads the guest channels of agents that trust them onl
     to the connection's error callback before the PONG of a flush sent after the
     publish (nats-py writes a flush's PING ahead of publishes still pending, so the
     server flushes until the answer has left that buffer, at most 5 times, and then
-    once more), and the answer is 403 `login_stale`; a refusal that cannot be told
+    once more), and the answer is 403 `login_stale` when the login's window has ended
+    meanwhile (the Keycloak login older than 10 minutes, or the own record's
+    `answer_until` passed), else 403 `no_right` (#1088): the credential has no answer
+    right in that home (a halted or retired one, which the login service leaves out of
+    the answer right: answer in the chat), or the agent trusted the person only after
+    the credential was issued (a fresh login settles that); the answer carries the fresh
+    login's path, the page says both ("if the agent trusted you only just now, log in
+    again; otherwise answer it in the chat") with the link, but does not turn its stale
+    gate, and the server logs the home; a refusal that cannot be told
     apart, or an answer still pending after the flushes, is 503 `unavailable`. A login
     sends one answer at a time, so no answer reads another's refusal as its own. After the publish the server waits up to 5 s for that agent's own record to show
     the ask answered with the answer this choice stands for: 200 `confirmed`, else
@@ -2317,7 +2325,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 14 | A body that is not JSON, over 512 bytes, with another key, a duplicate key, a Mattermost ask's id or a choice outside go, no, A to D | 415, 413 or 400; nothing published |
 | 14 | The person's Keycloak login is older than 10 minutes, or the token names no `auth_time` | 403 `login_stale` with `/login?fresh=1`, which asks the realm for the password again; nothing published. A realm whose access token carries no `auth_time` lets nobody answer (fail closed) |
 | 14 | The login's own record says the credential's answer right ended or never came (`answer_until` passed, or 0), as after a renewal past the window (#628) | 403 `login_stale` with `/login?fresh=1`; nothing published; the fresh login's new connection carries the right |
-| 14 | NATS refuses the publish (no right in that home: a stale login, or a trust newer than the credential) | 403 `login_stale` with `/login?fresh=1`, never 202 `sent` (#628); a refusal that cannot be told apart 503 `unavailable`; the next try is no repeat |
+| 14 | NATS refuses the publish (no right in that home: a stale login, a halted home, or a trust newer than the credential) | 403 `login_stale` with `/login?fresh=1` once the login's window ended, else 403 `no_right` with `/login?fresh=1` (a trust only just given: log in again; else answer in the chat, #1088), never 202 `sent` (#628); a refusal that cannot be told apart 503 `unavailable`; the next try is no repeat |
 | 14 | An ask of an agent that does not name the operator as owner or trusted, an unknown one, or one filed in another home | 404, the same as for an ask that does not exist; nothing published |
 | 14 | The ask is older than 24 h | 410; nothing published; the agent asks again (RT-6.11 step 5) |
 | 14 | A `cut` ask, an agent gone or on a release before 0.111.0, a choice the ask does not offer, or a card whose wording changed since the page showed it | 409 naming the reason; nothing published; the page says to answer in the chat or to read the ask again |

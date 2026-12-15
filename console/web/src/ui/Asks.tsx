@@ -563,6 +563,7 @@ export const REFUSED: Record<string, string> = {
   agent_release: "The asking agent's release does not take answers from the console: answer in Mattermost.",
   expired: "Older than 24 hours: an answer approves nothing.",
   unknown: "This ask is no longer open for you.",
+  no_right: "The bus refused this answer here. If the agent trusted you only just now, log in again; otherwise your login gives no answer right in this ask's home (a halted home, or one outside the agent's own): answer it in the chat.",
   rate: "Too many answers in a short time: wait a few seconds and try again.",
   unavailable: "The console has no connection to the bus right now: nothing was sent.",
   cross_site: "Refused as a request from another site: nothing was sent.",
@@ -572,7 +573,7 @@ export const REFUSED: Record<string, string> = {
 
 export type Outcome =
   | { kind: "sent" | "confirmed" }
-  | { kind: "refused"; text: string; login: string | null }
+  | { kind: "refused"; text: string; login: string | null; again?: string }
   | { kind: "unsure"; text: string }
 
 /** What the answer buttons hold: the picked answer's position and the card hash it was
@@ -621,7 +622,10 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
       return err.state === "login_stale"
         ? { kind: "refused", login: err.login,
             text: "Your login is older than 10 minutes: log in again to answer." }
-        : { kind: "refused", login: null, text: REFUSED[err.state] ?? `Not sent (${err.state}).` }
+        // #1088: no stale gate, but the way to a fresh login, for a trust that came only just now
+        : err.state === "no_right" && err.login
+          ? { kind: "refused", login: null, again: err.login, text: REFUSED.no_right }
+          : { kind: "refused", login: null, text: REFUSED[err.state] ?? `Not sent (${err.state}).` }
     }
     if (err instanceof SignedOutError) {
       return { kind: "refused", login: null,
@@ -739,9 +743,17 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
           Sent {as}. The agent has not shown it yet; its server decides whether it counts.</p>}
         {outcome?.kind === "unsure" && <p className="small asks__why">{outcome.text}</p>}
       </div>
-      {outcome?.kind === "refused" && <p className="small asks__why" role="alert">
-        {outcome.text}{outcome.login && <> <a className="link" href={loginHref(outcome.login)}>Log in again</a></>}</p>}
+      {outcome?.kind === "refused" && <RefusedLine text={outcome.text} login={outcome.login ?? outcome.again ?? null} />}
     </>
+  )
+}
+
+/** A refusal in words, with the way to a fresh login where one may help: a stale login, or
+ * (#1088) a trust the agent gave only after this login's credential. */
+function RefusedLine({ text, login }: { text: string; login: string | null }) {
+  return (
+    <p className="small asks__why" role="alert">
+      {text}{login && <> <a className="link" href={loginHref(login)}>Log in again</a></>}</p>
   )
 }
 

@@ -429,7 +429,8 @@ class Console:
         The same answer again within a minute returns the first result and publishes
         nothing. 200 `confirmed` when the agent's ask record shows it within 5 s, else 202
         `sent`: whether it approves is the asking agent's server's decision, never the
-        console's. A publish NATS refuses is never `sent`: 403 `login_stale`, or 503 when the
+        console's. A publish NATS refuses is never `sent`: 403 `login_stale` once the login's
+        window ended, 403 `no_right` within it (#1088, `_answer_not_sent`), or 503 when the
         refusal cannot be told apart. One INFO line names home, ask, choice and anchor; never the card, a
         token, a cookie or a key."""
         if not self._same_origin(headers):
@@ -470,7 +471,7 @@ class Console:
             slot.cancel()
             raise
         if sent in ("unavailable", "refused"):
-            return self._answer_not_sent(who, req, slot, sent)
+            return self._answer_not_sent(who, req, slot, sent, operator.auth_time, view)
         log.info("console answer: home %s ask %s choice %s by %s: %s", req.home, req.ask,
                  req.choice, view.anchor(), sent)
         result = answers.Result(200 if sent == "confirmed" else 202, {"state": sent})
@@ -568,12 +569,23 @@ class Console:
         return operator
 
     def _answer_not_sent(self, who: str, req: answers.Request,
-                         slot: "asyncio.Future[answers.Result]", sent: str) -> httpd.Response:
-        """Nothing reached the agent: never 202 `sent` (#628). NATS refused the publish (the
-        credential has no answer right there: a stale login) is 403 `login_stale` with the
-        path of a fresh login; no connection, or a refusal that cannot be told apart, 503.
-        The next try is no repeat of this one."""
+                         slot: "asyncio.Future[answers.Result]", sent: str,
+                         auth_time: float = 0.0, view: View | None = None) -> httpd.Response:
+        """Nothing reached the agent: never 202 `sent` (#628). NATS refused the publish: past
+        the login's window (the Keycloak login, `auth_time`, older than 10 minutes, or the
+        own record's `answer_until` passed) 403 `login_stale` with the path of a fresh login;
+        within it 403 `no_right` (#1088): the credential has no answer right in that home (a
+        halted or retired home, an ask outside the agent's attested home: answer in the
+        chat), or the agent trusted the person only after this credential was issued, which
+        a fresh login settles, so the path of one comes along, but no stale gate. No
+        connection, or a refusal that cannot be told apart, 503. The next try is no repeat."""
         self.answer_bounds.forget(who, req)
+        stale = not answers.login_fresh(auth_time) or view is None or not view.answer_right()
+        if sent == "refused" and not stale:
+            log.warning("console answer: NATS refused the answer in home %s within the login's"
+                        " window: no answer right there", req.home)
+            slot.set_result(answers.Result(403, {"state": "no_right", "login": FRESH_LOGIN}))
+            return self._answer_refused("no_right", 403, {"login": FRESH_LOGIN})
         if sent == "refused":
             slot.set_result(answers.Result(403, {"state": "login_stale", "login": FRESH_LOGIN}))
             return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})

@@ -263,6 +263,8 @@ def test_an_ask_outside_the_agents_attested_home_is_answered_in_the_chat() -> No
     the route finds no target, so nothing is published."""
     lobby_ask = go_ask(mm="n1:agents:2105")
     f, feed = fleet_of()
+    # as in the lab: A is a member of the lobby beside its home, and asks there (#1088)
+    feed(f"presence.member.agents.{A}", b'{"v": 1}')
     feed(f"presence.ask.agents.{A}", encode_ask_record([lobby_ask], int(NOW), home="agents"))
     rows = {r["id"]: r for r in f.asks("dion")}
     card = rows["n1:agents:2105"]["card"]
@@ -512,9 +514,11 @@ async def test_a_credential_without_the_right_is_refused_before_the_publish(cons
 
 
 async def test_a_publish_nats_refuses_is_never_sent(console, monkeypatch) -> None:
-    """#628: the publish went out, but NATS refused it (the credential has no right in that
-    home): 403 `login_stale`, never 202 `sent`, and the next try, after a fresh login, is
-    no repeat of it."""
+    """#628, #1088: the publish went out, but NATS refused it: never 202 `sent`. Within the
+    login's window the credential has no answer right in that home (a halted home, an ask
+    outside the agent's attested home): 403 `no_right`, no login link, since a fresh login
+    would not help. A window that ended meanwhile: 403 `login_stale` with the fresh login's
+    path. The next try is no repeat of either."""
     f, _feed = fleet_of()
     view, reader = view_of(f)
     monkeypatch.setattr(console, "_view", lambda token: view)
@@ -523,10 +527,21 @@ async def test_a_publish_nats_refuses_is_never_sent(console, monkeypatch) -> Non
     reader.refused = True
     assert await view.answer_ask(req(), (A, go_ask()), "dion", wait=0.05) == "refused"
     status, doc = await post(console, body_of())
+    assert (status, doc) == (403, {"state": "no_right", "login": "/login?fresh=1"})
+    # the window ends between the route's first check and the refusal
+    fresh = iter((True, False))
+    monkeypatch.setattr(answers, "login_fresh", lambda *_a, **_k: next(fresh))
+    status, doc = await post(console, body_of())
     assert (status, doc) == (403, {"state": "login_stale", "login": "/login?fresh=1"})
+    monkeypatch.undo()
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(answers, "CONFIRM_WAIT_SEC", 0.05)
+    monkeypatch.setattr(answers, "PER_ASK_SEC", 0.0)
     reader.refused = False
     assert (await post(console, body_of()))[0] == 202 and len(reader.sent) == 1
-    assert 'choirbus_console_answers_refused_total{reason="login_stale"} 1' in console.telemetry.render()
+    rendered = console.telemetry.render()
+    assert 'choirbus_console_answers_refused_total{reason="no_right"} 1' in rendered
+    assert 'choirbus_console_answers_refused_total{reason="login_stale"} 1' in rendered
 
 
 def test_the_window_is_the_login_services() -> None:
