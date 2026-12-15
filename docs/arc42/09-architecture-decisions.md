@@ -12209,8 +12209,12 @@ the console; it waits for the owner's acceptance, and nothing is built before it
    `CB_AUTH_PERSON_MAX_LOGINS`), made by a member path of their own, not by `EnsurePerson` as it
    stands (it always makes the stats consumer, which has no filter):
    - `presence`: her login's own record; `<presence>.<her token>.*` (her agents); for each agent
-     of her homes `<presence>.*.<agent>` (its presence, three tokens only) and
-     `<presence>.attest.<agent>.v1`; and for each of her homes `<presence>.member.<home>.*`,
+     of her homes that is not hers (its trust-index owner is not her anchor: NATS refuses a
+     consumer whose filters overlap, and her own agents are matched by her token already)
+     `<presence>.*.<agent>` (its presence: every other record under `<presence>` has four
+     tokens or more, the last token of a three-token subject is the publisher's own name by its
+     publish right, and the name is a hash per identity, #274, so another owner cannot take it);
+     and `<presence>.attest.<agent>.v1` for every agent of her homes and her own; and for each of her homes `<presence>.member.<home>.*`,
      `<presence>.crown.<home>.*`, `<presence>.ask.<home>.*`. **No** `<presence>.*.*` and **no**
      `<presence>.attest.*.v1`.
    - `askcards`: her homes.
@@ -12285,7 +12289,8 @@ the console; it waits for the owner's acceptance, and nothing is built before it
    scan by home), the member's consumers and their filters, tests per filter and negative ones
    (another owner's agent outside her homes, a public channel, a guest channel of her agent,
    an attestation outside the sphere, a stats line, a home she left, a halted home, an empty
-   sphere).
+   sphere), and one that makes a member's consumers on a real NATS server with her own agent in
+   her home (no overlapping filters).
 2. [The rights matrix](08-crosscutting-concepts.md#rights-matrix): a column for the member's
    reader and the rows it reads, in the same PR.
 3. The console's server: the kind on connect, the member scope of `PersonReader`, the gate of
