@@ -3512,8 +3512,7 @@ class NatsBus:
         return att.home
 
     async def _on_trust_msg(self, msg: Any) -> None:
-        """A person's signed object from the carrier (`<trust>.<home>.<anchor>` or
-        `<trust>.in.<home>.<anchor>`): kept as a file for `choirbus-trust receive --inbox` and
+        """A person's signed object from the carrier (`<trust>.<home>.<anchor>`): kept as a file for `choirbus-trust receive --inbox` and
         judged nowhere here (trustinbox). A message that is not the TRUST consumer's is dropped."""
         if parse_ack(msg.reply, TRUST_STREAM, f"{self.name}_trust") is None:
             log.warning("nats bus: dropped a trust object without this consumer's JetStream metadata")

@@ -106,11 +106,11 @@ API_HEADERS = (("Cache-Control", "no-store"),
 STATIC_HEADERS = (("X-Content-Type-Options", "nosniff"),
                   ("Referrer-Policy", "same-origin"),
                   ("Content-Security-Policy",
-                   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval';"
+                   "default-src 'self'; script-src 'self';"
                    " img-src 'self' data:; font-src 'self' data:; base-uri 'none';"
                    " frame-ancestors 'none'"))
-# `wasm-unsafe-eval` is for the one WebAssembly module of the Manage page (Argon2id, hash-wasm):
-# it compiles that module and allows no eval and no inline or foreign script (RT-6.52)
+# No `wasm-unsafe-eval` since 0.123.0: the one WebAssembly module of the Manage page (Argon2id
+# for an invitation's code key) left with the invitation of other persons (RT-6.52)
 # #182: Vite's hashed files never change under their name; the rest
 # (index.html, the fallback, the favicon) is revalidated on each load
 CACHE_HASHED = (("Cache-Control", "public, max-age=31536000, immutable"),)
@@ -474,8 +474,8 @@ class Console:
     async def _outsider_access(self, headers: dict[str, str], view: View,
                                req: trustsend.Request) -> str | httpd.Response:
         """A person outside the operators group has no reader: their send is one connection of its own
-        with the login's access token (RT-6.52 step 10a), and only for a home the login service lists
-        for them. The access token, or the refusal: 403 `refused` for a home not listed (no connection
+        with the login's access token (RT-6.52 step 10a: how such a person pins their own key), and
+        only for a home the login service lists for them. The access token, or the refusal: 403 `refused` for a home not listed (no connection
         is made, so the login service is not asked to refuse, and charge, the console's address), 503
         when the login service did not answer (its silence is no "no right")."""
         got = await self._as_person(headers)
@@ -492,8 +492,8 @@ class Console:
                           headers: dict[str, str]) -> httpd.Response:
         """`POST /v1/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's signed
         object, published as it came under that person's own NATS credential on
-        `<trust>.<home>.<anchor>` (`side` owner) or `<trust>.in.<home>.<anchor>` (`side` in).
-        The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
+        `<trust>.<home>.<anchor>`: the person's own key at the hosts of their agents in that home
+        (the first one, another device, a lost one). The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
         400), an envelope of at most 8 KiB (413, nothing published), a Keycloak login of at
         most 10 minutes (403 `login_stale`, with the path of a fresh login: the carrier right
         lasts that long), twelve sends a minute per person (429). The anchor is the login's
@@ -505,7 +505,7 @@ class Console:
         cannot be told apart 503. A person outside the operators group has no reader: their send
         is one connection of its own with the login's access token (the login service's send-only
         credential, `SendOnly.send`), under the anchor the login service's `GET /v1/homes` answered;
-        none known is 503. One INFO line names home, side and anchor; never the envelope."""
+        none known is 503. One INFO line names home and anchor; never the envelope."""
         if not self._same_origin(headers):
             return self._trust_refused("cross_site", 403)
         person = self._operator(headers)
@@ -544,7 +544,7 @@ class Console:
             return self._trust_refused("refused", 403)
         if sent != "sent":
             return self._trust_refused("unavailable", 503)
-        log.info("console trust: home %s side %s by %s: sent", req.home, req.side, view.anchor())
+        log.info("console trust: home %s by %s: sent", req.home, view.anchor())
         return httpd.Response.json({"sent": True}, status=200, headers=API_HEADERS)
 
     def _answerer(self, headers: dict[str, str]) -> auth.Operator | httpd.Response:
@@ -668,14 +668,15 @@ class Console:
         view.sender_homes = (names("owned"), names("member"))
 
     async def _may_send_home(self, view: View, access: str, req: trustsend.Request) -> bool:
-        """Only for a home the login service lists as the person's own (side `owner`) or as theirs or one they
-        belong to (side `in`): any other is refused before a connection is made (the review of #985 and
-        #987). The list is read again, at most once in DIRECTORY_EVERY_SEC, before a home is called unknown."""
+        """Only for a home the login service lists as the person's own or as one they belong to (their
+        agents may run in either): any other is refused before a connection is made (the review of #985
+        and #987). It is a coarse filter of the console's; the login service grants the subject only for
+        a home of the person's own agents. The list is read again, at most once in DIRECTORY_EVERY_SEC, before a home is called unknown."""
         def listed() -> bool:
             if view.sender_homes is None:
                 return False
             owned, member = view.sender_homes
-            return req.home in owned if req.side == "owner" else req.home in owned or req.home in member
+            return req.home in owned or req.home in member
 
         if listed():
             return True
@@ -1408,7 +1409,7 @@ class Console:
         connects as this person with a key pair made for this login. A person
         outside the operators group gets no reader (the login service issues the
         reading credential of the console's path only with the group, RT-6.43) but
-        a `SendOnly` key: their trust objects go over the send-only credential, one
+        a `SendOnly` key: the objects of their own key go over the send-only credential, one
         connection a send (RT-6.52 step 10a)."""
         s = self.settings
         view = View(s.presence_subject, s.stats_subject,

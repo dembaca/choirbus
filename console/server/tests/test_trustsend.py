@@ -19,7 +19,7 @@ ENVELOPE = '{"exp":1800000600,"iat":1800000000,"kind":"owner-key"}'
 
 
 def body(**over: Any) -> dict[str, Any]:
-    return {"home": "dev", "side": "owner", "envelope": ENVELOPE, **over}
+    return {"home": "dev", "envelope": ENVELOPE, **over}
 
 
 def decode(doc: Any) -> trustsend.Request:
@@ -30,15 +30,17 @@ def decode(doc: Any) -> trustsend.Request:
 
 def test_the_request_is_strict() -> None:
     r = decode(body())
-    assert (r.home, r.side, r.envelope) == ("dev", "owner", ENVELOPE.encode())
-    assert decode(body(side="in")).side == "in"
-    for bad in (b"[]", b"{", b'{"home":"dev","home":"x","side":"in","envelope":"x"}',
-                json.dumps({"home": "dev", "side": "owner"}).encode(),
+    assert (r.home, r.envelope) == ("dev", ENVELOPE.encode())
+    assert not hasattr(r, "side")
+    for bad in (b"[]", b"{", b'{"home":"dev","home":"x","envelope":"x"}',
+                json.dumps({"home": "dev"}).encode(),
                 json.dumps({**body(), "extra": 1}).encode(),
+                # the side of 0.120.0 to 0.122.0 (an invited person's `in`, the owner's `owner`) is no key
+                json.dumps(body(side="in")).encode(), json.dumps(body(side="owner")).encode(),
                 json.dumps(body(home="Dev")).encode(), json.dumps(body(home="a.b")).encode(),
                 json.dumps(body(home="")).encode(), json.dumps(body(home=1)).encode(),
-                json.dumps(body(side="both")).encode(), json.dumps(body(envelope="")).encode(),
-                json.dumps(body(envelope=1)).encode(), b'{"home":"dev","side":"in","envelope":"\\ud800"}'):
+                json.dumps(body(envelope="")).encode(),
+                json.dumps(body(envelope=1)).encode(), b'{"home":"dev","envelope":"\\ud800"}'):
         with pytest.raises(trustsend.BadRequest):
             trustsend.decode_request(bad)
 
@@ -54,9 +56,10 @@ def test_the_envelope_is_at_most_8_kib_of_utf_8() -> None:
         trustsend.decode_request(b" " * (trustsend.REQUEST_MAX + 1))
 
 
-def test_the_subject_is_the_trust_prefix_the_side_the_home_and_the_logins_anchor() -> None:
+def test_the_subject_is_the_trust_prefix_the_home_and_the_logins_anchor() -> None:
     assert trustsend.subject("trust", decode(body()), "hu-dion") == "trust.dev.hu-dion"
-    assert trustsend.subject("trust", decode(body(side="in")), "hu-dion") == "trust.in.dev.hu-dion"
+    # a home may be called `in`: its subject has three tokens, never an invited person's four of old
+    assert trustsend.subject("trust", decode(body(home="in")), "hu-dion") == "trust.in.hu-dion"
     assert trustsend.subject("lab", decode(body()), "x") == "lab.dev.x"
 
 
@@ -161,12 +164,12 @@ async def test_the_route_publishes_the_envelope_as_it_came_and_says_only_sent(
         console, monkeypatch, caplog) -> None:
     _view, reader = wired(console, monkeypatch)
     caplog.set_level("INFO")
-    status, doc = await post(console, body(side="in"))
+    status, doc = await post(console, body())
     assert (status, doc) == (200, {"sent": True})
     (req,) = reader.sent
-    assert (req.home, req.side, req.envelope) == ("dev", "in", ENVELOPE.encode())
+    assert (req.home, req.envelope) == ("dev", ENVELOPE.encode())
     text = "\n".join(r.getMessage() for r in caplog.records)
-    assert "home dev side in by hu-dion: sent" in text and "owner-key" not in text
+    assert "home dev by hu-dion: sent" in text and "owner-key" not in text
 
 
 async def test_a_refusal_by_nats_is_refused_or_login_stale_and_no_connection_503_never_sent(
@@ -233,9 +236,11 @@ async def test_a_person_outside_the_operators_sends_with_their_own_connection_an
     """RT-6.52 step 10a: no 403 `not_operator` any more; the login's access token and the anchor of
     the login service's own answer go to the sender, never the browser's."""
     _view, sender = outsider(console, monkeypatch)
-    assert await post(console, body(side="in")) == (200, {"sent": True})
+    assert await post(console, body()) == (200, {"sent": True})
     ((access, req, anchor),) = sender.calls
-    assert (access, req.home, req.side, anchor) == ("access-1", "dev", "in", "hu-dion")
+    assert (access, req.home, anchor) == ("access-1", "dev", "hu-dion")
+    assert (await post(console, body(side="in")))[0] == 400     # an invited person's side: no such body
+    assert len(sender.calls) == 1
     sender.out = "refused"
     assert await post(console, body()) == (403, {"state": "refused"})
     sender.out = "unavailable"
@@ -305,12 +310,13 @@ async def test_a_send_for_a_home_not_listed_is_refused_before_any_connection(con
 
     console.directory = Directory()
     assert await post(console, body(home="other")) == (403, {"state": "refused"})
-    assert await post(console, body(home="web", side="owner")) == (403, {"state": "refused"})   # member, not owner
     assert sender.calls == [] and asked == []                                  # read a moment ago: not again
-    assert (await post(console, body(home="web", side="in")))[0] == 200        # a member home, the `in` side
-    assert (await post(console, body(home="dev", side="owner")))[0] == 200
+    # a home they belong to: their agents may run there, and the login service grants the subject
+    # only if one does (this list is the console's coarse filter, not the right)
+    assert (await post(console, body(home="web")))[0] == 200
+    assert (await post(console, body(home="dev")))[0] == 200
     view.directory_read_at = time.monotonic() - 61
-    assert (await post(console, body(home="new", side="in")))[0] == 200        # joined since: read again
+    assert (await post(console, body(home="new")))[0] == 200                   # joined since: read again
     assert asked == ["access-1"] and len(sender.calls) == 3
     assert await post(console, body(home="other")) == (403, {"state": "refused"})
     assert asked == ["access-1"]                                               # once a minute, not on each try
@@ -322,7 +328,7 @@ async def test_a_send_for_a_home_not_listed_is_refused_before_any_connection(con
 
     console.directory = Down()
     view.directory_read_at = time.monotonic() - 61
-    assert await post(console, body(home="dev", side="owner")) == (503, {"state": "unavailable"})  # silence, not "no right"
+    assert await post(console, body(home="dev")) == (503, {"state": "unavailable"})  # silence, not "no right"
     assert view.sender_homes is None and len(sender.calls) == 3
 
 
@@ -369,11 +375,11 @@ def sender_with(outcomes: list[Any]) -> tuple[Any, list[Conn], list[str]]:
 
 async def test_a_send_connects_publishes_flushes_and_closes() -> None:
     s, conns, tokens = sender_with([Conn(), Conn()])
-    req = decode(body(side="in"))
+    req = decode(body())
     assert await s.send("tok-a", req, "first~last") == "sent"
     assert await s.send("tok-b", req, "first~last") == "sent"
     assert tokens == ["tok-a", "tok-b"]                      # the login's own token, a connection each
-    assert [c.published for c in conns] == [[("trust.in.dev.first~last", ENVELOPE.encode())]] * 2
+    assert [c.published for c in conns] == [[("trust.dev.first~last", ENVELOPE.encode())]] * 2
     assert all(c.is_closed for c in conns)
 
 

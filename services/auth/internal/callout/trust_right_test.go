@@ -1,8 +1,9 @@
 package callout
 
 // The right to publish trust objects (ADR-024, RT-6.52): a person's console login publishes
-// <trust>.<home>.<own anchor> in the homes of its own agents and <trust>.in.<home>.<own anchor>
-// in the homes its directory record names it a member of, only from a fresh login, nowhere else;
+// <trust>.<home>.<own anchor> in the homes of its own agents, only from a fresh login, nowhere
+// else: not in a home it is only a member of, and never on <trust>.in.<home>.* (an invited
+// person's subject to 0.122.0, in no credential since 0.123.0);
 // no agent, no administrator's login and not the bridge publishes there. Through the real server.
 
 import (
@@ -59,19 +60,20 @@ func (c *cl) publishedTrust(t *testing.T, a *agent, subject string) bool {
 	return true
 }
 
-func TestAPersonPublishesTrustObjectsOnlyInTheirOwnHomesAndMemberHomes(t *testing.T) {
+func TestAPersonPublishesTrustObjectsOnlyInTheHomesOfTheirOwnAgents(t *testing.T) {
 	c, _ := trustLab(t)
 	key := newHost()
 	a, err := c.operator(c.consoleToken("ann", nil), key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"trust.annhome.ann~k", "trust.in.memberhome.ann~k"} {
+	for _, s := range []string{"trust.annhome.ann~k"} {
 		if !c.publishedTrust(t, a, s) {
 			t.Fatalf("publish %s was refused", s)
 		}
 	}
 	for _, s := range []string{
+		"trust.in.memberhome.ann~k", // a member's subject: gone with the invitation of other persons
 		"trust.annhome.bob~k",       // another's anchor
 		"trust.in.memberhome.bob~k", // another's anchor
 		"trust.bobhome.ann~k",       // a home that is another owner's: no owner right
@@ -93,12 +95,15 @@ func TestAPersonPublishesTrustObjectsOnlyInTheirOwnHomesAndMemberHomes(t *testin
 		}
 	}
 	uc := c.personClaims(t, key)
-	for _, want := range []string{"trust.annhome.ann~k", "trust.in.memberhome.ann~k"} {
+	for _, want := range []string{"trust.annhome.ann~k"} {
 		if !slices.Contains(uc.Permissions.Pub.Allow, want) {
 			t.Errorf("credential lacks %s: %v", want, uc.Permissions.Pub.Allow)
 		}
 	}
 	for _, s := range uc.Permissions.Pub.Allow {
+		if strings.Contains(s, ".in.") {
+			t.Errorf("a member's trust subject %q", s)
+		}
 		if strings.Contains(s, "*") || strings.Contains(s, ">") {
 			t.Errorf("a wildcard right %q", s)
 		}

@@ -6,8 +6,9 @@
 //
 // What the console signs is the host's to judge; this module is for the console to build the
 // bytes a person signs (`encode`), to refuse what it would never send (`parse`), and to check
-// what it is shown (a code key, a MAC, an assertion) before it publishes anything.
-import { argon2id } from "hash-wasm"
+// what it is shown (a MAC, an assertion) before it publishes anything. Three kinds, all for the
+// person's own key: the kinds that invited other persons left with 0.123.0, and with them the
+// code key and its WebAssembly module (Argon2id).
 
 export const V = 1
 export const INT_MAX = Number.MAX_SAFE_INTEGER // 2^53 - 1, as the Python reader's
@@ -17,23 +18,15 @@ export const MAX_OBJECT_BYTES = 8 * 1024
 export const ALGS = ["ES256", "EdDSA", "RS256"] as const
 export type Alg = (typeof ALGS)[number]
 export const CLASSES = ["approach", "effect", "host"] as const
-export const KINDS = ["owner-key", "invitation", "acceptance", "key-added", "key-removed",
-  "renewal", "removal", "withdrawal"] as const
+export const KINDS = ["owner-key", "key-added", "key-removed"] as const
 export type Kind = (typeof KINDS)[number]
 
-// Longest lives, in seconds (ADR-024 points 3 to 6).
+// Longest lives, in seconds (ADR-024 points 3, 5 and 6).
 export const OWNER_KEY_LIFE = 10 * 60
-export const INVITATION_LIFE = 7 * 24 * 3600
 export const KEY_ADDED_LIFE = 7 * 24 * 3600
 export const TERM_MAX = 90 * 24 * 3600
 
-// The code key's derivation: the constants of the vectors, as the host's.
-export const CODE_LEN = 26
-export const OWNER_CODE_LEN = 16
-export const SALT_LEN = 16
-export const ARGON2_ITERATIONS = 3
-export const ARGON2_MEMORY_KIB = 65536
-export const ARGON2_LANES = 1
+export const OWNER_CODE_LEN = 16 // characters of base32: 80 bits (ADR-024 point 3)
 
 /** An object or a signature that is refused. `rule` is the short word of the vectors. */
 export class SignedObjectError extends Error {
@@ -158,7 +151,7 @@ export function canonical(obj: unknown): Bytes {
   return bytesOf(write(plain(obj)))
 }
 
-/** The digest of an object's canonical bytes as an invitation names it: SHA-256, 64 lower-case
+/** The digest of an object's canonical bytes (the vectors name it): SHA-256, 64 lower-case
  * hex characters. */
 export async function digest(raw: Bytes): Promise<string> {
   return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", raw)))
@@ -312,24 +305,8 @@ const isBytes = (n?: number, maxlen = 1024, minlen = 1): Check => (v) => {
   }
 }
 
-const isBytesOrEmpty = (maxlen = 1024): Check => (v) => {
-  if (v !== "") isBytes(undefined, maxlen)(v)
-}
-
-const isHex64: Check = (v) => {
-  if (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v)) {
-    throw bad("a SHA-256 digest in 64 lower-case hex characters is needed")
-  }
-}
-
 const isEnum = (...values: string[]): Check => (v) => {
   if (typeof v !== "string" || !values.includes(v)) throw bad(`one of ${values.join(", ")} is needed`)
-}
-
-const isList = (item: Check, lo: number, hi: number): Check => (v) => {
-  if (!Array.isArray(v) || v.length < lo || v.length > hi) throw bad(`a list of ${lo} to ${hi} entries is needed`)
-  v.forEach(item)
-  if (new Set(v.map((x) => write(plain(x)))).size !== v.length) throw bad("an entry twice")
 }
 
 type Schema = Record<string, Check>
@@ -353,29 +330,17 @@ const NAME = isStr(128)
 const KEY = isObj({ cred: isBytes(undefined, 1024), pub: isBytes(undefined, 1024),
   alg: isEnum(...ALGS), label: isStr(64) })
 const TIMES: Schema = { iat: isInt(), exp: isInt(), nonce: isBytes(16) }
-const CLASS_LIST = isList(isEnum(...CLASSES), 1, 3)
 const SIGNER_KEY = isBytes(undefined, 1024)
 
 export const SCHEMAS: Record<Kind, Schema> = {
   "owner-key": { anchor: ANCHOR, host: NAME, key: KEY, rp: isStr(253), origin: isStr(256), ...TIMES },
-  invitation: { signer: ANCHOR, signer_key: SIGNER_KEY, person: ANCHOR, agents: isList(NAME, 0, 32),
-    homes: isList(NAME, 0, 32), classes: CLASS_LIST, until: isInt(), salt: isBytes(SALT_LEN),
-    code_key: isBytes(32), class: isEnum("host"), action: isEnum("trust"), ...TIMES },
-  acceptance: { invitation: isHex64, signer: ANCHOR, key: KEY, ...TIMES },
   "key-added": { signer: ANCHOR, signer_key: SIGNER_KEY, key: KEY, ...TIMES },
   "key-removed": { signer: ANCHOR, signer_key: SIGNER_KEY, target: isBytes(undefined, 1024), ...TIMES },
-  renewal: { signer: ANCHOR, signer_key: SIGNER_KEY, persons: isList(ANCHOR, 1, 64), until: isInt(),
-    class: isEnum("host"), action: isEnum("trust"), ...TIMES },
-  removal: { signer: ANCHOR, signer_key: SIGNER_KEY, person: ANCHOR, target: isBytesOrEmpty(),
-    class: isEnum("host"), action: isEnum("trust"), ...TIMES },
-  withdrawal: { signer: ANCHOR, signer_key: SIGNER_KEY, ...TIMES },
 }
 
-/** The longest life of each kind's `exp` after its `iat` (points 3 to 7). */
+/** The longest life of each kind's `exp` after its `iat` (points 3 and 5). */
 export const LIFE: Record<Kind, number> = {
-  "owner-key": OWNER_KEY_LIFE, invitation: INVITATION_LIFE, acceptance: INVITATION_LIFE,
-  "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE, renewal: KEY_ADDED_LIFE,
-  removal: KEY_ADDED_LIFE, withdrawal: KEY_ADDED_LIFE,
+  "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
 }
 
 export type SignedObject = { v: 1; kind: Kind; iat: number; exp: number; nonce: string } & Record<string, Json>
@@ -394,15 +359,6 @@ export function checkObject(obj: unknown): Kind {
   const exp = o.exp as number
   if (exp <= iat || exp - iat > LIFE[kind as Kind]) {
     throw new SignedObjectError("life", "exp must be after iat and within the kind's longest life")
-  }
-  if (kind === "invitation") {
-    if ((o.agents as unknown[]).length === 0 && (o.homes as unknown[]).length === 0) {
-      throw bad("an invitation names an agent or a home")
-    }
-    const until = o.until as number
-    if (!(iat < until && until <= iat + TERM_MAX)) {
-      throw new SignedObjectError("term", "until must be after iat and at most 90 days after it")
-    }
   }
   return kind as Kind
 }
@@ -441,7 +397,7 @@ export function checkWindow(obj: { kind: Kind; iat: number; exp: number }, now: 
   if (obj.exp > now + LIFE[obj.kind] + skew) throw new SignedObjectError("life", "valid longer than this kind may be")
 }
 
-// --- the code, its key and the owner-key's MAC -------------------------------------------
+// --- the code and the owner-key's MAC ----------------------------------------------------
 
 /** A code as the person typed it: spaces and hyphens dropped, upper case. */
 export function normaliseCode(code: string, length: number): string {
@@ -450,58 +406,6 @@ export function normaliseCode(code: string, length: number): string {
     throw new SignedObjectError("code", `${length} characters of A-Z and 2-7 are needed`)
   }
   return text
-}
-
-// PKCS#8 of an Ed25519 key is this prefix and the 32-byte seed: WebCrypto derives the public
-// half from nothing else.
-const ED25519_PKCS8 = Uint8Array.from([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b,
-  0x65, 0x70, 0x04, 0x22, 0x04, 0x20])
-
-/** (seed, public key) of the code key of an invitation (ADR-024 point 4): Argon2id over the
- * code and the salt, 32 bytes, as the seed of an Ed25519 key. */
-export async function deriveCodeKey(code: string, salt: Bytes): Promise<{ seed: Bytes; pub: Bytes }> {
-  const text = normaliseCode(code, CODE_LEN)
-  if (salt.length !== SALT_LEN) throw new SignedObjectError("salt", `${SALT_LEN} bytes are needed`)
-  const seed = await argon2id({ password: text, salt, parallelism: ARGON2_LANES, iterations: ARGON2_ITERATIONS,
-    memorySize: ARGON2_MEMORY_KIB, hashLength: 32, outputType: "binary" })
-  const pkcs8 = new Uint8Array(ED25519_PKCS8.length + 32)
-  pkcs8.set(ED25519_PKCS8)
-  pkcs8.set(seed, ED25519_PKCS8.length)
-  let jwk: JsonWebKey
-  try {
-    const key = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, true, ["sign"])
-    jwk = await crypto.subtle.exportKey("jwk", key)
-  } catch {
-    throw new SignedObjectError("unsupported", "this browser has no Ed25519")
-  }
-  if (typeof jwk.x !== "string") throw new SignedObjectError("key", "no public half")
-  return { seed: new Uint8Array(seed), pub: unb64u(jwk.x) }
-}
-
-/** The code key's signature over an acceptance's bytes (point 4.2): what the person who knows the
- * code makes, from the seed `deriveCodeKey` gives. */
-export async function signEd25519(seed: Bytes, message: Bytes): Promise<Bytes> {
-  const pkcs8 = new Uint8Array(ED25519_PKCS8.length + seed.length)
-  pkcs8.set(ED25519_PKCS8)
-  pkcs8.set(seed, ED25519_PKCS8.length)
-  try {
-    const key = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, ["sign"])
-    return new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key, message))
-  } catch {
-    throw new SignedObjectError("unsupported", "this browser has no Ed25519")
-  }
-}
-
-/** The code key's signature over an acceptance's bytes (point 4.2). */
-export async function verifyEd25519(pub: Bytes, message: Bytes, signature: Bytes): Promise<void> {
-  let ok = false
-  try {
-    const key = await crypto.subtle.importKey("raw", pub, { name: "Ed25519" }, false, ["verify"])
-    ok = await crypto.subtle.verify({ name: "Ed25519" }, key, signature, message)
-  } catch {
-    ok = false
-  }
-  if (!ok) throw new SignedObjectError("signature", "the code key's signature does not verify")
 }
 
 /** HMAC-SHA-256 over the canonical bytes of an `owner-key`, keyed by the one-time code. */

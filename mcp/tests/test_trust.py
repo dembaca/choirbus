@@ -13,7 +13,8 @@ import pytest
 from test_planb_piece4 import ALICE, HUMAN, _attest, _world
 
 from choirbus import asks, joinfile, server, signedobj, trust, trustcmd
-from choirbus.nats_port import person_id
+from choirbus.nats_port import NatsPort, person_id
+from choirbus.natsbus import Attestation
 
 NOW = 1_800_000_000
 
@@ -23,8 +24,9 @@ def _key(cred: str, label: str = "Laptop") -> dict[str, str]:
 
 
 def _pin(anchor: str = "u2", name: str = "bob", *, keys: list[dict[str, str]] | None = None, **kw: Any) -> dict[str, Any]:
-    return {"anchor": anchor, "name": name, "owner": False, "keys": keys if keys is not None else [_key("cred-" + anchor)],
-            "classes": ["approach"], "agents": [], "homes": ["home"], "until": NOW + 86400 * 30,
+    """The owner's pin as the file holds it; `owner=False` makes a pin of an invited person, as 0.122.0 wrote one."""
+    return {"anchor": anchor, "name": name, "owner": True, "keys": keys if keys is not None else [_key("cred-" + anchor)],
+            "classes": ["approach", "effect", "host"], "agents": [], "homes": [], "until": NOW + 86400 * 30,
             "confirmed": NOW, "invitation": "", **kw}
 
 
@@ -60,14 +62,15 @@ def test_a_host_without_the_file_or_the_mark_pins_nothing(folder: Path) -> None:
     assert trust.note() == "" and trust.info() == {"pinned": False, "warning": trust.UNPINNED_WARNING}
 
 
-def test_the_pins_are_the_live_pins_of_the_file(folder: Path) -> None:
-    _write(folder, _file([_pin("u2", "bob"), _pin("u3", "cy", until=NOW - 1)]))
+def test_the_pin_is_the_live_pin_of_the_file(folder: Path) -> None:
+    _write(folder, _file([_pin("u2", "bob")]))
     st = trust.load()
-    assert st.pinned and not st.problem and [p.anchor for p in st.pins] == ["u2", "u3"]
-    assert st.trusted(NOW) == {"u2": "bob"}  # a pin past its term trusts nobody (point 6)
+    assert st.pinned and not st.problem and [p.anchor for p in st.pins] == ["u2"] and st.ignored == 0
+    assert st.trusted(NOW) == {"u2": "bob"} and st.trusted(NOW + 86400 * 31) == {}  # a pin past its term trusts nobody (point 6)
     assert trust.pinned()
     shown = trust.info(NOW)
-    assert shown["pins"][1]["ended"] is True and shown["pins"][0]["keys"] == ["Laptop"]
+    assert shown["pins"][0]["ended"] is False and shown["pins"][0]["owner"] is True and shown["pins"][0]["keys"] == ["Laptop"]
+    assert trust.info(NOW + 86400 * 31)["pins"][0]["ended"] is True and "ignored" not in shown
     assert "pub" not in json.dumps(shown) and "cred" not in json.dumps(shown)
 
 
@@ -84,7 +87,7 @@ def test_the_mark_alone_leaves_nobody_trusted_never_back_to_names(folder: Path) 
 
 
 def _two_people_one_key() -> bytes:
-    return _file([_pin("u2", keys=[_key("same")]), _pin("u3", keys=[_key("same")])])
+    return _file([_pin("u2", keys=[_key("same")]), _pin("u3", keys=[_key("same")], owner=False)])
 
 
 @pytest.mark.parametrize("why, body", [
@@ -98,10 +101,11 @@ def _two_people_one_key() -> bytes:
     ("a pin with an extra key", _file([_pin(extra="x")])),
     ("a pin without keys", _file([_pin(keys=[])])),
     ("a ninth key", _file([_pin(keys=[_key(f"c{i}") for i in range(9)])])),
-    ("a person twice", _file([_pin("u2"), _pin("u2", keys=[_key("other")])])),
+    ("a person twice", _file([_pin("u2"), _pin("u2", keys=[_key("other")], owner=False)])),
     ("a key twice for one person", _file([_pin(keys=[_key("a"), _key("a")])])),
     ("a credential for two people", _two_people_one_key()),
     ("a class outside ADR-021", _file([_pin(classes=["root"])])),
+    ("a class outside ADR-021 in a pin that is not kept", _file([_pin(), _pin("u3", owner=False, classes=["root"])])),
     ("a text with a bidi override", _file([_pin(name="bo‮b")])),
     ("an invitation digest that is none", _file([_pin(invitation="abc")])),
     ("owner as a number", _file([_pin(owner=1)])),
@@ -161,8 +165,8 @@ def test_a_folder_that_became_writable_later_is_read_again(folder: Path) -> None
 def test_a_change_at_the_terminal_is_read_at_the_next_look(folder: Path) -> None:
     _write(folder, _file([_pin("u2", "bob")]))
     assert trust.trusted(NOW) == {"u2": "bob"}
-    _write(folder, _file([_pin("u4", "dee"), _pin("u5", "eve")]))
-    assert trust.trusted(NOW) == {"u4": "dee", "u5": "eve"}
+    _write(folder, _file([_pin("u4", "dee"), _pin("u5", "eve", owner=False)]))
+    assert trust.trusted(NOW) == {"u4": "dee"}
     (folder / trust.FILE).unlink()
     (folder / trust.MARK).unlink()
     assert not trust.pinned()
@@ -179,6 +183,40 @@ def test_reset_removes_the_file_then_the_mark(folder: Path) -> None:
     _write(folder, _file([_pin()]))
     assert trust.reset() == [trust.FILE, trust.MARK]
     assert not trust.pinned() and trust.reset() == []
+
+
+# --- a file of 0.122.0 that holds pins of invited persons ----------------------------------------
+
+def _invited(anchor: str = "u3", name: str = "cy", **kw: Any) -> dict[str, Any]:
+    """A pin of an invited person as 0.122.0 wrote it: its classes, agents, homes and invitation digest."""
+    return _pin(anchor, name, owner=False, classes=["approach", "effect"], agents=["agent-a"], homes=["home"],
+                invitation="ab" * 32, **kw)
+
+
+def test_a_file_with_the_owner_and_an_invited_person_keeps_the_owner_alone(folder: Path) -> None:
+    _write(folder, _file([_pin("u2", "bob"), _invited()]))
+    st = trust.load()
+    assert st.pinned and st.problem == "" and [p.anchor for p in st.pins] == ["u2"] and st.ignored == 1
+    assert st.trusted(NOW) == {"u2": "bob"} and trust.trusted(NOW) == {"u2": "bob"}
+    shown = trust.info(NOW)
+    assert [p["anchor"] for p in shown["pins"]] == ["u2"] and "u3" not in json.dumps(shown["pins"])
+    assert "1 pin(s) of other persons" in shown["ignored"]
+    # the next write leaves the invited person out, and what it keeps the owner's fixed values
+    again = trust._decode(trust.encode_file(st))
+    assert [p.anchor for p in again[3][0]] == ["u2"] and again[3][1] == 0
+    written = json.loads(trust.encode_file(st))["pins"]
+    assert [p["anchor"] for p in written] == ["u2"] and written[0]["owner"] is True
+    assert written[0]["classes"] == ["approach", "effect", "host"] and written[0]["agents"] == [] and written[0]["homes"] == []
+    assert written[0]["invitation"] == ""
+
+
+def test_a_file_with_only_an_invited_person_trusts_nobody_never_back_to_names(folder: Path) -> None:
+    _write(folder, _file([_invited()]))
+    st = trust.load()
+    assert st.pinned and st.problem == "" and st.pins == () and st.ignored == 1
+    assert st.trusted(NOW) == {} and trust.trusted(NOW) == {} and trust.pinned()
+    assert trust.info(NOW)["pins"] == [] and "ignored" in trust.info(NOW)
+    assert [p.anchor for p in trust._decode(trust.encode_file(st))[3][0]] == []
 
 
 # --- the gate on the port --------------------------------------------------------------------
@@ -198,6 +236,23 @@ async def test_on_a_pinned_host_the_pins_alone_say_who_is_trusted(folder: Path) 
     assert await port.may_approve(person_id("u2")) is True
     assert await port.may_approve(person_id("u1")) is False and await port.may_approve(HUMAN) is False
     assert await port.own_anchors() == frozenset({"u2"})
+
+
+async def test_on_a_host_with_an_invited_persons_pin_that_person_approves_nothing(folder: Path) -> None:
+    _write(folder, _file([_pin("u2", "bob", until=4_000_000_000), _invited("u1", "alice", until=4_000_000_000)]))
+    port, _inner, fake = _world()  # the login service attests alice (u1), the file still pins her as invited
+    fake.accounts["b" * 26] = "u2"
+    assert await port.trusted_humans() == {"b" * 26: "bob", person_id("u2"): "bob"}
+    assert await port.may_approve(person_id("u2")) is True
+    assert await port.may_approve(person_id("u1")) is False and await port.may_approve(HUMAN) is False
+    assert await port.own_anchors() == frozenset({"u2"})
+
+
+def test_the_pinned_attestation_names_the_owner_and_never_an_invited_person(folder: Path) -> None:
+    _write(folder, _file([_pin("u2", "bob", until=4_000_000_000), _invited("u3", "cy", until=4_000_000_000)]))
+    att = Attestation("u2", "bob", (("u3", "cy"), ("u9", "mallory")), False, 1e9)
+    pinned = NatsPort._pinned(att)
+    assert pinned is not None and pinned.trusted == (("u2", "bob"),)
 
 
 async def test_on_a_pinned_host_with_a_broken_file_nobody_is_trusted(folder: Path) -> None:

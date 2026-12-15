@@ -1,11 +1,16 @@
-"""The terminal's writes of the host's pins and of the objects waiting for the owner (ADR-024 point 2,
+"""The terminal's writes of the host's pin and of the new keys waiting for the owner (ADR-024 point 2,
 RT-6.52): only `choirbus-trust` imports this module, run by the person in their own shell on the host's
 side, never inside a sandbox; the MCP server reads the pins (`trust.py`) and never writes them.
 
 Two files in the settings directory: `trust.json` with its mark (`trust.py`), and `trust.pending.json`,
-the **store**: the envelopes of invitations and of acceptances and new keys waiting for the owner's yes
-(point 4.4). The store holds the signed objects as they came; what a pending pin shows the owner is read
+the **store**: the envelopes of the owner's new keys (`key-added`) waiting for their yes at the host
+(point 5). The store holds the signed objects as they came; what a waiting key shows the owner is read
 from them again at each look, never from a note beside them.
+
+The store is written as form 2, `{"form": 2, "items": [...]}`. A file of form 1 (0.119.0 to 0.122.0)
+also held invitations to other persons and their acceptances: its invitations are not read, and an
+acceptance among its items is of no known kind any more, so the next look drops it and nothing of it
+is ever pinned (ADR-024's amendment of 2026-12-15).
 """
 from __future__ import annotations
 
@@ -22,6 +27,9 @@ from .served import Refused
 
 STORE = "trust.pending.json"
 LOCK = "trust.lock"
+STORE_FORM = 2
+# The keys of each form the reader takes; form 1's `invitations` are never read (they invited other persons).
+_STORE_KEYS = {1: {"form", "invitations", "items"}, 2: {"form", "items"}}
 STORE_MAX = 1024 * 1024
 MAX_ENTRIES = 256
 ENVELOPE_MAX = 32 * 1024
@@ -29,10 +37,9 @@ ENVELOPE_MAX = 32 * 1024
 
 @dataclass(frozen=True)
 class Store:
-    """The envelopes waiting at the host: invitations (checked) and the items that wait for the
-    owner's yes (acceptances and `key-added`), as the raw bytes of each envelope."""
+    """The envelopes that wait for the owner's yes at the host (`key-added`), as the raw bytes of
+    each envelope."""
 
-    invitations: tuple[bytes, ...] = ()
     items: tuple[bytes, ...] = ()
 
 
@@ -124,18 +131,18 @@ def read_store() -> Store:
         return Store()
     try:
         data = signedobj.loads(raw, STORE_MAX)
-        if not isinstance(data, dict) or set(data) != {"form", "invitations", "items"} or data["form"] != 1 \
-                or not isinstance(data["invitations"], list) or not isinstance(data["items"], list):
-            raise signedobj.SignedObjectError("schema", "not a store of form 1")
-        lists = [[signedobj.unb64u(x) for x in data[k]] for k in ("invitations", "items")]
+        form = data.get("form") if isinstance(data, dict) else None
+        if not isinstance(form, int) or isinstance(form, bool) or form not in _STORE_KEYS \
+                or set(data) != _STORE_KEYS[form] or not isinstance(data["items"], list):
+            raise signedobj.SignedObjectError("schema", "not a store of form 1 or 2")
+        items = [signedobj.unb64u(x) for x in data["items"]]
     except (signedobj.SignedObjectError, TypeError) as exc:
         raise Refused(f"{STORE}: {exc}") from None
-    if any(len(v) > MAX_ENTRIES or any(len(e) > ENVELOPE_MAX for e in v) for v in lists):
+    if len(items) > MAX_ENTRIES or any(len(e) > ENVELOPE_MAX for e in items):
         raise Refused(f"{STORE} holds too much")
-    return Store(tuple(lists[0]), tuple(lists[1]))
+    return Store(tuple(items))
 
 
 def write_store(store: Store) -> None:
-    body = signedobj.canonical({"form": 1, "invitations": [signedobj.b64u(e) for e in store.invitations],
-                                "items": [signedobj.b64u(e) for e in store.items]})
+    body = signedobj.canonical({"form": STORE_FORM, "items": [signedobj.b64u(e) for e in store.items]})
     _atomic(_folder(), STORE, body)

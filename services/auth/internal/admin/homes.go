@@ -299,8 +299,8 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 
 // anchorToken is the caller's own anchor as one subject token ("." becomes "~", as the callout's
 // owner token and the login's own record have it): what the console names in a trust object's subject
-// for a person it holds no record of (an invited member who is no operator, ADR-024 amendment of
-// 2026-12-13). It is read from the identity of the verified token's `sub` and from nothing else: never
+// for a person it holds no record of (a person outside the operators' group who pins their own key,
+// ADR-024 amendment of 2026-12-13, RT-6.52). It is read from the identity of the verified token's `sub` and from nothing else: never
 // a request parameter, never the login name (a held or renamed name differs from it), never another
 // login's. "" when the directory holds no anchor for the caller yet: the field is then left out.
 func (h *handler) anchorToken(ctx context.Context, sub string) (string, error) {

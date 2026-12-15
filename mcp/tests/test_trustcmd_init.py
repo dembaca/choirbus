@@ -92,7 +92,7 @@ def test_it_prints_the_three_things_the_page_asks_for_and_pins_after_the_yes(hos
     assert "Type yes" in shown
     st = trust.load()
     (pin,) = st.pins
-    assert pin.owner and pin.anchor == OWNER and pin.keys[0]["label"] == "owner-yubikey"
+    assert pin.anchor == OWNER and pin.keys[0]["label"] == "owner-yubikey"
     assert st.rp == RP and st.origin == ORIGIN
     assert not _files(inbox)  # the envelope is gone once judged
 
