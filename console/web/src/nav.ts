@@ -46,7 +46,7 @@ export function placeOfSearch(search: string): Place {
 /** `follow` (RT-6.54 step 9) names the home whose Crown form the Manage page opens: only on that
  * page, and only a home's name. A name no home of other people has just shows the page. */
 function followable(view: string, home: string): boolean {
-  return view === "homes" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(home)
+  return view === "homes" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(home)   // Homes.HOME_NAME (not imported: nav stays free of the pages)
 }
 
 /** The Manage page with a home's Crown form open. */

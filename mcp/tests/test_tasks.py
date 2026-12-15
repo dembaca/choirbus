@@ -675,6 +675,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # ADR-030 part C (second amendment): SKILL.md says only the home owner's agents hold the crown.
 # ADR-030 part D (RT-6.54): SKILL.md, the instructions, wait_for_events and bus_info name `followed`,
 # `followed_by` and `bus_info.follow`, and the pushed tag carries them.
+# RT-6.54 step 8: coordinator.md names a follower's roster row (`follows: true`).
 _MODEL_TEXT_SHA256 = "56774ac7fce52da39460baad62d80adc05a663df8caf114d8f87a643d13c0a82"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).

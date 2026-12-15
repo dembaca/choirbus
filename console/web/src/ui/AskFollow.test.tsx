@@ -10,7 +10,7 @@ const NOW = 1_800_000_000
 const ASK = { id: "n1:projekt-x:7", by: "agent-a", home: "projekt-x", kind: "approval", forMe: true, end: "open" } as unknown as Ask
 const HOME = { name: "projekt-x", owner: "sub-alice", owner_anchor: "a.lice", state: "active" as const }
 const offers = (saved: Record<string, SavedFollow> = {}, onFollow = vi.fn()): FollowOffers =>
-  ({ member: [HOME], names: { "sub-alice": "alice" }, saved, onFollow })
+  ({ member: [HOME], names: { "sub-alice": "alice" }, saved, mine: new Set(["agent-a"]), onFollow })
 const noop = () => {}
 
 describe("RT-6.54 step 9: an ask's \"Yes, and follow here\"", () => {
@@ -20,6 +20,8 @@ describe("RT-6.54 step 9: an ask's \"Yes, and follow here\"", () => {
     expect(offerFor(ASK, ["yes", "no"], null, NOW)).toBeNull()                           // the list did not come
     expect(offerFor({ ...ASK, forMe: false }, ["yes", "no"], offers(), NOW)).toBeNull()   // another person's ask
     expect(offerFor({ ...ASK, forMe: null }, ["yes", "no"], offers(), NOW)).toBeNull()
+    expect(offerFor({ ...ASK, by: "agent-of-bob" }, ["yes", "no"], offers(), NOW)).toBeNull()   // not her own agent's ask
+    expect(offerFor(ASK, ["yes", "no"], { ...offers(), mine: new Set() }, NOW)).toBeNull()       // none of hers signed in
     expect(offerFor({ ...ASK, end: "expired" }, ["yes", "no"], offers(), NOW)).toBeNull()
     expect(offerFor({ ...ASK, home: "my-own" }, ["yes", "no"], offers(), NOW)).toBeNull() // no home of another person
     expect(offerFor(ASK, ["a", "b", "c"], offers(), NOW)).toBeNull()                      // no yes among A to C
@@ -48,6 +50,7 @@ describe("RT-6.54 step 9: an ask's \"Yes, and follow here\"", () => {
     expect(placeOfSearch("?view=homes&follow=projekt-x")).toEqual({ view: "homes", follow: "projekt-x" })
     expect(placeOfSearch("?view=asks&follow=projekt-x")).toEqual({ view: "asks" })       // only the Manage page
     expect(placeOfSearch("?view=homes&follow=Projekt%20X")).toEqual({ view: "homes" })
+    expect(placeOfSearch("?view=homes&follow=team_a")).toEqual({ view: "homes", follow: "team_a" })   // a home's name may hold "_"
     expect(asPlace({ view: "homes", follow: "projekt-x" })).toEqual({ view: "homes", follow: "projekt-x" })
     expect(asPlace({ view: "homes", follow: "a/b" })).toEqual({ view: "homes" })
   })

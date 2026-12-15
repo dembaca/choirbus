@@ -613,9 +613,10 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   useEffect(() => {
     if (!on) return
     api.myAgents().then((list) => { if (list === null) setMineGone(true); else setMine(list) }).catch((e: unknown) => {
-      if (!(e instanceof SignedOutError)) setError(e instanceof Error ? e.message : String(e))
+      // for an operator the list only feeds the counts (RT-6.54 step 8): no count, no banner
+      if (!operator && !(e instanceof SignedOutError)) setError(e instanceof Error ? e.message : String(e))
     })
-  }, [on, api])
+  }, [on, operator, api])
 
   const act = useCallback((body: HomeAct) => {
     setError(null)

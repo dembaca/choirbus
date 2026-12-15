@@ -2686,7 +2686,7 @@ def test_every_presence_states_the_follow_flags_its_source_gives() -> None:
     bus.trust_source = lambda: 1 / 0  # type: ignore[assignment,return-value]
     assert natsbus.decode_presence_trust(bus._presence_body("online")) == (False, False)
     bus._trust_flags["peer"] = (True, True)
-    assert bus.follows_of("peer") is False and bus.pinned_of("peer") is False   # no fresh presence of it
+    assert bus.follows_of("peer") is False   # no fresh presence of it
 
 
 def test_the_hello_carries_the_session_part_only_when_the_key_is_shared() -> None:

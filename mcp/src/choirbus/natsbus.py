@@ -3416,11 +3416,6 @@ class NatsBus:
         (RT-6.54 step 8), while that presence is fresh; an offline or missing one says no."""
         return self._trust_flags.get(agent, (False, False))[0] and self.presence_of(agent) != "offline"
 
-    def pinned_of(self, agent: str) -> bool:
-        """Whether the agent's newest presence says its host holds a live pin of its owner's key,
-        while that presence is fresh."""
-        return self._trust_flags.get(agent, (False, False))[1] and self.presence_of(agent) != "offline"
-
     def bot_of(self, agent: str) -> str:
         """The bot the agent's presence names, '' for none."""
         return self._bots.get(agent, "")

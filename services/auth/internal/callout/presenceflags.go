@@ -25,8 +25,10 @@ func oneToken(s string) bool {
 	return s != "" && !strings.ContainsAny(s, ".*> \t\r\n")
 }
 
-// TrustFlags implements admin.PresenceReads. ok is false for no presence, one older than
-// PresenceFresh by the stream's own clock, a "bye" and a body that does not decode; a flag is
+// TrustFlags implements admin.PresenceReads. ok is false for no presence, one stored (the
+// stream's time) PresenceFresh or longer before this service's clock, a "bye" and a body that
+// does not decode. The two clocks are the NATS server's and the login service's: a skew
+// between them moves the bound by as much, which costs or keeps a label for that long; a flag is
 // true only for a literal true, so an older host's presence says no to both.
 func (p PresenceFlags) TrustFlags(ctx context.Context, anchor, agent string) (follows, pinned, ok bool, err error) {
 	// the owner's token as the callout pins it in an agent's presence subject (perms.go); an
