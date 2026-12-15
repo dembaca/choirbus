@@ -30,6 +30,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
 	"github.com/dembaca/choirbus/services/auth/internal/homes"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
+	"github.com/dembaca/choirbus/services/auth/internal/passkeys"
 	"github.com/dembaca/choirbus/services/auth/internal/realm"
 	"github.com/dembaca/choirbus/services/auth/internal/theft"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
@@ -72,7 +73,10 @@ type Settings struct {
 	// AdminListenAddr is where the directory's admin API listens
 	// (CB_AUTH_ADMIN_LISTEN_ADDR); empty: no admin API. Without a certificate
 	// it must be a loopback address.
-	AdminListenAddr  string
+	AdminListenAddr string
+	// ConsoleRelying is the relying party id and origin of a first passkey (CB_AUTH_CONSOLE_RP_ID,
+	// CB_AUTH_CONSOLE_ORIGIN); zero: registering a key is off.
+	ConsoleRelying   passkeys.Relying
 	AdminTLSCertFile string
 	AdminTLSKeyFile  string
 	// DirectoryAdminGroup is the token group that makes a directory admin
@@ -248,11 +252,38 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 		}
 		s.Callout.Console.Metrics = on
 	}
-	if c := s.Callout.Console.ClientID; c != "" && (c == s.Token.ClientID || c == s.Token.Audience) {
-		return Settings{}, true, fmt.Errorf("%w: CB_AUTH_CONSOLE_CLIENT_ID must differ from the bus's client and audience", ErrConfig)
+	if err := checkConsole(get, &s); err != nil {
+		return Settings{}, true, err
 	}
 	s.Callout = s.Callout.WithDefaults()
 	return s, true, nil
+}
+
+// checkConsole holds the console's client apart from the bus's and reads its relying party.
+func checkConsole(get func(string) string, s *Settings) error {
+	if c := s.Callout.Console.ClientID; c != "" && (c == s.Token.ClientID || c == s.Token.Audience) {
+		return fmt.Errorf("%w: CB_AUTH_CONSOLE_CLIENT_ID must differ from the bus's client and audience", ErrConfig)
+	}
+	return consoleRelying(get, s)
+}
+
+// consoleRelying reads the relying party id and origin a person's first passkey is made for
+// (RT-6.55 step 4): both or neither, and what a browser makes of them. Neither: the route that
+// registers a key answers 503.
+func consoleRelying(get func(string) string, s *Settings) error {
+	rp, origin := get("CB_AUTH_CONSOLE_RP_ID"), get("CB_AUTH_CONSOLE_ORIGIN")
+	if rp == "" && origin == "" {
+		return nil
+	}
+	r := passkeys.Relying{RPID: rp, Origin: origin}
+	if rp == "" || origin == "" {
+		return fmt.Errorf("%w: CB_AUTH_CONSOLE_RP_ID and CB_AUTH_CONSOLE_ORIGIN: set both or neither", ErrConfig)
+	}
+	if err := passkeys.CheckRelying(r); err != nil {
+		return fmt.Errorf("%w: CB_AUTH_CONSOLE_RP_ID and CB_AUTH_CONSOLE_ORIGIN: %v", ErrConfig, err)
+	}
+	s.ConsoleRelying = r
+	return nil
 }
 
 // calloutLimit reads the auth callout's limit per source (#652):
@@ -461,6 +492,7 @@ func startStreams(ctx, startCtx context.Context, mgr *consumers.Manager, log *sl
 		consumers.GoalsStarter{M: mgr, Log: log}.Start,
 		consumers.AskCardsStarter{M: mgr, Log: log}.Start,
 		consumers.TrustStarter{M: mgr, Log: log}.Start,
+		consumers.KeysStarter{M: mgr, Log: log}.Start,
 		consumers.PromptsStarter{M: mgr, Log: log}.Start,
 	}
 	var dones []<-chan struct{}
@@ -616,6 +648,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	// A session alternating between networks is refused, a host key reported (#154 step 3).
 	svc.SetWatcher(&theft.Guard{Log: log})
 	svc.SetAttester(callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream}.WithAlias()) // #413
+	svc.SetKeysPublisher(callout.NATSAttester{NC: jsnc, Stream: consumers.KeysStream})            // RT-6.55
 	// Plan B's record for hosts before 0.118.0, beside every credential (RT-6.39 step 5).
 	// A copied session or host key is noticed for the owner (#154 step 3).
 	svc.SetNoticer(callout.NATSNoticer{NC: jsnc})
@@ -632,6 +665,13 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		trustIndex.Sweep(runCtx)
 	}()
 	defer func() { stop(); <-swept }()
+	// The key list records' refresh (RT-6.55 step 3) runs beside them and stops with the service.
+	refreshed := make(chan struct{})
+	go func() {
+		defer close(refreshed)
+		svc.RunKeysRefresh(runCtx)
+	}()
+	defer func() { stop(); <-refreshed }()
 	// The homes for the bridge and the bridge's requests (#318, RT-6.50 step 12).
 	defer startHomes(runCtx, stop, func() (*nats.Conn, error) { return connect(s.JSURL, "authd-homes", jsUser) },
 		jsnc, dir, mgr, s.Callout.Subjects.Presence, log)()
@@ -644,6 +684,8 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 			// RT-6.54 step 8: what a person's own agents say about the follow, for her list
 			Presence: callout.PresenceFlags{Reads: callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream},
 				Presence: s.Callout.Subjects.Presence}}
+		acfg.KeysChanged = svc.KeysRecordFor // RT-6.55 step 4: the record follows each change of a key list
+		acfg.Relying = s.ConsoleRelying
 		withPerson(&acfg, pv, s.Callout.Console.ClientID, svc.EnrolMember)
 		h, err := newAdmin(acfg, s, v, dir)
 		if err != nil {

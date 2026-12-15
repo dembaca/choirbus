@@ -92,6 +92,16 @@ public keys and file paths only. A test starts a server from it, so it does not 
    there, and makes the stream once a reload grants them. A host does not keep a
    place in it: it reads what the stream still holds after every start, and each
    object it has already judged is a repeat with no effect.
+   `KEYS` (since 0.125.0, the people's passkeys as the login service states them, RT-6.55;
+   subjects `<presence>_keys.<anchor>.v1`, the presence prefix with `_keys` after it, no setting of its own)
+   keeps one record per person, at most 90 days, 256 KiB per message (a record is at most about
+   200 KiB, eight keys and 256 removed ids; `PRESENCE` takes 4 KiB, which is why the records
+   have a stream of their own) and 64 MiB in all; a stream that keeps longer or smaller messages
+   is refused. Only the login service publishes on it; each agent's `<agent>_keys`
+   consumer reads it. Its five rights in the example (`$JS.API.STREAM.CREATE.KEYS`,
+   `.INFO.KEYS`, `$JS.API.CONSUMER.*.KEYS` and `.>`, and `$JS.API.STREAM.MSG.GET.KEYS` to read a record back) and the subject right `presence_keys.*.v1`
+   are the trust carrier's kind: without them the login service starts with the carrier off,
+   writes no key list record and makes the stream once a reload grants them.
    `PROMPTS` (the permission prompts the console shows, read only, since 0.120.0) is a
    memory stream of at most 4 MiB, 35 minutes, written by the bridge and read by each
    console login for its own anchor only; it needs its four rights in the example too,
@@ -270,6 +280,7 @@ the names with their old spellings in
 | `CB_AUTH_MEMBER_GROUP` | **required since 0.118.0** (unset, the login service does not start): the Keycloak group of everyone who may use the bus, as the group mapper writes it (with or without a leading `/`; the group mapper's claim is `CB_AUTH_APPROVER_CLAIM`, default `groups`). A token without it gets no credential for an agent (`login: not a member of the bus's group`) and no console route; take someone out of the bus by taking them out of this group (or out of Keycloak) |
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the directory has its `meta.imported` mark (chapter 7): a missing bucket or mark then refuses every login |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
+| `CB_AUTH_CONSOLE_RP_ID`, `CB_AUTH_CONSOLE_ORIGIN` | from 0.125.0 the relying party id (`console.example.org`) and the web origin (`https://console.example.org`) of the console's passkeys, both or neither; without them `PUT /v1/me/keys` answers 503 (RT-6.55 step 4) |
 | `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; since 0.113.0 a username holds nobody unless it is the person's anchor (until 0.112.0 it held whoever logged in with it); write the anchor line too, since consumers older than 0.111.0 carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
 
 Leave the subject prefixes at their defaults unless you change them on every side.
@@ -1140,6 +1151,26 @@ login service): the directory's `planb` list and `authd dir planb`, `authd dir i
 `stats-import`, the Mattermost address, team and token of the login service. `CB_HOST` has been refused
 since 0.114.0. The development stack's seed makes its homes with `authd dir create --bridge mattermost`.
 
+### Upgrading to 0.125.0: the person's key list record
+
+From 0.125.0 the login service publishes a person's registered passkeys as a record on
+`<presence>_keys.<anchor>.v1`, on a stream `KEYS` of its own ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)),
+the first part of the owner's key reaching a host without a command there. The update
+also makes the stream `KEYS` and one consumer per agent (`<agent>_keys`).
+
+1. **Add the rights before the update.** The subject right `presence_keys.*.v1` and the five rights
+   of the stream `KEYS` (`$JS.API.STREAM.CREATE.KEYS`, `$JS.API.STREAM.INFO.KEYS`,
+   `$JS.API.CONSUMER.*.KEYS`, `$JS.API.CONSUMER.*.KEYS.>`, `$JS.API.STREAM.MSG.GET.KEYS`) go into the publish list of the NATS
+   user the login service connects as, beside `presence.identity.*.v1` and `presence.anchor.*.v1`
+   ([`services/auth/nats-server.example.conf`](../services/auth/nats-server.example.conf); `presence`
+   is the example's prefix: use your own, the records' subject is that prefix with `_keys` after
+   it). No agent, console login or bridge user gets them.
+2. **Set the relying party** (`CB_AUTH_CONSOLE_RP_ID` and `CB_AUTH_CONSOLE_ORIGIN`, the Helm chart's `auth.consoleRpId` and `auth.consoleOrigin`): the host name the console is served from, and its origin. A first key is made for exactly this pair; a person cannot name another. Unset, registering a key answers 503 and everything else goes on. Set them to what the console's page asks the browser for, as a key is bound to them: after a change, people re-register their keys (a list with no live key takes the new pair; a host that remembers the old pair counts the new record as nothing).
+3. **Without the rights** the logins go on: the service logs that the key list records are off, writes
+   none and makes the stream once a reload grants the rights; a registered key is kept
+   in the directory all the same and its record follows once the stream is there.
+4. **Order:** the login service first, then the console and the hosts (the release's `Needs:` line).
+
 ### Hosts before a bridge that makes readable bots
 
 One exception to that order. From 0.109.0 on, the bridge makes an agent's new bot
@@ -1685,14 +1716,25 @@ shows up in a render; the same render of the release before and after was compar
 | `uid` | the pod's user, group and `fsGroup`, in place of `secretMounts.uid` |
 | `strategy` | the console's Deployment strategy (the cluster's default when empty). The login service and the bridge are one instance each and stay `Recreate`: a `strategy` there stops the render, since a second one beside the old would split the login service's locks or carry every post twice |
 | `extraContainers`, `extraVolumes`, `extraVolumeMounts` | a sidecar (a metrics scraper, say) with its own volumes, and mounts added to the service's own container. The image of each sidecar must be pinned by digest like the chart's own; the rest is Kubernetes objects as they are, which the chart does not check, and a name the chart uses (`seeds`, `seeds-in`, `tmp`, `release-signers`) is yours to avoid. **A sidecar runs as the service's user and group** (`uid`) and gets no securityContext from the chart: whatever pod volume it mounts it can read, and the seeds in `seeds` (mode 0400, same user) are one of them. Mount only what it needs and set its own securityContext |
+| `probes.liveness`, `probes.readiness` | the probes' timings (`initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `failureThreshold`, `successThreshold`), the same in `auth`, `bridge`, `console` and (readiness only) `nats`; empty: the cluster's defaults, so a render without them is the one before. Any other key stops the render. The login service and the console always have a liveness probe (`/healthz` and `/livez`); **the bridge has none unless `bridge.probes.liveness` is set** (any timing, or `path`; default `/healthz`): its `/healthz` answers 503 while one home is stuck, and a restart would not mend that, so opt in only knowing it: the bridge exits by itself when one of its parts stops, so a liveness probe only adds the detection of a hung process, and then set a large `failureThreshold`. `path` is accepted for that one probe only, a NATS liveness probe does not exist (setting `nats.probes.liveness` stops the render), and a value must be a number. Changing NATS's probe timings or `nats.runSizeLimit` also restarts the login service, whose `checksum/nats-config` annotation hashes the rendered NATS manifest |
+| `secretMounts.initResources`, `secretMounts.sizeLimit`, `console.tmpSizeLimit`, `nats.runSizeLimit` | the init containers' `resources`, and the `sizeLimit` of the in-memory seeds volume, of the console's `/tmp` and of NATS's `/var/run/nats` (all empty: none, as before) |
+| `bridge.deriveConsoleUrl` | `false` leaves `CB_BRIDGE_CONSOLE_URL` unset instead of taking `console.publicUrl` (`bridge.consoleUrl` still wins when set) |
 | `console.metrics.listenAddr` | where the console's metrics page listens (`CB_CONSOLE_METRICS_LISTEN_ADDR`): `127.0.0.1:8748` keeps it inside the pod for a sidecar. The port stays 8748, since the Service and the policy use it; another port stops the render. With `127.0.0.1` the console's metrics Service and the policy's `networkPolicy.console.metricsFrom` still render but reach nothing from outside the pod: the sidecar scrapes it locally |
+
+**No CA Secret for NATS.** With `console.natsCa` empty the console gets no `CB_CONSOLE_NATS_CA_FILE` and
+verifies NATS's certificate against the system roots, which is right for a certificate from a public CA
+(Let's Encrypt). `extraEnv` still refuses that variable: a path there would name a file the pod does not
+have, so a private CA goes in as a Secret (`console.natsCa`).
 
 [`values-lab.example.yaml`](../deploy/helm/values-lab.example.yaml) shows them together.
 
 **Your own network policies** (a cluster that denies by default and has its own rules, e.g.
 CiliumNetworkPolicies): set `networkPolicy.enabled: false` and bind them to the labels the chart's
 pods carry, `app.kubernetes.io/name: choirbus-<component>` and `app.kubernetes.io/instance:
-<release>`, or to a label of your own set with `podLabels`.
+<release>`, or to a label of your own set with `podLabels`. The login service's health listener,
+**port 8080** (`GET /healthz`, read by its probes), needs a rule of its own beside the admin API's 8443
+wherever your rules apply to the kubelet's probes (Cilium does by default); the bridge's probes use 8095
+and the console's 8747.
 
 **A Gateway API route instead of an Ingress:** leave `console.ingress.enabled` off and attach
 your own `HTTPRoute` to the Services the chart makes: `/register/v1/` to `<release>-bridge`
@@ -1815,6 +1857,9 @@ install` then makes the new ones, and each service is down for that short while.
 tool the old applications go in the same change that adds the chart's, as
 [the GitOps section below](#moving-an-existing-install-onto-the-chart-under-gitops) says.
 Policies of your own that select the old labels need the new ones (`podLabels`, above).
+Plan for the switch to the chart's `app.kubernetes.io/*` selectors as a deletion and recreation of the
+three Deployments: each of the login service, the bridge and the console is down for the short time
+between the delete and the new pod's readiness.
 
 ### Moving an existing install onto the chart under GitOps
 

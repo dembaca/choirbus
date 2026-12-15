@@ -919,3 +919,101 @@ def test_the_example_lab_values_use_only_values_the_chart_has():
         assert not set(lab[service]) - set(have[service]), service
     assert not set(lab["console"]["metrics"]) - set(have["console"]["metrics"])
     assert {"podLabels", "hostAliases", "dnsConfig"} <= set(lab["console"])
+
+
+def containers(docs: list[dict], component: str, init: bool = False) -> dict:
+    spec = pod(docs, component)["spec"]
+    return {c["name"]: c for c in spec["initContainers" if init else "containers"]}
+
+
+def test_probe_timings_are_values_for_every_component():
+    docs = render(*EXTRA_CONSOLE)
+    # unset: no timing rendered, the cluster's defaults
+    for component, name in (("auth", "authd"), ("bridge", "bridged"), ("console", "console")):
+        p = containers(docs, component)[name]["readinessProbe"]
+        assert set(p) == {"httpGet"}, component
+    assert "livenessProbe" not in containers(docs, "bridge")["bridged"]
+    sets = ["--set", "console.probes.liveness.initialDelaySeconds=15,console.probes.liveness.periodSeconds=20,"
+            "console.probes.readiness.periodSeconds=10,auth.probes.readiness.timeoutSeconds=3,"
+            "bridge.probes.readiness.failureThreshold=5,nats.probes.readiness.periodSeconds=7"]
+    docs = render(*EXTRA_CONSOLE, *sets)
+    c = containers(docs, "console")["console"]
+    assert c["livenessProbe"] == {"httpGet": {"path": "/livez", "port": "http"},
+                                  "initialDelaySeconds": 15, "periodSeconds": 20}
+    assert c["readinessProbe"]["periodSeconds"] == 10
+    assert containers(docs, "auth")["authd"]["readinessProbe"]["timeoutSeconds"] == 3
+    assert containers(docs, "bridge")["bridged"]["readinessProbe"]["failureThreshold"] == 5
+    nats = of_kind(docs, "StatefulSet", "nats")["spec"]["template"]["spec"]["containers"][0]
+    assert nats["readinessProbe"]["periodSeconds"] == 7
+    assert "not a probe setting" in fails(*EXTRA_CONSOLE, "--set", "console.probes.liveness.bogus=1")
+
+
+def test_the_bridge_has_a_liveness_probe_only_when_asked():
+    docs = render(*EXTRA_CONSOLE, "--set", "bridge.probes.liveness.periodSeconds=20")
+    live = containers(docs, "bridge")["bridged"]["livenessProbe"]
+    assert live == {"httpGet": {"path": "/healthz", "port": "http"}, "periodSeconds": 20}
+    docs = render(*EXTRA_CONSOLE, "--set", "bridge.probes.liveness.path=/x")
+    assert containers(docs, "bridge")["bridged"]["livenessProbe"] == {"httpGet": {"path": "/x", "port": "http"}}
+
+
+def test_init_resources_and_size_limits_are_values():
+    docs = render(*EXTRA_CONSOLE)
+    for component in SERVICES:
+        assert "resources" not in containers(docs, component, init=True)["seeds"]
+        seeds = next(v for v in pod(docs, component)["spec"]["volumes"] if v["name"] == "seeds")
+        assert seeds["emptyDir"] == {"medium": "Memory"}
+    tmp = next(v for v in pod(docs, "console")["spec"]["volumes"] if v["name"] == "tmp")
+    assert tmp["emptyDir"] == {}
+    docs = render(*EXTRA_CONSOLE, "--set", "secretMounts.initResources.limits.memory=16Mi,"
+                  "secretMounts.sizeLimit=1Mi,console.tmpSizeLimit=64Mi,nats.runSizeLimit=8Mi")
+    for component in SERVICES:
+        assert containers(docs, component, init=True)["seeds"]["resources"] == {"limits": {"memory": "16Mi"}}
+        seeds = next(v for v in pod(docs, component)["spec"]["volumes"] if v["name"] == "seeds")
+        assert seeds["emptyDir"] == {"medium": "Memory", "sizeLimit": "1Mi"}
+    tmp = next(v for v in pod(docs, "console")["spec"]["volumes"] if v["name"] == "tmp")
+    assert tmp["emptyDir"] == {"sizeLimit": "64Mi"}
+    run = next(v for v in of_kind(docs, "StatefulSet", "nats")["spec"]["template"]["spec"]["volumes"] if v["name"] == "run")
+    assert run["emptyDir"] == {"sizeLimit": "8Mi"}
+
+
+def test_the_bridge_console_url_can_be_left_empty():
+    assert env_of(render(*EXTRA_CONSOLE), "bridge")["CB_BRIDGE_CONSOLE_URL"] == "https://c.example.test"
+    env = env_of(render(*EXTRA_CONSOLE, "--set", "bridge.deriveConsoleUrl=false"), "bridge")
+    assert "CB_BRIDGE_CONSOLE_URL" not in env
+    env = env_of(render(*EXTRA_CONSOLE, "--set", "bridge.deriveConsoleUrl=false,bridge.consoleUrl=https://o.example.test"), "bridge")
+    assert env["CB_BRIDGE_CONSOLE_URL"] == "https://o.example.test"
+
+
+def test_the_console_needs_no_ca_secret_and_extra_env_still_refuses_the_file():
+    assert "CB_CONSOLE_NATS_CA_FILE" not in env_of(render(*EXTRA_CONSOLE), "console")
+    assert "set by the chart" in fails(*EXTRA_CONSOLE, "--set", "console.extraEnv.CB_CONSOLE_NATS_CA_FILE=/x")
+
+
+def container(docs: list[dict], component: str) -> dict:
+    return of_kind(docs, "Deployment" if component != "nats" else "StatefulSet", component)["spec"]["template"]["spec"]["containers"][0]
+
+
+def test_probe_path_is_only_for_the_bridge_liveness():
+    for comp in ("auth", "console", "bridge"):
+        assert "is not a probe setting" in fails(*EXTRA_CONSOLE, "--set", f"{comp}.probes.readiness.path=/x")
+    assert "is not a probe setting" in fails("--set", "auth.probes.liveness.path=/x")
+    assert "is not a probe setting" in fails(*EXTRA_CONSOLE, "--set", "console.probes.liveness.path=/x")
+    assert "is not a probe setting" in fails("--set", "nats.probes.readiness.path=/x")
+    live = container(render("--set", "bridge.probes.liveness.path=/livez"), "bridge")["livenessProbe"]
+    assert live["httpGet"]["path"] == "/livez"
+
+
+def test_nats_has_no_liveness_probe_to_set():
+    assert "nats.probes.liveness" in fails("--set", "nats.probes.liveness.periodSeconds=5")
+
+
+@pytest.mark.parametrize("comp", ["auth", "bridge", "console", "nats"])
+def test_null_probes_render_like_empty(comp):
+    assert render(*EXTRA_CONSOLE, "--set", f"{comp}.probes=null") == render(*EXTRA_CONSOLE)
+
+
+def test_probe_timings_must_be_numbers():
+    assert "must be a number" in fails("--set-string", "auth.probes.readiness.periodSeconds=10")
+    assert "must be a number" in fails("--set", "bridge.probes.readiness.timeoutSeconds=true")
+    probe = container(render("--set", "auth.probes.readiness.periodSeconds=10"), "auth")["readinessProbe"]
+    assert probe["periodSeconds"] == 10

@@ -581,7 +581,7 @@ name with `MM_` for `CB_`):
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
   (the registrar's release record).
 
-### The login service and authd (63)
+### The login service and authd (65)
 
 All in `services/auth/`. Its binary `authd` runs the service; its directory
 commands read the two `AUTHD_` names and two of the service's names (noted).
@@ -615,6 +615,8 @@ server's setting, listed with it above, which the login service no longer reads
 | `AUTH_KEYCLOAK_ISSUER` | `CB_AUTH_KEYCLOAK_ISSUER` | no | `internal/app/callout.go`, `internal/dircli/dircli.go` | also `authd` |
 | `AUTH_KEYCLOAK_JWKS_URL` | `CB_AUTH_KEYCLOAK_JWKS_URL` | no | `internal/app/callout.go` | |
 | `CB_AUTH_LDAP_ID_CLAIM` | `CB_AUTH_LDAP_ID_CLAIM` | no | `internal/app/callout.go`, `internal/token/config.go` | new with #266: no old spelling; the token claim with the LDAP entry's id, default `ldap_id`: a Mattermost LDAP account whose `auth_data` equals it is proven (RT-6.42 step 3) |
+| `CB_AUTH_CONSOLE_ORIGIN` | `CB_AUTH_CONSOLE_ORIGIN` | no | `internal/app/callout.go`, `internal/admin/keys.go`, `internal/passkeys/passkeys.go` | new with 0.125.0 (RT-6.55 step 4): no old spelling; the console's web origin (`https://console.example.org`, lower case, no path) a person's first passkey is made for; with `CB_AUTH_CONSOLE_RP_ID` or neither; unset: `PUT /v1/me/keys` answers 503 |
+| `CB_AUTH_CONSOLE_RP_ID` | `CB_AUTH_CONSOLE_RP_ID` | no | `internal/app/callout.go`, `internal/admin/keys.go`, `internal/passkeys/passkeys.go` | new with 0.125.0 (RT-6.55 step 4): no old spelling; the relying party id of the console's passkeys (the origin's host or a domain above it); with `CB_AUTH_CONSOLE_ORIGIN` or neither |
 | `CB_AUTH_MEMBER_GROUP` | `CB_AUTH_MEMBER_GROUP` | no | `internal/app/callout.go`, `internal/callout/service.go`, `internal/admin/admin.go` | new with 0.118.0 (ADR-032 point 3): no old spelling; **required**, unset the login service refuses to start naming it: the Keycloak group (as the group mapper writes it, with or without a leading `/`) whose members may use the bus; an agent's token without it gets no credential (`login: not a member of the bus's group`), a console person without it is outside the login rule (RT-6.50 step 1) |
 | `CB_AUTH_REALM_CLIENT_ID` | `CB_AUTH_REALM_CLIENT_ID` | no | `internal/app/callout.go`, `internal/realm/realm.go` | new with ADR-023: no old spelling; a confidential Keycloak client whose service account may only read the realm's users (`view-users`), for the orphan check (RT-6.50 step 7); with `CB_AUTH_REALM_SECRET_FILE`, both or neither; unset: the check answers 501 |
 | `CB_AUTH_REALM_SECRET_FILE` | `CB_AUTH_REALM_SECRET_FILE` | no | `internal/app/callout.go` | new with ADR-023: no old spelling; the file with that client's secret, read once at the start |
