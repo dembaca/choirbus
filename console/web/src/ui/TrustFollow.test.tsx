@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import type { Operator } from "../api/types"
 import {
-  FOLLOW_DEFAULT, FOLLOW_NOTE, followEnded, followProblem, followText, hostsOf, loadFollows, OtherHomes, saveFollow, type SavedFollow,
+  FOLLOW_DEFAULT, FOLLOW_NOTE, followEnded, followProblem, followText, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, type SavedFollow,
 } from "./TrustFollow"
 
 const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [], build: { version: null, commit: null } } as unknown as Operator
@@ -32,7 +32,11 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect(followProblem({ ...on, whose: "any" }, undefined)).toBeNull()
     expect(followProblem({ ...on, whose: "any", sandboxed: false }, "alice")).toContain("Sandboxed only")
     expect(followProblem(on, undefined)).toContain("anchor is not known")
-    expect(followProblem({ ...on, repo: "(" }, "alice")).toContain("no regular expression")
+    // a pattern on the whole remote, no regular expression (the read of #1063): typed case and blanks are folded
+    expect(followProblem({ ...on, repo: " GitHub.com/Acme/* " }, "alice")).toBeNull()
+    expect(repoOf(" GitHub.com/Acme/* ")).toBe("github.com/acme/*")
+    expect(followProblem({ ...on, repo: "github\\.com[:/]acme/" }, "alice")).toContain("repo pattern takes")
+    expect(followProblem({ ...on, repo: "a".repeat(257) }, "alice")).toContain("longer than 256")
     expect(followProblem({ ...on, hosts: Array.from({ length: 17 }, (_, i) => `h${i}`).join(",") }, "alice")).toContain("At most 16")
     // the end of a follow has no condition to fail on
     expect(followProblem({ ...FOLLOW_DEFAULT, whose: "any", sandboxed: false, repo: "(" }, undefined)).toBeNull()

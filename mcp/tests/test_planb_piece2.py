@@ -384,7 +384,7 @@ async def test_a_real_server_delivers_the_bot_record_and_refuses_an_agent_to_pub
 def _attest_body(agent: str, home: str, owner: str = "alice") -> bytes:
     """The login service's record with the hello's home (RT-6.41, #255), as it writes it."""
     return json.dumps({"v": 1, "agent": agent, "home": home,
-                       "owner": {"anchor": owner, "name": owner}, "trusted": [], "cut": False,
+                       "home_owner": owner, "owner": {"anchor": owner, "name": owner}, "trusted": [], "cut": False,
                        "iat": int(T0), "exp": int(T0) + 900}).encode()
 
 

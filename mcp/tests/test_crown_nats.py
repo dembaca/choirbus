@@ -7,6 +7,7 @@ the roster through a proven link, a home without its NATS side, an ambiguous lin
 a guest home's roster without an election (#902).
 """
 
+import dataclasses
 import json
 import logging
 import time
@@ -129,7 +130,7 @@ class World:
             if agent in fake.attestations:
                 return kept_att(agent)
             o = anchor_of(agent)
-            return natsbus.Attestation(o, o, ((o, o),), False, fake.server_now + 3600)
+            return natsbus.Attestation(o, o, ((o, o),), False, fake.server_now + 3600, home_owner=o)
 
         fake.anchor_of = anchor_of  # type: ignore[method-assign]
         fake.attestation_of = attestation_of  # type: ignore[method-assign]
@@ -240,13 +241,22 @@ def test_the_holder_rule_by_itself() -> None:
     """RT-6.53 step 1: lease.holder_order. Passed over without a record, owners before
     owner-less claimants, claim order otherwise; `leads` (ADR-030's part C) comes first."""
     def o(owner: str) -> owners.Owner:
-        return owners.Owner(owner=owner, trusts=frozenset({owner} if owner else set()), cut=False, by_anchor=True)
+        return owners.Owner(owner=owner, trusts=frozenset({owner} if owner else set()), cut=False, by_anchor=True,
+                            home_owner=owner)
     circles: dict[str, owners.Owner | None] = {"a": o(""), "b": None, "c": o("carol"), "d": o("alice")}
     got = lease.holder_order(["a", "b", "c", "d"], circles)
     assert got.ids == ["c", "d"] and got.passed == ("b",)
     assert lease.holder_order(["a", "b"], circles).ids == ["a"]  # nobody with an owner: the readable stand
     assert lease.holder_order(["b"], circles).ids == []
     assert lease.holder_order(["a", "b", "c", "d"], circles, leads=frozenset({"alice"})).ids == ["d", "c"]
+    # ADR-030 part C (second amendment): by anchor only the home owner's claimants stand
+    def of(owner: str, home_owner: str) -> owners.Owner:
+        return owners.Owner(owner=owner, trusts=frozenset({owner}), cut=False, by_anchor=True, home_owner=home_owner)
+    foreign_first = {"f": of("carol", "alice"), "g": of("alice", "alice"), "h": of("alice", "")}
+    assert lease.holder_order(["f", "g"], foreign_first).ids == ["g"]  # the foreign claimant first never holds
+    assert lease.holder_order(["f"], foreign_first).ids == []  # no owner's agent: no crown
+    assert lease.holder_order(["h", "g"], foreign_first).ids == ["g"]  # a record stating no home owner never stands
+    assert lease.holder_order(["h"], foreign_first).ids == []  # and where none does, nobody holds
     assert lease.holder_is("", "me", None, {"x"}, None) == ""
     assert lease.holder_is("me", "me", o("x"), {"x"}, frozenset({"x"})) == lease.HOLDER_SELF
     assert lease.holder_is("c", "me", o("x"), {"x"}, None) == lease.HOLDER_FOREIGN  # own anchors unread
@@ -1401,7 +1411,7 @@ def test_whom_a_plain_post_wakes_by_itself() -> None:
     """RT-6.53 step 6: lease.plain_post_wakes. The holder where its list holds the person; else the
     first standing candidate in claim order whose list does; else the holder. An agent's post, an
     id without an anchor and a view without a holder: the holder, as before."""
-    view = lease.CrownView(me="me", holder="a", candidates=("a", "me", "b"),
+    view = lease.CrownView(me="me", holder="a", candidates=("a", "me", "b"), claimants=("a", "me", "b"),
                            circles=(("a", frozenset({"carol", "dave"})), ("me", frozenset({"alice", "bob"})),
                                     ("b", frozenset({"erin", "bob", "frank"}))))
     wakes = {who: lease.plain_post_wakes(view, who) for who in
@@ -1409,13 +1419,18 @@ def test_whom_a_plain_post_wakes_by_itself() -> None:
     assert wakes == {"hu:carol": "a", "hu:dave": "a", "hu:bob": "me", "hu:frank": "b", "hu:zed": "a",
                      "hu:": "a", "b": "a", "carol": "a"}
     assert lease.plain_post_wakes(lease.CrownView(me="me"), "hu:bob") == ""
+    # no holder (only a foreign owner's agents, ADR-030 part C): the first claimant of the circle
+    nobody = lease.CrownView(me="me", claimants=("x", "me"), circles=(("x", frozenset({"carol"})),
+                                                                       ("me", frozenset({"bob"}))))
+    assert lease.plain_post_wakes(nobody, "hu:bob") == "me" and lease.plain_post_wakes(nobody, "hu:zed") == ""
     # the holder outside the standing candidates (a handover's taker, #588) is read by its own circle
     taker = lease.CrownView(me="me", holder="t", candidates=("me",),
                             circles=(("me", frozenset({"bob"})), ("t", frozenset({"bob"}))))
     assert lease.plain_post_wakes(taker, "hu:bob") == "t"
     assert lease.my_owner_wakes(lease.CrownView(me="me", holder="a", candidates=("a", "me"),
-                                                circles=view.circles, my_anchor="alice")) == "you"
-    assert lease.my_owner_wakes(lease.CrownView(me="me", holder="a", circles=view.circles, my_anchor="dave")) == "a"
+                                                claimants=("a", "me"), circles=view.circles, my_anchor="alice")) == "you"
+    assert lease.my_owner_wakes(lease.CrownView(me="me", holder="a", claimants=("a", "me"),
+                                                circles=view.circles, my_anchor="dave")) == "a"
     assert lease.my_owner_wakes(lease.CrownView(me="me", holder="a")) == ""  # no own record
     from choirbus import nats_port
     assert lease.PERSON == nats_port.PERSON
@@ -1495,6 +1510,62 @@ async def test_a_plain_post_of_a_later_claimants_circle_wakes_it_for_circle(
     assert who["result"] == NAME_A and who["my_owner_wakes"] == "you"
     _circle(w, NAME_ME, "alice")  # bob leaves this session's list: agent-b is bob's first agent now
     assert lease.plain_post_wakes(w.view(), "hu:bob") == NAME_B  # type: ignore[arg-type]
+
+
+async def test_a_plain_post_wakes_the_persons_own_agent_in_another_persons_home(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 steps 1 and 6 (ADR-030 part C, second amendment), through NatsPort and holder_order:
+    in carol's home only carol's agent holds; alice's agent (this session) is a claimant whose
+    list holds alice's person, so alice's plain post wakes it for_circle, not the holder's agent;
+    and where no agent of the home's owner is there, nobody holds and it is woken all the same."""
+    claimant(w.fake, NAME_ME, 20)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "alice")
+    _circle(w, NAME_A, "carol")
+    for n in (NAME_ME, NAME_A):
+        w.fake.attestations[n] = dataclasses.replace(w.fake.attestations[n], home_owner="carol")
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    view = w.view()
+    assert view is not None and view.holder == NAME_A and view.candidates == (NAME_A,)
+    assert view.claimants == (NAME_A, NAME_ME)
+    _, items, woke = await _person_post(w, monkeypatch, "hu:alice")
+    assert woke and items[0].get("for_circle") is True and "for_crown" not in items[0]
+    # carol's agent is gone: nobody holds, and alice's post still reaches alice's agent
+    w.fake.presence[NAME_A] = "offline"
+    view = w.view()
+    assert view is not None and view.holder == "" and "home owner's agent" in view.why
+    _, items, woke = await _person_post(w, monkeypatch, "hu:alice")
+    assert woke and items[0].get("for_circle") is True
+    # a record that states no home owner (an older login service): nobody holds, the wake stays
+    w.fake.presence[NAME_A] = "online"
+    for n in (NAME_ME, NAME_A):
+        w.fake.attestations[n] = dataclasses.replace(w.fake.attestations[n], home_owner="")
+    w.fake.attestation_of = lambda agent: w.fake.attestations.get(agent)  # type: ignore[method-assign]
+    view = w.view()
+    assert view is not None and view.holder == "" and "no home owner is stated" in view.why
+    _, items, woke = await _person_post(w, monkeypatch, "hu:alice")
+    assert woke and items[0].get("for_circle") is True
+
+
+async def test_a_claimant_whose_record_states_another_home_does_not_stand(w: World) -> None:
+    """RT-6.53 step 1 (ADR-030 part C): the record's home owner counts only for the home the record
+    states. A claim lasts 24 h: an agent that claimed here and then logged in for its own home (same
+    NATS name) has a record whose home_owner is its own owner's, which says nothing of this home."""
+    claimant(w.fake, NAME_ME, 20)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "carol")
+    _circle(w, NAME_A, "mallory")  # claimed first, now states its own home, owned by itself
+    w.fake.attestations[NAME_ME] = dataclasses.replace(w.fake.attestations[NAME_ME], home_owner="carol")
+    w.fake.attestations[NAME_A] = dataclasses.replace(w.fake.attestations[NAME_A], home_owner="mallory")
+    w.fake.homes[NAME_A] = "elsewhere"
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    view = w.view()
+    # carol's agent states this home but the home's owner is read from each record for its own home:
+    # here both owners are their own home's, so only the one whose record states this home stands
+    assert view is not None and view.candidates == (NAME_ME,) and view.holder == NAME_ME
+    w.fake.homes.pop(NAME_A)
+    view = w.view()
+    assert view is not None and view.holder == NAME_A  # the same record, stated for this home: stands
 
 
 async def test_a_change_of_the_circles_rechecks_the_held_posts(w: World, monkeypatch: pytest.MonkeyPatch) -> None:

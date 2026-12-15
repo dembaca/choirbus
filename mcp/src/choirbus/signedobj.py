@@ -253,6 +253,14 @@ _NAME = _str(128)
 FOLLOW_MAX = 16       # persons and hosts a follow record names at most
 FOLLOW_REPO_MAX = 256
 _HOME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_REPO_RE = re.compile(r"[a-z0-9._~/*-]{0,%d}" % FOLLOW_REPO_MAX)
+
+
+def _REPO(v: Any) -> None:  # noqa: N802 — a check like _HOME
+    """A follow record's repo pattern: a git remote as `host/path` in lower case, `*` for any run
+    of signs, '' for none. No regular expression (follow.repo_match says why)."""
+    if not isinstance(v, str) or not _REPO_RE.fullmatch(v):
+        raise _bad("a repo pattern is needed: lower case letters, digits and ._~/-, with * for any run")
 
 
 def _HOME(v: Any) -> None:  # noqa: N802 — a check like _ANCHOR and _NAME
@@ -277,11 +285,11 @@ SCHEMAS: dict[str, dict[str, Check]] = {
                     "target": _bytes(maxlen=1024), **_TIMES},
     # ADR-030 point 3 (RT-6.54): the person's agents in `home`, a home of another person, follow
     # its crown. `persons`: whose crown (anchors); `owner` "any": the home's owner, whoever it is,
-    # only with `sandboxed` "yes"; `repo`: an expression the agent's git remote must match, ""
-    # none; `hosts`: the host names it counts on, none: all. One that names nobody ends the follow.
+    # only with `sandboxed` "yes"; `repo`: a pattern the agent's git remote must match as a whole
+    # (`host/path`, `*` for any run of signs), "" none; `hosts`: the host names it counts on, none: all. One that names nobody ends the follow.
     "follow": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "home": _HOME,
                "persons": _list(_ANCHOR, 0, FOLLOW_MAX), "owner": _enum("named", "any"),
-               "sandboxed": _enum("yes", "no"), "repo": _str(FOLLOW_REPO_MAX, 0),
+               "sandboxed": _enum("yes", "no"), "repo": _REPO,
                "hosts": _list(_NAME, 0, FOLLOW_MAX), "until": _int(), **_TIMES},
 }
 # Exactly these kinds are ADR-024's: a test holds the two lists together.
@@ -316,9 +324,8 @@ def check_object(obj: Any) -> str:
 
 def _check_follow(obj: Mapping[str, Any]) -> None:
     """What a follow record holds whatever the clock says: a term of at most 90 days, "the home's
-    owner, whoever it is" only for sandboxed agents and with no person named beside it. Whether
-    the repo expression compiles is the reader's at its use (follow.py): the engines of the host
-    and the browser differ, and these rules are the same for both."""
+    owner, whoever it is" only for sandboxed agents and with no person named beside it. The
+    rules are the same for the host and the browser."""
     if not obj["iat"] < obj["until"] <= obj["iat"] + TERM_MAX:
         raise SignedObjectError("term", "until must be after iat and at most 90 days after it")
     if obj["owner"] == "any" and (obj["sandboxed"] != "yes" or obj["persons"]):
