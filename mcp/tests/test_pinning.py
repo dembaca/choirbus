@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -471,6 +472,20 @@ def test_another_key_removes_a_lost_one_at_once_and_never_itself() -> None:
     assert [k["cred"] for k in next(p for p in st.pins if p.anchor == ANN).keys] == [ANN_PHONE.cred]
     assert _rule(pinning.key_removed, removal(ANN_PC, ANN_PC), host) == "target"
     assert _rule(pinning.key_removed, removal(BOB_PC, ANN_PHONE), host) == "target"
+
+
+def test_the_key_removal_the_consoles_page_builds_passes_the_hosts_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.52 step 10c: bytes the page's builder made (`console/web`'s `keyRemovedEnvelope`, compared with this
+    file by `build.test.ts`) go through the host's parse, its times and its rule. The browser's assertion is
+    its own, so the signature check is left out here; `test_another_key_removes_a_lost_one_at_once` covers it."""
+    raw = (Path(__file__).parent / "testdata" / "console_key_removed.json").read_bytes()
+    checked = pinning.parse_envelope(raw)
+    assert checked.kind == "key-removed" and checked.obj["signer"] == "ann"
+    monkeypatch.setattr(pinning, "_check_assertion", lambda *a, **k: None)
+    phone, laptop = ({**d.key, "cred": c} for d, c in ((ANN_PHONE, checked.obj["signer_key"]), (ANN_PC, checked.obj["target"])))
+    pin = trust.Pin("ann", "ann", False, (laptop, phone), ("approach",), ("agent-a",), ("home-x",), NOW + 60 * DAY, NOW - DAY, "")
+    st = pinning.key_removed(checked, _host(_pin(OWNER, OWN, owner=True), pin, now=checked.obj["iat"] + 60))
+    assert [k["cred"] for k in next(p for p in st.pins if p.anchor == "ann").keys] == [checked.obj["signer_key"]]
 
 
 # --- point 6: a term, renewing it ------------------------------------------------------------
