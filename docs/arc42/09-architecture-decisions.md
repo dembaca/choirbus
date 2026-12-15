@@ -44,7 +44,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended the same day; parts A (one holder per home, sorted per session) and B (the wake) built for 0.123.0: RT-6.53; of part D the host's side (the signed follow record and its check) and the console's page that signs it built for 0.123.0: RT-6.54 | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Proposed 2026-12-11, cross-reviewed (PR #797), accepted 2026-12-11 (ask n1:ai-agent-bus-dev:14889); built in part for 0.118.0: the subject, its rights and the consumer filters | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418); built in 0.118.0 (#831) | #828 |
-| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13 (publishing: owner, ask n1:ai-agent-bus-dev:17383); not built; for 0.120.0 | — |
+| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13 (publishing: owner, ask n1:ai-agent-bus-dev:17383); built in part: the chart since 0.120.0; images and OCI chart from the signed tag not built (#811), brake file not mountable, kind smoke test not in CI | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
@@ -11501,7 +11501,9 @@ are in point 1.
 ## ADR-033: A Helm chart for the central components
 
 **Status:** Accepted 2026-12-13 (publishing decision: the owner, ask
-n1:ai-agent-bus-dev:17383); not built; for 0.120.0. The scope (what is in the chart and what
+n1:ai-agent-bus-dev:17383); **built in part:** the chart ships since 0.120.0, installed from
+its directory in a checkout of the signed tag (the operator guide's chapter 13, with its
+GitOps path), and the rest of the decision is open (below); for 0.120.0. The scope (what is in the chart and what
 is not) is the owner's, from the thread of bus post n1:ai-agent-bus-dev:17290; the owner
 accepted the publishing point, which changes release and signing: images and chart built
 from the signed tag in `publish.yml` and pushed by one job behind the `npm-publish`
@@ -11626,7 +11628,8 @@ acceptance covers as written; the open points named below are the work packages'
      `<service>.image.digest` (`auth`, `bridge` or `console`) overrides one service's image with
      a digest the operator names, and
      the operator reads the old digest from the previous release's published chart
-     (`helm show values oci://ghcr.io/dembaca/charts/choirbus --version <old version>`);
+     (`helm show values oci://ghcr.io/dembaca/charts/choirbus --version <old version>`, once the
+     chart is published; until then the digests of the running Deployments);
      the CHANGELOG carries no digest, since the publishing job cannot write one before it
      pushes. The chart has no hold switch of its own.
    - The bundled NATS reloads its configuration without restarting the pod (a reloader
@@ -11700,6 +11703,14 @@ acceptance covers as written; the open points named below are the work packages'
      version at all; the console already gets
      the version of `plugin.json` and the commit (`VERSION`, `REVISION`); the bridge's
      Dockerfile takes no version. A release's commit does not necessarily have an image.
+   - **Status (0.123.0): not built.** `publish.yml` builds and pushes neither images nor
+     chart, so **no OCI chart `ghcr.io/dembaca/charts/choirbus` exists yet** and no release has
+     images from its own tag (#811); the operator guide's chapter 13 says to install from the
+     chart's directory at the signed tag, with images by digest from the builds on `main`.
+     Also open: the emergency brake's list (`CB_AUTH_BRAKE_FILE`) cannot be mounted by the
+     chart (point 7's open item), and the kind smoke test (`deploy/helm/smoke.sh`) is not a CI
+     job (a workflow change the owner makes). Built: the chart itself (points 1 to 8), its
+     values and the lab example, and the operator guide's installation chapter.
    - **Decision:** `publish.yml` builds the three images from the signed tag with the
      release version in each, and packs the chart with their digests written in
      (`values.yaml` in the repository holds a marker, the pack step replaces it, and a check
