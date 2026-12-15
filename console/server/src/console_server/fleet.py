@@ -800,8 +800,11 @@ class Fleet:
             card["full"] = True    # no key otherwise: the record's own wording, as before
             # the title too: the v2 hash covers the whole one, so the row shows the whole one
             row["need"] = card_text(whole.title, natsbus.ASK_CARD_TEXT_MAX) or row["need"]
+        in_home = self.answers_in(agent, home)
+        if not in_home:
+            card["outside_home"] = True   # no key otherwise: the page says where to answer
         card["console_answer"] = (
-            ask.mm.startswith(f"n1:{home}:") and (not ask.cut or whole is not None)
+            in_home and ask.mm.startswith(f"n1:{home}:") and (not ask.cut or whole is not None)
             and not row["agent_gone"]
             and row["end"] != "expired" and answers.release_answers(self.release_of(agent))
             and self.holders(ask.mm) == [agent])
@@ -821,11 +824,21 @@ class Fleet:
             return None
         return got
 
+    def answers_in(self, agent: str, home: str) -> bool:
+        """Whether a console answer can reach `agent`'s ask filed in `home`: only in the home its
+        fresh attestation states (RT-6.41), the one the login service's trust index lists for
+        it and so the only one a person's credential may answer in (`indexTrust`, RT-6.43 step
+        2). An ask the agent posted in the lobby or a guest channel is answered in the chat:
+        NATS would refuse the answer (the lab of 2026-12-15, n1:ai-agent-bus-dev:22740)."""
+        att = self._fresh_attestation(agent)
+        return att is not None and bool(att.home) and att.home == home
+
     def answer_target(self, anchor: str | None, ask_id: str
                       ) -> tuple[str, natsbus.OpenAsk] | None:
         """The ask a console answer names (RT-6.43 step 14): (the asking agent, its open ask)
         when `ask_id` is an open ask over NATS of a fresh record, filed in the ask's own home,
-        and the agent's fresh attestation names `anchor` (the operator's, from the login's
+        that home the agent's attested one (answers_in), and the agent's fresh attestation
+        names `anchor` (the operator's, from the login's
         own record) as owner or trusted: the "may answer" of `/v1/asks`. None for anything
         else, a stranger's look at another owner's ask included, so a refusal tells nothing
         `/v1/asks` does not."""
@@ -838,7 +851,8 @@ class Fleet:
             if agent not in allowed or self._ask_exp(row) <= now:
                 continue
             for ask in record.asks:
-                if ask.mm == ask_id and ask_id.startswith(f"n1:{home}:"):
+                if (ask.mm == ask_id and ask_id.startswith(f"n1:{home}:")
+                        and self.answers_in(agent, home)):
                     return agent, ask
         return None
 

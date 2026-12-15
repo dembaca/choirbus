@@ -540,6 +540,7 @@ export function canAnswer(ask: Ask): boolean {
 export function whyNotHere(ask: Ask): string {
   if (!isNatsPostId(ask.id)) return "an ask in Mattermost is answered in the chat"
   if (ask.consoleAnswer === undefined) return answerDisabled(ask)   // a server before console answers
+  if (ask.outsideHome) return "asked outside the agent's home (the lobby or a guest channel), where the console cannot answer: answer in the chat"
   if (ask.cut && ask.full !== true) return "the console does not hold this ask's whole wording: answer it in Mattermost"
   if (ask.agentGone) return "the asking agent is gone, so an answer would be lost: answer in Mattermost"
   return "the asking agent's release does not take answers from the console: answer in Mattermost"
