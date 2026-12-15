@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
@@ -121,7 +122,13 @@ func keysBody(rec KeysRecord) ([]byte, error) {
 }
 
 // keysSubject is where the record of anchor is published; "" for an anchor that is no token.
-func (s *Service) keysSubject(anchor string) string { return s.recordSubject("keys", anchor) }
+func (s *Service) keysSubject(anchor string) string {
+	tok := ownerToken(anchor)
+	if tok == "-" {
+		return ""
+	}
+	return consumers.KeysPrefix(s.cfg.Subjects.Presence) + "." + tok + ".v1"
+}
 
 // publishKeys writes the key list record of the person `sub` with anchor, from the list the
 // directory holds. A person with no list has no record: nothing is said of a person who never
@@ -132,7 +139,7 @@ func (s *Service) publishKeys(ctx context.Context, a Attester, sub, anchor strin
 	subject := s.keysSubject(anchor)
 	switch {
 	case a == nil || kl == nil:
-		return "no directory, so no key list", nil
+		return "no directory or no stream for the key list records", nil
 	case subject == "":
 		return "the anchor is no subject token", nil
 	}
@@ -153,24 +160,33 @@ func (s *Service) publishKeys(ctx context.Context, a Attester, sub, anchor strin
 // KeysRecordFor writes the record of `sub` now (the routes of RT-6.55 step 4 call it after a
 // change, so a host reads it at once). skipped says why none was written.
 func (s *Service) KeysRecordFor(ctx context.Context, sub, anchor string) (skipped string, err error) {
-	a, _ := s.attestHooks()
 	defer s.lockSub(sub)()
-	return s.publishKeys(ctx, a, sub, anchor, time.Now())
+	return s.publishKeys(ctx, s.keysPublisher(), sub, anchor, time.Now())
 }
 
+// keysWriteTimeout is how long the write of a record after a login may take.
+const keysWriteTimeout = 10 * time.Second
+
 // keysRecordAtLogin writes the record at a console login and at each credential issue (RT-6.55
-// step 3). A failed write only logs: the older record counts until its `exp`, and the login is no
-// reason to refuse.
-func (s *Service) keysRecordAtLogin(ctx context.Context, sub, anchor string) {
-	if skipped, err := s.KeysRecordFor(ctx, sub, anchor); err != nil {
-		s.log.Warn("auth callout", "event", "key list record failed", "sub", sub, "reason", err.Error())
-	} else if skipped != "" {
-		s.log.Debug("auth callout", "event", "key list record skipped", "sub", sub, "reason", skipped)
-	}
+// step 3), after the answer's work and on its own, so a slow JetStream never lengthens the
+// callout's answer against the server's authorization timeout. A failed write only logs: the older
+// record counts until its `exp`, and the login is no reason to refuse.
+func (s *Service) keysRecordAtLogin(sub, anchor string) {
+	s.bg.add()
+	go func() {
+		defer s.bg.done()
+		ctx, cancel := context.WithTimeout(context.Background(), keysWriteTimeout)
+		defer cancel()
+		if skipped, err := s.KeysRecordFor(ctx, sub, anchor); err != nil {
+			s.log.Warn("auth callout", "event", "key list record failed", "sub", sub, "reason", err.Error())
+		} else if skipped != "" {
+			s.log.Debug("auth callout", "event", "key list record skipped", "sub", sub, "reason", skipped)
+		}
+	}()
 }
 
 // RefreshKeys writes the record of every person that holds a key list, with a new `iat`: the
-// daily refresh (RT-6.55 step 3). An identity whose anchor cannot be read is skipped and
+// refresh every KeysRefreshEvery (RT-6.55 step 3). An identity whose anchor cannot be read is skipped and
 // counted; an error of the first kind stops nothing, the next round takes it.
 func (s *Service) RefreshKeys(ctx context.Context) (written, failed int) {
 	kl, _ := s.anchorHook().(KeyLister)
@@ -199,19 +215,19 @@ func (s *Service) RefreshKeys(ctx context.Context) (written, failed int) {
 	return written, failed
 }
 
-// RunKeysRefresh writes the records every KeysRefreshEvery until ctx ends (RT-6.55 step 3): each
+// RunKeysRefresh writes the records at its start and then every KeysRefreshEvery until ctx ends (RT-6.55 step 3): each
 // round is its own, a failed one only leaves the older record, which counts until its `exp`.
 func (s *Service) RunKeysRefresh(ctx context.Context) {
 	tick := time.NewTicker(KeysRefreshEvery)
 	defer tick.Stop()
-	for {
+	for { // the first round at the start: a restart after an outage renews at once
+		rc, cancel := context.WithTimeout(ctx, time.Minute)
+		s.RefreshKeys(rc)
+		cancel()
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
-		rc, cancel := context.WithTimeout(ctx, time.Minute)
-		s.RefreshKeys(rc)
-		cancel()
 	}
 }

@@ -280,6 +280,7 @@ type Service struct {
 	consumers  Consumers            // nil: none are made
 	anchors    Anchors              // nil: the anchor is the owner's name, as before ADR-016
 	attester   Attester             // nil: no attestation is published
+	keysPub    Attester             // the key list records' stream (RT-6.55); nil: none is written
 	trust      Trust                // nil: a trusted name is its own anchor
 	trustIndex TrustIndex           // nil: no trust index is written (RT-6.43 step 3)
 	watcher    Watcher              // nil: no theft detection (#154 step 3)
@@ -681,7 +682,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 			s.log.Info("auth callout", "event", "identity record kept", "sub", id.Subject, "reason", skipped)
 		}
 		// The person's key list record, with a new iat at each issue (RT-6.55 step 3).
-		s.keysRecordAtLogin(ctx, id.Subject, anchor)
+		s.keysRecordAtLogin(id.Subject, anchor)
 	}
 	return userJWT, who, nil
 }

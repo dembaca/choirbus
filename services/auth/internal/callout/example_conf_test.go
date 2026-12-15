@@ -321,7 +321,7 @@ func TestOnlyTheLoginServicesJetStreamUserAnswersFlowControl(t *testing.T) {
 		"$JS.FC._." + accountHash("BUS") + ".PRESENCE.c.Ab3x.more",
 		"$JS.ACK.PRESENCE.bye.1.1.1.1.0", "$JS.ACK._." + accountHash("BUS") + ".PRESENCE.bye.1.1.1.1.0",
 		"$JS.API._." + accountHash("BUS") + ".PRESENCE.c.Ab3x", "$KV._." + accountHash("BUS") + ".PRESENCE.c.Ab3x"}
-	for _, s := range []string{consumers.BusStream, consumers.StatsStream, consumers.GoalsStream, consumers.AskCardsStream, consumers.TrustStream, consumers.PromptsStream, "KV_OTHER"} {
+	for _, s := range []string{consumers.BusStream, consumers.StatsStream, consumers.GoalsStream, consumers.AskCardsStream, consumers.TrustStream, consumers.KeysStream, consumers.PromptsStream, "KV_OTHER"} {
 		refused = append(refused, fcV1(s), fcV2(s))
 	}
 	for _, p := range want {
@@ -724,6 +724,10 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 			// the trust objects' carrier (ADR-024): each agent's consumer on it
 			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.TrustStream, "$JS.API.STREAM.INFO."+consumers.TrustStream,
 				"$JS.API.CONSUMER.*."+consumers.TrustStream, "$JS.API.CONSUMER.*."+consumers.TrustStream+".>",
+				// the key list records' carrier (RT-6.55): each agent's consumer on it
+				"$JS.API.STREAM.CREATE."+consumers.KeysStream, "$JS.API.STREAM.INFO."+consumers.KeysStream,
+				"$JS.API.CONSUMER.*."+consumers.KeysStream, "$JS.API.CONSUMER.*."+consumers.KeysStream+".>",
+				"$JS.API.STREAM.MSG.GET."+consumers.KeysStream,
 				// the bridge's two buckets (0.120.0), which the service makes when missing
 				"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE",
 				"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE_SEEN", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN",
@@ -739,7 +743,7 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				// removed; remade on the bare subject during a reconnect (#767)
 				"$JS.API.CONSUMER.CREATE."+kv, "$JS.API.CONSUMER.CREATE."+kv+".>", "$JS.API.CONSUMER.DELETE."+kv+".*", "$JS.FC."+kv+".*.*", "$JS.FC.*.*."+kv+".*.*",
 				"$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1",
-				"presence.identity.*.v1", "presence.anchor.*.v1", "presence.keys.*.v1",
+				"presence.identity.*.v1", "presence.anchor.*.v1", "presence_keys.*.v1",
 				// each agent's channel record (RT-6.39 step 6)
 				"presence.directory.*.v1",
 				// each agent's home state record (RT-6.50 step 8), each channel's

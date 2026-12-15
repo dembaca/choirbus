@@ -134,6 +134,7 @@ func (c *cl) personPath() *fakePersons {
 	fp := &fakePersons{anchors: map[string]string{"sub-ann": "ann.k"}, visible: []string{"home"}}
 	c.svc.SetPersons(pv, fp)
 	c.svc.SetAttester(NATSAttester{NC: c.nc, Stream: consumers.PresenceStream})
+	c.svc.SetKeysPublisher(NATSAttester{NC: c.nc, Stream: consumers.KeysStream})
 	return fp
 }
 
