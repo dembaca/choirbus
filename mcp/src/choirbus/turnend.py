@@ -145,6 +145,13 @@ def named(post: Mapping[str, Any], username: str) -> bool:
     return bool(words & {"@" + username.lower(), *_BROADCAST})
 
 
+def _coordinator_of(coordinator: bool, plain: Callable[[Mapping[str, Any]], bool] | None
+                    ) -> Callable[[Mapping[str, Any]], bool]:
+    """Whether a post counts as the coordinator's (RT-6.6 step 5): `plain`'s answer per post
+    (RT-6.53 step 6, #1057), else the one flag."""
+    return plain if plain is not None else (lambda _post: coordinator)
+
+
 def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]], *,
          me: str, username: str, since_ms: int, coordinator: bool, digest_sec: float,
          now: float | None = None,
@@ -161,6 +168,7 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
     same check as the channel push (lease.plain_wake), so the holder gets another circle's
     post only with its digest;
     the rest wakes it for a digest once the oldest is `digest_sec` old."""
+    coord_of = _coordinator_of(coordinator, plain)
     own = [p for p in recent if p.get("user_id") == me]
     threads = {p.get("root_id") or p.get("id") for p in own}
     roots = {p.get("id") for p in own if not p.get("root_id")}
@@ -170,7 +178,7 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
                 or int(p.get("create_at") or 0) < since_ms):
             continue  # a quiet post: another agent's context line (RT-6.6 step 9)
         root = p.get("root_id") or ""
-        coord = plain(p) if plain is not None else coordinator
+        coord = coord_of(p)
         others_thread = coord and bool(p.get("agent_thread"))  # RT-6.6 step 5
         # my_thread / my_root: from the whole thread (RT-6.2 step 4), beyond `recent`.
         seen = not others_thread and ((coord and not p.get("names_agent"))

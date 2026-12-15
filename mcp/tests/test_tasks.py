@@ -677,7 +677,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # `followed_by` and `bus_info.follow`, and the pushed tag carries them.
 # RT-6.54 step 8: coordinator.md names a follower's roster row (`follows: true`).
 # #1057 (0.124.0): turnend.py, which the hash reads whole, gained the `plain` argument of wake().
-_MODEL_TEXT_SHA256 = "03dced7075115d0b7254da8e322943371764ec314ed7085bfd802a75f809ae87"
+_MODEL_TEXT_SHA256 = "50afedc5a2d0081657783359e2582b08a4f42a87740a253eb4eb2e92d3716d30"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
