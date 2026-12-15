@@ -5449,7 +5449,11 @@ longer read-only.
   of `/v1/asks` is true (an ask over NATS of a release that reads answers, whole, open,
   of a reachable agent); a click picks an answer, a second sends it; the outcome and
   each refusal in words, a stale login with the link to log in again. Elsewhere they
-  stay disabled and say where to answer.
+  stay disabled and say where to answer. Since 0.124.0 `console_answer` also needs the
+  ask filed in the home the agent's attestation states (`outside_home` otherwise): the
+  login service grants a person's answer only there, through the trust index, so an ask
+  in the lobby or a guest channel got buttons whose answer NATS refused, shown as a stale
+  login (the lab of 2026-12-15).
 - **What is not here:** a remark from the
   thread drawer (open question 3: a later PR), and the bridge's note "answered in
   the console by <name>" under the ask's Mattermost copy (open question 2, yes),

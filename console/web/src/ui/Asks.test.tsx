@@ -328,6 +328,8 @@ describe("answering from the console (RT-6.43 step 14)", () => {
     expect(whyNotHere({ ...here, consoleAnswer: false, cut: true })).toContain("whole wording")
     expect(whyNotHere({ ...here, consoleAnswer: false, agentGone: true })).toContain("gone")
     expect(whyNotHere({ ...here, consoleAnswer: false })).toContain("release")
+    // asked in the lobby or a guest channel: a person's answer right covers only the agent's home
+    expect(whyNotHere({ ...here, consoleAnswer: false, outsideHome: true })).toContain("outside the agent's home")
     const html = unfolded({ ...here, consoleAnswer: false, cut: true })
     expect(html.match(/<button type="button" disabled/g)).toHaveLength(2)
     expect(html).toContain("Disabled: the console does not hold this ask")

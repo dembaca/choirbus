@@ -39,8 +39,9 @@ def ack(seq: int, ts: float) -> str:
     return f"$JS.ACK.PRESENCE.console.{seq}.{seq}.{seq}.{int(ts * 1e9)}.0"
 
 
-def attestation(agent: str, owner: str, trusted: list[str]) -> bytes:
-    return json.dumps({"v": 1, "agent": agent, "owner": {"anchor": owner, "name": owner},
+def attestation(agent: str, owner: str, trusted: list[str], home: str = "dev") -> bytes:
+    # the login service states the home it granted (RT-6.41): only there a console answer reaches
+    return json.dumps({"v": 1, "agent": agent, "home": home, "owner": {"anchor": owner, "name": owner},
                        "trusted": [{"anchor": a, "name": a} for a in trusted],
                        "cut": False, "iat": 1, "exp": int(NOW + 900)}).encode()
 
@@ -81,7 +82,7 @@ def fleet_of(asks_a: list[OpenAsk] | None = None, release: str = "v0.111.0",
     feed(f"presence.erin.{B}", encode_presence("online", "", "agent-b",
                                                PresenceCard(release="v0.111.0")))
     feed(f"presence.attest.{A}.v1", attestation(A, "dion", ["carol"]))
-    feed(f"presence.attest.{B}.v1", attestation(B, "erin", []))
+    feed(f"presence.attest.{B}.v1", attestation(B, "erin", [], home="ops"))
     feed(f"presence.ask.dev.{A}", encode_ask_record(
         asks_a if asks_a is not None else [go_ask(), abc_ask()], int(NOW), home="dev"))
     feed(f"presence.ask.ops.{B}", encode_ask_record(
@@ -251,6 +252,29 @@ def test_the_rows_say_whether_the_console_may_answer() -> None:
     assert rows[ABC_ASK]["card"]["cut"] is True and rows[ABC_ASK]["card"]["console_answer"] is False
     old, _ = fleet_of(release="v0.110.0")
     assert {r["id"]: r for r in old.asks("dion")}[GO_ASK]["card"]["console_answer"] is False
+    assert "outside_home" not in rows[GO_ASK]["card"]
+
+
+def test_an_ask_outside_the_agents_attested_home_is_answered_in_the_chat() -> None:
+    """The lab of 2026-12-15 (n1:ai-agent-bus-dev:22740): an agent of home `dev` asked in the
+    lobby `agents`. The login service grants a person's answer only in the agent's attested
+    home (the trust index, RT-6.43 step 2), so NATS refused the console's answer and the
+    page said "log in again". Now the row has no buttons and says why (`outside_home`), and
+    the route finds no target, so nothing is published."""
+    lobby_ask = go_ask(mm="n1:agents:2105")
+    f, feed = fleet_of()
+    feed(f"presence.ask.agents.{A}", encode_ask_record([lobby_ask], int(NOW), home="agents"))
+    rows = {r["id"]: r for r in f.asks("dion")}
+    card = rows["n1:agents:2105"]["card"]
+    assert card["console_answer"] is False and card["outside_home"] is True
+    assert f.answer_target("dion", "n1:agents:2105") is None
+    # an attestation that states no home (an older login service) answers nowhere
+    f, feed = fleet_of()
+    assert f.answer_target("dion", GO_ASK) == (A, go_ask())
+    feed(f"presence.attest.{A}.v1", json.dumps(
+        {"v": 1, "agent": A, "owner": {"anchor": "dion", "name": "dion"}, "trusted": [],
+         "cut": False, "iat": 1, "exp": int(NOW + 900)}).encode())
+    assert f.answer_target("dion", GO_ASK) is None
 
 
 @pytest.mark.parametrize("case, expect", [
