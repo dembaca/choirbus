@@ -120,7 +120,7 @@ def test_the_server_keeps_what_the_trust_consumer_delivers_and_nothing_else(
     for reply in (None, "plain", foreign):
         asyncio.run(natsbus.NatsBus._on_trust_msg(bus, SimpleNamespace(reply=reply, data=raw)))  # type: ignore[arg-type]
     assert trustinbox.items(inbox) == []
-    asyncio.run(natsbus.NatsBus._on_trust_msg(bus, SimpleNamespace(reply=own, data=raw)))  # type: ignore[arg-type]
+    asyncio.run(natsbus.NatsBus._on_trust_msg(bus, SimpleNamespace(reply=own, data=raw, subject="trust.projekt-x.ann")))  # type: ignore[arg-type]
     assert [i.raw for i in trustinbox.items(inbox)] == [raw]
 
 
