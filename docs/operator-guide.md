@@ -932,7 +932,7 @@ credential, which can publish only their own trust subjects, for a minute, and s
   device, classes, agents and homes, term) and asks one `yes` per item. Only then is the person trusted there, for
   at most 90 days.
 - **Renew, remove, leave.** `choirbus-trust renew <anchor> [--days N]` and `remove <anchor> [--key <id>]` at the
-  host, or the page's "Renew or take away"; a person can add another key or leave from their page. A removal made at the host's terminal (`choirbus-trust remove`) acts at
+  host, or the page's "Renew or take away"; a person can add another key, remove a lost one ("Remove a lost key": another key of theirs signs it, the host acts at once without your yes) or leave from their page. A removal made at the host's terminal (`choirbus-trust remove`) acts at
   once; one made on the page acts when the host next runs `receive --inbox` (a host that was offline reads it from
   the stream, which keeps at most 90 days), so run it after a removal you need now. A removal refuses older grants
   of the same person.

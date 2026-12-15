@@ -18,6 +18,10 @@ before 0.5.0 are described in the git history.
   it, a refused announcement records nothing, and a record without an echo ages out after 24 h like any other.
 - **A claim whose process id came back no longer keeps a takeover open (#341, RT-6.2 step 9):** the counter claim `<source>.moving-<pid>` counted as alive while any process ran under that pid, so after a kill in the move window the takeover stayed open until that unrelated process ended: the later starts fell back to the bot id, with stale state and none of the predecessor's. The new name's marker now carries `CB_CLAIM=<claim>` (written before the rename, dropped when the claim is gone), and a claim counts as alive only while that name's `key-<name>.lock` is held. A claim no marker names (from before this version) still counts by its pid.
 
+### Added
+
+- **The Manage page can remove a lost key (#817, ADR-024 point 5, RT-6.52 step 10c):** "Remove a lost key" sends a `key-removed`, signed by another key of the person that this browser holds for the home. It offers the keys the page signed in itself or takes a full credential id, and a host acts at once without the owner's yes. Behind the same `?trust=1` flag as the other trust actions; a test reads an object the page's builder made through the host's checks.
+
 ### Changed
 
 - **A host without a pin says so, and the first login offers to pin (#817, ADR-024 point 9, RT-6.52 steps 7 and 9, RT-6.51 step 2):**

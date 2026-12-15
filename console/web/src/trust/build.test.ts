@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("./passkey", () => ({
@@ -88,6 +90,16 @@ describe("RT-6.52 the page's objects", () => {
     const removed = dec(await keyRemovedEnvelope({ signer: "ann", signerKey: "b2xk", target: KEY.cred, now: 1_800_000_000, rp: "console.example" }))
     expect(parse(unb64u(removed.object))[0]).toBe("key-removed")
     expect(Object.keys(removed.proofs)).toEqual(["assertion"])
+  })
+
+  it("a key-removed has the shape of the committed fixture the host's tests read (RT-6.52 step 10c)", async () => {
+    const made = dec(await keyRemovedEnvelope({ signer: "ann", signerKey: "cGhvbmU", target: "bGFwdG9w", now: 1_800_000_000, rp: "console.example" }))
+    const file = dec(new TextEncoder().encode(readFileSync(fileURLToPath(new URL("../../../../mcp/tests/testdata/console_key_removed.json", import.meta.url)), "utf8")))
+    const [kind, o] = parse(unb64u(made.object))
+    const [fileKind, f] = parse(unb64u(file.object))
+    expect([fileKind, Object.keys(f).sort()]).toEqual([kind, Object.keys(o).sort()])
+    expect({ ...f, nonce: "" }).toEqual({ ...o, nonce: "" })
+    expect(Object.keys(file.proofs)).toEqual(Object.keys(made.proofs))
   })
 
   it("refuses an acceptance with a wrong code, for another person, or after the invitation ran out", async () => {

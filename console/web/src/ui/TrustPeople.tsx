@@ -2,13 +2,13 @@ import { useState } from "react"
 import type { ConsoleApi } from "../api/types"
 import { acceptEnvelope, describeInvitation, keyAddedEnvelope, removalEnvelope, renewalEnvelope, withdrawalEnvelope } from "../trust/build"
 import { createKey } from "../trust/passkey"
-import { clearMember, Field, failureText, keyTargets, loadKey, loadMember, nowSec, recordAcceptance, SENT_TEXT, signerKeyFor, Step } from "./TrustParts"
+import { clearMember, Field, failureText, keyTargets, loadKey, loadMember, nowSec, recordAcceptance, recordAdded, SENT_TEXT, signerKeyFor, Step } from "./TrustParts"
 import { HOME_NAME, namesOf } from "./Homes"
 
 type Home = { api: ConsoleApi; homes: string[]; anchor: string }
 type Send = (home: string, side: "owner" | "in", raw: Uint8Array) => Promise<void>
 
-const sender = (api: ConsoleApi): Send => (home, side, raw) =>
+export const sender = (api: ConsoleApi): Send => (home, side, raw) =>
   api.trustSend({ home, side, envelope: new TextDecoder().decode(raw) })
 
 /** Renew or take away people's trust (ADR-024 points 6 and 7), signed with the owner's key. */
@@ -64,6 +64,7 @@ export function KeysStep({ api, owned, member, anchor }: { api: ConsoleApi; owne
     try {
       const fresh = await createKey(location.hostname, anchor, label.trim())
       await sender(api)(target.home, target.side, await keyAddedEnvelope({ signer: anchor, signerKey, key: fresh, now: nowSec(), rp: location.hostname }))
+      recordAdded(anchor, target.home, target.side, { cred: fresh.cred, label: fresh.label })
       setState("Sent. The key stays pending until the owner confirms it at the host with choirbus-trust.")
     } catch (e: unknown) { setState(failureText(e)) }
   }
