@@ -1,6 +1,6 @@
-"""The host's inbox of signed trust objects (ADR-024 points 3 to 7, RT-6.52 step 10b).
+"""The host's inbox of signed trust objects (ADR-024 points 3 and 5, RT-6.52 step 10b).
 
-The MCP server reads its home's two subjects of the `TRUST` stream (`deliver.<name>.trust`) and keeps
+The MCP server reads its home's subject of the `TRUST` stream (`deliver.<name>.trust`) and keeps
 each envelope that parses strictly as a file in this folder, nothing more: it never judges, never
 writes `trust.json`, its mark or `trust.pending.json`, and trusts nobody by what it kept. The person
 runs `choirbus-trust receive --inbox` in their own shell, which judges every file by `pinning`'s
@@ -14,9 +14,9 @@ folder without following a link and only if it is this user's own closed folder,
 only files named `<sha256 of their bytes>.cbtrust` (a regular file, opened without following a
 link, whose bytes hash to the name), and never touches another name. Bounded: at most `MAX_FILES`
 files of at most `MAX_BYTES` bytes. When it is full a new envelope is dropped, except one that only
-takes something away (a removal, a withdrawal, a key removal): that one evicts the oldest file of
-another kind, so a flood of junk cannot keep a removal out of the inbox; what it cannot stop is a
-flood of well-formed but unsigned removals, which `choirbus-trust receive` refuses one by one (RT-6.52
+takes something away (a key removal): that one evicts the oldest file of another kind, so a flood
+of junk cannot keep a removal out of the inbox; what it cannot stop is a
+flood of well-formed but unsigned key removals, which `choirbus-trust receive` refuses one by one (RT-6.52
 step 10b). A file is written whole to a temporary name and linked into place.
 """
 from __future__ import annotations
@@ -42,7 +42,7 @@ SUFFIX = ".cbtrust"
 DIR_NAME = "trust-inbox"
 _NAME = re.compile(r"^[0-9a-f]{64}" + re.escape(SUFFIX) + r"$")
 # What takes something away and acts at once at the host (RT-6.52 step 9): never kept out by a flood.
-ACTING = frozenset({"removal", "withdrawal", "key-removed"})
+ACTING = frozenset({"key-removed"})
 
 
 @dataclass(frozen=True)

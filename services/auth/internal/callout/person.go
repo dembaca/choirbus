@@ -154,11 +154,12 @@ type PersonAskCardsConsumers interface {
 }
 
 // PersonTrustHomes is what a Persons offers beyond Persons to give a person the right to
-// publish trust objects (ADR-024, RT-6.52): the homes of the agents that are theirs, and the
-// homes whose directory record names them a member. A directory without it grants no trust
-// right (fail closed).
+// publish trust objects (ADR-024, RT-6.52): the homes of the agents that are theirs, for the
+// person's own key at those agents' hosts. A membership of a home gives no such right since
+// 0.123.0 (inviting other persons is gone). A directory without it grants no trust right
+// (fail closed).
 type PersonTrustHomes interface {
-	TrustHomes(ctx context.Context, sub string) (owned, member []string, err error)
+	TrustHomes(ctx context.Context, sub string) (owned []string, err error)
 }
 
 // PersonPromptsConsumers makes a login's prompts consumer (console permission prompts,
@@ -298,11 +299,6 @@ func (s *Service) loginWindow(id token.Identity, now time.Time) (end time.Time, 
 // <trust>.<home>.<anchor token>, the sender the last token (ADR-024, RT-6.52).
 func TrustSubject(trust, home, tok string) string { return trust + "." + home + "." + tok }
 
-// TrustInSubject is the subject a member of a home publishes on: <trust>.in.<home>.<anchor token>,
-// again with the sender as the last token and the right only for one's own anchor, so each person
-// displaces only their own messages on it (the stream keeps 64 per subject).
-func TrustInSubject(trust, home, tok string) string { return trust + ".in." + home + "." + tok }
-
 // AnswerSubject is the subject a person with the anchor token tok answers on
 // in home.
 func AnswerSubject(bus, home, tok string) string {
@@ -322,13 +318,14 @@ func (s *Service) trustOn() bool {
 	return ok && t.TrustOn()
 }
 
-// trustRight is the homes a person may publish trust objects in (ADR-024, RT-6.52): on the
-// owner's subject of each of owned, on the member's subject of each of member, prefix the
-// stream's subject prefix. Empty when the Persons offers no PersonTrustHomes, the login is not
+// trustRight is the homes a person may publish trust objects in (ADR-024, RT-6.52): on their
+// own subject of each of owned (the homes of their own agents), prefix the stream's subject
+// prefix. No one publishes for a home they are only a member of, and <trust>.in.<home>.* is in
+// no credential since 0.123.0. Empty when the Persons offers no PersonTrustHomes, the login is not
 // fresh, or the TRUST stream is off.
 type trustRight struct {
-	prefix        string
-	owned, member []string
+	prefix string
+	owned  []string
 }
 
 // trustRightOf reads the person's homes and applies the answer right's window: the right is
@@ -341,22 +338,19 @@ func (s *Service) trustRightOf(ctx context.Context, dir Persons, id token.Identi
 	if !ok || !trustOn {
 		return trustRight{}, exp, nil
 	}
-	owned, member, err := th.TrustHomes(ctx, id.Subject)
+	owned, err := th.TrustHomes(ctx, id.Subject)
 	if err != nil {
 		return trustRight{}, exp, fmt.Errorf("%w: trust homes: %v", token.ErrDirectory, err)
 	}
-	keep := func(hs []string) []string {
-		return slices.DeleteFunc(slices.Clone(hs), func(h string) bool { return checkToken(h) != nil })
-	}
-	owned, member = keep(owned), keep(member)
-	if len(owned)+len(member) == 0 {
+	owned = slices.DeleteFunc(slices.Clone(owned), func(h string) bool { return checkToken(h) != nil })
+	if len(owned) == 0 {
 		return trustRight{}, exp, nil
 	}
 	end, ok := s.loginWindow(id, now)
 	if !ok {
 		return trustRight{}, exp, nil
 	}
-	return trustRight{prefix: s.cfg.Subjects.Trust, owned: owned, member: member}, min(exp, end.Unix()), nil
+	return trustRight{prefix: s.cfg.Subjects.Trust, owned: owned}, min(exp, end.Unix()), nil
 }
 
 // personPermissions: publish only the login's own confirmation subject
@@ -374,9 +368,6 @@ func personPermissions(bus, tok, login string, homes []string, tr trustRight) jw
 	}
 	for _, h := range tr.owned {
 		p.Pub.Allow.Add(TrustSubject(tr.prefix, h, tok))
-	}
-	for _, h := range tr.member {
-		p.Pub.Allow.Add(TrustInSubject(tr.prefix, h, tok))
 	}
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
 	return p
@@ -641,12 +632,12 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	homes, exp, answerUntil := s.answerRight(id, homes, now)
 	who = append(who, "answer_homes", homes, "answer_until", answerUntil)
 	// The right to publish trust objects (ADR-024, RT-6.52): the same fresh login, the homes of
-	// the person's own agents and the homes they are a member of.
+	// the person's own agents.
 	trust, exp, err := s.trustRightOf(ctx, h.dir, id, now, exp, s.trustOn())
 	if err != nil {
 		return "", who, err
 	}
-	who = append(who, "trust_owned", trust.owned, "trust_member", trust.member)
+	who = append(who, "trust_owned", trust.owned)
 
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
@@ -730,9 +721,10 @@ func (s *Service) otherThanOperator(ctx context.Context, req *jwt.AuthorizationR
 }
 
 // authorizeSender is the credential of a login that is not an operator: a member of the bus
-// (CB_AUTH_MEMBER_GROUP) with a right to publish trust objects (the homes of its own agents, the
-// homes it is a member of, from a fresh login, ADR-024 amendment of 2026-12-13, decided by dembaca,
-// ask n1:ai-agent-bus-dev:17824). It may **publish those subjects and nothing else**: no
+// (CB_AUTH_MEMBER_GROUP) with a right to publish trust objects (the homes of its own agents, from
+// a fresh login, ADR-024 amendment of 2026-12-13, decided by dembaca, ask n1:ai-agent-bus-dev:17824;
+// narrowed on 2026-12-15 to the person's own key: the first one, another device, a lost one). It
+// is how a person outside the operators' group pins their own key at their agents' hosts. It may **publish those subjects and nothing else**: no
 // subscription at all (so no reply inbox either, a core publish and no JetStream ack), no
 // consumer, no person record, no answer, remark or confirmation subject. It lasts at most to the
 // end of the login window and SendCredentialLife (a minute), the console's connection for one send. Whoever has no such right stays refused as before (ErrNotOperator), so
@@ -757,7 +749,7 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, chargedToPerson{err}
 	}
-	if len(tr.owned)+len(tr.member) == 0 {
+	if len(tr.owned) == 0 {
 		return "", who, errNoSendRight
 	}
 	anchor, tok, err := s.enrolPerson(ctx, dir, id)
@@ -766,7 +758,7 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 		// person's bucket, so the person's to bear and never the console gateway's address's
 		return "", append(who, "anchor", anchor), chargedToPerson{err}
 	}
-	who = append(who, "path", "person-send", "anchor", anchor, "trust_owned", tr.owned, "trust_member", tr.member)
+	who = append(who, "path", "person-send", "anchor", anchor, "trust_owned", tr.owned)
 	exp = min(exp, now.Add(SendCredentialLife).Unix())
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = s.cfg.Console.PersonPrefix + tok
@@ -811,9 +803,6 @@ func senderPermissions(tr trustRight, tok string) jwt.Permissions {
 	var p jwt.Permissions
 	for _, h := range tr.owned {
 		p.Pub.Allow.Add(TrustSubject(tr.prefix, h, tok))
-	}
-	for _, h := range tr.member {
-		p.Pub.Allow.Add(TrustInSubject(tr.prefix, h, tok))
 	}
 	p.Sub.Deny.Add(">")
 	return p

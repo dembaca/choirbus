@@ -743,9 +743,9 @@ export interface ConsoleApi {
   trustSend(body: TrustSend): Promise<void>
 }
 
-/** What `POST /v1/trust/send` takes: the home, the side (`owner`: the owner's own objects,
- * `in`: what a person sends in) and the envelope's canonical JSON text (at most 8 KiB). */
-export interface TrustSend { home: string; side: "owner" | "in"; envelope: string }
+/** What `POST /v1/trust/send` takes: the home and the envelope's canonical JSON text (at most
+ * 8 KiB), an object for the person's own key. */
+export interface TrustSend { home: string; envelope: string }
 
 /** Why the server sent nothing (`login_stale`: a fresh login first, `login` names its path). */
 export class TrustRefused extends Error {

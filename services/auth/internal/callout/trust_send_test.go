@@ -2,8 +2,10 @@ package callout
 
 // The send-only credential (ADR-024 amendment of 2026-12-13, decided by dembaca, ask
 // n1:ai-agent-bus-dev:17824): a member of the bus who is no operator gets a credential that
-// publishes the person's own trust subjects and nothing else, and subscribes to nothing. Through
-// the real server.
+// publishes the person's own trust subjects and nothing else, and subscribes to nothing. Since
+// 0.123.0 those are the subjects of the person's own key alone, <trust>.<home>.<own anchor> in the
+// homes of their own agents: it is how a person outside the operators' group pins their key
+// (RT-6.52). Through the real server.
 
 import (
 	"encoding/base64"
@@ -38,12 +40,13 @@ func TestANonOperatorMemberGetsACredentialThatPublishesOnlyTheirOwnTrustSubjects
 	if err != nil {
 		t.Fatalf("a member without the operators' group was refused: %v", err)
 	}
-	for _, s := range []string{"trust.annhome.ann~k", "trust.in.memberhome.ann~k"} {
+	for _, s := range []string{"trust.annhome.ann~k"} {
 		if !c.publishedTrust(t, a, s) {
 			t.Errorf("publish %s was refused", s)
 		}
 	}
 	for _, s := range []string{
+		"trust.in.memberhome.ann~k", "trust.in.annhome.ann~k", "trust.in.>", // no member's subject any more
 		"trust.annhome.bob~k", "trust.in.memberhome.bob~k", // another's anchor
 		"trust.bobhome.ann~k", "trust.in.bobhome.ann~k", "trust.memberhome.ann~k", // another's home, a member's owner subject
 		"trust.>", "trust.annhome.*", // a wildcard
@@ -69,7 +72,7 @@ func TestTheSendOnlyCredentialHoldsExactlyTheTrustSubjectsAndLastsNoLongerThanTh
 	tok := c.sendTok("ann", nil)
 	now := time.Now()
 	uc := c.personClaimsAt(t, key, tok, now)
-	want := map[string]bool{"trust.annhome.ann~k": true, "trust.in.memberhome.ann~k": true}
+	want := map[string]bool{"trust.annhome.ann~k": true}
 	if len(uc.Permissions.Pub.Allow) != len(want) {
 		t.Fatalf("publish %v", uc.Permissions.Pub.Allow)
 	}

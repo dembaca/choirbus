@@ -8,12 +8,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_pinning import _acceptance, _inv, _removal
-from test_trustcmd_objects import HOME, _env, _pins, _run, host  # noqa: F401  (host is a fixture)
+from test_pinning import NOW, OWN, OWN_PHONE, Dev, _key_added, _removed_obj, _signed
+from test_trustcmd_objects import _creds, _run, host  # noqa: F401  (host is a fixture)
 
 from choirbus import natsbus, pinning, trustinbox
 
-ANN = "ann.k"
+
+
+def _removal(**kw: object) -> pinning.Checked:
+    """A key removal: the owner's phone takes the laptop's key away."""
+    return _signed(_removed_obj(OWN, OWN_PHONE, **kw), OWN_PHONE)
+
+
+def _added(name: str = "owner-phone") -> pinning.Checked:
+    """A new key of the owner; each name makes other bytes."""
+    return _key_added(OWN_PHONE if name == "owner-phone" else Dev.make(name))
 
 
 def _raw(c: pinning.Checked) -> bytes:
@@ -30,7 +39,7 @@ def _names(path: Path) -> list[str]:
 
 
 def test_a_strict_envelope_is_kept_once_under_its_hash_and_the_folder_is_closed(inbox: Path) -> None:
-    raw = _raw(_inv())
+    raw = _raw(_added())
     assert trustinbox.put(raw, inbox) == "kept"
     assert trustinbox.put(raw, inbox) == "known"
     (it,) = trustinbox.items(inbox)
@@ -42,38 +51,38 @@ def test_a_strict_envelope_is_kept_once_under_its_hash_and_the_folder_is_closed(
 def test_junk_a_big_one_a_link_and_a_full_folder_are_dropped(inbox: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert trustinbox.put(b"not json", inbox) == "dropped"
     assert trustinbox.put(b"x" * (trustinbox.MAX_BYTES + 1), inbox) == "dropped"
-    assert trustinbox.put(b'{"v":1,"kind":"invitation"}', inbox) == "dropped"  # an object is no envelope
+    assert trustinbox.put(b'{"v":1,"kind":"invitation"}', inbox) == "dropped"  # an object of a kind that left is no envelope
     assert not inbox.exists() or trustinbox.items(inbox) == []
     real = tmp_path / "real"
     real.mkdir(mode=0o700)
     link = tmp_path / "link"
     link.symlink_to(real)
-    assert trustinbox.put(_raw(_inv()), link) == "dropped" and list(real.iterdir()) == []
+    assert trustinbox.put(_raw(_added()), link) == "dropped" and list(real.iterdir()) == []
     open_dir = tmp_path / "open"
     open_dir.mkdir(mode=0o755)
-    assert trustinbox.put(_raw(_inv()), open_dir) == "dropped"
+    assert trustinbox.put(_raw(_added()), open_dir) == "dropped"
     monkeypatch.setattr(trustinbox, "MAX_FILES", 1)
-    assert trustinbox.put(_raw(_inv()), inbox) == "kept"
-    assert trustinbox.put(_raw(_acceptance(_inv())), inbox) == "dropped"
+    assert trustinbox.put(_raw(_added()), inbox) == "kept"
+    assert trustinbox.put(_raw(_added("tablet")), inbox) == "dropped"
 
 
-def test_a_removal_evicts_the_oldest_other_envelope_when_the_folder_is_full(
+def test_a_key_removal_evicts_the_oldest_other_envelope_when_the_folder_is_full(
         inbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A flood of well-formed junk cannot keep a removal out of the inbox."""
     monkeypatch.setattr(trustinbox, "MAX_FILES", 2)
-    first, second = _raw(_inv()), _raw(_acceptance(_inv()))
+    first, second = _raw(_added()), _raw(_added("tablet"))
     assert trustinbox.put(first, inbox) == "kept" and trustinbox.put(second, inbox) == "kept"
     removal = _raw(_removal())
     assert trustinbox.put(removal, inbox) == "kept"
     raws = [i.raw for i in trustinbox.items(inbox)]
     assert removal in raws and len(raws) == 2 and not (first in raws and second in raws)
     # a second removal finds only a removal and one other left: it evicts the other, never a removal
-    assert trustinbox.put(_raw(_removal(person="bob.k")), inbox) in ("kept", "dropped")
+    assert trustinbox.put(_raw(_removal(iat=NOW + 1, exp=NOW + 3601)), inbox) == "kept"
     assert removal in [i.raw for i in trustinbox.items(inbox)]
 
 
 def test_only_files_named_by_their_hash_are_listed_and_removed(inbox: Path, tmp_path: Path) -> None:
-    raw = _raw(_inv())
+    raw = _raw(_added())
     assert trustinbox.put(raw, inbox) == "kept"
     outside = tmp_path / "secret"
     outside.write_text("API_KEY=x\n")
@@ -97,7 +106,7 @@ def test_receive_inbox_through_a_planted_link_deletes_nothing_outside(host: Path
     link = tmp_path / "state" / "trust-inbox"
     link.parent.mkdir(mode=0o700)
     link.symlink_to(project)
-    code, out, _ = _run(["receive", *HOME, "--inbox", str(link)])
+    code, out, _ = _run(["receive", "--inbox", str(link)])
     assert (project / ".env").exists() and (project / "prod.env").exists() and "nothing to receive" in out and code == 0
 
 
@@ -105,7 +114,7 @@ def test_the_server_keeps_what_the_trust_consumer_delivers_and_nothing_else(
         inbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(trustinbox, "inbox_dir", lambda: inbox)
     bus = SimpleNamespace(name="agent-a")
-    raw = _raw(_inv())
+    raw = _raw(_added())
     own = f"$JS.ACK.TRUST.agent-a_trust.1.5.1.{1_700_000_000 * 10**9}.0"
     foreign = f"$JS.ACK.TRUST.agent-b_trust.1.5.1.{1_700_000_000 * 10**9}.0"
     for reply in (None, "plain", foreign):
@@ -116,20 +125,18 @@ def test_the_server_keeps_what_the_trust_consumer_delivers_and_nothing_else(
 
 
 def test_receive_inbox_judges_each_file_and_removes_it(host: Path, inbox: Path) -> None:  # noqa: F811
-    inv = _inv()
-    for c in (inv, _acceptance(inv)):
-        assert trustinbox.put(_raw(c), inbox) == "kept"
+    assert trustinbox.put(_raw(_added()), inbox) == "kept"
     junk = b'{"v":1,"kind":"envelope"}'
     (inbox / (hashlib.sha256(junk).hexdigest() + trustinbox.SUFFIX)).write_bytes(junk)
-    code, out, _ = _run(["receive", *HOME, "--inbox", str(inbox)])
-    assert code == 1  # the junk was refused, the others judged
-    assert "kept for its acceptance" in out and "waits for your yes" in out and "refused" in out
-    assert trustinbox.items(inbox) == [] and ANN not in _pins()  # judged, removed, nobody pinned by a receive
+    code, out, _ = _run(["receive", "--inbox", str(inbox)])
+    assert code == 1  # the junk was refused, the key judged
+    assert "waits for your yes" in out and "refused" in out
+    assert trustinbox.items(inbox) == [] and _creds() == [OWN.cred]  # judged, removed, no key pinned by a receive
     assert _run(["receive", "--inbox", str(inbox)])[1] == "nothing to receive\n"
 
 
 def test_nothing_the_inbox_holds_pins_anyone_without_the_owners_yes(host: Path, inbox: Path) -> None:  # noqa: F811
-    assert trustinbox.put(_raw(_acceptance(_inv())), inbox) == "kept"
+    assert trustinbox.put(_raw(_added("tablet")), inbox) == "kept"
     before = (host / "trust.json").read_bytes()
-    _run(["receive", *HOME, "--inbox", str(inbox)])
-    assert (host / "trust.json").read_bytes() == before and ANN not in _pins()
+    _run(["receive", "--inbox", str(inbox)])
+    assert (host / "trust.json").read_bytes() == before and _creds() == [OWN.cred]

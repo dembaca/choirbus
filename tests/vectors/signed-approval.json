@@ -104,18 +104,6 @@
    "digest": "84c529d6ba01a0614af3b9fdd6fd82eb4750870135c9eb6b13e2a7082aacc213"
   },
   {
-   "why": "a valid invitation",
-   "kind": "invitation",
-   "bytes": "{\"action\":\"trust\",\"agents\":[\"agent-a\"],\"class\":\"host\",\"classes\":[\"approach\",\"effect\"],\"code_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"exp\":1800604800,\"homes\":[\"home-x\"],\"iat\":1800000000,\"kind\":\"invitation\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1802592000,\"v\":1}",
-   "digest": "7c819e886992b731201773539408629e263164412d2de29e0f607b26ab7106ee"
-  },
-  {
-   "why": "a valid acceptance",
-   "kind": "acceptance",
-   "bytes": "{\"exp\":1800604800,\"iat\":1800000100,\"invitation\":\"0000000000000000000000000000000000000000000000000000000000000001\",\"key\":{\"alg\":\"EdDSA\",\"cred\":\"Y3JlZC1FZERTQQ\",\"label\":\"Phone\",\"pub\":\"MCowBQYDK2VwAyEAebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\"},\"kind\":\"acceptance\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"v\":1}",
-   "digest": "d42b3bc5cdd350b0660d4f8bee921fcbda98c8b601a5b64ca26d58608858ca6a"
-  },
-  {
    "why": "a valid key-added",
    "kind": "key-added",
    "bytes": "{\"exp\":1800000600,\"iat\":1800000000,\"key\":{\"alg\":\"RS256\",\"cred\":\"Y3JlZC1SUzI1Ng\",\"label\":\"Tablet\",\"pub\":\"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArynXXmVOtQ_Wn6dvZf4xb81EewPjRP3t-ZK37HCIBxPSKLDESPFXdhuay5HYpKGgWpKOdysCI_wWwCXMNO7gYc9iGCXxZBoPPtK2p6BapCctUMkqebMuTADXLuUfqNYMjFQXPBP6F2IYIjJ1GU_9Dy7SL6bSnNOv2pf1SBGE9oVF68GOgZ3ektNqeeNHETQB2HFX0KACkKRdZCtDNZS_u0NT97nMwpPAKT_xDjnIbdefwhZw4GqCr68LWIPOqi1EeD4fzpMU01yiM6e7BOE6A4s9kZosNwUhbmPYE34OSBCLtrBk4Ztv9fjqmVj50kWf3uUZy5f4qLS3IIH1LSavXwIDAQAB\"},\"kind\":\"key-added\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}",
@@ -126,67 +114,43 @@
    "kind": "key-removed",
    "bytes": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}",
    "digest": "d3cf0f824a1a8b7f5b375c55de41637b13d65faefac180d82534cc1d426e2bd4"
-  },
-  {
-   "why": "a valid renewal",
-   "kind": "renewal",
-   "bytes": "{\"action\":\"trust\",\"class\":\"host\",\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"renewal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"persons\":[\"hu:ann\",\"hu:bob\"],\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1802592000,\"v\":1}",
-   "digest": "7166993d880106aa83f71b4914ab656ba63313b4bf9b02bfc94ece9fe0b23bfb"
-  },
-  {
-   "why": "a valid removal",
-   "kind": "removal",
-   "bytes": "{\"action\":\"trust\",\"class\":\"host\",\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"removal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"target\":\"\",\"v\":1}",
-   "digest": "f26dade60ca63d242c789f9d0a21a51daa80f75a2e67f70e0864743dff3605e4"
-  },
-  {
-   "why": "a valid withdrawal",
-   "kind": "withdrawal",
-   "bytes": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}",
-   "digest": "1d017a128d0c1acb61367acfb9946160d763a22e3cd67c3a32418cef97d3060b"
-  },
-  {
-   "why": "a removal of one key",
-   "kind": "removal",
-   "bytes": "{\"action\":\"trust\",\"class\":\"host\",\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"removal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}",
-   "digest": "9be5dba20ea6b7e8e89977705755b0c1604a1fe146b760af992bbeaf66056eb6"
   }
  ],
  "bad_objects": [
   {
    "why": "a space after the colon",
    "rule": "not-canonical",
-   "raw": "{\"exp\": 1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\": 1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "keys not sorted",
    "rule": "not-canonical",
-   "raw": "{\"v\": 1, \"kind\": \"withdrawal\", \"signer\": \"hu:ann\", \"signer_key\": \"Y3JlZC1FZERTQQ\", \"iat\": 1800000000, \"exp\": 1800000600, \"nonce\": \"AAECAwQFBgcICQoLDA0ODw\"}"
+   "raw": "{\"v\": 1, \"kind\": \"key-removed\", \"signer\": \"hu:ann\", \"signer_key\": \"Y3JlZC1FZERTQQ\", \"iat\": 1800000000, \"exp\": 1800000600, \"nonce\": \"AAECAwQFBgcICQoLDA0ODw\", \"target\": \"Y3JlZC1SUzI1Ng\"}"
   },
   {
    "why": "a duplicate key",
    "rule": "duplicate-key",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1,\"iat\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1,\"iat\":1}"
   },
   {
    "why": "a float",
    "rule": "number",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000.0,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000.0,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "an exponent",
    "rule": "number",
-   "raw": "{\"exp\":1800000600,\"iat\":1.8e9,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1.8e9,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "NaN",
    "rule": "number",
-   "raw": "{\"exp\":1800000600,\"iat\":NaN,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":NaN,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "an integer above 2^53 - 1",
    "rule": "number",
-   "raw": "{\"exp\":1800000600,\"iat\":9007199254740992,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":9007199254740992,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "an unknown kind",
@@ -196,47 +160,47 @@
   {
    "why": "an unknown version",
    "rule": "version",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":2}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":2}"
   },
   {
    "why": "v as true",
    "rule": "version",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":true}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":true}"
   },
   {
    "why": "an extra key",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"extra\":\"x\",\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"extra\":\"x\",\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "a missing key",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "a nonce of 15 bytes",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAAAAAAAAAAAAAAAAAAA\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAAAAAAAAAAAAAAAAAAA\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "a nonce with padding",
    "rule": "base64url",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw==\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw==\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "iat as a string",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"iat\":\"1800000000\",\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":\"1800000000\",\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "a negative iat",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"iat\":-1,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":-1,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "a byte order mark",
    "rule": "json",
-   "raw": "﻿{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "﻿{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "not an object",
@@ -251,72 +215,57 @@
   {
    "why": "a control character in a text",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:\\u0001x\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:\\u0001x\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "U+2028 in a text",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:a b\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:a b\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "a C1 control in a text",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ab\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ab\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "a bidi override in a text",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:a‮b\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:a‮b\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "a bidi isolate in a text",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:a⁦b\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:a⁦b\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "a zero-width joiner in a text",
    "rule": "schema",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:a‍b\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:a‍b\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
-   "why": "a removal's target with padding",
+   "why": "a key removal's target with padding",
    "rule": "base64url",
-   "raw": "{\"action\":\"trust\",\"class\":\"host\",\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"removal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"target\":\"Zm9v==\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Zm9v==\",\"v\":1}"
   },
   {
-   "why": "a removal's target that is no base64url",
+   "why": "a key removal's target that is no base64url",
    "rule": "base64url",
-   "raw": "{\"action\":\"trust\",\"class\":\"host\",\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"removal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"target\":\"a b\",\"v\":1}"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"a b\",\"v\":1}"
   },
   {
    "why": "exp equal to iat",
    "rule": "life",
-   "raw": "{\"exp\":1800000000,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1800000000,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "exp before iat",
    "rule": "life",
-   "raw": "{\"exp\":1799999999,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"exp\":1799999999,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
-   "why": "an invitation valid over 7 days",
+   "why": "a key-added valid over 7 days",
    "rule": "life",
-   "raw": "{\"action\":\"trust\",\"agents\":[\"agent-a\"],\"class\":\"host\",\"classes\":[\"approach\",\"effect\"],\"code_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"exp\":1800604801,\"homes\":[\"home-x\"],\"iat\":1800000000,\"kind\":\"invitation\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1802592000,\"v\":1}"
-  },
-  {
-   "why": "an invitation's term over 90 days",
-   "rule": "term",
-   "raw": "{\"action\":\"trust\",\"agents\":[\"agent-a\"],\"class\":\"host\",\"classes\":[\"approach\",\"effect\"],\"code_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"exp\":1800604800,\"homes\":[\"home-x\"],\"iat\":1800000000,\"kind\":\"invitation\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1807776001,\"v\":1}"
-  },
-  {
-   "why": "an invitation's term not after iat",
-   "rule": "term",
-   "raw": "{\"action\":\"trust\",\"agents\":[\"agent-a\"],\"class\":\"host\",\"classes\":[\"approach\",\"effect\"],\"code_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"exp\":1800604800,\"homes\":[\"home-x\"],\"iat\":1800000000,\"kind\":\"invitation\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1800000000,\"v\":1}"
-  },
-  {
-   "why": "an invitation naming neither agent nor home",
-   "rule": "schema",
-   "raw": "{\"action\":\"trust\",\"agents\":[],\"class\":\"host\",\"classes\":[\"approach\",\"effect\"],\"code_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"exp\":1800604800,\"homes\":[],\"iat\":1800000000,\"kind\":\"invitation\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1802592000,\"v\":1}"
+   "raw": "{\"exp\":1800604801,\"iat\":1800000000,\"key\":{\"alg\":\"RS256\",\"cred\":\"Y3JlZC1SUzI1Ng\",\"label\":\"Tablet\",\"pub\":\"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArynXXmVOtQ_Wn6dvZf4xb81EewPjRP3t-ZK37HCIBxPSKLDESPFXdhuay5HYpKGgWpKOdysCI_wWwCXMNO7gYc9iGCXxZBoPPtK2p6BapCctUMkqebMuTADXLuUfqNYMjFQXPBP6F2IYIjJ1GU_9Dy7SL6bSnNOv2pf1SBGE9oVF68GOgZ3ektNqeeNHETQB2HFX0KACkKRdZCtDNZS_u0NT97nMwpPAKT_xDjnIbdefwhZw4GqCr68LWIPOqi1EeD4fzpMU01yiM6e7BOE6A4s9kZosNwUhbmPYE34OSBCLtrBk4Ztv9fjqmVj50kWf3uUZy5f4qLS3IIH1LSavXwIDAQAB\"},\"kind\":\"key-added\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
   },
   {
    "why": "a kind named like an Object method: constructor",
@@ -336,17 +285,17 @@
   {
    "why": "an extra key named constructor",
    "rule": "schema",
-   "raw": "{\"constructor\":1,\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"constructor\":1,\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "an extra key named __proto__",
    "rule": "schema",
-   "raw": "{\"__proto__\":1,\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+   "raw": "{\"__proto__\":1,\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1}"
   },
   {
    "why": "text after the value",
    "rule": "json",
-   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1} x"
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"key-removed\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"target\":\"Y3JlZC1SUzI1Ng\",\"v\":1} x"
   },
   {
    "why": "an escaped unpaired surrogate in a label",
@@ -354,9 +303,29 @@
    "raw": "{\"anchor\":\"hu:owner\",\"exp\":1800000600,\"host\":\"host-key-1\",\"iat\":1800000000,\"key\":{\"alg\":\"ES256\",\"cred\":\"Y3JlZC1FUzI1Ng\",\"label\":\"Owner \\ud800 Key\",\"pub\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_r1rmnqDg2YwkHVA-FAVjIUSnre0RPs5frFrBRqo6wCvXt-0buHuaktQJ_OUFiZ-ZwRcHdPi1L_zOF8Tk8A7rA\"},\"kind\":\"owner-key\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"origin\":\"https://console.example.org\",\"rp\":\"console.example.org\",\"v\":1}"
   },
   {
-   "why": "a list entry twice",
-   "rule": "schema",
-   "raw": "{\"action\":\"trust\",\"agents\":[\"agent-a\",\"agent-a\"],\"class\":\"host\",\"classes\":[\"approach\",\"effect\"],\"code_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"exp\":1800604800,\"homes\":[\"home-x\"],\"iat\":1800000000,\"kind\":\"invitation\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1802592000,\"v\":1}"
+   "why": "an invitation as it was valid to 0.122.0: no kind since 0.123.0",
+   "rule": "kind",
+   "raw": "{\"action\":\"trust\",\"agents\":[\"agent-a\"],\"class\":\"host\",\"classes\":[\"approach\",\"effect\"],\"code_key\":\"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\",\"exp\":1800604800,\"homes\":[\"home-x\"],\"iat\":1800000000,\"kind\":\"invitation\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"salt\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "an acceptance as it was valid to 0.122.0: no kind since 0.123.0",
+   "rule": "kind",
+   "raw": "{\"exp\":1800604800,\"iat\":1800000100,\"invitation\":\"0000000000000000000000000000000000000000000000000000000000000001\",\"key\":{\"alg\":\"EdDSA\",\"cred\":\"Y3JlZC1FZERTQQ\",\"label\":\"Phone\",\"pub\":\"MCowBQYDK2VwAyEAebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ\"},\"kind\":\"acceptance\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"v\":1}"
+  },
+  {
+   "why": "a renewal as it was valid to 0.122.0: no kind since 0.123.0",
+   "rule": "kind",
+   "raw": "{\"action\":\"trust\",\"class\":\"host\",\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"renewal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"persons\":[\"hu:ann\",\"hu:bob\"],\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a removal as it was valid to 0.122.0: no kind since 0.123.0",
+   "rule": "kind",
+   "raw": "{\"action\":\"trust\",\"class\":\"host\",\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"removal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"person\":\"hu:ann\",\"signer\":\"hu:owner\",\"signer_key\":\"Y3JlZC1FUzI1Ng\",\"target\":\"\",\"v\":1}"
+  },
+  {
+   "why": "a withdrawal as it was valid to 0.122.0: no kind since 0.123.0",
+   "rule": "kind",
+   "raw": "{\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"withdrawal\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
   }
  ],
  "assertions": [
@@ -611,44 +580,6 @@
    "rp_id": "console.example.org",
    "origin": "https://console.example.org",
    "rule": "key"
-  }
- ],
- "code_key": [
-  {
-   "code": "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ",
-   "normalised": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-   "salt": "AAECAwQFBgcICQoLDA0ODw",
-   "seed": "TJe_sVfQBlJZ3VH8d3SNfkBpuHyPkVij9bGFTSEiaJ8",
-   "public": "LDVIOwgW8D2_G-HIGs6x6MqJ9VLd6TTmble3fQFHOeA",
-   "argon2id": {
-    "iterations": 3,
-    "memory_kib": 65536,
-    "lanes": 1,
-    "length": 32
-   }
-  }
- ],
- "ed25519": [
-  {
-   "why": "the code key signs an acceptance",
-   "public": "LDVIOwgW8D2_G-HIGs6x6MqJ9VLd6TTmble3fQFHOeA",
-   "message": "eyJleHAiOjE4MDA2MDQ4MDAsImlhdCI6MTgwMDAwMDEwMCwiaW52aXRhdGlvbiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJrZXkiOnsiYWxnIjoiRWREU0EiLCJjcmVkIjoiWTNKbFpDMUZaRVJUUVEiLCJsYWJlbCI6IlBob25lIiwicHViIjoiTUNvd0JRWURLMlZ3QXlFQWViVldMb19tVlBsQWVMRVM2S21McDVBZmhUcm1sYjdYNE9PUkM2MEVsbVEifSwia2luZCI6ImFjY2VwdGFuY2UiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJ2IjoxfQ",
-   "signature": "-JU8DBTfs1mVonGwHAuE6SC1tHZvY-4w8bmlwt5RTnqzJWM705Etcxsp5XpG8Mvo-HwRKbCBKaLhjaATXk0wCw",
-   "accepted": true
-  },
-  {
-   "why": "another message",
-   "public": "LDVIOwgW8D2_G-HIGs6x6MqJ9VLd6TTmble3fQFHOeA",
-   "message": "eyJleHAiOjE4MDA2MDQ4MDAsImlhdCI6MTgwMDAwMDEwMCwiaW52aXRhdGlvbiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJrZXkiOnsiYWxnIjoiRWREU0EiLCJjcmVkIjoiWTNKbFpDMUZaRVJUUVEiLCJsYWJlbCI6IlBob25lIiwicHViIjoiTUNvd0JRWURLMlZ3QXlFQWViVldMb19tVlBsQWVMRVM2S21McDVBZmhUcm1sYjdYNE9PUkM2MEVsbVEifSwia2luZCI6ImFjY2VwdGFuY2UiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJ2IjoxfSA",
-   "signature": "-JU8DBTfs1mVonGwHAuE6SC1tHZvY-4w8bmlwt5RTnqzJWM705Etcxsp5XpG8Mvo-HwRKbCBKaLhjaATXk0wCw",
-   "accepted": false
-  },
-  {
-   "why": "another key",
-   "public": "ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ",
-   "message": "eyJleHAiOjE4MDA2MDQ4MDAsImlhdCI6MTgwMDAwMDEwMCwiaW52aXRhdGlvbiI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJrZXkiOnsiYWxnIjoiRWREU0EiLCJjcmVkIjoiWTNKbFpDMUZaRVJUUVEiLCJsYWJlbCI6IlBob25lIiwicHViIjoiTUNvd0JRWURLMlZ3QXlFQWViVldMb19tVlBsQWVMRVM2S21McDVBZmhUcm1sYjdYNE9PUkM2MEVsbVEifSwia2luZCI6ImFjY2VwdGFuY2UiLCJub25jZSI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHciLCJzaWduZXIiOiJodTphbm4iLCJ2IjoxfQ",
-   "signature": "-JU8DBTfs1mVonGwHAuE6SC1tHZvY-4w8bmlwt5RTnqzJWM705Etcxsp5XpG8Mvo-HwRKbCBKaLhjaATXk0wCw",
-   "accepted": false
   }
  ],
  "mac": [

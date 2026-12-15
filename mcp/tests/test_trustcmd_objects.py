@@ -1,16 +1,22 @@
-"""`choirbus-trust receive|confirm|renew|remove` end to end on files (RT-6.52, ADR-024 points 4 to 7):
-what the person sees and says, what is written, what waits, what a removal racing an acceptance does.
-The checks themselves are `test_pinning.py`'s; the files are a temporary settings directory."""
+"""`choirbus-trust receive|confirm|renew|remove` end to end on files (RT-6.52, ADR-024 points 5 to 7):
+what the person sees and says, what is written, what waits, what a removal at the terminal racing a
+new key does, and the files of 0.122.0 that held invited persons. The checks themselves are
+`test_pinning.py`'s; the files are a temporary settings directory."""
 from __future__ import annotations
 
 import io
+import json
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
-from test_pinning import (ANN, ANN_PC, ANN_PHONE, BOB, BOB_PC, DAY, NOW, OWN, OWNER, _acceptance,
-                          _inv, _key_added, _pin, _removal, _renewal, _signed, _state, _times)
+from test_pinning import (DAY, NOW, OWN, OWN_PHONE, OWNER, VECTORS, Dev, _key_added, _pin, _removed_obj, _signed,
+                          _state, _times)
+from test_trust import _file as _trust_file
+from test_trust import _invited
+from test_trust import _pin as _file_pin
 from test_trust import _Tty as _BaseTty
 
 from choirbus import joinfile, pinning, signedobj, trust, trustcmd, trustops, trustwrite
@@ -25,7 +31,7 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("CORRAL_SANDBOX", raising=False)
     monkeypatch.delenv("CB_AGENT_HOMES", raising=False)
     monkeypatch.setattr(time, "time", lambda: NOW + 60.0)
-    trustwrite.write_state(_state(_pin(OWNER, OWN, owner=True, until=NOW + 80 * DAY)))
+    trustwrite.write_state(_state(_pin(OWNER, OWN, until=NOW + 80 * DAY)))
     return d
 
 
@@ -56,12 +62,9 @@ def _run(argv: list[str], typed: str = "", meanwhile: Any = None) -> tuple[int, 
     return code, out.getvalue(), tty.shown
 
 
-HOME = ["--home", "home-x", "--agent", "agent-a"]
-
-
 def _receive(host: Path, *cs: tuple[pinning.Checked, str]) -> tuple[int, str]:
     files = [_env(c, host, n) for c, n in cs]
-    code, out, _ = _run(["receive", *HOME, *files])
+    code, out, _ = _run(["receive", *files])
     return code, out
 
 
@@ -69,105 +72,100 @@ def _pins() -> dict[str, trust.Pin]:
     return {p.anchor: p for p in trust.load().pins}
 
 
-def test_an_invitation_then_its_acceptance_wait_and_the_owners_yes_pins_the_person(host: Path) -> None:
-    inv = _inv()
-    code, out = _receive(host, (inv, "inv"))
-    assert code == 0 and "kept for its acceptance" in out and ANN not in _pins()
-    code, out = _receive(host, (_acceptance(inv), "acc"))
-    assert code == 0 and "waits for your yes" in out and ANN not in _pins()
-    code, out, shown = _run(["confirm", *HOME], "yes\n")
-    assert code == 0 and f"pinned {ANN}" in out and "ann-laptop" in shown and "approach, effect" in shown
-    pin = _pins()[ANN]
-    assert pin.keys[0]["cred"] == ANN_PC.cred and pin.confirmed == NOW + 60 and pin.invitation == inv.digest
+def _two_keys() -> None:
+    """The owner with a second device, so that one key can go without the pin."""
+    trustwrite.write_state(_state(_pin(OWNER, OWN, until=NOW + 80 * DAY, keys=(OWN_PHONE,))))
+
+
+def _put_trust(d: Path, body: bytes) -> None:
+    """A `trust.json` as 0.122.0 may have written it."""
+    (d / trust.FILE).write_bytes(body)
+    (d / trust.FILE).chmod(0o600)
+    trust._cache = None
+
+
+def _creds() -> list[str]:
+    return [k["cred"] for k in _pins()[OWNER].keys]
+
+
+def test_another_device_waits_and_is_pinned_by_the_owners_yes(host: Path) -> None:
+    code, out = _receive(host, (_key_added(), "ka"))
+    assert code == 0 and "new key waits" in out and _creds() == [OWN.cred]
+    code, out, shown = _run(["confirm"], "yes\n")
+    assert code == 0 and f"pinned the key owner-phone for {OWNER}" in out and _creds() == [OWN.cred, OWN_PHONE.cred]
+    assert "a new key for" in shown and _pins()[OWNER].confirmed == NOW - DAY  # a new key does not renew the 90 days
     assert trustwrite.read_store().items == ()  # what was confirmed no longer waits
 
 
 def test_the_owners_no_or_no_answer_pins_nothing_and_leaves_it_waiting(host: Path) -> None:
-    inv = _inv()
-    _receive(host, (inv, "inv"), (_acceptance(inv), "acc"))
-    assert _run(["confirm", *HOME], "no\n")[0] == 0 and ANN not in _pins() and len(trustwrite.read_store().items) == 1
-    code, out, _ = _run(["confirm", *HOME], "")
-    assert code == 2 and "no answer" in out and ANN not in _pins()
-    assert _run(["confirm", *HOME], "yes\n")[0] == 0 and ANN in _pins()
+    _receive(host, (_key_added(), "ka"))
+    assert _run(["confirm"], "no\n")[0] == 0 and _creds() == [OWN.cred] and len(trustwrite.read_store().items) == 1
+    code, out, _ = _run(["confirm"], "")
+    assert code == 2 and "no answer" in out and _creds() == [OWN.cred]
+    assert _run(["confirm"], "yes\n")[0] == 0 and OWN_PHONE.cred in _creds()
 
 
-def test_an_acceptance_before_its_invitation_is_refused(host: Path) -> None:
-    code, out = _receive(host, (_acceptance(_inv()), "acc"))
-    assert code == 1 and "no invitation with that digest" in out
+def test_the_same_key_delivered_twice_waits_once(host: Path) -> None:
+    ka = _key_added()
+    _receive(host, (ka, "ka"))
+    assert _receive(host, (ka, "ka"))[0] == 0 and len(trustwrite.read_store().items) == 1
 
 
-def test_the_same_acceptance_delivered_twice_is_no_conflict(host: Path) -> None:
-    inv = _inv()
-    acc = _acceptance(inv)
-    _receive(host, (inv, "inv"), (acc, "acc"))
-    code, out = _receive(host, (acc, "acc"), (inv, "inv"))
-    assert code == 0 and len(trustwrite.read_store().items) == 1 and len(trustwrite.read_store().invitations) == 1
-
-
-def test_a_second_acceptance_of_one_invitation_pins_neither_and_drops_the_invitation(host: Path) -> None:
-    inv = _inv()
-    _receive(host, (inv, "inv"), (_acceptance(inv), "acc"))
-    code, out = _receive(host, (_acceptance(inv, ANN_PHONE), "acc2"))
-    assert code == 1 and "conflict" in out
-    store = trustwrite.read_store()
-    assert store.items == () and store.invitations == ()
-    assert _run(["confirm", *HOME], "yes\n")[0] == 0 and ANN not in _pins()
-
-
-def test_a_removal_that_arrives_while_an_acceptance_waits_drops_it_and_refuses_the_older_grants(host: Path) -> None:
-    inv = _inv()
-    _receive(host, (inv, "inv"), (_acceptance(inv), "acc"))
-    code, out = _receive(host, (_removal(person=ANN, iat=NOW + 30), "rem"))
-    assert code == 0 and "removal applied" in out and trustwrite.read_store().items == ()
-    assert trust.load().removed[ANN] == NOW + 30
-    code, out = _receive(host, (_acceptance(inv), "acc"))  # redelivered: older than the removal
-    assert code == 1 and "removal of this person is later" in out
-    assert _run(["confirm", *HOME], "yes\n")[0] == 0 and ANN not in _pins()
+def test_a_removal_at_the_terminal_while_a_key_waits_drops_it_and_refuses_the_older_one(host: Path) -> None:
+    _two_keys()
+    _receive(host, (_key_added(Dev.make("tablet")), "ka"))
+    assert _run(["remove", OWNER, "--key", OWN_PHONE.cred[:16]], "yes\n")[0] == 0
+    assert trust.load().removed[OWNER] == NOW + 60 and _creds() == [OWN.cred]
+    code, out, _ = _run(["confirm"], "yes\n")
+    assert code == 0 and "dropped:" in out and _creds() == [OWN.cred] and trustwrite.read_store().items == ()
+    code, out = _receive(host, (_key_added(Dev.make("tablet")), "ka2"))  # redelivered: older than the removal
+    assert code == 1 and "removal at the terminal is later" in out
 
 
 def test_a_removal_between_the_prompt_and_the_write_is_seen_at_the_confirmation(host: Path) -> None:
-    inv = _inv()
-    _receive(host, (inv, "inv"), (_acceptance(inv), "acc"))
+    _receive(host, (_key_added(), "ka"))
     state = trust.load()
-    items, store = trustops.waiting(trustwrite.read_store(), state, trustops.World(NOW + 60, frozenset({"home-x"}), frozenset({"agent-a"})))
-    after = pinning.removal(_removal(person=ANN, iat=NOW + 50), trustops.World(NOW + 60).host(state))
+    items, store = trustops.waiting(trustwrite.read_store(), state, NOW + 60)
+    after = replace(state, removed=pinning.noted(state.removed, OWNER, NOW + 50, NOW + 60))
     with pytest.raises(signedobj.SignedObjectError) as e:
-        trustops.confirmed(items[0], after, store, trustops.World(NOW + 60, frozenset({"home-x"}), frozenset({"agent-a"})))
+        trustops.confirmed(items[0], after, store, NOW + 60)
     assert e.value.rule == "removed"
 
 
-def test_a_pending_pin_that_ran_out_is_dropped_at_the_next_look(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    inv = _inv()
-    _receive(host, (inv, "inv"), (_acceptance(inv), "acc"))
-    monkeypatch.setattr(time, "time", lambda: float(inv.obj["exp"] + 7 * DAY + 1))
-    code, out, _ = _run(["confirm", *HOME], "yes\n")
-    assert "dropped" in out and ANN not in _pins()
-    assert trustwrite.read_store().items == () and trustwrite.read_store().invitations == ()  # both ran out
+def test_a_waiting_key_that_ran_out_is_dropped_at_the_next_look(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ka = _key_added()
+    _receive(host, (ka, "ka"))
+    monkeypatch.setattr(time, "time", lambda: float(ka.obj["exp"] + 7 * DAY + 1))
+    code, out, _ = _run(["confirm"], "yes\n")
+    assert "dropped" in out and _creds() == [OWN.cred] and trustwrite.read_store().items == ()
 
 
-def test_another_device_waits_and_is_pinned_by_the_owners_yes(host: Path) -> None:
-    trustwrite.write_state(_state(_pin(OWNER, OWN, owner=True, until=NOW + 80 * DAY), _pin(ANN, ANN_PC)))
-    code, out = _receive(host, (_key_added(), "ka"))
-    assert code == 0 and "new key waits" in out and len(_pins()[ANN].keys) == 1
-    code, out, shown = _run(["confirm", *HOME], "yes\n")
-    assert code == 0 and [k["cred"] for k in _pins()[ANN].keys] == [ANN_PC.cred, ANN_PHONE.cred] and "a new key for" in shown
+def test_a_key_removal_acts_at_once_without_the_owner(host: Path) -> None:
+    _two_keys()
+    assert _receive(host, (_signed(_removed_obj(OWN, OWN_PHONE), OWN_PHONE), "kr"))[0] == 0
+    assert _creds() == [OWN_PHONE.cred]
+    code, out = _receive(host, (_signed(_removed_obj(OWN_PHONE, OWN_PHONE), OWN_PHONE), "kr2"))  # never itself
+    assert code == 1 and "another key removes it" in out and _creds() == [OWN_PHONE.cred]
 
 
-def test_a_withdrawal_and_a_key_removal_act_at_once_without_the_owner(host: Path) -> None:
-    trustwrite.write_state(_state(_pin(OWNER, OWN, owner=True, until=NOW + 80 * DAY), _pin(ANN, ANN_PC, keys=(ANN_PHONE,))))
-    obj = {"v": 1, "kind": "key-removed", "signer": ANN, "signer_key": ANN_PHONE.cred, "target": ANN_PC.cred, **_times()}
-    assert _receive(host, (_signed(obj, ANN_PHONE), "kr"))[0] == 0
-    assert [k["cred"] for k in _pins()[ANN].keys] == [ANN_PHONE.cred]
-    w = {"v": 1, "kind": "withdrawal", "signer": ANN, "signer_key": ANN_PHONE.cred, **_times()}
-    assert _receive(host, (_signed(w, ANN_PHONE), "wd"))[0] == 0 and ANN not in _pins() and trust.load().removed[ANN] == NOW
+def test_the_owners_first_key_and_an_object_of_a_removed_kind_are_refused_at_receive(host: Path, tmp_path: Path) -> None:
+    ok = _owner_key_env(host)
+    code, out, _ = _run(["receive", ok])
+    assert code == 1 and "init" in out
+    for c in (c for c in VECTORS["bad_objects"] if c["why"].endswith("no kind since 0.123.0")):
+        path = tmp_path / "old"
+        path.write_bytes(_old_envelope(c["raw"]))
+        code, out, _ = _run(["receive", str(path)])
+        assert code == 1 and "refused" in out and "kind" in out, c["why"]
+    assert _pins().keys() == {OWNER} and _creds() == [OWN.cred]
 
 
-def test_a_renewal_by_the_owner_extends_without_a_yes(host: Path) -> None:
-    trustwrite.write_state(_state(_pin(OWNER, OWN, owner=True, until=NOW + 80 * DAY), _pin(ANN, ANN_PC, until=NOW + 10 * DAY, confirmed=NOW - DAY)))
-    assert _receive(host, (_renewal([ANN], NOW + 50 * DAY), "ren"))[0] == 0 and _pins()[ANN].until == NOW + 50 * DAY
+def _old_envelope(raw: str) -> bytes:
+    return signedobj.canonical({"v": 1, "kind": "envelope", "object": signedobj.b64u(raw.encode()),
+                                "proofs": {"assertion": OWN.assertion(raw.encode())}})
 
 
-def test_garbage_the_owner_key_and_an_object_on_a_host_without_pins_are_refused(host: Path, tmp_path: Path) -> None:
+def test_garbage_and_an_object_on_a_host_without_pins_are_refused(host: Path, tmp_path: Path) -> None:
     bad = tmp_path / "bad"
     bad.write_bytes(b"not an envelope")
     code, out, _ = _run(["receive", str(bad)])
@@ -176,11 +174,8 @@ def test_garbage_the_owner_key_and_an_object_on_a_host_without_pins_are_refused(
     big.write_bytes(b"x" * (trustwrite.ENVELOPE_MAX + 5))
     assert _run(["receive", str(big)])[0] == 1
     assert _run(["receive", str(tmp_path / "nofile")])[0] == 1
-    ok = _owner_key_env(host)
-    code, out, _ = _run(["receive", ok])
-    assert code == 1 and "init" in out
     trust.reset()
-    code, out, _ = _run(["receive", _env(_inv(), host, "i2")])
+    code, out, _ = _run(["receive", _env(_key_added(), host, "i2")])
     assert code == 1 and "no owner's key pinned" in out
 
 
@@ -196,60 +191,124 @@ def _owner_key_env(d: Path) -> str:
 def test_a_host_with_a_broken_pin_file_judges_nothing(host: Path) -> None:
     (host / trust.FILE).write_bytes(b"{")
     (host / trust.FILE).chmod(0o600)
-    code, out, _ = _run(["receive", _env(_inv(), host, "i")])
+    code, out, _ = _run(["receive", _env(_key_added(), host, "i")])
     assert code == 1 and "nothing changed" in out
 
 
+def test_receive_and_confirm_take_no_home_or_agent_any_more(host: Path) -> None:
+    for argv in (["receive", "--home", "x"], ["receive", "--agent", "a", "f"], ["confirm", "--home", "x"],
+                 ["confirm", "--agent", "a"]):
+        with pytest.raises(SystemExit):
+            _run(argv)
+
+
 def test_renew_shows_the_pin_and_needs_the_typed_yes(host: Path) -> None:
-    trustwrite.write_state(_state(_pin(OWNER, OWN, owner=True, until=NOW + 80 * DAY), _pin(ANN, ANN_PC, until=NOW - DAY, confirmed=NOW - 30 * DAY)))
-    assert _run(["renew", ANN, "--days", "30"], "no\n")[0] == 1 and _pins()[ANN].until == NOW - DAY
-    code, out, _ = _run(["renew", ANN, "--days", "30"], "yes\n")  # an ended pin is renewed only here
-    assert code == 0 and _pins()[ANN].until == NOW + 60 + 30 * DAY and _pins()[ANN].confirmed == NOW + 60
-    assert _run(["renew", ANN, "--days", "91"], "yes\n")[0] == 1
-    assert _run(["renew", BOB, "--days", "5"], "yes\n")[0] == 1  # no such pin
-    code, out, _ = _run(["renew", OWNER, "--days", "90"], "yes\n")  # the owner's own pin: at the host only
+    trustwrite.write_state(_state(_pin(OWNER, OWN, until=NOW - DAY, confirmed=NOW - 30 * DAY)))
+    assert _run(["renew", OWNER, "--days", "30"], "no\n")[0] == 1 and _pins()[OWNER].until == NOW - DAY
+    code, out, _ = _run(["renew", OWNER, "--days", "30"], "yes\n")  # an ended pin is renewed only here
+    assert code == 0 and _pins()[OWNER].until == NOW + 60 + 30 * DAY and _pins()[OWNER].confirmed == NOW + 60
+    assert _run(["renew", OWNER, "--days", "91"], "yes\n")[0] == 1
+    assert _run(["renew", "hu:nobody", "--days", "5"], "yes\n")[0] == 1  # no such pin
+    code, out, _ = _run(["renew", OWNER, "--days", "90"], "yes\n")
     assert code == 0 and _pins()[OWNER].until == NOW + 60 + 90 * DAY
 
 
-def test_remove_at_the_terminal_drops_the_person_or_a_key_and_notes_the_time(host: Path) -> None:
-    trustwrite.write_state(_state(_pin(OWNER, OWN, owner=True, until=NOW + 80 * DAY), _pin(ANN, ANN_PC, keys=(ANN_PHONE,)), _pin(BOB, BOB_PC)))
-    code, out, _ = _run(["remove", ANN, "--key", ANN_PHONE.cred[:16]], "yes\n")
-    assert code == 0 and [k["cred"] for k in _pins()[ANN].keys] == [ANN_PC.cred] and trust.load().removed[ANN] == NOW + 60
-    assert _run(["remove", ANN, "--key", "zzz"], "yes\n")[0] == 1
-    assert _run(["remove", BOB], "no\n")[0] == 1 and BOB in _pins()
-    assert _run(["remove", BOB], "yes\n")[0] == 0 and BOB not in _pins() and trust.load().removed[BOB] == NOW + 60
-    assert _run(["remove", BOB], "yes\n")[0] == 1  # no such pin any more
+def test_remove_at_the_terminal_drops_a_key_or_the_pin_and_notes_the_time(host: Path) -> None:
+    _two_keys()
+    code, out, _ = _run(["remove", OWNER, "--key", OWN_PHONE.cred[:16]], "yes\n")
+    assert code == 0 and _creds() == [OWN.cred] and trust.load().removed[OWNER] == NOW + 60
+    assert _run(["remove", OWNER, "--key", "zzz"], "yes\n")[0] == 1
+    assert _run(["remove", OWNER], "no\n")[0] == 1 and OWNER in _pins()
+    assert _run(["remove", OWNER], "yes\n")[0] == 0 and _pins() == {} and trust.load().removed[OWNER] == NOW + 60
+    assert _run(["remove", OWNER], "yes\n")[0] == 1  # no such pin any more
 
 
-def test_remove_drops_what_waits_for_that_person(host: Path) -> None:
-    inv = _inv()
-    _receive(host, (inv, "inv"), (_acceptance(inv), "acc"))
-    trustwrite.write_state(_state(_pin(OWNER, OWN, owner=True, until=NOW + 80 * DAY), _pin(ANN, ANN_PC)))
-    # ann is pinned now by some other path, so remove her: her waiting acceptance goes with her
-    assert _run(["remove", ANN], "yes\n")[0] == 0 and trustwrite.read_store().items == ()
+def test_a_key_waiting_when_the_pin_is_removed_is_dropped_at_the_next_look(host: Path) -> None:
+    _receive(host, (_key_added(), "ka"))
+    assert _run(["remove", OWNER], "yes\n")[0] == 0
+    code, out, _ = _run(["confirm"], "yes\n")
+    assert code == 0 and "dropped:" in out and _pins() == {} and trustwrite.read_store().items == ()
 
 
 def test_the_new_commands_never_run_inside_the_sandbox(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
-    for argv in (["receive", "x"], ["confirm"], ["renew", ANN], ["remove", ANN]):
+    for argv in (["receive", "x"], ["confirm"], ["renew", OWNER], ["remove", OWNER]):
         code, out, _ = _run(argv, "yes\n")
         assert code == 2 and "never inside the sandbox" in out
 
 
+# --- the files of 0.122.0 that hold invited persons --------------------------------------------
+
+def test_list_says_how_many_pins_of_invited_persons_the_file_still_holds(host: Path) -> None:
+    _put_trust(host, _trust_file([_file_pin(OWNER, "owner", until=NOW + 80 * DAY), _invited("hu:ann", "ann")]))
+    code, out, _ = _run(["list"])
+    assert code == 0 and "owner <hu:owner> (owner)" in out and "all classes" in out
+    assert "1 pin(s) of other persons from before 0.123.0" in out and "hu:ann" not in out
+
+
+def test_renew_writes_the_owners_pin_alone(host: Path) -> None:
+    _put_trust(host, _trust_file([_file_pin(OWNER, "owner", until=NOW + 80 * DAY), _invited("hu:ann", "ann")]))
+    assert trust.load().ignored == 1
+    assert _run(["renew", OWNER, "--days", "10"], "yes\n")[0] == 0
+    written = json.loads((host / trust.FILE).read_bytes())["pins"]
+    assert [p["anchor"] for p in written] == [OWNER] and trust.load().ignored == 0
+    assert "pin(s) of other persons" not in _run(["list"])[1]
+
+
+def _store_file(d: Path, body: dict[str, Any]) -> None:
+    (d / trustwrite.STORE).write_bytes(signedobj.canonical(body))
+    (d / trustwrite.STORE).chmod(0o600)
+
+
+def test_a_store_of_form_1_is_read_dropped_of_what_is_gone_and_written_as_form_2(host: Path) -> None:
+    ka = _key_added()
+    old = next(c["raw"] for c in VECTORS["bad_objects"] if c["why"].startswith("an acceptance as it was valid"))
+    _store_file(host, {"form": 1, "invitations": [signedobj.b64u(b"an invitation of 0.122.0")],
+                       "items": [signedobj.b64u(pinning.make_envelope(ka.obj, ka.proofs)),
+                                 signedobj.b64u(_old_envelope(old))]})
+    assert len(trustwrite.read_store().items) == 2
+    code, out, shown = _run(["confirm"], "yes\n")
+    assert code == 0 and "dropped:" in out and "a new key for" in shown and OWN_PHONE.cred in _creds()
+    on_disk = json.loads((host / trustwrite.STORE).read_bytes())
+    assert on_disk == {"form": 2, "items": []}
+
+
 def test_the_store_is_read_strictly(host: Path) -> None:
-    (host / trustwrite.STORE).write_bytes(b'{"form":1,"invitations":["!!"],"items":[]}')
+    (host / trustwrite.STORE).write_bytes(b'{"form":2,"items":["!!"]}')
     (host / trustwrite.STORE).chmod(0o600)
     with pytest.raises(trustwrite.Refused):
         trustwrite.read_store()
-    (host / trustwrite.STORE).write_bytes(b'{"form":1,"invitations":[],"items":[]}')
+    (host / trustwrite.STORE).write_bytes(b'{"form":2,"items":[]}')
     (host / trustwrite.STORE).chmod(0o666)
     with pytest.raises(trustwrite.Refused):
         trustwrite.read_store()
 
 
+@pytest.mark.parametrize("why, body", [
+    ("a form that does not exist", {"form": 3, "items": []}),
+    ("form 2 with the invitations of form 1", {"form": 2, "invitations": [], "items": []}),
+    ("form 1 without its invitations", {"form": 1, "items": []}),
+    ("form 1 with an extra key", {"form": 1, "invitations": [], "items": [], "x": 1}),
+    ("form 2 without its items", {"form": 2}),
+    ("a scalar where a list belongs", {"form": 2, "items": "abc"}),
+])
+def test_a_store_that_is_not_of_its_form_is_refused(host: Path, why: str, body: dict[str, Any]) -> None:
+    _store_file(host, body)
+    with pytest.raises(trustwrite.Refused):
+        trustwrite.read_store()
+
+
+def test_a_store_of_form_1_and_one_of_form_2_are_both_read(host: Path) -> None:
+    item = signedobj.b64u(b"x")
+    _store_file(host, {"form": 1, "invitations": ["!!"], "items": [item]})  # form 1's invitations are never read
+    assert trustwrite.read_store().items == (b"x",)
+    _store_file(host, {"form": 2, "items": [item]})
+    assert trustwrite.read_store().items == (b"x",)
+
+
 def test_the_server_side_module_holds_no_writer() -> None:
     src = Path(trust.__file__).read_text()
-    for word in ("os.replace", "O_WRONLY", "os.unlink"[:0] or "write_state"):
+    for word in ("os.replace", "O_WRONLY", "write_state"):
         assert word not in src, word
     import choirbus.server as server_module
     assert "trustwrite" not in Path(server_module.__file__).read_text()
@@ -258,27 +317,24 @@ def test_the_server_side_module_holds_no_writer() -> None:
 
 # --- the lock and the read after the yes (the review of #930) ---------------------------------
 
-def test_a_removal_received_while_the_owner_reads_the_prompt_is_not_written_over(host: Path) -> None:
-    inv = _inv()
-    _receive(host, (inv, "inv"), (_acceptance(inv), "acc"))
-    removal = _env(_removal(person=ANN, iat=NOW + 50), host, "rem")
-    code, out, _ = _run(["confirm", *HOME], "yes\n", meanwhile=lambda: _run(["receive", *HOME, removal]))
+def test_a_removal_at_the_terminal_during_the_prompt_is_not_written_over(host: Path) -> None:
+    _two_keys()
+    _receive(host, (_key_added(Dev.make("tablet")), "ka"))
+    code, out, _ = _run(["confirm"], "yes\n", meanwhile=lambda: _run(["remove", OWNER, "--key", OWN_PHONE.cred[:16]], "yes\n"))
     assert code == 1 and ("refused at the check again" in out or "no longer waits" in out)
-    assert ANN not in _pins() and trust.load().removed[ANN] == NOW + 50  # the removal and its note survive
+    assert _creds() == [OWN.cred] and trust.load().removed[OWNER] == NOW + 60  # the removal and its note survive
 
 
-def test_a_removal_of_someone_else_received_during_a_remove_prompt_survives(host: Path) -> None:
-    trustwrite.write_state(_state(_pin(OWNER, OWN, owner=True, until=NOW + 80 * DAY), _pin(ANN, ANN_PC), _pin(BOB, BOB_PC)))
-    removal = _env(_removal(person=ANN, iat=NOW + 50), host, "rem")
-    code, _, _ = _run(["remove", BOB], "yes\n", meanwhile=lambda: _run(["receive", removal]))
-    assert code == 0 and set(_pins()) == {OWNER} and set(trust.load().removed) == {ANN, BOB}
+def test_a_key_removal_received_during_a_renew_prompt_survives(host: Path) -> None:
+    _two_keys()
+    removal = _env(_signed(_removed_obj(OWN, OWN_PHONE), OWN_PHONE), host, "rem")
+    code, _, _ = _run(["renew", OWNER], "yes\n", meanwhile=lambda: _run(["receive", removal]))
+    assert code == 0 and _creds() == [OWN_PHONE.cred] and _pins()[OWNER].until == NOW + 60 + 30 * DAY
 
 
 def test_a_renewal_of_a_pin_removed_during_the_prompt_is_refused(host: Path) -> None:
-    trustwrite.write_state(_state(_pin(OWNER, OWN, owner=True, until=NOW + 80 * DAY), _pin(ANN, ANN_PC)))
-    removal = _env(_removal(person=ANN, iat=NOW + 50), host, "rem")
-    code, out, _ = _run(["renew", ANN], "yes\n", meanwhile=lambda: _run(["receive", removal]))
-    assert code == 1 and "no such pin" in out and ANN not in _pins()
+    code, out, _ = _run(["renew", OWNER], "yes\n", meanwhile=lambda: _run(["remove", OWNER], "yes\n"))
+    assert code == 1 and "no such pin" in out and _pins() == {}
 
 
 def test_the_lock_is_exclusive_and_released_after_the_work(host: Path) -> None:
@@ -303,8 +359,7 @@ def test_no_prompt_is_held_under_the_lock(host: Path) -> None:
     """The lock is free while the owner reads the prompt: another run can take it then."""
     import fcntl
     import os
-    inv = _inv()
-    _receive(host, (inv, "inv"), (_acceptance(inv), "acc"))
+    _receive(host, (_key_added(), "ka"))
     seen: list[bool] = []
 
     def try_lock() -> None:
@@ -316,21 +371,5 @@ def test_no_prompt_is_held_under_the_lock(host: Path) -> None:
             seen.append(False)
         finally:
             os.close(fd)
-    _run(["confirm", *HOME], "no\n", meanwhile=try_lock)
+    _run(["confirm"], "no\n", meanwhile=try_lock)
     assert seen == [True]
-
-
-def test_invitations_that_can_no_longer_be_accepted_leave_the_store() -> None:
-    inv_old = pinning.make_envelope(_inv().obj, _inv().proofs)
-    inv_new = pinning.make_envelope(_inv(iat=NOW + 20 * DAY, exp=NOW + 20 * DAY + 3600).obj,
-                                    _inv(iat=NOW + 20 * DAY, exp=NOW + 20 * DAY + 3600).proofs)
-    store = trustwrite.Store((inv_old, inv_new), ())
-    kept = trustops.prune(store, NOW + 20 * DAY + 60)
-    assert kept.invitations == (inv_new,)
-
-
-def test_a_store_with_a_scalar_where_a_list_belongs_is_refused(host: Path) -> None:
-    (host / trustwrite.STORE).write_bytes(b'{"form":1,"invitations":"abc","items":[]}')
-    (host / trustwrite.STORE).chmod(0o600)
-    with pytest.raises(trustwrite.Refused):
-        trustwrite.read_store()
