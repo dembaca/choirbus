@@ -19,6 +19,42 @@ export function keysFailure(e: unknown): string {
 const short = (id: string): string => (id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id)
 const day = (t: number): string => (t > 0 ? new Date(t * 1000).toISOString().slice(0, 10) : "")
 
+function KeyRows({ keys, onRemove }: { keys: PersonKey[]; onRemove: (k: PersonKey) => void }) {
+  if (keys.length === 0) return null
+  return (
+    <ul className="homes-note" aria-label="Your keys">
+      {keys.map((k) => (
+        <li key={k.credential_id}>{k.label} ({k.alg}, {short(k.credential_id)}{k.added > 0 ? `, added ${day(k.added)}` : ""}){" "}
+          <button type="button" onClick={() => { onRemove(k) }}>Remove</button></li>))}
+    </ul>
+  )
+}
+
+function AddKey({ keys, signer, setSigner, label, setLabel, loaded, onAdd }: {
+  keys: PersonKey[]; signer: string; setSigner: (v: string) => void; label: string; setLabel: (v: string) => void
+  loaded: boolean; onAdd: () => void
+}) {
+  return (
+    <div className="homes-create">
+      <Field label={keys.length === 0 ? "Name of your first key (a device)" : "Name of the new key (a device)"}>
+        <input type="text" maxLength={64} value={label} onChange={(e) => { setLabel(e.target.value) }} /></Field>
+      {keys.length > 1 && (
+        <Field label="Signed in by"><select value={signer} onChange={(e) => { setSigner(e.target.value) }}>
+          {keys.map((k) => <option key={k.credential_id} value={k.credential_id}>{k.label}</option>)}</select></Field>)}
+      <button type="button" className="homes-primary" disabled={label.trim() === "" || !loaded || keys.length >= 8} onClick={onAdd}>
+        {keys.length === 0 ? "Make your first key" : "Add key"}</button>
+    </div>
+  )
+}
+
+/** The envelope that brings `fresh` onto the list: the first key by itself, a further one signed in by `signer`. */
+async function envelopeFor(anchor: string, fresh: PinKey, signer: PersonKey | undefined): Promise<string> {
+  const rp = location.hostname
+  return text(signer === undefined
+    ? await firstKeyEnvelope({ anchor, key: fresh, rp, origin: location.origin, now: nowSec() })
+    : await keyAddedEnvelope({ signer: anchor, signerKey: signer.credential_id, key: fresh, now: nowSec(), rp }))
+}
+
 /** "Your keys" (RT-6.55 step 4): the passkeys of the person's own that hosts accept for what they
  * sign. The list is the login service's; this page makes a passkey in the browser, signs it in (the
  * first key by itself, every further one with a key already on the list) and sends it over the console's
@@ -35,51 +71,26 @@ export function YourKeys({ api, anchor }: { api: ConsoleApi; anchor: string }) {
 
   const keys = view?.keys ?? []
   const signerKey = keys.find((k) => k.credential_id === signer) ?? keys[0]
-  const send = async (fresh: PinKey, done: string): Promise<void> => {
-    const rp = location.hostname, origin = location.origin
-    const raw = signerKey === undefined
-      ? await firstKeyEnvelope({ anchor, key: fresh, rp, origin, now: nowSec() })
-      : await keyAddedEnvelope({ signer: anchor, signerKey: signerKey.credential_id, key: fresh, now: nowSec(), rp })
-    setView(await api.keysPut(text(raw)))
-    setState(done)
-  }
-  const run = (job: () => Promise<void>) => (): void => {
+  const run = (job: () => Promise<KeysView>, done: string) => (): void => {
     setState("Waiting for your passkey…")
-    void job().catch((e: unknown) => { setState(keysFailure(e)) })
+    job().then((v) => { setView(v); setState(done) }, (e: unknown) => { setState(keysFailure(e)) })
   }
-  const add = run(async () => {
-    await send(await createKey(location.hostname, anchor, label.trim()), "Key added.")
-    setLabel("")
-  })
+  const send = async (fresh: PinKey): Promise<KeysView> => api.keysPut(await envelopeFor(anchor, fresh, signerKey))
+  const add = run(async () => { const v = await send(await createKey(location.hostname, anchor, label.trim())); setLabel(""); return v }, "Key added.")
   const stored = loadKey(anchor)
-  const move = stored !== null && view !== null && !keys.some((k) => k.credential_id === stored.cred)
-    ? run(async () => { await send(stored, "Your passkey from this browser is on the list.") }) : null
+  const movable = stored !== null && view !== null && !keys.some((k) => k.credential_id === stored.cred)
+  const move = run(() => (stored === null ? Promise.reject(new Error("no passkey here")) : send(stored)), "Your passkey from this browser is on the list.")
   const remove = (k: PersonKey): void => {
     if (!window.confirm(`Remove "${k.label}"? Hosts stop counting it with their next update; it never comes back.`)) return
-    setState("Removing…")
-    api.keysRemove(k.credential_id).then((v) => { setView(v); setState("Key removed.") }, (e: unknown) => { setState(keysFailure(e)) })
+    run(() => api.keysRemove(k.credential_id), "Key removed.")()
   }
   return (
     <Step title="Your keys">
       <p className="homes-note">Passkeys of yours that your agents' hosts accept. Every agent of the bus can read the list (labels included): name a key "laptop" rather than after a place.</p>
       {view !== null && keys.length === 0 && <p className="homes-note">No key yet. The first one is made here and signed by itself.</p>}
-      {keys.length > 0 && (
-        <ul className="homes-note" aria-label="Your keys">
-          {keys.map((k) => (
-            <li key={k.credential_id}>{k.label} ({k.alg}, {short(k.credential_id)}{k.added > 0 ? `, added ${day(k.added)}` : ""}){" "}
-              <button type="button" onClick={() => { remove(k) }}>Remove</button></li>))}
-        </ul>
-      )}
-      <div className="homes-create">
-        <Field label={keys.length === 0 ? "Name of your first key (a device)" : "Name of the new key (a device)"}>
-          <input type="text" maxLength={64} value={label} onChange={(e) => { setLabel(e.target.value) }} /></Field>
-        {keys.length > 1 && (
-          <Field label="Signed in by"><select value={signerKey?.credential_id ?? ""} onChange={(e) => { setSigner(e.target.value) }}>
-            {keys.map((k) => <option key={k.credential_id} value={k.credential_id}>{k.label}</option>)}</select></Field>)}
-        <button type="button" className="homes-primary" disabled={label.trim() === "" || view === null || keys.length >= 8} onClick={add}>
-          {keys.length === 0 ? "Make your first key" : "Add key"}</button>
-      </div>
-      {move !== null && stored !== null && (
+      <KeyRows keys={keys} onRemove={remove} />
+      <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} />
+      {movable && stored !== null && (
         <p className="homes-note">This browser holds the passkey "{stored.label}" you made for a host. <button type="button" onClick={move}>Move it to your keys</button></p>)}
       {(view?.removed.length ?? 0) > 0 && <p className="homes-note">{view?.removed.length} removed key(s) never count again.</p>}
       {keys.length > 0 && <p className="homes-note">If you lose a device, remove its key here: it needs only a fresh login.</p>}
