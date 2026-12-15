@@ -52,6 +52,15 @@ describe("RT-6.52 the Manage page's trust actions", () => {
     expect(trust.KEYS_FROM).toBe("0.125.0")
   })
 
+  it("RT-6.55 shows both parts for a home with 0.125.0 and one with 0.123.0: \"Your keys\" and the host steps of the older one", () => {
+    const html = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("new", "0.125.0"), card("old", "0.123.0")]} homes={["new", "old"]} />)
+    expect(html).toContain("Your keys")
+    expect(html).toContain("Your key at a host")
+    const steps = html.slice(html.indexOf("Your key at a host"))
+    expect(steps).toContain(">old</option>")
+    expect(steps).not.toContain(">new</option>")
+  })
+
   it("shows the owner-key's anchor read-only, from the login", () => {
     const on = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("a", "0.120.0")]} homes={["a"]} />)
     expect(on).toMatch(/<input[^>]*value="ann"[^>]*readonly=""|<input[^>]*readonly=""[^>]*value="ann"/)
