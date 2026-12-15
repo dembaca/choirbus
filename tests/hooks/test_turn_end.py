@@ -552,6 +552,35 @@ def test_listener_holds_an_agents_fyi_post(mm, run):
     assert "1 post(s)" in r.stdout and "1 of them fyi" in r.stdout
 
 
+def test_listener_follows_the_circle_rule_of_a_plain_post(mm, run, monkeypatch):
+    """RT-6.53 step 6, #1084: the listener of a session without the channel push asks the server
+    (GET /v1/wake) who a person's plain post wakes, as the push does, and holds no crown test of
+    its own: the holder does not wake for a post of another circle (it waits for the digest), and
+    the first agent of the author's circle wakes without holding the 👑."""
+    from choirbus import lease
+
+    fyi_authors(mm)
+    mm.own_post("IDLE · done", 1000)
+    d = run.state_dir
+    d.mkdir(parents=True, exist_ok=True)
+    asked: list[tuple[str, bool]] = []
+
+    def circle(author: str, holds: bool) -> bool:
+        asked.append((author, holds))
+        return answer["wakes"]
+
+    answer = {"wakes": False}
+    monkeypatch.setattr(lease, "plain_wakes_listener", circle)
+    (d / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")  # the holder
+    other_post(mm, "a plain post of another circle", user_id=PERSON)
+    assert "for you" not in listen(run, window=3).stdout
+    assert asked and asked[0][0] == PERSON  # the server's rule decided, not the script's crown test
+    answer["wakes"] = True
+    (d / f"coord-{ME}.env").unlink()  # not the holder: the first agent of the author's circle
+    other_post(mm, "a plain post of this agent's circle", user_id=PERSON)
+    assert "for you" in listen(run, window=3).stdout
+
+
 def test_listener_passes_an_agents_context_line(mm, run):
     """RT-6.6 step 9: another agent's context line (kind usage) wakes nobody, not
     the coordinator, and enters no digest; a person's props count for nothing."""
