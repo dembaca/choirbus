@@ -11813,7 +11813,8 @@ experiment in the owner's lab
   protocol version 1, read on 2026-12-15): the method names, the fields of `session/new` and
   the client capabilities in points 2 and 7 are the specification's. The full schema of a tool
   call's update (`ToolCallUpdate`) was not read to its end; point 8 says where that matters.
-  A version 2 of the protocol is in preview and was not read.
+  The site's index (`agentclientprotocol.com/llms.txt`) lists pages of a version 2 and
+  announces it as available in preview; those pages were not read.
 - **Checked against ADR-020 to ADR-025** and
   [Section 8.2](08-crosscutting-concepts.md#82-central-rights). Three things this decision
   needs do not exist yet: the session key and the signed approval of ADR-022 (not built), a
@@ -11897,7 +11898,7 @@ experiment in the owner's lab
    |------|-----------|--------|-------------|
    | `start`, kind `prompt` | Code started on the host outside a harness's tool call | `host`, action `run` | A fresh gesture of the passkey, over the template, the session id, the working directory and the machine |
    | `start`, kind `login` | A login on the host | `host`, action `login` | A fresh gesture, as above |
-   | `session/prompt` | The person's task to their own agent: it approves nothing, and what the agent then wants to do with an effect it asks for (the next row, and ADR-021) | A task, as a mandate's tasks are `approach` words | The session key of ADR-022, with the session id, a sequence number, an expiry and a nonce |
+   | `session/prompt` | The person's task to their own agent: it approves nothing, and what the agent then wants to do with an effect it asks for (the next row, and ADR-021) | A task, as a mandate's tasks are `approach` words | The session key of ADR-022, with the session id, a sequence number, an expiry and a nonce. Stricter than ADR-021 on purpose: `approach` takes no signature there, but here the word arrives on a subject, and only a signature keeps a publisher from giving the task (ADR-020 point 1) |
    | The answer to `session/request_permission` | A verdict on a harness's permission prompt (RT-6.13) | `host`, action `tool`; `effect` only for a tool the owner listed at the host as a write outside (ADR-021 point 2) | `host`: a fresh gesture over the typed tool call (point 8). `effect`: the session key |
    | `session/cancel`, `stop` | They only take away | None | Nothing (point 9) |
    | `session/load`, `initialize`, `authenticate` | They start nothing new: the history of a session the person started, the connection, the login of point 4 | None of their own | They count only inside a session whose `start` was signed |
@@ -11912,10 +11913,15 @@ experiment in the owner's lab
    - **`session/new` and `session/load`:** the specification requires `cwd` (an absolute path)
      and `mcpServers` in both. The host replaces `mcpServers` by an empty list (a server named
      there is configuration and code the agent would start), sets `cwd` to the directory the
-     signed `start` named, and removes `additionalDirectories` and `systemPrompt`.
-   - **`initialize`:** the host sets the client's capabilities to none (`fs.readTextFile` and
-     `fs.writeTextFile` false, `terminal` false). By the specification an agent must then call
-     neither the file methods nor the terminal methods; the host drops `fs/*` and `terminal/*`
+     signed `start` named, and removes `additionalDirectories` and `systemPrompt`: both are
+     optional and depend on what the agent names in its session capabilities, so an agent
+     works without them. `session/load` passes only where the agent names `loadSession`.
+   - **`initialize`:** the host sets every client capability false or absent, among them
+     `fs.readTextFile`, `fs.writeTextFile`, `terminal`, `auth.terminal` and `elicitation`.
+     Without `auth.terminal` the agent names no login method of the terminal kind over ACP,
+     which fits point 4: the login's terminal is the host's own, started from its list, never
+     one the client offers. By the specification an agent must then call neither the file
+     methods nor the terminal methods; the host drops `fs/*` and `terminal/*`
      from the agent all the same, so that the console or the host is never a place where the
      agent reads, writes or runs something. It fixes `protocolVersion` at 1.
 
@@ -11932,9 +11938,10 @@ experiment in the owner's lab
    - The specification's schema for the call's fields was not read to its end; which fields
      make "the typed call" is fixed by the build, from the schema.
 
-9. **Stopping needs no signature.** `stop` and `session/cancel` only take away, so a role
-   that may halt agents (ADR-023) may send them, and so may whoever holds the right to
-   publish. A `stop` that a service holds back is a security case (ADR-020 point 4).
+9. **Stopping needs no signature.** `stop` and `session/cancel` only take away, so whoever
+   holds the right to publish them may send them. Which roles get that right is the rights
+   class's to say (the consequences); ADR-023's halt is a different thing, a home halted by
+   an administrator or its owner, where the login service refuses credentials. A `stop` that a service holds back is a security case (ADR-020 point 4).
 
 10. **No steering by keys.** The experiment's sixth question steered a tmux window by
     `tmux send-keys`. Keys are not typed: a typed `y` answers the harness's own permission
@@ -11944,8 +11951,10 @@ experiment in the owner's lab
 11. **The login stays with the adapter,** on the target machine. Neither the console nor the
     bus holds it.
 
-12. **The receiver is a service of its own; the console is the surface.** The console is the
-    privileged control plane (ADR-015), and the receiver holds long-lived streams of agent
+12. **The receiver is a service of its own; the console is the surface.** The console
+    answers asks and serves settings (ADR-015,
+    [Section 8.2](08-crosscutting-concepts.md#82-central-rights)), and the receiver holds
+    long-lived streams of agent
     output, which is content nobody vouches for.
 
 13. **What stays as it is.**
@@ -11990,9 +11999,9 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 | The link of the login | The adapter's output, so content | Shown only for a host on the fixed list (point 4) |
 
 - **Anchors that stay, named** (ADR-020 point 5):
-  - **The console serves the page that signs.** What is shown is not what is signed, so
-    whoever takes the page over can sign prompts and `effect` verdicts with the session key
-    while it lasts (ADR-022's consequences).
+  - **The console serves the page that signs** (ADR-021 point 4, the `host` row; ADR-022's
+    consequences). What is shown is not what is signed, so whoever takes the page over can
+    sign prompts and `effect` verdicts with the session key while it lasts.
   - **A client on the person's own device** (a command line with the key on the device) is
     the stronger form and needs no page of the console. It is not designed here.
 - **Reading is not steering.** The screen and the history are outside ADR-020, but they are
