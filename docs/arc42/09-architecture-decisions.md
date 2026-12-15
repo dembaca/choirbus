@@ -45,6 +45,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Proposed 2026-12-11, cross-reviewed (PR #797), accepted 2026-12-11 (ask n1:ai-agent-bus-dev:14889); built in part for 0.118.0: the subject, its rights and the consumer filters | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418); built in 0.118.0 (#831) | #828 |
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13 (publishing: owner, ask n1:ai-agent-bus-dev:17383); not built; for 0.120.0 | — |
+| ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -11798,3 +11799,270 @@ acceptance covers as written; the open points named below are the work packages'
 - **The lab's switch,** then dg-i's: the operator's.
 - **The bridge's buckets and consumers** (point 3): done by the change that lets the login
   service make them (#957), not a condition of the chart any more.
+
+## ADR-034: A person's own agents steered by ACP through NATS
+
+**Status:** Proposed 2026-12-15; not built. The owner's word of that day ("passt für mich. ADR
+anlegen", thread of bus post n1:masterplan:22096) is for writing this decision down, not for
+building it: nothing here is accepted as a build, and no release plans it. It rests on an
+experiment in the owner's lab
+([the input record](../proposals/acp-over-nats/README.md)).
+
+**Built as / notes:**
+- **Checked against the Agent Client Protocol's specification** (agentclientprotocol.com,
+  protocol version 1, read on 2026-12-15): the method names, the fields of `session/new` and
+  the client capabilities in points 2 and 7 are the specification's. The full schema of a tool
+  call's update (`ToolCallUpdate`) was not read to its end; point 8 says where that matters.
+  A version 2 of the protocol is in preview and was not read.
+- **Checked against ADR-020 to ADR-025** and
+  [Section 8.2](08-crosscutting-concepts.md#82-central-rights). Three things this decision
+  needs do not exist yet: the session key and the signed approval of ADR-022 (not built), a
+  signed object for a person's task to their own agent (no ADR has one), and the list of
+  spent nonces at the host (ADR-022 point 5 designs it for approvals; the built signed objects
+  of ADR-024 carry a nonce and are told apart by their time, no list is kept).
+- **The start service is a later decision of its own:** a quota and limits, fixed templates
+  beyond the two here, a start command signed by the owner, and what confirms a login when a
+  coordinator asks for a start. This note only says where it attaches (point 3).
+
+**Context:**
+
+- **What is wanted.** The console should start, watch and steer a person's own agents in
+  other environments (first Claude Code, bound to that person's subscription), with no further
+  channel and no new firewall rule. Agents already connect outbound to NATS.
+- **The Agent Client Protocol (ACP)** is the protocol between a client (an editor; here the
+  console's side) and an agent process (here an adapter around Claude Code): JSON-RPC, one
+  message per line on the agent's standard input and output, with a prompt, a stream of
+  updates, tool calls, permission requests, loading a session's history and cancelling. The
+  specification defines that one transport and allows others that keep the messages and the
+  order of a connection's life.
+- **ACP starts no process.** The client does: an editor starts the adapter as its child and
+  wires its input and output.
+- **The plugin's MCP server cannot be the adapter:** it is a child of the agent, and an ACP
+  adapter starts the agent itself.
+- **The experiment** answered six questions with yes: logging in with a subscription by a link
+  inside a pod; the login surviving the pod's restart; prompt, stream, history and cancel
+  through NATS; the login's terminal through NATS; a laptop with the adapter under corral,
+  started by a command from the cluster; and a host outside corral that starts several
+  `corral run` agents in tmux windows. Its NATS server was its own, without login and without
+  rights.
+- **ADR-020 stands against the plain form of it.** A subject on which a prompt or a start
+  command arrives is a new way to make an agent take a word as a task and to run code on a
+  host. Whoever may publish there could use it: the operators of NATS and the login service,
+  the console, a name entered wrongly. ADR-020 point 3 lets such a path in only together with
+  its closing.
+
+**Decision:**
+
+1. **The session's channel.** ACP is carried through NATS. Each session has two subjects, one
+   per direction; a frame is one JSON-RPC message, and its sequence number is in a header. The
+   ACP client is on the console's side, the adapter on the target machine.
+
+2. **An ACP host per machine.** A small process on the target machine starts the adapter and
+   carries its stream to NATS (in the experiment: a start wrapper and a bridge).
+   - It connects outbound only.
+   - It has one control subject with three commands, by request and reply: `start` (a session
+     id and a kind, `prompt` or `login`), `stop` and `ping`.
+   - It starts fixed templates only. The session id is checked against a fixed form, and no
+     command line ever comes over NATS.
+   - It has no model and stays small enough to be read: its safety is in that and in point 5,
+     not in the rights on its subjects.
+
+3. **Where the start service attaches.** Everything about who may have how many sessions
+   started, for how long and at what cost hangs on the ACP host's `start`, not on the tunnel.
+   It is the later decision named above.
+
+4. **The login.** Logging in with the person's subscription runs once as a terminal stream
+   through NATS: a pseudo-terminal in which only the adapter's own login commands start, from
+   a list by the authentication method's id (the ids the agent names in `authMethods`).
+   - The host shows the link only when it points to a host on a fixed list (the vendor's login
+     pages).
+   - The person types the code themselves, into that terminal and never into a chat.
+   - The host ends the process once the login's file is newly written.
+
+5. **Rights and authority are two things.**
+   - **Rights deliver.** The subjects belong to a person, a machine and a session. The login
+     service gives them by a new class of rights, a service identity with named subjects. That
+     decides delivery and access, so availability, and nothing else.
+   - **Authority comes from the person's signature alone.** A command counts only when it
+     carries a signature of the person that the host checks itself, against the key its owner
+     pinned (ADR-024), and when its nonce is unused. A right to publish on a subject makes
+     nothing a task, an approval or a start.
+   - **The person is the host's owner.** Since ADR-024's amendment of 2026-12-15 a host pins
+     its owner's own keys only, so only the owner can steer a session on their host this way.
+
+6. **What each word needs** (ADR-021's classes are for what an agent asks; they are used here
+   as the measure of weight, which is what ADR-021 was made for):
+
+   | Word | What it is | Weight | Signed with |
+   |------|-----------|--------|-------------|
+   | `start`, kind `prompt` | Code started on the host outside a harness's tool call | `host`, action `run` | A fresh gesture of the passkey, over the template, the session id, the working directory and the machine |
+   | `start`, kind `login` | A login on the host | `host`, action `login` | A fresh gesture, as above |
+   | `session/prompt` | The person's task to their own agent: it approves nothing, and what the agent then wants to do with an effect it asks for (the next row, and ADR-021) | A task, as a mandate's tasks are `approach` words | The session key of ADR-022, with the session id, a sequence number, an expiry and a nonce |
+   | The answer to `session/request_permission` | A verdict on a harness's permission prompt (RT-6.13) | `host`, action `tool`; `effect` only for a tool the owner listed at the host as a write outside (ADR-021 point 2) | `host`: a fresh gesture over the typed tool call (point 8). `effect`: the session key |
+   | `session/cancel`, `stop` | They only take away | None | Nothing (point 9) |
+   | `session/load`, `initialize`, `authenticate` | They start nothing new: the history of a session the person started, the connection, the login of point 4 | None of their own | They count only inside a session whose `start` was signed |
+
+7. **The methods the host passes, and what it changes in them.** From the client it takes
+   `initialize`, `authenticate`, `session/new`, `session/load`, `session/prompt`, the
+   notification `session/cancel`, and the response to the agent's request
+   `session/request_permission`. From the agent it passes the notification `session/update`,
+   the request `session/request_permission` and the responses. Everything else is dropped in
+   both directions, so also `session/set_mode` and `session/set_config_option`, which could
+   switch off the agent's permission prompts.
+   - **`session/new` and `session/load`:** the specification requires `cwd` (an absolute path)
+     and `mcpServers` in both. The host replaces `mcpServers` by an empty list (a server named
+     there is configuration and code the agent would start), sets `cwd` to the directory the
+     signed `start` named, and removes `additionalDirectories` and `systemPrompt`.
+   - **`initialize`:** the host sets the client's capabilities to none (`fs.readTextFile` and
+     `fs.writeTextFile` false, `terminal` false). By the specification an agent must then call
+     neither the file methods nor the terminal methods; the host drops `fs/*` and `terminal/*`
+     from the agent all the same, so that the console or the host is never a place where the
+     agent reads, writes or runs something. It fixes `protocolVersion` at 1.
+
+8. **A permission verdict is signed over the typed call.** The agent's
+   `session/request_permission` carries `sessionId`, `toolCall` and `options`; an option has
+   an `optionId` and a kind (`allow_once`, `allow_always`, `reject_once`, `reject_always`).
+   - What the person signs is the tool call as the request typed it (the tool, its input,
+     the places it touches) together with the chosen option's id, the session id and the
+     request's id. The page shows exactly those fields.
+   - **`allow_always` is not offered through the tunnel:** it is a harness's permission rule
+     (ADR-021, action `permission`), a different act from this one call.
+   - A request whose typed call the host cannot read in full is answered `cancelled`, never
+     allowed.
+   - The specification's schema for the call's fields was not read to its end; which fields
+     make "the typed call" is fixed by the build, from the schema.
+
+9. **Stopping needs no signature.** `stop` and `session/cancel` only take away, so a role
+   that may halt agents (ADR-023) may send them, and so may whoever holds the right to
+   publish. A `stop` that a service holds back is a security case (ADR-020 point 4).
+
+10. **No steering by keys.** The experiment's sixth question steered a tmux window by
+    `tmux send-keys`. Keys are not typed: a typed `y` answers the harness's own permission
+    prompt with no signature at all. So the window is read-only over NATS (its screen as
+    text); keys come only locally, from the person at the device (`tmux attach`).
+
+11. **The login stays with the adapter,** on the target machine. Neither the console nor the
+    bus holds it.
+
+12. **The receiver is a service of its own; the console is the surface.** The console is the
+    privileged control plane (ADR-015), and the receiver holds long-lived streams of agent
+    output, which is content nobody vouches for.
+
+13. **What stays as it is.**
+    - **The bus coordinates:** tasks, status, approvals, questions. Unchanged.
+    - **The tunnel** is the line between one person and exactly one session.
+    - **The load** (code, API calls, tools) keeps running through the agent's own gateway and
+      tools.
+    - **HELLO** stays for the model, the task, the branch and presence. ACP's `initialize`
+      gives a name, a version and capabilities.
+    - **The login at the bus** stays: a session the host starts logs in as every agent does,
+      and its login on a new machine is confirmed by the owner as before (ADR-001, RT-6.34).
+      Whether a signed `start` may stand in for that confirmation is open.
+
+**The two profiles:**
+
+| | Kubernetes | Laptop |
+|---|---|---|
+| Where the adapter runs | A pod with a volume of its own | A process under corral |
+| The login's file | On the pod's volume, lasting | In the adapter's own home directory |
+| Who starts | The ACP host in the pod, started by a dispatcher | The ACP host the person started |
+| The connection | Outbound to the cluster's NATS | Outbound to NATS (in the experiment through a forwarded port) |
+| Seen in the console | Yes | Yes; a terminal session already running cannot be taken over |
+
+- **On a laptop the host runs outside corral** (the owner's decision of 2026-12-15): several
+  sessions under one `corral run` would need too large a change to corral. The person starts
+  the host deliberately in a directory; it is no permanent service (no launchd: rights too
+  wide, a lasting surface for remote starts) and runs only as long as they let it.
+- **Each session is started with `corral run`** from a fixed template, so corral's checks
+  hold per session and the login already there is used.
+- **The host has the person's rights.** That is why it is small, has no model, takes no
+  command line and checks a signature before it starts anything.
+
+**Relation to ADR-020, path by path.** Each row is a path the tunnel adds, who could use it
+without the closing, and the closing this decision brings (ADR-020 point 3):
+
+| Path | Who could use it | Closing |
+|------|------------------|---------|
+| `session/prompt`, and `start` on the host's control subject | The operators of NATS and of the login service, the console, a name entered wrongly | The person's signature, checked by the host against the key its owner pinned; a nonce the host has not seen (points 5 and 6) |
+| The answer to `session/request_permission` | The console ("answers asks as the people logged in there", Section 8.2), whoever may publish on the subject | A fresh gesture over the typed call for `host`, the session key for a listed `effect` tool (points 6 and 8) |
+| Keys into a terminal | Whoever may publish them | Not built: read-only (point 10) |
+| `mcpServers`, `additionalDirectories`, `systemPrompt`, a mode change, the client's file and terminal methods | Whoever sends frames | Removed, replaced or dropped by the host (point 7) |
+| The link of the login | The adapter's output, so content | Shown only for a host on the fixed list (point 4) |
+
+- **Anchors that stay, named** (ADR-020 point 5):
+  - **The console serves the page that signs.** What is shown is not what is signed, so
+    whoever takes the page over can sign prompts and `effect` verdicts with the session key
+    while it lasts (ADR-022's consequences).
+  - **A client on the person's own device** (a command line with the key on the device) is
+    the stronger form and needs no page of the console. It is not designed here.
+- **Reading is not steering.** The screen and the history are outside ADR-020, but they are
+  confidential: the operators of NATS and of the login service can read them as long as the
+  frames are not encrypted end to end. This decision does not encrypt them.
+- **Section 8.2 and the risk register change with the build,** not with this note: a build
+  adds the tunnel's rows to the table of central rights in the same change (ADR-020 point 6).
+
+**Alternatives:**
+
+- **A terminal in the console (xterm.js over `kubectl exec`) as the main way.** Rejected: a
+  second way to steer, past the bus, that needs rights on the pods. A terminal is used only
+  for the login, and there through NATS.
+- **The plugin's MCP server as the ACP adapter.** Not possible: the direction of the
+  relation is the wrong one (the context).
+- **The ACP receiver inside the console.** Rejected: the privileged control plane would hold
+  long streams of content nobody vouches for.
+- **The browser directly on NATS (WebSocket).** No service in between, but credentials in
+  the browser, a NATS reachable from outside, and audit and reconnecting left to the host.
+  Open as a third way, not tried.
+- **The specification's own remote transport.** The protocol's project is specifying a
+  transport over HTTP and WebSocket; it is not defined yet and would need an inbound path to
+  the machine, which the first point of the context rules out. Not read beyond its title.
+- **NATS rights as the authority** (a subject only the person's credential may publish on).
+  Rejected by ADR-020: the login service gives that credential, and the operator of NATS
+  publishes on every subject.
+- **Steering by keys with a filter for `y`.** Rejected: keys carry no type, and a filter
+  would have to know every prompt of every harness.
+
+**Consequences and open points:**
+
+- **It depends on designs that are not built.** The session key and the signed verdict of
+  ADR-022 come first; a signed object for a person's task and for a start is new and needs
+  its own format beside ADR-022's (a kind, exactly its keys, canonical bytes). Without the
+  session key every prompt would cost a passkey gesture, which the owner's limit on constant
+  approvals rules out.
+- **A list of spent nonces at the host,** kept on disk until a word's expiry, as ADR-022
+  point 5 has it for approvals. The ACP host is a second reader of the owner's pins beside
+  the MCP server; where it reads them (`trust.json`) and that it cannot write them is the
+  build's to fix.
+- **A new class of rights in the login service** and a scheme of subjects by person, machine
+  and session. The experiment showed why the machine belongs in it: without rights per
+  session a bridge in the pod answered a session on the laptop. This touches the login
+  service's rights and NATS permissions and takes the full way.
+- **The frame format:** the sequence number, splitting large messages (a frame of 1.1 MB
+  failed, 900 KB passed), resuming after a NATS restart (41 frames were lost silently: a
+  stream, or resuming by sequence number), a heartbeat, and a time limit for a session whose
+  client is gone (the adapter stood without one).
+- **Re-attaching to a login:** there is no screen buffer, so the link is gone for a new
+  client once the first one dies.
+- **The login's file is the most valuable thing in the system:** only the agent reads it,
+  its folder is encrypted, the console has no access.
+- **The terms of use** of a person's subscription for their sessions on a server were not
+  checked. The owner holds it uncritical (one person's sessions, like cloud sessions, no
+  permanent service).
+- **A started agent is an agent on the bus.** In the experiment every `corral run` window
+  with the plugin became an agent of its own at once. The host's template has to say on
+  purpose with or without the bus, in which home and for which owner. Whether a stopped
+  agent signs off its presence was not tested.
+- **A restart** is a stop and a start with a short record of the state; that record is not
+  designed here.
+- **Two points the input left differently, decided here by the accepted ADRs:**
+  - **A start by the session key.** The input signed `start` like a prompt. ADR-021 makes
+    code started on a host `host`, action `run`, and ADR-022 gives `host` a fresh gesture and
+    never the session key. Point 6 follows them.
+  - **A start on a coordinator's request under a standing rule.** The input allowed it within
+    a rule the owner signed for a term (ADR-025). ADR-025's standing rule answers `effect`
+    only and never `host`, and a mandate gives tasks, never a start. So no record that exists
+    today lets a coordinator's request start a session; the start service's decision has to
+    bring its own signed record or keep the owner's gesture.
+- **Not tested:** renewing the login over hours and days, several persons or sessions at
+  once, Kata isolation, the route through a model gateway, load, the keyboard's feel in
+  longer logins, the laptop's real connection to NATS with TLS and a login.
