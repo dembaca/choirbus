@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { useAnchorWait } from "./anchorWait"
+import { keepAnchor, useAnchorWait } from "./anchorWait"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, PermissionPrompt, TheftNotice,
 } from "./api/types"
@@ -171,7 +171,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     api.me()
       .then((who) => {
         syncingSince.current = null  // a load that answered: no longer syncing
-        if (!gone) setMe(who)
+        if (!gone) setMe((prev) => keepAnchor(prev, who))
       })
       .catch((error: unknown) => {
         if (!gone && !quiet(error, syncing)) {
