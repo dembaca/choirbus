@@ -135,6 +135,105 @@ func (p Persons) ownedHomes(ctx context.Context, anchor string) ([]string, error
 	return p.open(ctx, slices.Compact(homes))
 }
 
+// SphereAgentsMax bounds the agents of a member's sphere (ADR-035 point 2): each takes two filters
+// of the member's presence consumer.
+const SphereAgentsMax = 256
+
+// Sphere is what a member's reader may read (ADR-035 point 2), read by the login service at each
+// issue from the directory and the trust index, never from a request.
+type Sphere struct {
+	// Homes: the open homes the person owns or is a member of, and the homes of their own agents.
+	Homes []string
+	// Belongs: of Homes, the ones the person owns or is a member of; only their goal records are
+	// read (an agent's word is no membership, as Readable has it).
+	Belongs []string
+	// Agents: the person's own agents, then the other agents whose attested home is one of Homes,
+	// each by name and its owner's anchor; at most SphereAgentsMax, the newest credentials first.
+	Agents []SphereAgent
+	// Cut says that agents were left out at the bound.
+	Cut bool
+}
+
+// SphereAgent is one agent of a member's sphere: its NATS name and its owner's anchor, both as the
+// trust index holds them (the login service's own record of the credential it issued).
+type SphereAgent struct {
+	Name  string
+	Owner string
+}
+
+// Sphere reads the member's sphere of the identity `sub` (ADR-035 point 2): no public channel
+// they do not belong to, no guest channel, no home of an agent that only trusts them; halted and
+// retired homes are not in it. Without an anchor in the directory it is the homes they belong to
+// alone, with no agents: narrower than ADR-035's sphere, and not reached on the callout's path,
+// which writes the anchor (enrolPerson) before it reads the sphere. Fails closed: a read that
+// fails is an error, no partial sphere.
+func (p Persons) Sphere(ctx context.Context, sub string) (Sphere, error) {
+	if err := checkKey(sub); err != nil {
+		return Sphere{}, err
+	}
+	all, err := p.Store.ListChannels(ctx)
+	if err != nil {
+		return Sphere{}, err
+	}
+	var sp Sphere
+	for _, c := range all {
+		if checkChannel(c.Name) == nil && c.Halt == nil && c.Retired == nil && (c.Owner == sub || slices.Contains(c.Members, sub)) {
+			sp.Belongs = append(sp.Belongs, c.Name)
+		}
+	}
+	slices.Sort(sp.Belongs)
+	sp.Belongs = slices.Compact(sp.Belongs)
+	id, _, ok, err := p.Store.Identity(ctx, sub)
+	if err != nil {
+		return Sphere{}, err
+	}
+	if !ok || id.Anchor == "" {
+		sp.Homes = slices.Clone(sp.Belongs)
+		return sp, nil
+	}
+	owned, err := p.ownedHomes(ctx, id.Anchor)
+	if err != nil {
+		return Sphere{}, err
+	}
+	owned = slices.DeleteFunc(owned, func(h string) bool { return checkChannel(h) != nil })
+	sp.Homes = slices.Compact(slices.Sorted(slices.Values(slices.Concat(sp.Belongs, owned))))
+	sp.Agents, sp.Cut, err = p.sphereAgents(ctx, id.Anchor, sp.Homes)
+	if err != nil {
+		return Sphere{}, err
+	}
+	return sp, nil
+}
+
+// sphereAgents: the person's own agents first, then the others of homes, each name once, at most
+// SphereAgentsMax.
+func (p Persons) sphereAgents(ctx context.Context, anchor string, homes []string) ([]SphereAgent, bool, error) {
+	now := time.Now()
+	if p.Now != nil {
+		now = p.Now()
+	}
+	own, err := p.Store.AgentsOf(ctx, anchor, now)
+	if err != nil {
+		return nil, false, err
+	}
+	in, err := p.Store.AgentsIn(ctx, homes, now)
+	if err != nil {
+		return nil, false, err
+	}
+	var out []SphereAgent
+	seen := map[string]bool{}
+	for _, r := range slices.Concat(own, in) {
+		if seen[r.Agent] {
+			continue
+		}
+		if len(out) == SphereAgentsMax {
+			return out, true, nil
+		}
+		seen[r.Agent] = true
+		out = append(out, SphereAgent{Name: r.Agent, Owner: r.Owner})
+	}
+	return out, false, nil
+}
+
 // open drops, from names the trust index gave, the channels that are halted
 // or retired (ADR-023 point 5, RT-6.50 step 8); a channel the directory has no
 // record of stays, as before the import. A read that fails is an error.

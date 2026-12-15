@@ -2,6 +2,7 @@ package directory
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -121,5 +122,85 @@ func TestThePersonListsLeaveOutHaltedAndRetiredChannels(t *testing.T) {
 	}
 	if got, err := p.Visible(ctx(t), "sub-ann"); err != nil || !slices.Equal(got, []string{"fine", "trusted"}) {
 		t.Fatalf("visible after the lift %v, %v", got, err)
+	}
+}
+
+// ADR-035 point 2: a member's sphere is the open homes they own or belong to and their own
+// agents' homes; their own agents first, then the agents whose attested home is in the sphere,
+// at most SphereAgentsMax; no public channel they do not belong to, no guest channel, no halted
+// or retired home, no expired record.
+func TestAMembersSphere(t *testing.T) {
+	s, _ := open(t)
+	p := Persons{Store: s}
+	if _, err := s.Login(ctx(t), "sub-ann", "ann.k", "ann.k"); err != nil {
+		t.Fatal(err)
+	}
+	retired := &Retired{By: "sub-x", At: time.Now()}
+	for _, c := range []Channel{
+		{Name: "own", Owner: "sub-ann"},
+		{Name: "mine", Owner: "sub-x", Members: []string{"sub-ann"}},
+		{Name: "open", Owner: "sub-x", Public: true},
+		{Name: "old", Owner: "sub-x", Members: []string{"sub-ann"}, Retired: retired},
+		{Name: "theirs", Owner: "sub-x", Members: []string{"sub-x"}},
+		{Name: "guest", Owner: "sub-x", Members: []string{"sub-x"}},
+	} {
+		if _, err := s.PutChannel(ctx(t), c, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exp := time.Now().Add(time.Hour).Unix()
+	for _, r := range []AgentTrust{
+		{Agent: "a-ann", Owner: "ann.k", Channels: []string{"theirs", "guest"}, Home: "theirs", Exp: exp, Iat: 1},
+		{Agent: "a-x", Owner: "x", Channels: []string{"mine"}, Home: "mine", Exp: exp, Iat: 5},
+		{Agent: "a-guest", Owner: "x", Channels: []string{"guest"}, Home: "guest", Exp: exp, Iat: 5},
+		{Agent: "a-open", Owner: "x", Channels: []string{"open"}, Home: "open", Exp: exp, Iat: 5},
+		{Agent: "a-old", Owner: "x", Channels: []string{"old"}, Home: "old", Exp: exp, Iat: 5},
+		{Agent: "a-gone", Owner: "x", Channels: []string{"mine"}, Home: "mine", Exp: time.Now().Add(-time.Minute).Unix()},
+	} {
+		if err := s.PutAgentTrust(ctx(t), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sp, err := p.Sphere(ctx(t), "sub-ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sp.Belongs, []string{"mine", "own"}) || !slices.Equal(sp.Homes, []string{"mine", "own", "theirs"}) {
+		t.Fatalf("belongs %v, homes %v", sp.Belongs, sp.Homes)
+	}
+	want := []SphereAgent{{Name: "a-ann", Owner: "ann.k"}, {Name: "a-x", Owner: "x"}}
+	if !slices.Equal(sp.Agents, want) || sp.Cut {
+		t.Fatalf("agents %v, cut %v", sp.Agents, sp.Cut)
+	}
+}
+
+func TestAMembersSphereIsCutAtTheBoundWithTheirOwnAgentsKept(t *testing.T) {
+	s, _ := open(t)
+	p := Persons{Store: s}
+	if _, err := s.Login(ctx(t), "sub-ann", "ann.k", "ann.k"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutChannel(ctx(t), Channel{Name: "big", Owner: "sub-x", Members: []string{"sub-ann"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	exp := time.Now().Add(time.Hour).Unix()
+	if err := s.PutAgentTrust(ctx(t), AgentTrust{Agent: "a-ann", Owner: "ann.k", Channels: []string{"big"}, Home: "big", Exp: exp}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range SphereAgentsMax + 5 {
+		r := AgentTrust{Agent: "a-" + strconv.Itoa(i), Owner: "x", Channels: []string{"big"}, Home: "big", Exp: exp, Iat: int64(i + 10)}
+		if err := s.PutAgentTrust(ctx(t), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sp, err := p.Sphere(ctx(t), "sub-ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sp.Agents) != SphereAgentsMax || !sp.Cut || sp.Agents[0].Name != "a-ann" {
+		t.Fatalf("%d agents, cut %v, first %v", len(sp.Agents), sp.Cut, sp.Agents[0])
+	}
+	if sp.Agents[1].Name != "a-"+strconv.Itoa(SphereAgentsMax+4) {
+		t.Fatalf("not the newest first: %v", sp.Agents[1])
 	}
 }

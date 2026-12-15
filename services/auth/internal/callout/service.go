@@ -262,6 +262,7 @@ type Service struct {
 	xkey     nkeys.KeyPair // decrypts requests, encrypts responses; nil: plain
 	verifier Verifier
 	senders  *senders // the send-only credential's bucket per person (ADR-024 amendment, person.go)
+	readers  *senders // the member's reader's bucket per person (ADR-035, person.go)
 	channels Channels
 	brake    *Brake
 	log      *slog.Logger
@@ -350,7 +351,7 @@ func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake 
 	}
 	return &Service{cfg: cfg, issuer: issuer, xkey: xkey, verifier: v, channels: ch, brake: brake,
 		log: log, now: time.Now, pending: make(chan struct{}, MaxPending),
-		limit: newSources(cfg.Limit, log), senders: newSenders(cfg.Limit), aliasMu: make(chan struct{}, 1)}, nil
+		limit: newSources(cfg.Limit, log), senders: newSenders(cfg.Limit), readers: newSenders(cfg.Limit), aliasMu: make(chan struct{}, 1)}, nil
 }
 
 // Subject is where the NATS server sends auth callout requests.

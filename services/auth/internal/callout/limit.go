@@ -268,6 +268,11 @@ const (
 // fault line (ownFault): the source's bucket is not charged for it.
 var ErrTooManySends = errors.New("too many send-only credentials for this person, try again later")
 
+// ErrTooManyReads is the answer to a person over their limit of member's readers (ADR-035): the
+// same bucket size as the send-only one, a bucket of its own, so reading and sending do not take
+// from each other. A reader lasts 15 minutes, so an honest console renews it far below the limit.
+var ErrTooManyReads = errors.New("too many reading credentials for this person, try again later")
+
 type senders struct {
 	mu  sync.Mutex
 	off bool
