@@ -651,6 +651,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 			// RT-6.54 step 8: what a person's own agents say about the follow, for her list
 			Presence: callout.PresenceFlags{Reads: callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream},
 				Presence: s.Callout.Subjects.Presence}}
+		acfg.KeysChanged = svc.KeysRecordFor // RT-6.55 step 4: the record follows each change of a key list
 		withPerson(&acfg, pv, s.Callout.Console.ClientID, svc.EnrolMember)
 		h, err := newAdmin(acfg, s, v, dir)
 		if err != nil {

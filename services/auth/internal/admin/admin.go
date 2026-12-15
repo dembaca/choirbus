@@ -86,6 +86,10 @@ type Config struct {
 	// Presence reads what the caller's own agents state in their presence about the follow
 	// (RT-6.54 step 8) for `GET /v1/my-agents`; nil: the rows say nothing about it.
 	Presence PresenceReads
+	// KeysChanged writes the person's key list record after a change (RT-6.55 step 4; the callout's
+	// KeysRecordFor): skipped says why none was written. nil: the routes change the list and the
+	// record follows at the person's next login or the next refresh.
+	KeysChanged func(ctx context.Context, sub, anchor string) (skipped string, err error)
 }
 
 // PresenceReads is the read of one agent's newest presence for the two follow flags (RT-6.54
@@ -111,6 +115,7 @@ type handler struct {
 	mux      *http.ServeMux
 
 	homesMu sync.Mutex // one home create or accept at a time: the limit is a count
+	keysMu  sync.Mutex // one change of a key list at a time: a change reads the list it changes
 
 	mu     sync.Mutex
 	byAddr map[string]*rate.Limiter
@@ -169,6 +174,7 @@ func New(cfg Config, verifier Verifier, store *directory.Store) (http.Handler, e
 	mux.HandleFunc("PUT /v1/directory/accounts/mattermost/{name}", h.auth(adminOnly, h.putAccount))
 	mux.HandleFunc("DELETE /v1/directory/accounts/mattermost/{name}", h.auth(adminOnly, h.dropAccount))
 	h.homeRoutes(mux)
+	h.keysRoutes(mux)
 	h.mux = mux
 	return h, nil
 }
@@ -236,6 +242,10 @@ const (
 	adminOnly routeKind = iota
 	// anyPerson: either client's token, any authenticated identity.
 	anyPerson
+	// consolePerson: the console's client's token only (its `azp`), never the bus client's: the
+	// token a host's login holds is the bus client's, so no agent of a person acts as them on a
+	// route of this kind (RT-6.55 step 4).
+	consolePerson
 )
 
 // auth checks the bearer token by the route's kind.
@@ -274,8 +284,12 @@ func (h *handler) verify(w http.ResponseWriter, r *http.Request, kind routeKind,
 	var id token.Identity
 	var err error
 	viaPerson := h.viaPerson(raw)
+	if !viaPerson && kind == consolePerson {
+		h.refuse(w, r, http.StatusForbidden, "this route takes the console's token", "bus client token on a route for the console", nil)
+		return id, false
+	}
 	if viaPerson {
-		if kind != anyPerson {
+		if kind == adminOnly {
 			h.refuse(w, r, http.StatusForbidden, "this route takes the bus client's token", "console token on a route for the bus client", nil)
 			return id, false
 		}
