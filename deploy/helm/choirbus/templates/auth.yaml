@@ -95,6 +95,9 @@ spec:
             - |
               set -eu
               {{- include "choirbus.copyScript" $files | nindent 14 }}
+          {{- with .Values.secretMounts.initResources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -113,8 +116,14 @@ spec:
             {{- end }}
           livenessProbe:
             httpGet: {path: /healthz, port: http}
+            {{- with (include "choirbus.probeTimings" (dict "set" $a.probes.liveness "path" "auth.probes.liveness")) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
+            {{- with (include "choirbus.probeTimings" (dict "set" $a.probes.readiness "path" "auth.probes.readiness")) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           resources: {{- toYaml $a.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -132,6 +141,9 @@ spec:
         - name: seeds
           emptyDir:
             medium: Memory
+            {{- with (include "choirbus.sizeLimit" .Values.secretMounts.sizeLimit) }}
+            {{ . }}
+            {{- end }}
         {{- with $a.extraVolumes }}{{ toYaml . | nindent 8 }}{{ end }}
 ---
 apiVersion: v1

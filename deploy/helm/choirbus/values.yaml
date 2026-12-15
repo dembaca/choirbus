@@ -6,6 +6,10 @@
 secretMounts:
   initImage: ""
   uid: 65532
+  # The init containers' resources (a container spec's `resources`; empty: none, as before), and
+  # the sizeLimit of the in-memory seeds volume of each service (e.g. 1Mi; empty: none).
+  initResources: {}
+  sizeLimit: ""
 
 # Pull secrets for the images (a new GHCR package starts private): [{name: ...}].
 imagePullSecrets: []
@@ -20,6 +24,11 @@ auth:
     digest: "sha256:@@digest-of-auth@@"
   resources: {}
   logLevel: info
+  # Probe timings (initialDelaySeconds, periodSeconds, timeoutSeconds, failureThreshold, successThreshold);
+  # empty: the cluster's defaults. liveness and readiness both read /healthz.
+  probes:
+    liveness: {}
+    readiness: {}
   # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
@@ -139,6 +148,12 @@ nats:
     enabled: true
     image: ""
   resources: {}
+  # Probe timings (initialDelaySeconds, periodSeconds, timeoutSeconds, failureThreshold, successThreshold);
+  # empty: the cluster's defaults. Only readiness (a TCP check on 4222) exists.
+  probes:
+    readiness: {}
+  # sizeLimit of the /var/run/nats emptyDir (empty: none).
+  runSizeLimit: ""
   # How NATS is reached from outside: None (inside the namespace only) or LoadBalancer, with
   # externalTrafficPolicy Local so the login service sees the agent's own address.
   expose:
@@ -156,6 +171,13 @@ bridge:
     repository: ghcr.io/dembaca/choirbus-bridge
     digest: "sha256:@@digest-of-bridge@@"
   resources: {}
+  # Probe timings (initialDelaySeconds, periodSeconds, timeoutSeconds, failureThreshold, successThreshold);
+  # empty: the cluster's defaults. The bridge has no liveness probe unless liveness is set (any timing, or just
+  # {path: /healthz}): its /healthz answers 503 while one home is stuck, and a restart would not mend
+  # that, so opt in only knowing it. liveness.path overrides the path (default /healthz).
+  probes:
+    liveness: {}
+    readiness: {}
   # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
@@ -184,7 +206,10 @@ bridge:
     botPrefix: ""
     botKeep: ""
   homes: ""
+  # CB_BRIDGE_CONSOLE_URL: empty takes console.publicUrl while the console is enabled; deriveConsoleUrl:
+  # false leaves it unset (empty) unless consoleUrl is set.
   consoleUrl: ""
+  deriveConsoleUrl: true
   # Hosts that proxy /register/v1/ to the bridge: CB_BRIDGE_TRUSTED_PROXIES.
   trustedProxies: ""
   # The release record: its signers in authorized_keys form (public keys, a ConfigMap),
@@ -212,6 +237,13 @@ console:
     repository: ghcr.io/dembaca/choirbus-console
     digest: "sha256:@@digest-of-console@@"
   resources: {}
+  # Probe timings (initialDelaySeconds, periodSeconds, timeoutSeconds, failureThreshold, successThreshold);
+  # empty: the cluster's defaults. Liveness reads /livez, readiness /healthz.
+  probes:
+    liveness: {}
+    readiness: {}
+  # sizeLimit of the console's /tmp emptyDir (empty: none).
+  tmpSizeLimit: ""
   # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
@@ -239,6 +271,9 @@ console:
   clientId: ""
   operatorGroup: ""
   # CB_CONSOLE_NATS_URL (required) and an existing Secret with your CA, if the certificate needs one.
+  # Leave natsCa empty and CB_CONSOLE_NATS_CA_FILE stays unset: the console then trusts the system roots
+  # (a certificate from a public CA). The variable is not open to extraEnv: a path there would
+  # name a file the pod does not have, the Secret's key is the way to give it one.
   natsUrl: ""
   natsCa: {}
   # The login service's admin API (CB_CONSOLE_DIRECTORY_API) and its CA; empty: the Homes page is off.

@@ -77,6 +77,9 @@ spec:
             - {name: nats, containerPort: 4222}
           readinessProbe:
             tcpSocket: {port: nats}
+            {{- with (include "choirbus.probeTimings" (dict "set" $n.probes.readiness "path" "nats.probes.readiness")) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           resources: {{- toYaml $n.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -109,7 +112,12 @@ spec:
             secretName: {{ if $n.tls.certManager.enabled }}{{ printf "%s-tls" $name | quote }}{{ else }}{{ required "nats.tls.secretName: an existing Secret with the server's certificate and key (or nats.tls.certManager.enabled)" $n.tls.secretName | quote }}{{ end }}
             defaultMode: 0440
         - name: run
+          {{- with (include "choirbus.sizeLimit" $n.runSizeLimit) }}
+          emptyDir:
+            {{ . }}
+          {{- else }}
           emptyDir: {}
+          {{- end }}
   # The claim holds the bus's whole state (the directory, the notices, the bridge's buckets).
   # A StatefulSet's claims are not Helm's: `helm uninstall` leaves them (ADR-033, point 6).
   volumeClaimTemplates:

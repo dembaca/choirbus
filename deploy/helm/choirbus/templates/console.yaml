@@ -112,6 +112,9 @@ spec:
             - |
               set -eu
               {{- include "choirbus.copyScript" $files | nindent 14 }}
+          {{- with .Values.secretMounts.initResources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -133,8 +136,14 @@ spec:
           # must not put the console into a restart loop.
           livenessProbe:
             httpGet: {path: /livez, port: http}
+            {{- with (include "choirbus.probeTimings" (dict "set" $k.probes.liveness "path" "console.probes.liveness")) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
+            {{- with (include "choirbus.probeTimings" (dict "set" $k.probes.readiness "path" "console.probes.readiness")) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           resources: {{- toYaml $k.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -152,7 +161,12 @@ spec:
       {{- with $k.extraContainers }}{{ include "choirbus.extraContainers" (dict "list" . "path" "console") | nindent 8 }}{{ end }}
       volumes:
         - name: tmp
+          {{- with (include "choirbus.sizeLimit" $k.tmpSizeLimit) }}
+          emptyDir:
+            {{ . }}
+          {{- else }}
           emptyDir: {}
+          {{- end }}
         {{- if $files }}
         - name: seeds-in
           projected:
@@ -161,6 +175,9 @@ spec:
         - name: seeds
           emptyDir:
             medium: Memory
+            {{- with (include "choirbus.sizeLimit" .Values.secretMounts.sizeLimit) }}
+            {{ . }}
+            {{- end }}
         {{- end }}
         {{- if or $k.pin.releaseSigners $k.pin.tagObject }}
         - name: release-signers

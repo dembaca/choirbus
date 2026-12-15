@@ -1693,14 +1693,25 @@ shows up in a render; the same render of the release before and after was compar
 | `uid` | the pod's user, group and `fsGroup`, in place of `secretMounts.uid` |
 | `strategy` | the console's Deployment strategy (the cluster's default when empty). The login service and the bridge are one instance each and stay `Recreate`: a `strategy` there stops the render, since a second one beside the old would split the login service's locks or carry every post twice |
 | `extraContainers`, `extraVolumes`, `extraVolumeMounts` | a sidecar (a metrics scraper, say) with its own volumes, and mounts added to the service's own container. The image of each sidecar must be pinned by digest like the chart's own; the rest is Kubernetes objects as they are, which the chart does not check, and a name the chart uses (`seeds`, `seeds-in`, `tmp`, `release-signers`) is yours to avoid. **A sidecar runs as the service's user and group** (`uid`) and gets no securityContext from the chart: whatever pod volume it mounts it can read, and the seeds in `seeds` (mode 0400, same user) are one of them. Mount only what it needs and set its own securityContext |
+| `probes.liveness`, `probes.readiness` | the probes' timings (`initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `failureThreshold`, `successThreshold`), the same in `auth`, `bridge`, `console` and (readiness only) `nats`; empty: the cluster's defaults, so a render without them is the one before. Any other key stops the render. The login service and the console always have a liveness probe (`/healthz` and `/livez`); **the bridge has none unless `bridge.probes.liveness` is set** (any timing, or `path`; default `/healthz`): its `/healthz` answers 503 while one home is stuck, and a restart would not mend that, so opt in only knowing it |
+| `secretMounts.initResources`, `secretMounts.sizeLimit`, `console.tmpSizeLimit`, `nats.runSizeLimit` | the init containers' `resources`, and the `sizeLimit` of the in-memory seeds volume, of the console's `/tmp` and of NATS's `/var/run/nats` (all empty: none, as before) |
+| `bridge.deriveConsoleUrl` | `false` leaves `CB_BRIDGE_CONSOLE_URL` unset instead of taking `console.publicUrl` (`bridge.consoleUrl` still wins when set) |
 | `console.metrics.listenAddr` | where the console's metrics page listens (`CB_CONSOLE_METRICS_LISTEN_ADDR`): `127.0.0.1:8748` keeps it inside the pod for a sidecar. The port stays 8748, since the Service and the policy use it; another port stops the render. With `127.0.0.1` the console's metrics Service and the policy's `networkPolicy.console.metricsFrom` still render but reach nothing from outside the pod: the sidecar scrapes it locally |
+
+**No CA Secret for NATS.** With `console.natsCa` empty the console gets no `CB_CONSOLE_NATS_CA_FILE` and
+verifies NATS's certificate against the system roots, which is right for a certificate from a public CA
+(Let's Encrypt). `extraEnv` still refuses that variable: a path there would name a file the pod does not
+have, so a private CA goes in as a Secret (`console.natsCa`).
 
 [`values-lab.example.yaml`](../deploy/helm/values-lab.example.yaml) shows them together.
 
 **Your own network policies** (a cluster that denies by default and has its own rules, e.g.
 CiliumNetworkPolicies): set `networkPolicy.enabled: false` and bind them to the labels the chart's
 pods carry, `app.kubernetes.io/name: choirbus-<component>` and `app.kubernetes.io/instance:
-<release>`, or to a label of your own set with `podLabels`.
+<release>`, or to a label of your own set with `podLabels`. The login service's health listener,
+**port 8080** (`GET /healthz`, read by its probes), needs a rule of its own beside the admin API's 8443
+wherever your rules apply to the kubelet's probes (Cilium does by default); the bridge's probes use 8095
+and the console's 8747.
 
 **A Gateway API route instead of an Ingress:** leave `console.ingress.enabled` off and attach
 your own `HTTPRoute` to the Services the chart makes: `/register/v1/` to `<release>-bridge`
@@ -1823,6 +1834,9 @@ install` then makes the new ones, and each service is down for that short while.
 tool the old applications go in the same change that adds the chart's, as
 [the GitOps section below](#moving-an-existing-install-onto-the-chart-under-gitops) says.
 Policies of your own that select the old labels need the new ones (`podLabels`, above).
+Plan for the switch to the chart's `app.kubernetes.io/*` selectors as a deletion and recreation of the
+three Deployments: each of the login service, the bridge and the console is down for the short time
+between the delete and the new pod's readiness.
 
 ### Moving an existing install onto the chart under GitOps
 
