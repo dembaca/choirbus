@@ -27,7 +27,7 @@ The text was written in another project of the same owner and handed over to thi
 - **Changed against the text as handed over:** the lab's cluster name and the laptop's host name
   are replaced by a description ("dem Cluster des Labs", `<laptop>`), since this repository is
   public. Nothing else is changed: the heading "Ergebnis in vier Antworten" stands above six
-  rows, as handed over (questions 5 and 6 were added to the experiment later).
+  rows, as handed over.
 - The record names "weitere Themen" of a concept paper; those sections are not in this
   repository. The start service they describe (quota, a signed start command, a login's
   confirmation when a coordinator asks for a start) is a later ADR of its own.
