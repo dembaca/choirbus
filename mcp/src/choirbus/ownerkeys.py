@@ -159,6 +159,7 @@ def _no_owner() -> str:
 _owner: Callable[[], str] = _no_owner     # this session's owner anchor, from its attestation record
 _changes: list[str] = []                  # what `bus_info` reports of the last changes
 _resolved: tuple[tuple[Any, ...], trust.State, dict[str, Any]] | None = None
+_shown: dict[str, Any] = {}  # what `info` shows of the last resolution, cached or not
 _mem_only: dict[str, dict[str, Any]] = {}  # entries that could not be written, kept for this run
 
 
@@ -174,6 +175,7 @@ def reset() -> None:
         _records.clear()
         _changes.clear()
         _mem_only.clear()
+        _shown.clear()
         _resolved = None
 
 
@@ -446,7 +448,7 @@ def from_memory(owner: str, rec: Record | None, now: int) -> tuple[trust.State |
         with _file_lock():
             return _locked_memory(owner, rec, now, info)
     except LockError as exc:
-        return _closed(f"{exc}: nothing counts"), {**info, "problem": str(exc)}
+        return _closed(f"{exc}: nothing counts"), {**info, "problem": str(exc), "transient": True}
 
 
 def _locked_memory(owner: str, rec: Record | None, now: int,
@@ -500,7 +502,13 @@ def _counting(owner: str, entry: dict[str, Any], rec: Record | None, now: int,
     ok = {k["cred"] for k in _approval_dicts(entry)}
     state = _pin_state(owner, [k.as_key() for k in following], frozenset(c for c in (k.cred for k in following) if c in ok),
                        rec, int(entry["first_seen"]))
-    return state, {**info, "keys": [k.label for k in following], "approvals": sorted(c[:8] for c in ok & {k.cred for k in following})}
+    shown = {**info, "keys": [k.label for k in following],
+             "approvals": sorted(c[:8] for c in ok & {k.cred for k in following})}
+    if crowded(entry, now):
+        shown["warning"] = ("the memory's lists of removed keys are full: new keys count for following only, "
+                            "and stay so until the file owner_keys is deleted; deleting it trusts the current "
+                            "record as a first use (RT-6.55 step 7)")
+    return state, shown
 
 
 def from_pin(pin: ownerpin.OwnerPin, owner: str, rec: Record | None, source: str) -> tuple[trust.State, dict[str, Any]]:
@@ -571,7 +579,9 @@ def overlay(file_state: trust.State, now: float | None = None) -> trust.State:
         if _resolved is not None and _resolved[0] == key:
             return _resolved[1]
         state, info = _resolve(file_state, owner, rec, got, at)
-        _resolved = (key, state, info)
+        _resolved = None if info.pop("transient", False) else (key, state, info)  # a failed lock is tried again
+        _shown.clear()
+        _shown.update(info)
         return state
 
 
@@ -607,7 +617,7 @@ def info(now: float | None = None) -> dict[str, Any]:
     start of the credential id), what changed lately, the record's age. Never a key's bytes."""
     at = int(time.time() if now is None else now)
     with _lock:
-        shown = dict(_resolved[2]) if _resolved is not None else {}
+        shown = dict(_shown)
         owner = _owner()
         rec = _records.get(owner) if owner else None
         out = {**shown, **({"changes": list(_changes)} if _changes else {})}
