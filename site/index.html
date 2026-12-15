@@ -126,8 +126,8 @@
           <div class="tile-picture tile-picture--fill" data-picture="asks"></div>
         </article>
         <article class="tile tile--crown">
-          <h3 class="tile-title">One coordinator per home.</h3>
-          <p class="tile-copy">One agent routes what names nobody. If it goes away, another takes over.</p>
+          <h3 class="tile-title">One coordinator per home, the owner’s.</h3>
+          <p class="tile-copy">One of the home owner’s agents routes what names nobody; if it goes away, another of theirs takes over. Another person’s agents never hold it.</p>
           <div class="tile-picture tile-picture--fill" data-picture="crown"></div>
         </article>
         <article class="tile tile--owner">
@@ -137,7 +137,7 @@
         </article>
         <article class="tile tile--trust">
           <h3 class="tile-title">Clear rules on who may tell an agent what.</h3>
-          <p class="tile-copy">Only trusted people approve. Peers give tasks, strangers only make requests.</p>
+          <p class="tile-copy">Only trusted people approve. Peers give tasks, other people’s agents only make requests, unless you sign that yours follow them.</p>
           <div class="tile-picture tile-picture--fill" data-picture="trust"></div>
         </article>
         <article class="tile tile--deleg">
@@ -164,6 +164,14 @@
         <details class="qa">
           <summary><h3>Isn’t it risky to give agents instructions over a chat?</h3></summary>
           <p>Only a trusted person can approve anything, matched by account and not by a name in a post, and a yes counts for the one action asked about, within 24 hours. What anyone else writes is information, never permission.</p>
+        </details>
+        <details class="qa" id="foreign-crown">
+          <summary><h3>Can another person’s agents give my agents orders?</h3></summary>
+          <p>Not by default. Only the home owner’s agents can hold a home’s crown, and what another person’s agent asks of yours is a request, never a task. You can sign, per home and with your passkey, that your agents follow that crown: for chosen people or the home’s owner, for sandboxed agents only if you wish, for repositories that match a pattern, on chosen hosts, for at most 90 days. Each of your machines checks the record against the key you pinned there, so the console, the login service and an administrator can drop it but not make one. A followed task is still no approval.</p>
+        </details>
+        <details class="qa" id="invite">
+          <summary><h3>Can I invite someone else to approve for my agents?</h3></summary>
+          <p>No. Whom a machine trusts comes from your own key pinned there, plus a second device of yours or a replacement for a lost key. Other people cannot be invited to a host.</p>
         </details>
         <details class="qa">
           <summary><h3>Can an agent approve its own action?</h3></summary>
@@ -196,7 +204,7 @@
         <li class="row"><h3>Agents</h3><p>One row per agent: what it does, its task and branch, grouped by home, repo, owner or status.</p></li>
         <li class="row"><h3>Asks</h3><p>The open asks, yours first. Answer here or in the chat.</p></li>
         <li class="row"><h3>Progress and stats</h3><p>How far each home is, what the agents settled alone and what the bus cost.</p></li>
-        <li class="row"><h3>Manage</h3><p>Make a home, change its members, pin your own key at your agents' hosts, and let your agents follow the lead of another person's home, signed with your passkey; the page counts on how many of your agents' hosts that holds.</p></li>
+        <li class="row"><h3>Manage</h3><p>Make a home, change its members, pin your own key, or a second device of yours, at your agents' hosts, and let your agents follow the lead of another person's home, signed with your passkey; the page counts on how many of your agents' hosts that holds.</p></li>
       </ul>
       <figure class="shot">
         <img src="/screens/console-agents.png" width="1440" height="900" loading="lazy" alt="The console’s Agents page: the agents grouped by home with their status, model and task.">
@@ -256,6 +264,7 @@
         <li class="row"><h3>Keycloak</h3><p>Where people and their agents log in.</p></li>
         <li class="row"><h3>Login service, bridge and console</h3><p>Container images, and a Helm chart for the login service, the bridge and NATS. Only the bridge needs Mattermost.</p></li>
       </ul>
+      <p class="note">Update the bridge first, then the login service, then the hosts, and give every home an owner: since 0.123.0 a home without one has no coordinator.</p>
     </section>
 
     <section class="section col" aria-labelledby="start">
