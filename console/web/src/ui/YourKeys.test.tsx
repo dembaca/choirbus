@@ -1,8 +1,21 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+
+vi.mock("../trust/passkey", () => ({
+  sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
+  createKey: vi.fn(),
+}))
+import { loads, unb64u, OWNER_KEY_LIFE, type Json } from "../trust/signedobj"
 import { mockApi } from "../api/mock"
 import { KeysRefused } from "../api/types"
-import { keysFailure, YourKeys } from "./YourKeys"
+import { envelopeFor, isMovable, keysFailure, YourKeys } from "./YourKeys"
+
+const FRESH = { cred: "Zmw", pub: "cHVi", alg: "ES256" as const, label: "phone" }
+const LISTED = { credential_id: "b2xk", alg: "ES256" as const, public_key: "cHVi", label: "laptop", added: 1 }
+const parts = (b64: string) => {
+  const env = loads(unb64u(b64)) as { object: string; proofs: Record<string, Json> } // the envelope as the route takes it: base64url of its canonical bytes
+  return { obj: loads(unb64u(env.object)) as Record<string, Json>, proofs: Object.keys(env.proofs).sort() }
+}
 
 describe("RT-6.55 Your keys", () => {
   it("renders the page with the form to make a first key and no list yet", () => {
@@ -27,5 +40,25 @@ describe("RT-6.55 Your keys", () => {
     const after = await api.keysRemove(added.keys[0]?.credential_id ?? "")
     expect(after.keys).toEqual([])
     expect(after.removed).toHaveLength(1)
+  })
+
+  it("the first key is signed by itself for the operator's pair, a further one by a listed key", async () => {
+    const view = { rp_id: "console.example", origin: "https://console.example", keys: [], removed: [] }
+    const first = parts(await envelopeFor("ann", FRESH, undefined, view))
+    expect(first.obj).toMatchObject({ kind: "first-key", anchor: "ann", rp: "console.example", origin: "https://console.example" })
+    expect(first.proofs).toEqual(["new_key_assertion"])
+    expect(Number(first.obj.exp) - Number(first.obj.iat)).toBe(OWNER_KEY_LIFE) // the login service's FirstKeyLife
+    const more = parts(await envelopeFor("ann", FRESH, LISTED, { ...view, keys: [LISTED] }))
+    expect(more.obj).toMatchObject({ kind: "key-added", signer: "ann", signer_key: "b2xk" })
+    expect(more.proofs).toEqual(["assertion", "new_key_assertion"])
+    expect(OWNER_KEY_LIFE).toBe(600)
+  })
+
+  it("offers the browser's earlier passkey only while it is not on the list", () => {
+    const view = { rp_id: "", origin: "", keys: [LISTED], removed: [] }
+    expect(isMovable({ cred: "b2xk" }, view)).toBe(false)
+    expect(isMovable({ cred: "other" }, view)).toBe(true)
+    expect(isMovable(null, view)).toBe(false)
+    expect(isMovable({ cred: "other" }, null)).toBe(false)
   })
 })

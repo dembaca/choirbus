@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { KeysRefused, type ConsoleApi, type KeysView, type PersonKey } from "../api/types"
-import { firstKeyEnvelope, keyAddedEnvelope, text } from "../trust/build"
+import { firstKeyEnvelope, keyAddedEnvelope } from "../trust/build"
+import { b64u } from "../trust/signedobj"
 import { createKey, type PinKey } from "../trust/passkey"
 import { Field, failureText, loadKey, nowSec, Step } from "./TrustParts"
 
@@ -15,6 +16,10 @@ export function keysFailure(e: unknown): string {
   }
   return failureText(e)
 }
+
+/** Whether the passkey this browser made for the earlier page is not yet on the list: then it is offered once. */
+export const isMovable = (stored: { cred: string } | null, view: KeysView | null): boolean =>
+  stored !== null && view !== null && !view.keys.some((k) => k.credential_id === stored.cred)
 
 const short = (id: string): string => (id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id)
 const day = (t: number): string => (t > 0 ? new Date(t * 1000).toISOString().slice(0, 10) : "")
@@ -48,10 +53,13 @@ function AddKey({ keys, signer, setSigner, label, setLabel, loaded, onAdd }: {
 }
 
 /** The envelope that brings `fresh` onto the list: the first key by itself, a further one signed in by `signer`. */
-async function envelopeFor(anchor: string, fresh: PinKey, signer: PersonKey | undefined): Promise<string> {
-  const rp = location.hostname
-  return text(signer === undefined
-    ? await firstKeyEnvelope({ anchor, key: fresh, rp, origin: location.origin, now: nowSec() })
+export async function envelopeFor(anchor: string, fresh: PinKey, signer: PersonKey | undefined, view: KeysView | null): Promise<string> {
+  // the relying party and origin are the operator's (the login service states them also before a first key); the
+  // address of this page only where it states none
+  const rp = view?.rp_id || location.hostname
+  const origin = view?.origin || location.origin
+  return b64u(signer === undefined
+    ? await firstKeyEnvelope({ anchor, key: fresh, rp, origin, now: nowSec() })
     : await keyAddedEnvelope({ signer: anchor, signerKey: signer.credential_id, key: fresh, now: nowSec(), rp }))
 }
 
@@ -59,7 +67,7 @@ async function envelopeFor(anchor: string, fresh: PinKey, signer: PersonKey | un
  * sign. The list is the login service's; this page makes a passkey in the browser, signs it in (the
  * first key by itself, every further one with a key already on the list) and sends it over the console's
  * own route. A passkey this browser made for "Your key at a host" is offered once, to move it here. */
-export function YourKeys({ api, anchor }: { api: ConsoleApi; anchor: string }) {
+export function YourKeys({ api, anchor, freshLogin }: { api: ConsoleApi; anchor: string; freshLogin?: string }) {
   const [view, setView] = useState<KeysView | null>(null)
   const [state, setState] = useState<string | null>(null)
   const [label, setLabel] = useState("")
@@ -70,15 +78,16 @@ export function YourKeys({ api, anchor }: { api: ConsoleApi; anchor: string }) {
   useEffect(() => { void reload() }, [reload])
 
   const keys = view?.keys ?? []
+  const stale = state !== null && state.startsWith("Sign in again")
   const signerKey = keys.find((k) => k.credential_id === signer) ?? keys[0]
   const run = (job: () => Promise<KeysView>, done: string) => (): void => {
     setState("Waiting for your passkey…")
     job().then((v) => { setView(v); setState(done) }, (e: unknown) => { setState(keysFailure(e)) })
   }
-  const send = async (fresh: PinKey): Promise<KeysView> => api.keysPut(await envelopeFor(anchor, fresh, signerKey))
-  const add = run(async () => { const v = await send(await createKey(location.hostname, anchor, label.trim())); setLabel(""); return v }, "Key added.")
+  const send = async (fresh: PinKey): Promise<KeysView> => api.keysPut(await envelopeFor(anchor, fresh, signerKey, view))
+  const add = run(async () => { const v = await send(await createKey(view?.rp_id || location.hostname, anchor, label.trim())); setLabel(""); return v }, "Key added.")
   const stored = loadKey(anchor)
-  const movable = stored !== null && view !== null && !keys.some((k) => k.credential_id === stored.cred)
+  const movable = isMovable(stored, view)
   const move = run(() => (stored === null ? Promise.reject(new Error("no passkey here")) : send(stored)), "Your passkey from this browser is on the list.")
   const remove = (k: PersonKey): void => {
     if (!window.confirm(`Remove "${k.label}"? Hosts stop counting it with their next update; it never comes back.`)) return
@@ -95,6 +104,7 @@ export function YourKeys({ api, anchor }: { api: ConsoleApi; anchor: string }) {
       {(view?.removed.length ?? 0) > 0 && <p className="homes-note">{view?.removed.length} removed key(s) never count again.</p>}
       {keys.length > 0 && <p className="homes-note">If you lose a device, remove its key here: it needs only a fresh login.</p>}
       {state && <p className="homes-note" role="status">{state}</p>}
+      {stale && freshLogin !== undefined && <p className="homes-note"><a href={freshLogin}>Sign in again</a></p>}
     </Step>
   )
 }

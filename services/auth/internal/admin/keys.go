@@ -49,7 +49,11 @@ func (h *handler) getKeys(w http.ResponseWriter, r *http.Request, id token.Ident
 		h.storeError(w, err)
 		return
 	}
-	reply(w, http.StatusOK, viewOf(cur))
+	v := viewOf(cur)
+	if v.RPID == "" && v.Origin == "" { // before a first key: the pair a first key is made for, so the page asks for the right one
+		v.RPID, v.Origin = h.cfg.Relying.RPID, h.cfg.Relying.Origin
+	}
+	reply(w, http.StatusOK, v)
 }
 
 type putKeyRequest struct {

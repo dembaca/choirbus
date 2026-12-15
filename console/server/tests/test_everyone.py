@@ -594,3 +594,21 @@ async def test_the_login_services_word_on_keys_passes_through(secure: Console) -
     authd.answers[("DELETE", "/v1/me/keys/AA")] = (500, {}, {})
     status, _doc = await post(secure, "/v1/keys/act", {"act": "remove", "credential_id": "AA"}, cookie, origin=site)
     assert status == 502
+
+
+async def test_key_acts_are_bounded_per_person_with_the_home_acts(secure: Console) -> None:
+    cookie, _authd = await homes_login(secure)
+    site = "https://console.example"
+    codes = []
+    for _ in range(11):
+        status, _doc = await post(secure, "/v1/keys/act", {"act": "remove", "credential_id": "AA"}, cookie, origin=site)
+        codes.append(status)
+    assert codes[-1] == 429 and 429 not in codes[:10]
+
+
+async def test_an_older_login_service_has_no_keys_route(secure: Console) -> None:
+    cookie, _authd = await homes_login(secure)
+    secure.directory = homes.Directory(secure.settings, transport=httpx.MockTransport(
+        lambda request: httpx.Response(404, text="404 page not found\n")))
+    status, _h, body = await get(secure, "/v1/keys", cookie=cookie)
+    assert status == 404 and json.loads(body) == {"error": "not found"}

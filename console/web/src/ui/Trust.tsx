@@ -89,8 +89,11 @@ export function TrustPanel({ api, me, cards, homes }: {
   const { ready, old } = operator ? trustHomes(cards, homes, me.username) : { ready: homes, old: [] }
   const stale = me.loginFreshUntil !== undefined && now >= me.loginFreshUntil
   const anchor = me.anchor ?? ""
-  const yourKeys = operator && cards?.some((c) => c.for === me.username && versionAtLeast(c.version, KEYS_FROM)) === true
-  if (yourKeys && anchor !== "") return <><YourKeys api={api} anchor={anchor} /></>
+  // "Your keys" is for the person, not for a home: it shows while an agent of theirs runs KEYS_FROM, and the old
+  // steps stay for the homes where no agent does (a host of 0.123.0 reads only the carrier).
+  const keysHomes = operator ? homes.filter((h) => cards?.some((c) => c.home === h && c.for === me.username && versionAtLeast(c.version, KEYS_FROM)) === true) : []
+  const yourKeys = keysHomes.length > 0 && anchor !== ""
+  const legacy = ready.filter((h) => !keysHomes.includes(h))
   return (
     <>
       {stale && (
@@ -99,9 +102,11 @@ export function TrustPanel({ api, me, cards, homes }: {
         </div>
       )}
       {anchor === "" && <p className="homes-note">Your login's anchor is not known yet: these actions wait for it.</p>}
-      {anchor !== "" && ready.length === 0
+      {yourKeys && <YourKeys api={api} anchor={anchor} {...(me.freshLogin ? { freshLogin: me.freshLogin } : {})} />}
+      {yourKeys && legacy.length > 0 && <p className="homes-note">For the homes {legacy.join(", ")} (no agent of yours runs {KEYS_FROM} there) the steps below still send your key to the host's carrier.</p>}
+      {anchor !== "" && !yourKeys && ready.length === 0
         ? <p className="homes-note">No agent of yours runs {TRUST_FROM} or later yet: only hosts of that release read your key.</p>
-        : anchor !== "" && <><OwnerKeyStep api={api} homes={ready} anchor={anchor} /><KeysStep api={api} homes={ready} anchor={anchor} /><LostKeyStep api={api} homes={ready} anchor={anchor} /></>}
+        : anchor !== "" && legacy.length > 0 && <><OwnerKeyStep api={api} homes={legacy} anchor={anchor} /><KeysStep api={api} homes={legacy} anchor={anchor} /><LostKeyStep api={api} homes={legacy} anchor={anchor} /></>}
       {anchor !== "" && !operator && ready.length > 0 && <p className="homes-note">Choose a home in which an agent of yours runs {TRUST_FROM} or later: the bus refuses any other.</p>}
       {ready.length > 0 && old.length > 0 && <p className="homes-note">Not offered for {old.join(", ")}: no agent of yours there runs {TRUST_FROM} or later.</p>}
     </>
