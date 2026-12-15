@@ -1668,6 +1668,30 @@ async def test_a_denied_goals_subject_is_no_name_mismatch(rig: Rig) -> None:
     await until(lambda: any(e.message.text == "for dave" for e in events), what="dave reads the channel")
 
 
+async def test_the_trust_consumer_delivers_the_stream_subject_to_the_handler(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.54 step 3, #1080: against a real server, the TRUST consumer of the login service
+    (filter `trust.<home>.*`, deliver subject `deliver.<name>.trust`) hands `_on_trust_msg` the
+    message with its stream subject `trust.<home>.<anchor>`, so the handler's `sender` is the
+    anchor of the subject's last token, and nothing of another home arrives."""
+    from choirbus import follow
+
+    await _api(rig.admin, "$JS.API.STREAM.CREATE.TRUST", '{"name":"TRUST","subjects":["trust.>"],' + _STREAM_COMMON %
+               '"max_age":7776000000000000,"max_msgs_per_subject":64,"max_bytes":16777216,"max_msg_size":9216' + "}")
+    alice = rig.names["alice"]
+    await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.TRUST.{alice}_trust", {"stream_name": "TRUST", "config": {
+        "durable_name": f"{alice}_trust", "deliver_subject": f"deliver.{alice}.trust", "ack_policy": "none",
+        "deliver_policy": "all", "inactive_threshold": HOUR_NS, "filter_subject": "trust.home.*"}})
+    seen: list[tuple[bytes, str]] = []
+    monkeypatch.setattr(follow, "offer", lambda raw, sender="": seen.append((raw, sender)) or True)
+    await rig.admin.publish("trust.home.ann~lee", b"one")
+    await rig.admin.publish("trust.elsewhere.ann~lee", b"other home")
+    await rig.agent("alice")
+    await rig.admin.publish("trust.home.bob", b"two")
+    await until(lambda: len(seen) == 2, what="the handler gets both messages of the home")
+    assert seen == [(b"one", "ann.lee"), (b"two", "bob")]
+
+
 def test_only_the_goals_subject_counts_as_goals_refused() -> None:
     """RT-6.46 step 4: only the refused subscription on the agent's own goals subject is
     tolerated; another refused deliver subject is still a name mismatch."""
