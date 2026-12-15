@@ -339,6 +339,49 @@ jobs:
             jq '{name, version, repository, private}' "$RUNNER_TEMP/packages/$pkg/package.json"
           done
 
+  # The images and the chart as publish.yml makes them (ADR-033, point 9), without pushing:
+  # the head built into OCI layouts (scripts/build-images.sh) and the chart packed with their
+  # digests (scripts/pack-chart.sh), the chart's tests, and the chart's digests checked
+  # against the layouts'. No packages: write, no id-token: nothing leaves the runner.
+  release-dry-run:
+    name: images and chart, dry run
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.pkg != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40   # the console's image dominates
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          version: "0.13.4"
+      - name: build-images.sh, then pack-chart.sh
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -o pipefail
+          commit="$(git rev-parse HEAD)"
+          version="$(jq -r .version .claude-plugin/plugin.json)"
+          mkdir -p "$RUNNER_TEMP/images" "$RUNNER_TEMP/chart"
+          scripts/build-images.sh "$commit" "$version" "$RUNNER_TEMP/images" "$REPOSITORY" | tee "$RUNNER_TEMP/digests"
+          args=()
+          while IFS= read -r line; do args+=("$line"); done < "$RUNNER_TEMP/digests"
+          [ "${#args[@]}" -eq 3 ] || { echo "::error::build-images.sh printed ${#args[@]} digests, not three"; exit 1; }
+          sum="$(scripts/pack-chart.sh "$commit" "$version" "$RUNNER_TEMP/chart" "$REPOSITORY" "${args[@]}")"
+          echo "choirbus-$version.tgz $sum"
+          # the packed chart names exactly the digests of the layouts, once each
+          for line in "${args[@]}"; do
+            digest="${line#*=}"
+            [ "$(tar -xzOf "$RUNNER_TEMP/chart/choirbus-$version.tgz" choirbus/values.yaml | grep -c "$digest")" = 1 ] ||
+              { echo "::error::the packed chart does not name $line once"; exit 1; }
+          done
+      - name: the chart's tests (helm template, the pack script, the workflow's rights)
+        run: uv run --no-project --with pyyaml==6.0.4 --with pytest pytest tests/helm -q
+
   # Which areas this run touches, so a job runs only when something it reads
   # changed. A job of its own, with `if:` on the others (not a `paths:` filter on
   # the workflow): a skipped job counts as passed for a required check, and the
@@ -401,9 +444,11 @@ jobs:
               [ -n "$f" ] || continue
               # an MCP test reads every tracked shell script, wherever it lies
               case "$f" in *.sh|*.sh.example) py=true ;; esac
-              # what the npm packages are made of, and how they are published
+              # what the npm packages, the images and the chart are made of, and how they are
+              # published (the Helm chart's directory falls under "no other path": everything)
               case "$f" in
                 opencode/*|pi/*|scripts/pack-packages.sh|scripts/package-start.py|scripts/verify-release-tag.sh) pkg=true ;;
+                scripts/pack-chart.sh|scripts/build-images.sh|services/auth/Dockerfile|services/bridge/Dockerfile|console/server/Dockerfile) pkg=true ;;
               esac
               case "$f" in
                 .github/workflows/checks.yml) all ;;

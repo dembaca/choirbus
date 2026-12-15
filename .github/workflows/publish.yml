@@ -1,18 +1,33 @@
 name: publish packages
 
-# The OpenCode plugin (@choirbus/opencode) and the pi extension (@choirbus/pi) on npm,
-# only from a verified, signed release tag (ADR-015, the addition of 2026-12-03, point
-# 3, and its note "Built (0.110.0): publishing"; RT-6.20 and RT-6.27 step 1; RISK-42).
+# The three service images, the Helm chart and the npm packages (@choirbus/opencode,
+# @choirbus/pi), only from a verified, signed release tag (ADR-015, the addition of
+# 2026-12-03, point 3, and its note "Built (0.110.0): publishing"; ADR-033, point 9;
+# RT-6.20 and RT-6.27 step 1; RISK-42; #811).
 #
 #   verify  (contents: read)   the tag: v<x.y.z>, annotated, SSH-signed by a key of the
 #                              repository variable RELEASE_SIGNERS (settings, never the
 #                              tagged tree), naming plugin.json's version, on main
+#   build   (contents: read)   exactly the verified commit: the three images built into
+#                              OCI layouts (scripts/build-images.sh) and the chart packed
+#                              with their digests (scripts/pack-chart.sh); the layouts' and
+#                              the chart's sha256 and the images' digests are its outputs
 #   pack    (contents: read)   exactly the verified commit, laid out and `npm pack`ed;
 #                              the tarballs' sha256 are this job's outputs
-#   publish (id-token: write)  no checkout, no build: the tarballs whose sha256 match the
-#                              pack job's outputs, `npm publish` through npm's trusted
-#                              publishing (OIDC, provenance), in the environment
-#                              npm-publish, which the owner approves
+#   publish (packages, attestations, id-token: write)
+#                              no checkout, no build: what the two jobs above made, whose
+#                              sha256 match their outputs, in this order: the images
+#                              (pushed with their manifests unchanged, so the registry's
+#                              digest is the one the chart names), the chart, then the npm
+#                              packages through npm's trusted publishing (OIDC,
+#                              provenance). Each image and the chart get GitHub's build
+#                              provenance. One job, so one approval: it runs in the
+#                              environment npm-publish, which the owner approves and which
+#                              now gates the images and the chart too.
+#
+# A version already in the registry with another digest stops the publish job; the same
+# digest passes, so "re-run failed jobs" finishes a half-done release. A full re-run builds
+# again and is refused by that rule (the builds are not reproducible).
 #
 # GitHub runs this file from the tagged commit, so the verify job cannot guard against
 # a tag someone else pushed: that guard is the tag ruleset and the environment's
@@ -72,6 +87,76 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
           echo "verified $TAG at $commit"
+
+  build:
+    name: build the images and pack the chart
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      auth: ${{ steps.images.outputs.auth }}
+      bridge: ${{ steps.images.outputs.bridge }}
+      console: ${{ steps.images.outputs.console }}
+      auth_tar_sha256: ${{ steps.sums.outputs.auth }}
+      bridge_tar_sha256: ${{ steps.sums.outputs.bridge }}
+      console_tar_sha256: ${{ steps.sums.outputs.console }}
+      chart_sha256: ${{ steps.chart.outputs.sha256 }}
+    steps:
+      # The commit the verify job named, never the tag's name again.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - name: build the three images into OCI layouts
+        id: images
+        env:
+          COMMIT: ${{ needs.verify.outputs.commit }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -o pipefail   # a failed build must not hide behind tee
+          [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "::error::checked out $(git rev-parse HEAD), not $COMMIT"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/images"
+          scripts/build-images.sh "$COMMIT" "$VERSION" "$RUNNER_TEMP/images" "$REPOSITORY" | tee "$RUNNER_TEMP/digests"
+          cat "$RUNNER_TEMP/digests" >> "$GITHUB_OUTPUT"
+      - name: the layouts' sha256
+        id: sums
+        run: |
+          cd "$RUNNER_TEMP/images"
+          for svc in auth bridge console; do
+            echo "$svc=$(sha256sum "$svc.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          done
+      - name: pack the chart with those digests
+        id: chart
+        env:
+          COMMIT: ${{ needs.verify.outputs.commit }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+          AUTH: ${{ steps.images.outputs.auth }}
+          BRIDGE: ${{ steps.images.outputs.bridge }}
+          CONSOLE: ${{ steps.images.outputs.console }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/chart"
+          sum="$(scripts/pack-chart.sh "$COMMIT" "$VERSION" "$RUNNER_TEMP/chart" "$REPOSITORY" "auth=$AUTH" "bridge=$BRIDGE" "console=$CONSOLE")"
+          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+          echo "choirbus-$VERSION.tgz $sum"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: images
+          path: ${{ runner.temp }}/images/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: chart
+          path: ${{ runner.temp }}/chart/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   pack:
     name: pack the verified commit
@@ -134,19 +219,168 @@ jobs:
           retention-days: 7
 
   publish:
-    name: publish to npm (trusted publishing)
-    needs: [verify, pack]
+    name: publish the images, the chart and the npm packages
+    needs: [verify, build, pack]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # The owner approves this environment; it takes v* tags only.
+    timeout-minutes: 30
+    # The owner approves this environment; it takes v* tags only. It gates the images and
+    # the chart as well as the npm packages: one approval for the whole release.
     environment: npm-publish
     permissions:
-      id-token: write
+      packages: write        # push the images and the chart to ghcr.io with GITHUB_TOKEN
+      attestations: write    # store the provenance attestations
+      id-token: write        # sign the provenance (Sigstore) and npm's trusted publishing
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      # crane pushes the layouts with their manifests unchanged. A fixed release, whose
+      # archive's sha256 is checked before it runs, as an action is pinned by its commit.
+      CRANE_VERSION: v0.22.1
+      CRANE_SHA256: "@@crane-sha256@@"
     steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: images
+          path: ${{ runner.temp }}/images
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: chart
+          path: ${{ runner.temp }}/chart
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: packages
           path: ${{ runner.temp }}/tarballs
+      - name: the artifacts the build jobs hashed, nothing else
+        env:
+          TAR_SUM_AUTH: ${{ needs.build.outputs.auth_tar_sha256 }}
+          TAR_SUM_BRIDGE: ${{ needs.build.outputs.bridge_tar_sha256 }}
+          TAR_SUM_CONSOLE: ${{ needs.build.outputs.console_tar_sha256 }}
+          CHART_SHA256: ${{ needs.build.outputs.chart_sha256 }}
+          OPENCODE: ${{ needs.pack.outputs.opencode }}
+          OPENCODE_SHA256: ${{ needs.pack.outputs.opencode_sha256 }}
+          PI: ${{ needs.pack.outputs.pi }}
+          PI_SHA256: ${{ needs.pack.outputs.pi_sha256 }}
+        run: |
+          only() {  # only <dir> <file>...: the directory holds exactly these files
+            local dir=$1; shift
+            local held want
+            held="$(cd "$dir" && find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')"
+            want="$(printf '%s\n' "$@" | sort | tr '\n' ' ')"
+            if [ "$held" != "$want" ]; then echo "::error::$dir holds $held, not $want"; exit 1; fi
+          }
+          if [ "$OPENCODE" != "choirbus-opencode-$VERSION.tgz" ] || [ "$PI" != "choirbus-pi-$VERSION.tgz" ]; then
+            echo "::error::unexpected tarball names: $OPENCODE $PI"; exit 1
+          fi
+          only "$RUNNER_TEMP/images" auth.tar bridge.tar console.tar
+          only "$RUNNER_TEMP/chart" "choirbus-$VERSION.tgz"
+          only "$RUNNER_TEMP/tarballs" "$OPENCODE" "$PI"
+          (cd "$RUNNER_TEMP/images" && printf '%s  %s\n' "$TAR_SUM_AUTH" auth.tar "$TAR_SUM_BRIDGE" bridge.tar "$TAR_SUM_CONSOLE" console.tar | sha256sum --strict -c -)
+          (cd "$RUNNER_TEMP/chart" && printf '%s  %s\n' "$CHART_SHA256" "choirbus-$VERSION.tgz" | sha256sum --strict -c -)
+          (cd "$RUNNER_TEMP/tarballs" && printf '%s  %s\n' "$OPENCODE_SHA256" "$OPENCODE" "$PI_SHA256" "$PI" | sha256sum --strict -c -)
+      - name: crane ${{ env.CRANE_VERSION }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/crane.tgz" \
+            "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
+          printf '%s  %s\n' "$CRANE_SHA256" "$RUNNER_TEMP/crane.tgz" | sha256sum --strict -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/crane.tgz" -C "$RUNNER_TEMP/bin" crane
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: sign in to ghcr.io
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          crane auth login ghcr.io -u "$ACTOR" --password-stdin <<< "$GH_TOKEN"
+          helm registry login ghcr.io -u "$ACTOR" --password-stdin <<< "$GH_TOKEN"
+          echo "OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+
+      # --- 1. the images, with their manifests unchanged ----------------------------
+      - name: push the images
+        id: images
+        env:
+          AUTH: ${{ needs.build.outputs.auth }}
+          BRIDGE: ${{ needs.build.outputs.bridge }}
+          CONSOLE: ${{ needs.build.outputs.console }}
+        run: |
+          # The digest of <ref> in the registry: empty when the tag is not there. Any other
+          # failure (a login, the network) stops the job.
+          remote_digest() {
+            local err
+            err="$(mktemp)"
+            if crane digest "$1" 2> "$err"; then rm -f "$err"; return 0; fi
+            if grep -qE 'MANIFEST_UNKNOWN|NAME_UNKNOWN|NOT_FOUND|404' "$err"; then rm -f "$err"; return 0; fi
+            cat "$err" >&2; exit 1
+          }
+          for svc in auth bridge console; do
+            case $svc in auth) want="$AUTH" ;; bridge) want="$BRIDGE" ;; console) want="$CONSOLE" ;; esac
+            ref="ghcr.io/$OWNER/choirbus-$svc"
+            have="$(remote_digest "$ref:$VERSION")"
+            if [ -n "$have" ] && [ "$have" != "$want" ]; then
+              echo "::error::$ref:$VERSION is already published as $have, this build is $want: a published version is never replaced; publish a new version from a new signed tag."
+              exit 1
+            fi
+            if [ -z "$have" ]; then
+              layout="$RUNNER_TEMP/layout-$svc"
+              mkdir -p "$layout"
+              tar -xf "$RUNNER_TEMP/images/$svc.tar" -C "$layout"
+              crane push "$layout" "$ref:$VERSION"
+            fi
+            got="$(remote_digest "$ref:$VERSION")"
+            [ "$got" = "$want" ] || { echo "::error::$ref:$VERSION is $got after the push, the build made $want"; exit 1; }
+            echo "$svc=$got" >> "$GITHUB_OUTPUT"
+            echo "$ref@$got"
+          done
+      - name: attest the auth image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ env.OWNER }}/choirbus-auth
+          subject-digest: ${{ steps.images.outputs.auth }}
+          push-to-registry: true
+      - name: attest the bridge image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ env.OWNER }}/choirbus-bridge
+          subject-digest: ${{ steps.images.outputs.bridge }}
+          push-to-registry: true
+      - name: attest the console image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ env.OWNER }}/choirbus-console
+          subject-digest: ${{ steps.images.outputs.console }}
+          push-to-registry: true
+
+      # --- 2. the chart, after the images it names -----------------------------------
+      - name: push the chart
+        id: chart
+        env:
+          CHART_SHA256: ${{ needs.build.outputs.chart_sha256 }}
+        run: |
+          ref="ghcr.io/$OWNER/charts/choirbus"
+          # The chart's layer is the packed file itself: its digest is the file's sha256.
+          layer_of() { crane manifest "$1" | jq -r '[.layers[] | select(.mediaType == "application/vnd.cncf.helm.chart.content.v1.tar+gzip")] | if length == 1 then .[0].digest else "none" end'; }
+          err="$(mktemp)"
+          if crane digest "$ref:$VERSION" > /dev/null 2> "$err"; then
+            have="$(layer_of "$ref:$VERSION")"
+            if [ "$have" != "sha256:$CHART_SHA256" ]; then
+              echo "::error::$ref:$VERSION is already published with the chart layer $have, this build is sha256:$CHART_SHA256: a published version is never replaced; publish a new version from a new signed tag."
+              exit 1
+            fi
+            echo "$ref:$VERSION is already published with this chart"
+          elif grep -qE 'MANIFEST_UNKNOWN|NAME_UNKNOWN|NOT_FOUND|404' "$err"; then
+            helm push "$RUNNER_TEMP/chart/choirbus-$VERSION.tgz" "oci://ghcr.io/$OWNER/charts"
+          else
+            cat "$err" >&2; exit 1
+          fi
+          got="$(layer_of "$ref:$VERSION")"
+          [ "$got" = "sha256:$CHART_SHA256" ] || { echo "::error::the chart in the registry holds $got, the build packed sha256:$CHART_SHA256"; exit 1; }
+          echo "digest=$(crane digest "$ref:$VERSION")" >> "$GITHUB_OUTPUT"
+      - name: attest the chart
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ env.OWNER }}/charts/choirbus
+          subject-digest: ${{ steps.chart.outputs.digest }}
+          push-to-registry: true
+
+      # --- 3. the npm packages ---------------------------------------------------------
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: "24.22.3"
@@ -155,26 +389,8 @@ jobs:
         run: |
           npm install -g npm@11.21.2
           [ "$(npm --version)" = 11.21.2 ] || { echo "::error::npm is $(npm --version), not 11.21.2"; exit 1; }
-      - name: the tarballs the pack job hashed, nothing else
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-          OPENCODE: ${{ needs.pack.outputs.opencode }}
-          OPENCODE_SHA256: ${{ needs.pack.outputs.opencode_sha256 }}
-          PI: ${{ needs.pack.outputs.pi }}
-          PI_SHA256: ${{ needs.pack.outputs.pi_sha256 }}
-        run: |
-          cd "$RUNNER_TEMP/tarballs"
-          if [ "$OPENCODE" != "choirbus-opencode-$VERSION.tgz" ] || [ "$PI" != "choirbus-pi-$VERSION.tgz" ]; then
-            echo "::error::unexpected tarball names: $OPENCODE $PI"; exit 1
-          fi
-          held="$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')"
-          if [ "$held" != "$OPENCODE $PI " ]; then
-            echo "::error::the artifact holds other files: $held"; exit 1
-          fi
-          printf '%s  %s\n' "$OPENCODE_SHA256" "$OPENCODE" "$PI_SHA256" "$PI" | sha256sum --strict -c -
       - name: npm publish
         env:
-          VERSION: ${{ needs.verify.outputs.version }}
           OPENCODE: ${{ needs.pack.outputs.opencode }}
           PI: ${{ needs.pack.outputs.pi }}
         run: |
