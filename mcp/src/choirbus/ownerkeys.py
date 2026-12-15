@@ -1,0 +1,529 @@
+"""The owner's keys at a host, from the login service's key list record (ADR-024, the second
+amendment of 2026-12-15; RT-6.55, RT-6.52 steps 7 and 9, RT-6.54 step 3).
+
+No command at the host. The login service writes `<presence>.keys.<anchor token>.v1`: the keys a
+person registered on the console (credential id, public key, algorithm, label, the `key-added` an
+older key signed for a second key) and the credential ids they removed. Every agent's presence
+consumer delivers it; the host keeps the newest record of its owner's anchor by `iat` (then the
+stream's sequence) and judges **what counts** from it:
+
+- **Without a fixed pin** the host keeps a **memory** (`owner_keys` in its login store): at first
+  use (a missing file or entry) it takes the record's keys, writes their credential ids into
+  `first_keys` and says so. After that **a key counts only while both the current record and the
+  memory hold it**, so an agent that edits the memory can only take keys away, never add its own.
+  A key that is new on the server counts for **following** at once, reported; for **approvals**
+  only when it is one of `first_keys` or a `key-added` that verifies, signed by a key that counted
+  for approvals at that moment, has brought it in (`approvals_since`, judged once). A removed
+  credential id never counts for approvals again; one the server lists again counts for following
+  only, reported. A record that names another relying party id or origin than the memory's counts
+  nothing.
+- **With a fixed pin** (`ownerpin.py`: `CB_OWNER_PIN`, `CB_OWNER_PIN_FILE`) or a `trust.json`
+  from `choirbus-trust` (read as one for a few releases) a key counts only for the keys the pin
+  names that the record also lists: the server side can take a key away, never add one. For
+  approvals the pin needs no `key-added`.
+- **No record read yet, or one past its `exp`**: nothing counts. A record with an `iat` more than
+  five minutes ahead of the host's clock, or an `exp` more than seven days after its `iat`, is
+  refused. A key list that is empty is a record, not a missing one.
+
+The result is a `trust.State` (the pins `trust.load` hands to the follow record and the gate), so
+nothing downstream changes. The memory is the server's to write and the agent's to damage: it can
+only remove trust (see the threats table of the proposal in docs/proposals/pin-without-host-commands).
+"""
+from __future__ import annotations
+
+import copy
+import dataclasses
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from . import keystore, ownerpin, pinning, signedobj, trust
+from .signedobj import SignedObjectError
+
+ENTRY = "owner_keys"
+FORM = 1
+RECORD_MAX = 256 * 1024
+MAX_KEYS = 8
+MAX_REMOVED = 1024
+MAX_ANCHORS = 8        # the memory's entries
+HELD_ANCHORS = 16      # the records a host keeps before it knows its owner
+FUTURE_SEC = 300       # a record's `iat` ahead of the host's clock
+EXP_MAX = 7 * 24 * 3600
+STALE_SEC = 2 * 24 * 3600  # `bus_info` warns when the newest record is older
+MEMORY_MAX = 2 * 1024 * 1024
+CHANGES_KEPT = 20
+
+_Check = signedobj.Check
+_CRED = signedobj._bytes(maxlen=1024)
+_KEY: dict[str, _Check] = {
+    "credential_id": _CRED, "alg": signedobj._enum(*signedobj.ALGS), "public_key": signedobj._bytes(maxlen=1024),
+    "label": signedobj._str(64), "added": signedobj._int(),
+}
+_RECORD: dict[str, _Check] = {
+    "v": signedobj._int(1, 1), "anchor": signedobj._str(128), "rp_id": signedobj._str(253),
+    "origin": signedobj._str(200), "iat": signedobj._int(), "exp": signedobj._int(),
+    "keys": lambda v: None, "removed": lambda v: None,  # judged below
+}
+_REMOVED = signedobj._obj({"credential_id": _CRED, "at": signedobj._int()})
+
+
+@dataclass(frozen=True)
+class RecKey:
+    cred: str
+    pub: str
+    alg: str
+    label: str
+    added: int
+    key_added: str = ""  # b64u of the envelope's canonical bytes, '' for a first key
+
+    def as_key(self) -> dict[str, str]:
+        return {"cred": self.cred, "pub": self.pub, "alg": self.alg, "label": self.label}
+
+
+@dataclass(frozen=True)
+class Record:
+    anchor: str
+    rp: str
+    origin: str
+    iat: int
+    exp: int
+    keys: tuple[RecKey, ...]
+    removed: Mapping[str, int]
+    seq: int = 0
+    digest: str = ""
+
+
+def _bad(text: str) -> SignedObjectError:
+    return SignedObjectError("record", text)
+
+
+def _rec_key(item: Any) -> RecKey:
+    if not isinstance(item, dict):
+        raise _bad("a key is no object")
+    extra = item.get("key_added", "")
+    plain = {k: v for k, v in item.items() if k != "key_added"}
+    signedobj._fit(plain, _KEY)
+    if extra != "":
+        if not isinstance(extra, str) or len(extra) > 64 * 1024:
+            raise _bad("key_added is too big")
+        signedobj.unb64u(extra)
+    return RecKey(plain["credential_id"], plain["public_key"], plain["alg"], plain["label"], plain["added"], extra)
+
+
+def parse_record(raw: bytes, now: float | None = None, seq: int = 0) -> Record:
+    """The key list record of bytes (canonical, strict), or SignedObjectError: the schema, at most
+    eight keys and 1024 removals, no `iat` more than five minutes ahead of the host's clock, an
+    `exp` after the `iat` by at most seven days."""
+    at = int(time.time() if now is None else now)
+    obj = signedobj.loads(raw, RECORD_MAX)
+    if signedobj.canonical(obj) != raw:
+        raise _bad("not the canonical bytes")
+    if not isinstance(obj, dict):
+        raise _bad("an object is needed")
+    signedobj._fit(obj, _RECORD)
+    keys, removed = obj["keys"], obj["removed"]
+    if not isinstance(keys, list) or len(keys) > MAX_KEYS or not isinstance(removed, list) or len(removed) > MAX_REMOVED:
+        raise _bad(f"at most {MAX_KEYS} keys and {MAX_REMOVED} removals")
+    recs = tuple(_rec_key(k) for k in keys)
+    for r in removed:
+        _REMOVED(r)
+    if len({k.cred for k in recs}) != len(recs):
+        raise _bad("a credential twice")
+    if obj["iat"] > at + FUTURE_SEC:
+        raise SignedObjectError("iat-future", "the record is from the future")
+    if not obj["iat"] < obj["exp"] <= obj["iat"] + EXP_MAX:
+        raise SignedObjectError("life", "an exp after the iat by at most seven days is needed")
+    return Record(obj["anchor"], obj["rp_id"], obj["origin"], obj["iat"], obj["exp"], recs,
+                  {r["credential_id"]: r["at"] for r in removed}, seq, signedobj.digest(raw))
+
+
+# --- what the host holds ----------------------------------------------------------------------
+
+_lock = threading.RLock()
+_records: dict[str, Record] = {}          # anchor -> the newest record
+
+
+def _no_owner() -> str:
+    return ""
+
+
+_owner: Callable[[], str] = _no_owner     # this session's owner anchor, from its attestation record
+_changes: list[str] = []                  # what `bus_info` reports of the last changes
+_resolved: tuple[tuple[Any, ...], trust.State, dict[str, Any]] | None = None
+_mem_only: dict[str, dict[str, Any]] = {}  # entries that could not be written, kept for this run
+
+
+def bind(owner: Callable[[], str]) -> None:
+    """The server's way to the owner's anchor (the attestation record names it)."""
+    global _owner
+    _owner = owner
+
+
+def reset() -> None:
+    global _resolved
+    with _lock:
+        _records.clear()
+        _changes.clear()
+        _mem_only.clear()
+        _resolved = None
+
+
+def offer(raw: bytes, anchor: str, seq: int = 0, now: float | None = None) -> Record:
+    """A key list record from the carrier, for the anchor its subject names. Only the newest by
+    `iat`, then the stream's sequence, is kept; an older one, a replay included, changes nothing.
+    A record whose body names another anchor than its subject is refused (SignedObjectError)."""
+    rec = parse_record(raw, now, seq)
+    if rec.anchor != anchor:
+        raise _bad("the body names another anchor than the subject")
+    with _lock:
+        held = _records.get(anchor)
+        if held is None or (rec.iat, rec.seq) > (held.iat, held.seq):
+            if held is None and len(_records) >= HELD_ANCHORS:
+                _records.pop(next(iter(_records)))
+            _records[anchor] = rec
+    return rec
+
+
+def record_of(anchor: str) -> Record | None:
+    with _lock:
+        return _records.get(anchor)
+
+
+def _note(text: str) -> None:
+    with _lock:
+        _changes.append(text)
+        del _changes[:-CHANGES_KEPT]
+
+
+# --- the memory --------------------------------------------------------------------------------
+
+def _mem_key(k: RecKey, now: int) -> dict[str, Any]:
+    return {"credential_id": k.cred, "alg": k.alg, "public_key": k.pub, "label": k.label, "seen": now}
+
+
+def _removal_list(removed: Mapping[str, int]) -> list[dict[str, Any]]:
+    items = sorted(removed.items(), key=lambda kv: (kv[1], kv[0]))[-MAX_REMOVED:]
+    return [{"credential_id": c, "at": at} for c, at in items]
+
+
+def first_use(rec: Record, now: int) -> dict[str, Any]:
+    """The entry a first use writes: the record's keys as they are (those it also lists as removed
+    excepted), their credential ids in `first_keys`, and its removals."""
+    keys = [k for k in rec.keys if k.cred not in rec.removed]
+    return {"rp_id": rec.rp, "origin": rec.origin, "first_seen": now, "first_keys": [k.cred for k in keys],
+            "keys": [_mem_key(k, now) for k in keys], "removed": _removal_list(rec.removed),
+            "newest_iat": min(rec.iat, now)}
+
+
+def _approval_dicts(entry: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The memory's keys that count for approvals, in the pin's form."""
+    gone = {r["credential_id"] for r in entry["removed"]}
+    first = set(entry["first_keys"])
+    return [{"cred": k["credential_id"], "pub": k["public_key"], "alg": k["alg"], "label": k["label"]}
+            for k in entry["keys"]
+            if k["credential_id"] not in gone and (k["credential_id"] in first or "approvals_since" in k)]
+
+
+def _chain_ok(entry: Mapping[str, Any], anchor: str, k: RecKey, now: int) -> bool:
+    """Whether the `key-added` the record carries for `k` verifies: signed by a key that counts for
+    approvals in the memory now and by `k` itself, for the same key (RT-6.52 steps 1 to 5)."""
+    if not k.key_added:
+        return False
+    signers = _approval_dicts(entry)
+    if not signers:
+        return False
+    try:
+        c = pinning.parse_envelope(signedobj.unb64u(k.key_added))
+        pin = trust.Pin(anchor, "", tuple(signers), now + 3600, int(entry["first_seen"]))
+        state = trust.State(True, (pin,), entry["rp_id"], entry["origin"])
+        pending = pinning.key_added(c, pinning.Host(state, now))
+    except SignedObjectError:
+        return False
+    return c.obj["signer"] == anchor and pending.key["cred"] == k.cred and pending.key["pub"] == k.pub \
+        and pending.key["alg"] == k.alg
+
+
+def _drop(entry: dict[str, Any], cred: str, removed: dict[str, int], at: int) -> None:
+    entry["keys"] = [k for k in entry["keys"] if k["credential_id"] != cred]
+    entry["first_keys"] = [c for c in entry["first_keys"] if c != cred]
+    removed[cred] = max(removed.get(cred, 0), at)
+
+
+def merge(entry: Mapping[str, Any], rec: Record, now: int) -> tuple[dict[str, Any], list[str]]:
+    """The memory's entry with a newer record taken in, and what to report. Pure: a record that is
+    not newer than `newest_iat`, or names another relying party or origin, changes nothing."""
+    out = copy.deepcopy(dict(entry))
+    if (rec.rp, rec.origin) != (out["rp_id"], out["origin"]) or rec.iat <= out["newest_iat"]:
+        return out, []
+    said: list[str] = []
+    removed = {r["credential_id"]: r["at"] for r in out["removed"]}
+    listed = {k.cred: k for k in rec.keys}
+    for cred, at in rec.removed.items():
+        if any(k["credential_id"] == cred for k in out["keys"]):
+            said.append(f"removed on the server: {cred[:8]}")
+        _drop(out, cred, removed, at)
+    for k in list(out["keys"]):
+        if k["credential_id"] not in listed:
+            said.append(f"dropped by the server: {k['label']} ({k['credential_id'][:8]})")
+            _drop(out, k["credential_id"], removed, rec.iat)
+    have = {k["credential_id"]: k for k in out["keys"]}
+    for k in rec.keys:
+        said += _take(out, have, removed, rec, k, now)
+    out["removed"] = _removal_list(removed)
+    out["newest_iat"] = min(rec.iat, now)
+    return out, said
+
+
+def _take(out: dict[str, Any], have: dict[str, dict[str, Any]], removed: dict[str, int], rec: Record,
+          k: RecKey, now: int) -> list[str]:
+    if k.cred in rec.removed:
+        return []
+    if k.cred in have:
+        mem = have[k.cred]
+        if (mem["public_key"], mem["alg"]) != (k.pub, k.alg):
+            return [f"a key changed under its credential id: {k.label} ({k.cred[:8]}) counts nothing new"]
+        mem["label"] = k.label
+        return []
+    key = _mem_key(k, now)
+    if k.cred in removed:  # the server lists a removed id again: following only, never approvals
+        out["keys"].append(key)
+        return [f"listed again after its removal: {k.label} ({k.cred[:8]}): counts for following, never for approvals"]
+    waits = ""
+    if _chain_ok(out, rec.anchor, k, now):
+        key["approvals_since"] = now
+    else:
+        waits = ", waiting for a signed key-added before it counts for approvals"
+    out["keys"].append(key)
+    return [f"new on the server: {k.label} ({k.cred[:8]}): counts for following{waits}"]
+
+
+# --- the memory file ---------------------------------------------------------------------------
+
+_ENTRY: dict[str, _Check] = {
+    "rp_id": signedobj._str(253), "origin": signedobj._str(200), "first_seen": signedobj._int(),
+    "first_keys": signedobj._list(_CRED, 0, MAX_KEYS), "removed": signedobj._list(_REMOVED, 0, MAX_REMOVED),
+    "newest_iat": signedobj._int(), "keys": signedobj._list(lambda v: _mem_check(v), 0, MAX_KEYS),
+}
+
+
+def _mem_check(v: Any) -> None:
+    if not isinstance(v, dict):
+        raise _bad("a key of the memory is no object")
+    plain = {k: x for k, x in v.items() if k not in ("seen", "approvals_since")}
+    signedobj._fit(plain, {"credential_id": _CRED, "alg": _KEY["alg"], "public_key": _KEY["public_key"],
+                           "label": _KEY["label"]})
+    signedobj._int()(v.get("seen", 0))
+    if "approvals_since" in v:
+        signedobj._int()(v["approvals_since"])
+
+
+def _store() -> keystore.HostFile:
+    return keystore.HostFile(keystore.store_directory())
+
+
+def load_memory(store: keystore.HostFile | None = None) -> dict[str, dict[str, Any]]:
+    """The memory's entries by anchor, {} when there is no file; keystore.KeyStoreError for a
+    file that is refused (a link, another user's, too open) and ValueError for one that does not
+    decode: then nothing counts, never a first use."""
+    text = (store or _store()).load(ENTRY, limit=MEMORY_MAX)
+    if text is None:
+        return {}
+    try:
+        doc = signedobj.loads(text.encode("utf-8"), MEMORY_MAX)
+        if not isinstance(doc, dict) or set(doc) != {"form", "owners"} or doc["form"] != FORM \
+                or not isinstance(doc["owners"], dict) or len(doc["owners"]) > MAX_ANCHORS:
+            raise _bad("not a memory of form 1")
+        for anchor, entry in doc["owners"].items():
+            signedobj._str(128)(anchor)
+            signedobj._fit(entry, _ENTRY)
+    except SignedObjectError as exc:
+        raise ValueError(f"owner_keys does not decode ({exc})") from None
+    return dict(doc["owners"])
+
+
+def save_memory(owners: Mapping[str, Mapping[str, Any]], store: keystore.HostFile | None = None) -> None:
+    (store or _store()).save(ENTRY, signedobj.canonical({"form": FORM, "owners": dict(owners)}).decode("utf-8"))
+
+
+# --- what counts -------------------------------------------------------------------------------
+
+def _pin_state(anchor: str, keys: list[dict[str, str]], approves: frozenset[str], rec: Record, since: int,
+               **kw: Any) -> trust.State:
+    if not keys:  # a pin with no key trusts nobody, whatever its term
+        return _closed("no key of the owner counts now (the key list is empty, or none of its keys is both "
+                       "remembered or pinned here and listed)", **kw)
+    pin = trust.Pin(anchor, "", tuple(keys), rec.exp, since, approves)
+    return trust.State(True, (pin,), rec.rp, rec.origin, **kw)
+
+
+def _closed(why: str, **kw: Any) -> trust.State:
+    return trust.State(True, (), problem=why, **kw)
+
+
+def from_memory(owner: str, rec: Record | None, now: int) -> tuple[trust.State | None, dict[str, Any]]:
+    """The state the memory and the record make for `owner`, with what `bus_info` shows. None
+    (names, as before) while the host has no memory and no usable record: nobody has registered
+    a key. The memory is written when a record is taken in."""
+    info: dict[str, Any] = {"source": "memory"}
+    try:
+        owners = {**load_memory(), **_mem_only}
+    except (keystore.KeyStoreError, ValueError, OSError) as exc:
+        return _closed(f"the memory of the owner's keys is refused: {exc}"), {**info, "problem": str(exc)}
+    entry = owners.get(owner)
+    if entry is None and (rec is None or not [k for k in rec.keys if k.cred not in rec.removed]):
+        return (None, info) if not owners else (None, {**info, "elsewhere": len(owners)})
+    if entry is None:
+        assert rec is not None
+        if len(owners) >= MAX_ANCHORS:
+            return _closed("the memory holds eight owners: delete owner_keys to start it anew"), info
+        entry = first_use(rec, now)
+        _note(f"first use: the owner's {len(entry['keys'])} key(s) from the server's list are remembered")
+        owners[owner] = entry
+        _persist(owners, owner)
+    elif rec is not None and rec.iat > entry["newest_iat"] and (rec.rp, rec.origin) == (entry["rp_id"], entry["origin"]):
+        entry, said = merge(entry, rec, now)
+        for line in said:
+            _note(line)
+        owners[owner] = entry
+        _persist(owners, owner)
+    return _counting(owner, entry, rec, now, info)
+
+
+def _persist(owners: dict[str, dict[str, Any]], owner: str) -> None:
+    try:
+        save_memory(owners)
+        _mem_only.pop(owner, None)
+    except (keystore.KeyStoreError, OSError) as exc:
+        _mem_only[owner] = owners[owner]
+        _note(f"the memory could not be written ({exc}): kept for this run only")
+
+
+def _counting(owner: str, entry: dict[str, Any], rec: Record | None, now: int,
+              info: dict[str, Any]) -> tuple[trust.State, dict[str, Any]]:
+    if rec is None:
+        return _closed("the owner's key list is not read yet: nothing counts"), {**info, "problem": "no record read yet"}
+    if (rec.rp, rec.origin) != (entry["rp_id"], entry["origin"]):
+        why = "the record names another relying party or origin than the memory's: nothing counts"
+        return _closed(why), {**info, "problem": why}
+    mem = {k["credential_id"]: k for k in entry["keys"]}
+    following = [k for k in rec.keys if k.cred in mem and (mem[k.cred]["public_key"], mem[k.cred]["alg"]) == (k.pub, k.alg)]
+    ok = {k["cred"] for k in _approval_dicts(entry)}
+    state = _pin_state(owner, [k.as_key() for k in following], frozenset(c for c in (k.cred for k in following) if c in ok),
+                       rec, int(entry["first_seen"]))
+    return state, {**info, "keys": [k.label for k in following], "approvals": sorted(c[:8] for c in ok & {k.cred for k in following})}
+
+
+def from_pin(pin: ownerpin.OwnerPin, owner: str, rec: Record | None, source: str) -> tuple[trust.State, dict[str, Any]]:
+    """The fixed pin's keys that the record also lists. Nothing counts when the pin's anchor is not
+    the owner's, no record is read, or the record names another relying party id or origin."""
+    info: dict[str, Any] = {"source": "pin", "via": source}
+    if pin.anchor != owner:
+        why = "the pin's anchor is not this session's owner"
+    elif rec is None:
+        why = "the owner's key list is not read yet"
+    elif (rec.rp, rec.origin) != (pin.rp, pin.origin):
+        why = "the record names another relying party id or origin than the pin"
+    else:
+        return _intersect(pin, rec, info)
+    return _closed(f"{why}: nothing counts"), {**info, "problem": why}
+
+
+def _intersect(pin: ownerpin.OwnerPin, rec: Record, info: dict[str, Any]) -> tuple[trust.State, dict[str, Any]]:
+    mine = set(pin.keys)
+    gone = set(rec.removed)
+    counted = []
+    for k in rec.keys:
+        form = ownerpin.shortest(signedobj.unb64u(k.pub), k.alg)
+        if form is not None and (k.alg, form) in mine and k.cred not in gone:
+            counted.append(k)
+    since = rec.iat
+    state = _pin_state(pin.anchor, [k.as_key() for k in counted], frozenset(k.cred for k in counted), rec, since)
+    return state, {**info, "keys": [k.label for k in counted],
+                   "unpinned": [k.label for k in rec.keys if k not in counted]}
+
+
+def from_file_pin(file_state: trust.State, rec: Record | None, now: int) -> tuple[trust.State, dict[str, Any]]:
+    """A `trust.json` of `choirbus-trust`, read as a fixed pin for a few releases: its owner's keys
+    that the record also lists, by credential id, until the pin's term ends."""
+    info: dict[str, Any] = {"source": "trust.json",
+                            "notice": "trust.json is read as a fixed pin for a few releases: copy the console's pin "
+                                      "line into CB_OWNER_PIN, then remove trust.json and trust.pinned"}
+    if file_state.problem or not file_state.pins:
+        return file_state, {**info, "problem": file_state.problem}
+    if rec is None:
+        return _closed("the owner's key list is not read yet: nothing counts", rp=file_state.rp,
+                       origin=file_state.origin, writable=file_state.writable), {**info, "problem": "no record read yet"}
+    pin = file_state.pins[0]
+    listed = {k.cred for k in rec.keys if k.cred not in rec.removed}
+    keys = tuple(k for k in pin.keys if k["cred"] in listed)
+    if rec.anchor != pin.anchor or not keys:
+        why = "the record is another person's" if rec.anchor != pin.anchor else "none of the pinned keys is listed"
+        return _closed(f"{why}: nothing counts", rp=file_state.rp, origin=file_state.origin,
+                       writable=file_state.writable), {**info, "problem": why}
+    fresh = dataclasses.replace(pin, keys=keys, approves=None, until=min(pin.until, rec.exp))
+    return dataclasses.replace(file_state, pins=(fresh,)), {**info, "keys": [k["label"] for k in keys]}
+
+
+# --- the one question trust.load asks ---------------------------------------------------------
+
+def overlay(file_state: trust.State, now: float | None = None) -> trust.State:
+    """The host's pin state: the environment's fixed pin first, then a `trust.json` (as a fixed pin),
+    then the memory; `file_state` (`trust.load`'s own reading of the settings directory) otherwise.
+    Cached while nothing it reads changed."""
+    global _resolved
+    at = int(time.time() if now is None else now)
+    owner = _owner()
+    got = ownerpin.given()
+    rec = record_of(owner) if owner else None
+    key = (id(file_state), owner, rec.digest if rec else "", got.source, got.problem,
+           got.pin, _memory_sig(), at // 60 if rec is None else 0)
+    with _lock:
+        if _resolved is not None and _resolved[0] == key:
+            return _resolved[1]
+        state, info = _resolve(file_state, owner, rec, got, at)
+        _resolved = (key, state, info)
+        return state
+
+
+def _memory_sig() -> tuple[Any, ...]:
+    try:
+        st = (keystore.store_directory() / ENTRY).stat()
+    except OSError:
+        return ()
+    return (st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _resolve(file_state: trust.State, owner: str, rec: Record | None, got: ownerpin.Given,
+             now: int) -> tuple[trust.State, dict[str, Any]]:
+    if got.problem:
+        return _closed(f"the fixed pin ({got.source}) cannot be used: {got.problem}"), {"source": "pin", "problem": got.problem}
+    if got.pin is not None:
+        if not owner:
+            return _closed("the fixed pin cannot be checked: this session's owner is not known yet"), {"source": "pin"}
+        return from_pin(got.pin, owner, rec, got.source)
+    if file_state.pinned:
+        return from_file_pin(file_state, rec, now)
+    if not owner:
+        return file_state, {}
+    state, info = from_memory(owner, rec, now)
+    return (state if state is not None else file_state), info
+
+
+def info(now: float | None = None) -> dict[str, Any]:
+    """What `bus_info.trust.keys` shows: where the keys come from, which count (by label and the
+    start of the credential id), what changed lately, the record's age. Never a key's bytes."""
+    at = int(time.time() if now is None else now)
+    with _lock:
+        shown = dict(_resolved[2]) if _resolved is not None else {}
+        owner = _owner()
+        rec = _records.get(owner) if owner else None
+        out = {**shown, **({"changes": list(_changes)} if _changes else {})}
+    if rec is not None:
+        out["record_age_sec"] = max(0, at - rec.iat)
+        if at - rec.iat > STALE_SEC:
+            out["warning"] = "the newest key list record is over two days old: the login service may not be writing it"
+        if at >= rec.exp:
+            out["warning"] = "the newest key list record has run out: nothing counts until a new one arrives"
+    return out

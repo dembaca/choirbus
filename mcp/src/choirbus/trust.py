@@ -85,6 +85,9 @@ class Pin:
     keys: tuple[Mapping[str, str], ...]  # cred, pub, alg, label of each key
     until: int
     confirmed: int
+    # the credential ids that count for approvals (RT-6.55); None: every key does (a pin of
+    # `choirbus-trust`, or a fixed pin). Following counts every key of the pin.
+    approves: frozenset[str] | None = None
 
     def live(self, now: float) -> bool:
         return self.until > now
@@ -227,8 +230,17 @@ _cache: tuple[tuple[Any, ...], State] | None = None
 
 
 def load() -> State:
-    """The host's pin state, read from disk; re-read only when the file or the mark changed (its
-    inode, size or time), so the server sees a removal at the terminal at its next look."""
+    """The host's pin state: the environment's fixed pin, a `trust.json` read as one, or the memory of
+    the owner's keys, each against the login service's key list record (`ownerkeys.overlay`, RT-6.55);
+    what the settings directory says (`load_file`) when none applies."""
+    from . import ownerkeys  # it imports this module
+
+    return ownerkeys.overlay(load_file())
+
+
+def load_file() -> State:
+    """The settings directory's own reading, from disk; re-read only when the file or the mark changed
+    (its inode, size or time), so the server sees a removal at the terminal at its next look."""
     global _cache
     try:
         folder = joinfile.directory()
@@ -317,6 +329,10 @@ def info(now: float | None = None) -> dict[str, Any]:
                            "against nobody it runs as (ADR-024 point 2)")
     if not st.pinned and not st.hidden:
         out["warning"] = UNPINNED_WARNING
+    from . import ownerkeys  # it imports this module
+
+    if keys := ownerkeys.info(at):
+        out["keys"] = keys  # where the owner's keys come from and which count (RT-6.55), never a key's bytes
     return out
 
 
@@ -324,9 +340,14 @@ def note() -> str:
     """The line a session's start says of the pins (RT-6.52), '' on a host that does not pin or
     whose pins are in order: a pin file that cannot be read (nobody is trusted), or one this
     process could write. Never a key."""
+    from . import ownerkeys  # it imports this module
+
     st = load()
+    shown = ownerkeys.info()
+    if shown.get("source") == "trust.json" and shown.get("notice"):
+        return f"trust: {shown['notice']}"
     if st.problem:
-        return f"trust: {st.problem}; nobody is trusted on this host until `choirbus-trust` is run in your terminal"
+        return f"trust: {st.problem}; nobody is trusted on this host until the owner's key list is read, or the fixed pin or the memory is put right (RT-6.55)"
     if st.pinned and st.writable:
         return "trust: this process can write " + ", ".join(st.writable) + ": the pins protect against nobody it runs as"
     return ""

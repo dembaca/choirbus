@@ -180,7 +180,7 @@ class HostFile:
             os.chmod(d, 0o700)  # ours and created by an earlier version or umask: tighten it
         return True
 
-    def load(self, name: str) -> str | None:
+    def load(self, name: str, limit: int = 65536) -> str | None:
         path = self._path(name)
         if not self._check_dir(create=False):
             return None
@@ -194,7 +194,7 @@ class HostFile:
             if why := session_file.file_problem(os.fstat(fd)):  # the copy's rule too (#356)
                 raise KeyStoreError(f"{name}: {why}")
             with os.fdopen(fd, "r", encoding="utf-8", closefd=False) as fh:
-                return fh.read(65536).strip() or None
+                return fh.read(limit).strip() or None
         finally:
             os.close(fd)
 

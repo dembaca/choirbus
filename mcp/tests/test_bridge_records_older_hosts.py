@@ -76,11 +76,15 @@ PROVEN = {
         # the trust handler hands follow.py the anchor of the subject a record came on, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again; #1081 (0.124.0): the
         # follow module's log-once memory is bounded (follow.py, reached through natsbus's trust handler),
-        # no reader of a bridge record changed: the tags pass again
-        "caba3564cb1966730013767423057b9323f674fbc4e522ee439d231be6bfdb1d",
+        # no reader of a bridge record changed: the tags pass again; 0.125.0 (RT-6.55): natsbus reads the
+        # owner's key list record (`_on_keys_msg`) and the walk reaches trust.py's new overlay; no reader
+        # of a bridge record changed: the tags pass again
+        "716fa6dc6df3576e68ccc660acf2e5cffdfe686e172f80f2b0413af194633296",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
-        # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
-        "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",
+        # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
+        # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
+        # a bridge record changed: the tags pass again
+        "56a5c283d283645e91b08bfd7d77db3ea076a6ae03be161caf799f0f02a609a1",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

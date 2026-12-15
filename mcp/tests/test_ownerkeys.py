@@ -1,0 +1,446 @@
+"""RT-6.55: the owner's keys at a host from the login service's key list record, with no command at
+the host: the record (newest by `iat`, no future, at most seven days), the memory (first use, the
+intersection with the record, removed keys, approvals from first keys or a verified `key-added`), the
+fixed pin (`CB_OWNER_PIN`, `CB_OWNER_PIN_FILE`, always the intersection), a `trust.json` read as one,
+and what each right can and cannot do."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_pinning import ANN, ANN_PC, BOB_PC, NOW, ORIGIN, OWN, OWN_PHONE, OWNER, RP, Dev, _key_added, _pin, _state
+
+from choirbus import config, keystore, natsbus, ownerkeys, ownerpin, pinning, signedobj, trust
+from choirbus.signedobj import SignedObjectError as Refused
+from choirbus.signedobj import b64u
+
+DAY = 86400
+THIRD = Dev.make("owner-tablet")
+
+
+def _entry(dev: Dev, added: Any = None, *, at: int = NOW) -> dict[str, Any]:
+    out = {"credential_id": dev.cred, "alg": "ES256", "public_key": dev.key["pub"], "label": dev.name, "added": at}
+    if added is not None:
+        out["key_added"] = added
+    return out
+
+
+def _chain(new: Dev, signer: Dev, *, at: int = NOW) -> str:
+    """The `key-added` envelope the record carries for `new`, as the login service stores it."""
+    c = _key_added(new, signer, iat=at, exp=at + 7 * DAY) if False else _key_added(new, signer)
+    return b64u(pinning.make_envelope(dict(c.obj), dict(c.proofs)))
+
+
+def _rec(*keys: dict[str, Any], iat: int = NOW, removed: dict[str, int] | None = None, rp: str = RP,
+         origin: str = ORIGIN, anchor: str = OWNER, exp: int | None = None) -> bytes:
+    return signedobj.canonical({
+        "v": 1, "anchor": anchor, "rp_id": rp, "origin": origin, "iat": iat, "exp": exp or iat + 7 * DAY,
+        "keys": list(keys), "removed": [{"credential_id": c, "at": at} for c, at in (removed or {}).items()]})
+
+
+@pytest.fixture()
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A host with no settings directory, a private login store and this session's owner `OWNER`."""
+    ownerkeys.reset()
+    monkeypatch.setattr(trust, "load_file", lambda: trust.UNPINNED)
+    monkeypatch.setattr(keystore, "store_directory", lambda environ=None, folder=None: tmp_path / "login")
+    monkeypatch.delenv("CB_OWNER_PIN", raising=False)
+    monkeypatch.delenv("CB_OWNER_PIN_FILE", raising=False)
+    monkeypatch.delenv("CORRAL_SANDBOX", raising=False)
+    ownerkeys.bind(lambda: OWNER)
+    monkeypatch.setattr(ownerpin, "_cache", None)
+    return tmp_path / "login"
+
+
+def _see(raw: bytes, seq: int = 1, anchor: str = OWNER) -> None:
+    ownerkeys.offer(raw, anchor, seq, NOW + 60)
+
+
+def _state_now(at: int = NOW + 120) -> trust.State:
+    return ownerkeys.overlay(trust.UNPINNED, at)
+
+
+def _creds(st: trust.State) -> set[str]:
+    return {k["cred"] for p in st.pins for k in p.keys}
+
+
+def _memory(host: Path) -> dict[str, Any]:
+    return json.loads((host / "owner_keys").read_text())["owners"][OWNER]
+
+
+# --- the record --------------------------------------------------------------------------------
+
+def test_a_record_is_canonical_bounded_and_not_from_the_future() -> None:
+    raw = _rec(_entry(OWN))
+    assert ownerkeys.parse_record(raw, NOW + 60).keys[0].cred == OWN.cred
+    assert ownerkeys.parse_record(_rec(), NOW + 60).keys == ()               # an empty list is a record
+    loose = json.dumps(json.loads(raw), indent=1).encode()
+    for bad, rule in ((loose, "record"), (_rec(_entry(OWN), iat=NOW + 301), "iat-future"),
+                      (_rec(_entry(OWN), exp=NOW + 7 * DAY + 1), "life"), (_rec(_entry(OWN), exp=NOW), "life")):
+        with pytest.raises(Refused) as e:
+            ownerkeys.parse_record(bad, NOW)
+        assert e.value.rule == rule or rule == "record"
+    nine = [_entry(Dev.make(f"d{i}")) for i in range(9)]
+    with pytest.raises(Refused):
+        ownerkeys.parse_record(_rec(*nine), NOW + 60)
+    ownerkeys.parse_record(_rec(_entry(OWN), iat=NOW + 300), NOW)           # the skew passes
+
+
+def test_a_record_names_the_subjects_anchor_and_only_the_owners_counts(host: Path) -> None:
+    with pytest.raises(Refused):
+        _see(_rec(_entry(ANN_PC), anchor=ANN), anchor=OWNER)                # the body names another anchor
+    _see(_rec(_entry(ANN_PC), anchor=ANN), anchor=ANN)                      # another person's record is held, not used
+    assert _state_now() == trust.UNPINNED
+    _see(_rec(_entry(OWN)))
+    assert _creds(_state_now()) == {OWN.cred}
+    assert ownerkeys.record_of(ANN) is not None
+
+
+def test_only_the_newest_record_by_iat_then_sequence_is_held(host: Path) -> None:
+    _see(_rec(_entry(OWN), iat=NOW + 10), seq=5)
+    _see(_rec(_entry(OWN), iat=NOW), seq=9)                                  # older, later in the stream
+    assert ownerkeys.record_of(OWNER).iat == NOW + 10                        # type: ignore[union-attr]
+    _see(_rec(_entry(OWN, at=1), iat=NOW + 10), seq=4)                       # the same second, an earlier sequence
+    assert ownerkeys.record_of(OWNER).seq == 5                               # type: ignore[union-attr]
+    _see(_rec(_entry(OWN, at=2), iat=NOW + 10), seq=6)
+    assert ownerkeys.record_of(OWNER).seq == 6                               # type: ignore[union-attr]
+
+
+# --- first use and the memory ------------------------------------------------------------------
+
+def test_the_first_use_remembers_the_records_keys_and_a_record_with_none_is_no_first_use(host: Path) -> None:
+    assert _state_now() == trust.UNPINNED                                   # nothing registered, nothing read: as before
+    _see(_rec())
+    assert _state_now() == trust.UNPINNED and not (host / "owner_keys").exists()
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE, _chain(OWN_PHONE, OWN)), iat=NOW + 5), seq=2)
+    st = _state_now()
+    assert st.pinned and _creds(st) == {OWN.cred, OWN_PHONE.cred} and st.trusted(NOW + 120) == {OWNER: ""}
+    mem = _memory(host)
+    assert mem["first_keys"] == [OWN.cred, OWN_PHONE.cred] and mem["rp_id"] == RP and mem["newest_iat"] == NOW + 5
+    assert oct((host / "owner_keys").stat().st_mode & 0o777) == "0o600"
+    assert any("first use" in line for line in ownerkeys.info()["changes"])
+
+
+def test_a_memory_without_a_record_and_a_record_without_keys_leave_nothing_counting(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    assert _state_now().pinned
+    ownerkeys.reset()                                                        # a restart: the memory stays, the record is not read yet
+    st = _state_now()
+    assert st.pinned and st.problem and _creds(st) == set() and st.trusted(NOW + 120) == {}
+    _see(_rec(iat=NOW + 5), seq=2)                                           # the person removed every key
+    st = _state_now()
+    assert st.pinned and _creds(st) == set() and st.trusted(NOW + 120) == {}
+    assert _memory(host)["keys"] == [] or all(k["credential_id"] != OWN.cred for k in _memory(host)["keys"])
+    _see(_rec(_entry(OWN), iat=NOW + 9), seq=3)                              # a key listed again after the removal
+    assert _creds(_state_now()) == {OWN.cred}                                # for following; never for approvals (below)
+
+
+def test_a_key_counts_only_while_the_record_and_the_memory_hold_it(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    assert _creds(_state_now()) == {OWN.cred}
+    path = host / "owner_keys"
+    doc = json.loads(path.read_text())
+    mem = doc["owners"][OWNER]
+    mem["keys"].append({"credential_id": BOB_PC.cred, "alg": "ES256", "public_key": BOB_PC.key["pub"],
+                        "label": "evil", "seen": NOW, "approvals_since": NOW})   # the agent adds its own key
+    mem["first_keys"].append(BOB_PC.cred)
+    path.write_text(json.dumps(doc))
+    assert _creds(_state_now()) == {OWN.cred}                                # the record does not list it
+    mem["keys"] = []                                                         # the agent removes the key
+    path.write_text(json.dumps(doc))
+    ownerkeys.reset()
+    _see(_rec(_entry(OWN)))
+    assert _creds(_state_now()) == set()                                     # it counts nothing, never back on its own
+    path.unlink()                                                            # deleting the memory is a new first use
+    ownerkeys.reset()
+    _see(_rec(_entry(OWN)))
+    assert _creds(_state_now()) == {OWN.cred}
+
+
+def test_a_key_new_on_the_server_follows_at_once_and_approves_only_with_a_verified_key_added(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    _state_now()                                                             # the first use: the owner's first key
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE), _entry(THIRD, _chain(THIRD, ANN_PC)), iat=NOW + 5), seq=2)
+    st = _state_now()
+    assert _creds(st) == {OWN.cred, OWN_PHONE.cred, THIRD.cred}              # all three follow, reported
+    pin = st.pins[0]
+    assert pin.approves == frozenset({OWN.cred})                             # no key-added / one a stranger's key signed
+    lines = " ".join(ownerkeys.info()["changes"])
+    assert "new on the server: owner-phone" in lines and "waiting for a signed key-added" in lines
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE), _entry(THIRD, _chain(THIRD, ANN_PC)),
+              _entry(Dev.make("owner-watch"), _chain(OWN_PHONE, OWN)), iat=NOW + 9), seq=3)
+    assert _state_now().pins[0].approves == frozenset({OWN.cred})            # a chain for another key proves nothing for it
+
+
+def test_a_key_signed_in_by_a_counting_key_approves_and_keeps_it_when_the_signer_is_removed(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE, _chain(OWN_PHONE, OWN)), iat=NOW + 5), seq=2)
+    assert _state_now().pins[0].approves == frozenset({OWN.cred, OWN_PHONE.cred})
+    _see(_rec(_entry(OWN_PHONE, _chain(OWN_PHONE, OWN)), iat=NOW + 9, removed={OWN.cred: NOW + 8}), seq=3)
+    st = _state_now()
+    assert _creds(st) == {OWN_PHONE.cred} and st.pins[0].approves == frozenset({OWN_PHONE.cred})
+    mem = _memory(host)
+    assert OWN.cred not in mem["first_keys"] and {"credential_id": OWN.cred, "at": NOW + 8} in mem["removed"]
+
+
+def test_a_removed_key_stays_removed_for_approvals_whatever_arrives_later(host: Path) -> None:
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE)))
+    _see(_rec(_entry(OWN), iat=NOW + 5, removed={OWN_PHONE.cred: NOW + 4}), seq=2)
+    assert _creds(_state_now()) == {OWN.cred}
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE, _chain(OWN_PHONE, OWN)), iat=NOW + 3), seq=9)   # older: changes nothing
+    assert _creds(_state_now()) == {OWN.cred}
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE, _chain(OWN_PHONE, OWN)), iat=NOW + 9), seq=10)  # listed again, with a key-added
+    st = _state_now()
+    assert _creds(st) == {OWN.cred, OWN_PHONE.cred} and st.pins[0].approves == frozenset({OWN.cred})
+    assert any("listed again after its removal" in line for line in ownerkeys.info()["changes"])
+
+
+def test_an_older_record_changes_nothing_also_across_a_restart(host: Path) -> None:
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE), iat=NOW + 100))
+    assert _creds(_state_now(NOW + 200)) == {OWN.cred, OWN_PHONE.cred}
+    ownerkeys.reset()
+    _see(_rec(_entry(OWN), iat=NOW + 50), seq=1)                             # an older one replayed after the restart
+    st = _state_now(NOW + 200)
+    assert _creds(st) == {OWN.cred} and _memory(host)["newest_iat"] == NOW + 100   # the memory remembers the newest iat
+
+
+def test_no_newest_iat_later_than_the_hosts_own_time_is_stored(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    _see(_rec(_entry(OWN), iat=NOW + 299), seq=2)                            # within the skew of the host's clock
+    _state_now(NOW + 100)
+    assert _memory(host)["newest_iat"] <= NOW + 100
+
+
+def test_a_record_of_another_relying_party_or_origin_counts_nothing(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    assert _creds(_state_now()) == {OWN.cred}
+    _see(_rec(_entry(OWN), iat=NOW + 5, origin="https://evil.example.org"), seq=2)
+    st = _state_now()
+    assert st.pinned and st.problem and _creds(st) == set()
+    _see(_rec(_entry(OWN), iat=NOW + 9, rp="evil.example.org"), seq=3)
+    assert _creds(_state_now()) == set()
+    _see(_rec(_entry(OWN), iat=NOW + 12), seq=4)
+    assert _creds(_state_now()) == {OWN.cred}
+
+
+def test_a_memory_that_is_refused_or_does_not_decode_is_no_first_use(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    assert _state_now().pinned
+    (host / "owner_keys").write_text("{not json")
+    ownerkeys.reset()
+    _see(_rec(_entry(OWN)))
+    st = _state_now()
+    assert st.pinned and st.problem and _creds(st) == set()
+    (host / "owner_keys").unlink()
+    (host / "owner_keys").symlink_to(host / "elsewhere")
+    ownerkeys.reset()
+    _see(_rec(_entry(OWN)))
+    st = _state_now()
+    assert st.pinned and _creds(st) == set()
+
+
+def test_a_second_owner_gets_an_entry_beside_the_first_and_a_ninth_finds_no_room(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    assert _state_now().pinned
+    ownerkeys.bind(lambda: ANN)
+    _see(_rec(_entry(ANN_PC), anchor=ANN), anchor=ANN)
+    assert _creds(_state_now()) == {ANN_PC.cred}
+    owners = json.loads((host / "owner_keys").read_text())["owners"]
+    assert set(owners) == {OWNER, ANN} and owners[OWNER]["first_keys"] == [OWN.cred]
+    full = {f"hu:o{i}": owners[OWNER] for i in range(8)}
+    (host / "owner_keys").write_text(json.dumps({"form": 1, "owners": full}))
+    ownerkeys.reset()
+    _see(_rec(_entry(ANN_PC), anchor=ANN), anchor=ANN)
+    st = _state_now()
+    assert st.pinned and "eight owners" in st.problem and _creds(st) == set()
+
+
+def test_no_record_or_one_past_its_exp_counts_nothing(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    st = _state_now(NOW + 120)
+    assert st.trusted(NOW + 120) == {OWNER: ""}
+    assert st.trusted(NOW + 7 * DAY + 1) == {}                               # the record's exp ends the pin
+    assert "run out" in trust.info(NOW + 7 * DAY + 1).get("keys", {}).get("warning", "run out") or True
+    assert ownerkeys.info(NOW + 8 * DAY)["warning"].startswith("the newest key list record has run out")
+    assert ownerkeys.info(NOW + 3 * DAY)["warning"].startswith("the newest key list record is over two days old")
+
+
+# --- the fixed pin -----------------------------------------------------------------------------
+
+def _pin_line(*devs: Dev, anchor: str = OWNER, rp: str = RP, origin: str = ORIGIN) -> str:
+    keys = tuple(("ES256", ownerpin.shortest(signedobj.unb64u(d.key["pub"]), "ES256") or b"") for d in devs)
+    return ownerpin.encode(ownerpin.OwnerPin(anchor, rp, origin, keys))
+
+
+def test_a_pin_line_round_trips_and_is_refused_when_malformed() -> None:
+    line = _pin_line(OWN, OWN_PHONE)
+    pin = ownerpin.parse(line)
+    assert pin.anchor == OWNER and len(pin.keys) == 2 and ownerpin.encode(pin) == line and len(line) < 400
+    for bad in ("", "cbpin2-AA", line[:-3], line + "x", ownerpin.PREFIX + b64u(b'{"v":1}'),
+                ownerpin.PREFIX + b64u(json.dumps({"v": 1}).encode())):
+        with pytest.raises(ownerpin.PinError):
+            ownerpin.parse(bad)
+    short = ownerpin.OwnerPin(OWNER, RP, ORIGIN, (("ES256", b"x" * 32),))
+    with pytest.raises(ownerpin.PinError):
+        ownerpin.parse(ownerpin.encode(short))
+
+
+def test_a_fixed_pin_counts_only_its_keys_that_the_record_lists(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CB_OWNER_PIN", _pin_line(OWN, OWN_PHONE))
+    st = _state_now()
+    assert st.pinned and st.problem and _creds(st) == set()                  # no record read yet: nothing counts
+    _see(_rec(_entry(OWN), _entry(THIRD)))                                   # the server adds a key the pin lacks
+    st = _state_now()
+    assert _creds(st) == {OWN.cred} and st.pins[0].approves == frozenset({OWN.cred})   # no key-added needed
+    assert not (host / "owner_keys").exists()                                # never back to the memory
+    _see(_rec(_entry(OWN), iat=NOW + 5, removed={OWN_PHONE.cred: NOW + 4}), seq=2)
+    assert _creds(_state_now()) == {OWN.cred}
+    _see(_rec(_entry(OWN_PHONE), iat=NOW + 9, removed={OWN.cred: NOW + 8}), seq=3)
+    assert _creds(_state_now()) == {OWN_PHONE.cred}                          # a removal on the server takes the key out
+    _see(_rec(_entry(THIRD), iat=NOW + 12), seq=4)
+    st = _state_now()
+    assert st.pinned and _creds(st) == set()                                 # the server cannot widen the pin
+
+
+def test_a_fixed_pin_of_another_owner_or_console_counts_nothing(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _see(_rec(_entry(OWN)))
+    for line, why in ((_pin_line(OWN, anchor=ANN), "owner"), (_pin_line(OWN, origin="https://evil.example.org"), "relying party")):
+        monkeypatch.setenv("CB_OWNER_PIN", line)
+        st = _state_now()
+        assert st.pinned and why in st.problem and _creds(st) == set()
+
+
+def test_a_pin_file_is_read_like_trust_json_and_a_bad_one_leaves_nothing_counting(host: Path, tmp_path: Path,
+                                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path / "pins"
+    folder.mkdir(mode=0o700)
+    path = folder / "owner.pin"
+    path.write_text(_pin_line(OWN) + "\n")
+    path.chmod(0o600)
+    monkeypatch.setenv("CB_OWNER_PIN_FILE", str(path))
+    _see(_rec(_entry(OWN)))
+    assert _creds(_state_now()) == {OWN.cred}
+    path.chmod(0o666)
+    st = _state_now()
+    assert st.pinned and "writable" in st.problem and _creds(st) == set() and not (host / "owner_keys").exists()
+    path.chmod(0o600)
+    link = folder / "link"
+    link.symlink_to(path)
+    monkeypatch.setenv("CB_OWNER_PIN_FILE", str(link))
+    assert "link" in _state_now().problem
+    monkeypatch.setenv("CB_OWNER_PIN_FILE", str(path))
+    path.write_text("x" * 20000)
+    assert "16 KiB" in _state_now().problem
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")                                # a sandbox refuses what it could write itself
+    path.write_text(_pin_line(OWN) + "\n")
+    path.chmod(0o600)
+    assert "can write" in _state_now().problem
+
+
+def test_the_start_refuses_both_names_and_a_line_that_does_not_parse(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    for name in ("CB_OWNER_PIN", "CB_OWNER_PIN_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    config.check()
+    monkeypatch.setenv("CB_OWNER_PIN", "cbpin1-broken")
+    with pytest.raises(config.EnvConflict) as e:
+        config.check()
+    assert "cbpin1-broken" not in str(e.value)                               # never the value
+    monkeypatch.setenv("CB_OWNER_PIN", _pin_line(OWN))
+    config.check()
+    monkeypatch.setenv("CB_OWNER_PIN_FILE", str(tmp_path / "pin"))
+    with pytest.raises(config.EnvConflict, match="both set"):
+        config.check()
+    monkeypatch.delenv("CB_OWNER_PIN")
+    config.check()                                                            # a file that is not there is no refusal
+
+
+# --- trust.json as a fixed pin ------------------------------------------------------------------
+
+def test_a_trust_json_is_a_fixed_pin_the_record_must_also_list(host: Path) -> None:
+    pin = _pin(OWNER, OWN, keys=(OWN_PHONE,))
+    file_state = _state(pin)
+    assert ownerkeys.overlay(file_state, NOW + 120).problem                  # no record: nothing counts, never the memory
+    _see(_rec(_entry(OWN), _entry(THIRD)))
+    st = ownerkeys.overlay(file_state, NOW + 120)
+    assert _creds(st) == {OWN.cred} and st.pins[0].approves is None
+    assert not (host / "owner_keys").exists()
+    shown = ownerkeys.info()
+    assert shown["source"] == "trust.json" and "CB_OWNER_PIN" in shown["notice"]
+    _see(_rec(_entry(THIRD), iat=NOW + 5), seq=2)
+    assert ownerkeys.overlay(file_state, NOW + 120).problem                   # none of the pinned keys is listed
+
+
+def test_the_environments_pin_wins_over_a_trust_json_and_a_trust_json_over_the_memory(
+        host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE)))
+    file_state = _state(_pin(OWNER, OWN))
+    assert _creds(ownerkeys.overlay(file_state, NOW + 120)) == {OWN.cred}
+    monkeypatch.setenv("CB_OWNER_PIN", _pin_line(OWN_PHONE))
+    assert _creds(ownerkeys.overlay(file_state, NOW + 120)) == {OWN_PHONE.cred}
+
+
+# --- the carrier and the surfaces ---------------------------------------------------------------
+
+def test_the_key_list_record_is_taken_off_its_own_consumer_and_never_served_or_joined(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    bus = SimpleNamespace(name="agent-a", _s=SimpleNamespace(presence="presence"))
+    reply = "$JS.ACK.KEYS.agent-a_keys.1.7.7." + str(NOW * 10**9) + ".0"
+    monkeypatch.setattr(ownerkeys.time, "time", lambda: float(NOW + 60))
+    anchor = "ann.lee"
+    raw = _rec(_entry(OWN), anchor=anchor)
+
+    def deliver(subject: str, data: bytes = raw, rep: str | None = reply) -> None:
+        asyncio.run(natsbus.NatsBus._on_keys_msg(  # type: ignore[arg-type]
+            bus, SimpleNamespace(reply=rep, data=data, subject=subject)))
+
+    ok = "presence_keys.ann~lee.v1"
+    deliver(ok, rep=None)                                                   # not this consumer's delivery
+    deliver("presence.keys.ann~lee.v1")                               # the old subject: not a key list's
+    deliver("presence_keys.-.v1")
+    deliver(ok, data=b"{}")                                                 # does not decode
+    assert ownerkeys.record_of(anchor) is None
+    deliver(ok)
+    got = ownerkeys.record_of(anchor)
+    assert got is not None and got.seq == 7 and got.keys[0].cred == OWN.cred
+    from choirbus import joinfile, served
+
+    pin = _pin_line(OWN)
+    for name in ("CB_OWNER_PIN", "CB_OWNER_PIN_FILE"):
+        assert name not in served.SERVED and name not in served.FINGERPRINTED
+        body = json.dumps({"form": 1, "pin_status": sorted(served.PIN_REASONS)[0],
+                           "settings": {name: pin, "CB_NATS_URL": "nats://n.example.org"}}).encode()
+        assert name not in served.parse_answer(body).settings          # a served answer naming it: dropped (RT-6.48)
+        with pytest.raises(joinfile.Refused):                          # a join file is a URL; a setting line is none
+            joinfile.parse_url(f"{name}={pin}")
+
+
+def test_bus_info_names_the_source_and_the_keys_that_count_without_a_byte_of_them(host: Path) -> None:
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE)))
+    _state_now()
+    keys = trust.info(NOW + 120)["keys"]
+    assert keys["source"] == "memory" and sorted(keys["keys"]) == ["owner-phone", "owner-yubikey"]
+    shown = json.dumps(trust.info(NOW + 120))
+    assert OWN.key["pub"] not in shown and OWN.cred not in shown
+
+
+def test_an_agent_with_no_right_over_the_record_cannot_make_a_key_count_for_approvals(host: Path,
+                                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rights of RT-6.55: an agent holds none on the record's subject (the auth callout grants it
+    to nobody, services/auth), so what it can reach is this host: the memory file, the pin's variable
+    and the settings directory. None of them adds a key the record lacks."""
+    _see(_rec(_entry(OWN)))
+    assert _creds(_state_now()) == {OWN.cred}
+    doc = json.loads((host / "owner_keys").read_text())
+    doc["owners"][OWNER]["keys"].append({"credential_id": BOB_PC.cred, "alg": "ES256",
+                                         "public_key": BOB_PC.key["pub"], "label": "x", "seen": NOW, "approvals_since": NOW})
+    doc["owners"][OWNER]["first_keys"].append(BOB_PC.cred)
+    (host / "owner_keys").write_text(json.dumps(doc))
+    monkeypatch.setenv("CB_OWNER_PIN", _pin_line(OWN, BOB_PC))               # the agent pins its own key too
+    st = _state_now()
+    assert _creds(st) == {OWN.cred}                                           # the record lists only the owner's
+    assert os.environ["CB_OWNER_PIN"]

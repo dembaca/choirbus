@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Added
+
+- **A host reads its owner's keys from the login service's key list record, with no command at the host (ADR-024's amendment of 2026-12-15, RT-6.55 steps 5 to 11, RT-6.52 step 7, RT-6.54 step 3; the host's side):** the host's own consumer on the login service's `KEYS` stream (`deliver.<name>.keys`) delivers `<presence>_keys.<anchor token>.v1`, and the host keeps the newest record of its owner's anchor by `iat` (then the stream's sequence); a record with an `iat` over five minutes ahead of its clock or an `exp` over seven days after its `iat` is refused. **Without a fixed pin** the host keeps a first-use memory (`owner_keys` in its login store): at the first record with a key it remembers the keys, and from then on **a key counts only while the record and the memory both hold it**, so an agent that edits the memory can only take keys away. A key new on the server counts for following at once, reported in `bus_info.trust.keys`; for approvals it counts only when it was a first key or came in by a `key-added` that a key counting for approvals signed; a removed credential id never counts for approvals again. **A fixed pin** (`CB_OWNER_PIN`, or `CB_OWNER_PIN_FILE` with a path; the line is `cbpin1-…` from the console) counts only the keys it names that the record also lists, with no `key-added` needed; it is never served by a console and never in a join file, and both names set, or a line that does not parse, refuse the start. An existing `trust.json` is read as a fixed pin (intersected with the record by credential id), with a notice at every start to copy the console's pin line into `CB_OWNER_PIN`. `choirbus-trust` and the `owner-key` object stay for now. No record read yet, one past its `exp`, or another relying party id or origin counts nothing. A person who never registered a key has no record and no memory: names as before.
+
 ## 0.124.0
 
 ### Added

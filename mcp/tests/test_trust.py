@@ -16,6 +16,8 @@ from choirbus import asks, joinfile, server, signedobj, trust, trustcmd
 from choirbus.nats_port import NatsPort, person_id
 from choirbus.natsbus import Attestation
 
+pytestmark = pytest.mark.usefixtures("file_pins_only")  # the file's own reading, no key list record (RT-6.55)
+
 NOW = 1_800_000_000
 
 

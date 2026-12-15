@@ -104,6 +104,10 @@ RENAMED: dict[str, tuple[str, ...]] = {
     # 2026-12-03; RT-6.48 steps 8 onward): new, no old spelling. Unset: as before.
     "CB_SETTINGS_URL": (),
     "CB_SETTINGS_FINGERPRINT": (),
+    # Release 0.125.0, the owner's fixed pin (ADR-024, the amendment of 2026-12-15, RT-6.55): new,
+    # no old spelling; never served by a console and never in a join file.
+    "CB_OWNER_PIN": (),
+    "CB_OWNER_PIN_FILE": (),
     # Release 0.112.0, the host's addresses from one name (#653); removed in 0.114.0
     # (ADR-028): still known, so set it refuses the start (REMOVED), never a typo warning.
     "CB_HOST": (),
@@ -441,6 +445,12 @@ def check(environ: Mapping[str, str] | None = None) -> None:
             lookup(new, environ)
         except EnvConflict as exc:
             errors.append(exc)
+    try:
+        from . import ownerpin  # the fixed pin of the owner's keys (RT-6.55)
+
+        ownerpin.check_env(env)
+    except ValueError as exc:
+        errors.append(EnvRefused(str(exc)))
     if errors:
         kind = EnvRefused if all(isinstance(e, EnvRefused) for e in errors) else EnvConflict
         raise kind("; ".join(str(e) for e in errors))

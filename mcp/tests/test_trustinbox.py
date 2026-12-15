@@ -15,6 +15,8 @@ from choirbus import natsbus, pinning, trustinbox
 
 
 
+pytestmark = pytest.mark.usefixtures("file_pins_only")  # the file's own reading, no key list record (RT-6.55)
+
 def _removal(**kw: object) -> pinning.Checked:
     """A key removal: the owner's phone takes the laptop's key away."""
     return _signed(_removed_obj(OWN, OWN_PHONE, **kw), OWN_PHONE)

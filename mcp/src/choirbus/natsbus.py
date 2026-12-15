@@ -101,6 +101,7 @@ MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be 
 PRESENCE_FRESH_KEY = "@presence"  # key of the hello's `since`: this session has not read the presence stream
 RENEW_SEC = 14 * 60.0  # the login service's credential lives 15 minutes: renew a minute before
 SEND_WAIT_SEC = 10.0  # a send waits this long for a planned reconnect
+KEYS_STREAM = "KEYS"  # the owner's key list record's own stream (RT-6.55), consumer `<name>_keys`
 TRUST_STREAM = "TRUST"  # consumers.TrustStream: the carrier of the trust objects (RT-6.52 step 10b)
 BUS_STREAM = "BUS"
 PRESENCE_STREAM = "PRESENCE"
@@ -2474,6 +2475,9 @@ class NatsBus:
         # RT-6.54 step 8: (follows, pinned) of this host for its home, stated in every presence
         self.trust_source: Callable[[], tuple[bool, bool]] | None = None
         self._trust_flags: dict[str, tuple[bool, bool]] = {}
+        from . import ownerkeys  # RT-6.55: which owner's key list record counts at this host
+
+        ownerkeys.bind(self._own_owner_anchor)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -2764,6 +2768,9 @@ class NatsBus:
             # The trust objects of this home (ADR-024, RT-6.52 step 10b): the login service makes the
             # consumer only for an agent with a home; an older one makes none and this stays quiet.
             await nc.subscribe(f"{DELIVER}.{name}.trust", cb=self._on_trust_msg)
+            # The owner's key list record (RT-6.55): the login service's own stream KEYS and this agent's
+            # consumer `<name>_keys`; one that is not made (an older login service) leaves this quiet.
+            await nc.subscribe(f"{DELIVER}.{name}.keys", cb=self._on_keys_msg)
             # The server answers a refused SUB with -ERR before the PONG of a flush: a
             # refusal of the own deliver subjects means the credential carries another name
             # than the computed one (the credential is the authority). Nothing has been
@@ -3824,6 +3831,34 @@ class NatsBus:
             self._on_anchor_msg(key, msg, ack)
         else:
             self._on_account_msg(key, msg, ack)
+
+    async def _on_keys_msg(self, msg: Any) -> None:
+        """RT-6.55: the owner's key list record `<presence>_keys.<anchor token>.v1`, written by the login
+        service into its own stream and delivered by this agent's own consumer. The host keeps the
+        newest per anchor (by `iat`, then the stream's sequence); what counts is judged when the pins
+        are read (`ownerkeys`, through `trust.load`), only for the anchor this session's own attestation
+        names. One that does not decode, or whose subject is not a key list's, is dropped, a warning."""
+        from . import ownerkeys
+        from .signedobj import SignedObjectError
+
+        ack = parse_ack(msg.reply, KEYS_STREAM, f"{self.name}_keys")
+        if ack is None:
+            log.warning("nats bus: dropped a key list record without this consumer's JetStream metadata")
+            return
+        t = str(msg.subject).split(".")
+        anchor = owner_of_token(t[1]) if len(t) == 3 and t[0] == f"{self._s.presence}_keys" and t[2] == "v1" else ""
+        if not anchor:
+            log.warning("nats bus: dropped a key list record on an unexpected subject (seq %d)", ack.stream_seq)
+            return
+        try:
+            ownerkeys.offer(bytes(msg.data), anchor, ack.stream_seq)
+        except SignedObjectError as exc:
+            log.warning("nats bus: a key list record dropped (seq %d): %s", ack.stream_seq, exc)
+
+    def _own_owner_anchor(self) -> str:
+        """This session's owner anchor as its attestation record names it, '' while none is known."""
+        att = self.attestation_of(self.name)
+        return att.owner_anchor if att is not None else ""
 
     def _on_account_msg(self, account: str, msg: Any, ack: Any) -> None:
         """RT-6.42 step 3: the newest message counts; one that does not decode erases the record
