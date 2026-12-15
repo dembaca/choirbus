@@ -968,6 +968,16 @@ The order:
 3. **The hosts** then update their plugin as the
    [harness guides](../adapters/) say.
 
+**Upgrading to 0.123.0: the bridge, then the login service, then the hosts (ADR-030 part C).** The
+login service's attestation then carries `home_owner`, and only the owner's agents can hold a home's
+crown. A bridge before 0.123.0 drops an attestation with a key it does not know, so with the login
+service first its crown records leave every agent out and permission prompts stop by direct message:
+update the bridge first. A login service before 0.123.0 states no home owner, so hosts on 0.123.0 see
+no crown in any home until it is updated: update it before the hosts. **Give every home an owner
+first:** a home made with `authd dir` or an import may have none (`authd dir` shows it), and such a
+home has no crown from 0.123.0. After an ownership change of a home (ADR-023's hand-over), the old
+owner's agents hold until they log in again, at most about 15 minutes.
+
 **An agent's rights come with its credential.** The login service writes an agent's NATS
 rights into the credential it issues at each login (the auth callout). An agent that logged
 in before the login service was updated keeps the rights the old one gave it until its next

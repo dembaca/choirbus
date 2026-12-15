@@ -6,9 +6,12 @@ before 0.5.0 are described in the git history.
 ## 0.123.0
 
 Needs: 0.123.0 on every host of a home with agents of several owners.
+Needs: the bridge at 0.123.0 before the login service.
+Needs: the login service at 0.123.0 before the hosts, and an owner for every home.
 
 ### Breaking
 
+- **A home has a crown only if it has an owner, and only the owner's agents can hold it (ADR-030 part C, RT-6.53 step 1):** operators give every home an owner (homes made with `authd dir` or an import may have none; they have no crown from this release) and update the bridge, then the login service, then the hosts: a bridge before 0.123.0 drops the attestation's new `home_owner` key, and a login service before it states none, so the crown of every home is unknown until both are updated. After an ownership change (ADR-023), the old owner's agents hold until they log in again, about 15 minutes at most ([the update order](docs/operator-guide.md#12-updating)).
 - **The login service refuses a malformed approvers' or admin group, and one group rule for both (#376, RT-6.42 step 3):** `CB_AUTH_APPROVER_GROUP` and `CB_AUTH_DIRECTORY_ADMIN_GROUP` of `/`, with a trailing `/` or with white space refuse the start (`token.CheckGroup`); such a value used to mean "nobody", silently. The directory admin check no longer strips any leading `/` from any path: it follows the approvers' rule, so a top-level group matches with or without its `/` and a subgroup only by its full path (`/p/X` is not `X`). **Breaking:** the admin check used to strip a leading `/` from any path, so an admin group written `team/admins` matched the claim `/team/admins`; now it does not, and nothing refuses the start. Write a subgroup as the group mapper writes it, with its leading `/` (`/team/admins`), before updating.
 
 ### Fixed

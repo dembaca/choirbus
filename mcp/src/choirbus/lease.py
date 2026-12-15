@@ -295,13 +295,14 @@ class CrownView:
     usable login record, in claim order (RT-6.53 step 1: they block nobody); holder_owner: the
     holder's owner as people read it; holder_anchor: that owner's anchor from the holder's login
     record ('' without records), for what checks the holder rather than shows it (a later follow,
-    ADR-030 part D); home_owner: the anchor of the home's owner as that record states it ('' when
-    it states none; ADR-030 part C, for the follow's condition "the home's owner"); holder_is: what the holder is for this session's agent
+    ADR-030 part D); home_owner: the anchor of the home's owner as the holder's record states it
+    ('' when it states none; ADR-030 part C, for the follow's condition "the home's owner");
+    holder_is: what the holder is for this session's agent
     (holder_is: HOLDER_SELF, HOLDER_PEER, HOLDER_SPLIT_OFF, HOLDER_FOREIGN; RT-6.53 step 2);
-    circles: (name, owner anchor and trusted anchors) from the login record of each standing
-    candidate, in the candidates' order, and of the holder where it is none of them: whom a
-    person's plain post wakes (plain_post_wakes, RT-6.53 step 6); a claimant without a record
-    has none; my_anchor: this session's own owner anchor from its login record ('' without one)."""
+    circles: (name, owner anchor and trusted anchors) from the login record of each claimant that
+    has a usable one, in claim order, whoever stands (the owner filter of step 1 does not apply:
+    a person's plain post wakes their own circle's agent also in another person's home or one
+    without a crown, plain_post_wakes, RT-6.53 step 6); a claimant without a record has none; my_anchor: this session's own owner anchor from its login record ('' without one)."""
 
     me: str
     holder: str = ""
@@ -710,29 +711,31 @@ WAKE_CROWN, WAKE_CIRCLE = "crown", "circle"
 def plain_post_wakes(view: CrownView, author: str, follows: Mapping[str, str] | None = None) -> str:
     """RT-6.53 step 6 (ADR-030 point 5): the NATS name a person's plain post in the home wakes, the
     same on every server that reads the same login records (RT-6.41). The holder where its
-    attested list (owner anchor and trusted anchors) holds the author; else the first standing
-    candidate, in claim order, whose list holds it; else the holder, which answers it as today
-    (RT-6.16 step 5: no task from it). The holder is the view's, the awaited taker included (#618).
-    An author that is no person (an agent) wakes the holder, as before. '' without a holder.
+    attested list (owner anchor and trusted anchors) holds the author; else the first claimant, in
+    claim order, with a usable login record whose list holds it (standing or not: only the home
+    owner's agents hold, so a person's own agent in another person's home is woken here); else the
+    holder, which answers it as today (RT-6.16 step 5: no task from it). The holder is the view's,
+    the awaited taker included (#618). An author that is no person (an agent) wakes the holder, as
+    before. '' where there is no holder and no claimant of the author's circle.
     `follows` is the place of ADR-030 part D's follow (a person's anchor -> the agent it follows,
     "the author follows the holder -> the holder"): not read until part D is built."""
     anchor = author[len(PERSON):] if author.startswith(PERSON) else ""
-    if not anchor or not view.holder:
+    if not anchor:
         return view.holder
     circles = dict(view.circles)
-    if anchor in circles.get(view.holder, frozenset()):
+    if view.holder and anchor in circles.get(view.holder, frozenset()):
         return view.holder
-    return next((a for a in view.candidates if anchor in circles.get(a, frozenset())), view.holder)
+    return next((a for a in view.claimants if anchor in circles.get(a, frozenset())), view.holder)
 
 
 def _plain_view(author: str) -> CrownView | None:
-    """The known crown view of this session's NATS home with a holder, for a person's post
-    (RT-6.53 step 6); None otherwise: the crown's rule alone decides then."""
+    """The known crown view of this session's NATS home, with or without a holder, for a person's
+    post (RT-6.53 step 6); None otherwise: the crown's rule alone decides then."""
     if not _nats_home or not author.startswith(PERSON):
         return None
     state = nats_state()
     view = state.view if state.kind == "ok" else None
-    return view if view is not None and view.holder and view.me else None
+    return view if view is not None and view.me else None
 
 
 def plain_wake(user_id: str, author: str) -> str:
@@ -750,8 +753,8 @@ def plain_wake(user_id: str, author: str) -> str:
 
 def my_owner_wakes(view: CrownView) -> str:
     """`who`'s my_owner_wakes (RT-6.53 step 6): the agent a plain post of this session's own owner
-    wakes, 'you' for this one; '' without a holder or an own record."""
-    if not view.holder or not view.my_anchor:
+    wakes, 'you' for this one; '' without an own record (or where nobody is woken)."""
+    if not view.my_anchor:
         return ""
     woken = plain_post_wakes(view, PERSON + view.my_anchor)
     return "you" if woken == view.me else woken

@@ -126,11 +126,18 @@ func DecodeAttestation(agent string, body []byte) (Attestation, error) {
 	if raw.Home != nil {
 		a.Home, a.HasHome = *raw.Home, true
 	}
-	a.Alias = attestAlias(raw.Alias) // #413: malformed or non-string is "", the record stands
-	if s, ok := raw.HomeOwner.(string); ok && attestAnchorRE.MatchString(s) {
-		a.HomeOwner = s
-	}
+	a.Alias = attestAlias(raw.Alias)             // #413: malformed or non-string is "", the record stands
+	a.HomeOwner = attestHomeOwner(raw.HomeOwner) // ADR-030 part C: malformed is "", the record stands
 	return a, nil
+}
+
+// attestHomeOwner is the record's home owner anchor (ADR-030 part C): "" for none, absent or
+// malformed, never a reason to drop the record.
+func attestHomeOwner(v any) string {
+	if s, ok := v.(string); ok && attestAnchorRE.MatchString(s) {
+		return s
+	}
+	return ""
 }
 
 // attestAlias is the record's readable name (#413): in the login service's

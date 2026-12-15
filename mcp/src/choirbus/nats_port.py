@@ -240,6 +240,18 @@ def _holder_owner(circle: owners.Owner | None) -> tuple[str, str, str]:
     return circle.display(), circle.owner if circle.by_anchor else "", circle.home_owner
 
 
+def _no_holder_why(order: Sequence[str], agents: Mapping[str, owners.Owner | None]) -> str:
+    """CrownView.why where nobody stands (RT-6.53 step 1): the real cause."""
+    if not order:
+        return "no claimant has a fresh presence and a membership of the home"
+    read = [c for a in order if (c := agents.get(a)) is not None]
+    if not read:
+        return "no claimant has a usable login record (missing, expired, or not its presence's owner)"
+    if not any(c.home_owner for c in read):
+        return "no home owner is stated by the login service (the home has no owner, or the service is older)"
+    return "no claimant is the home owner's agent (only the owner's agents hold the crown, ADR-030)"
+
+
 def _attested_circles(names: Sequence[str], agents: Mapping[str, owners.Owner | None],
                       ) -> tuple[tuple[str, frozenset[str]], ...]:
     """CrownView.circles (RT-6.53 step 6): each name's owner anchor and trusted anchors from its
@@ -4889,8 +4901,7 @@ class NatsPort:
         self._note_passed(held.passed)
         why = ""
         if not standing:
-            why = ("no claimant has a fresh presence and a membership of the home" if not order
-                   else "no claimant has a usable login record (missing, expired, or not its presence's owner)")
+            why = _no_holder_why(order, agents)
         mine = info.get(me)
         seen = dict.fromkeys([*info, *bus.presence_snapshot()])
         flags = bus.claim_flags(home)
@@ -4914,7 +4925,7 @@ class NatsPort:
                                holder_owner=shown, holder_anchor=anchor,
                                home_owner=home_owner,
                                holder_is=lease.holder_is(holder, me, circle, self._names, self._own_anchors()),
-                               circles=_attested_circles([*standing, holder], agents),
+                               circles=_attested_circles([*order, holder], agents),
                                my_anchor=_holder_owner(agents.get(me))[1])
 
     def _note_passed(self, passed: Sequence[str]) -> None:
