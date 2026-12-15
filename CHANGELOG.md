@@ -20,16 +20,17 @@ before 0.5.0 are described in the git history.
 
 ### Added
 
-- **The Manage page can remove a lost key (#817, ADR-024 point 5, RT-6.52 step 10c):** "Remove a lost key" sends a `key-removed`, signed by another key of the person that this browser holds for the home. It offers the keys the page signed in itself or takes a full credential id, and a host acts at once without the owner's yes. Behind the same `?trust=1` flag as the other trust actions; a test reads an object the page's builder made through the host's checks.
+- **The Manage page can remove a lost key (#817, ADR-024 point 5, RT-6.52 step 10c):** "Remove a lost key" sends a `key-removed`, signed by another key of the person that this browser holds for the home. It offers the keys the page signed in itself or takes a full credential id, and a host acts at once without the owner's yes. A test reads an object the page's builder made through the host's checks.
 
 ### Changed
 
+- **The Manage page's trust actions are always shown (#817, ADR-024, RT-6.52 step 10c):** "Your key at a host", the invitation, "Renew or take away", "Add another key", "Remove a lost key", "Accept an invitation" and "Leave" no longer need `?trust=1` or `localStorage["cb.trust"]`; the flag is gone with `trustOn` and its test, and no other switch took its place. What stays is the page's own gate: a home is offered only where one of the person's own agents runs a host of 0.120.0 or later, and a person outside the operators group sees only the member's side. The operator guide, RT-6.52, ADR-024's open items and the website's Manage row say so.
 - **A host without a pin says so, and the first login offers to pin (#817, ADR-024 point 9, RT-6.52 steps 7 and 9, RT-6.51 step 2):**
   `bus_info.trust` is now there on every host: on one without `trust.json` or its mark its `warning` says that
   who is trusted still comes from names an administrator can rebind, and that the person pins with
   `choirbus-trust init` in their own shell, never the agent; under corral without the settings directory it says
   so in `hidden`. `choirbus join`, once it wrote the join file, asks on such a host whether to run `init` now and
-  runs it only on a typed `yes`.
+  runs it only on a typed `yes`. On a host with corral it cannot start `init` by itself: it names the sandbox's trust inbox (`<private home>/.local/state/choirbus/trust-inbox`) and asks for that folder, since the owner's key reaches the host through a session's server and waits there; Enter skips it and prints the `choirbus-trust init --inbox …` line to run later.
 - **The console's Homes page says when a home carries no agents (#855, RT-6.50 step 8):** a halted or retired home gets the line "carries no agents" beside its state chip, and a home that is not public and has no member shows "no members: no agent can join, the owner's neither" (the directory grants the owner nothing either). The page only reads the home record it already had; a missing chat binding is not shown this way, since ADR-032 it decides only the Mattermost mirror. A home that cannot carry agents for another reason (a session without a bot, as on 2026-12-12) is not visible from the record.
 - **The Mattermost election's last caller is gone (#902, RT-6.38 step 4, MCP server):** the roster of a channel that
   is not the session's own NATS home (a guest home in `coordinator("roster"/"tasks")`, the stall check of a guest

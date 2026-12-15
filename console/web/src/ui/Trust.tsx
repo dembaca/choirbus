@@ -27,14 +27,6 @@ export function trustHomes(cards: AgentCard[] | undefined, homes: string[], pers
   return { ready, old: homes.filter((h) => !ready.includes(h)) }
 }
 
-/** The actions are behind a flag until the lab has run the whole chain (`init` exists since 0.120.0, #817): `?trust=1` or
- * `localStorage["cb.trust"] = "1"`. Without it the Manage page shows none of them (review of #976). */
-export function trustOn(): boolean {
-  try {
-    return new URLSearchParams(location.search).get("trust") === "1" || localStorage.getItem("cb.trust") === "1"
-  } catch { return false }
-}
-
 export const INIT_TEXT = "Usable once choirbus-trust init exists on the host (release 0.120.0): it prints the host's name and a 16-character code."
 
 function OwnerKeyStep({ api, homes, anchor }: { api: ConsoleApi; homes: string[]; anchor: string }) {
@@ -160,13 +152,13 @@ export function TrustPanel({ api, me, cards, homes, member = [] }: {
   )
 }
 
-/** "People your agents trust" in the Yours view (the canvas), behind the flag: an operator's own homes and
+/** "People your agents trust" in the Yours view (the canvas): an operator's own homes and
  * the homes they are a member of; a person outside the operators group only the member's side, and only
  * when they are a member somewhere (RT-6.52 steps 10a and 10c: the send-only credential). */
 export function TrustSection({ api, me, cards, data }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null
 }) {
-  if (data === null || !trustOn()) return null
+  if (data === null) return null
   const member = (data.member ?? []).map((h) => h.name)
   if (me.operator === false && member.length === 0) return null // nothing of theirs to send for
   return <TrustPanel api={api} me={me} cards={cards} homes={me.operator === false ? [] : data.owned.map((h) => h.name)} member={member} />

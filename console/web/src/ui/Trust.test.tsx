@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import { TrustRefused, type AgentCard, type Operator } from "../api/types"
 import { loadAdded, markSent, recordAdded } from "./TrustParts"
-import { failureText, INIT_TEXT, trustHomes, trustOn, TrustPanel, TrustSection, versionAtLeast, TRUST_FROM } from "./Trust"
+import { failureText, INIT_TEXT, trustHomes, TrustPanel, TrustSection, versionAtLeast, TRUST_FROM } from "./Trust"
 
 const card = (home: string, version: string, owner = "ann") => ({ home, version, for: owner }) as AgentCard
 const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [], build: { version: null, commit: null } } as unknown as Operator
@@ -110,13 +110,10 @@ describe("RT-6.52 the Manage page's trust actions", () => {
     expect(html).not.toContain("Your key at a host")
   })
 
-  it("shows the section to an operator with homes behind the flag, and to nobody else", () => {
+  it("shows the section to an operator with homes, and to nobody else without a home of theirs", () => {
     const data = { owned: [{ name: "a" }], offered: [], names: {}, join: {} } as never
     const cards = [card("a", "0.120.0")]
     const show = (who: Operator, d: unknown = data) => renderToStaticMarkup(<TrustSection api={mockApi()} me={who} cards={cards} data={d as never} />)
-    expect(show(me)).toBe("") // no flag
-    vi.stubGlobal("location", { search: "?trust=1", hostname: "console.example", origin: "https://console.example" })
-    expect(trustOn()).toBe(true)
     expect(show(me)).toContain("People your agents trust")
     expect(show({ ...me, operator: false })).toBe("") // a person outside the operators group, no home they belong to
     expect(show(me, null)).toBe("")
