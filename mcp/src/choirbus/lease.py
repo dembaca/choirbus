@@ -779,8 +779,8 @@ def _circle_wake(author: str) -> str | None:
 def plain_wakes_listener(author: str, holds: bool) -> bool:
     """Whether a person's plain post wakes this session at the turn hooks' wake (`/v1/wake`,
     #1057, RT-6.53 step 6): as the first agent of its author's circle, else as the holder
-    (`holds`: the crown the listener reads) unless another agent is woken. The same check as
-    the channel push (plain_wake)."""
+    (`holds`: hookapi.wake passes wakes_as_crown, the awaited taker included) unless another
+    agent is woken. The same check as the channel push (plain_wake)."""
     circle = _circle_wake(author)
     return holds if circle is None else bool(circle)
 
