@@ -931,6 +931,7 @@ so a person registers a key once in the console and no command runs at the host.
 - **The memory** is the file `owner_keys` in the host's login store (mode 0600). If the console's origin or
   relying party id changes on purpose, the host counts nothing; delete `owner_keys` to start it anew (the
   next record is a first use).
+- **A full memory stays full.** Once the memory holds 1024 young removal notes or 1024 retired keys, a new key counts for following only; `bus_info.trust.keys.warning` says so. It lasts until the file `owner_keys` is deleted, which trusts the current record as a first use: check the console's list first.
 - **A record that is not newer, or past its `exp` (seven days), counts nothing;** the login service writes
   it every six hours, and `bus_info.trust.keys` warns when the newest is over two days old.
 

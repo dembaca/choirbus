@@ -573,3 +573,24 @@ def test_a_memory_is_written_under_a_file_lock(host: Path) -> None:
     _see(_rec(_entry(OWN)))
     _state_now()
     assert (host / "owner_keys.lock").exists()
+
+
+def test_a_held_lock_is_not_cached_and_a_full_memory_warns_for_as_long_as_it_lasts(
+        host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import fcntl
+
+    monkeypatch.setattr(ownerkeys, "LOCK_SEC", 0.1)
+    host.mkdir(mode=0o700, parents=True)
+    held = os.open(host / "owner_keys.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    _see(_rec(_entry(OWN)))
+    assert _creds(_state_now()) == set()
+    os.close(held)                                                           # released: no new record, no reset
+    assert _creds(_state_now()) == {OWN.cred}
+    doc = json.loads((host / "owner_keys").read_text())
+    doc["owners"][OWNER]["retired"] = [signedobj.b64u(str(i).encode()) for i in range(ownerkeys.RETIRED_MAX)]
+    (host / "owner_keys").write_text(json.dumps(doc))
+    ownerkeys.reset()
+    _see(_rec(_entry(OWN)))
+    _state_now()
+    assert "owner_keys is deleted" in ownerkeys.info()["warning"]
