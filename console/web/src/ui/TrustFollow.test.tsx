@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import type { Operator } from "../api/types"
 import {
-  FOLLOW_DEFAULT, FOLLOW_NOTE, followProblem, followText, hostsOf, loadFollows, OtherHomes, saveFollow, type SavedFollow,
+  FOLLOW_DEFAULT, FOLLOW_NOTE, followEnded, followProblem, followText, hostsOf, loadFollows, OtherHomes, saveFollow, type SavedFollow,
 } from "./TrustFollow"
 
 const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [], build: { version: null, commit: null } } as unknown as Operator
@@ -80,5 +80,30 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     const plain = renderToStaticMarkup(<OtherHomes api={mockApi()} me={{ ...me, anchor: undefined }} names={{}} member={[HOME]} />)
     expect(plain).not.toContain("<button")
     expect(plain).not.toContain("requests only")
+  })
+
+  it("says so when the home got another owner than the one followed, until she follows the new one or leaves it", () => {
+    const s: SavedFollow = { ...FOLLOW_DEFAULT, on: true, until: NOW + 86400, owner: "alice" }
+    expect(followEnded(s, "bob", NOW)).toBe(true)
+    expect(followEnded(s, "alice", NOW)).toBe(false)
+    expect(followEnded(s, undefined, NOW)).toBe(false)             // an owner without an anchor says nothing
+    expect(followEnded({ ...s, on: false }, "bob", NOW)).toBe(false)
+    expect(followEnded({ ...s, whose: "any" }, "bob", NOW)).toBe(false)   // follows the home, not the person
+    expect(followEnded(s, "bob", NOW + 86400)).toBe(false)          // run out: nothing ended by the owner
+    expect(followEnded({ ...s, left: "bob" }, "bob", NOW)).toBe(false)
+    expect(followEnded({ ...s, left: "bob" }, "carol", NOW)).toBe(true)  // the next owner is a new notice
+    expect(followEnded(undefined, "bob", NOW)).toBe(false)
+
+    storage()
+    saveFollow("ann", "projekt-x", { ...s, until: Math.floor(Date.now() / 1000) + 86400 })
+    const moved = { ...HOME, owner: "sub-bob", owner_anchor: "bob" }
+    const html = renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-bob": "bob" }} member={[moved]} />)
+    for (const t of ["no longer follow its crown", "Also follow bob", "Leave it", "another owner than the one you follow"]) {
+      expect(html).toContain(t)
+    }
+    saveFollow("ann", "projekt-x", { ...s, until: Math.floor(Date.now() / 1000) + 86400, left: "bob" })
+    const left = renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-bob": "bob" }} member={[moved]} />)
+    expect(left).not.toContain("Also follow bob")
+    expect(left).toContain("another owner than the one you follow")   // the row still says why it is requests only
   })
 })
