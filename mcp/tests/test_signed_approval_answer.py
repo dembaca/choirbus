@@ -1,0 +1,165 @@
+"""RT-6.56, ADR-022 point 4, ADR-021 (#1047, #1108): a console answer that carries a signed approval, at the
+asking host. On a host that pins keys, an `effect` ask is approved only by an answer whose approval the host
+checks against its pinned keys; an unsigned yes approves nothing, a refusal needs no signature, an `approach`
+ask takes the human's word as before, and a used approval approves no second time."""
+from __future__ import annotations
+
+import base64
+import time
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+import pytest
+from test_approvals import OWN, SPKI, _cert, _facts, _obj, _raw_sig  # noqa: F401
+from test_console_answer import ASK_ID, CARD, SEQ, World
+from test_nats_port import ME
+
+from choirbus import approvals, asks, keystore, natsbus, server, signedobj, trust
+from choirbus.natsbus import AnswerEvent, ConsoleAnswer, MessageError, decode_console_answer
+from choirbus.signedobj import b64u
+
+OWNER = "dembaca"
+TYPED = {"class": "effect", "action": "merge", "object": "o/r#118", "scope": "PR 118"}
+
+
+def _pin(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = int(time.time())
+    pin = trust.Pin(OWNER, "owner", (OWN.key,), now + 86400, now - 86400, None)
+    state = trust.State(True, (pin,), "console.example.org", "https://console.example.org", MappingProxyType({}))
+    monkeypatch.setattr(trust, "load", lambda: state)
+
+
+def _world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, typed: dict[str, str] | None = TYPED) -> World:
+    _pin(monkeypatch)
+    w = World(monkeypatch, answers=["go", "no-go"], ask=False)
+    asks.add(ME, ASK_ID, OWNER, ASK_ID, title="Merge PR 118?", answers=["go", "no-go"], at=time.time(), card=CARD,
+             typed=typed)
+    w.port._nonces = approvals.NonceStore(keystore.HostFile(tmp_path / "login"))
+    return w
+
+
+def _approval(w: World, **kw: Any) -> tuple[str, bytes]:
+    """The card hash and the envelope a console would send for the world's ask."""
+    (ask,) = server._open_asks()
+    card = natsbus.ask_card_sha256_v3(ask)
+    now = int(time.time())
+    f = approvals.AskFacts(id=ask.mm, agent=w.port.own_name(), home="home", card=card, cls=ask.cls,
+                           action=ask.action, object=ask.object, scope=ask.scope, answers=("go", "no"))
+    obj = _obj(f, approvals.key_id(SPKI), iat=now, exp=now + 300, answer=kw.pop("answer", "go"),
+               nonce=kw.pop("nonce", b64u(bytes(range(16)))), signer=OWNER) | kw
+    raw = signedobj.canonical(obj)
+    cert = _cert(iat=now - 60, exp=now + 3600, homes=["home"], signer=kw.get("signer", OWNER))
+    env = approvals.make_envelope(obj, {"session_signature": b64u(_raw_sig(raw)), "certificate": b64u(cert)})
+    return card, env
+
+
+async def _send(w: World, choice: str, card: str, proof: bytes = b"", seq: int = 900) -> None:
+    await w.port._on_console_answer(AnswerEvent("home", OWNER, seq, time.time(), ConsoleAnswer(SEQ, choice, card, proof)))
+
+
+def test_the_decoder_takes_a_proof_up_to_8_kib_and_nothing_else_over_1_kib() -> None:
+    import json
+    base = {"v": 1, "kind": "answer", "ask": 5, "choice": "go", "card": "a" * 64, "name": "Ann"}
+    proof = b64u(b"x" * 5000)
+    got = decode_console_answer(json.dumps(base | {"proof": proof}).encode())
+    assert got.proof == b"x" * 5000
+    with pytest.raises(MessageError):
+        decode_console_answer(json.dumps(base | {"name": "A" * 64, "proof": b64u(b"x" * 7000)}).encode())
+    with pytest.raises(MessageError):
+        decode_console_answer(json.dumps(base | {"proof": "not base64!"}).encode())
+    with pytest.raises(MessageError):
+        decode_console_answer(json.dumps(base | {"proof": ""}).encode())
+    with pytest.raises(MessageError):
+        decode_console_answer(json.dumps(base | {"x": "y" * 2000}).encode())  # over 1 KiB, no proof
+
+
+async def test_a_signed_effect_approval_approves_on_a_pinned_host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        card, env = _approval(w)
+        r = await w.port._console_answer(AnswerEvent("home", OWNER, 900, time.time(), ConsoleAnswer(SEQ, "go", card, env)))
+        assert r == ""
+        ((e, item),) = await w.items()
+        assert item["via"] == "console" and item["signed"] is True and "unsigned" not in item
+        assert item["from_trusted_human"] is True and not item.get("not_approver") and server._ask_answer(e, item)
+    finally:
+        await w.inbox.close()
+
+
+async def test_an_unsigned_yes_on_a_pinned_host_approves_nothing_but_a_refusal_stands(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        (ask,) = server._open_asks()
+        card = natsbus.ask_card_sha256_v3(ask)
+        await _send(w, "go", card)
+        ((e, item),) = await w.items()
+        assert item["unsigned"] is True and item["not_approver"] is True and not server._ask_answer(e, item)
+        await _send(w, "no", card, seq=901)
+        ((_e, item),) = await w.items()
+        assert "unsigned" not in item and item["answer"] == "no"  # a refusal needs no signature
+    finally:
+        await w.inbox.close()
+
+
+async def test_an_approach_ask_takes_an_unsigned_answer_as_before(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    w = _world(monkeypatch, tmp_path, {"class": "approach", "action": "", "object": "", "scope": ""})
+    try:
+        await w.inbox.ensure_connected()
+        (ask,) = server._open_asks()
+        await _send(w, "go", natsbus.ask_card_sha256_v3(ask))
+        ((e, item),) = await w.items()
+        assert "unsigned" not in item and server._ask_answer(e, item)
+    finally:
+        await w.inbox.close()
+
+
+@pytest.mark.parametrize("what", ["wrong choice", "other card", "another signer", "approach"])
+async def test_a_proof_that_does_not_hold_approves_nothing_and_is_dropped(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, what: str) -> None:
+    w = _world(monkeypatch, tmp_path, {"class": "approach", "action": "", "object": "", "scope": ""} if what == "approach" else TYPED)
+    try:
+        await w.inbox.ensure_connected()
+        card, env = _approval(w, **({"card": "0" * 64} if what == "other card" else {})
+                                | ({"signer": "mallory"} if what == "another signer" else {}))
+        await _send(w, "no" if what == "wrong choice" else "go", card, env)
+        assert await w.items(timeout=0.3) == []
+        assert ASK_ID in [a[0] for a in asks.waiting(ME)]
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_used_approval_approves_no_second_time_and_no_other_ask(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        card, env = _approval(w)
+        await _send(w, "go", card, env)
+        assert len(await w.items()) == 1
+        await _send(w, "go", card, env, seq=901)
+        assert await w.items(timeout=0.3) == []  # the same approval again: dropped, nonce used
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_signature_on_a_host_that_pins_nobody_counts_for_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    w = _world(monkeypatch, tmp_path)
+    monkeypatch.setattr(trust, "load", lambda: trust.UNPINNED)
+    try:
+        await w.inbox.ensure_connected()
+        card, env = _approval(w)
+        await _send(w, "go", card, env)
+        assert await w.items(timeout=0.3) == []
+    finally:
+        await w.inbox.close()
+
+
+def test_the_asks_file_keeps_the_class_beside_the_card_and_an_older_reader_skips_it() -> None:
+    from choirbus import asks as a
+    blob = base64.b64encode(
+        __import__("json").dumps({"context": "c", "full": "1", **TYPED}).encode()).decode()
+    assert a.typed_of(blob) == TYPED and a.card_of(blob)["context"] == "c" and "class" not in a.card_of(blob)
+    assert a.typed_of(base64.b64encode(b"{}").decode()) == {}

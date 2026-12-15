@@ -1645,6 +1645,23 @@ class ConsoleAnswer:
     proof: bytes = b""  # a signed approval's envelope (ADR-022 point 4), not yet checked; b"" for none
 
 
+def _answer_proof(obj: dict[str, Any], size: int) -> bytes:
+    """Takes `proof` out of a console answer's object and returns its bytes (b"" for none): the
+    signed approval's envelope (ADR-022 point 4, RT-6.56), base64url, in a body of at most
+    ANSWER_PROOF_MAX bytes; a body without one stays within ANSWER_MAX."""
+    proof = obj.pop("proof", None)
+    if proof is None:
+        if size > ANSWER_MAX:
+            raise MessageError("answer too big")
+        return b""
+    if not isinstance(proof, str) or not _B64U_RE.fullmatch(proof):
+        raise MessageError("proof is not base64url")
+    try:
+        return base64.urlsafe_b64decode(proof + "=" * (-len(proof) % 4))
+    except ValueError:
+        raise MessageError("proof is not base64url") from None
+
+
 def decode_console_answer(data: bytes) -> ConsoleAnswer:
     """Strict (RT-6.11 step 8): a `<bus>.ans` body of at most ANSWER_MAX bytes, format v1,
     kind `answer`, with exactly its fields, each of its type and bound; anything else raises
@@ -1653,12 +1670,8 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
     if len(data) > ANSWER_PROOF_MAX:
         raise MessageError("answer too big")
     obj = _obj(data)
-    proof = obj.pop("proof", None) if isinstance(obj, dict) else None
-    if len(data) > ANSWER_MAX and proof is None:
-        raise MessageError("answer too big")
+    raw = _answer_proof(obj, len(data))
     _exact(obj, _ANSWER_KEYS)
-    if proof is not None and (not isinstance(proof, str) or not proof or not _B64U_RE.fullmatch(proof)):
-        raise MessageError("proof is not base64url")
     if obj["kind"] != "answer":
         raise MessageError("unknown kind")
     ask = obj["ask"]
@@ -1672,12 +1685,6 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
         raise MessageError("card is not a SHA-256 in hex")
     if not _card_line(obj["name"], ANSWER_NAME_MAX) or not _wellformed(obj["name"]):
         raise MessageError("name is not one line of display text")
-    raw = b""
-    if proof:
-        try:
-            raw = base64.urlsafe_b64decode(proof + "=" * (-len(proof) % 4))
-        except ValueError:
-            raise MessageError("proof is not base64url") from None
     return ConsoleAnswer(ask, choice, card, raw)
 
 

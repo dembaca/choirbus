@@ -3510,22 +3510,13 @@ class NatsPort:
             full = natsbus.ask_card_sha256_v3(ask) if ask.cls else natsbus.ask_card_sha256_v2(ask)
         except (UnicodeError, ValueError) as exc:  # no card a console could hash
             return f"the card cannot be hashed ({type(exc).__name__})"
-        bus = self._live()
-        # #667 part 2: a v2 hash covers the ask's whole wording (its full card on ASKCARDS), so
-        # it counts also for an ask the record cut; v1 counts only for one it did not cut.
-        if not natsbus.card_whole(ask) or not hmac.compare_digest(got.card, full):
-            if shown.cut or (bus is not None and bus.card_cut(ask.mm)):
-                return "the card was cut"  # the console showed less than its wording: answer in the chat
-            if not hmac.compare_digest(got.card, card):
-                return "the card does not match the ask's"
+        if why := self._card_mismatch(ask, got.card, shown.cut, card, full):
+            return why
         emoji = console_emoji(got.choice, len(shown.answers))
         if emoji is None:
             return "the choice is none of the ask's answers"
-        signed = False
-        if got.proof:
-            if why := self._check_proof(ask, got, ev.anchor, full):
-                return why
-            signed = True
+        if why := self._check_proof(ask, got, ev.anchor, full):
+            return why
         if not self._new_answer(ask, ev.anchor, emoji, CONSOLE, self._person_approves(ev.anchor)):
             return REPEAT
         uid, ms, target = person_id(ev.anchor), int(ev.time * 1000), post_id(ch, got.ask)
@@ -3535,14 +3526,27 @@ class NatsPort:
         self._keep_reaction(ch, got.ask, emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=ms),
                                         cid, via=CONSOLE, answer_seq=ev.stream_seq,
-                                        signed=signed))
+                                        signed=bool(got.proof)))
         return ""
+
+    def _card_mismatch(self, ask: natsbus.OpenAsk, got: str, cut: bool, v1: str, full: str) -> str:
+        """Why the card hash of a console answer does not count for `ask`, "" when it does. #667 part 2:
+        the full card's hash (v2, v3 for a classed ask) covers the ask's whole wording, so it counts
+        also for an ask the record cut; v1 counts only for one it did not cut."""
+        if natsbus.card_whole(ask) and hmac.compare_digest(got, full):
+            return ""
+        bus = self._live()
+        if cut or (bus is not None and bus.card_cut(ask.mm)):
+            return "the card was cut"  # the console showed less than its wording: answer in the chat
+        return "" if hmac.compare_digest(got, v1) else "the card does not match the ask's"
 
     def _check_proof(self, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer, anchor: str, card: str) -> str:
         """RT-6.56: the signed approval a console answer carries, checked at this host against its
         pinned keys (approvals.verify); "" when it counts, else why not. The signer must be the
         answer's own subject, the approval's answer the answer's choice, and its nonce unused;
-        the nonce is spent only for an approval that passed."""
+        the nonce is spent only for an approval that passed. "" for an answer without a proof."""
+        if not got.proof:
+            return ""
         if not ask.cls or ask.cls == "approach":
             return "the ask takes no signed approval"
         try:

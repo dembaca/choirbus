@@ -269,6 +269,11 @@ def typed_of(blob: str) -> dict[str, str]:
     return {k: v if isinstance(v := data.get(k), str) else "" for k in TYPED_KEYS}
 
 
+def typed_class(uid: str, post_id: str) -> str:
+    """The class (ADR-021) of an open ask of this bot, '' for an unclassed one."""
+    return typed_of(_all_cards(uid).get(post_id, "")).get("class", "")
+
+
 def card_of(blob: str) -> dict[str, str]:
     """An ask's card parts from its CARD line (CARD_PARTS, '' for a missing one); all ''
     for a line that is no card."""
@@ -374,6 +379,15 @@ def is_open(uid: str, post_id: str) -> bool:
     return post_id in _read(uid)[0]
 
 
+def _card_parts(card: dict[str, str] | None, typed: dict[str, str] | None) -> dict[str, str]:
+    """The CARD line's parts: CARD_PARTS cut to their bound, the empty ones left out, then the class
+    and typed action (TYPED_KEYS) of a classed ask."""
+    parts = {k: v[:CARD_PART_MAX] for k, v in (card or {}).items() if k in CARD_PARTS and v.strip()}
+    if typed and typed.get("class"):
+        parts |= {k: typed.get(k, "")[:CARD_PART_MAX] for k in TYPED_KEYS}
+    return parts
+
+
 def add(uid: str, post_id: str, human: str = "", root_id: str = "", title: str = "",
         *, question: str = "", blocking: bool = False,
         answers: list[str] | None = None, kind: str = "", at: float = 0,
@@ -385,9 +399,7 @@ def add(uid: str, post_id: str, human: str = "", root_id: str = "", title: str =
     posted (CARD_PARTS, the empty ones left out), for the record on NATS; typed: its class
     and typed action (TYPED_KEYS, ADR-021), kept in the CARD line."""
     # cut here already, so the file stays small; the record cuts to its own bounds
-    parts = {k: v[:CARD_PART_MAX] for k, v in (card or {}).items() if k in CARD_PARTS and v.strip()}
-    if typed and typed.get("class"):
-        parts |= {k: typed.get(k, "")[:CARD_PART_MAX] for k in TYPED_KEYS}
+    parts = _card_parts(card, typed)
     asks, seen, whom = _read_all(uid)
     asks[post_id] = at or time.time()
     if human or root_id:

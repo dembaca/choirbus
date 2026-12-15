@@ -93,3 +93,40 @@ def lift(declared: Typed, floor_word: str | None, *texts: str) -> Typed:
         if RANK[cls] > RANK[out.cls]:
             out = Typed(cls, action, out.object, out.scope)
     return out
+
+
+def _declared(declared: str, action: str, obj: str, scope: str, question: bool) -> Typed | None:
+    """What the agent declared, checked: its Typed, `approach` for a question without a class, None
+    for an approval without one. Raises ClassError."""
+    cls, action, obj, scope = declared.strip().lower(), action.strip().lower(), obj.strip(), scope.strip()
+    if len(obj) > TEXT_MAX or len(scope) > TEXT_MAX:
+        raise ClassError(f"object and scope are at most {TEXT_MAX} characters")
+    if cls and cls not in RANK:
+        raise ClassError(f"ask_class is one of {', '.join(CLASSES)}")
+    if not cls and (action or obj or scope):
+        raise ClassError("action, object and scope need ask_class (effect or host)")
+    if cls == "approach" and (action or obj or scope):
+        raise ClassError("an approach ask names no action, object or scope")
+    if not cls:
+        return Typed("approach") if question else None
+    return Typed(cls, action, obj, scope)
+
+
+def resolve(declared: str, action: str, obj: str, scope: str, *, question: bool, floor_word: str | None,
+            pinned: bool, texts: tuple[str, ...] = ()) -> Typed | None:
+    """The class the asking server sets for an ask_human call (ADR-021 points 2 and 3, RT-6.11 step 1):
+    what the agent declared (`declared`, `action`, `obj`, `scope`), lifted by the floor's word and the
+    words of `host`, never lowered. A `question` without a declared class is `approach`; an approval
+    without one is none (unclassed, today's rules) on a host that pins nothing, and refused where it
+    pins, since only a signed answer approves there. Raises ClassError, naming what is allowed."""
+    base = _declared(declared, action, obj, scope, question)
+    lifted = lift(base or Typed("approach"), floor_word, *texts)
+    if lifted.cls == "approach":
+        if base is None and pinned:
+            raise ClassError("on a host that pins keys an approval names ask_class (effect or host) and its action "
+                             f"(effect: {', '.join(ACTIONS['effect'])}; host: {', '.join(ACTIONS['host'])})")
+        return base
+    check(lifted.cls, lifted.action)
+    if not lifted.action:
+        raise ClassError(f"class {lifted.cls} needs an action: {', '.join(ACTIONS[lifted.cls])}")
+    return lifted
