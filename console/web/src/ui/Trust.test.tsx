@@ -116,7 +116,7 @@ describe("RT-6.52 the Manage page's trust actions", () => {
   })
 })
 
-describe("RT-6.43 step 2 the key panes offer no retired home", () => {
+describe("RT-6.50 step 4 the key panes offer no retired home", () => {
   it("names the own and the member homes that are not retired, once each", () => {
     const data = {
       owned: [{ name: "a", owner: "u", public: false }, { name: "gone", owner: "u", public: false, retired: true }],

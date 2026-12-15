@@ -1158,7 +1158,7 @@ func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 }
 
 // A retired home is in no served list of a member, and in its owner's only while the term runs
-// (ADR-032 point 6, RT-6.43 step 2): after it the home counts no more at the limit either.
+// (ADR-032 point 6, RT-6.50 step 4): after it the home counts no more at the limit either.
 func TestHomeListLeavesARetiredHomeOutOfTheLists(t *testing.T) {
 	e := setupHomes(t, Config{}) // two homes, a term of 24 hours
 	for _, n := range []string{"live", "old"} {
