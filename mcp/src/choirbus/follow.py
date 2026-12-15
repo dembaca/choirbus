@@ -257,14 +257,25 @@ def repo_match(pattern: str, url: str) -> bool:
     return True
 
 
-def mismatch(rec: Record, holder_anchor: str) -> str:
+def _whose(rec: Record, holder_anchor: str, home_owner: str) -> str:
+    """Why the holder's owner is not one whose crown the record follows, '' when it is."""
+    if not rec.any_owner:
+        return "" if holder_anchor and holder_anchor in rec.persons else \
+            "the crown's owner is none of the persons the record names"
+    if not holder_anchor or not home_owner:
+        return "the home's owner is not known"
+    # only the home owner's agents hold the crown (part C); kept here too, so that "the home's
+    # owner, whoever it is" never means "whoever holds the crown"
+    return "" if holder_anchor == home_owner else "the crown's holder is not an agent of the home's owner"
+
+
+def mismatch(rec: Record, holder_anchor: str, home_owner: str = "") -> str:
     """Why the record does not cover this session and this holder, '' when it does. A missing
-    fact is the safe value: an unknown owner of the crown, a server that cannot say it is
-    sandboxed or a workspace without a remote match nothing."""
-    if not rec.any_owner and (not holder_anchor or holder_anchor not in rec.persons):
-        return "the crown's owner is none of the persons the record names"
-    if rec.any_owner and not holder_anchor:
-        return "the crown's owner is not known"
+    fact is the safe value: an unknown owner of the crown or of the home, a server that cannot
+    say it is sandboxed or a workspace without a remote match nothing. `home_owner`: the anchor of
+    the home's owner as the holder's login record states it (CrownView.home_owner, ADR-030 part C)."""
+    if why := _whose(rec, holder_anchor, home_owner):
+        return why
     if rec.sandboxed and not hostjoin.sandboxed():
         return "the record is for sandboxed agents, and this session does not run in a sandbox"
     if rec.hosts and host_name() not in rec.hosts:
@@ -283,20 +294,20 @@ async def _home(client: ChatPort) -> tuple[str, str]:
     return home_id, (await client.get_channel(home_id)).name or ""
 
 
-def _holder() -> tuple[str, str, str]:
-    """(the home's crown holder, its owner's anchor, why not) when the holder is another
-    person's agent that holds the crown now (RT-6.53 step 2); a peer needs no follow."""
+def _holder() -> tuple[str, tuple[str, str], str]:
+    """(the home's crown holder, (its owner's anchor, the home's owner's anchor), why not) when the
+    holder is another person's agent that holds the crown now (RT-6.53 step 2); a peer needs no follow."""
     state = lease.nats_state()
     view = state.view
     if state.kind != "ok" or view is None:
-        return "", "", f"the crown over NATS is not known ({state.why or state.kind})"
+        return "", ("", ""), f"the crown over NATS is not known ({state.why or state.kind})"
     if view.awaited:
-        return "", "", f"the crown is being handed to {view.awaited}: not taken yet"
+        return "", ("", ""), f"the crown is being handed to {view.awaited}: not taken yet"
     if not view.holder:
-        return "", "", "the crown is not held"
+        return "", ("", ""), "the crown is not held"
     if view.holder_is != lease.HOLDER_FOREIGN:
-        return view.holder, "", "the crown's holder is no other person's agent: nothing to follow"
-    return view.holder, view.holder_anchor, ""
+        return view.holder, ("", ""), "the crown's holder is no other person's agent: nothing to follow"
+    return view.holder, (view.holder_anchor, view.home_owner), ""
 
 
 async def _in_task(client: ChatPort, post: Post, home_id: str, holder: str, now: float) -> bool:
@@ -315,13 +326,13 @@ async def _in_task(client: ChatPort, post: Post, home_id: str, holder: str, now:
 
 
 async def _judge(client: ChatPort, posts: Sequence[Post], now: float) -> dict[str, tuple[str, str]]:
-    holder, anchor, why = _holder()
+    holder, owners, why = _holder()
     if why and not holder:
         raise _Unsure(why)
     if why:
         return {}  # the holder is no other person's agent: nothing of it is followed
     home_id, home = await _home(client)
-    rec = _covering(home, anchor, now)
+    rec = _covering(home, owners, now)
     if rec is None:
         return {}
     out: dict[str, tuple[str, str]] = {}
@@ -331,7 +342,7 @@ async def _judge(client: ChatPort, posts: Sequence[Post], now: float) -> dict[st
     return out
 
 
-def _covering(home: str, anchor: str, now: float) -> Record | None:
+def _covering(home: str, owners: tuple[str, str], now: float) -> Record | None:
     """The record that covers this session and a holder of this owner now, None when none does
     (a verdict), _Unsure while this host cannot say."""
     rec, why = current(home, now)
@@ -340,7 +351,7 @@ def _covering(home: str, anchor: str, now: float) -> Record | None:
         if state.pinned and (state.problem or not _caught_up or home in _suspended):
             raise _Unsure(why)
         return None
-    if why := mismatch(rec, anchor):
+    if why := mismatch(rec, *owners):
         _note(("mismatch", rec.digest, why), "follow %s for ~%s does not count here: %s", rec.id, home, why)
         return None
     return rec
@@ -400,6 +411,6 @@ async def info(client: ChatPort, now: float | None = None) -> Mapping[str, Any]:
         "sandboxed_only": rec.sandboxed, "until": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(rec.until)),
         **({"repo": rec.repo} if rec.repo else {}), **({"hosts": sorted(rec.hosts)} if rec.hosts else {}),
     }
-    holder, anchor, why = _holder()
-    why = why or mismatch(rec, anchor)
+    holder, owners, why = _holder()
+    why = why or mismatch(rec, *owners)
     return out | {"counts": not why} | ({"holder": holder} if holder and not why else {}) | ({"why": why} if why else {})

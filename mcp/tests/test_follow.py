@@ -39,7 +39,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     follow.reset()
     w = SimpleNamespace(state=_state(_pin(OWNER, OWN)), sandboxed=False, remote="git@github.com:acme/app.git",
                         host="mac-studio",
-                        view=lease.CrownView(me="me", holder=HOLDER, holder_anchor=ALICE,
+                        view=lease.CrownView(me="me", holder=HOLDER, holder_anchor=ALICE, home_owner=ALICE,
                                              holder_is=lease.HOLDER_FOREIGN))
     monkeypatch.setattr(trust, "load", lambda: w.state)
     monkeypatch.setattr(follow.hostjoin, "sandboxed", lambda: w.sandboxed)
@@ -223,7 +223,12 @@ def test_whose_crown(world: SimpleNamespace) -> None:
     assert "none of the persons" in follow.mismatch(_rec(), "")           # the owner not known: no
     world.sandboxed = True
     anyone = _rec(owner="any", sandboxed="yes", persons=[])
-    assert follow.mismatch(anyone, BOB) == "" and "not known" in follow.mismatch(anyone, "")
+    # "the home's owner, whoever it is" is the owner the holder's record states, never whoever holds
+    # the crown (the read of #1063): a foreign holder who is not the home's owner is not followed
+    assert follow.mismatch(anyone, BOB, BOB) == "" and follow.mismatch(anyone, ALICE, ALICE) == ""
+    assert "not an agent of the home's owner" in follow.mismatch(anyone, BOB, ALICE)
+    assert "not known" in follow.mismatch(anyone, BOB, "") and "not known" in follow.mismatch(anyone, "", ALICE)
+    assert "not known" in follow.mismatch(anyone, BOB)
 
 
 def test_sandboxed_only_and_unknown_is_no(world: SimpleNamespace) -> None:
@@ -481,4 +486,19 @@ def test_a_task_is_judged_again_while_nothing_could_be_said(world: SimpleNamespa
     assert _judge([third]) == {} and follow._judged[third.id] == ("", "")
     _keep(_obj(**_times(NOW + 200)))
     assert asyncio.run(follow.task_marks(_Client([third]), [third], NOW + 400)) == {}  # type: ignore[arg-type]
+
+
+def test_the_homes_owner_whoever_it_is_follows_no_holder_who_is_not_that_owner(world: SimpleNamespace) -> None:
+    """RT-6.54 step 4 (S1 of the read of #1063): with `owner: any` the holder's owner must be the
+    home's owner as the crown's view states it; a holder of anyone else, or a view without the
+    home's owner, leaves the TASK a request."""
+    world.sandboxed = True
+    _keep(_obj(owner="any", sandboxed="yes", persons=[]))
+    assert set(_judge([_post(1)])) == {"n1:projekt-x:1"}
+    for view in (lease.CrownView(me="me", holder=HOLDER, holder_anchor=BOB, home_owner=ALICE, holder_is=lease.HOLDER_FOREIGN),
+                 lease.CrownView(me="me", holder=HOLDER, holder_anchor=BOB, holder_is=lease.HOLDER_FOREIGN)):
+        world.view = view
+        assert _judge([_post(2 + bool(view.home_owner))]) == {}
+    world.view = lease.CrownView(me="me", holder=HOLDER, holder_anchor=BOB, home_owner=BOB, holder_is=lease.HOLDER_FOREIGN)
+    assert set(_judge([_post(9)])) == {"n1:projekt-x:9"}         # the home got a new owner: followed, sandboxed
 
