@@ -1156,3 +1156,67 @@ func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+// A retired home is in no served list of a member, and in its owner's only while the term runs
+// (ADR-032 point 6, RT-6.43 step 2): after it the home counts no more at the limit either.
+func TestHomeListLeavesARetiredHomeOutOfTheLists(t *testing.T) {
+	e := setupHomes(t, Config{}) // two homes, a term of 24 hours
+	for _, n := range []string{"live", "old"} {
+		e.create(t, e.carol, n)
+		c := e.home(t, n)
+		c.Members = append(c.Members, "sub-bob")
+		if _, err := e.store.PutChannel(ctx(t), c, mustRev(t, e, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := func(tok string) (owned, member []string, held int) {
+		t.Helper()
+		var list struct {
+			Owned  []struct{ Name string } `json:"owned"`
+			Member []struct{ Name string } `json:"member"`
+			Held   int                     `json:"held"`
+		}
+		if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", tok, "", 200)), &list); err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range list.Owned {
+			owned = append(owned, h.Name)
+		}
+		for _, h := range list.Member {
+			member = append(member, h.Name)
+		}
+		return owned, member, list.Held
+	}
+	if o, m, held := names(e.bob); len(o) != 0 || len(m) != 2 || held != 0 {
+		t.Fatalf("before the retirement bob has owned %v member %v held %d", o, m, held)
+	}
+	e.send(t, "POST", "/v1/homes/old/retire", e.carol, "", 200)
+	if o, _, held := names(e.carol); len(o) != 2 || held != 2 {
+		t.Fatalf("within the term the owner has %v held %d, want both homes and 2", o, held)
+	}
+	if o, m, _ := names(e.bob); len(o) != 0 || len(m) != 1 || m[0] != "live" {
+		t.Fatalf("a member's list is %v, want only the home that lives", m)
+	}
+	*e.now = e.now.Add(25 * time.Hour)
+	if o, _, held := names(e.carol); len(o) != 1 || o[0] != "live" || held != 1 {
+		t.Fatalf("after the term the owner has %v held %d, want the live home and 1", o, held)
+	}
+}
+
+// A halted home stays in every list: only retiring takes it out.
+func TestHomeListKeepsAHaltedHome(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	c := e.home(t, "mine")
+	c.Members = append(c.Members, "sub-bob")
+	if _, err := e.store.PutChannel(ctx(t), c, mustRev(t, e, "mine")); err != nil {
+		t.Fatal(err)
+	}
+	e.halted(t, "mine", "sub-dave")
+	for _, tok := range []string{e.carol, e.bob} {
+		out := e.send(t, "GET", "/v1/homes", tok, "", 200)
+		if !strings.Contains(out, `"mine"`) {
+			t.Fatalf("a halted home is missing from a list: %s", out)
+		}
+	}
+}

@@ -1103,8 +1103,9 @@ steps in this order; each says how to check it.
    - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
      next step (`for_person`).
 8. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
-   on the console's Manage page or with `authd dir retire <home> --yes`. They leave every served
-   list, and the bridge archives their channels. Check `authd dir ls`: none left.
+   on the console's Manage page or with `authd dir retire <home> --yes`. They leave the persons' lists of the Manage page
+   (a member's at once, the owner's once `CB_AUTH_HOMES_RETIRED_TERM` is over, from 0.124.0;
+   before it a retired home stayed there for good), and the bridge archives their channels. Check `authd dir ls`: none left.
 9. **Offboarding changes.** A person deactivated, made a guest or unbound only in Mattermost is
    no longer refused at the next login. Disable them in Keycloak, or take them out of the member
    group (step 1) or out of the directory's homes; the [emergency

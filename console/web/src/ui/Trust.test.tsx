@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import { TrustRefused, type AgentCard, type Operator } from "../api/types"
 import * as trust from "./Trust"
-import { failureText, INIT_TEXT, trustHomes, TrustPanel, TrustSection, versionAtLeast, TRUST_FROM } from "./Trust"
+import { failureText, INIT_TEXT, trustHomeNames, trustHomes, TrustPanel, TrustSection, versionAtLeast, TRUST_FROM } from "./Trust"
 
 const card = (home: string, version: string, owner = "ann") => ({ home, version, for: owner }) as AgentCard
 const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [], build: { version: null, commit: null } } as unknown as Operator
@@ -113,5 +113,18 @@ describe("RT-6.52 the Manage page's trust actions", () => {
     expect(failureText(new TrustRefused("login_stale", 403))).toContain("older than 10 minutes")
     expect(failureText(new TrustRefused("refused", 403))).toContain("no right")
     expect(failureText(new TrustRefused("odd", 500))).toContain("odd")
+  })
+})
+
+describe("RT-6.43 step 2 the key panes offer no retired home", () => {
+  it("names the own and the member homes that are not retired, once each", () => {
+    const data = {
+      owned: [{ name: "a", owner: "u", public: false }, { name: "gone", owner: "u", public: false, retired: true }],
+      member: [{ name: "b", owner: "v", state: "active" }, { name: "old", owner: "v", state: "retired" },
+        { name: "a", owner: "v", state: "halted" }],
+      offered: [], names: {}, join: {},
+    } as unknown as Parameters<typeof trustHomeNames>[0]
+    expect(trustHomeNames(data)).toEqual(["a", "b"])
+    expect(trustHomeNames({ ...data, owned: [], member: undefined })).toEqual([])
   })
 })
