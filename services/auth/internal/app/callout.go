@@ -632,6 +632,13 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		trustIndex.Sweep(runCtx)
 	}()
 	defer func() { stop(); <-swept }()
+	// The key list records' refresh (RT-6.55 step 3) runs beside them and stops with the service.
+	refreshed := make(chan struct{})
+	go func() {
+		defer close(refreshed)
+		svc.RunKeysRefresh(runCtx)
+	}()
+	defer func() { stop(); <-refreshed }()
 	// The homes for the bridge and the bridge's requests (#318, RT-6.50 step 12).
 	defer startHomes(runCtx, stop, func() (*nats.Conn, error) { return connect(s.JSURL, "authd-homes", jsUser) },
 		jsnc, dir, mgr, s.Callout.Subjects.Presence, log)()

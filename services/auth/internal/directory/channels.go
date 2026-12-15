@@ -170,3 +170,13 @@ func Short(sub string) string {
 	}
 	return sub[:8] + "…"
 }
+
+// PersonKeys is the person's key list (callout.KeyLister): read without writing.
+func (a Anchors) PersonKeys(ctx context.Context, sub string) (PersonKeys, uint64, bool, error) {
+	return a.Store.PersonKeys(ctx, sub)
+}
+
+// PersonKeyOwners are the `sub`s that hold a key list (callout.KeyLister).
+func (a Anchors) PersonKeyOwners(ctx context.Context) ([]string, error) {
+	return a.Store.PersonKeyOwners(ctx)
+}

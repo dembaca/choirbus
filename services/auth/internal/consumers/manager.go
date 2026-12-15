@@ -394,6 +394,8 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 	// id, are the bridge's alone)
 	filters := []string{m.cfg.Presence + ".*.*", m.cfg.Presence + ".attest.*.v1",
 		m.cfg.Presence + ".anchor.*.v1",
+		// the key list record of the people: their passkeys as the login service states them (RT-6.55)
+		m.cfg.Presence + ".keys.*.v1",
 		// the bridge's record of the bot it made for each agent (RT-6.44 step 3)
 		m.cfg.Presence + ".bot.*.v1",
 		// The login service's notices about this owner's sessions and host keys

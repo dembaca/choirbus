@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Added
+
+- **The login service states a person's passkeys in a key list record (ADR-024's amendment of 2026-12-15, RT-6.55 steps 1 to 3, the first of two parts):** a person's key list (up to eight keys with credential id, algorithm, public key, label and, after the first, the `key-added` an older key signed; the relying party id and origin; up to 1024 removed credential ids) lives in the directory under `keys.<sub>`, and the login service publishes it on `<presence>.keys.<anchor>.v1` in the canonical bytes of ADR-022 point 3 (`v`, `anchor`, `rp_id`, `origin`, `iat`, `exp` seven days later, `keys`, `removed`): at each console login, at each credential issue, and by a refresh every six hours. A record with no keys is a record; a person who never registered a key has none. Its own JetStream user needs the new right `presence.keys.*.v1` (`services/auth/nats-server.example.conf`, the operator guide's "Upgrading to 0.125.0"): without it the logins go on and log `key list record failed`. No agent, console login or bridge may publish there (a test per credential), and every agent's presence consumer delivers it. Nothing writes a key list yet: `PUT /v1/me/keys` and the removal route are the second part, and no host reads the record yet.
+
 ## 0.124.0
 
 ### Added

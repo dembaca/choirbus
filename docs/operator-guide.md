@@ -1119,6 +1119,20 @@ login service): the directory's `planb` list and `authd dir planb`, `authd dir i
 `stats-import`, the Mattermost address, team and token of the login service. `CB_HOST` has been refused
 since 0.114.0. The development stack's seed makes its homes with `authd dir create --bridge mattermost`.
 
+### Upgrading to 0.125.0: the person's key list record
+
+From 0.125.0 the login service publishes a person's registered passkeys as a record on
+`<presence>.keys.<anchor>.v1` ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)),
+the first part of the owner's key reaching a host without a command there.
+
+1. **Add the right before the update.** `presence.keys.*.v1` goes into the publish list of the NATS
+   user the login service connects as, beside `presence.identity.*.v1` and `presence.anchor.*.v1`
+   ([`services/auth/nats-server.example.conf`](../services/auth/nats-server.example.conf); `presence`
+   is the example's prefix: use your own). No agent, console login or bridge user gets it.
+2. **Without it** the logins go on: the service logs `key list record failed` per login and no
+   host reads the person's keys (none are registered yet in the first part, so nothing is lost).
+3. **Order:** the login service first, then the console and the hosts (the release's `Needs:` line).
+
 ### Hosts before a bridge that makes readable bots
 
 One exception to that order. From 0.109.0 on, the bridge makes an agent's new bot

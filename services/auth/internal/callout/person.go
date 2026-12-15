@@ -707,6 +707,7 @@ func (s *Service) writePersonRecords(ctx context.Context, id token.Identity, per
 	if skipped != "" {
 		s.log.Info("auth callout", "event", "identity record kept", "sub", id.Subject, "reason", skipped)
 	}
+	s.keysRecordAtLogin(ctx, id.Subject, anchor)
 	return nil
 }
 

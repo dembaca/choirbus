@@ -215,6 +215,7 @@ file except `PROMPTS` (memory); it refuses to run against one that differs
 | `<presence>.ask.<home>.<agent>` | `PRESENCE` | an agent's one record of its open asks | the agent, in its home | operators who see the home, the console's metrics | as `PRESENCE` | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 5 |
 | `<presence>.attest.<agent>.v1` | `PRESENCE` | the attestation of an agent's owner and trusted people | the login service | every agent, every operator, the bridge (`bridge_attest`), the login service itself (message get) | as `PRESENCE` | [RT-6.41](06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list) |
 | `<presence>.anchor.<anchor>.v1` | `PRESENCE` | whether an anchor's person approves | the login service | every agent | as `PRESENCE` | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) step 3 |
+| `<presence>.keys.<anchor>.v1` | `PRESENCE` | a person's passkeys as the login service states them (keys, removed ids, `iat`, `exp`) | the login service | every agent | as `PRESENCE`, the newest message of the subject | [RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record) steps 2 and 3 |
 | `<presence>.identity.<anchor>.v1` | `PRESENCE` | an anchor's identity record (`sub`, chat account) | the login service | the bridge (`bridge_identity`) | as `PRESENCE` | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) step 3 |
 | `<presence>.notice.<anchor>.copied.v1`, `….moved.v1` | `PRESENCE` | a notice about the owner's sessions and host keys | the login service | the owner's agents | as `PRESENCE` | [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) |
 | `<presence>.directory.<agent>.v1`, `<presence>.homestate.<agent>.v1` | `PRESENCE` | an agent's chat ids of its channels; why a home was not granted | the login service | that agent | as `PRESENCE` | [RT-6.39](06-runtime-view.md#639-the-channel-directory-membership-and-anchors) step 6, [RT-6.50](06-runtime-view.md#650-a-persons-own-homes) step 8 |
@@ -275,6 +276,7 @@ service** its JetStream user (its callout user only answers `$SYS.REQ.USER.AUTH`
 | `<presence>.ask.<home>.<agent>` | — | reads, channels it sees | — | pub own name, its home only | — | — | reads all |
 | `<presence>.attest.<agent>.v1` | — | reads all | — | reads all | reads all | pub; reads (message get) | — |
 | `<presence>.anchor.<anchor>.v1` | — | — | — | reads all | — | pub | — |
+| `<presence>.keys.<anchor>.v1` | — | — | — | reads all | — | pub | — |
 | `<presence>.identity.<anchor>.v1` | — | — | — | — | reads all | pub | — |
 | `<presence>.notice.<anchor>.*.v1` | — | — | — | reads its owner's | — | pub | — |
 | `<presence>.directory.<agent>.v1`, `….homestate.…` | — | — | — | reads its own | — | pub | — |

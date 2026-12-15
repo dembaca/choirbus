@@ -680,6 +680,8 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		if skipped != "" {
 			s.log.Info("auth callout", "event", "identity record kept", "sub", id.Subject, "reason", skipped)
 		}
+		// The person's key list record, with a new iat at each issue (RT-6.55 step 3).
+		s.keysRecordAtLogin(ctx, id.Subject, anchor)
 	}
 	return userJWT, who, nil
 }
