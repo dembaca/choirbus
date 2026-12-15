@@ -1146,7 +1146,7 @@ The channel can then go, in this order:
 1. **Every host runs 0.110.0 or later.** Hosts of 0.108.0 and 0.109.0 still post there.
    Once the channel is gone they only log that, and keep working: their day parts are
    not cut, and their whole session reaches NATS with its last part.
-2. **Nothing to import any more.** The import (`authd dir stats-import`) is gone with 0.118.0; the lines from before 0.110.0 that lay in the channel are no longer imported.
+2. **Nothing to import any more.** The import (`authd dir stats-import`) is gone with 0.118.0; the lines from before 0.110.0 that lay in the channel are no longer imported. Since 0.124.0 the example configuration (and the chart's copy) no longer grants the login service the publish right `stats.import.*`; a configuration of your own that still has it can drop it, nothing uses it.
 3. **Delete the channel** in Mattermost.
 
 `CB_MM_STATS_CHANNEL` now has one meaning: `off` switches the counting off on a host.

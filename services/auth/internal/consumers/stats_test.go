@@ -67,7 +67,6 @@ func statsLabStore(t *testing.T, maxStore int64) (admin, js *nats.Conn) {
 	for _, s := range []string{BusStream, PresenceStream, StatsStream} {
 		allow = append(allow, "$JS.API.STREAM.CREATE."+s, "$JS.API.STREAM.INFO."+s, "$JS.API.CONSUMER.*."+s, "$JS.API.CONSUMER.*."+s+".>")
 	}
-	allow = append(allow, "stats.import.*") // the import's right (RT-6.45)
 	srv, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, JetStreamMaxStore: maxStore,
 		StoreDir: t.TempDir(), NoLog: true, NoSigs: true,
 		Users: []*server.User{{Username: "admin", Password: "pwd"}, {Username: "js", Password: "pwd", Permissions: &server.Permissions{
@@ -213,7 +212,10 @@ func TestTheStatsFillIsWatched(t *testing.T) {
 	put := func(from, to int) {
 		t.Helper()
 		for i := from; i < to; i++ {
-			if err := s.Put(tctx(t), "bot-"+string(rune('a'+i)), line, nil); err != nil {
+			if err := admin.Publish("stats.agent-"+string(rune('a'+i)), line); err != nil {
+				t.Fatal(err)
+			}
+			if err := admin.Flush(); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -257,22 +259,22 @@ func TestTheStatsFillIsWatched(t *testing.T) {
 	}
 }
 
-// Put publishes on <stats>.import.<bot> with its headers, refuses a name that
-// is no bot's username, and ReadAll gives the name, body and headers back.
-func TestTheImportPublishesUnderItsOwnToken(t *testing.T) {
+// ReadAll gives the name, body and headers of an agent's line back.
+func TestReadAllGivesTheLinesBack(t *testing.T) {
 	admin, js := statsLab(t)
 	if err := manager(t, admin, nil, 0).EnsureStreams(tctx(t)); err != nil {
 		t.Fatal(err)
 	}
-	s := manager(t, js, nil, 0).Stats()
-	for _, bad := range []string{"a.b", "*", ">", "", "Agent"} {
-		if err := s.Put(tctx(t), bad, []byte("{}"), nil); !errors.Is(err, ErrNoBot) {
-			t.Errorf("%q: %v", bad, err)
-		}
-	}
-	if err := s.Put(tctx(t), "agent-mac-1", []byte(`{"v":"0.85.0"}`), map[string]string{"Cb-Post-Id": "p1"}); err != nil {
+	msg := nats.NewMsg("stats.agent-mac-1")
+	msg.Data = []byte(`{"v":"0.85.0"}`)
+	msg.Header.Set("Cb-Post-Id", "p1")
+	if err := admin.PublishMsg(msg); err != nil {
 		t.Fatal(err)
 	}
+	if err := admin.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	s := manager(t, js, nil, 0).Stats()
 	type line struct{ name, body, post string }
 	var got []line
 	deadline := time.Now().Add(5 * time.Second)
@@ -285,7 +287,7 @@ func TestTheImportPublishesUnderItsOwnToken(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(got) != 1 || got[0] != (line{"import.agent-mac-1", `{"v":"0.85.0"}`, "p1"}) {
+	if len(got) != 1 || got[0] != (line{"agent-mac-1", `{"v":"0.85.0"}`, "p1"}) {
 		t.Fatalf("%v", got)
 	}
 }
@@ -359,7 +361,10 @@ func TestTheStatsRoom(t *testing.T) {
 	if err != nil || before != 20<<10 {
 		t.Fatalf("empty: %d, %v", before, err)
 	}
-	if err := s.Put(tctx(t), "bot-a", bytes.Repeat([]byte("x"), 1000), nil); err != nil {
+	if err := admin.Publish("stats.agent-a", bytes.Repeat([]byte("x"), 1000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Flush(); err != nil {
 		t.Fatal(err)
 	}
 	if after, err := s.Room(tctx(t)); err != nil || after > before-1000 {

@@ -709,8 +709,8 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 				}
 			}
 			pub = append(pub, "$JS.API.STREAM.CREATE."+consumers.StatsStream, "$JS.API.STREAM.INFO."+consumers.StatsStream,
-				// the STATS history (RT-6.45): the in-place update and the import
-				"$JS.API.STREAM.UPDATE."+consumers.StatsStream, consumers.DefaultStatsPrefix+"."+consumers.ImportToken+".*")
+				// the STATS history (RT-6.45): the in-place update
+				"$JS.API.STREAM.UPDATE."+consumers.StatsStream)
 			// the operators' consumers on STATS (RT-6.43)
 			pub = append(pub, "$JS.API.CONSUMER.*."+consumers.StatsStream, "$JS.API.CONSUMER.*."+consumers.StatsStream+".>")
 			// the homes' goal records (RT-6.46), which the bridge writes, and
@@ -816,14 +816,11 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if _, err := nc.Request("$JS.API.STREAM.INFO."+consumers.StatsStream, nil, 2*time.Second); err != nil {
 		t.Fatalf("STATS: %v", err)
 	}
-	// The STATS history (RT-6.45): the update, an imported line and the
-	// import's reading, with the example's rights.
+	// The STATS history (RT-6.45): the update and the reading, with the
+	// example's rights.
 	stats := mgr.Stats()
 	if err := stats.Update(ctx5(t)); err != nil {
 		t.Fatalf("STATS update: %v", err)
-	}
-	if err := stats.Put(ctx5(t), "bot-x", []byte(`{"v":"0.85.0"}`), nil); err != nil {
-		t.Fatalf("STATS import: %v", err)
 	}
 	if err := stats.ReadAll(ctx5(t), func() {}, func(string, []byte, nats.Header) error { return nil }); err != nil {
 		t.Fatalf("STATS read: %v", err)
