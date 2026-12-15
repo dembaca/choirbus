@@ -98,9 +98,8 @@ class State:
     - `pins`: the decoded pins (empty with a `problem`).
     - `problem`: why nobody is trusted although the host pinned, '' when all is well.
     - `hidden`: under corral the directory is not visible, so whether the host pinned cannot be
-      told; treated as unpinned (nothing is pinnable before the console's pages exist). The advice
-      to grant the directory read-only is shown only by the console's pages and the warning
-      "no pin" that come with them (0.120.0), not by `bus_info` before.
+      told; treated as unpinned. The advice to grant the directory read-only is shown by the
+      console's pages (0.120.0) and, since 0.123.0, by `bus_info.trust.hidden`.
     - `writable`: what this process could write of the file, the mark and their folder."""
 
     pinned: bool = False
