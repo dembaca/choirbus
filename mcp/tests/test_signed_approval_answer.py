@@ -145,14 +145,18 @@ async def test_a_used_approval_approves_no_second_time_and_no_other_ask(monkeypa
         await w.inbox.close()
 
 
-async def test_a_signature_on_a_host_that_pins_nobody_counts_for_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+async def test_on_a_host_that_pins_nobody_a_proof_is_ignored_and_the_answer_goes_on_as_before(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.56 step 6: nothing changes without a pin; the proof is not checked and the answer is not `signed`."""
     w = _world(monkeypatch, tmp_path)
     monkeypatch.setattr(trust, "load", lambda: trust.UNPINNED)
+    monkeypatch.setattr(trust, "pinned", lambda: False)
     try:
         await w.inbox.ensure_connected()
         card, env = _approval(w)
         await _send(w, "go", card, env)
-        assert await w.items(timeout=0.3) == []
+        ((e, item),) = await w.items()
+        assert "signed" not in item and "unsigned" not in item and server._ask_answer(e, item)
     finally:
         await w.inbox.close()
 

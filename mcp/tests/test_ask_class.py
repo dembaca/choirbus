@@ -43,7 +43,7 @@ def test_the_floor_and_the_words_of_host_lift_and_never_lower() -> None:
     (("effect", "install"), "not on the list of class effect"),
     (("host", "merge"), "not on the list of class host"),
     (("effect", ""), "not on the list of class effect"),
-    (("approach", "merge"), "no action"),
+    (("approach", "merge"), "approach ask names none"),
     (("risky", "merge"), "ask_class is one of"),
     (("", "merge"), "need ask_class"),
     (("effect", "merge", "x" * 201), "at most 200"),
@@ -102,3 +102,27 @@ async def test_an_ask_without_class_on_an_unpinned_host_is_unclassed_as_before(c
     assert "class" not in out
     (ask,) = server._open_asks()
     assert ask.cls == "" and json.loads(natsbus.ask_card_bytes_v2(ask))["v"] == 2
+
+
+async def test_an_effect_ask_takes_only_go_no_go_or_no_answers(client: _Client, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review of #1113: the signature-free refusal is the second answer, so it must be the no-go."""
+    bad = await _ask(ask_class="effect", action="deploy", answers=["deploy to staging", "deploy to production"],
+                     human="dembaca")
+    assert bad["posted"] is False and "go', 'no-go'" in bad["hint"]
+    monkeypatch.setattr(trust, "pinned", lambda: True)  # a lifted ask is held to it where keys are pinned
+    lifted = await _ask(need="Shall I delete the branch?", kind="question", answers=["yes", "keep it"], human="dembaca")
+    assert lifted["posted"] is False and "go', 'no-go'" in lifted["hint"]
+    ok = await _ask(ask_class="effect", action="deploy", answers=["Go", "No-go"], human="dembaca")
+    assert ok["class"] == "effect"
+
+
+def test_approach_is_for_a_question_not_for_an_approval() -> None:
+    with pytest.raises(askclass.ClassError, match="approach is for a question"):
+        _r("approach", question=False)
+    assert _r("approach", question=True) == askclass.Typed("approach")
+    assert _r("approach", question=False, word="merge") == askclass.Typed("effect", "merge")  # lifted, not refused
+
+
+def test_object_and_scope_are_normalised_as_the_card_shows_them() -> None:
+    got = _r("effect", "merge", "o/r   #1\n", "PR  1")
+    assert got == askclass.Typed("effect", "merge", "o/r #1", "PR 1")

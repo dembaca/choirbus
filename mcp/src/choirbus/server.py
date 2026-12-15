@@ -2892,7 +2892,8 @@ async def ask_human(
     if shape := _ask_shape(need, context, recommendation, decision, where, answer_list):
         return _out("ask_human", {"posted": False, "hint": shape})
     typed, effective, hint = _typed_ask(ask_class, action, object, scope, effective,
-                                        askroute.decided(need, decision, answer_list, asked=_asked(need)))
+                                        askroute.decided(need, decision, answer_list, asked=_asked(need)),
+                                        answer_list)
     if hint:
         return _out("ask_human", {"posted": False, "hint": hint})
     route = await _ask_route(client, me, effective, only_human)
@@ -3186,7 +3187,7 @@ def _answers_hint(answer_list: list[str]) -> str:
 
 
 def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,
-               decided: tuple[str, ...]) -> tuple[askclass.Typed | None, str, str]:
+               decided: tuple[str, ...], answer_list: list[str]) -> tuple[askclass.Typed | None, str, str]:
     """RT-6.11 step 1 (ADR-021): the class the server sets for an ask_human call, from what the agent
     declared and the floor's words; with the kind (a class of effect or host is an approval, whatever
     kind was declared) and, when it is refused, the hint for the agent naming what is allowed."""
@@ -3195,6 +3196,12 @@ def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,
                                  floor_word=askroute.floor(*decided), pinned=trust.pinned(), texts=decided)
     except askclass.ClassError as exc:
         return None, effective, str(exc)
+    if typed and typed.cls != "approach" and (declared.strip() or trust.pinned()) \
+            and [a.strip().lower() for a in answer_list] not in ([], ["go", "no-go"]):
+        # a signature-free refusal is the second answer's, so it must be the no-go (ADR-021 point 4);
+        # asked of an ask the agent classed itself or on a host that pins keys, where it matters
+        return None, effective, ("an effect or host ask has the answers ['go', 'no-go'] or none: the second is the "
+                                 "refusal that needs no signature; put other alternatives in a question")
     return typed, (askroute.APPROVAL if typed and typed.cls != "approach" else effective), ""
 
 

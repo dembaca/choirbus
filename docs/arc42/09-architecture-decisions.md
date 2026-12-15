@@ -7307,6 +7307,9 @@ anchors stay and have to be named, not denied.
      - Such a host's server gives every ask a class: the declared one, or else
        `approach` for a question and `effect` for an approval, each lifted by
        its words (ADR-021 point 2). So none of its asks is unclassed.
+       *Built differently in 0.125.0 (#1113):* the server does not guess `effect` for an
+       approval without a class on such a host, it refuses it and names the lists, so the
+       agent declares what it asks (RT-6.11 step 9).
    - **It checks a signed approval, in this order, by its own clock** (skew:
      one minute):
      1. the format: `v`, `kind` and exactly its keys, as point 3 says;

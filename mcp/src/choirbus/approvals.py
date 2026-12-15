@@ -21,10 +21,15 @@ once, so a used nonce is remembered on disk until its `exp` plus the skew.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
+import os
 import threading
+import time
+from collections.abc import Iterator
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -39,6 +44,7 @@ from .signedobj import SignedObjectError, b64u, unb64u
 
 _ASSERTION = {"authenticator_data", "client_data_json", "signature"}
 NONCES_ENTRY = "approval_nonces"
+LOCK_SEC = 2.0  # how long a claim waits for the lock of the nonces
 NONCES_MAX = 4096  # used nonces kept at most; a full store refuses further approvals (fail closed)
 SESSION_LIFE_DEFAULT = signedobj.SESSION_KEY_LIFE  # the longest session key life a host accepts by default
 
@@ -266,17 +272,45 @@ class NonceStore:
             raise ValueError("approval_nonces does not decode")
         return {str(k): int(v) for k, v in data.items()}
 
+    @contextlib.contextmanager
+    def _file_lock(self) -> Iterator[None]:
+        """An exclusive lock over load and save, so that the sessions of one host (one login store) never
+        both spend the same nonce: tried again for LOCK_SEC, a lock that cannot be had fails closed."""
+        directory = self._host().directory
+        fd = -1
+        try:
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            fd = os.open(directory / (NONCES_ENTRY + ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            end = time.monotonic() + LOCK_SEC
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= end:
+                        raise OSError("the lock of the used nonces is held") from None
+                    time.sleep(0.02)
+        except OSError:
+            if fd >= 0:
+                os.close(fd)
+            raise
+        try:
+            yield
+        finally:
+            os.close(fd)
+
     def claim(self, nonce: str, exp: int, now: int, *, skew: int = signedobj.SKEW_SEC) -> bool:
         with self._lock:
             try:
-                used = {n: e for n, e in self._load().items() if e + skew > now}
+                with self._file_lock():
+                    return self._claim(nonce, exp, now, skew)
             except (OSError, ValueError, keystore.KeyStoreError):
                 return False
-            if nonce in used or len(used) >= NONCES_MAX:
-                return False
-            used[nonce] = exp
-            try:
-                self._host().save(NONCES_ENTRY, json.dumps(used, sort_keys=True))
-            except (OSError, keystore.KeyStoreError):
-                return False
-            return True
+
+    def _claim(self, nonce: str, exp: int, now: int, skew: int) -> bool:
+        used = {n: e for n, e in self._load().items() if e + skew > now}
+        if nonce in used or len(used) >= NONCES_MAX:
+            return False
+        used[nonce] = exp
+        self._host().save(NONCES_ENTRY, json.dumps(used, sort_keys=True))
+        return True

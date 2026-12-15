@@ -98,18 +98,23 @@ def lift(declared: Typed, floor_word: str | None, *texts: str) -> Typed:
 def _declared(declared: str, action: str, obj: str, scope: str, question: bool) -> Typed | None:
     """What the agent declared, checked: its Typed, `approach` for a question without a class, None
     for an approval without one. Raises ClassError."""
-    cls, action, obj, scope = declared.strip().lower(), action.strip().lower(), obj.strip(), scope.strip()
+    from .natsbus import card_text  # the card's own normalisation, so the approval binds what the card shows
+
+    cls, action = declared.strip().lower(), action.strip().lower()
+    obj, scope = card_text(obj, 10**6) or "", card_text(scope, 10**6) or ""
+    _check_declared(cls, action, obj, scope)
+    if not cls:
+        return Typed("approach") if question else None
+    return Typed(cls, action, obj, scope)
+
+
+def _check_declared(cls: str, action: str, obj: str, scope: str) -> None:
     if len(obj) > TEXT_MAX or len(scope) > TEXT_MAX:
         raise ClassError(f"object and scope are at most {TEXT_MAX} characters")
     if cls and cls not in RANK:
         raise ClassError(f"ask_class is one of {', '.join(CLASSES)}")
-    if not cls and (action or obj or scope):
-        raise ClassError("action, object and scope need ask_class (effect or host)")
-    if cls == "approach" and (action or obj or scope):
-        raise ClassError("an approach ask names no action, object or scope")
-    if not cls:
-        return Typed("approach") if question else None
-    return Typed(cls, action, obj, scope)
+    if (action or obj or scope) and cls in ("", "approach"):
+        raise ClassError("action, object and scope need ask_class effect or host; an approach ask names none")
 
 
 def resolve(declared: str, action: str, obj: str, scope: str, *, question: bool, floor_word: str | None,
@@ -121,6 +126,8 @@ def resolve(declared: str, action: str, obj: str, scope: str, *, question: bool,
     pins, since only a signed answer approves there. Raises ClassError, naming what is allowed."""
     base = _declared(declared, action, obj, scope, question)
     lifted = lift(base or Typed("approach"), floor_word, *texts)
+    if lifted.cls == "approach" and base is not None and not question:
+        raise ClassError("ask_class approach is for a question (kind=question); an approval names effect or host")
     if lifted.cls == "approach":
         if base is None and pinned:
             raise ClassError("on a host that pins keys an approval names ask_class (effect or host) and its action "

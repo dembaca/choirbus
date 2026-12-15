@@ -173,3 +173,20 @@ def test_the_session_key_certificate_life_is_at_most_eight_hours() -> None:
                                          "exp": NOW + 8 * 3600 + 1, "classes": ["effect"], "homes": [HOME],
                                          "nonce": b64u(bytes(16))})
     assert e.value.rule == "life"
+
+
+def test_two_sessions_of_one_host_never_both_spend_a_nonce(tmp_path: Path) -> None:
+    """The review of #1113: the sessions of a host share one store; the claim is under a file lock."""
+    import threading
+    store = keystore.HostFile(tmp_path / "login")
+    results: list[bool] = []
+
+    def claim() -> None:
+        results.append(approvals.NonceStore(store).claim("same", NOW + 300, NOW))
+
+    threads = [threading.Thread(target=claim) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count(True) == 1 and results.count(False) == 7
