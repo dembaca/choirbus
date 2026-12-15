@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"unicode/utf8"
 )
 
 // A person's key list (ADR-024's amendment of 2026-12-15, RT-6.55): the passkeys the person
@@ -21,10 +23,24 @@ const personKeysPrefix = "keys."
 
 // Bounds of the record (RT-6.55 step 2): the host reads at most this much.
 const (
-	MaxPersonKeys    = 8    // a person's keys at a time
-	MaxRemovedKeys   = 1024 // the removed credential ids kept; the oldest goes first
+	MaxPersonKeys    = 8   // a person's keys at a time
+	MaxRemovedKeys   = 256 // the removed credential ids kept; the oldest goes first (a list is one KV value of at most 256 KiB)
 	MaxKeyLabelRunes = 64
+
+	// Field bounds, so that a list's record has a largest size (RT-6.55 step 2, KEYS' message size):
+	// a credential id of at most 255 bytes (WebAuthn allows 1023; authenticators make 16 to 128),
+	// the SPKI of a key of at most 1024 bytes and an envelope of at most 8 KiB, each as base64url.
+	MaxCredentialIDLen = 340
+	MaxPublicKeyLen    = 1366
+	MaxKeyAddedLen     = 10924
+	MaxRPIDLen         = 253
+	MaxOriginLen       = 256
 )
+
+var base64urlText = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// credentialOK says whether s is a credential id as the records hold it: base64url, 1 to 255 bytes.
+func credentialOK(s string) bool { return len(s) <= MaxCredentialIDLen && base64urlText.MatchString(s) }
 
 // PersonKey is one passkey of a person: what a host needs to check an assertion by it.
 type PersonKey struct {
@@ -76,18 +92,39 @@ func (k PersonKeys) Check() error {
 	if len(k.Keys) > MaxPersonKeys || len(k.Removed) > MaxRemovedKeys {
 		return fmt.Errorf("%w: %d keys, %d removed", ErrKeyList, len(k.Keys), len(k.Removed))
 	}
+	if len(k.RPID) > MaxRPIDLen || len(k.Origin) > MaxOriginLen {
+		return fmt.Errorf("%w: a relying party id or origin too long", ErrKeyList)
+	}
 	seen := map[string]bool{}
 	for _, r := range k.Removed {
-		if r.CredentialID == "" || seen[r.CredentialID] {
-			return fmt.Errorf("%w: a removed id twice or empty", ErrKeyList)
+		if !credentialOK(r.CredentialID) || seen[r.CredentialID] {
+			return fmt.Errorf("%w: a removed id twice, empty or no credential id", ErrKeyList)
 		}
 		seen[r.CredentialID] = true
 	}
 	for _, key := range k.Keys {
-		if key.CredentialID == "" || seen[key.CredentialID] {
-			return fmt.Errorf("%w: a credential twice, or both live and removed", ErrKeyList)
+		if !credentialOK(key.CredentialID) || seen[key.CredentialID] {
+			return fmt.Errorf("%w: a credential twice, no credential id, or both live and removed", ErrKeyList)
+		}
+		if err := key.check(); err != nil {
+			return err
 		}
 		seen[key.CredentialID] = true
+	}
+	return nil
+}
+
+// check holds the key's fields to their bounds.
+func (k PersonKey) check() error {
+	switch {
+	case !slices.Contains([]string{"ES256", "EdDSA", "RS256"}, k.Alg):
+		return fmt.Errorf("%w: an algorithm that is none of ES256, EdDSA and RS256", ErrKeyList)
+	case k.PublicKey == "" || len(k.PublicKey) > MaxPublicKeyLen || !base64urlText.MatchString(k.PublicKey):
+		return fmt.Errorf("%w: a public key that is no base64url of at most 1024 bytes", ErrKeyList)
+	case k.KeyAdded != "" && (len(k.KeyAdded) > MaxKeyAddedLen || !base64urlText.MatchString(k.KeyAdded)):
+		return fmt.Errorf("%w: a key-added envelope that is no base64url of at most 8 KiB", ErrKeyList)
+	case k.Label == "" || utf8.RuneCountInString(k.Label) > MaxKeyLabelRunes:
+		return fmt.Errorf("%w: a label of 1 to %d characters is needed", ErrKeyList, MaxKeyLabelRunes)
 	}
 	return nil
 }

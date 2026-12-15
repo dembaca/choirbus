@@ -43,7 +43,7 @@ type lab struct {
 const (
 	// jsBaseRights are jsRights without the four of the GOALS stream (RT-6.46).
 	jsBaseRights = `"$JS.API.STREAM.CREATE.BUS", "$JS.API.STREAM.INFO.BUS", "$JS.API.CONSUMER.*.BUS", "$JS.API.CONSUMER.*.BUS.>",
-        "$JS.API.STREAM.CREATE.PRESENCE", "$JS.API.STREAM.INFO.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE.>", "$JS.API.STREAM.CREATE.STATS", "$JS.API.STREAM.INFO.STATS", "$JS.API.STREAM.UPDATE.STATS", "$JS.API.CONSUMER.*.STATS", "$JS.API.CONSUMER.*.STATS.>", "presence.person.*.v1", "$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1", "presence.identity.*.v1", "presence.anchor.*.v1", "presence.keys.*.v1",
+        "$JS.API.STREAM.CREATE.PRESENCE", "$JS.API.STREAM.INFO.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE", "$JS.API.CONSUMER.*.PRESENCE.>", "$JS.API.STREAM.CREATE.STATS", "$JS.API.STREAM.INFO.STATS", "$JS.API.STREAM.UPDATE.STATS", "$JS.API.CONSUMER.*.STATS", "$JS.API.CONSUMER.*.STATS.>", "presence.person.*.v1", "$JS.API.STREAM.MSG.GET.PRESENCE", "presence.attest.*.v1", "presence.notice.*.*.v1", "presence.identity.*.v1", "presence.anchor.*.v1", "presence_keys.*.v1",
         "$JS.API.INFO", "$JS.API.STREAM.CREATE.KV_BUS_DIRECTORY", "$JS.API.STREAM.INFO.KV_BUS_DIRECTORY", "$JS.API.DIRECT.GET.KV_BUS_DIRECTORY.>", "$KV.BUS_DIRECTORY.>",
         "$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY", "$JS.API.CONSUMER.CREATE.KV_BUS_DIRECTORY.>", "$JS.API.CONSUMER.DELETE.KV_BUS_DIRECTORY.*",
         "$JS.FC.PRESENCE.*.*", "$JS.FC.*.*.PRESENCE.*.*", "$JS.FC.KV_BUS_DIRECTORY.*.*", "$JS.FC.*.*.KV_BUS_DIRECTORY.*.*"`
@@ -52,11 +52,13 @@ const (
 	jsAskCardsRights = `"$JS.API.STREAM.CREATE.ASKCARDS", "$JS.API.STREAM.INFO.ASKCARDS", "$JS.API.CONSUMER.*.ASKCARDS", "$JS.API.CONSUMER.*.ASKCARDS.>"`
 	// jsTrustRights are the four of the TRUST stream (ADR-024).
 	jsTrustRights = `"$JS.API.STREAM.CREATE.TRUST", "$JS.API.STREAM.INFO.TRUST", "$JS.API.CONSUMER.*.TRUST", "$JS.API.CONSUMER.*.TRUST.>"`
+	// jsKeysRights are the five of the KEYS stream (RT-6.55).
+	jsKeysRights = `"$JS.API.STREAM.CREATE.KEYS", "$JS.API.STREAM.INFO.KEYS", "$JS.API.CONSUMER.*.KEYS", "$JS.API.CONSUMER.*.KEYS.>", "$JS.API.STREAM.MSG.GET.KEYS"`
 	// jsPromptsRights are the four of the PROMPTS stream (console permission prompts).
 	jsPromptsRights = `"$JS.API.STREAM.CREATE.PROMPTS", "$JS.API.STREAM.INFO.PROMPTS", "$JS.API.CONSUMER.*.PROMPTS", "$JS.API.CONSUMER.*.PROMPTS.>"`
 	// jsBridgeRights are the four of the bridge's two buckets (0.120.0).
 	jsBridgeRights = `"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE", "$JS.API.STREAM.CREATE.KV_BUS_BRIDGE_SEEN", "$JS.API.STREAM.INFO.KV_BUS_BRIDGE_SEEN"`
-	jsRights       = jsBaseRights + ", " + jsGoalsRights + ", " + jsAskCardsRights + ", " + jsTrustRights + ", " + jsPromptsRights + ", " + jsBridgeRights
+	jsRights       = jsBaseRights + ", " + jsGoalsRights + ", " + jsAskCardsRights + ", " + jsTrustRights + ", " + jsKeysRights + ", " + jsPromptsRights + ", " + jsBridgeRights
 	jsNoticeRights = `"$JS.API.STREAM.CREATE.KV_BUS_NOTICES", "$JS.API.STREAM.INFO.KV_BUS_NOTICES", "$JS.API.DIRECT.GET.KV_BUS_NOTICES.>",
         "$KV.BUS_NOTICES.>", "$JS.API.CONSUMER.*.KV_BUS_NOTICES", "$JS.API.CONSUMER.*.KV_BUS_NOTICES.>", "$JS.FC.KV_BUS_NOTICES.*.*", "$JS.FC.*.*.KV_BUS_NOTICES.*.*"`
 	jsNoticeSubscribe = `"_INBOX.>", "notice.confirm.*.*"`

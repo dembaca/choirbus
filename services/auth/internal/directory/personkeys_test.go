@@ -6,6 +6,7 @@ package directory
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -89,5 +90,41 @@ func TestAValueAtAKeysKeyThatIsNoKeyListIsRefused(t *testing.T) {
 		if _, _, ok, err := s.PersonKeys(ctx(t), "sub-ann"); ok || err == nil {
 			t.Errorf("%s: read as a key list (ok %v, err %v)", name, ok, err)
 		}
+	}
+}
+
+// A list keeps each field to a bound, so the record that is made of it has a largest size (the KEYS
+// stream's message size holds it, callout's TestTheLargestKeyListRecordFitsTheKeysStream).
+func TestAKeyListKeepsItsFieldBounds(t *testing.T) {
+	one := func(edit func(*PersonKey)) PersonKeys {
+		k := someKeys(1)
+		edit(&k[0])
+		return PersonKeys{Sub: "sub-ann", Keys: k}
+	}
+	long := strings.Repeat("A", MaxCredentialIDLen+1)
+	for name, bad := range map[string]PersonKeys{
+		"a credential id of 256 bytes":         one(func(k *PersonKey) { k.CredentialID = long }),
+		"a credential id that is no base64url": one(func(k *PersonKey) { k.CredentialID = "a=b" }),
+		"an unknown algorithm":                 one(func(k *PersonKey) { k.Alg = "ES384" }),
+		"an empty public key":                  one(func(k *PersonKey) { k.PublicKey = "" }),
+		"a public key too long":                one(func(k *PersonKey) { k.PublicKey = strings.Repeat("A", MaxPublicKeyLen+1) }),
+		"an envelope too long":                 one(func(k *PersonKey) { k.KeyAdded = strings.Repeat("A", MaxKeyAddedLen+1) }),
+		"an envelope that is no base64url":     one(func(k *PersonKey) { k.KeyAdded = "a b" }),
+		"an empty label":                       one(func(k *PersonKey) { k.Label = "" }),
+		"a label of 65 characters":             one(func(k *PersonKey) { k.Label = strings.Repeat("ä", MaxKeyLabelRunes+1) }),
+		"a removed id too long":                {Sub: "sub-ann", Removed: []RemovedKey{{CredentialID: long}}},
+		"a relying party id too long":          {Sub: "sub-ann", RPID: strings.Repeat("a", MaxRPIDLen+1)},
+	} {
+		if err := bad.Check(); !errors.Is(err, ErrKeyList) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	edge := one(func(k *PersonKey) {
+		k.CredentialID = long[:MaxCredentialIDLen]
+		k.Label = strings.Repeat("ä", MaxKeyLabelRunes)
+		k.KeyAdded = strings.Repeat("A", MaxKeyAddedLen)
+	})
+	if err := edge.Check(); err != nil {
+		t.Errorf("a key at every bound: %v", err)
 	}
 }

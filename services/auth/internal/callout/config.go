@@ -135,7 +135,7 @@ func (c Config) check() error {
 	if c.Subjects.Presence == c.Subjects.Prefix {
 		return fmt.Errorf("callout: presence prefix %q must differ from the subject prefix (they would overlap)", c.Subjects.Presence)
 	}
-	for _, check := range []func() error{c.Subjects.checkStats, c.Subjects.checkReq, c.Subjects.checkAskCards, c.Subjects.checkTrust, c.Subjects.checkPrompts, c.Bridge.check} {
+	for _, check := range []func() error{c.Subjects.checkStats, c.Subjects.checkReq, c.Subjects.checkAskCards, c.Subjects.checkTrust, c.Subjects.checkKeys, c.Subjects.checkPrompts, c.Bridge.check} {
 		if err := check(); err != nil {
 			return err
 		}
@@ -214,6 +214,21 @@ func (s Subjects) checkTrust() error {
 		return fmt.Errorf("callout: trust prefix %q is the deliver, the inbox or the confirmation prefix", s.Trust)
 	case slices.Contains([]string{s.Prefix, s.Presence, s.Stats, s.Req, goals, s.AskCards}, s.Trust):
 		return fmt.Errorf("callout: trust prefix %q must differ from the other prefixes (they would overlap)", s.Trust)
+	}
+	return nil
+}
+
+// checkKeys checks the key list records' prefix, the presence prefix with "_keys" after it
+// (consumers.KeysPrefix): not the deliver, inbox or confirmation root and none of the other prefixes.
+func (s Subjects) checkKeys() error {
+	keys := consumers.KeysPrefix(s.Presence)
+	others := []string{s.Prefix, s.Stats, s.Req, s.Goals, s.AskCards, s.Trust, s.Prompts,
+		consumers.DefaultGoalsPrefix, consumers.DefaultAskCardsPrefix, consumers.DefaultTrustPrefix}
+	switch {
+	case slices.Contains([]string{DeliverPrefix, inboxPrefix, notices.ConfirmRoot}, keys):
+		return fmt.Errorf("callout: the key list records' prefix %q is the deliver, the inbox or the confirmation prefix", keys)
+	case slices.Contains(others, keys):
+		return fmt.Errorf("callout: the key list records' prefix %q (the presence prefix with _keys) must differ from the other prefixes", keys)
 	}
 	return nil
 }

@@ -461,6 +461,7 @@ func startStreams(ctx, startCtx context.Context, mgr *consumers.Manager, log *sl
 		consumers.GoalsStarter{M: mgr, Log: log}.Start,
 		consumers.AskCardsStarter{M: mgr, Log: log}.Start,
 		consumers.TrustStarter{M: mgr, Log: log}.Start,
+		consumers.KeysStarter{M: mgr, Log: log}.Start,
 		consumers.PromptsStarter{M: mgr, Log: log}.Start,
 	}
 	var dones []<-chan struct{}
@@ -616,6 +617,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	// A session alternating between networks is refused, a host key reported (#154 step 3).
 	svc.SetWatcher(&theft.Guard{Log: log})
 	svc.SetAttester(callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream}.WithAlias()) // #413
+	svc.SetKeysPublisher(callout.NATSAttester{NC: jsnc, Stream: consumers.KeysStream})            // RT-6.55
 	// Plan B's record for hosts before 0.118.0, beside every credential (RT-6.39 step 5).
 	// A copied session or host key is noticed for the owner (#154 step 3).
 	svc.SetNoticer(callout.NATSNoticer{NC: jsnc})
