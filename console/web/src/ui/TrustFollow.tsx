@@ -1,5 +1,5 @@
 import { useState } from "react"
-import type { ConsoleApi, MemberHome, Operator } from "../api/types"
+import type { ConsoleApi, MemberHome, MyAgent, Operator } from "../api/types"
 import { followEnvelope } from "../trust/build"
 import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
 import { Chip } from "./Homes"
@@ -171,19 +171,38 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
  * to without owning them, read-only (name, owner, state), and for each whether their own agents there follow
  * its crown. The switch and its conditions make a `follow` record, signed by the person's passkey and sent to
  * the home's trust subject under their own login; without `api` and `me` (or an anchor) the rows are the list only. */
-export function OtherHomes({ member, names, api, me, now = Date.now() }: {
+/** What the person's own agents in a home state in their presence (RT-6.54 step 8), as the login
+ * service's list of her agents gives it: of those whose presence is known, how many say their
+ * host holds her pinned key and how many follow the home's crown now. Null where no agent of
+ * hers in the home states anything (none signed in, or an older login service). Their own word,
+ * for her only: a label, never a proof. */
+export function agentsText(agents: readonly MyAgent[] | null | undefined, home: string): string | null {
+  const known = (agents ?? []).filter((a) => a.home === home && a.pinned !== undefined && a.follows !== undefined)
+  if (known.length === 0) return null
+  const n = known.length
+  const of = (k: number): string => `${k} of ${n}`
+  return `Your agents here now: ${of(known.filter((a) => a.pinned).length)} on a host with your key pinned, `
+    + `${of(known.filter((a) => a.follows).length)} following the crown.`
+}
+
+export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
+  /** Her own agents signed in now (`GET /v1/my-agents`), for each home's count. */
+  agents?: readonly MyAgent[] | null
+  /** The home whose form is open from the start (RT-6.54 step 9: "Yes, and follow here"). */
+  open?: string
 }) {
   // keyed by the anchor: it arrives after the first paint (`/v1/me`) and again on a reconnect, and rows read
   // before it would show "requests only" with the switch off, one click from signing an end by mistake
-  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} />
+  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} />
 }
 
-function OtherHomesOf({ member, names, api, me, now }: {
+function OtherHomesOf({ member, names, api, me, now, agents, first }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
+  agents?: readonly MyAgent[] | null; first?: string
 }) {
   const anchor = me?.anchor ?? ""
-  const [open, setOpen] = useState<string | null>(null)
+  const [open, setOpen] = useState<string | null>(first ?? null)
   const [saved, setSaved] = useState<Record<string, SavedFollow>>(() => anchor === "" ? {} : loadFollows(anchor))
   if (member.length === 0) return null
   const can = api !== undefined && anchor !== ""
@@ -215,6 +234,7 @@ function OtherHomesOf({ member, names, api, me, now }: {
       <ul className="homes-list">
         {member.map((m) => {
           const owner = names[m.owner] ?? "unknown"
+          const stated = can ? agentsText(agents, m.name) : null
           return (
             <li key={m.name} className={`home-row${open === m.name ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
               <div className="home-row__main">
@@ -227,6 +247,7 @@ function OtherHomesOf({ member, names, api, me, now }: {
                     onClick={() => { setOpen(open === m.name ? null : m.name) }}>Crown</button>}
                 </span>
               </div>
+              {stated !== null && <p className="homes-note homes-follow__agents">{stated}</p>}
               {can && open === m.name && (
                 <FollowForm api={api} anchor={anchor} home={m} ownerName={owner} saved={saved[m.name]}
                   onSaved={(s) => { setSaved((was) => ({ ...was, [m.name]: s })) }} />

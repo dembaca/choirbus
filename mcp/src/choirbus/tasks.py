@@ -390,6 +390,15 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
     return out
 
 
+def mark_followers(rows: list[dict[str, Any]], followers: Collection[str]) -> list[dict[str, Any]]:
+    """`follows: true` in the roster rows of the agents whose host says it follows this home's
+    crown (RT-6.54 step 8); the caller passes them only to the crown's holder."""
+    for row in rows:
+        if row["agent"] in followers:
+            row["follows"] = True
+    return rows
+
+
 def _usage(rows: list[dict[str, Any]], usage: Mapping[str, Mapping[str, Any]],
            owners: Mapping[str, Mapping[str, Any]]) -> None:
     """Add the numbers to the roster rows (ADR-008 step 3); a 0 is a number.

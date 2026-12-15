@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from choirbus import follow, gate, lease, natsbus, pinning, signedobj, trust, trustinbox, trustops
+from choirbus import follow, gate, lease, natsbus, pinning, signedobj, tasks, trust, trustinbox, trustops
 from choirbus.model import Post
 from choirbus.signedobj import SignedObjectError as Refused
 from choirbus.signedobj import b64u
@@ -516,4 +516,53 @@ def test_a_dotted_owner_is_named_with_its_dot_as_the_login_record_has_it(world: 
     _keep(_obj(persons=["a~dembach"]))
     assert _judge([_post(2)]) == {}
     assert "none of the persons" in follow.mismatch(_now()[0], "a.dembach", "a.dembach")  # type: ignore[arg-type]
+
+
+# --- step 8: what the presence states --------------------------------------------------------
+
+def test_the_presence_states_whether_this_host_follows_and_whether_it_pinned(world: SimpleNamespace) -> None:
+    """RT-6.54 step 8: two booleans, judged as a task would be: `follows` only while the record
+    covers the crown's holder now, `pinned` for a live pin whether or not anything is followed."""
+    assert follow.presence_flags(HOME, NOW + 120) == (False, True)         # pinned, no record
+    _keep(_obj())
+    assert follow.presence_flags(HOME, NOW + 120) == (True, True)
+    assert follow.presence_flags("other-home", NOW + 120) == (False, True)
+    assert follow.presence_flags(HOME, NOW + 31 * DAY) == (False, True)    # the record ran out
+    world.view = lease.CrownView(me="me", holder=HOLDER, holder_anchor=BOB, home_owner=ALICE,
+                                 holder_is=lease.HOLDER_FOREIGN)
+    assert follow.presence_flags(HOME, NOW + 120) == (False, True)         # the holder is nobody the record names
+    world.view = None
+    assert follow.presence_flags(HOME, NOW + 120) == (False, True)         # the crown is not known
+    world.state = trust.UNPINNED
+    assert follow.presence_flags(HOME, NOW + 120) == (False, False)
+    world.state = _state(_pin(OWNER, OWN, until=NOW - 1))
+    assert follow.presence_flags(HOME, NOW + 120) == (False, False)        # the pin ended
+
+
+def test_the_flags_ride_in_the_presence_as_literal_trues_only() -> None:
+    body = natsbus.encode_presence("online", "", "", follows=True, pinned=True)
+    assert natsbus.decode_presence_trust(body) == (True, True)
+    plain = natsbus.encode_presence("online", "", "")
+    assert b"follows" not in plain and b"pinned" not in plain             # an older reader sees the body it knows
+    assert natsbus.decode_presence_trust(plain) == (False, False)
+    assert natsbus.decode_presence_trust(b'{"v":1,"status":"online","follows":"yes","pinned":1}') == (False, False)
+    assert natsbus.decode_presence_trust(b"junk") == (False, False)
+
+
+def test_only_the_crowns_holder_reads_who_follows(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Step 8: the followed person's agent, holding the crown, sees in its roster who follows;
+    every other session's roster says nothing about it."""
+    source = SimpleNamespace(followers=lambda names: {n for n in names if n == "f1"})
+    monkeypatch.setattr(lease, "_nats_source", source)
+    assert lease.followers(["f1", "f2"]) == set()                          # the holder is another's agent
+    world.view = lease.CrownView(me="me", holder="me", holder_is=lease.HOLDER_SELF)
+    assert lease.followers(["f1", "f2"]) == {"f1"}
+    rows = tasks.mark_followers(tasks.roster(
+        [lease.RosterEntry(username="ann-x-1", status="online", user_id="f1"),
+         lease.RosterEntry(username="bob-x-2", status="online", user_id="f2")], [], {}), {"ann-x-1"})
+    assert [r.get("follows") for r in rows] == [True, None]
+    source.followers = lambda names: 1 / 0
+    assert lease.followers(["f1"]) == set()                                # a label, never a failure
+    world.view = None
+    assert lease.followers(["f1"]) == set()
 

@@ -289,6 +289,22 @@ def mismatch(rec: Record, holder_anchor: str, home_owner: str = "") -> str:
     return ""
 
 
+def presence_flags(home: str, now: float | None = None) -> tuple[bool, bool]:
+    """(follows, pinned) as this agent's presence states them (step 8): this host's follow record
+    counts for the home's crown holder now, and this host holds a live pin of its owner's key.
+    Two booleans for a roster and a page; nothing of the record or the key. Never raises."""
+    now = time.time() if now is None else now
+    try:
+        state = trust.load()
+        pinned = bool(state.pinned and not state.problem and any(p.live(int(now)) for p in state.pins))
+        holder, owners, why = _holder()
+        rec = None if why or not home else current(home, now)[0]
+        return bool(holder and rec is not None and not mismatch(rec, *owners)), pinned
+    except Exception as exc:  # noqa: BLE001 — in doubt neither
+        log.info("follow: the presence flags were not read: %s", exc)
+        return False, False
+
+
 async def _home(client: ChatPort) -> tuple[str, str]:
     home_id = await client.work_channel_id()
     return home_id, (await client.get_channel(home_id)).name or ""

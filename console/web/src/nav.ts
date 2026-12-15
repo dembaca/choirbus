@@ -11,7 +11,7 @@ import type { View } from "./ui/TopBar"
 // move pushes a place, the browser's Back and Forward come back through
 // popstate.
 
-export type Place = { view: View; agent?: string; ask?: string }
+export type Place = { view: View; agent?: string; ask?: string; follow?: string }
 
 const VIEWS: readonly string[] = ["agents", "asks", "progress", "stats", "homes"]
 
@@ -24,6 +24,7 @@ export function asPlace(state: unknown): Place | null {
   const place: Place = { view: s.view as View }
   if (typeof s.agent === "string") place.agent = s.agent
   if (typeof s.ask === "string") place.ask = s.ask
+  if (typeof s.follow === "string" && followable(s.view, s.follow)) place.follow = s.follow
   return place
 }
 
@@ -37,7 +38,20 @@ export function placeOfSearch(search: string): Place {
   const ask = q.get("ask")
   if (agent) place.agent = agent
   if (ask) place.ask = ask
+  const follow = q.get("follow")
+  if (follow && followable(place.view, follow)) place.follow = follow
   return place
+}
+
+/** `follow` (RT-6.54 step 9) names the home whose Crown form the Manage page opens: only on that
+ * page, and only a home's name. A name no home of other people has just shows the page. */
+function followable(view: string, home: string): boolean {
+  return view === "homes" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(home)
+}
+
+/** The Manage page with a home's Crown form open. */
+export function followPlace(home: string): Place {
+  return { view: "homes", follow: home }
 }
 
 /** The deep link a channel header gives (RT-6.6 step 7, #541):
@@ -66,6 +80,7 @@ export function searchOf(place: Place): string {
   if (place.view !== "agents") q.set("view", place.view)
   if (place.agent) q.set("agent", place.agent)
   if (place.ask) q.set("ask", place.ask)
+  if (place.follow) q.set("follow", place.follow)
   const text = q.toString()
   return text ? `?${text}` : ""
 }

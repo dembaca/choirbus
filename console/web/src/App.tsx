@@ -21,7 +21,7 @@ import { Homes } from "./ui/Homes"
 import { AddAgentDrawer, useAddAgent } from "./ui/AddAgent"
 import { isOpen, statsByAgent } from "./ui/agents"
 import { agentOf, askPlace, asPlace, focusOf, loadedDeepLink, loadedPlace, neighbour, pushPlace, replacePlace,
-  type Place } from "./nav"
+  followPlace, type Place } from "./nav"
 import { DEFAULT_PREFS, linkedPrefs, loadPrefs, picked, savePrefs, type Linked, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
 
@@ -461,9 +461,9 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               notices={<><Notices notices={notices} onSeen={seeNotice} /><PermissionPrompts prompts={prompts} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
-              prefs={prefs} onPrefs={setPrefs} />}
+              prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} />}
             <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={readsOn} prefs={prefs} onPrefs={setPrefs} onFail={fail}
-              onAddAgent={openAddAgent} />
+              onAddAgent={openAddAgent} follow={place.follow} />
           </div>
         </div>
       </main>
@@ -502,8 +502,10 @@ function inColumnOrder(all: AgentCard[]): AgentCard[] {
 }
 
 /** The Progress (#326) or the Stats view, whichever is the place's; neither for another view. */
-function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, onAddAgent }: {
+function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, onAddAgent, follow }: {
   view: View
+  /** The home whose Crown form the Manage page opens (RT-6.54 step 9, nav.followPlace). */
+  follow?: string
   api: ConsoleApi
   me: Operator | null
   cards: AgentCard[]
@@ -516,6 +518,6 @@ function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, 
 }) {
   if (view === "progress") return <Progress api={api} prefs={prefs} onPrefs={onPrefs} onFail={onFail} />
   if (view === "stats") return <Stats api={api} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} />
-  if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} onAddAgent={onAddAgent} />
+  if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} onAddAgent={onAddAgent} follow={follow} />
   return null
 }

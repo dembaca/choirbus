@@ -70,8 +70,10 @@ PROVEN = {
         # the trust handler's text, which this walk reaches through natsbus; no reader of a bridge
         # record changed: the tags pass again; ADR-030 part D (0.123.0): signedobj gained the `follow`
         # kind and the trust handler hands such a record to follow.py, which this walk reaches through
-        # natsbus; no reader of a bridge record changed: the tags pass again
-        "0e20d0f8ed4a0193d6d090386e6309ceaa55f22baaf2dba0100d65a4c4d448db",
+        # natsbus; no reader of a bridge record changed: the tags pass again; RT-6.54 step 8 (0.123.0):
+        # the presence body gained `follows` and `pinned` (encode_presence, the bus's own flags), which
+        # this walk reaches; an older reader ignores the keys: the tags pass again
+        "2e792db66fafb8bbe159392fe56a920f63158376abc6295995b24a8d5e0fbc15",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
         "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",

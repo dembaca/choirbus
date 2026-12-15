@@ -306,14 +306,17 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
     cookie, authd = await homes_login(secure)
     authd.answers[("GET", "/v1/my-agents")] = (200, {"agents": [
         {"name": "agent-a", "home": "dev", "last_login": 1790000000, "owner": "pat.k", "trusted": ["x.k"],
-         "alias": "pat-bus-ab12"},
-        {"name": "agent-b", "alias": "Not A Name!"}, {"name": "agent-c", "alias": 7},
+         "alias": "pat-bus-ab12", "follows": False, "pinned": True},
+        {"name": "agent-b", "alias": "Not A Name!", "follows": "yes", "pinned": True},
+        {"name": "agent-c", "alias": 7, "pinned": True},
         {"home": "dev"}, "junk"]}, {})
     status, _h, body = await get(secure, "/v1/my-agents?owner=someone-else", cookie=cookie)
     assert status == 200
     # an alias of the login service's form passes (0.121.0); one that is not, or absent, is left out
     assert json.loads(body) == {"agents": [
-        {"name": "agent-a", "home": "dev", "last_login": 1790000000, "alias": "pat-bus-ab12"},
+        # RT-6.54 step 8: the two follow flags pass as two booleans, both or neither
+        {"name": "agent-a", "home": "dev", "last_login": 1790000000, "alias": "pat-bus-ab12",
+         "follows": False, "pinned": True},
         {"name": "agent-b", "home": "", "last_login": 0}, {"name": "agent-c", "home": "", "last_login": 0}]}
     method, path, bearer, _m, _b = authd.calls[-1]
     assert (method, path) == ("GET", "/v1/my-agents") and bearer.startswith("Bearer ")

@@ -29,7 +29,7 @@ import time
 from collections import deque
 
 import httpx
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote, urlsplit
@@ -124,6 +124,15 @@ ALIAS_FORM = re.compile(r"[a-z][a-z0-9._-]{1,31}")
 def _alias_field(alias: object) -> dict[str, str]:
     """`{"alias": a}` for a readable name of the login service's form, else nothing."""
     return {"alias": alias} if isinstance(alias, str) and ALIAS_FORM.fullmatch(alias) else {}
+
+
+def _follow_fields(row: Mapping[str, object]) -> dict[str, bool]:
+    """A `my-agents` row's `follows` and `pinned` (RT-6.54 step 8), both or neither: what the
+    agent's presence states, only as two literal booleans."""
+    follows, pinned = row.get("follows"), row.get("pinned")
+    if isinstance(follows, bool) and isinstance(pinned, bool):
+        return {"follows": follows, "pinned": pinned}
+    return {}
 
 
 def _anchor_field(view: View) -> dict[str, str]:
@@ -710,8 +719,9 @@ class Console:
                          headers: dict[str, str]) -> httpd.Response:
         """`GET /v1/my-agents` (RT-6.50 step 10, #927): the person's own agents that hold a
         credential now, as the login service lists them for her token: only name, readable name
-        (`alias`, from 0.121.0, left out when it has none or is not of an alias's form), home and
-        last credential of each, whatever else the answer holds. The page is open to a person
+        (`alias`, from 0.121.0, left out when it has none or is not of an alias's form), home,
+        last credential and the two follow flags of its presence (RT-6.54 step 8) of each,
+        whatever else the answer holds. The page is open to a person
         outside the operators group; the filter is the login service's, never a parameter."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
@@ -729,7 +739,7 @@ class Console:
             rows = doc.get("agents") if isinstance(doc, dict) else None
             doc = {"agents": [
                 {"name": r["name"], "home": r.get("home", ""), "last_login": r.get("last_login", 0),
-                 **_alias_field(r.get("alias"))}
+                 **_alias_field(r.get("alias")), **_follow_fields(r)}
                 for r in (rows if isinstance(rows, list) else [])
                 if isinstance(r, dict) and isinstance(r.get("name"), str)]}
         return httpd.Response.json(doc, answer.status, API_HEADERS)

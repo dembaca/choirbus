@@ -258,6 +258,7 @@ func (n NATSAttester) directGet(ctx context.Context, req map[string]any) ([]dire
 type directMsg struct {
 	Subject string `json:"subject"`
 	Data    []byte `json:"data"`
+	Time    string `json:"time"` // when the stream stored it (RFC 3339)
 }
 
 // LastAlias implements AliasReads: the agent's own previous record's alias,
