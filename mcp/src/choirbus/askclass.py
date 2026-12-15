@@ -1,0 +1,95 @@
+"""The class of an ask and its typed action (ADR-021 points 1 to 3, #1108; RT-6.11, RT-6.25).
+
+An ask carries `class` (`approach`, `effect` or `host`), an `action` from its class's closed list,
+and an `object` and a `scope` (what it acts on and how far it reaches), beside its free text. The
+asking agent's own server sets the class: the agent declares it, the server **lifts** it by words of
+a higher class (the floor, `askroute.FLOOR`, and the narrow words of `host` below) and never lowers
+it. A reader that meets a class or an action it does not know treats the ask as `host`.
+
+Pure functions; the card (`natsbus.ask_card_v3`) and the signed approval (`approvals.py`) read these
+words, and a test holds the lists together with ADR-021.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+CLASSES = ("approach", "effect", "host")  # lowest first: the higher one counts when an ask touches two
+RANK = {c: i for i, c in enumerate(CLASSES)}
+ACTIONS: dict[str, tuple[str, ...]] = {
+    "host": ("tool", "run", "sandbox", "secret", "login", "install", "trust", "permission", "settings"),
+    "effect": ("merge", "tag", "release", "publish", "deploy", "push", "delete", "write", "spend", "run"),
+    "approach": (),
+}
+TEXT_MAX = 200  # characters of an `object` or a `scope`
+
+# The floor's word (askroute.FLOOR) names an action of a class: the word that lifted names the action.
+FLOOR_ACTION: dict[str, tuple[str, str]] = {
+    "merge": ("effect", "merge"), "deploy": ("effect", "deploy"), "release": ("effect", "release"),
+    "install": ("host", "install"), "delete": ("effect", "delete"), "push": ("effect", "push"),
+    "external write": ("effect", "write"), "spending": ("effect", "spend"),
+}
+# The lift into `host` is narrow: only forms that are unambiguous. "key", "trust" and "settings" lift
+# nothing on their own (the agent's declared class and action decide there).
+HOST_WORDS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    ("sandbox", "sandbox", re.compile(r"\b(?:sandbox\w*|leav(?:e|ing) the sandbox)\b", re.I)),
+    ("secret", "secret", re.compile(r"\b(?:secrets?|passwords?|credentials?|api[ -]?keys?|private keys?)\b", re.I)),
+    ("login", "login", re.compile(r"\b(?:tokens?|log(?:s|ged|ging)?[ -]?in|logins?)\b", re.I)),
+    ("install", "install", re.compile(r"\b(?:(?:un|re)?install\w*|installier\w*)\b", re.I)),
+    ("permission", "permission", re.compile(r"\bpermission[ -]rules?\b", re.I)),
+)
+
+
+class ClassError(ValueError):
+    """A class or an action the server refuses; the text names what is allowed."""
+
+
+@dataclass(frozen=True)
+class Typed:
+    """An ask's class and typed action, as the server holds them and the card carries them."""
+
+    cls: str
+    action: str = ""
+    object: str = ""
+    scope: str = ""
+
+
+def check(cls: str, action: str) -> None:
+    """Refuses a class that is none of the three, and an action not on its class's list (an
+    `approach` has none), naming the list (ADR-021 point 3)."""
+    if cls not in RANK:
+        raise ClassError(f"class is one of {', '.join(CLASSES)}")
+    if action not in ACTIONS[cls] and (action or ACTIONS[cls]):
+        listed = ", ".join(ACTIONS[cls]) or "none (an approach ask names no action)"
+        raise ClassError(f"action {action!r} is not on the list of class {cls}: {listed}")
+
+
+def known(cls: str, action: str) -> bool:
+    """Whether a reader knows this class and action; a reader that does not treats the ask as `host`."""
+    try:
+        check(cls, action)
+    except ClassError:
+        return False
+    return True
+
+
+def higher(a: str, b: str) -> str:
+    """The higher of two classes; one a reader does not know counts as `host`."""
+    ra, rb = RANK.get(a, RANK["host"]), RANK.get(b, RANK["host"])
+    return CLASSES[max(ra, rb)]
+
+
+def lift(declared: Typed, floor_word: str | None, *texts: str) -> Typed:
+    """The class an ask gets: the declared one, lifted (never lowered) by the floor's word and by the
+    narrow words of `host`. A lift carries its action; `object` and `scope` stay the agent's. An
+    action the declared class already named is kept when the lifted class is the same."""
+    out = declared
+    candidates: list[tuple[str, str]] = []
+    if floor_word and floor_word in FLOOR_ACTION:
+        candidates.append(FLOOR_ACTION[floor_word])
+    text = " ".join(t for t in texts if t)
+    candidates += [("host", action) for _word, action, rx in HOST_WORDS if rx.search(text)]
+    for cls, action in candidates:
+        if RANK[cls] > RANK[out.cls]:
+            out = Typed(cls, action, out.object, out.scope)
+    return out

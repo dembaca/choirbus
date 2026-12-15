@@ -1090,6 +1090,12 @@ class OpenAsk:
     # only then is there a full card to publish and a v2 hash to take. Never in a record.
     full: bool = True
     cut: bool = False
+    # ADR-021, #1108 (RT-6.11): the class and typed action the asking server set; "" for an ask
+    # of a server before 0.125.0 (unclassed: its card stays v2). Never in the ask record.
+    cls: str = ""
+    action: str = ""
+    object: str = ""
+    scope: str = ""
 
 
 @dataclass(frozen=True)
@@ -1227,6 +1233,38 @@ def ask_card_v2(a: OpenAsk) -> dict[str, Any]:
             "where": card_text(a.where, _UNBOUNDED) or "", "answers": list(answers)}
 
 
+def ask_card_v3(a: OpenAsk) -> dict[str, Any]:
+    """The card of a classed ask (ADR-021 point 3, ADR-022 point 3; #1108): ask_card_v2's ten keys
+    with `v` 3 and four more: `class`, `action` (a word of the class's list, "" for `approach`),
+    `object` and `scope` (one line each, at most askclass.TEXT_MAX characters, normalised as
+    `where`). The class stands here once; a console reads it from nowhere else. A NatsBusError for
+    a class or an action that is none of ADR-021's, so no card is made for it."""
+    from . import askclass
+
+    try:
+        askclass.check(a.cls, a.action)
+    except askclass.ClassError as exc:
+        raise NatsBusError(f"an ask's class: {exc}") from None
+    card = ask_card_v2(a)
+    card["v"] = 3
+    card.update({"class": a.cls, "action": a.action,
+                 "object": card_text(a.object, askclass.TEXT_MAX) or "",
+                 "scope": card_text(a.scope, askclass.TEXT_MAX) or ""})
+    return card
+
+
+def ask_card_bytes_v3(a: OpenAsk) -> bytes:
+    """The canonical bytes of a classed ask's card (ask_card_v3), as ask_card_bytes_v2's."""
+    return json.dumps(ask_card_v3(a), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False).encode("utf-8")
+
+
+def ask_card_sha256_v3(a: OpenAsk) -> str:
+    """The hash a signed approval carries in `card` (ADR-022 point 3): SHA-256 of ask_card_bytes_v3,
+    64 lower-case hex characters."""
+    return hashlib.sha256(ask_card_bytes_v3(a)).hexdigest()
+
+
 def card_whole(a: OpenAsk) -> bool:
     """Whether an ask's full card holds its whole wording (#667 part 2's reread): written by a
     release that keeps it (OpenAsk.full), and every answer kept whole by the record's rule (an
@@ -1261,7 +1299,7 @@ def ask_card_text_len(a: OpenAsk) -> int:
 def encode_ask_card(a: OpenAsk) -> bytes:
     """The body an asking session publishes on `<askcards>.<home>.<agent>.<seq>` (#667 part 2):
     ask_card_bytes_v2. A NatsBusError when it is longer than ASK_CARD_MAX_BYTES."""
-    body = ask_card_bytes_v2(a)
+    body = ask_card_bytes_v3(a) if a.cls else ask_card_bytes_v2(a)  # a classed ask has the card v3
     if len(body) > ASK_CARD_MAX_BYTES:
         raise NatsBusError(f"an ask's card is {len(body)} bytes, over {ASK_CARD_MAX_BYTES}")
     return body
