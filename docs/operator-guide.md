@@ -1562,8 +1562,14 @@ and the attestation. `git verify-tag v<version>` on a checkout of the repository
 ([the version pin and its signature check](#the-version-pin-and-its-signature-check)) proves
 the owner signed that commit. The attestation proves which workflow built a package, not that
 the owner's tag is the one it built, so put them side by side: `gh attestation verify
-oci://ghcr.io/dembaca/charts/choirbus:<version> --owner dembaca` (and the same for each
-image, `oci://ghcr.io/dembaca/choirbus-auth:<version>` and so on), then read the chart's
+oci://ghcr.io/dembaca/charts/choirbus:<version> --repo dembaca/choirbus
+--signer-workflow dembaca/choirbus/.github/workflows/publish.yml --source-ref
+refs/tags/v<version> --source-digest <commit>` (and the same for each image,
+`oci://ghcr.io/dembaca/choirbus-auth:<version>` and so on). `--owner dembaca` alone would
+also accept the attestations of the builds on `main` (`auth.yml`, `bridge.yml`, the console job
+of `checks.yml`), which push to the same packages without anyone's approval: only the
+signer workflow, the tag as its source and the commit tie the package to the owner's tag.
+Then read the chart's
 revision (`helm show chart oci://ghcr.io/dembaca/charts/choirbus --version <version>`, its
 `annotations`, `org.opencontainers.image.revision`) and see that it is the commit
 `git rev-parse v<version>^{commit}` prints in a checkout where `git verify-tag` accepted the tag.

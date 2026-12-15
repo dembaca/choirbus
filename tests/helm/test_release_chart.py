@@ -265,3 +265,22 @@ def test_a_published_version_is_never_replaced():
     assert text.count("is already published") >= 3
     assert "crane push" in text and "helm push" in text
     assert "crane push --force" not in text and "helm push --force" not in text and "--overwrite" not in text.replace("overwrite: true", "")
+
+
+def test_the_tools_of_the_release_path_are_fixed_by_version_and_checksum():
+    checks = yaml.safe_load((ROOT / ".github" / "workflows" / "checks.yml").read_text())["jobs"]["release-dry-run"]
+    for where, steps in (("build", steps_of("build")), ("publish", steps_of("publish")), ("dry run", checks["steps"])):
+        (helm,) = [s for s in steps if s.get("name", "").startswith("helm ")]
+        assert re.fullmatch(r"v\d+\.\d+\.\d+", helm["env"]["HELM_VERSION"]), where
+        assert re.fullmatch(r"[0-9a-f]{64}", helm["env"]["HELM_SHA256"]), where
+        assert "sha256sum --strict -c -" in helm["run"], where
+    for where, steps in (("build", steps_of("build")), ("dry run", checks["steps"])):
+        (buildx,) = [s for s in steps if s.get("uses", "").startswith("docker/setup-buildx-action")]
+        assert re.fullmatch(r"v\d+\.\d+\.\d+", buildx["with"]["version"]), where
+        assert re.fullmatch(r"image=moby/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", buildx["with"]["driver-opts"]), where
+
+
+def test_only_a_missing_manifest_counts_as_not_published():
+    text = WORKFLOW.read_text()
+    assert text.count("MANIFEST_UNKNOWN|NAME_UNKNOWN|status code 404") == 2
+    assert "|404'" not in text and "NOT_FOUND" not in text
