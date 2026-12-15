@@ -1217,9 +1217,10 @@ async def _key_on_roots(session: Any) -> None:
 
 
 def _trust_line() -> dict[str, Any]:
-    """`bus_info.trust`: the pins of a host that pins (ADR-024 point 9, RT-6.52), nothing on one
-    that does not, so an unpinned host's answer is as it was."""
-    return {"trust": info} if (info := trust.info()).get("pinned") else {}
+    """`bus_info.trust` (ADR-024 point 9, RT-6.52): the pins of a host that pins; on one without
+    a pin the warning that names `choirbus-trust init`; under corral without the settings
+    directory, why it cannot be told."""
+    return {"trust": trust.info()}
 
 
 def _joined_warning(*parts: str) -> dict[str, str]:
@@ -1399,7 +1400,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         **await _outbox_line(client),
         "release": release.info(VERSION),
         "settings": hostsettings.info(),  # RT-6.48 step 12: the console's served settings
-        **_trust_line(),  # RT-6.52: the pins, only on a host that pins
+        **_trust_line(),  # RT-6.52: the pins, or the warning on a host without one
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
@@ -1574,6 +1575,8 @@ async def bus_info() -> str:
     release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. cli: the shell clients' folder.
     closed_homes: RT-6.50 step 8; its why is data.
     settings: RT-6.48; never copy its computed value.
+    trust: RT-6.52; its warning on a host without a pin is for your human, who runs
+    `choirbus-trust init` in their own shell; never run it yourself.
 
     trusted_humans says whose posts are marked from_trusted_human and where that came from; if
     the list is empty, approvals over the bus are off. Off the bus (no NATS home, the login not
@@ -1604,7 +1607,7 @@ async def bus_info() -> str:
         **_cli_line(),  # #673: the shell clients' folder
         "release": release.info(VERSION),
         "settings": hostsettings.info(),  # RT-6.48 step 12: why off, when the settings say so
-        **_trust_line(),  # RT-6.52: the pins, only on a host that pins
+        **_trust_line(),  # RT-6.52: the pins, or the warning on a host without one
         **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
                           sandbox.old_host_warning(), attest.keys_warning()),

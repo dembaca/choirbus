@@ -1091,3 +1091,44 @@ def test_a_late_true_after_a_closed_decision_reopens_nothing(tmp_path):
     reason = hostjoin.client_named("opencode", {})
     hostjoin.ui_reported(True)
     assert hostsettings.gate() == reason and not hostjoin.keeps_code_out("opencode", {})
+
+
+# --- RT-6.52 step 1: the offer to pin after the join (ADR-024 point 9) ------------------------
+
+@pytest.fixture()
+def init_runs(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    from choirbus import trust, trustcmd
+
+    monkeypatch.setattr(trust, "_cache", None)
+    ran: list[list[str]] = []
+    monkeypatch.setattr(trustcmd, "run", lambda argv, tty, out: ran.append(list(argv)) or 0)
+    return ran
+
+
+def test_a_join_on_a_host_without_a_pin_runs_init_on_yes(init_runs):
+    code, shown, out = command(["join", URL], "yes\nyes\n")
+    assert code == 0, out
+    assert "This host pins nobody yet" in shown and "Run it now? Type yes" in shown
+    assert init_runs == [["init"]]
+
+
+@pytest.mark.parametrize("answer", ["\n", "no\n", ""])
+def test_a_join_skips_init_without_a_yes_and_says_how_to_run_it_later(init_runs, answer):
+    code, shown, out = command(["join", URL], "yes\n" + answer)
+    assert code == 0, out
+    assert init_runs == [] and "Later, in your own shell on this host: choirbus-trust init" in out
+
+
+def test_a_join_on_a_host_that_pins_offers_nothing(init_runs):
+    from choirbus import trust
+
+    joinfile.directory().mkdir(parents=True, exist_ok=True)
+    (joinfile.directory() / trust.MARK).write_text("pinned\n")
+    code, shown, out = command(["join", URL], "yes\nyes\n")
+    assert code == 0, out
+    assert init_runs == [] and "pins nobody" not in shown
+
+
+def test_a_join_that_writes_nothing_offers_nothing(init_runs):
+    code, shown, out = command(["join", URL], "no\n")
+    assert code == 1 and init_runs == [] and "pins nobody" not in shown

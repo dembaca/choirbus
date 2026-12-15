@@ -161,7 +161,36 @@ def _confirmed(url: joinfile.JoinURL, owner: str, tty: TextIO) -> bool:
                      f"Type {YES}: ") == YES
 
 
+def _offer_init(tty: TextIO, out: TextIO) -> None:
+    """After a join, on a host without a pin: offer to pin the owner's passkey now (ADR-024 point
+    9: the build makes point 3 part of a new host's first login; RT-6.52 step 1). Only on the
+    person's yes from this terminal; Enter, any other answer or no answer skips it."""
+    from . import trust, trustcmd  # trustcmd imports this module for its terminal
+
+    if trust.pinned() or trust.load().hidden:
+        return
+    tty.write("\nThis host pins nobody yet: who is trusted comes from names, which an administrator "
+              "can change (ADR-024).\nPin your passkey now: `choirbus-trust init` prints a one-time "
+              "code for the console's Manage page.\n")
+    try:
+        yes = _ask(tty, f"Run it now? Type {YES}, or Enter to skip: ") == YES
+    except EOFError:
+        yes = False
+    if not yes:
+        out.write("Not pinned. Later, in your own shell on this host: choirbus-trust init\n")
+        return
+    trustcmd.run(["init"], tty, out)
+
+
 def run(argv: Sequence[str] | None, tty: TextIO, out: TextIO, world: World | None = None) -> int:
+    """The join (RT-6.51), then on a host without a pin the offer to pin (RT-6.52 step 1)."""
+    rc = _join(argv, tty, out, world)
+    if rc == 0:
+        _offer_init(tty, out)
+    return rc
+
+
+def _join(argv: Sequence[str] | None, tty: TextIO, out: TextIO, world: World | None) -> int:
     args = parser().parse_args(argv)
     world = world or World()
     if os.environ.get("CORRAL_SANDBOX", "").strip():

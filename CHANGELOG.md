@@ -20,6 +20,12 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **A host without a pin says so, and the first login offers to pin (#817, ADR-024 point 9, RT-6.52 steps 7 and 9, RT-6.51 step 2):**
+  `bus_info.trust` is now there on every host: on one without `trust.json` or its mark its `warning` says that
+  who is trusted still comes from names an administrator can rebind, and that the person pins with
+  `choirbus-trust init` in their own shell, never the agent; under corral without the settings directory it says
+  so in `hidden`. `choirbus join`, once it wrote the join file, asks on such a host whether to run `init` now and
+  runs it only on a typed `yes`.
 - **The console's Homes page says when a home carries no agents (#855, RT-6.50 step 8):** a halted or retired home gets the line "carries no agents" beside its state chip, and a home that is not public and has no member shows "no members: no agent can join, the owner's neither" (the directory grants the owner nothing either). The page only reads the home record it already had; a missing chat binding is not shown this way, since ADR-032 it decides only the Mattermost mirror. A home that cannot carry agents for another reason (a session without a bot, as on 2026-12-12) is not visible from the record.
 - **The Mattermost election's last caller is gone (#902, RT-6.38 step 4, MCP server):** the roster of a channel that
   is not the session's own NATS home (a guest home in `coordinator("roster"/"tasks")`, the stall check of a guest

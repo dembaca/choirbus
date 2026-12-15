@@ -275,9 +275,19 @@ def trusted(now: float | None = None) -> dict[str, str]:
     return load().trusted(now)
 
 
+# What `bus_info` says on a host without a pin (ADR-024 point 9, RT-6.52 step 1): trust still
+# comes from names there, and only the person at the host's terminal can pin.
+UNPINNED_WARNING = ("this host pins nobody: who is trusted still comes from names (CB_TRUSTED_HUMANS, "
+                    "the login service), which an administrator who rebinds a chat account can change. "
+                    "Your human pins their passkey with `choirbus-trust init` in their own shell on the "
+                    "host, never you (ADR-024 point 3)")
+
+
 def info(now: float | None = None) -> dict[str, Any]:
     """What `bus_info` shows of the pins (ADR-024 point 9): never a key's bytes, only the
-    credential label and when it was confirmed."""
+    credential label and when it was confirmed. On a host without a pin, the warning that names
+    `choirbus-trust init`; under corral with the settings directory not visible, why that cannot
+    be told."""
     st = load()
     at = time.time() if now is None else now
     out: dict[str, Any] = {"pinned": st.pinned}
@@ -294,6 +304,8 @@ def info(now: float | None = None) -> dict[str, Any]:
     if st.pinned and st.writable:
         out["writable"] = ("this process can write " + ", ".join(st.writable) + ": the pins protect "
                            "against nobody it runs as (ADR-024 point 2)")
+    if not st.pinned and not st.hidden:
+        out["warning"] = UNPINNED_WARNING
     return out
 
 
