@@ -13,6 +13,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/dembaca/choirbus/services/auth/internal/passkeys"
 	"github.com/dembaca/choirbus/services/auth/internal/signedobj"
 	"github.com/dembaca/choirbus/services/auth/internal/signedobj/sigtest"
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
@@ -31,9 +32,13 @@ type keysEnv struct {
 }
 
 func setupKeys(t *testing.T) *keysEnv {
+	return setupKeysFor(t, passkeys.Relying{RPID: keysRP, Origin: keysOrigin})
+}
+
+func setupKeysFor(t *testing.T, rely passkeys.Relying) *keysEnv {
 	t.Helper()
 	k := &keysEnv{}
-	k.homesEnv = setupHomes(t, Config{KeysChanged: func(_ context.Context, sub, anchor string) (string, error) {
+	k.homesEnv = setupHomes(t, Config{Relying: rely, KeysChanged: func(_ context.Context, sub, anchor string) (string, error) {
 		k.published = append(k.published, sub+"/"+anchor)
 		return "", k.failWith
 	}})
@@ -177,4 +182,65 @@ func TestAKeyChangeNeedsAnAnchorAndAStrictBody(t *testing.T) {
 	if len(e.published) != 0 {
 		t.Fatalf("a record was written for a refused change: %v", e.published)
 	}
+}
+
+// Without the operator's relying party id and origin no key is registered, and reading and removing
+// still work (RT-6.55 step 4).
+func TestRegisteringNeedsTheOperatorsRelyingParty(t *testing.T) {
+	e := setupKeysFor(t, passkeys.Relying{})
+	tok := e.login("alice", 0)
+	if out := e.put(t, tok, e.first(t, sigtest.New(t, "ES256")), 503); !strings.Contains(out, "CB_AUTH_CONSOLE_RP_ID") {
+		t.Fatalf("the answer names the settings: %s", out)
+	}
+	e.send(t, "GET", "/v1/me/keys", tok, "", 200)
+	e.send(t, "DELETE", "/v1/me/keys/x", tok, "", 404)
+}
+
+// Two first keys at once: one is taken, the other meets a list that has a key (409), and the list
+// holds one key only.
+func TestTwoFirstKeysAtOnceTakeOne(t *testing.T) {
+	e := setupKeys(t)
+	tok := e.login("alice", 0)
+	a, b := e.first(t, sigtest.New(t, "ES256")), e.first(t, sigtest.New(t, "EdDSA"))
+	codes := make(chan int, 2)
+	for _, env := range []string{a, b} {
+		go func() {
+			code, _, _ := e.do(t, "PUT", "/v1/me/keys", tok, `{"envelope":"`+env+`"}`)
+			codes <- code
+		}()
+	}
+	got := []int{<-codes, <-codes}
+	if !(got[0] == 200 && got[1] == 409 || got[0] == 409 && got[1] == 200) {
+		t.Fatalf("two first keys at once: %v", got)
+	}
+	if list, _, _, _ := e.store.PersonKeys(ctx(t), "sub-alice"); len(list.Keys) != 1 {
+		t.Fatalf("the list: %+v", list)
+	}
+}
+
+// After every key is removed, a new first key is for the operator's relying party and origin only,
+// whatever the object says; a removed key does not sign a further key in.
+func TestAfterTheLastKeyGoesOnlyTheOperatorsRelyingPartyTakesAFirstKey(t *testing.T) {
+	e := setupKeys(t)
+	tok := e.login("alice", 0)
+	one, two := sigtest.New(t, "ES256"), sigtest.New(t, "EdDSA")
+	e.put(t, tok, e.first(t, one), 200)
+	e.put(t, tok, e.further(t, one, two), 200)
+	// a key removed while another is left signs nothing, and its credential is never taken in again
+	e.send(t, "DELETE", "/v1/me/keys/"+two.CredID(), tok, "", 200)
+	e.put(t, tok, e.further(t, two, sigtest.New(t, "ES256")), 409)
+	e.put(t, tok, e.further(t, one, two), 409)
+	e.send(t, "DELETE", "/v1/me/keys/"+one.CredID(), tok, "", 200)
+	// a key removed signs nothing: no key is left to sign for a further one
+	e.put(t, tok, e.further(t, two, sigtest.New(t, "ES256")), 409)
+	// an own site: the object's relying party is not the operator's
+	evil := sigtest.New(t, "ES256")
+	obj := signedobj.Canonical(map[string]any{"v": int64(1), "kind": "first-key", "anchor": e.anchor, "rp": "evil.example.net", "origin": "https://evil.example.net",
+		"key": map[string]any{"cred": evil.CredID(), "pub": evil.Public(), "alg": evil.Alg, "label": "d"}, "iat": e.now.Unix(), "exp": e.now.Unix() + 600, "nonce": "AAECAwQFBgcICQoLDA0ODw"})
+	env := signedobj.B64u(signedobj.MakeEnvelope(obj, map[string]signedobj.Assertion{"new_key_assertion": evil.Assert(t, "evil.example.net", "https://evil.example.net", obj)}))
+	if out := e.put(t, tok, env, 400); !strings.Contains(out, `"rule":"relying-party"`) {
+		t.Fatalf("an own site: %s", out)
+	}
+	// the operator's own pair works again
+	e.put(t, tok, e.first(t, sigtest.New(t, "ES256")), 200)
 }

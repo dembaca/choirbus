@@ -171,14 +171,12 @@ func TestNoAgentAndNoConsoleLoginPublishesAKeyListRecord(t *testing.T) {
 			}
 		}
 	}
-	for _, f := range []string{"testdata/bridge_rights.json", "../../nats-server.example.conf"} {
-		raw, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if f == "testdata/bridge_rights.json" && strings.Contains(string(raw), "keys") {
-			t.Errorf("the bridge's pinned rights name the key list records")
-		}
+	raw, err := os.ReadFile("testdata/bridge_rights.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "keys") {
+		t.Errorf("the bridge's pinned rights name the key list records")
 	}
 }
 

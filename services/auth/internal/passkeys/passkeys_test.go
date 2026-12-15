@@ -5,6 +5,7 @@ package passkeys
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -73,7 +74,7 @@ func rule(err error) string {
 
 func TestAFirstKeyThenFurtherKeysOfEveryAlgorithm(t *testing.T) {
 	first := sigtest.New(t, "ES256")
-	list, err := Register(directory.PersonKeys{Sub: "sub-ann"}, anchor, firstKey(t, first, anchor, now.Unix()), now)
+	list, err := Register(Relying{rp, origin}, directory.PersonKeys{Sub: "sub-ann"}, anchor, firstKey(t, first, anchor, now.Unix()), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestAFirstKeyThenFurtherKeysOfEveryAlgorithm(t *testing.T) {
 	for _, alg := range []string{"EdDSA", "RS256"} {
 		k := sigtest.New(t, alg)
 		env := added(t, signer, k, anchor, now.Unix())
-		if list, err = Register(list, anchor, env, now); err != nil {
+		if list, err = Register(Relying{rp, origin}, list, anchor, env, now); err != nil {
 			t.Fatalf("%s: %v", alg, err)
 		}
 		if got := list.Keys[len(list.Keys)-1]; got.KeyAdded != env || got.Alg != alg {
@@ -117,7 +118,7 @@ func TestAFirstKeyIsRefusedWhere(t *testing.T) {
 		"not an envelope":   {empty, "AAAA", 400, "json"},
 		"not base64url":     {empty, "AA==", 400, "base64url"},
 	} {
-		if _, err := Register(c.cur, anchor, c.env, now); status(err) != c.status || rule(err) != c.rule {
+		if _, err := Register(Relying{rp, origin}, c.cur, anchor, c.env, now); status(err) != c.status || rule(err) != c.rule {
 			t.Errorf("%s: %v (want %d %s)", name, err, c.status, c.rule)
 		}
 	}
@@ -125,19 +126,19 @@ func TestAFirstKeyIsRefusedWhere(t *testing.T) {
 	obj := signedobj.Canonical(merge(map[string]any{"v": int64(1), "kind": "first-key", "anchor": anchor, "key": keyObject(k, "laptop"),
 		"rp": rp, "origin": origin}, times(now.Unix(), 600)))
 	env := signedobj.B64u(signedobj.MakeEnvelope(obj, map[string]signedobj.Assertion{"new_key_assertion": other.Assert(t, rp, origin, obj)}))
-	if _, err := Register(empty, anchor, env, now); rule(err) != "signature" {
+	if _, err := Register(Relying{rp, origin}, empty, anchor, env, now); rule(err) != "signature" {
 		t.Errorf("an assertion by another key: %v", err)
 	}
 	// nor does one for another relying party
 	env = signedobj.B64u(signedobj.MakeEnvelope(obj, map[string]signedobj.Assertion{"new_key_assertion": k.Assert(t, "evil.example.org", origin, obj)}))
-	if _, err := Register(empty, anchor, env, now); rule(err) != "rp-id" {
+	if _, err := Register(Relying{rp, origin}, empty, anchor, env, now); rule(err) != "rp-id" {
 		t.Errorf("an assertion for another relying party: %v", err)
 	}
 }
 
 func TestAFurtherKeyIsRefusedWhere(t *testing.T) {
 	first := sigtest.New(t, "ES256")
-	list, err := Register(directory.PersonKeys{Sub: "sub-ann"}, anchor, firstKey(t, first, anchor, now.Unix()), now)
+	list, err := Register(Relying{rp, origin}, directory.PersonKeys{Sub: "sub-ann"}, anchor, firstKey(t, first, anchor, now.Unix()), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,12 +154,12 @@ func TestAFurtherKeyIsRefusedWhere(t *testing.T) {
 		"the credential already held": {added(t, first, first, anchor, now.Unix()), 409, "credential-taken"},
 		"too old":                     {added(t, first, k, anchor, now.Unix()-700), 400, "stale"},
 	} {
-		if _, err := Register(list, anchor, c.env, now); status(err) != c.status || rule(err) != c.rule {
+		if _, err := Register(Relying{rp, origin}, list, anchor, c.env, now); status(err) != c.status || rule(err) != c.rule {
 			t.Errorf("%s: %v (want %d %s)", name, err, c.status, c.rule)
 		}
 	}
 	// no key to sign it
-	if _, err := Register(directory.PersonKeys{Sub: "sub-ann"}, anchor, added(t, first, k, anchor, now.Unix()), now); rule(err) != "no-key" {
+	if _, err := Register(Relying{rp, origin}, directory.PersonKeys{Sub: "sub-ann"}, anchor, added(t, first, k, anchor, now.Unix()), now); rule(err) != "no-key" {
 		t.Errorf("no key on the list: %v", err)
 	}
 	// the new key must sign too: a key-added the signer alone signed is no proof of possession
@@ -166,13 +167,13 @@ func TestAFurtherKeyIsRefusedWhere(t *testing.T) {
 		"signer_key": first.CredID(), "key": keyObject(k, "phone")}, times(now.Unix(), 3600)))
 	env := signedobj.B64u(signedobj.MakeEnvelope(obj, map[string]signedobj.Assertion{
 		"assertion": first.Assert(t, rp, origin, obj), "new_key_assertion": first.Assert(t, rp, origin, obj)}))
-	if _, err := Register(list, anchor, env, now); rule(err) != "signature" {
+	if _, err := Register(Relying{rp, origin}, list, anchor, env, now); rule(err) != "signature" {
 		t.Errorf("the new key did not sign: %v", err)
 	}
 	// the signer's assertion must be by the listed key, over the same bytes
 	env = signedobj.B64u(signedobj.MakeEnvelope(obj, map[string]signedobj.Assertion{
 		"assertion": stranger.Assert(t, rp, origin, obj), "new_key_assertion": k.Assert(t, rp, origin, obj)}))
-	if _, err := Register(list, anchor, env, now); rule(err) != "signature" {
+	if _, err := Register(Relying{rp, origin}, list, anchor, env, now); rule(err) != "signature" {
 		t.Errorf("the signer's assertion by another key: %v", err)
 	}
 	// the ninth key
@@ -180,16 +181,16 @@ func TestAFurtherKeyIsRefusedWhere(t *testing.T) {
 	for len(full.Keys) < directory.MaxPersonKeys {
 		full.Keys = append(full.Keys, directory.PersonKey{CredentialID: "c" + string(rune('a'+len(full.Keys))), Alg: "ES256", PublicKey: "p", Label: "l"})
 	}
-	if _, err := Register(full, anchor, added(t, first, k, anchor, now.Unix()), now); rule(err) != "keys" {
+	if _, err := Register(Relying{rp, origin}, full, anchor, added(t, first, k, anchor, now.Unix()), now); rule(err) != "keys" {
 		t.Errorf("a ninth key: %v", err)
 	}
 }
 
 func TestARemovedKeyIsNeverTakenInAgain(t *testing.T) {
 	first, second := sigtest.New(t, "ES256"), sigtest.New(t, "EdDSA")
-	list, _ := Register(directory.PersonKeys{Sub: "sub-ann"}, anchor, firstKey(t, first, anchor, now.Unix()), now)
+	list, _ := Register(Relying{rp, origin}, directory.PersonKeys{Sub: "sub-ann"}, anchor, firstKey(t, first, anchor, now.Unix()), now)
 	envelope := added(t, first, second, anchor, now.Unix())
-	list, err := Register(list, anchor, envelope, now)
+	list, err := Register(Relying{rp, origin}, list, anchor, envelope, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +200,7 @@ func TestARemovedKeyIsNeverTakenInAgain(t *testing.T) {
 	}
 	// the very envelope that brought it in, and a fresh one, are refused
 	for _, env := range []string{envelope, added(t, first, second, anchor, now.Unix())} {
-		if _, err := Register(list, anchor, env, now.Add(time.Minute)); status(err) != http.StatusConflict || rule(err) != "removed" {
+		if _, err := Register(Relying{rp, origin}, list, anchor, env, now.Add(time.Minute)); status(err) != http.StatusConflict || rule(err) != "removed" {
 			t.Errorf("a removed key again: %v", err)
 		}
 	}
@@ -213,7 +214,7 @@ func TestARemovedKeyIsNeverTakenInAgain(t *testing.T) {
 	}
 	// and a new first key, a credential not removed, may follow, for the same relying party
 	again := sigtest.New(t, "ES256")
-	if list, err = Register(list, anchor, firstKey(t, again, anchor, now.Unix()), now); err != nil || len(list.Keys) != 1 {
+	if list, err = Register(Relying{rp, origin}, list, anchor, firstKey(t, again, anchor, now.Unix()), now); err != nil || len(list.Keys) != 1 {
 		t.Fatalf("a new first key: %+v %v", list, err)
 	}
 }
@@ -221,7 +222,7 @@ func TestARemovedKeyIsNeverTakenInAgain(t *testing.T) {
 func TestTheRemovedNotesKeepTheirBound(t *testing.T) {
 	cur := directory.PersonKeys{Sub: "sub-ann", Keys: []directory.PersonKey{{CredentialID: "live", Alg: "ES256", PublicKey: "p", Label: "l"}}}
 	for i := range directory.MaxRemovedKeys {
-		cur.Removed = append(cur.Removed, directory.RemovedKey{CredentialID: "old" + string(rune(0x100+i)), At: int64(i)})
+		cur.Removed = append(cur.Removed, directory.RemovedKey{CredentialID: fmt.Sprintf("old%d", i), At: int64(i)})
 	}
 	cur, err := Remove(cur, "live", now)
 	if err != nil || len(cur.Removed) != directory.MaxRemovedKeys || cur.Removed[len(cur.Removed)-1].CredentialID != "live" ||

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -58,11 +59,15 @@ type putKeyRequest struct {
 
 func (h *handler) putKey(w http.ResponseWriter, r *http.Request, id token.Identity) {
 	var req putKeyRequest
+	if h.cfg.Relying == (passkeys.Relying{}) {
+		fail(w, http.StatusServiceUnavailable, "registering keys is off: the operator has not set CB_AUTH_CONSOLE_RP_ID and CB_AUTH_CONSOLE_ORIGIN")
+		return
+	}
 	if !h.freshLogin(w, r, id) || !h.decode(w, r, &req) {
 		return
 	}
 	h.changeKeys(w, r, id, func(cur directory.PersonKeys, anchor string, now time.Time) (directory.PersonKeys, error) {
-		return passkeys.Register(cur, anchor, req.Envelope, now)
+		return passkeys.Register(h.cfg.Relying, cur, anchor, req.Envelope, now)
 	})
 }
 
@@ -106,37 +111,50 @@ func (h *handler) changeKeys(w http.ResponseWriter, r *http.Request, id token.Id
 		fail(w, http.StatusConflict, "the directory knows no anchor for you yet: log an agent in once")
 		return
 	}
-	h.keysMu.Lock()
-	defer h.keysMu.Unlock()
-	cur, rev, _, err := h.store.PersonKeys(ctx, id.Subject)
-	if err != nil {
-		h.storeError(w, err)
-		return
-	}
-	cur.Sub = id.Subject
-	next, err := apply(cur, anchor, h.cfg.Now())
-	var refusal *passkeys.Refusal
-	switch {
-	case errors.As(err, &refusal):
-		h.cfg.Log.Info("key list change refused", "sub", id.Subject, "rule", refusal.Rule)
-		reply(w, refusal.Status, map[string]string{"error": refusal.Text, "rule": refusal.Rule})
-		return
-	case err != nil:
-		h.storeError(w, err)
-		return
-	}
-	if _, err := h.store.PutPersonKeys(ctx, next, rev); err != nil {
-		if errors.Is(err, directory.ErrConflict) {
-			fail(w, http.StatusConflict, "your keys changed meanwhile; read them again")
-			return
-		}
-		h.storeError(w, err)
+	next, ok := h.storeChange(w, ctx, id.Subject, anchor, apply)
+	if !ok {
 		return
 	}
 	published := h.publishKeys(r, id.Subject, anchor)
 	out := viewOf(next)
 	out.Published = &published
 	reply(w, http.StatusOK, out)
+}
+
+// storeChange reads the list, applies the change and writes it over the revision it read, one at a
+// time (keysMu); a write over a revision that moved answers 409. The lock is let go before the
+// record is published: the compare-and-set on the revision covers a race, and no slow publish holds
+// every person's changes. ok is false when the answer is already written.
+func (h *handler) storeChange(w http.ResponseWriter, ctx context.Context, sub, anchor string,
+	apply func(directory.PersonKeys, string, time.Time) (directory.PersonKeys, error)) (directory.PersonKeys, bool) {
+	h.keysMu.Lock()
+	defer h.keysMu.Unlock()
+	cur, rev, _, err := h.store.PersonKeys(ctx, sub)
+	if err != nil {
+		h.storeError(w, err)
+		return cur, false
+	}
+	cur.Sub = sub
+	next, err := apply(cur, anchor, h.cfg.Now())
+	var refusal *passkeys.Refusal
+	switch {
+	case errors.As(err, &refusal):
+		h.cfg.Log.Info("key list change refused", "sub", sub, "rule", refusal.Rule)
+		reply(w, refusal.Status, map[string]string{"error": refusal.Text, "rule": refusal.Rule})
+		return cur, false
+	case err != nil:
+		h.storeError(w, err)
+		return cur, false
+	}
+	if _, err := h.store.PutPersonKeys(ctx, next, rev); err != nil {
+		if errors.Is(err, directory.ErrConflict) {
+			fail(w, http.StatusConflict, "your keys changed meanwhile; read them again")
+			return cur, false
+		}
+		h.storeError(w, err)
+		return cur, false
+	}
+	return next, true
 }
 
 // publishKeys writes the key list record and says whether it was written; a failure only logs: the

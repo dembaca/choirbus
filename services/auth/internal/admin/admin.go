@@ -23,6 +23,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/passkeys"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
@@ -90,6 +91,10 @@ type Config struct {
 	// KeysRecordFor): skipped says why none was written. nil: the routes change the list and the
 	// record follows at the person's next login or the next refresh.
 	KeysChanged func(ctx context.Context, sub, anchor string) (skipped string, err error)
+	// Relying is the one relying party id and origin a first key may be made for
+	// (CB_AUTH_CONSOLE_RP_ID, CB_AUTH_CONSOLE_ORIGIN). Empty: registering a key answers 503; reading
+	// and removing keys work all the same.
+	Relying passkeys.Relying
 }
 
 // PresenceReads is the read of one agent's newest presence for the two follow flags (RT-6.54
@@ -115,7 +120,7 @@ type handler struct {
 	mux      *http.ServeMux
 
 	homesMu sync.Mutex // one home create or accept at a time: the limit is a count
-	keysMu  sync.Mutex // one change of a key list at a time: a change reads the list it changes
+	keysMu  sync.Mutex // one change of a key list at a time while it is read, changed and written (not while its record is published)
 
 	mu     sync.Mutex
 	byAddr map[string]*rate.Limiter

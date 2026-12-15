@@ -34,7 +34,7 @@
 {{- range $f := $files }}
 {{- $_ := set $env $f.env (printf "/run/choirbus/%s" $f.file) }}
 {{- end }}
-{{- range $k, $v := dict "CB_AUTH_APPROVER_GROUP" $a.approverGroup "CB_AUTH_DIRECTORY_ADMIN_GROUP" $a.directoryAdminGroup "CB_AUTH_LOBBY" $a.lobby "CB_AUTH_CONSOLE_CLIENT_ID" $a.consoleClientId "CB_AUTH_OPERATOR_GROUP" $a.operatorGroup }}
+{{- range $k, $v := dict "CB_AUTH_APPROVER_GROUP" $a.approverGroup "CB_AUTH_DIRECTORY_ADMIN_GROUP" $a.directoryAdminGroup "CB_AUTH_LOBBY" $a.lobby "CB_AUTH_CONSOLE_CLIENT_ID" $a.consoleClientId "CB_AUTH_OPERATOR_GROUP" $a.operatorGroup "CB_AUTH_CONSOLE_RP_ID" $a.consoleRpId "CB_AUTH_CONSOLE_ORIGIN" $a.consoleOrigin }}
 {{- if $v }}{{ $_ := set $env $k $v }}{{ end }}
 {{- end }}
 {{- if and .Values.console.enabled (or .Values.console.metrics.seed .Values.console.metrics.token) }}
@@ -44,7 +44,7 @@
 {{- $_ := set $env "CB_AUTH_ADMIN_LISTEN_ADDR" (printf ":%d" (int $a.admin.port)) }}
 {{- $_ := set $env "CB_AUTH_DIRECTORY_ADMIN_GROUP" (required "auth.directoryAdminGroup: the admin API needs the directory administrators' group" $a.directoryAdminGroup) }}
 {{- end }}
-{{- $owned := list "CB_AUTH_LISTEN_ADDR" "CB_AUTH_LOG_LEVEL" "CB_AUTH_NATS_URL" "CB_AUTH_ACCOUNT" "CB_AUTH_KEYCLOAK_ISSUER" "CB_AUTH_KEYCLOAK_JWKS_URL" "CB_AUTH_KEYCLOAK_CLIENT_ID" "CB_AUTH_MEMBER_GROUP" "CB_AUTH_DIRECTORY_IMPORTED" "CB_AUTH_BRIDGE_NKEY" "CB_AUTH_NATS_SEED_FILE" "CB_AUTH_ISSUER_SEED_FILE" "CB_AUTH_XKEY_SEED_FILE" "CB_AUTH_JS_SEED_FILE" "CB_AUTH_NATS_CA_FILE" "CB_AUTH_ADMIN_TLS_CERT_FILE" "CB_AUTH_ADMIN_TLS_KEY_FILE" "CB_AUTH_ADMIN_LISTEN_ADDR" "CB_AUTH_APPROVER_GROUP" "CB_AUTH_DIRECTORY_ADMIN_GROUP" "CB_AUTH_LOBBY" "CB_AUTH_CONSOLE_CLIENT_ID" "CB_AUTH_OPERATOR_GROUP" "CB_AUTH_CONSOLE_METRICS" }}
+{{- $owned := list "CB_AUTH_LISTEN_ADDR" "CB_AUTH_LOG_LEVEL" "CB_AUTH_NATS_URL" "CB_AUTH_ACCOUNT" "CB_AUTH_KEYCLOAK_ISSUER" "CB_AUTH_KEYCLOAK_JWKS_URL" "CB_AUTH_KEYCLOAK_CLIENT_ID" "CB_AUTH_MEMBER_GROUP" "CB_AUTH_DIRECTORY_IMPORTED" "CB_AUTH_BRIDGE_NKEY" "CB_AUTH_NATS_SEED_FILE" "CB_AUTH_ISSUER_SEED_FILE" "CB_AUTH_XKEY_SEED_FILE" "CB_AUTH_JS_SEED_FILE" "CB_AUTH_NATS_CA_FILE" "CB_AUTH_ADMIN_TLS_CERT_FILE" "CB_AUTH_ADMIN_TLS_KEY_FILE" "CB_AUTH_ADMIN_LISTEN_ADDR" "CB_AUTH_APPROVER_GROUP" "CB_AUTH_DIRECTORY_ADMIN_GROUP" "CB_AUTH_LOBBY" "CB_AUTH_CONSOLE_CLIENT_ID" "CB_AUTH_OPERATOR_GROUP" "CB_AUTH_CONSOLE_METRICS" "CB_AUTH_CONSOLE_RP_ID" "CB_AUTH_CONSOLE_ORIGIN" }}
 {{- include "choirbus.guardExtra" (dict "extra" $a.extraEnv "owned" $owned "path" "auth") }}
 {{- range $k, $v := $a.extraEnv }}
 {{- $_ := set $env $k $v }}

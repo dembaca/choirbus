@@ -56,7 +56,7 @@ func malformed(err error) *Refusal {
 
 // Register takes the envelope's key into the list. anchor is the person's anchor as the
 // directory's identity holds it (what the objects' `signer` and `anchor` must say).
-func Register(cur directory.PersonKeys, anchor, envelope string, now time.Time) (directory.PersonKeys, error) {
+func Register(rely Relying, cur directory.PersonKeys, anchor, envelope string, now time.Time) (directory.PersonKeys, error) {
 	raw, err := signedobj.Unb64u(envelope)
 	if err != nil {
 		return cur, malformed(err)
@@ -68,10 +68,21 @@ func Register(cur directory.PersonKeys, anchor, envelope string, now time.Time) 
 	if err := fresh(env.Object, now); err != nil {
 		return cur, err
 	}
+	var next directory.PersonKeys
 	if env.Object.Kind == "first-key" {
-		return registerFirst(cur, anchor, env, now)
+		next, err = registerFirst(rely, cur, anchor, env, now)
+	} else {
+		next, err = registerAdded(cur, anchor, envelope, env, now)
 	}
-	return registerAdded(cur, anchor, envelope, env, now)
+	if err != nil {
+		return cur, err
+	}
+	// the list's own bounds (a credential id of at most 255 bytes, the key's fields, the envelope's
+	// size), so a record made of it fits the KEYS stream (RT-6.55 step 2)
+	if err := next.Check(); err != nil {
+		return cur, refuse(http.StatusBadRequest, "bounds", "%v", err)
+	}
+	return next, nil
 }
 
 // fresh holds an object to the clock: signed no later than now plus the skew, no earlier than the
@@ -89,7 +100,7 @@ func fresh(o signedobj.Object, now time.Time) error {
 	return nil
 }
 
-func registerFirst(cur directory.PersonKeys, anchor string, env signedobj.Envelope, now time.Time) (directory.PersonKeys, error) {
+func registerFirst(rely Relying, cur directory.PersonKeys, anchor string, env signedobj.Envelope, now time.Time) (directory.PersonKeys, error) {
 	o := env.Object
 	if o.Str("anchor") != anchor {
 		return cur, refuse(http.StatusBadRequest, "anchor", "the object names another person")
@@ -98,8 +109,8 @@ func registerFirst(cur directory.PersonKeys, anchor string, env signedobj.Envelo
 		return cur, conflict("has-keys", "you hold keys: a further key comes with a key-added that one of them signs")
 	}
 	rp, origin := o.Str("rp"), o.Str("origin")
-	if err := checkRelyingParty(rp, origin); err != nil {
-		return cur, err
+	if rp != rely.RPID || origin != rely.Origin {
+		return cur, refuse(http.StatusBadRequest, "relying-party", "the keys of this service are made for %s at %s", rely.RPID, rely.Origin)
 	}
 	if (cur.RPID != "" || cur.Origin != "") && (cur.RPID != rp || cur.Origin != origin) {
 		return cur, conflict("relying-party", "your keys were made for %s at %s", cur.RPID, cur.Origin)
@@ -181,6 +192,14 @@ func proof(env signedobj.Envelope, name string, key directory.PersonKey, rpID, o
 }
 
 var rpIDForm = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
+
+// Relying is the relying party id and origin the operator set for the console
+// (CB_AUTH_CONSOLE_RP_ID, CB_AUTH_CONSOLE_ORIGIN): the only pair a first key may be made for, so a
+// token's holder cannot name a site of their own (RT-6.55 step 4).
+type Relying struct{ RPID, Origin string }
+
+// CheckRelying holds the operator's pair to what a browser makes of it.
+func CheckRelying(r Relying) error { return checkRelyingParty(r.RPID, r.Origin) }
 
 // checkRelyingParty holds a first key's relying party id and origin to what a browser makes of
 // them: an https origin (http only on localhost) of a host name that is the id or below it.
