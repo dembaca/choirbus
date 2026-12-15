@@ -167,3 +167,21 @@ def test_the_asks_file_keeps_the_class_beside_the_card_and_an_older_reader_skips
         __import__("json").dumps({"context": "c", "full": "1", **TYPED}).encode()).decode()
     assert a.typed_of(blob) == TYPED and a.card_of(blob)["context"] == "c" and "class" not in a.card_of(blob)
     assert a.typed_of(base64.b64encode(b"{}").decode()) == {}
+
+
+async def test_an_ask_made_before_the_host_pinned_keeps_free_answers_and_its_no_is_signed(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The delta read of #1113: free alternatives made on an unpinned host, then the host pins: the second one
+    ("deploy to production") picked by an unsigned no is no refusal and approves nothing."""
+    w = World(monkeypatch, answers=["deploy to staging", "deploy to production"], ask=False)
+    asks.add(ME, ASK_ID, OWNER, ASK_ID, title="Deploy?", answers=["deploy to staging", "deploy to production"],
+             at=time.time(), card=CARD, typed={"class": "effect", "action": "deploy", "object": "", "scope": ""})
+    _pin(monkeypatch)
+    try:
+        await w.inbox.ensure_connected()
+        (ask,) = server._open_asks()
+        await _send(w, "no", natsbus.ask_card_sha256_v3(ask))
+        ((e, item),) = await w.items()
+        assert item["unsigned"] is True and item["not_approver"] is True and not server._ask_answer(e, item)
+    finally:
+        await w.inbox.close()

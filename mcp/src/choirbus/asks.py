@@ -269,6 +269,12 @@ def typed_of(blob: str) -> dict[str, str]:
     return {k: v if isinstance(v := data.get(k), str) else "" for k in TYPED_KEYS}
 
 
+def go_no_go(uid: str, post_id: str) -> bool:
+    """Whether an ask's stored answers are exactly go and no-go, so that its second answer (👎) is a
+    plain refusal (ADR-021 point 4); an ask with other alternatives is not."""
+    return [a.strip().lower() for a in answers_of(uid, post_id)] == ["go", "no-go"]
+
+
 def typed_class(uid: str, post_id: str) -> str:
     """The class (ADR-021) of an open ask of this bot, '' for an unclassed one."""
     return typed_of(_all_cards(uid).get(post_id, "")).get("class", "")

@@ -3589,13 +3589,15 @@ def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> 
     holds an open ask for an approval. A plain refusal (👎 on an ask with no answers of its own)
     and a remark need no signature, and a question (RT-6.25) is of the class `approach`, which
     words still answer. On an ask with answers 👎 picks the second one, which the ask records as
-    what it approved: it is signed like any answer, but the second answer of a classed approval
-    (`effect`, `host`) is its go / no-go's no-go: a refusal, no signature (ADR-021 point 4)."""
+    what it approved: it is signed like any answer, but the second answer of an ask whose answers
+    are exactly go / no-go is its no-go: a refusal, no signature (ADR-021 point 4). It is judged by
+    the stored answers, not the class: an ask made before a host pinned, or by an older host, may
+    carry free alternatives."""
     if not trust.pinned() or item.get("signed") is True:  # RT-6.56: signed, and checked at this host
         return False
     if kind == "reaction" and (not (item.get("answer") or item.get("choice"))
                                or (item.get("answer") == "no" and (not item.get("chosen")
-                                                                   or asks.typed_class(uid, root) in ("effect", "host")))):
+                                                                   or asks.go_no_go(uid, root)))):
         return False  # a remark, or a plain 👎 (on a two-answer ask 👎 picks the second answer: signed)
     return asks.approval_open(uid, root, thread=kind != "reaction")
 

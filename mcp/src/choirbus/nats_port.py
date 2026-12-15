@@ -3515,7 +3515,9 @@ class NatsPort:
         emoji = console_emoji(got.choice, len(shown.answers))
         if emoji is None:
             return "the choice is none of the ask's answers"
-        why, signed = self._check_proof(ask, got, ev.anchor, full)
+        # a proof is checked off the loop (a lock on the nonces may wait); an answer without one never yields here
+        why, signed = (await asyncio.to_thread(self._check_proof, ask, got, ev.anchor, full)
+                       if got.proof else ("", False))
         if why:
             return why
         if not self._new_answer(ask, ev.anchor, emoji, CONSOLE, self._person_approves(ev.anchor)):
