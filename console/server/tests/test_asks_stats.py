@@ -33,8 +33,10 @@ def mm(i: int) -> str:
     return ("m" * 25) + "abcdefghij"[i]
 
 
-def attestation(agent: str, owner: tuple[str, str], trusted: list[tuple[str, str]]) -> bytes:
-    return json.dumps({"v": 1, "agent": agent, "owner": {"anchor": owner[0], "name": owner[1]},
+def attestation(agent: str, owner: tuple[str, str], trusted: list[tuple[str, str]],
+                home: str = "dev") -> bytes:
+    # the login service states the home it granted (RT-6.41): only there a console answer reaches
+    return json.dumps({"v": 1, "agent": agent, "home": home, "owner": {"anchor": owner[0], "name": owner[1]},
                        "trusted": [{"anchor": a, "name": n} for a, n in trusted],
                        "cut": False, "iat": 1, "exp": int(NOW + 900)}).encode()
 

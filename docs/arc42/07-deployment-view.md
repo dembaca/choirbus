@@ -101,7 +101,11 @@ and the signed records' types (`mm-agent-*+jwt`) keep their names in this releas
 lab's manifests live outside this repository; it ships the images
 (`ghcr.io/dembaca/choirbus-auth`, `choirbus-bridge`, `choirbus-console`), the NATS example
 configuration (`services/auth/nats-server.example.conf`) and the steps in
-[the operator guide](../operator-guide.md).
+[the operator guide](../operator-guide.md). From 0.124.0 every release tag also has the three
+images at `:<version>` (labelled with the version and the commit) and the Helm chart as
+`ghcr.io/dembaca/charts/choirbus:<version>`, which names those images by digest: `publish.yml`
+builds them from exactly the commit of the owner's verified tag and attests them (ADR-033,
+point 9).
 
 **Bot username prefix.** The registrar's bots and the prefix the bus learns from it
 (`MM_AGENT_PREFIX`) are in release 0.120.0's `docs/legacy-bot-setup.md`;
