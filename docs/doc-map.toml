@@ -101,6 +101,8 @@ name = "release: the tag check, the packages and their publishing"
 paths = [
   "scripts/verify-release-tag.sh",
   "scripts/pack-packages.sh",
+  "scripts/pack-chart.sh",
+  "scripts/build-images.sh",
   "scripts/package-start.py",
   ".github/workflows/publish.yml",
 ]

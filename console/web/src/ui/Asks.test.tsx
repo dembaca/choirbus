@@ -328,6 +328,8 @@ describe("answering from the console (RT-6.43 step 14)", () => {
     expect(whyNotHere({ ...here, consoleAnswer: false, cut: true })).toContain("whole wording")
     expect(whyNotHere({ ...here, consoleAnswer: false, agentGone: true })).toContain("gone")
     expect(whyNotHere({ ...here, consoleAnswer: false })).toContain("release")
+    // asked in the lobby or a guest channel: a person's answer right covers only the agent's home
+    expect(whyNotHere({ ...here, consoleAnswer: false, outsideHome: true })).toContain("outside the agent's home")
     const html = unfolded({ ...here, consoleAnswer: false, cut: true })
     expect(html.match(/<button type="button" disabled/g)).toHaveLength(2)
     expect(html).toContain("Disabled: the console does not hold this ask")
@@ -443,6 +445,16 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     const card409 = await sendAnswer(spyApi(async () => {
       throw new AnswerRefused("card", 409) }).api, ask, ["go", "no-go"], 0)
     expect(card409).toEqual({ kind: "refused", login: null, text: REFUSED.card })
+    // #1088: the bus refused it within the login's window: no login link, answer in the chat
+    // a trust that came only just now: the login link, but never the page's stale gate (login null)
+    const noRight = await sendAnswer(spyApi(async () => {
+      throw new AnswerRefused("no_right", 403, "/login?fresh=1") }).api, ask, ["go", "no-go"], 0)
+    expect(noRight).toEqual({ kind: "refused", login: null, again: "/login?fresh=1", text: REFUSED.no_right })
+    expect(REFUSED.no_right).toContain("in the chat")
+    expect(REFUSED.no_right).toContain("log in again")
+    const shown = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]}
+      state={{ ...ANSWER_START, outcome: noRight }} onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(shown).toContain('href="/login?fresh=1"')
   })
 
   it("a 401 says the session ended; a network failure says it may not have gone", async () => {

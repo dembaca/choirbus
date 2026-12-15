@@ -39,8 +39,9 @@ def ack(seq: int, ts: float) -> str:
     return f"$JS.ACK.PRESENCE.console.{seq}.{seq}.{seq}.{int(ts * 1e9)}.0"
 
 
-def attestation(agent: str, owner: str, trusted: list[str]) -> bytes:
-    return json.dumps({"v": 1, "agent": agent, "owner": {"anchor": owner, "name": owner},
+def attestation(agent: str, owner: str, trusted: list[str], home: str = "dev") -> bytes:
+    # the login service states the home it granted (RT-6.41): only there a console answer reaches
+    return json.dumps({"v": 1, "agent": agent, "home": home, "owner": {"anchor": owner, "name": owner},
                        "trusted": [{"anchor": a, "name": a} for a in trusted],
                        "cut": False, "iat": 1, "exp": int(NOW + 900)}).encode()
 
@@ -81,7 +82,7 @@ def fleet_of(asks_a: list[OpenAsk] | None = None, release: str = "v0.111.0",
     feed(f"presence.erin.{B}", encode_presence("online", "", "agent-b",
                                                PresenceCard(release="v0.111.0")))
     feed(f"presence.attest.{A}.v1", attestation(A, "dion", ["carol"]))
-    feed(f"presence.attest.{B}.v1", attestation(B, "erin", []))
+    feed(f"presence.attest.{B}.v1", attestation(B, "erin", [], home="ops"))
     feed(f"presence.ask.dev.{A}", encode_ask_record(
         asks_a if asks_a is not None else [go_ask(), abc_ask()], int(NOW), home="dev"))
     feed(f"presence.ask.ops.{B}", encode_ask_record(
@@ -251,6 +252,31 @@ def test_the_rows_say_whether_the_console_may_answer() -> None:
     assert rows[ABC_ASK]["card"]["cut"] is True and rows[ABC_ASK]["card"]["console_answer"] is False
     old, _ = fleet_of(release="v0.110.0")
     assert {r["id"]: r for r in old.asks("dion")}[GO_ASK]["card"]["console_answer"] is False
+    assert "outside_home" not in rows[GO_ASK]["card"]
+
+
+def test_an_ask_outside_the_agents_attested_home_is_answered_in_the_chat() -> None:
+    """The lab of 2026-12-15 (n1:ai-agent-bus-dev:22740): an agent of home `dev` asked in the
+    lobby `agents`. The login service grants a person's answer only in the agent's attested
+    home (the trust index, RT-6.43 step 2), so NATS refused the console's answer and the
+    page said "log in again". Now the row has no buttons and says why (`outside_home`), and
+    the route finds no target, so nothing is published."""
+    lobby_ask = go_ask(mm="n1:agents:2105")
+    f, feed = fleet_of()
+    # as in the lab: A is a member of the lobby beside its home, and asks there (#1088)
+    feed(f"presence.member.agents.{A}", b'{"v": 1}')
+    feed(f"presence.ask.agents.{A}", encode_ask_record([lobby_ask], int(NOW), home="agents"))
+    rows = {r["id"]: r for r in f.asks("dion")}
+    card = rows["n1:agents:2105"]["card"]
+    assert card["console_answer"] is False and card["outside_home"] is True
+    assert f.answer_target("dion", "n1:agents:2105") is None
+    # an attestation that states no home (an older login service) answers nowhere
+    f, feed = fleet_of()
+    assert f.answer_target("dion", GO_ASK) == (A, go_ask())
+    feed(f"presence.attest.{A}.v1", json.dumps(
+        {"v": 1, "agent": A, "owner": {"anchor": "dion", "name": "dion"}, "trusted": [],
+         "cut": False, "iat": 1, "exp": int(NOW + 900)}).encode())
+    assert f.answer_target("dion", GO_ASK) is None
 
 
 @pytest.mark.parametrize("case, expect", [
@@ -488,9 +514,11 @@ async def test_a_credential_without_the_right_is_refused_before_the_publish(cons
 
 
 async def test_a_publish_nats_refuses_is_never_sent(console, monkeypatch) -> None:
-    """#628: the publish went out, but NATS refused it (the credential has no right in that
-    home): 403 `login_stale`, never 202 `sent`, and the next try, after a fresh login, is
-    no repeat of it."""
+    """#628, #1088: the publish went out, but NATS refused it: never 202 `sent`. Within the
+    login's window the credential has no answer right in that home (a halted home, an ask
+    outside the agent's attested home): 403 `no_right`, no login link, since a fresh login
+    would not help. A window that ended meanwhile: 403 `login_stale` with the fresh login's
+    path. The next try is no repeat of either."""
     f, _feed = fleet_of()
     view, reader = view_of(f)
     monkeypatch.setattr(console, "_view", lambda token: view)
@@ -499,10 +527,21 @@ async def test_a_publish_nats_refuses_is_never_sent(console, monkeypatch) -> Non
     reader.refused = True
     assert await view.answer_ask(req(), (A, go_ask()), "dion", wait=0.05) == "refused"
     status, doc = await post(console, body_of())
+    assert (status, doc) == (403, {"state": "no_right", "login": "/login?fresh=1"})
+    # the window ends between the route's first check and the refusal
+    fresh = iter((True, False))
+    monkeypatch.setattr(answers, "login_fresh", lambda *_a, **_k: next(fresh))
+    status, doc = await post(console, body_of())
     assert (status, doc) == (403, {"state": "login_stale", "login": "/login?fresh=1"})
+    monkeypatch.undo()
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(answers, "CONFIRM_WAIT_SEC", 0.05)
+    monkeypatch.setattr(answers, "PER_ASK_SEC", 0.0)
     reader.refused = False
     assert (await post(console, body_of()))[0] == 202 and len(reader.sent) == 1
-    assert 'choirbus_console_answers_refused_total{reason="login_stale"} 1' in console.telemetry.render()
+    rendered = console.telemetry.render()
+    assert 'choirbus_console_answers_refused_total{reason="no_right"} 1' in rendered
+    assert 'choirbus_console_answers_refused_total{reason="login_stale"} 1' in rendered
 
 
 def test_the_window_is_the_login_services() -> None:
