@@ -177,7 +177,7 @@ and the static users in `services/auth/nats-server.example.conf`.
 | Placeholder | Means | Setting (default) |
 |-------------|-------|-------------------|
 | `<bus>` | the bus's subject prefix | `CB_AUTH_SUBJECT_PREFIX` (`bus`); the bridge's `CB_BRIDGE_BUS_PREFIX`, the console's `CB_CONSOLE_BUS_SUBJECT` name the same |
-| `<presence>` | presence and record prefix | `CB_AUTH_PRESENCE_PREFIX` (`presence`); the example configuration writes the login service's rights with the default, as it does `stats.import.*` for `<stats>` |
+| `<presence>` | presence and record prefix | `CB_AUTH_PRESENCE_PREFIX` (`presence`); the example configuration writes the login service's rights with the default |
 | `<stats>` | STATS lines | `CB_AUTH_STATS_PREFIX` (`stats`) |
 | `<goals>` | goal records | `CB_AUTH_GOALS_PREFIX` (`goals`), the bridge's `CB_BRIDGE_GOALS_PREFIX` |
 | `<askcards>` | ask cards | `CB_AUTH_ASKCARDS_PREFIX` (`askcards`) |
@@ -223,7 +223,7 @@ file except `PROMPTS` (memory); it refuses to run against one that differs
 | `<presence>.bridge.<home>.v1` | `PRESENCE` | whether the bridge carries a home's people | the bridge, per carried home | the home's agents | as `PRESENCE` | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) |
 | `<presence>.bot.<agent>.v1` | `PRESENCE` | the bot the bridge made for an agent | the bridge | every agent | as `PRESENCE` | [RT-6.44](06-runtime-view.md#644-an-agents-own-bot-in-mattermost) step 3 |
 | `<stats>.<agent>` | `STATS` | the parts of an agent's STATS line | the agent | operators (`…_stats`, 365 days back), the console's metrics (7 days back) | 365 days, 500 a subject, 1 GiB, 8 KiB a message | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 7, [RT-6.45](06-runtime-view.md#645-the-stats-history-a-year-of-stats-and-the-import-from-the-stats-channel) |
-| `<stats>.import.<bot>` | `STATS` | lines imported from the stats channel | the login service | as `<stats>.<agent>` | as `STATS` | [RT-6.45](06-runtime-view.md#645-the-stats-history-a-year-of-stats-and-the-import-from-the-stats-channel) |
+| `<stats>.import.<bot>` | `STATS` | lines imported from the stats channel until 0.118.0 (none since; the console leaves them out of its reports) | nobody: the login service's right for it left with 0.124.0 | as `<stats>.<agent>` | as `STATS` | [RT-6.45](06-runtime-view.md#645-the-stats-history-a-year-of-stats-and-the-import-from-the-stats-channel) |
 | `<goals>.<home>.v1` | `GOALS` | a home's goal record | the bridge, per carried home | the home's agents (`<agent>_goals`), operators for their member and public channels | 90 days, 1000 a subject, 1 GiB, 32 KiB a message | [RT-6.46](06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus) |
 | `<askcards>.<home>.<agent>.<ask seq>` | `ASKCARDS` | an open ask's full card | the agent, in its home | operators who see the home (`…_askcards`) | 1 a subject, 24 h, 64 MiB, 20 KiB a message | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) |
 | `<trust>.<home>.<anchor>` | `TRUST` | a person's signed object for their own key | a console login of the home's agents' owner | the home's agents (`<agent>_trust`, from the start) | 90 days, 32 a subject, 256 MiB, 8 KiB a message | [RT-6.52](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects) step 10a |
@@ -283,7 +283,6 @@ service** its JetStream user (its callout user only answers `$SYS.REQ.USER.AUTH`
 | `<presence>.bridge.<home>.v1` | — | — | — | reads, granted channels | pub, carried homes | — | — |
 | `<presence>.bot.<agent>.v1` | — | — | — | reads all | pub `<presence>.bot.*.v1` | — | — |
 | `<stats>.<agent>` | — | reads all | — | pub own name | — | — | reads all |
-| `<stats>.import.<bot>` | — | reads | — | — | — | pub | reads |
 | `<goals>.<home>.v1` | — | reads, member and public channels | — | reads its home, only when this login made or checked the consumer | pub, carried homes | — | — |
 | `<askcards>.<home>.<agent>.<ask seq>` | — | reads, channels it sees | — | pub own name, its home only | — | — | — |
 | `<trust>.<home>.<anchor>` | pub own anchor, homes of its own agents (not halted or retired), login under 10 min, stream there | as send-only | — | reads its home, only when this login made or checked the consumer | — | — | — |

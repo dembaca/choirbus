@@ -402,9 +402,10 @@ and a *group mapper* that writes the user's groups into the configured claim.
   so a shorter one can be brought down), and the service warns
   `stats stream over 80 % full` once per crossing (and
   `consumers: stream limits lowered, older lines dropped` as a warning when
-  an update lowers the age or the cap), checked every hour. The
-  import of the stats channel publishes on `stats.import.<bot>`, three
-  tokens: an agent's right is its own two-token `stats.<name>`.
+  an update lowers the age or the cap), checked every hour. An
+  agent's right is its own two-token `stats.<name>`; the login service
+  publishes on no `stats` subject (the import of the stats channel, which
+  did on `stats.import.<bot>`, is gone with 0.118.0).
   `CB_AUTH_SUBJECT_PREFIX`, `CB_AUTH_PRESENCE_PREFIX`, `CB_AUTH_STATS_PREFIX`, `CB_AUTH_GOALS_PREFIX`, `CB_AUTH_ASKCARDS_PREFIX`, `CB_AUTH_TRUST_PREFIX` and `CB_AUTH_PROMPTS_PREFIX` set the seven prefixes.
   **The proof** is `internal/callout/native_sender_test.go`: an embedded
   nats-server (the version in `go.mod`, 2.15.3) with this callout, attacked

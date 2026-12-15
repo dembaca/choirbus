@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -13,22 +12,11 @@ import (
 )
 
 // The STATS history (RT-6.45): the STATS stream itself keeps a year of lines
-// (StatsMaxAge), and the stats channel's older lines are imported into it.
-// The service brings an existing stream's limits to the current ones at its
-// start (Update), watches its fill, and the import (admin/statsimport.go)
-// reads it and publishes on <stats>.import.<bot> with the service's own
-// JetStream user: no agent may publish there.
-
-// ImportToken is the second token of an imported line's subject,
-// <stats>.import.<bot>: three tokens, where an agent's line has two
-// (<stats>.<name>). An agent's right is its one two-token subject, so no
-// agent may publish an imported line, and the readers of agents' lines (the
-// console's stats view takes exactly two tokens) do not take one; the
-// stream's subjects, <stats>.>, hold both.
-const ImportToken = "import"
-
-// botRE: a Mattermost bot's username as the subject's last token.
-var botRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+// (StatsMaxAge). The service brings an existing stream's limits to the
+// current ones at its start (Update) and watches its fill. The import of the
+// stats channel's older lines, which published on <stats>.import.<bot>, is gone
+// with 0.118.0 (ADR-032): only an agent's two-token <stats>.<name> is
+// published, and a line of the old import may still lie in the stream.
 
 // Stats is the STATS stream as the history uses it.
 type Stats struct {
@@ -304,28 +292,4 @@ func (s *Stats) ReadAll(ctx context.Context, begin func(), fn func(name string, 
 		left = md.NumPending
 	}
 	return nil
-}
-
-// ErrNoBot: the name is no bot's username that may follow ImportToken.
-var ErrNoBot = errors.New("not a bot's username")
-
-// Put publishes one imported line on <stats>.import.<bot> with its headers
-// (RT-6.45) and waits until the server has it. STATS has no_ack: the stream
-// says nothing back, so the import's own check of what STATS holds, at the
-// next run, is what finds a line again.
-func (s *Stats) Put(ctx context.Context, bot string, body []byte, hdr map[string]string) error {
-	if !botRE.MatchString(bot) {
-		return fmt.Errorf("%w: %q", ErrNoBot, bot)
-	}
-	msg := nats.NewMsg(s.m.cfg.Stats + "." + ImportToken + "." + bot)
-	msg.Data = body
-	for k, v := range hdr {
-		msg.Header.Set(k, v)
-	}
-	if err := s.m.nc.PublishMsg(msg); err != nil {
-		return fmt.Errorf("stream %s: %w", StatsStream, err)
-	}
-	fctx, cancel := context.WithTimeout(ctx, 10*time.Second) // a flush wants a deadline
-	defer cancel()
-	return s.m.nc.FlushWithContext(fctx)
 }
