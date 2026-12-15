@@ -11,6 +11,7 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
+- **The login service reads no value as a directory record that is none of its key (#247, RISK-36):** the bridge's credential can make the NATS server write an answer to its own `$JS.API.STREAM.MSG.GET` request onto any subject of the account, a directory key included (the server checks the reply subject against no publish right, a deny does not stop it; the test starts a server from the example configuration). A channel, an identity, a pending claim or a trust record whose value does not name its key now reads as `directory.ErrNotRecord` (an unreadable trust record opens nothing), and the identity and the token replay guard (which has no key) refuse a value with a field they do not know (a real identity record pushed by a consumer the bridge creates); a listing skips and logs such an entry instead of failing. Before, they decoded as an empty record: a forged answer on a channel's key read as a channel without owner and members. Records an agent writes onto a directory key stay indistinguishable; that remains until #1046. The write itself stays possible until the bridge runs in an account of its own (#1046); RISK-36 says what is and is not covered.
 - **A first start over NATS claims the crown at its connect-time tick (#378, RT-6.6 step 6):** the tick before the
   backfill ran before the echo of the session's own membership, so it claimed nothing and the backfill was judged
   without the crown. The bus now records its own membership once the announcement is published; the echo replaces

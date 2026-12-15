@@ -16,6 +16,11 @@ type tokenIat struct {
 	Approver bool  `json:"approver"`
 }
 
+// ownKey: a record has a positive issue time; an empty value would reset the replay guard (#247).
+func (*tokenIat) strict() {}
+
+func (t *tokenIat) ownKey(string) bool { return t.Iat > 0 }
+
 // maxTokenIatTries bounds the compare-and-set loop against a writer that is
 // faster every time.
 const maxTokenIatTries = 8

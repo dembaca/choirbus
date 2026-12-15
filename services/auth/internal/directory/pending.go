@@ -35,6 +35,8 @@ type Pending struct {
 	WaitingFull []string `json:"waiting_full,omitempty"`
 }
 
+func (p *Pending) ownKey(key string) bool { return p.Name != "" && pendingKey(p.Name) == key }
+
 func pendingKey(name string) string {
 	return pendingPrefix + hex.EncodeToString([]byte(name))
 }
@@ -48,7 +50,9 @@ func (s *Store) ListChannels(ctx context.Context) ([]Channel, error) {
 	out := make([]Channel, 0, len(names))
 	for _, k := range names {
 		var c Channel
-		if _, ok, err := s.get(ctx, k, &c); err != nil {
+		if _, ok, err := s.get(ctx, k, &c); errors.Is(err, ErrNotRecord) {
+			slog.Warn("directory: a value is no channel record, skipped", "key", k) // a forged key must not stop every listing (#247)
+		} else if err != nil {
 			return nil, err
 		} else if ok {
 			out = append(out, c)
@@ -134,7 +138,9 @@ func (s *Store) PendingEntries(ctx context.Context) ([]PendingEntry, error) {
 	out := make([]PendingEntry, 0, len(keys))
 	for _, k := range keys {
 		var p Pending
-		if rev, ok, err := s.get(ctx, k, &p); err != nil {
+		if rev, ok, err := s.get(ctx, k, &p); errors.Is(err, ErrNotRecord) {
+			slog.Warn("directory: a value is no pending record, skipped", "key", k)
+		} else if err != nil {
 			return nil, err
 		} else if ok {
 			out = append(out, PendingEntry{Pending: p, Revision: rev})
