@@ -159,3 +159,23 @@ nodeSelector: {{- toYaml . | nindent 2 }}
 tolerations: {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end -}}
+
+{{/* The timings a probe may take (<component>.probes.liveness / .readiness); path (allowPath: the bridge liveness only) is read by the caller. Empty when none is set. */}}
+{{- define "choirbus.probeTimings" -}}
+{{- $out := dict -}}
+{{- $keys := list "initialDelaySeconds" "periodSeconds" "timeoutSeconds" "failureThreshold" "successThreshold" -}}
+{{- if .allowPath }}{{ $keys = append $keys "path" }}{{ end }}
+{{- range $k, $v := .set }}
+{{- if not (has $k $keys) }}{{ fail (printf "%s: %q is not a probe setting (%s)" $.path $k (join ", " $keys)) }}{{ end }}
+{{- if ne $k "path" }}
+{{- if not (has (kindOf $v) (list "int" "int64" "float64")) }}{{ fail (printf "%s.%s: must be a number, not %s %v" $.path $k (kindOf $v) $v) }}{{ end }}
+{{- $_ := set $out $k $v }}
+{{- end }}
+{{- end }}
+{{- if $out }}{{ toYaml $out }}{{ end }}
+{{- end -}}
+
+{{/* sizeLimit line of an emptyDir, if set */}}
+{{- define "choirbus.sizeLimit" -}}
+{{- if . }}sizeLimit: {{ . | quote }}{{ end }}
+{{- end -}}
