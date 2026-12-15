@@ -110,7 +110,7 @@ public keys and file paths only. A test starts a server from it, so it does not 
 5. **The bridge has no static user** (since 0.114.0, #318). Like an agent it logs in
    through the auth callout, with its own key and no token, once the login service's
    `CB_AUTH_BRIDGE_NKEY` names that key; its credential carries the rights of each home
-   the directory binds to Mattermost and keeps open, and the bridge connects again when
+   the directory binds to Mattermost and keeps open ([the rights matrix](arc42/08-crosscutting-concepts.md#rights-matrix)), and the bridge connects again when
    its homes change ([the channel directory (RT-6.39)](arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)
    step 7). The static user 0.114.0 still allowed is gone since 0.115.0: take it and its
    `auth_users` entry out before you update. The bridge's own names stay its defaults
