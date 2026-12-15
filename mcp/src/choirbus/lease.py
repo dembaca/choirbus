@@ -456,6 +456,21 @@ def use_nats(home: str, source: NatsSource | None, why: str = "") -> None:
         _warn_down(why or "no NATS side was built")
 
 
+def followers(names: Iterable[str]) -> set[str]:
+    """Of these agents of this session's home, by their NATS names, those whose presence says
+    their host follows the home's crown now (RT-6.54 step 8): only for the session that holds
+    that crown (the followed person's own agent); for every other session nobody."""
+    state, source = nats_state(), _nats_source
+    stated = getattr(source, "followers", None)
+    if state.kind != "ok" or state.view is None or state.view.holder_is != HOLDER_SELF or stated is None:
+        return set()
+    try:
+        return set(stated(names))
+    except Exception as exc:  # noqa: BLE001 — a label in a roster, never a failure
+        log.info("the followers were not read: %s", exc)
+        return set()
+
+
 def left_out(home: str, homes: Iterable[str]) -> None:
     """CB_NATS_HOMES is set but names not this session's home (#261): the session is off the
     bus and starts no NATS login. bus_info and the start line say so."""

@@ -146,6 +146,11 @@ export interface MyAgent {
   alias?: string
   home: string
   last_login: number
+  /** What the agent's own fresh presence states (RT-6.54 step 8, 0.123.0): its host follows its
+   * home's crown now, and its host holds a live pin of her key. Both absent while its presence
+   * is not known (not fresh, an older login service): "not known", never "no". */
+  follows?: boolean
+  pinned?: boolean
 }
 
 /** `GET /v1/homes`. */

@@ -2674,6 +2674,21 @@ def test_every_presence_states_that_the_bus_reads_its_dm_lane() -> None:
     assert natsbus.decode_presence_dm_lane(bus._presence_body("bye")) is True
 
 
+def test_every_presence_states_the_follow_flags_its_source_gives() -> None:
+    """RT-6.54 step 8: `follows` and `pinned` as the port's source says them at each presence; a
+    failing source states neither, and the bus reads them back only from a fresh presence."""
+    bus, _ = _unit_bus()
+    assert natsbus.decode_presence_trust(bus._presence_body("online")) == (False, False)
+    bus.trust_source = lambda: (True, True)
+    assert natsbus.decode_presence_trust(bus._presence_body("online")) == (True, True)
+    bus.trust_source = lambda: (False, True)
+    assert natsbus.decode_presence_trust(bus._presence_body("away")) == (False, True)
+    bus.trust_source = lambda: 1 / 0  # type: ignore[assignment,return-value]
+    assert natsbus.decode_presence_trust(bus._presence_body("online")) == (False, False)
+    bus._trust_flags["peer"] = (True, True)
+    assert bus.follows_of("peer") is False   # no fresh presence of it
+
+
 def test_the_hello_carries_the_session_part_only_when_the_key_is_shared() -> None:
     """#163, RT-6.36: the part is a hello field; absent means today's name."""
     with_session = json.loads(build_hello("tok", "home", (), False, {}, session="abcdefghijklmnopqrstuvwxyz"))

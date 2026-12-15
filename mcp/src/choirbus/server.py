@@ -2948,6 +2948,18 @@ async def ask_human(
     return _out("ask_human", _with_unmentioned(out, everyone, ask=True))
 
 
+async def _roster_out(client: ChatPort, posts: Sequence[Post], names: Mapping[str, str]) -> dict[str, Any]:
+    """coordinator("roster") for the session's home (RT-6.14)."""
+    rows = await lease.roster(client)
+    follows = lease.followers(r.user_id for r in rows)  # RT-6.54 step 8: only for the crown's holder
+    return {"roster": tasks.mark_followers(
+        tasks.roster(rows, posts, names, await _owners_of(client, rows), await _usage_of(client, rows)),
+        {r.username for r in rows if r.user_id in follows}),
+        # RT-6.38 step 6: a NATS home without its NATS side has no crown.
+        **({"hint": hint} if (hint := lease.crown_hint(client.work_channel_name)) else {}),
+        **_no_coordinator(lease.crown_in(rows), client.work_channel_name)}
+
+
 async def _ask_route(client: ChatPort, me: Any, kind: str,
                      only_human: bool = False) -> dict[str, Any]:
     """RT-6.25: where an ask of this class goes. {"to": <the 👑>} for a
@@ -3258,12 +3270,7 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
             return _out("coordinator", {
                 "tasks": await _tasks(client, posts, names),
                 "asks": live + await _queued_rows(client), **gone})
-        rows = await lease.roster(client)
-        return _out("coordinator", {"roster": tasks.roster(
-            rows, posts, names, await _owners_of(client, rows), await _usage_of(client, rows)),
-            # RT-6.38 step 6: a NATS home without its NATS side has no crown.
-            **({"hint": hint} if (hint := lease.crown_hint(client.work_channel_name)) else {}),
-            **_no_coordinator(lease.crown_in(rows), client.work_channel_name)})
+        return _out("coordinator", await _roster_out(client, posts, names))
     if action not in ("who", "take", "release"):
         return _refused("coordinator", 'action must be "who", "take", "release", "tasks" or "roster"')
     client = _get_client()

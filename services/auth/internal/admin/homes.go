@@ -333,6 +333,39 @@ type myAgentRow struct {
 	Alias     string `json:"alias,omitempty"` // "" (left out) before the agent's first credential of 0.121.0
 	Home      string `json:"home"`
 	LastLogin int64  `json:"last_login"` // Unix seconds, 0 when the record does not say
+	// What the agent's own fresh presence states (RT-6.54 step 8, since 0.123.0): its host follows
+	// its home's crown now, and its host holds a live pin of the caller's key. Self-stated by
+	// the caller's own agents, for the caller only. Left out, both, while the presence is not
+	// read, not fresh or unreadable: "not known", never "no".
+	Follows *bool `json:"follows,omitempty"`
+	Pinned  *bool `json:"pinned,omitempty"`
+}
+
+// flagsWait bounds the presence reads of one `GET /v1/my-agents`: the list never waits longer
+// for what is a label.
+const flagsWait = 2 * time.Second
+
+// withFlags adds the follow flags of each row's presence (RT-6.54 step 8). A read that fails
+// costs that row's flags (and, once the time is up, the remaining rows'), never the list.
+func (h *handler) withFlags(ctx context.Context, anchor string, rows []myAgentRow) {
+	if h.cfg.Presence == nil || len(rows) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, flagsWait)
+	defer cancel()
+	for i := range rows {
+		follows, pinned, ok, err := h.cfg.Presence.TrustFlags(ctx, anchor, rows[i].Name)
+		if err != nil {
+			h.cfg.Log.Warn("my agents: a presence was not read", "reason", err.Error())
+			if ctx.Err() != nil {
+				return
+			}
+			continue
+		}
+		if ok {
+			rows[i].Follows, rows[i].Pinned = &follows, &pinned
+		}
+	}
 }
 
 // myAgents lists the caller's own agents (#927, RT-6.50 step 4): the unexpired trust-index records whose owner
@@ -355,6 +388,7 @@ func (h *handler) myAgents(w http.ResponseWriter, r *http.Request, id token.Iden
 		for _, a := range recs {
 			rows = append(rows, myAgentRow{Name: a.Agent, Alias: a.Alias, Home: a.Home, LastLogin: a.Iat})
 		}
+		h.withFlags(r.Context(), who.Anchor, rows)
 	}
 	reply(w, http.StatusOK, map[string]any{"agents": rows})
 }

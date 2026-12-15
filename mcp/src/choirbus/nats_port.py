@@ -394,11 +394,14 @@ class BusLike(Protocol):
 
     def dm_lane_of(self, agent: str) -> bool: ...
 
+    def follows_of(self, agent: str) -> bool: ...
+
     def home_of(self, agent: str) -> str | None: ...
 
     def goal_record(self, home: str) -> dict[str, Any] | None: ...
 
     dm_source: Callable[[], bool] | None  # plan B piece 3: the home's DM switch, in the presence
+    trust_source: Callable[[], tuple[bool, bool]] | None  # RT-6.54 step 8: (follows, pinned), in the presence
     shown_source: Callable[[], Mapping[str, Any] | None] | None  # plan B piece 9: the status
 
     def presence_soon(self) -> None: ...
@@ -988,8 +991,21 @@ class NatsPort:
         """The bus this port sends and reads by (start makes one)."""
         self._bus = bus
         bus.dm_source = self._dm_on  # plan B piece 3: the home's DM switch, stated in its presence
+        bus.trust_source = self._trust_flags  # RT-6.54 step 8
         bus.shown_source = lease.presence_shown  # plan B piece 9: None while the switch is off
         self._up = True  # the caller brings it up
+
+    def _trust_flags(self) -> tuple[bool, bool]:
+        """(follows, pinned) for this agent's presence (RT-6.54 step 8, follow.presence_flags)."""
+        from . import follow  # it imports lease, which imports this module's users
+
+        return follow.presence_flags(self._s.home.lstrip("~").lower())
+
+    def followers(self, names: Iterable[str]) -> set[str]:
+        """Of these agents, those whose fresh presence says their host follows this home's crown
+        (RT-6.54 step 8): self-stated, for the crown holder's roster."""
+        bus = self._bus
+        return set() if bus is None else {n for n in names if bus.follows_of(n)}
 
     def _dm_on(self) -> bool:
         """Whether this home runs plan B's agent DMs over NATS (piece 3): always on (ADR-032),
@@ -1048,6 +1064,7 @@ class NatsPort:
                 bus.on_answer = self._on_console_answer  # a person's answer from the console (RT-6.11 step 8)
                 bus.card_source = self._card
                 bus.dm_source = self._dm_on  # plan B piece 3: stated in every presence
+                bus.trust_source = self._trust_flags  # RT-6.54 step 8
                 bus.shown_source = lease.presence_shown  # plan B piece 9: None while it is off
                 bus.ask_source = self._asks
                 await bus.start()

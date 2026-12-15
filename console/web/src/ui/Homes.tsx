@@ -573,14 +573,16 @@ export function YourHomes({ data, newOpen, onNew, form, children }: {
 
 /** The Manage page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
  * for the agent count per home. */
-export function Homes({ api, me, cards, onAddAgent }: {
+export function Homes({ api, me, cards, onAddAgent, follow }: {
   api: ConsoleApi; me: Operator | null; cards?: AgentCard[]; onAddAgent?: (home: string) => void
+  /** The home of another person whose Crown form is open from the start (RT-6.54 step 9). */
+  follow?: string
 }) {
-  return me === null ? null : <HomesPage api={api} me={me} cards={cards} onAddAgent={onAddAgent} />
+  return me === null ? null : <HomesPage api={api} me={me} cards={cards} onAddAgent={onAddAgent} follow={follow} />
 }
 
-function HomesPage({ api, me, cards, onAddAgent }: {
-  api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void
+function HomesPage({ api, me, cards, onAddAgent, follow }: {
+  api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void; follow?: string
 }) {
   const on = me.homes !== false
   // Administration has no action for anyone but the operators (#927): no tab for the others
@@ -606,11 +608,13 @@ function HomesPage({ api, me, cards, onAddAgent }: {
     }
   }, [api])
   useEffect(() => { if (on) void load() }, [on, load])
-  // her own agents: the operators read the Agents page; a person outside the group reads this list
+  // her own agents: a person outside the operators' group reads this list (the operators read the
+  // Agents page), and everyone's rows of other people's homes count them (RT-6.54 step 8)
   useEffect(() => {
-    if (!on || operator) return
+    if (!on) return
     api.myAgents().then((list) => { if (list === null) setMineGone(true); else setMine(list) }).catch((e: unknown) => {
-      if (!(e instanceof SignedOutError)) setError(e instanceof Error ? e.message : String(e))
+      // for an operator the list only feeds the counts (RT-6.54 step 8): no count, no banner
+      if (!operator && !(e instanceof SignedOutError)) setError(e instanceof Error ? e.message : String(e))
     })
   }, [on, operator, api])
 
@@ -668,7 +672,7 @@ function HomesPage({ api, me, cards, onAddAgent }: {
             ))}
           </YourHomes>
           <TrustSection api={api} me={me} cards={cards} data={data} />
-          {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} />}
+          {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} />}
           {!operator && !mineGone && <MyAgents agents={mine} />}
           <p className="homes-note">{ROOM_TEXT}</p>
         </div>

@@ -502,7 +502,7 @@ def test_static_budget():
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
     # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
     # + 220: a paused goal and its why, named in the hourly check (#785)
-    assert len((skill / "coordinator.md").read_text()) <= 10_967  # + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    assert len((skill / "coordinator.md").read_text()) <= 11_090  # + 123: a follower's roster row (RT-6.54 step 8); + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
@@ -675,7 +675,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # ADR-030 part C (second amendment): SKILL.md says only the home owner's agents hold the crown.
 # ADR-030 part D (RT-6.54): SKILL.md, the instructions, wait_for_events and bus_info name `followed`,
 # `followed_by` and `bus_info.follow`, and the pushed tag carries them.
-_MODEL_TEXT_SHA256 = "8a28023ce1cfcdfae0af9126c47658fde9400b5785d550d19c745afea1fdb59b"
+# RT-6.54 step 8: coordinator.md names a follower's roster row (`follows: true`).
+_MODEL_TEXT_SHA256 = "56774ac7fce52da39460baad62d80adc05a663df8caf114d8f87a643d13c0a82"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

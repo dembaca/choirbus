@@ -667,7 +667,7 @@ _CARD_SHED = ("capabilities", "usage", "release", "project", "task", "model", "b
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     card: PresenceCard | None = None, dm: bool = False,
                     shown: Mapping[str, Any] | None = None,
-                    dm_lane: bool = False) -> bytes:
+                    dm_lane: bool = False, follows: bool = False, pinned: bool = False) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -680,7 +680,10 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     None or out of bounds, which the bridge reads as "not mine to show". `dm_lane` (RT-6.36
     step 7): this session reads its DM lane whatever its home's switch says, so a sender that
     has no Mattermost path may DM it over NATS; stated by every MCP server whose NATS bus runs,
-    left out when False, which every sender reads as "no lane".
+    left out when False, which every sender reads as "no lane". `follows` (RT-6.54 step 8):
+    this host's follow record counts for the home's crown holder now; `pinned`: this host holds
+    a live pin of its owner's key. Booleans only, no key material and nothing of the record;
+    each left out when False, which an older reader and the console read as "no".
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -689,10 +692,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         body["bot"] = bot
     if bot_name:
         body["name"] = bot_name
-    if dm:
-        body["dm"] = True
-    if dm_lane:
-        body["dm_lane"] = True
+    body.update({key: True for key, on in (("dm", dm), ("dm_lane", dm_lane), ("follows", follows),
+                                           ("pinned", pinned)) if on})
     if card is not None:
         clean = clean_card(card)
         for key in _CARD_KEYS:
@@ -786,6 +787,17 @@ def decode_presence_dm(data: bytes) -> bool:
         return _obj(data).get("dm") is True
     except MessageError:
         return False
+
+
+def decode_presence_trust(data: bytes) -> tuple[bool, bool]:
+    """(follows, pinned) of a presence body (RT-6.54 step 8), each True only for a literal `true`:
+    an older MCP server states neither, and a malformed body states nothing. Self-stated by the
+    agent's own server: what a roster and a page show, never a reason to trust or to follow."""
+    try:
+        obj = _obj(data)
+    except MessageError:
+        return False, False
+    return obj.get("follows") is True, obj.get("pinned") is True
 
 
 def decode_presence_dm_lane(data: bytes) -> bool:
@@ -2459,6 +2471,9 @@ class NatsBus:
         # in every presence the bus sends; the MCP server sets it. None or a failing source
         # states nothing, which every sender reads as "stay on Mattermost".
         self.dm_source: Callable[[], bool] | None = None
+        # RT-6.54 step 8: (follows, pinned) of this host for its home, stated in every presence
+        self.trust_source: Callable[[], tuple[bool, bool]] | None = None
+        self._trust_flags: dict[str, tuple[bool, bool]] = {}
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -3380,8 +3395,26 @@ class NatsBus:
                 shown = self.shown_source()
             except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
                 log.info("nats bus: the shown status was not read (%s): not stated", type(exc).__name__)
+        follows, pinned = self._own_trust_flags()
         return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
-                               dm_lane=True)  # RT-6.36 step 7: this bus reads its DM lane
+                               dm_lane=True,  # RT-6.36 step 7: this bus reads its DM lane
+                               follows=follows, pinned=pinned)
+
+    def _own_trust_flags(self) -> tuple[bool, bool]:
+        """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""
+        if self.trust_source is None:
+            return False, False
+        try:
+            follows, pinned = self.trust_source()
+        except Exception as exc:  # noqa: BLE001 — in doubt neither: the safe side
+            log.info("nats bus: the follow flags were not read (%s): not stated", type(exc).__name__)
+            return False, False
+        return bool(follows), bool(pinned)
+
+    def follows_of(self, agent: str) -> bool:
+        """Whether the agent's newest presence says its host follows this home's crown now
+        (RT-6.54 step 8), while that presence is fresh; an offline or missing one says no."""
+        return self._trust_flags.get(agent, (False, False))[0] and self.presence_of(agent) != "offline"
 
     def bot_of(self, agent: str) -> str:
         """The bot the agent's presence names, '' for none."""
@@ -4206,6 +4239,7 @@ class NatsBus:
                     self._bots.pop(agent, None)
                 self._dm[agent] = decode_presence_dm(msg.data)  # plan B piece 3: DMs over NATS
                 self._dm_lane[agent] = decode_presence_dm_lane(msg.data)  # RT-6.36 step 7
+                self._trust_flags[agent] = decode_presence_trust(msg.data)  # RT-6.54 step 8
                 owner = owner_of_token(t[1])
                 if owner:
                     self._owners[agent] = owner

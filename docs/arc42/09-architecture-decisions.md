@@ -10481,7 +10481,7 @@ the way to ADR-025, which it does not change.
 
 ## ADR-030: Homes with agents of many owners, across the organisation patterns
 
-**Status:** Proposed 2026-12-11; accepted 2026-12-15 by the owner (bus ask n1:ai-agent-bus-dev:21616; nothing is released before DG-i is ready), for 0.123.0; **amended 2026-12-15** by the block at the end of this decision, which replaces the leads, the mandate and the follow of points 1 and 3 and says what is dropped. Built: parts A (the one holder) and B (the wake) for 0.123.0, RT-6.53; of part D the host's side (the `follow` record, judged by each host's server against its owner's pinned key, and the `followed` mark) and the console's page that signs the record for 0.123.0, RT-6.54; open of part D: the answer "yes, and follow this person here" and who sees the followers.
+**Status:** Proposed 2026-12-11; accepted 2026-12-15 by the owner (bus ask n1:ai-agent-bus-dev:21616; nothing is released before DG-i is ready), for 0.123.0; **amended 2026-12-15** by the block at the end of this decision, which replaces the leads, the mandate and the follow of points 1 and 3 and says what is dropped. Built: parts A (the one holder) and B (the wake) for 0.123.0, RT-6.53; of part D the host's side (the `follow` record, judged by each host's server against its owner's pinned key, and the `followed` mark) and the console's page that signs the record for 0.123.0, RT-6.54 and, with the owner's answers of 2026-12-15 (ask n1:ai-agent-bus-dev:22053), who follows as a flag in the presence, the count of hosts with the key for everyone and "Yes, and follow here" on an ask (RT-6.54 steps 8 and 9).
 
 **Built as / notes:**
 

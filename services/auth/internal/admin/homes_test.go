@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1093,4 +1095,64 @@ func btoi(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// flagsOf is a PresenceReads that answers from a table by "anchor/agent" and fails for "broken".
+type flagsOf map[string][2]bool
+
+func (f flagsOf) TrustFlags(_ context.Context, owner, agent string) (bool, bool, bool, error) {
+	if agent == "agent-broken" {
+		return false, false, false, errors.New("no answer")
+	}
+	v, ok := f[owner+"/"+agent]
+	return v[0], v[1], ok, nil
+}
+
+// RT-6.54 step 8: her own agents' rows say what each agent's presence states about the follow,
+// read under her own anchor; a row whose presence is not known or not read says
+// nothing, and the list still comes.
+func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
+	e := setupHomes(t, Config{Presence: flagsOf{
+		"first.last/agent-a": {true, true}, "first.last/agent-b": {false, false},
+		"other/agent-c": {true, true}, // another person's: never asked for under her anchor
+	}})
+	if _, err := e.store.Login(ctx(t), "sub-firstlast", "first.last", "first.last"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.ClaimAccount(ctx(t), "sub-firstlast", "mattermost", "first.last"); err != nil {
+		t.Fatal(err)
+	}
+	dotted := e.realm.Token("first.last", func(c jwt.MapClaims) {
+		c["sub"], c["azp"], c["aud"] = "sub-firstlast", consoleClient, []string{consoleClient, "account"}
+		c["realm_access"] = map[string]any{"roles": []string{"offline_access", "default-roles-bus"}}
+		c["groups"] = []string{"other", testrealm.MemberGroup}
+	})
+	now := time.Now()
+	for _, a := range []string{"agent-a", "agent-b", "agent-broken", "agent-c"} {
+		if err := e.store.PutAgentTrust(ctx(t), directory.AgentTrust{Agent: a, Owner: "first.last", Channels: []string{"dev"},
+			Home: "dev", Exp: now.Add(10 * time.Minute).Unix(), Iat: now.Unix()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out struct {
+		Agents []struct {
+			Name    string `json:"name"`
+			Follows *bool  `json:"follows"`
+			Pinned  *bool  `json:"pinned"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/my-agents", dotted, "", 200)), &out); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, a := range out.Agents {
+		got[a.Name] = "unknown"
+		if a.Follows != nil && a.Pinned != nil {
+			got[a.Name] = strconv.FormatBool(*a.Follows) + " " + strconv.FormatBool(*a.Pinned)
+		}
+	}
+	want := map[string]string{"agent-a": "true true", "agent-b": "false false", "agent-broken": "unknown", "agent-c": "unknown"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
 }
