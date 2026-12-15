@@ -31,11 +31,14 @@ only remove trust (see the threats table of the proposal in docs/proposals/pin-w
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
+import fcntl
+import os
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -203,9 +206,16 @@ def _mem_key(k: RecKey, now: int) -> dict[str, Any]:
     return {"credential_id": k.cred, "alg": k.alg, "public_key": k.pub, "label": k.label, "seen": now}
 
 
-def _removal_list(removed: Mapping[str, int]) -> list[dict[str, Any]]:
-    items = sorted(removed.items(), key=lambda kv: (kv[1], kv[0]))[-MAX_REMOVED:]
+def _removal_list(removed: Mapping[str, int], iat: int) -> list[dict[str, Any]]:
+    """The removal notes, newest 1024, no time later than the record's own `iat`. The server may push
+    notes out with ids nobody held; what the memory held and lost is in `retired`, never pushed out."""
+    items = sorted(((c, min(at, iat)) for c, at in removed.items()), key=lambda kv: (kv[1], kv[0]))[-MAX_REMOVED:]
     return [{"credential_id": c, "at": at} for c, at in items]
+
+
+def _gone(entry: Mapping[str, Any]) -> set[str]:
+    """The credential ids that never count for approvals again: the notes and the retired."""
+    return {r["credential_id"] for r in entry["removed"]} | set(entry["retired"])
 
 
 def first_use(rec: Record, now: int) -> dict[str, Any]:
@@ -213,13 +223,13 @@ def first_use(rec: Record, now: int) -> dict[str, Any]:
     excepted), their credential ids in `first_keys`, and its removals."""
     keys = [k for k in rec.keys if k.cred not in rec.removed]
     return {"rp_id": rec.rp, "origin": rec.origin, "first_seen": now, "first_keys": [k.cred for k in keys],
-            "keys": [_mem_key(k, now) for k in keys], "removed": _removal_list(rec.removed),
-            "newest_iat": min(rec.iat, now)}
+            "keys": [_mem_key(k, now) for k in keys], "removed": _removal_list(rec.removed, rec.iat),
+            "retired": [], "newest_iat": min(rec.iat, now), "newest_seq": rec.seq}
 
 
 def _approval_dicts(entry: Mapping[str, Any]) -> list[dict[str, str]]:
     """The memory's keys that count for approvals, in the pin's form."""
-    gone = {r["credential_id"] for r in entry["removed"]}
+    gone = _gone(entry)
     first = set(entry["first_keys"])
     return [{"cred": k["credential_id"], "pub": k["public_key"], "alg": k["alg"], "label": k["label"]}
             for k in entry["keys"]
@@ -246,6 +256,9 @@ def _chain_ok(entry: Mapping[str, Any], anchor: str, k: RecKey, now: int) -> boo
 
 
 def _drop(entry: dict[str, Any], cred: str, removed: dict[str, int], at: int) -> None:
+    if (any(k["credential_id"] == cred for k in entry["keys"]) or cred in entry["first_keys"]) \
+            and cred not in entry["retired"]:
+        entry["retired"].append(cred)  # held, then lost: no approvals again, whatever is pushed out later
     entry["keys"] = [k for k in entry["keys"] if k["credential_id"] != cred]
     entry["first_keys"] = [c for c in entry["first_keys"] if c != cred]
     removed[cred] = max(removed.get(cred, 0), at)
@@ -255,7 +268,7 @@ def merge(entry: Mapping[str, Any], rec: Record, now: int) -> tuple[dict[str, An
     """The memory's entry with a newer record taken in, and what to report. Pure: a record that is
     not newer than `newest_iat`, or names another relying party or origin, changes nothing."""
     out = copy.deepcopy(dict(entry))
-    if (rec.rp, rec.origin) != (out["rp_id"], out["origin"]) or rec.iat <= out["newest_iat"]:
+    if (rec.rp, rec.origin) != (out["rp_id"], out["origin"]) or (rec.iat, rec.seq) <= (out["newest_iat"], out["newest_seq"]):
         return out, []
     said: list[str] = []
     removed = {r["credential_id"]: r["at"] for r in out["removed"]}
@@ -271,8 +284,9 @@ def merge(entry: Mapping[str, Any], rec: Record, now: int) -> tuple[dict[str, An
     have = {k["credential_id"]: k for k in out["keys"]}
     for k in rec.keys:
         said += _take(out, have, removed, rec, k, now)
-    out["removed"] = _removal_list(removed)
+    out["removed"] = _removal_list(removed, rec.iat)
     out["newest_iat"] = min(rec.iat, now)
+    out["newest_seq"] = rec.seq
     return out, said
 
 
@@ -287,7 +301,7 @@ def _take(out: dict[str, Any], have: dict[str, dict[str, Any]], removed: dict[st
         mem["label"] = k.label
         return []
     key = _mem_key(k, now)
-    if k.cred in removed:  # the server lists a removed id again: following only, never approvals
+    if k.cred in removed or k.cred in out["retired"]:  # the server lists a removed id again: following only, never approvals
         out["keys"].append(key)
         return [f"listed again after its removal: {k.label} ({k.cred[:8]}): counts for following, never for approvals"]
     waits = ""
@@ -304,7 +318,8 @@ def _take(out: dict[str, Any], have: dict[str, dict[str, Any]], removed: dict[st
 _ENTRY: dict[str, _Check] = {
     "rp_id": signedobj._str(253), "origin": signedobj._str(200), "first_seen": signedobj._int(),
     "first_keys": signedobj._list(_CRED, 0, MAX_KEYS), "removed": signedobj._list(_REMOVED, 0, MAX_REMOVED),
-    "newest_iat": signedobj._int(), "keys": signedobj._list(lambda v: _mem_check(v), 0, MAX_KEYS),
+    "newest_iat": signedobj._int(), "newest_seq": signedobj._int(), "retired": signedobj._list(_CRED, 0, 4096),
+    "keys": signedobj._list(lambda v: _mem_check(v), 0, MAX_KEYS),
 }
 
 
@@ -362,32 +377,58 @@ def _closed(why: str, **kw: Any) -> trust.State:
     return trust.State(True, (), problem=why, **kw)
 
 
+@contextlib.contextmanager
+def _file_lock() -> Iterator[None]:
+    """An exclusive lock for the memory's read-change-write, so that two servers of one user (their
+    process-wide lock apart) never write over each other. Without one (no folder), none is held."""
+    fd = -1
+    try:
+        folder = keystore.store_directory()
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        fd = os.open(folder / (ENTRY + ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError:
+        if fd >= 0:
+            os.close(fd)
+        fd = -1
+    try:
+        yield
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 def from_memory(owner: str, rec: Record | None, now: int) -> tuple[trust.State | None, dict[str, Any]]:
     """The state the memory and the record make for `owner`, with what `bus_info` shows. None
-    (names, as before) while the host has no memory and no usable record: nobody has registered
-    a key. The memory is written when a record is taken in."""
+    (names, as before) only while the host has no memory and no record at all: nobody has registered
+    a key. A record without a key and no memory is a person who removed every key: nothing counts.
+    The memory is written when a record is taken in."""
     info: dict[str, Any] = {"source": "memory"}
-    try:
-        owners = {**load_memory(), **_mem_only}
-    except (keystore.KeyStoreError, ValueError, OSError) as exc:
-        return _closed(f"the memory of the owner's keys is refused: {exc}"), {**info, "problem": str(exc)}
-    entry = owners.get(owner)
-    if entry is None and (rec is None or not [k for k in rec.keys if k.cred not in rec.removed]):
-        return (None, info) if not owners else (None, {**info, "elsewhere": len(owners)})
-    if entry is None:
-        assert rec is not None
-        if len(owners) >= MAX_ANCHORS:
-            return _closed("the memory holds eight owners: delete owner_keys to start it anew"), info
-        entry = first_use(rec, now)
-        _note(f"first use: the owner's {len(entry['keys'])} key(s) from the server's list are remembered")
-        owners[owner] = entry
-        _persist(owners, owner)
-    elif rec is not None and rec.iat > entry["newest_iat"] and (rec.rp, rec.origin) == (entry["rp_id"], entry["origin"]):
-        entry, said = merge(entry, rec, now)
-        for line in said:
-            _note(line)
-        owners[owner] = entry
-        _persist(owners, owner)
+    with _file_lock():
+        try:
+            owners = {**load_memory(), **_mem_only}
+        except (keystore.KeyStoreError, ValueError, OSError) as exc:
+            return _closed(f"the memory of the owner's keys is refused: {exc}"), {**info, "problem": str(exc)}
+        entry = owners.get(owner)
+        if entry is None:
+            if rec is None:
+                return (None, info) if not owners else (None, {**info, "elsewhere": len(owners)})
+            if not [k for k in rec.keys if k.cred not in rec.removed]:
+                why = "the owner's key list is empty: nothing counts until the person registers a key"
+                return _closed(why), {**info, "problem": why}
+            if len(owners) >= MAX_ANCHORS:
+                return _closed("the memory holds eight owners: delete owner_keys to start it anew"), info
+            entry = first_use(rec, now)
+            _note(f"first use: the owner's {len(entry['keys'])} key(s) from the server's list are remembered")
+            owners[owner] = entry
+            _persist(owners, owner)
+        elif rec is not None and (rec.rp, rec.origin) == (entry["rp_id"], entry["origin"]) \
+                and (rec.iat, rec.seq) > (entry["newest_iat"], entry["newest_seq"]):
+            entry, said = merge(entry, rec, now)
+            for line in said:
+                _note(line)
+            owners[owner] = entry
+            _persist(owners, owner)
     return _counting(owner, entry, rec, now, info)
 
 
@@ -405,7 +446,8 @@ def _counting(owner: str, entry: dict[str, Any], rec: Record | None, now: int,
     if rec is None:
         return _closed("the owner's key list is not read yet: nothing counts"), {**info, "problem": "no record read yet"}
     if (rec.rp, rec.origin) != (entry["rp_id"], entry["origin"]):
-        why = "the record names another relying party or origin than the memory's: nothing counts"
+        why = ("the record names another relying party id or origin than the memory's: nothing counts; if the "
+               "console moved on purpose, delete the file owner_keys in the login store to start the memory anew")
         return _closed(why), {**info, "problem": why}
     mem = {k["credential_id"]: k for k in entry["keys"]}
     following = [k for k in rec.keys if k.cred in mem and (mem[k.cred]["public_key"], mem[k.cred]["alg"]) == (k.pub, k.alg)]
@@ -506,6 +548,9 @@ def _resolve(file_state: trust.State, owner: str, rec: Record | None, got: owner
     if file_state.pinned:
         return from_file_pin(file_state, rec, now)
     if not owner:
+        if _memory_sig():  # a memory is there: an owner not known now (no attestation yet or it ran out) is no names
+            why = "the session's owner is not known now: nothing counts until its attestation is read"
+            return _closed(why), {"source": "memory", "problem": why}
         return file_state, {}
     state, info = from_memory(owner, rec, now)
     return (state if state is not None else file_state), info

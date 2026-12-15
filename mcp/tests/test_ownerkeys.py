@@ -30,7 +30,7 @@ def _entry(dev: Dev, added: Any = None, *, at: int = NOW) -> dict[str, Any]:
 
 def _chain(new: Dev, signer: Dev, *, at: int = NOW) -> str:
     """The `key-added` envelope the record carries for `new`, as the login service stores it."""
-    c = _key_added(new, signer, iat=at, exp=at + 7 * DAY) if False else _key_added(new, signer)
+    c = _key_added(new, signer)
     return b64u(pinning.make_envelope(dict(c.obj), dict(c.proofs)))
 
 
@@ -114,7 +114,8 @@ def test_only_the_newest_record_by_iat_then_sequence_is_held(host: Path) -> None
 def test_the_first_use_remembers_the_records_keys_and_a_record_with_none_is_no_first_use(host: Path) -> None:
     assert _state_now() == trust.UNPINNED                                   # nothing registered, nothing read: as before
     _see(_rec())
-    assert _state_now() == trust.UNPINNED and not (host / "owner_keys").exists()
+    st = _state_now()                                                        # every key removed: nothing counts, no memory made
+    assert st.pinned and st.problem and _creds(st) == set() and not (host / "owner_keys").exists()
     _see(_rec(_entry(OWN), _entry(OWN_PHONE, _chain(OWN_PHONE, OWN)), iat=NOW + 5), seq=2)
     st = _state_now()
     assert st.pinned and _creds(st) == {OWN.cred, OWN_PHONE.cred} and st.trusted(NOW + 120) == {OWNER: ""}
@@ -263,7 +264,6 @@ def test_no_record_or_one_past_its_exp_counts_nothing(host: Path) -> None:
     st = _state_now(NOW + 120)
     assert st.trusted(NOW + 120) == {OWNER: ""}
     assert st.trusted(NOW + 7 * DAY + 1) == {}                               # the record's exp ends the pin
-    assert "run out" in trust.info(NOW + 7 * DAY + 1).get("keys", {}).get("warning", "run out") or True
     assert ownerkeys.info(NOW + 8 * DAY)["warning"].startswith("the newest key list record has run out")
     assert ownerkeys.info(NOW + 3 * DAY)["warning"].startswith("the newest key list record is over two days old")
 
@@ -444,3 +444,84 @@ def test_an_agent_with_no_right_over_the_record_cannot_make_a_key_count_for_appr
     st = _state_now()
     assert _creds(st) == {OWN.cred}                                           # the record lists only the owner's
     assert os.environ["CB_OWNER_PIN"]
+
+
+# --- the corrections of the review of #1103 ------------------------------------------------------
+
+def test_a_removed_key_stays_out_after_its_removal_note_is_pushed_out(host: Path) -> None:
+    """A record of 1024 invented removals pushes the note of a real one out of the list; what the memory held
+    and lost is in `retired`, so the old key and its still valid key-added bring nothing back."""
+    old = _chain(OWN_PHONE, OWN)
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE, old)))
+    assert _creds(_state_now()) == {OWN.cred, OWN_PHONE.cred}
+    _see(_rec(_entry(OWN), iat=NOW + 5, removed={OWN_PHONE.cred: NOW + 4}), seq=2)
+    assert _creds(_state_now()) == {OWN.cred}
+    fake = {signedobj.b64u(f"fake-{i}".encode()): NOW + 6 + i for i in range(1024)}   # newer notes, ids nobody held
+    _see(_rec(_entry(OWN), iat=NOW + 20, removed=fake), seq=3)
+    st = _state_now()
+    mem = _memory(host)
+    assert OWN_PHONE.cred not in {r["credential_id"] for r in mem["removed"]} and OWN_PHONE.cred in mem["retired"]
+    assert all(r["at"] <= NOW + 20 for r in mem["removed"])                  # no note later than the record's iat
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE, old), iat=NOW + 30), seq=4)
+    st = _state_now()
+    assert _creds(st) == {OWN.cred, OWN_PHONE.cred} and st.pins[0].approves == frozenset({OWN.cred})
+
+
+def test_a_key_added_older_than_the_removal_does_not_bring_the_key_back_for_approvals(host: Path) -> None:
+    old = _chain(OWN_PHONE, OWN)
+    _see(_rec(_entry(OWN)))
+    _state_now()
+    _see(_rec(_entry(OWN), iat=NOW + 5, removed={OWN_PHONE.cred: NOW + 4}), seq=2)
+    _state_now()
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE, old), iat=NOW + 9), seq=3)
+    assert _state_now().pins[0].approves == frozenset({OWN.cred})
+
+
+def test_a_memory_with_an_owner_not_known_now_counts_nothing_and_is_not_names(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    assert _state_now().trusted(NOW + 120) == {OWNER: ""}
+    ownerkeys.bind(lambda: "")                                               # the attestation is missing or ran out
+    st = _state_now()
+    assert st.pinned and "owner is not known" in st.problem and st.trusted(NOW + 120) == {}
+
+
+def test_a_second_record_of_the_same_second_with_a_higher_sequence_is_taken(host: Path) -> None:
+    _see(_rec(_entry(OWN), iat=NOW + 5), seq=2)
+    assert _creds(_state_now()) == {OWN.cred}
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE), iat=NOW + 5), seq=3)
+    assert _creds(_state_now()) == {OWN.cred, OWN_PHONE.cred}
+    _see(_rec(_entry(OWN), iat=NOW + 5), seq=2)                              # the lower one again changes nothing
+    assert _creds(_state_now()) == {OWN.cred, OWN_PHONE.cred}
+    ownerkeys.reset()                                                        # a restart replays the stream in order
+    _see(_rec(_entry(OWN), iat=NOW + 5), seq=2)
+    _state_now()
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE), iat=NOW + 5), seq=3)
+    assert _creds(_state_now()) == {OWN.cred, OWN_PHONE.cred} and _memory(host)["newest_seq"] == 3
+
+
+def test_a_changed_origin_says_how_to_start_the_memory_anew(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    _state_now()
+    _see(_rec(_entry(OWN), iat=NOW + 5, origin="https://other.example.org"), seq=2)
+    assert "delete the file owner_keys" in _state_now().problem
+
+
+def test_what_the_servers_side_can_do_reaches_a_host_only_through_the_record(host: Path,
+                                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """The login service, the console and a NATS operator can each put a record on the subject (or an agent
+    its own key into a host's files); none of them makes a key count for approvals: a key they add counts for
+    following only, a chain of a stranger's key proves nothing, and a fixed pin names its keys itself."""
+    _see(_rec(_entry(OWN)))
+    _state_now()
+    _see(_rec(_entry(OWN), _entry(BOB_PC, _chain(BOB_PC, ANN_PC)), iat=NOW + 5), seq=2)
+    st = _state_now()
+    assert BOB_PC.cred in _creds(st) and st.pins[0].approves == frozenset({OWN.cred})
+    monkeypatch.setenv("CB_OWNER_PIN", _pin_line(OWN))
+    st = _state_now()
+    assert _creds(st) == {OWN.cred}
+
+
+def test_a_memory_is_written_under_a_file_lock(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    _state_now()
+    assert (host / "owner_keys.lock").exists()

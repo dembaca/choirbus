@@ -79,7 +79,7 @@ PROVEN = {
         # no reader of a bridge record changed: the tags pass again; 0.125.0 (RT-6.55): natsbus reads the
         # owner's key list record (`_on_keys_msg`) and the walk reaches trust.py's new overlay; no reader
         # of a bridge record changed: the tags pass again
-        "716fa6dc6df3576e68ccc660acf2e5cffdfe686e172f80f2b0413af194633296",
+        "8b23d3592bf2931263f96c269caece6e98c7eca0c3b5ca3b51568588f2897beb",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
