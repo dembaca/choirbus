@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Added
+
+- **The chart takes a pod's cluster-specific settings as values, so a lab moves onto it with values only (ADR-033, the operator guide's chapter 13):** each of `auth`, `bridge` and `console` takes `podLabels`, `podAnnotations`, `hostAliases`, `dnsConfig`, `affinity`, `nodeSelector`, `tolerations`, `uid`, `strategy`, `extraContainers`, `extraVolumes` and `extraVolumeMounts`, and the console `metrics.listenAddr` (the port stays 8748). All are empty by default and the render without them is unchanged (a test checks that none of them shows up; the release's render before and after was compared once by hand); a label or annotation the chart sets cannot be replaced, so the selector never moves. Only the console takes a `strategy`: the login service and the bridge stay `Recreate` and a `strategy` there stops the render. The image of an `extraContainers` entry must be pinned by digest. The chapter says what each is for, that an old Deployment's selector cannot be adopted (the old Deployments are replaced), how a policy of your own binds to the pods and how a Gateway API route replaces the Ingress.
+
 ## 0.123.0
 
 Needs: 0.123.0 on every host of a home with agents of several owners.

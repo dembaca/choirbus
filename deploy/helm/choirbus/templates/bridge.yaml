@@ -58,22 +58,27 @@ metadata:
 spec:
   # One bridge: a second would carry every post twice (ADR-033, point 1).
   replicas: 1
+  {{- if $b.strategy }}{{ fail "bridge.strategy: the bridge is one instance and stays Recreate, a second one beside the old would carry every post twice (ADR-033, point 5)" }}{{ end }}
   strategy:
     type: Recreate
   selector:
     matchLabels: {{- include "choirbus.selector" $c | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "choirbus.labels" $c | nindent 8 }}
+      labels: {{- include "choirbus.podLabels" (dict "c" $c "extra" $b.podLabels "path" "bridge") | nindent 8 }}
+      {{- with (include "choirbus.podAnnotations" (dict "base" (dict) "extra" $b.podAnnotations "path" "bridge")) }}
+      {{- . | nindent 6 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
       {{- include "choirbus.pullSecrets" . | nindent 6 }}
+      {{- with (include "choirbus.podPlacement" $b) }}{{ . | nindent 6 }}{{ end }}
       securityContext:
         runAsNonRoot: true
-        runAsUser: {{ .Values.secretMounts.uid }}
-        runAsGroup: {{ .Values.secretMounts.uid }}
-        fsGroup: {{ .Values.secretMounts.uid }}
+        runAsUser: {{ default .Values.secretMounts.uid $b.uid }}
+        runAsGroup: {{ default .Values.secretMounts.uid $b.uid }}
+        fsGroup: {{ default .Values.secretMounts.uid $b.uid }}
         seccompProfile:
           type: RuntimeDefault
       initContainers:
@@ -111,6 +116,8 @@ spec:
             {{- if $b.release.signers }}
             - {name: release-signers, mountPath: /etc/choirbus, readOnly: true}
             {{- end }}
+            {{- with $b.extraVolumeMounts }}{{ toYaml . | nindent 12 }}{{ end }}
+      {{- with $b.extraContainers }}{{ include "choirbus.extraContainers" (dict "list" . "path" "bridge") | nindent 8 }}{{ end }}
       volumes:
         - name: seeds-in
           projected:
@@ -123,6 +130,7 @@ spec:
         - name: release-signers
           configMap: {name: {{ $name }}-release-signers}
         {{- end }}
+        {{- with $b.extraVolumes }}{{ toYaml . | nindent 8 }}{{ end }}
 ---
 apiVersion: v1
 kind: Service

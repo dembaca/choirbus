@@ -722,6 +722,7 @@ def test_the_lab_example_renders_with_the_services_and_no_nats():
         "--set", f"secretMounts.initImage=example.invalid/shell@{sha}",
         "--set", f"auth.image.digest={sha}", "--set", f"bridge.image.digest={sha}",
         "--set", f"console.image.digest={sha}",
+        "--set", f"console.extraContainers[0].image=example.invalid/scrape@{sha}",
         "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24", values=example,
     )
     kinds = {(d["kind"], d["metadata"]["labels"]["app.kubernetes.io/name"]) for d in docs}
@@ -789,3 +790,132 @@ def test_the_nats_load_balancer_takes_source_ranges():
                   "--set", "nats.expose.loadBalancerSourceRanges[0]=203.0.113.0/24")
     svc = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"].endswith("-nats-external")]
     assert svc and svc[0]["spec"]["loadBalancerSourceRanges"] == ["203.0.113.0/24"]
+
+
+# --- what a pod takes beyond the chart's own (the lab moves onto the chart with values only) ---
+
+EXTRA_CONSOLE = CONSOLE + PROXIES + METRICS + ["--set", "auth.consoleClientId=console", "--set", "auth.operatorGroup=ops"]
+LAB = {
+    "podLabels": {"app": "choirbus-x"},
+    "podAnnotations": {"example.test/scrape": "false"},
+    "hostAliases": [{"ip": "10.7.0.5", "hostnames": ["nats.example.test"]}],
+    "dnsConfig": {"options": [{"name": "ndots", "value": "1"}]},
+    "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [
+        {"matchExpressions": [{"key": "kubernetes.io/hostname", "operator": "In", "values": ["node-a"]}]}]}}},
+    "nodeSelector": {"disk": "ssd"},
+    "tolerations": [{"key": "dedicated", "operator": "Exists"}],
+    "uid": 1234,
+    "extraContainers": [{"name": "side", "image": "example.invalid/side@sha256:" + "5" * 64}],
+    "extraVolumes": [{"name": "side-config", "configMap": {"name": "side"}}],
+    "extraVolumeMounts": [{"name": "side-config", "mountPath": "/etc/side"}],
+}
+PER_SERVICE = {"console": {"strategy": {"type": "Recreate"}}}
+SERVICES = ["auth", "bridge", "console"]
+
+
+def lab_values(tmp_path: Path, **per_service: dict) -> Path:
+    p = tmp_path / "lab.yaml"
+    p.write_text(yaml.safe_dump({s: {**LAB, **PER_SERVICE.get(s, {}), **per_service.get(s, {})} for s in SERVICES}))
+    return p
+
+
+def pod(docs: list[dict], component: str) -> dict:
+    return of_kind(docs, "Deployment", component)["spec"]["template"]
+
+
+def test_without_the_new_values_no_pod_carries_them():
+    for component in SERVICES:
+        spec = pod(render(*EXTRA_CONSOLE), component)["spec"]
+        for key in ("hostAliases", "dnsConfig", "affinity", "nodeSelector", "tolerations"):
+            assert key not in spec, (component, key)
+        assert len(spec["containers"]) == 1
+        assert spec["securityContext"]["runAsUser"] == 65532
+    strategies = {c: of_kind(render(*EXTRA_CONSOLE), "Deployment", c)["spec"].get("strategy") for c in SERVICES}
+    assert strategies == {"auth": {"type": "Recreate"}, "bridge": {"type": "Recreate"}, "console": None}
+
+
+def test_pod_values_reach_every_services_pod(tmp_path):
+    docs = render(*EXTRA_CONSOLE, "-f", str(lab_values(tmp_path)))
+    for component in SERVICES:
+        t = pod(docs, component)
+        spec = t["spec"]
+        assert t["metadata"]["labels"]["app"] == "choirbus-x"
+        assert t["metadata"]["annotations"]["example.test/scrape"] == "false"
+        assert spec["hostAliases"] == LAB["hostAliases"] and spec["dnsConfig"] == LAB["dnsConfig"]
+        assert spec["affinity"] == LAB["affinity"] and spec["nodeSelector"] == LAB["nodeSelector"]
+        assert spec["tolerations"] == LAB["tolerations"]
+        assert {spec["securityContext"][k] for k in ("runAsUser", "runAsGroup", "fsGroup")} == {1234}
+        assert [c["name"] for c in spec["containers"]][1:] == ["side"]
+        assert {"name": "side-config", "configMap": {"name": "side"}} in spec["volumes"]
+        assert {"name": "side-config", "mountPath": "/etc/side"} in spec["containers"][0]["volumeMounts"]
+        # the seeds stay where they were: the extras add, they replace nothing
+        assert {"seeds"} <= {v["name"] for v in spec["volumes"]} or component == "console"
+
+
+def test_the_selector_and_the_chart_labels_never_move(tmp_path):
+    base = render(*EXTRA_CONSOLE)
+    docs = render(*EXTRA_CONSOLE, "-f", str(lab_values(tmp_path)))
+    for component in SERVICES:
+        old, new = of_kind(base, "Deployment", component), of_kind(docs, "Deployment", component)
+        assert new["spec"]["selector"] == old["spec"]["selector"]
+        assert {k: v for k, v in new["spec"]["template"]["metadata"]["labels"].items() if k != "app"} \
+            == old["spec"]["template"]["metadata"]["labels"]
+
+
+def test_a_pod_label_or_annotation_cannot_replace_one_the_chart_sets(tmp_path):
+    for label in ("app.kubernetes.io/name", "app.kubernetes.io/instance", "helm.sh/chart"):
+        p = lab_values(tmp_path, auth={"podLabels": {label: "x"}})
+        assert f"auth.podLabels: {label} is set by the chart" in fails(*EXTRA_CONSOLE, "-f", str(p))
+    p = lab_values(tmp_path, auth={"podAnnotations": {"checksum/nats-config": "x"}})
+    assert "auth.podAnnotations: checksum/nats-config is set by the chart" in fails(*EXTRA_CONSOLE, "-f", str(p))
+
+
+def test_the_login_services_restart_annotation_stays_beside_the_podAnnotations(tmp_path):
+    ann = pod(render(*EXTRA_CONSOLE, "-f", str(lab_values(tmp_path))), "auth")["metadata"]["annotations"]
+    assert set(ann) == {"checksum/nats-config", "example.test/scrape"}
+
+
+def test_only_the_console_takes_a_strategy(tmp_path):
+    docs = render(*EXTRA_CONSOLE, "--set", "console.strategy.type=Recreate")
+    assert of_kind(docs, "Deployment", "console")["spec"]["strategy"] == {"type": "Recreate"}
+    for component in ("auth", "bridge"):
+        assert of_kind(docs, "Deployment", component)["spec"]["strategy"] == {"type": "Recreate"}
+        err = fails(*EXTRA_CONSOLE, "--set", f"{component}.strategy.type=RollingUpdate")
+        assert f"{component}.strategy:" in err and "one instance" in err
+
+
+def test_a_sidecar_image_is_pinned_by_digest(tmp_path):
+    p = lab_values(tmp_path, console={"extraContainers": [{"name": "side", "image": "example.invalid/side:latest"}]})
+    err = fails(*EXTRA_CONSOLE, "-f", str(p))
+    assert "console.extraContainers[0].image" in err and "pinned by digest" in err
+    p = lab_values(tmp_path, bridge={"extraContainers": [{"name": "side"}]})
+    assert "bridge.extraContainers[0].image" in fails(*EXTRA_CONSOLE, "-f", str(p))
+
+
+def test_the_restart_comment_comes_only_with_the_checksum(tmp_path):
+    out = subprocess.run(["helm", "template", "t", str(CHART), "-f", str(LINT_VALUES),
+                          "-f", str(lab_values(tmp_path)), "--set", "nats.bundled=false"],
+                         check=True, capture_output=True, text=True).stdout
+    assert "A changed NATS configuration restarts" not in out and "checksum/nats-config" not in out
+    assert "example.test/scrape" in out
+    out = subprocess.run(["helm", "template", "t", str(CHART), "-f", str(LINT_VALUES)],
+                         check=True, capture_output=True, text=True).stdout
+    assert "A changed NATS configuration restarts" in out
+
+
+def test_the_metrics_page_listens_where_it_is_told_and_the_port_stays(tmp_path):
+    assert env_of(render(*EXTRA_CONSOLE), "console")["CB_CONSOLE_METRICS_LISTEN_ADDR"] == "0.0.0.0:8748"
+    env = env_of(render(*EXTRA_CONSOLE, "--set", "console.metrics.listenAddr=127.0.0.1:8748"), "console")
+    assert env["CB_CONSOLE_METRICS_LISTEN_ADDR"] == "127.0.0.1:8748"
+    assert "the port stays 8748" in fails(*EXTRA_CONSOLE, "--set", "console.metrics.listenAddr=127.0.0.1:9000")
+    # the setting is the chart's, not extraEnv's
+    assert "set by the chart" in fails(*EXTRA_CONSOLE, "--set", "console.extraEnv.CB_CONSOLE_METRICS_LISTEN_ADDR=x")
+
+
+def test_the_example_lab_values_use_only_values_the_chart_has():
+    lab = yaml.safe_load((ROOT / "deploy" / "helm" / "values-lab.example.yaml").read_text())
+    have = yaml.safe_load((CHART / "values.yaml").read_text())
+    for service in SERVICES:
+        assert not set(lab[service]) - set(have[service]), service
+    assert not set(lab["console"]["metrics"]) - set(have["console"]["metrics"])
+    assert {"podLabels", "hostAliases", "dnsConfig"} <= set(lab["console"])

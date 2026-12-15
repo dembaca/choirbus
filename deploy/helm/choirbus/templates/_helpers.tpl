@@ -91,3 +91,71 @@ extraEnv cannot set a name the chart owns, whether or not this run renders it: t
 imagePullSecrets: {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end -}}
+
+{{/*
+A pod's labels: the chart's own, then the component's `podLabels`. A label the chart sets
+(its selector's two among them) cannot be replaced: takes {c, extra, path}.
+*/}}
+{{- define "choirbus.podLabels" -}}
+{{- include "choirbus.labels" .c }}
+{{- $path := .path }}
+{{- range $k, $v := .extra }}
+{{- if has $k (list "app.kubernetes.io/name" "app.kubernetes.io/instance" "app.kubernetes.io/version" "app.kubernetes.io/managed-by" "helm.sh/chart") }}{{ fail (printf "%s.podLabels: %s is set by the chart" $path $k) }}{{ end }}
+{{ $k | quote }}: {{ $v | toString | quote }}
+{{- end }}
+{{- end -}}
+
+{{/*
+A pod's annotations: the component's own (`checksum`, when given) and `podAnnotations`.
+Takes {base, extra, path, comment}; renders nothing when both are empty.
+*/}}
+{{- define "choirbus.podAnnotations" -}}
+{{- $all := deepCopy (.base | default dict) }}
+{{- $path := .path }}
+{{- range $k, $v := .extra }}
+{{- if hasKey $all $k }}{{ fail (printf "%s.podAnnotations: %s is set by the chart" $path $k) }}{{ end }}
+{{- $_ := set $all $k ($v | toString) }}
+{{- end }}
+{{- with $all -}}
+annotations:
+{{- if and $.comment $.base }}
+  # {{ $.comment }}
+{{- end }}
+{{- toYaml $all | nindent 2 }}
+{{- end }}
+{{- end -}}
+
+{{/*
+A pod's own extra containers: each image is pinned by digest like every other image of the chart
+(choirbus.pinned); the rest is the cluster's own. Takes {list, path}.
+*/}}
+{{- define "choirbus.extraContainers" -}}
+{{- $path := .path }}
+{{- range $i, $c := .list }}
+{{- $_ := include "choirbus.pinned" (dict "ref" ($c.image | default "") "path" (printf "%s.extraContainers[%d].image" $path $i)) }}
+{{- end }}
+{{- toYaml .list }}
+{{- end -}}
+
+{{/*
+What a component's pod takes beyond the chart's own: where it runs and how it resolves names
+(hostAliases, dnsConfig, affinity, nodeSelector, tolerations). Takes the component's values;
+renders nothing when none is set.
+*/}}
+{{- define "choirbus.podPlacement" -}}
+{{- with .hostAliases }}
+hostAliases: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .dnsConfig }}
+dnsConfig: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .affinity }}
+affinity: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .nodeSelector }}
+nodeSelector: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .tolerations }}
+tolerations: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}

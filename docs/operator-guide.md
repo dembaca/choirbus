@@ -1587,6 +1587,38 @@ check the attestation (`gh attestation verify oci://ghcr.io/dembaca/charts/choir
 - **Not yet in the chart:** a CI job for the kind smoke (below). Network rules, the check after
   the install (`helm test`) and certificates by cert-manager are in it, see the sections below.
 
+### What a pod can take beyond the chart's own
+
+A cluster has rules of its own that the chart cannot know: policies that select pods by a label,
+a certificate that names one host, a resolver setting, a sidecar that ships metrics. Each of
+the three services (`auth`, `bridge`, `console`) takes the same values for them, all empty by
+default, and with none set the render is what it was before they existed (a test checks that none of them
+shows up in a render; the same render of the release before and after was compared once by hand):
+
+| Value | What it is for |
+|---|---|
+| `podLabels`, `podAnnotations` | added to the pod's metadata. A label or annotation the chart sets (the selector's two labels among them, the login service's restart checksum) is refused, so the selector never moves. A policy that selects `app: choirbus-<component>` gets its label here |
+| `hostAliases` | `[{ip, hostnames: []}]` in the pod's hosts file: a certificate that names one host (NATS), or an address reached by the name its certificate carries (the login service's admin API from the console) |
+| `dnsConfig` | the pod's resolver options, e.g. `{options: [{name: ndots, value: "1"}]}` when the network's DNS rules rely on it |
+| `affinity`, `nodeSelector`, `tolerations` | where the pod runs |
+| `uid` | the pod's user, group and `fsGroup`, in place of `secretMounts.uid` |
+| `strategy` | the console's Deployment strategy (the cluster's default when empty). The login service and the bridge are one instance each and stay `Recreate`: a `strategy` there stops the render, since a second one beside the old would split the login service's locks or carry every post twice |
+| `extraContainers`, `extraVolumes`, `extraVolumeMounts` | a sidecar (a metrics scraper, say) with its own volumes, and mounts added to the service's own container. The image of each sidecar must be pinned by digest like the chart's own; the rest is Kubernetes objects as they are, which the chart does not check, and a name the chart uses (`seeds`, `seeds-in`, `tmp`, `release-signers`) is yours to avoid. **A sidecar runs as the service's user and group** (`uid`) and gets no securityContext from the chart: whatever pod volume it mounts it can read, and the seeds in `seeds` (mode 0400, same user) are one of them. Mount only what it needs and set its own securityContext |
+| `console.metrics.listenAddr` | where the console's metrics page listens (`CB_CONSOLE_METRICS_LISTEN_ADDR`): `127.0.0.1:8748` keeps it inside the pod for a sidecar. The port stays 8748, since the Service and the policy use it; another port stops the render. With `127.0.0.1` the console's metrics Service and the policy's `networkPolicy.console.metricsFrom` still render but reach nothing from outside the pod: the sidecar scrapes it locally |
+
+[`values-lab.example.yaml`](../deploy/helm/values-lab.example.yaml) shows them together.
+
+**Your own network policies** (a cluster that denies by default and has its own rules, e.g.
+CiliumNetworkPolicies): set `networkPolicy.enabled: false` and bind them to the labels the chart's
+pods carry, `app.kubernetes.io/name: choirbus-<component>` and `app.kubernetes.io/instance:
+<release>`, or to a label of your own set with `podLabels`.
+
+**A Gateway API route instead of an Ingress:** leave `console.ingress.enabled` off and attach
+your own `HTTPRoute` to the Services the chart makes: `/register/v1/` to `<release>-bridge`
+(8095) and everything else to `<release>-console` (8747), one host name for both, as the Ingress
+does. Set `console.trustedProxies` and `bridge.trustedProxies` to the gateway's address all the
+same, or every client shares one rate-limit bucket.
+
 ### Certificates by cert-manager (optional)
 
 Instead of Secrets you made, `nats.tls.certManager.enabled` and
@@ -1665,7 +1697,8 @@ Keycloak and Mattermost stay external; the chart takes their addresses only.
    uses (the seeds, the bridge's token and signing key, the CA, the admin API's certificate): the
    same bytes, so every identity stays. Note the running images' digests and keep the old
    manifests. Back up the NATS volume (chapter 12).
-2. **Render and read.** `helm template` with the lab's values; compare every rendered `CB_*`
+2. **Render and read.** `helm template` with the lab's values (the pod values of "What a pod can
+   take beyond the chart's own" carry the lab's labels, host aliases, resolver options and sidecar); compare every rendered `CB_*`
    setting with the running Deployments' (`kubectl get deploy -o yaml`), above all the account,
    the groups, `CB_AUTH_DIRECTORY_IMPORTED` and the bridge's homes.
 3. **Stop the old workloads, then install.** Scale the login service, the bridge and the
@@ -1692,6 +1725,15 @@ same keys, account and rights as today's. Rehearse it on a copy of the volume, n
 only one; a failed move is rolled back by the old server and its untouched volume. Do this
 after step 1 has run for a while, in a window, with the agents told to expect a reconnect.
 
+**A Deployment of the old manifests is replaced, not adopted.** A Deployment's selector cannot be
+changed, and the chart's selector (`app.kubernetes.io/name`, `app.kubernetes.io/instance`) is not
+the old manifests'. Delete the three old Deployments (and the Services whose selector names the old
+labels, or point them at the new ones) when the old workloads are stopped, in step 3; `helm
+install` then makes the new ones, and each service is down for that short while. Under a GitOps
+tool the old applications go in the same change that adds the chart's, as
+[the GitOps section below](#moving-an-existing-install-onto-the-chart-under-gitops) says.
+Policies of your own that select the old labels need the new ones (`podLabels`, above).
+
 ### Moving an existing install onto the chart under GitOps
 
 The steps above are for a hand-run cluster. Where an Argo CD (or a similar controller) syncs the
@@ -1716,11 +1758,14 @@ names (`exists and cannot be imported`). Make the move **one change to the GitOp
 4. **Compare before you merge.** Render with `helm template` from the same path and values the
    application will use, and compare every `CB_*` setting with the running Deployments'
    (`kubectl get deploy -o yaml`), above all the account, the groups,
-   `CB_AUTH_DIRECTORY_IMPORTED` and the bridge's homes. The admin API's certificate must name
-   the new service (`<release>-auth` in its namespace, as the chart's Service is called), or the
-   console and `authd` cannot reach the admin listener: issue it anew with that name and put it
-   in the Secret the values name. The console's host and its ingress stay the same, so hosts'
-   join URLs need no change.
+   `CB_AUTH_DIRECTORY_IMPORTED` and the bridge's homes. The console and `authd` must
+   reach the admin listener by a name its certificate carries. Either issue the certificate
+   anew for the new service (`<release>-auth` in its namespace, as the chart's Service is
+   called) and put it in the Secret the values name, or keep the certificate and give the
+   console's pod that name with `hostAliases` (*What a pod can take beyond the chart's own*,
+   with the address of the admin Service the certificate's name stands for). The console's
+   host and its ingress (or the Gateway API route of the same section) stay the same, so
+   hosts' join URLs need no change.
 5. **Sync once, then check.** The old workloads and the new ones never run together if the
    change is applied as one sync (prune first, the chart's `Recreate` strategy keeps one login
    service and one bridge); if the controller applies them in waves, give the old workloads a
