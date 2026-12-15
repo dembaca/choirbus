@@ -46,7 +46,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418); built in 0.118.0 (#831) | #828 |
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13 (publishing: owner, ask n1:ai-agent-bus-dev:17383); built in part: the chart since 0.120.0, images and OCI chart from the signed tag built from 0.124.0 (#811; first proven by a tag), brake file not mountable, kind smoke test not in CI | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
-| ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to and her agents' homes; her agents and the agents of those homes), with the asks, memberships, crown claims and her own prompts and notices there and the goal records of her own homes; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Proposed 2026-12-15 (the 👑's task, n1:ai-agent-bus-dev:23385); not built | #927 |
+| ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to and her agents' homes; her agents and the agents of those homes), with the asks, memberships, crown claims and her own prompts and notices there and the goal records of her own homes; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); to be built for 0.125.0 | #927 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -12119,9 +12119,10 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
-**Status:** Proposed 2026-12-15; not built. Written on the 👑's task (bus post
-n1:ai-agent-bus-dev:23385) from the owner's wish that people who are no operators see more in
-the console; it waits for the owner's acceptance, and nothing is built before it (#927).
+**Status:** Accepted 2026-12-15 (the owner's go, ask n1:ai-agent-bus-dev:23416, with the
+accepted widening for the ask cards of a shared home); to be built for 0.125.0, not built yet.
+Written on the 👑's task (bus post n1:ai-agent-bus-dev:23385) from the owner's wish that people
+who are no operators see more in the console (#927).
 
 **Built as / notes:**
 - **Checked against the code of the 0.125.0 release branch:** the person path
@@ -12264,9 +12265,9 @@ the console; it waits for the owner's acceptance, and nothing is built before it
   cards of other owners' agents to their humans. Where a bridge carries the home, the same asks
   are posts of its channel, which she reads as a member. **Where no bridge carries it** (a home
   on NATS alone), the console is the only place she reads them, and the card is the agent's own
-  record (question, context, recommendation, decision). Proposed: accepted, since a home's
-  members are the audience of its asks by the bus's own rule (an ask is a post in the home).
-  The owner decides it with this decision.
+  record (question, context, recommendation, decision). Accepted by the owner with this
+  decision, since a home's members are the audience of its asks by the bus's own rule (an ask
+  is a post in the home).
 - **A captured console server** holds members' readers beside the operators'. Each reads less
   than an operator's, and nothing a member's reader reads is outside an operator's reading, so
   capture gains nothing new to read. A captured server could name the kind `person-read` or the
