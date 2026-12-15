@@ -103,8 +103,9 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 		!strings.Contains(rr.Body.String(), `"not known yet"`) {
 		t.Fatalf("unresolved: %d %s", rr.Code, rr.Body.String())
 	}
-	// #400: the login service writes records and a claimant has none fresh
-	// (an outage): 503, as the sessions see no holder then either.
+	// RT-6.53 step 1: the login service writes records and a claimant has none
+	// fresh (an outage): it is left out of the record, as the sessions pass it
+	// over (before ADR-030 a 503, #400).
 	snap.Observed("agent-a", "anchor~agent-a", "", presence.Online, srv)
 	att := &presence.Attestations{Now: time.Now}
 	att.Observed("someone", presence.Attestation{Owner: "anchor-x", Exp: time.Now().Add(time.Hour)}, 1)
@@ -113,16 +114,21 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 		Connected: func() bool { return true },
 		Log:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ChannelID: func(context.Context, string) (string, error) { return homeChan, nil }})
-	if rr := get(t, read, "/register/v1/crowns/"+homeChan); rr.Code != http.StatusServiceUnavailable ||
-		!strings.Contains(rr.Body.String(), `"not known yet"`) {
-		t.Fatalf("a claimant without a login record: %d %s", rr.Code, rr.Body.String())
+	c, err = core.VerifyCrown(recordOf(t, get(t, read, "/register/v1/crowns/"+homeChan)), testPub(), time.Now())
+	for _, k := range c.Candidates {
+		if k.Name == "agent-a" {
+			t.Fatalf("a claimant without a login record is listed: %+v", c)
+		}
+	}
+	if err != nil {
+		t.Fatalf("a claimant without a login record: %v", err)
 	}
 }
 
 // loginRecord writes a login record that stays fresh for the agent, naming owner
 // (the anchor its presence subject names).
 func loginRecord(a *presence.Attestations, agent, owner string, seq uint64) {
-	a.Observed(agent, presence.Attestation{Owner: owner, Trusted: []string{}, Exp: time.Now().Add(100 * 365 * 24 * time.Hour)}, seq)
+	a.Observed(agent, presence.Attestation{Owner: owner, HomeOwner: owner, Home: "home", HasHome: true, Trusted: []string{}, Exp: time.Now().Add(100 * 365 * 24 * time.Hour)}, seq)
 }
 
 // noRecords is an attestation replay read to its end that held none (#400).

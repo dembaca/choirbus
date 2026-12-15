@@ -3,6 +3,113 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.123.0
+
+Needs: 0.123.0 on every host of a home with agents of several owners.
+Needs: the bridge at 0.123.0 before the login service.
+Needs: the login service at 0.123.0 before the hosts, and an owner for every home.
+
+### Breaking
+
+- **A home has a crown only if it has an owner, and only the owner's agents can hold it (ADR-030 part C, RT-6.53 step 1):** operators give every home an owner (homes made with `authd dir` or an import may have none; they have no crown from this release) and update the bridge, then the login service, then the hosts: a bridge before 0.123.0 drops the attestation's new `home_owner` key, and a login service before it states none, so the crown of every home is unknown until both are updated. After an ownership change (ADR-023), the old owner's agents hold until they log in again, about 15 minutes at most ([the update order](docs/operator-guide.md#12-updating)).
+- **Inviting other persons to a host is removed; a host pins its owner's own keys only (ADR-024's amendment of 2026-12-15, RT-6.52):** whom an agent listens to beside its owner is the follow record's (ADR-030), so the second way, with its own objects, code and pages, is taken out, not hidden.
+  - **Hosts:** the kinds `invitation`, `acceptance`, `renewal`, `removal` and `withdrawal` are refused as unknown, from the carrier, a file or an older store; `choirbus-trust` loses `--home` and `--agent`, `receive` takes a new key or a key removal of the owner, `confirm` a new key, `renew` and `remove` the owner's own pin. `trust.json` keeps form 1 and is read as strictly as before, but **a pin of an invited person that an older release wrote is ignored**: that person is not trusted and approves nothing, and `bus_info.trust` and `choirbus-trust list` say how many pins were ignored. The file changes only at the command's next write, which keeps the owner's pin alone. `trust.pending.json` keeps form 1 with its invitations written empty (0.122.0 reads it after a downgrade); a store of an older release is read without its invitations. The Argon2id code key and the Ed25519 check are gone from `signedobj.py`.
+  - **Login service:** no credential carries `<trust>.in.<home>.<anchor>` any more, and a membership of a home gives no right on the carrier; a person publishes on `<trust>.<home>.<own anchor>` in the homes of their own agents only. The send-only credential stays for exactly that: a person outside the operators group pins their own key with it. An agent's trust consumer has one filter, `<trust>.<home>.*`; one made by 0.122.0 with two is brought to it at the agent's next credential. A host of 0.122.0 behind this login service gets no acceptance and no withdrawal any more, so no new person can be pinned there; an invitation its owner sends from a console of 0.122.0 still arrives on the owner's subject and stays unanswered.
+  - **Console:** the Manage page keeps "Your key at a host", "Add another key" and "Remove a lost key", **without the `?trust=1` flag** and for everyone with a home, a person outside the operators group included (the page offers such a person every home of theirs; the bus refuses one where no agent of theirs runs). `POST /v1/trust/send` takes `{"home", "envelope"}`; a body with `side` is a 400. The browser loads no WebAssembly any more (`hash-wasm` is no dependency), and the pages' policy is `script-src 'self'` without `'wasm-unsafe-eval'`.
+- **The login service refuses a malformed approvers' or admin group, and one group rule for both (#376, RT-6.42 step 3):** `CB_AUTH_APPROVER_GROUP` and `CB_AUTH_DIRECTORY_ADMIN_GROUP` of `/`, with a trailing `/` or with white space refuse the start (`token.CheckGroup`); such a value used to mean "nobody", silently. The directory admin check no longer strips any leading `/` from any path: it follows the approvers' rule, so a top-level group matches with or without its `/` and a subgroup only by its full path (`/p/X` is not `X`). **Breaking:** the admin check used to strip a leading `/` from any path, so an admin group written `team/admins` matched the claim `/team/admins`; now it does not, and nothing refuses the start. Write a subgroup as the group mapper writes it, with its leading `/` (`/team/admins`), before updating.
+
+### Added
+
+- **A person's agents follow another person's crown by a signed record, the host's side (ADR-030 part D, RT-6.54):** a new signed object, `follow`, names a home of another person, whose crown is followed (persons, or the home's owner whoever it is, for sandboxed agents only), sandboxed only, a repo pattern on the whole git remote (`github.com/acme/*`; `*` for any run of signs, no regular expression), hosts and a term of at most 90 days; one that names nobody ends the follow. Each host's server reads it from the trust carrier and judges it in memory against the key its owner pinned (`choirbus-trust init`), again at every use: a host without a pin follows nobody, an older record never replaces a newer one, nothing counts before the carrier is read to its end, and a newer record the host cannot judge (unusable pins, a key not yet confirmed there) suspends the home's follow instead of leaving the older one in force. A `TASK` of such a home's crown holder is then marked `followed` with `followed_by`: a task in the follower's name, never an approval. `bus_info.follow` says what the record names and why it does not count. The login service's carrier is unchanged.
+- **Who follows, where the key is pinned, and "Yes, and follow here" (RT-6.54 steps 8 and 9; the owner's choices of 2026-12-15):** every agent's presence states two booleans, `follows` (its host's follow record covers the home's crown holder now) and `pinned` (its host holds a live pin of its owner's key), nothing of the record or a key. The session that holds a home's crown sees `follows: true` in `coordinator("roster")` for the agents that follow it, and sees it go when a follow ends. The login service's `GET /v1/my-agents` gives each of the caller's own agents both flags from its fresh presence, and the console's Manage page counts them per home of another person for everyone ("2 of 3 on a host with your key pinned, 1 of 3 following the crown"). On the Asks page an ask of the person's own agent from such a home that she does not follow there has "Yes, and follow <owner> here": it sends the yes for that one ask, then opens the home's Crown form, where the follow is signed with the passkey or not at all. Every agent on the bus, the bridge and the consoles can read both flags in the presence, so also which hosts hold no pin. A host or login service before 0.123.0 states neither, and the page then shows no count.
+- **The console's Manage page signs the follow record (RT-6.54 step 7):** "Homes of other people" (before: "Homes you belong to") has "Crown" for each home: the switch "Follow the crown", whose crown (the owner now, or the home's owner whoever it is, with "Sandboxed only"), "Sandboxed only" (on by default), a repo pattern and hosts, and "Save with passkey", which sends the record for 90 days to the home's trust subject; switched off it sends the one that ends the follow. The page reads no host: a row says what this browser signed. When a home gets another owner than the one followed, a notice says the follow ended and offers "Also follow" the new owner or "Leave it". For it the login service's `GET /v1/homes` names each `member` row's `owner_anchor`, the owner's anchor as hosts read it from login records (a dot kept).
+- **The Manage page can remove a lost key (#817, ADR-024 point 5, RT-6.52 step 10c):** "Remove a lost key" sends a `key-removed`, signed by another key of the person that this browser holds for the home. It offers the keys the page signed in itself or takes a full credential id, and a host acts at once without the owner's yes. Shown with the page's other steps for the person's own key (the `?trust=1` flag is gone, see Breaking); a test reads an object the page's builder made through the host's checks.
+
+### Changed
+
+- **The login service states the home's owner in the attestation (ADR-030 part C, RT-6.41 step 3):** the record
+  of an agent's credential carries `home_owner`, the anchor of the granted home's owner (omitted when none), and the
+  MCP server reads it from the crown holder's record into `CrownView.home_owner`, for the follow's condition "the
+  home's owner" (part D). No right changes; older hosts ignore the key.
+- **Only the home owner's agents can hold the crown (ADR-030 part C, second amendment, RT-6.53 step 1):** `lease.holder_order` and the bridge's crown record count a claimant only when its owner anchor is the home owner the login record states (`home_owner`); a foreign claimant never holds, however early it claimed, and a record that states no home owner (an older login service) stands for nobody, so such a home has no crown. A person's plain post still goes to their own circle's agent (part B). A host before 0.123.0 still lets a foreign agent hold (RT-6.53's rollout row).
+- **One crown holder per home, the same for every server, across owner circles (ADR-030 part A, RT-6.53, MCP
+  server and bridge):** an agent of a foreign owner circle no longer makes nobody stand, and a claimant whose login
+  record is missing or expired no longer makes the crown unknown for the whole home (#397): such a claimant is passed
+  over and blocks nobody. The first claimant with a usable record and an owner holds, whatever this server's trusted
+  humans are, so every server names the same holder. What the holder is for this agent is each server's own answer:
+  itself, a peer (its `TASK`s are tasks, questions go to it as advice), or another person's agent,
+  whose `TASK`s, `ASSIGNMENTS` and nudges arrive `foreign`, as requests, and to which no question is routed.
+  `coordinator("who")`, `roster` and the overview name the holder's owner and that role (`crown_owner`,
+  `crown_is`); the `crown` debug line adds the role and the claimants passed over. `release(to=)` may hand the
+  crown to an agent of another circle. The bridge's crown record leaves such a claimant out instead of answering 503
+  `not known yet`, and a reader of another home's record takes its holder by the same rule, without its own trust;
+  a holder of another circle is still never mandated. During a rollout, a host before 0.123.0 in a home with agents
+  of several owners keeps the old rule and can show a second 👑 until it updates (the `Needs:` line).
+- **A person's plain post wakes the first agent of that person's circle (ADR-030 part B, RT-6.53 step 6, MCP
+  server):** a post in the home with no mention and not in an agent's thread still wakes the 👑 holder, marked
+  `for_crown`, where the holder's login record lists its author (owner or trusted human). Otherwise it now wakes the
+  first standing agent, in claim order, whose record lists the author, marked `for_circle` (a new attribute of the
+  push and of `wait_for_events`): a person of its circle posted in its home, its to answer. The holder gets that post
+  only with its digest and owes no receipt for it. An author nobody's record lists stays the holder's, never a task
+  (RT-6.16). `coordinator("who")` and `roster` add `my_owner_wakes`: which agent a plain post of your own human wakes.
+  Every server decides from the login records it reads, so for a moment, while one has not read a new record, a post
+  may wake two agents or none until its next tick. The turn hooks' wake (the listener) still follows the 👑 alone.
+- **A host without a pin says so, and the first login offers to pin (#817, ADR-024 point 9, RT-6.52 steps 7 and 9, RT-6.51 step 2):**
+  `bus_info.trust` is now there on every host: on one without `trust.json` or its mark its `warning` says that
+  who is trusted still comes from names an administrator can rebind, and that the person pins with
+  `choirbus-trust init` in their own shell, never the agent; under corral without the settings directory it says
+  so in `hidden`. `choirbus join`, once it wrote the join file, asks on such a host whether to run `init` now and
+  runs it only on a typed `yes`.
+- **The console's Homes page says when a home carries no agents (#855, RT-6.50 step 8):** a halted or retired home gets the line "carries no agents" beside its state chip, and a home that is not public and has no member shows "no members: no agent can join, the owner's neither" (the directory grants the owner nothing either). The page only reads the home record it already had; a missing chat binding is not shown this way, since ADR-032 it decides only the Mattermost mirror. A home that cannot carry agents for another reason (a session without a bot, as on 2026-12-12) is not visible from the record.
+- **The Mattermost election's last caller is gone (#902, RT-6.38 step 4, MCP server):** the roster of a channel that
+  is not the session's own NATS home (a guest home in `coordinator("roster"/"tasks")`, the stall check of a guest
+  home) still marked the oldest reachable agent that stands as its coordinator when no agent wore a crown, a guess
+  the claims never made. It now marks one only by a live 👑, otherwise none, as its `crown` already said. With it go
+  `lease._election`, the unread `_SEVERAL` text and `NatsBus.link_bot`, which nothing called since no session holds
+  a bot. No record changes: an older host keeps its own guess for such a roster.
+- **Text leftovers of three closed issues (#918, #822, #812):** the operator guide's step for the login service's NATS rights says to apply them the way the NATS server takes a permission change (a restart drops sessions briefly, they reconnect), and a change to `services/auth/nats-server.example.conf` now asks for the operator guide in `docs/doc-map.toml`; the testrig's README and the release-branch clause in CLAUDE.md say that `coord-run` fails when any stop is not taken over; the Cursor adapter page says what the background listener does with the NATS inbox and what stays the harness's.
+- **Nobody reads plan B's record any more (#1023, RT-6.39 step 5):** the login service has written none since 0.122.0,
+  so its readers go too. Every agent's presence consumer drops the filter `presence.planb.<home>.v1`; the login service
+  updates each consumer in place at its next credential, so nothing is delivered anew. The bridge's credential no
+  longer may create the consumer `bridge_planb` (the bridge has made none since 0.118.0). The host loses its reader:
+  `natsbus.decode_planb`, `planb_held`, `PLANB_STALE_SEC`, and the permission path that kept a prompt in the terminal
+  as `plan B switch not read`, which only a session without a home reached. Such a session now logs `no relay over
+  NATS`, as it already did when no record was held. Agents still may not publish on the subject, and `planb` stays a
+  reserved name. A host of 0.118.0 to 0.122.x behaves the same: its reader only ever answered "off".
+- **The OpenCode and pi plugins keep their Python environments under `~/.cache/choirbus` (0.123.0, #599 items 15 and 11's citation):** the checkout mode's environment went into `~/.cache/mm-agent-bus/venv-<hash of the checkout>` and package mode's into `~/.cache/ai-agent-bus/venvs/<commit>`, names from before the rename to Choirbus; they are now `~/.cache/choirbus/venv-<hash>` and `~/.cache/choirbus/venvs/<commit>`. Nothing reads the old folders any more; both are caches, so the first start after the update builds the environment once, and the old folders can be deleted. The adapter pages, RT-6.20 and RT-6.27 say the new path. Also: ADR-014's open point cites the session's tie at RT-6.2 step 9 (it said RT-6.10 step 9, which does not exist).
+- **The shell's leftover readers of a bot's id are gone (#1026, after #1014):** no session holds a Mattermost bot since
+  0.118.0 (ADR-032) and the endpoint file names none since 0.122.0, so `cb_bus_uid`, the status line's crown by a bot
+  id (it showed none for a session of this release anyway), `choirbus-status.sh`'s check that the server serves the
+  bot `CB_MM_BOT_USER_ID` names, and `cb_state_key`'s fallback to that variable are out; `cb_bus_me` no longer exports
+  a bot id. The prompt hook (`hooks/turn-status.sh`) now takes the key of a server's endpoint file (`CB_STATE_KEY`,
+  while its process runs) before it asks `/v1/me`, so it still clears the turn and listen files of a server that does
+  not answer: before, it did that only for an endpoint file that named a bot id, which no server of 0.118.0 or later
+  writes. Kept: the sweep's reads of the session files and endpoint files of releases before 0.118.0 (it keeps the
+  state of their bots), `cb_restore_claims`, the old-name table, and `session_file._has_session`, which spares a
+  copied name's marker while an old file still names its bot.
+
+### Fixed
+
+- **The crown no longer falls through idle sessions (#1028, RT-6.38 step 5, MCP server):** over NATS a 💤 holder
+  yielded whenever another member's presence was `online`, which every live session's is, so the crown passed down
+  the claim order through idle sessions, each posting its own `moved … : claim order` line and yielding again at the
+  same beat (three lines within a minute on 2026-12-14). Now a holder yields only to a member that is awake (its
+  presence card not 💤 `idle`, not silent) and keeps the crown while every other one is idle; a session the claims
+  pass through while it is itself not reachable tells no move, and no other session remembers it as a holder, so
+  the awake one posts the one line, from the old holder, why `idle`, and the old holder's event names the awake one.
+  A session started as a channel that is idle with its channel confirmed states `listening` on its presence card,
+  as its status text does (👂), not `idle`, so a 💤 holder still yields to it. A session that does not hold gets
+  its `crown_moved` event at its crown beat, not only at its next tick. A silent holder, which keeps the crown one
+  crown lease, is not skipped that way (only a 💤 idle one is), so two lines never name different old holders for
+  one move (#1037); and a session that does not hold reads the roster at its crown beat only when the holder changed.
+- **The bridge's 👑, header line and goal writes take the holder the hosts name (#1059, RT-6.53 step 5):** `Claims.Holder` picked the first claimant by the claims alone, so where that claimant had no usable login record, was another owner's agent or not the home owner's, the 👑 showed on nobody and the real holder's header line and goal records were refused. The status mirror, the header writer and the goal writer now take `CrownView.Holder`: the first claimant `usable` keeps (or the taker of a handover among them, counted only while its releaser stood, as at the hosts), the rule of the crown record and of the hosts' `lease.holder_order`. While the claims or the attestations are unread it names nobody.
+- **The login service reads no value as a directory record that is none of its key (#247, RISK-36):** the bridge's credential can make the NATS server write an answer to its own `$JS.API.STREAM.MSG.GET` request onto any subject of the account, a directory key included (the server checks the reply subject against no publish right, a deny does not stop it; the test starts a server from the example configuration). A channel, an identity, a pending claim or a trust record whose value does not name its key now reads as `directory.ErrNotRecord` (an unreadable trust record opens nothing), and the identity and the token replay guard (which has no key) refuse a value with a field they do not know (a real identity record pushed by a consumer the bridge creates); a listing skips and logs such an entry instead of failing. Before, they decoded as an empty record: a forged answer on a channel's key read as a channel without owner and members. Records an agent writes onto a directory key stay indistinguishable; that remains until #1046. The write itself stays possible until the bridge runs in an account of its own (#1046); RISK-36 says what is and is not covered.
+- **A first start over NATS claims the crown at its connect-time tick (#378, RT-6.6 step 6):** the tick before the
+  backfill ran before the echo of the session's own membership, so it claimed nothing and the backfill was judged
+  without the crown. The bus now records its own membership once the announcement is published; the echo replaces
+  it, a refused announcement records nothing, and a record without an echo ages out after 24 h like any other.
+- **A claim whose process id came back no longer keeps a takeover open (#341, RT-6.2 step 9):** the counter claim `<source>.moving-<pid>` counted as alive while any process ran under that pid, so after a kill in the move window the takeover stayed open until that unrelated process ended: the later starts fell back to the bot id, with stale state and none of the predecessor's. The new name's marker now carries `CB_CLAIM=<claim>` (written before the rename, dropped when the claim is gone), and a claim counts as alive only while that name's `key-<name>.lock` is held. A claim no marker names (from before this version) still counts by its pid.
+
 ## 0.122.0
 
 Needs: hosts at 0.118.0 or newer, CB_MM_PROJECT_CHANNEL and CB_MM_CHANNEL unset.

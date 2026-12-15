@@ -77,7 +77,6 @@ class FakeNats:
         self.homes: dict[str, str] = {}  # agent -> the home its record states (RT-6.41, #255)
         self.synced = True
         self.members: set[tuple[str, str]] = set()  # (channel, agent)
-        self.linked_bot = ""
         self.records_by_bot_id: dict[str, natsbus.BotRecord] = {}  # bot id -> the record
         self.announced: list[str] = []
         self.claimed_homes: list[str] = []
@@ -143,10 +142,6 @@ class FakeNats:
 
     def presence_soon(self) -> None: ...
 
-    def link_bot(self, bot_id: str, username: str = "") -> None:
-        self.linked_bot = bot_id
-        self.linked_name = username
-
     def bot_of(self, agent: str) -> str:
         return self.bots.get(agent, "")
 
@@ -160,8 +155,11 @@ class FakeNats:
         return {a: (self.server_now, s) for a, s in self.presence.items()}
 
     def home_of(self, agent: str) -> str | None:
-        """The home a record states (RT-6.41, #255): this fake's map, absent as no word."""
-        return self.homes.get(agent)
+        """The home a record states (RT-6.41, #255): this fake's map; absent, the home the agent
+        claims in (the worlds' records state the home they are claimed in), else no word."""
+        if agent in self.homes:
+            return self.homes[agent]
+        return next((c for c, claims in self.claims.items() if agent in claims), None)
 
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]:
         return dict(self.claims.get(channel, {}))
@@ -208,8 +206,12 @@ class FakeNats:
         return self.owners.get(agent, "")
 
     def attestation_of(self, agent: str) -> Attestation | None:
+        """The fake's world: unless a test states the home's owner, the claimant's own owner owns the
+        home (ADR-030 part C, RT-6.53 step 1: only its agents stand), so the older cases hold."""
         att = self.attestations.get(agent)
-        return att if att is not None and att.exp > self.server_now else None
+        if att is None or att.exp <= self.server_now:
+            return None
+        return att if att.home_owner else dataclasses.replace(att, home_owner=att.owner_anchor)
 
     def attestations_of(self, agent: str) -> list[Attestation]:
         return ([self.attestations[agent]] if agent in self.attestations else [])
@@ -467,7 +469,6 @@ async def test_a_name_mismatch_at_start_is_final_and_a_passing_failure_is_tried_
         def __init__(self, *a: Any, **kw: Any) -> None:
             self.name, self.connected, self.synced = ME, True, True
 
-        def link_bot(self, bot_id: str, username: str = "") -> None: ...
 
         async def member(self, channel: str) -> None: ...
 
@@ -1757,7 +1758,7 @@ async def test_start_announces_membership_of_every_channel_not_the_crown(
     await port.start(FakeLogin(), owner="alice")
     try:
         (fake,) = made
-        assert fake.linked_bot == ""  # no session holds a bot: nothing is linked (ADR-032)
+        assert not hasattr(fake, "link_bot")  # no session holds a bot: nothing links one (ADR-032, #902)
         # a guest only while plan B piece 12 runs it over NATS (RT-6.22 step 7): off here
         assert fake.announced == ["home", "other"]
         assert fake.claimed_homes == []  # the crown claim is not made at start

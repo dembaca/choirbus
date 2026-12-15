@@ -56,7 +56,7 @@ async def _records(rig: Any, name: str) -> None:
     for who, n in rig.names.items():
         owner = OWNERS[who]
         await rig.admin.publish(f"presence.attest.{n}.v1", json.dumps({
-            "v": 1, "agent": n, "home": HOME, "owner": {"anchor": owner, "name": owner},
+            "v": 1, "agent": n, "home": HOME, "home_owner": PEOPLE, "owner": {"anchor": owner, "name": owner},
             "trusted": [{"anchor": PEOPLE, "name": PEOPLE}], "cut": False, "iat": now,
             "exp": now + 3600}).encode())
     hu = {"durable_name": f"{name}_hu_{HOME}", "deliver_subject": f"deliver.{name}.hu.{HOME}",
@@ -89,7 +89,7 @@ async def _peer(rig: Any, who: str, bot: str = "") -> NatsBus:
     assert bus.name == rig.names[who]
     await _login_service(rig.admin, bus.name, [HOME], {})
     if bot:
-        bus.link_bot(bot)
+        bus._bot = bot  # an older host's presence that names its bot (no session links one since #902)
     await bus.start()
     rig.buses.append(bus)
     await until(lambda: bus.synced, what=f"{who}'s presence replay")

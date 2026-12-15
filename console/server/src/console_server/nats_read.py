@@ -618,7 +618,7 @@ class _Publisher:
 class SendOnly(_Publisher):
     """The console's send for a person outside the operators group (RT-6.52 step 10a, ADR-024
     amendment of 2026-12-13): the login service gives them a credential that publishes exactly their
-    own two trust subjects and subscribes to nothing, so there is no reader, no record and no
+    own trust subject in the homes of their agents and subscribes to nothing, so there is no reader, no record and no
     inbox. One key per console session; each send is its own connection: connect with the login's
     access token, publish, flush, close. A core publish has no ack, so as for ``PersonReader.trust_send``
     NATS's refusal is told by the -ERR it reports before the flush returns."""
@@ -629,7 +629,7 @@ class SendOnly(_Publisher):
             self._key = None
 
     async def send(self, access: str, req: trustsend.Request, anchor: str) -> str:
-        """``sent``; ``refused`` when the bus refused the connect (no right any more: not a member, a
+        """``sent``; ``refused`` when the bus refused the connect (no right any more: no agent of theirs, a
         stale login, the stream off, the per-person bucket) or the publish; ``unavailable`` when no
         connection came, a publish or flush failed, or a refusal cannot be told apart."""
         if self._key is None:
@@ -1021,8 +1021,7 @@ class PersonReader(_Publisher):
 
     async def trust_send(self, req: trustsend.Request) -> str:
         """Publish a signed object on the trust carrier (RT-6.52 step 6) under the person's own
-        credential: ``<trust>.<home>.<anchor>`` (side owner) or ``<trust>.in.<home>.<anchor>``
-        (side in), the anchor from the login's own record, never from the browser. Answers as
+        credential: ``<trust>.<home>.<anchor>``, the anchor from the login's own record, never from the browser. Answers as
         ``answer`` does: ``sent``; ``refused`` when NATS refused the publish (no right in that
         home, or the 10 minutes after the login are over); ``unavailable`` with no live
         connection or no record, a failed publish or flush, or a refusal that cannot be told

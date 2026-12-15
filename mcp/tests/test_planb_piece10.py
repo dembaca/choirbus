@@ -365,14 +365,6 @@ def test_a_bridge_answer_without_a_post_id_is_refused(world: World, monkeypatch:
 
 # --- the review's fixes ---------------------------------------------------------------------
 
-def test_the_bus_holds_a_stale_plan_b_record() -> None:
-    """natsbus.planb_held reads the stored record, stale or not; planb_pieces reads it off."""
-    bus = natsbus.NatsBus.__new__(natsbus.NatsBus)
-    bus._planb = {"home": (3, 0.0, frozenset({10}))}
-    bus._planb_prev = {}
-    assert bus.planb_held("home") == frozenset({10}) and bus.planb_held("other") == frozenset()
-
-
 async def test_on_a_reply_outside_the_prompts_thread_approves_nothing(world: World) -> None:
     """RT-6.13 step 7: a reply counts only in the prompt's own thread."""
     await _prompted(world)

@@ -106,7 +106,7 @@ with it), a Python 3.11 to 3.14 that `uv python find --system` finds outside a v
 environment (`uv python install 3.13` installs one; an Intel Mac also needs Rust,
 [an Intel Mac needs Rust](../docs/arc42/07-deployment-view.md#an-intel-mac-needs-rust)), network to
 github.com and PyPI at the first start of each commit, and a writable cache: the
-environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
+environment lies in `${XDG_CACHE_HOME:-~/.cache}/choirbus/venvs/<commit>`, safe to
 delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
 `build-info.json` whose commit is not exactly 40 lower-case hex digits, or a `pins.txt`
 or `build-pins.txt` that is missing or holds no hashed pin, the plugin adds no server and
@@ -143,7 +143,7 @@ file. The server it adds gets `CB_WORKSPACE` (the project directory), an empty
 names only (since 0.106.0; an `MM_WORKSPACE` or `MM_CHANNEL_PUSH` in your `environment`
 without its new name is refused: reported once, no server added), and (0.93.0 on,
 not with your own `command`) `UV_PROJECT_ENVIRONMENT` in your cache
-(`~/.cache/mm-agent-bus/venv-<hash of the checkout>`, as for pi): uv writes nothing into
+(`~/.cache/choirbus/venv-<hash of the checkout>`, as for pi): uv writes nothing into
 the checkout, which may be read-only. It is a cache, safe to delete. And the plugin
 looks only for that workspace's endpoint file. A server you configure yourself needs the
 same (below), else the plugin may not find it and says so once in OpenCode's log.

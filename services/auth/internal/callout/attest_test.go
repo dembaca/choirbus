@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
@@ -445,4 +446,75 @@ func TestALoginWithoutAGrantedHomeIsRefusedAndWritesNothing(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("%d record(s) were published for a refused login", n)
 	}
+}
+
+// ADR-030 part C: the attestation states the anchor of the granted home's owner, so a host reads
+// whose home its crown is for; it states none for a home without an owner, and the login goes on.
+func TestTheAttestationNamesTheHomesOwnerByAnchor(t *testing.T) {
+	l := newLab(t)
+	nc, _ := l.admin()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := directory.Open(ctx5(t), js, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeAttester{}
+	l.svc.SetAttester(f)
+	l.svc.SetAnchors(directory.Anchors{Store: dir})
+	l.svc.channels = directory.Channels{Store: dir}
+	for sub, name := range map[string]string{"sub-alice": "alice", "sub-bob": "bob"} {
+		if _, err := dir.Login(ctx5(t), sub, name, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bob, _, _, err := dir.Identity(ctx5(t), "sub-bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []directory.Channel{
+		{Name: "home", Owner: "sub-bob", Members: []string{"sub-alice", "sub-bob"}},
+		{Name: "orphan", Members: []string{"sub-alice"}},
+	} {
+		if _, err := dir.PutChannel(ctx5(t), c, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := dir.MarkImported(ctx5(t), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "home"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	p, att := lastAttestation(t, f)
+	if att.HomeOwner != bob.Anchor || bob.Anchor == "" || !strings.Contains(string(p.body), `"home_owner":"`+bob.Anchor+`"`) {
+		t.Errorf("home owner %q (bob's anchor %q) in %s", att.HomeOwner, bob.Anchor, p.body)
+	}
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "orphan"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if p, att = lastAttestation(t, f); att.HomeOwner != "" || strings.Contains(string(p.body), "home_owner") {
+		t.Errorf("an ownerless home states an owner: %s", p.body)
+	}
+}
+
+// lastAttestation is the last record published on an attestation subject (beside it a login also
+// publishes its identity, channel and home-state records).
+func lastAttestation(t *testing.T, f *fakeAttester) (published, Attestation) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.got) - 1; i >= 0; i-- {
+		if strings.Contains(f.got[i].subject, ".attest.") {
+			var a Attestation
+			if err := json.Unmarshal(f.got[i].body, &a); err != nil {
+				t.Fatal(err)
+			}
+			return f.got[i], a
+		}
+	}
+	t.Fatal("nothing was attested")
+	return published{}, Attestation{}
 }

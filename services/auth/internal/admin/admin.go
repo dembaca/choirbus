@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -82,6 +83,18 @@ type Config struct {
 	// point 5); nil: nothing is swept, the consumers end by their inactive
 	// threshold.
 	Rooms RoomSweeper
+	// Presence reads what the caller's own agents state in their presence about the follow
+	// (RT-6.54 step 8) for `GET /v1/my-agents`; nil: the rows say nothing about it.
+	Presence PresenceReads
+}
+
+// PresenceReads is the read of one agent's newest presence for the two follow flags (RT-6.54
+// step 8): whether its host follows its home's crown now and whether that host holds a live pin
+// of its owner's key. ok is false for no presence, one that is not fresh, a "bye" and one that
+// does not decode. anchor is the owner's anchor as the identity record holds it, agent the
+// credential's name.
+type PresenceReads interface {
+	TrustFlags(ctx context.Context, anchor, agent string) (follows, pinned, ok bool, err error)
 }
 
 // RoomSweeper is the consumers manager's part in a halt or retirement.
@@ -108,6 +121,9 @@ type handler struct {
 func New(cfg Config, verifier Verifier, store *directory.Store) (http.Handler, error) {
 	if strings.Trim(cfg.AdminGroup, "/ ") == "" {
 		return nil, errors.New("admin: the admin group must be set")
+	}
+	if err := token.CheckGroup(cfg.AdminGroup); err != nil {
+		return nil, fmt.Errorf("admin: the admin group: %w", err)
 	}
 	if strings.Trim(cfg.MemberGroup, "/ ") == "" {
 		return nil, errors.New("admin: the bus's member group must be set")
@@ -390,8 +406,7 @@ func (h *handler) enrol(ctx context.Context, id token.Identity) (string, error) 
 }
 
 func (h *handler) isAdmin(id token.Identity) bool {
-	want := strings.TrimPrefix(h.cfg.AdminGroup, "/")
-	return slices.ContainsFunc(id.Groups, func(g string) bool { return strings.TrimPrefix(g, "/") == want })
+	return token.InGroup(id.Groups, h.cfg.AdminGroup) // the approvers' rule (#376)
 }
 
 // decode reads the JSON body strictly; it answers and returns false on error.

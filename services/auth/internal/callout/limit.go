@@ -253,7 +253,7 @@ func (s *sources) failed(host string, now time.Time) {
 // callout requests of the gateway's one source. The source's bucket cannot tell them apart
 // (it runs before the token is known), so after the token check each person has a small
 // bucket of their own for **credentials** (each lasts SendCredentialLife, so the bucket also
-// bounds how long a person can publish), and one invited person cannot use up the gateway's
+// bounds how long a person can publish), and one person cannot use up the gateway's
 // bucket for the others. A refusal here is the service's own word, never charged to the source.
 const (
 	// DefaultSendRate is 12 credentials a minute and DefaultSendBurst the most at once.

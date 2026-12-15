@@ -111,7 +111,7 @@ class Settings:
     # person's answer to an ask goes out on <bus>.ans.<home>.<anchor> (RT-6.43 step 14)
     bus_subject: str = "bus"
     # the trust carrier's prefix (the login service's CB_AUTH_TRUST_PREFIX): a person's signed
-    # object goes out on <trust>.<home>.<anchor> / <trust>.in.<home>.<anchor> (RT-6.52 step 6)
+    # object goes out on <trust>.<home>.<anchor> (RT-6.52 step 10c)
     trust_subject: str = "trust"
     # the bot username prefixes the agent list strips for its short names (#467);
     # none by default: names are shown whole

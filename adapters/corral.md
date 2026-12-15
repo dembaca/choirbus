@@ -77,7 +77,7 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
   the npm registry to install it, github.com (uv's git fetch of the release's commit,
   with `git` in the sandbox) and PyPI for the server's dependencies, uv 0.13.0 or later,
   and a writable cache in the sandbox's home (uv's, and the commit's own environment in
-  `~/.cache/ai-agent-bus/venvs/<commit>`); no grant of a checkout's path. As with the
+  `~/.cache/choirbus/venvs/<commit>`); no grant of a checkout's path. As with the
   plugin tree, an agent in the sandbox can write that environment, the cache and the
   package's own directory, which the next start runs from (RISK-37); the hashes guard
   the download, not a file changed afterwards; package mode does not widen that.
@@ -139,7 +139,7 @@ Grant by grant:
   the session says the file cannot be read, and with a `tls-only` record in DNS it stays
   off the bus, since the mark beside the file cannot be ruled out
   ([RT-6.48 step 19](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
-- **The pins** (release 0.120.0, [RT-6.52](../docs/arc42/06-runtime-view.md#652-trusted-people-by-invitation-the-signed-objects)) lie in the same directory: `trust.json` and
+- **The pins** (release 0.120.0, [RT-6.52](../docs/arc42/06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)) lie in the same directory: `trust.json` and
   the mark `trust.pinned`. That one read-only grant is what keeps them out of the agent's
   hands: `choirbus-trust`, which writes them and takes your yes at your own terminal, runs
   on the host's side, never in the sandbox. Run it from the host's own installation, never from the copy in the sandbox's
@@ -159,7 +159,7 @@ Grant by grant:
   scope by ADR-020 point 5). The pins stop the bus from making someone trusted; they do not
   make a sandbox that can write its own server trustworthy.
 - **The inbox for the console's trust objects** (release 0.120.0): the server in the sandbox
-  keeps what the carrier brings (an invitation, an acceptance, a new key, a removal) as
+  keeps what the carrier brings (your first key for `init`, another key of yours, a key's removal) as
   files in `trust-inbox` in its state folder, which under corral lies in the sandbox's
   private home: `<private home>/.local/state/choirbus/trust-inbox` (`corral validate` on the
   host prints the private home). The agent can write there, so the server writes nothing
@@ -167,7 +167,7 @@ Grant by grant:
   them on the host with `choirbus-trust receive --inbox <that folder>` (the same host-side
   command as above), which opens the folder without following a link, reads only files whose
   bytes match their name and removes only those; the yes is yours, at your terminal
-  ([RT-6.52 step 10b](../docs/arc42/06-runtime-view.md#652-trusted-people-by-invitation-the-signed-objects)).
+  ([RT-6.52 step 10b](../docs/arc42/06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
   Without a folder argument it reads the host's own state folder, which a corral session
   does not write.
 - **The settings** come in by name from the environment `corral run` starts in

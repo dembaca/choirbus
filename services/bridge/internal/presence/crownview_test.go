@@ -501,7 +501,7 @@ func withRecords(v *CrownView) *CrownView {
 }
 
 // noRecords is an attestation replay read to its end that held none: the login
-// service wrote no records (yet), so a claimant makes the crown not known.
+// service wrote no records (yet), so every claimant is passed over.
 func noRecords() *Attestations {
 	a := &Attestations{Now: func() time.Time { return t0 }}
 	a.CaughtUp()
@@ -510,7 +510,12 @@ func noRecords() *Attestations {
 
 // attested is an attestation of an agent whose owner is anchor, valid until exp.
 func attested(anchor string, exp time.Time) Attestation {
-	return Attestation{Owner: anchor, Trusted: []string{}, Exp: exp}
+	return Attestation{Owner: anchor, HomeOwner: anchor, Home: "home", HasHome: true, Trusted: []string{}, Exp: exp}
+}
+
+// attestedIn is an attestation of an agent whose owner is anchor in a home that homeOwner owns.
+func attestedIn(anchor, homeOwner string, exp time.Time) Attestation {
+	return Attestation{Owner: anchor, HomeOwner: homeOwner, Home: "home", HasHome: true, Trusted: []string{}, Exp: exp}
 }
 
 // recordsView is a crown view over claimants agent-a (first) and agent-b, both
@@ -540,34 +545,39 @@ func TestTheCrownViewWaitsForTheRecordsReplay(t *testing.T) {
 			t.Errorf("%s: %v, want ErrClaimsUnread", name, err)
 		}
 	}
-	// Read, no record ever seen: not known, never the presences' owners.
-	if _, _, err := recordsView(noRecords()).Of(context.Background(), idHome); !errors.Is(err, ErrRecordsMissing) {
-		t.Fatalf("no record: %v", err)
+	// Read, no record ever seen: every claimant passed over, never the
+	// presences' owners (RT-6.53 step 1).
+	got, ok, err := recordsView(noRecords()).Of(context.Background(), idHome)
+	if err != nil || !ok || len(got.Candidates) != 0 {
+		t.Fatalf("no record: %+v %v %v", got, ok, err)
 	}
 }
 
-// RT-6.38 step 11, #400 (as NatsPort.crown_view since #397): with records on,
-// a qualified claimant whose record is missing or expired makes the crown not
-// known (ErrRecordsMissing, 503), logged once per change; with every record
-// fresh, the owners are the records'.
-func TestTheCrownViewFailsClosedWithoutALoginRecord(t *testing.T) {
+// RT-6.38 step 11, RT-6.53 step 1 (ADR-030 point 1, as NatsPort.crown_view): a
+// qualified claimant whose record is missing or expired is left out and blocks
+// nobody, logged once per change (before ADR-030 it made the crown not known,
+// #400); with every record fresh, the owners are the records'.
+func TestTheCrownViewPassesOverAClaimantWithoutALoginRecord(t *testing.T) {
 	var buf bytes.Buffer
 	a := &Attestations{Now: func() time.Time { return t0 }}
 	a.Observed("agent-a", attested("anchor-a", t0.Add(time.Hour)), 1)
 	a.CaughtUp()
 	v := recordsView(a)
 	v.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	onlyA := []Candidate{{Name: "agent-a", Owner: "anchor-a", Since: t0.Add(-2 * time.Hour)}}
 	for range 2 {
-		if _, ok, err := v.Of(context.Background(), idHome); ok || !errors.Is(err, ErrRecordsMissing) {
-			t.Fatalf("agent-b without a record: %v %v", ok, err)
+		got, ok, err := v.Of(context.Background(), idHome)
+		if err != nil || !ok || !reflect.DeepEqual(got.Candidates, onlyA) {
+			t.Fatalf("agent-b without a record: %+v %v %v", got, ok, err)
 		}
 	}
-	if n := strings.Count(buf.String(), "no fresh login record"); n != 1 || !strings.Contains(buf.String(), "agent-b") {
+	if n := strings.Count(buf.String(), "passed over for want of a fresh login record"); n != 1 ||
+		!strings.Contains(buf.String(), "agent-b") {
 		t.Fatalf("logged %d times: %s", n, buf.String())
 	}
 	a.Observed("agent-b", attested("anchor-b", t0), 2) // expired at the server's time: as none
-	if _, _, err := v.Of(context.Background(), idHome); !errors.Is(err, ErrRecordsMissing) {
-		t.Fatalf("agent-b expired: %v", err)
+	if got, _, err := v.Of(context.Background(), idHome); err != nil || !reflect.DeepEqual(got.Candidates, onlyA) {
+		t.Fatalf("agent-b expired: %+v %v", got, err)
 	}
 	a.Observed("agent-b", attested("anchor-b", t0.Add(time.Minute)), 3)
 	got, ok, err := v.Of(context.Background(), idHome)
@@ -578,11 +588,14 @@ func TestTheCrownViewFailsClosedWithoutALoginRecord(t *testing.T) {
 	if err != nil || !ok || !reflect.DeepEqual(got.Candidates, want) {
 		t.Fatalf("all fresh: %+v %v %v", got, ok, err)
 	}
-	// The first's record expires (an outage of the login service): not known
-	// again, never the next claimant as the holder.
-	a.Now = func() time.Time { return t0.Add(2 * time.Hour) }
-	if _, _, err := v.Of(context.Background(), idHome); !errors.Is(err, ErrRecordsMissing) {
-		t.Fatalf("after the records expired: %v", err)
+	// The first's record expires (an outage of the login service): it is passed
+	// over and the one with a fresh record stands, as every session sees it.
+	a.Now = func() time.Time { return t0.Add(30 * time.Minute) }
+	onlyB := []Candidate{{Name: "agent-b", Owner: "anchor-b", Since: t0.Add(-time.Hour)}}
+	a.Observed("agent-b", attested("anchor-b", t0.Add(time.Hour)), 4)
+	a.Observed("agent-a", attested("anchor-a", t0.Add(time.Minute)), 5)
+	if got, _, err := v.Of(context.Background(), idHome); err != nil || !reflect.DeepEqual(got.Candidates, onlyB) {
+		t.Fatalf("after agent-a's record expired: %+v %v", got, err)
 	}
 }
 
@@ -608,9 +621,10 @@ func TestAClaimantWithAnotherRecordOwnerIsLeftOut(t *testing.T) {
 	}
 }
 
-// RT-6.38 step 11, #400: the record check runs over every qualified claimant,
-// also one a cut list leaves out: its missing record makes the crown not known.
-func TestAMissingRecordBeyondTheCutCounts(t *testing.T) {
+// RT-6.38 step 11, RT-6.53 step 1: the record check runs over every qualified
+// claimant before the cut, so one without a record is left out and the one
+// behind it moves up into the list.
+func TestAMissingRecordBeforeTheCutLetsTheNextIn(t *testing.T) {
 	claims := map[string]time.Duration{}
 	names := make([]string, MaxCandidates+1)
 	for i := range names {
@@ -624,7 +638,7 @@ func TestAMissingRecordBeyondTheCutCounts(t *testing.T) {
 	for i, n := range names {
 		snap.Observed(n, "anchor-x", "", Online, t0)
 		snap.ObservedMember("home", n, t0.Add(-time.Hour), 1)
-		if i < MaxCandidates { // the last, cut from the list, has none
+		if i != 0 { // the first has none
 			a.Observed(n, attested("anchor-x", t0.Add(time.Hour)), uint64(i+1))
 		}
 	}
@@ -632,7 +646,209 @@ func TestAMissingRecordBeyondTheCutCounts(t *testing.T) {
 	a.CaughtUp()
 	v := crownView(c, snap)
 	v.Attest = a
-	if _, _, err := v.Of(context.Background(), idHome); !errors.Is(err, ErrRecordsMissing) {
-		t.Fatalf("the cut claimant without a record: %v", err)
+	got, ok, err := v.Of(context.Background(), idHome)
+	if err != nil || !ok || got.Truncated || len(got.Candidates) != MaxCandidates ||
+		got.Candidates[0].Name != names[1] || got.Candidates[MaxCandidates-1].Name != names[MaxCandidates] {
+		t.Fatalf("the first without a record: %+v %v %v", got, ok, err)
+	}
+}
+
+// ADR-030 part C, RT-6.53 step 1: only the home owner's agents are candidates. A foreign claimant
+// first in the claim order never holds; the owner's later claimant does; where the record states no
+// home owner (an older login service, an ownerless home) nobody does.
+func TestOnlyTheHomeOwnersClaimantsStand(t *testing.T) {
+	a := &Attestations{Now: func() time.Time { return t0 }}
+	// agent-a (anchor-a) claimed first, agent-b (anchor-b) later; the home is anchor-b's
+	a.Observed("agent-a", attestedIn("anchor-a", "anchor-b", t0.Add(time.Hour)), 1)
+	a.Observed("agent-b", attestedIn("anchor-b", "anchor-b", t0.Add(time.Hour)), 2)
+	a.CaughtUp()
+	got, ok, err := recordsView(a).Of(context.Background(), idHome)
+	want := []Candidate{{Name: "agent-b", Owner: "anchor-b", Since: t0.Add(-time.Hour)}}
+	if err != nil || !ok || !reflect.DeepEqual(got.Candidates, want) {
+		t.Fatalf("crown %+v %v %v, want %+v", got, ok, err, want)
+	}
+	// no home owner stated: nobody holds, and nobody is blocked either (an empty list)
+	b := &Attestations{Now: func() time.Time { return t0 }}
+	b.Observed("agent-a", attestedIn("anchor-a", "", t0.Add(time.Hour)), 1)
+	b.Observed("agent-b", attestedIn("anchor-b", "", t0.Add(time.Hour)), 2)
+	b.CaughtUp()
+	if got, ok, err = recordsView(b).Of(context.Background(), idHome); err != nil || !ok || len(got.Candidates) != 0 {
+		t.Fatalf("without a stated home owner: %+v %v %v", got, ok, err)
+	}
+}
+
+// A record that states another home says nothing of this one: a claim lasts 24 h, so an agent that
+// claimed in this home and then logged in again for its own (same NATS name) must not stand here
+// as the owner of "its" home (ADR-030 part C).
+func TestARecordOfAnotherHomeDoesNotStand(t *testing.T) {
+	a := &Attestations{Now: func() time.Time { return t0 }}
+	other := attestedIn("anchor-a", "anchor-a", t0.Add(time.Hour))
+	other.Home = "elsewhere"
+	a.Observed("agent-a", other, 1)
+	a.Observed("agent-b", attestedIn("anchor-b", "anchor-b", t0.Add(time.Hour)), 2)
+	a.CaughtUp()
+	got, ok, err := recordsView(a).Of(context.Background(), idHome)
+	want := []Candidate{{Name: "agent-b", Owner: "anchor-b", Since: t0.Add(-time.Hour)}}
+	if err != nil || !ok || !reflect.DeepEqual(got.Candidates, want) {
+		t.Fatalf("crown %+v %v %v, want %+v", got, ok, err, want)
+	}
+}
+
+// #1059, RT-6.53 step 1: the holder the 👑 mirror, the header line and the goal record take is the
+// hosts' (CrownView.Holder), not the first claimant by the claims alone.
+func TestTheHolderPassesOverAFirstClaimantWithoutALoginRecord(t *testing.T) {
+	a := &Attestations{Now: func() time.Time { return t0 }}
+	a.Observed("agent-b", attested("anchor-b", t0.Add(time.Hour)), 1) // agent-a, first by claim time, has none
+	a.CaughtUp()
+	v := recordsView(a)
+	win := 90 * time.Second
+	if got := v.Claims.Holder("home", v.Presence, win, v.Presence.CrownMember); got != "agent-a" {
+		t.Fatalf("by the claims alone: %q", got)
+	}
+	if got := v.Holder("home", v.Presence, win, v.Presence.CrownMember); got != "agent-b" {
+		t.Fatalf("holder %q, want agent-b", got)
+	}
+}
+
+func TestTheHolderIsNeverAForeignFirstClaimant(t *testing.T) {
+	a := &Attestations{Now: func() time.Time { return t0 }}
+	a.Observed("agent-a", attestedIn("anchor-a", "anchor-b", t0.Add(time.Hour)), 1) // first, but the home is anchor-b's
+	a.Observed("agent-b", attestedIn("anchor-b", "anchor-b", t0.Add(time.Hour)), 2)
+	a.CaughtUp()
+	v := recordsView(a)
+	if got := v.Holder("home", v.Presence, 90*time.Second, v.Presence.CrownMember); got != "agent-b" {
+		t.Fatalf("holder %q, want the home owner's agent-b", got)
+	}
+}
+
+func TestNoHolderWithoutAnOwnersAgent(t *testing.T) {
+	a := &Attestations{Now: func() time.Time { return t0 }}
+	a.Observed("agent-a", attestedIn("anchor-a", "", t0.Add(time.Hour)), 1) // no stated home owner: nobody holds
+	a.Observed("agent-b", attestedIn("anchor-b", "", t0.Add(time.Hour)), 2)
+	a.CaughtUp()
+	v := recordsView(a)
+	if got := v.Holder("home", v.Presence, 90*time.Second, v.Presence.CrownMember); got != "" {
+		t.Fatalf("holder %q, want none", got)
+	}
+}
+
+// Fails closed: unread claims or attestations name nobody, so nothing is shown or written.
+func TestNoHolderBeforeTheAttestationsWereRead(t *testing.T) {
+	for name, v := range map[string]*CrownView{
+		"no attestations wired": recordsView(nil),
+		"attestations unread":   recordsView(&Attestations{Now: func() time.Time { return t0 }}),
+	} {
+		if got := v.Holder("home", v.Presence, 90*time.Second, v.Presence.CrownMember); got != "" {
+			t.Errorf("%s: holder %q", name, got)
+		}
+	}
+	v := withRecords(recordsView(nil))
+	v.Claims = &Claims{Clock: func() time.Time { return t0 }} // claims not read
+	if got := v.Holder("home", v.Presence, 90*time.Second, v.Presence.CrownMember); got != "" {
+		t.Errorf("claims unread: holder %q", got)
+	}
+}
+
+// A handover's taker holds among those with a usable record, and a taker without one does not.
+func TestTheHandoversTakerHoldsOnlyWithALoginRecord(t *testing.T) {
+	build := func(takerHasRecord bool) string {
+		c := readClaims(map[string]time.Duration{"agent-a": 2 * time.Hour, "agent-b": time.Hour, "agent-c": 30 * time.Minute})
+		snap := New()
+		snap.Clock = func() time.Time { return t0 }
+		a := &Attestations{Now: func() time.Time { return t0 }}
+		for i, n := range []string{"agent-a", "agent-b", "agent-c"} {
+			snap.Observed(n, "anchor-"+n[len(n)-1:], "", Online, t0.Add(-10*time.Second))
+			snap.ObservedMember("home", n, t0.Add(-time.Hour), 1)
+			if n != "agent-c" || takerHasRecord {
+				a.Observed(n, attested("anchor-"+n[len(n)-1:], t0.Add(time.Hour)), uint64(i+1))
+			}
+		}
+		snap.MarkMembersRead()
+		a.CaughtUp()
+		c.Presence = snap
+		c.ObservedClaim("home", "agent-c", 90, t0.Add(-20*time.Second), Claim{Take: true})
+		c.ObservedClaim("home", "agent-a", 91, t0.Add(-10*time.Second), Claim{To: "agent-c"})
+		v := &CrownView{Claims: c, Presence: snap, Attest: a}
+		return v.Holder("home", snap, 90*time.Second, snap.CrownMember)
+	}
+	if got := build(true); got != "agent-c" {
+		t.Fatalf("taker with a record: %q", got)
+	}
+	if got := build(false); got != "agent-b" {
+		t.Fatalf("taker without a record: %q, want the first usable claimant agent-b", got)
+	}
+}
+
+// handoverView is a home of agent-a (first, claims 2 h ago), agent-b and agent-c, where agent-a, while
+// first, released the crown to agent-c, which took it. `records` says whose login record there is and
+// whose owner it names (home owner anchor-b); `left` makes agent-a's presence end (bye) afterwards.
+func handoverView(records map[string]string, left bool) *CrownView {
+	c := readClaims(map[string]time.Duration{"agent-a": 2 * time.Hour, "agent-b": time.Hour, "agent-c": 30 * time.Minute})
+	snap := New()
+	snap.Clock = func() time.Time { return t0 }
+	a := &Attestations{Now: func() time.Time { return t0 }}
+	for i, n := range []string{"agent-a", "agent-b", "agent-c"} {
+		snap.Observed(n, "anchor-"+n[len(n)-1:], "", Online, t0.Add(-10*time.Second))
+		snap.ObservedMember("home", n, t0.Add(-time.Hour), 1)
+		if owner, ok := records[n]; ok {
+			a.Observed(n, attestedIn(owner, "anchor-b", t0.Add(time.Hour)), uint64(i+1))
+		}
+	}
+	snap.MarkMembersRead()
+	a.CaughtUp()
+	c.Presence = snap
+	c.ObservedClaim("home", "agent-c", 90, t0.Add(-20*time.Second), Claim{Take: true})
+	c.ObservedClaim("home", "agent-a", 91, t0.Add(-10*time.Second), Claim{To: "agent-c"})
+	if left {
+		snap.Observed("agent-a", "anchor-a", "", Bye, t0)
+	}
+	return &CrownView{Claims: c, Presence: snap, Attest: a}
+}
+
+// #1059, as the hosts' _handover_of and _left_releaser: a handover counts only while its releaser
+// stood. A foreign releaser's, or a releaser without a usable record that left, does not: the first
+// usable claimant holds, not the taker.
+func TestAHandoverOfAReleaserThatDidNotStandDoesNotCount(t *testing.T) {
+	holder := func(v *CrownView) string { return v.Holder("home", v.Presence, 90*time.Second, v.Presence.CrownMember) }
+	// the releaser's record names anchor-a, not the home owner anchor-b: foreign. b and c: only b is the owner's here
+	foreign := handoverView(map[string]string{"agent-a": "anchor-a", "agent-b": "anchor-b", "agent-c": "anchor-b"}, false)
+	foreign.Presence.Observed("agent-c", "anchor-b", "", Online, t0.Add(-10*time.Second)) // c is the owner's agent too
+	if got := holder(foreign); got != "agent-b" {
+		t.Fatalf("a foreign releaser's handover: holder %q, want agent-b", got)
+	}
+	// the releaser stands (the owner's agent) and names the taker: the taker holds
+	stands := handoverView(map[string]string{"agent-a": "anchor-b", "agent-b": "anchor-b", "agent-c": "anchor-b"}, false)
+	stands.Presence.Observed("agent-a", "anchor-b", "", Online, t0.Add(-10*time.Second))
+	stands.Presence.Observed("agent-b", "anchor-b", "", Online, t0.Add(-10*time.Second))
+	stands.Presence.Observed("agent-c", "anchor-b", "", Online, t0.Add(-10*time.Second))
+	if got := holder(stands); got != "agent-c" {
+		t.Fatalf("a standing releaser's handover: holder %q, want the taker agent-c", got)
+	}
+	// the releaser left with no usable record: its handover does not count; with one it does
+	gone := handoverView(map[string]string{"agent-b": "anchor-b", "agent-c": "anchor-b"}, true)
+	gone.Presence.Observed("agent-b", "anchor-b", "", Online, t0.Add(-10*time.Second))
+	gone.Presence.Observed("agent-c", "anchor-b", "", Online, t0.Add(-10*time.Second))
+	if got := holder(gone); got != "agent-b" {
+		t.Fatalf("a record-less releaser that left: holder %q, want agent-b", got)
+	}
+	left := handoverView(map[string]string{"agent-a": "anchor-b", "agent-b": "anchor-b", "agent-c": "anchor-b"}, true)
+	for _, n := range []string{"agent-b", "agent-c"} {
+		left.Presence.Observed(n, "anchor-b", "", Online, t0.Add(-10*time.Second))
+	}
+	left.Presence.Observed("agent-a", "anchor-b", "", Bye, t0)
+	if got := holder(left); got != "agent-c" {
+		t.Fatalf("a releaser with a record that left: holder %q, want the taker agent-c", got)
+	}
+}
+
+// A home owner is stated but none of its agents claims: nobody holds, no 👑.
+func TestNoHolderWhenOnlyForeignAgentsClaimAndAnOwnerIsStated(t *testing.T) {
+	a := &Attestations{Now: func() time.Time { return t0 }}
+	a.Observed("agent-a", attestedIn("anchor-a", "anchor-z", t0.Add(time.Hour)), 1)
+	a.Observed("agent-b", attestedIn("anchor-b", "anchor-z", t0.Add(time.Hour)), 2)
+	a.CaughtUp()
+	v := recordsView(a)
+	if got := v.Holder("home", v.Presence, 90*time.Second, v.Presence.CrownMember); got != "" {
+		t.Fatalf("holder %q, want none", got)
 	}
 }

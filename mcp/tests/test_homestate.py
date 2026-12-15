@@ -202,7 +202,6 @@ async def test_a_session_started_during_a_halt_starts_without_the_home(
         def __init__(self, *a: Any, **kw: Any) -> None:
             self.name, self.connected, self.synced = ME, True, True
 
-        def link_bot(self, bot_id: str, username: str = "") -> None: ...
 
         async def member(self, channel: str) -> None: ...
 

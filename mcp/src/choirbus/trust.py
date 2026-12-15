@@ -1,4 +1,4 @@
-"""The host's pins: who it trusts by key (ADR-024 points 1 and 2, RT-6.52).
+"""The host's pin: the key of its own person, the owner (ADR-024 points 1 and 2, RT-6.52).
 
 A host **pins** when `trust.json`, or the mark `trust.pinned` beside it, is in the host's
 settings directory (`~/.config/choirbus/`, the home from the user database, not `$HOME`). On a
@@ -17,7 +17,13 @@ host's side, never in a sandbox. `State.writable` lists what this process could 
 the mark or their folder): then the pins protect against nobody that process runs as, and
 `bus_info` says so.
 
-The file is `{"form": 1, "pins": [...]}`; a pin is one person on this host (point 1).
+The file is `{"form": 1, "pins": [...]}`. Since 0.123.0 a host pins its owner only: inviting
+other persons is gone (ADR-024's amendment of 2026-12-15). The form stays 1 and is read as
+strictly as before, so a host that pinned other persons under 0.119.0 to 0.122.0 does not fail
+closed; their pins are read and **not kept**: they are in no `State.pins`, trust nobody, and
+the next write of `choirbus-trust` leaves them out. `State.ignored` counts them. What the file
+holds per pin beyond the owner's (`owner`, `classes`, `agents`, `homes`, `invitation`) is
+written with the owner's fixed values, so an older host reads it too.
 """
 from __future__ import annotations
 
@@ -42,7 +48,6 @@ FILE_MAX = 256 * 1024
 MAX_KEYS = 8  # point 1: one to eight keys a pin
 MAX_PINS = 256
 MAX_REMOVED = 1024  # the removal notes the file holds (point 7)
-OWNER_CLASSES = ("approach", "effect", "host")
 
 _Check = signedobj.Check
 
@@ -73,18 +78,13 @@ def _is_bool(v: Any) -> None:
 
 @dataclass(frozen=True)
 class Pin:
-    """One person on this host (ADR-024 point 1)."""
+    """The owner on this host (ADR-024 point 1): every class, all of the host's agents."""
 
     anchor: str
     name: str
-    owner: bool
     keys: tuple[Mapping[str, str], ...]  # cred, pub, alg, label of each key
-    classes: tuple[str, ...]
-    agents: tuple[str, ...]
-    homes: tuple[str, ...]
     until: int
     confirmed: int
-    invitation: str
 
     def live(self, now: float) -> bool:
         return self.until > now
@@ -95,12 +95,13 @@ class State:
     """What the host's settings directory says about pins.
 
     - `pinned`: the mark or the file is there; the pins are then the only trust.
-    - `pins`: the decoded pins (empty with a `problem`).
+    - `pins`: the owner's pin, at most one (empty with a `problem`).
+    - `ignored`: how many pins of other persons the file still holds from 0.119.0 to 0.122.0;
+      they trust nobody and leave the file at its next write.
     - `problem`: why nobody is trusted although the host pinned, '' when all is well.
     - `hidden`: under corral the directory is not visible, so whether the host pinned cannot be
-      told; treated as unpinned (nothing is pinnable before the console's pages exist). The advice
-      to grant the directory read-only is shown only by the console's pages and the warning
-      "no pin" that come with them (0.120.0), not by `bus_info` before.
+      told; treated as unpinned. The advice to grant the directory read-only is shown by the
+      console's pages (0.120.0) and, since 0.123.0, by `bus_info.trust.hidden`.
     - `writable`: what this process could write of the file, the mark and their folder."""
 
     pinned: bool = False
@@ -112,9 +113,11 @@ class State:
     problem: str = ""
     hidden: bool = False
     writable: tuple[str, ...] = ()
+    ignored: int = 0
 
     def trusted(self, now: float | None = None) -> dict[str, str]:
-        """{anchor: name} of the people trusted now: the live pins, nobody on a problem."""
+        """{anchor: name} of who is trusted now: the owner while their pin is live, nobody on a
+        problem. Never a person another pin of the file names (`ignored`)."""
         at = time.time() if now is None else now
         return {p.anchor: p.name for p in self.pins if p.live(at)} if self.pinned and not self.problem else {}
 
@@ -131,30 +134,34 @@ def _decode_removed(removed: Any) -> Mapping[str, int]:
     return MappingProxyType(dict(removed))
 
 
-def _decode_pin(p: Any) -> Pin:
+def _check_pin(p: Any) -> None:
     signedobj._fit(p, _PIN)
     creds = [k["cred"] for k in p["keys"]]
     if len(set(creds)) != len(creds):
         raise signedobj.SignedObjectError("schema", "a key twice for one person")
-    return Pin(p["anchor"], p["name"], p["owner"], tuple(p["keys"]), tuple(p["classes"]),
-               tuple(p["agents"]), tuple(p["homes"]), p["until"], p["confirmed"], p["invitation"])
 
 
-def _decode_pins(pins: Any) -> tuple[Pin, ...]:
+def _decode_pins(pins: Any) -> tuple[tuple[Pin, ...], int]:
+    """(the owner's pin, how many pins of other persons were left out). Every pin of the file is
+    checked as form 1 always was, the others' too: a file that was never a valid one still
+    fails closed. Only the owner's is kept."""
     if not isinstance(pins, list) or len(pins) > MAX_PINS:
         raise signedobj.SignedObjectError("schema", f"at most {MAX_PINS} pins")
-    out = tuple(_decode_pin(p) for p in pins)
-    for what, values in (("a person pinned twice", [p.anchor for p in out]),
-                         ("a credential pinned for two people", [k["cred"] for p in out for k in p.keys])):
+    for p in pins:
+        _check_pin(p)
+    for what, values in (("a person pinned twice", [p["anchor"] for p in pins]),
+                         ("a credential pinned for two people", [k["cred"] for p in pins for k in p["keys"]])):
         if len(set(values)) != len(values):
             raise signedobj.SignedObjectError("schema", what)
-    if sum(1 for p in out if p.owner) > 1:
+    owners = [p for p in pins if p["owner"]]
+    if len(owners) > 1:
         raise signedobj.SignedObjectError("schema", "more than one owner")
-    return out
+    out = tuple(Pin(p["anchor"], p["name"], tuple(p["keys"]), p["until"], p["confirmed"]) for p in owners)
+    return out, len(pins) - len(owners)
 
 
-def _decode(raw: bytes) -> tuple[str, str, Mapping[str, int], tuple[Pin, ...]]:
-    """(rp, origin, removed, pins) of the file's bytes; a SignedObjectError for anything else."""
+def _decode(raw: bytes) -> tuple[str, str, Mapping[str, int], tuple[tuple[Pin, ...], int]]:
+    """(rp, origin, removed, (pins, ignored)) of the file's bytes; a SignedObjectError for anything else."""
     data = signedobj.loads(raw)
     if not isinstance(data, dict) or set(data) != {"form", "rp", "origin", "removed", "pins"} \
             or data["form"] != FORM or isinstance(data["form"], bool):
@@ -165,12 +172,14 @@ def _decode(raw: bytes) -> tuple[str, str, Mapping[str, int], tuple[Pin, ...]]:
 
 
 def encode_file(state: State) -> bytes:
-    """The bytes of `trust.json` for a state (the terminal's write, `choirbus-trust`)."""
+    """The bytes of `trust.json` for a state (the terminal's write, `choirbus-trust`): form 1 with
+    the owner's fixed values for what a pin of another person once chose, and without any pin
+    the file held for another person."""
     return signedobj.canonical({
         "form": FORM, "rp": state.rp, "origin": state.origin, "removed": dict(state.removed),
-        "pins": [{"anchor": p.anchor, "name": p.name, "owner": p.owner, "keys": list(p.keys),
-                  "classes": list(p.classes), "agents": list(p.agents), "homes": list(p.homes),
-                  "until": p.until, "confirmed": p.confirmed, "invitation": p.invitation}
+        "pins": [{"anchor": p.anchor, "name": p.name, "owner": True, "keys": list(p.keys),
+                  "classes": list(signedobj.CLASSES), "agents": [], "homes": [],
+                  "until": p.until, "confirmed": p.confirmed, "invitation": ""}
                  for p in state.pins]})
 
 
@@ -259,10 +268,10 @@ def _read(folder: Path, has_mark: bool, has_file: bool) -> State:
     if not has_file:
         return State(True, (), problem=f"the mark {MARK} is there but {FILE} is missing", writable=writable)
     try:
-        rp, origin, removed, pins = _decode(_read_file(folder / FILE))
+        rp, origin, removed, (pins, ignored) = _decode(_read_file(folder / FILE))
     except (Refused, signedobj.SignedObjectError) as exc:
         return State(True, (), problem=f"{FILE}: {exc}", writable=writable)
-    return State(True, pins, rp, origin, removed, "", writable=writable)
+    return State(True, pins, rp, origin, removed, "", writable=writable, ignored=ignored)
 
 
 def pinned() -> bool:
@@ -271,21 +280,33 @@ def pinned() -> bool:
 
 
 def trusted(now: float | None = None) -> dict[str, str]:
-    """{anchor: name} of the pinned people trusted now; {} on an unpinned host."""
+    """{anchor: name} of the pinned owner while trusted; {} on an unpinned host."""
     return load().trusted(now)
+
+
+# What `bus_info` says on a host without a pin (ADR-024 point 9, RT-6.52 step 1): trust still
+# comes from names there, and only the person at the host's terminal can pin.
+UNPINNED_WARNING = ("this host pins nobody: who is trusted still comes from names (CB_TRUSTED_HUMANS, "
+                    "the login service), which an administrator who rebinds a chat account can change. "
+                    "Your human pins their passkey with `choirbus-trust init` in their own shell on the "
+                    "host, never you (ADR-024 point 3)")
 
 
 def info(now: float | None = None) -> dict[str, Any]:
     """What `bus_info` shows of the pins (ADR-024 point 9): never a key's bytes, only the
-    credential label and when it was confirmed."""
+    credential label and when it was confirmed. On a host without a pin, the warning that names
+    `choirbus-trust init`; under corral with the settings directory not visible, why that cannot
+    be told."""
     st = load()
     at = time.time() if now is None else now
     out: dict[str, Any] = {"pinned": st.pinned}
     if st.pinned:
-        out["pins"] = [{"anchor": p.anchor, "name": p.name, "owner": p.owner, "classes": list(p.classes),
-                        "agents": list(p.agents), "homes": list(p.homes), "until": p.until,
+        out["pins"] = [{"anchor": p.anchor, "name": p.name, "owner": True, "until": p.until,
                         "ended": not p.live(at), "confirmed": p.confirmed,
                         "keys": [k["label"] for k in p.keys]} for p in st.pins]
+        if st.ignored:
+            out["ignored"] = (f"{st.ignored} pin(s) of other persons from before 0.123.0 are in the file and "
+                              "trust nobody: inviting other persons is gone (ADR-024)")
     if st.problem:
         out["problem"] = f"{st.problem}: nobody is trusted on this host until `choirbus-trust` is run"
     if st.hidden:
@@ -294,6 +315,8 @@ def info(now: float | None = None) -> dict[str, Any]:
     if st.pinned and st.writable:
         out["writable"] = ("this process can write " + ", ".join(st.writable) + ": the pins protect "
                            "against nobody it runs as (ADR-024 point 2)")
+    if not st.pinned and not st.hidden:
+        out["warning"] = UNPINNED_WARNING
     return out
 
 

@@ -270,6 +270,8 @@ async def _identity(client: ChatPort, item: Mapping[str, Any], author: str) -> s
         out = "other: neither a trusted human nor a bus agent"
     if item.get("mandated"):
         out += f", mandated by {item.get('mandated_by')} ({item['mandated']})"
+    if item.get("followed"):
+        out += f", followed by {item.get('followed_by')} ({item['followed']})"
     if item.get("root_from_trusted_human"):
         out += f", its thread's root by trusted human {item['root_from_trusted_human']}"
     return out

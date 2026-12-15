@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -851,8 +853,8 @@ func TestHomeListNamesThePeople(t *testing.T) {
 	}
 }
 
-// A member sees the homes she belongs to, read-only (#927): name, owner and state, the owner's
-// name beside it, and nothing of the record's other people; a person outside the home sees none.
+// A member sees the homes she belongs to, read-only (#927): name, owner, the owner's anchor
+// (RT-6.54: whose crown a follow record names) and state, the owner's name beside it, and nothing of the record's other people; a person outside the home sees none.
 func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	e := setupHomes(t, Config{})
 	e.create(t, e.console("carol", false), "mine")
@@ -879,8 +881,14 @@ func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	}
 	states := map[string]string{}
 	for _, m := range got.Member {
-		if len(m) != 3 || m["owner"] != "sub-carol" { // name, owner, state: nothing else
-			t.Fatalf("a member row carries more or another owner: %v", m)
+		// name, owner, the owner's anchor and state: nothing else. The anchor is the identity
+		// record's (here the one the setup wrote), what a follow record names (RT-6.54 step 1)
+		want, _, ok, err := e.store.Identity(ctx(t), "sub-carol")
+		if err != nil || !ok || want.Anchor == "" {
+			t.Fatalf("carol's identity: %+v %v %v", want, ok, err)
+		}
+		if len(m) != 4 || m["owner"] != "sub-carol" || m["owner_anchor"] != want.Anchor {
+			t.Fatalf("a member row carries more, another owner or another anchor: %v", m)
 		}
 		states[m["name"].(string)], _ = m["state"].(string)
 	}
@@ -1047,6 +1055,29 @@ func TestHomeListNamesTheCallersOwnAnchor(t *testing.T) {
 	if a, ok := anchorField(dotted); !ok || a != "first~last" {
 		t.Fatalf("a dotted anchor: %q %v", a, ok)
 	}
+	// A member of the dotted person's home reads the owner's anchor as it is, the dot kept (RT-6.54
+	// step 7, the read of #1064): a host compares a follow record's persons with the owner anchor
+	// of the holder's login record, which the callout writes from the identity's anchor unchanged.
+	// The subject token "first~last" in a record would verify and never match.
+	e.send(t, "POST", "/v1/homes", dotted, `{"name":"dotted"}`, 201)
+	c := e.home(t, "dotted")
+	c.Members = append(c.Members, "sub-bob")
+	if _, err := e.store.PutChannel(ctx(t), c, mustRev(t, e, "dotted")); err != nil {
+		t.Fatal(err)
+	}
+	owner, _, _, err := e.store.Identity(ctx(t), "sub-firstlast")
+	if err != nil || owner.Anchor != "first.last" {
+		t.Fatalf("the identity's anchor: %+v %v", owner, err)
+	}
+	var list struct {
+		Member []map[string]any `json:"member"`
+	}
+	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", e.console("bob", false), "", 200)), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Member) != 1 || list.Member[0]["owner_anchor"] != "first.last" {
+		t.Fatalf("the owner's anchor of a member row: %v", list.Member)
+	}
 	// an anchor that is not the login name (here the sub's own value, as for a name that was held): the
 	// directory's, never the login name; and two logins are never told the same one
 	person(t, e.env, "sub-zed", "zed")
@@ -1064,4 +1095,64 @@ func btoi(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// flagsOf is a PresenceReads that answers from a table by "anchor/agent" and fails for "broken".
+type flagsOf map[string][2]bool
+
+func (f flagsOf) TrustFlags(_ context.Context, owner, agent string) (bool, bool, bool, error) {
+	if agent == "agent-broken" {
+		return false, false, false, errors.New("no answer")
+	}
+	v, ok := f[owner+"/"+agent]
+	return v[0], v[1], ok, nil
+}
+
+// RT-6.54 step 8: her own agents' rows say what each agent's presence states about the follow,
+// read under her own anchor; a row whose presence is not known or not read says
+// nothing, and the list still comes.
+func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
+	e := setupHomes(t, Config{Presence: flagsOf{
+		"first.last/agent-a": {true, true}, "first.last/agent-b": {false, false},
+		"other/agent-c": {true, true}, // another person's: never asked for under her anchor
+	}})
+	if _, err := e.store.Login(ctx(t), "sub-firstlast", "first.last", "first.last"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.ClaimAccount(ctx(t), "sub-firstlast", "mattermost", "first.last"); err != nil {
+		t.Fatal(err)
+	}
+	dotted := e.realm.Token("first.last", func(c jwt.MapClaims) {
+		c["sub"], c["azp"], c["aud"] = "sub-firstlast", consoleClient, []string{consoleClient, "account"}
+		c["realm_access"] = map[string]any{"roles": []string{"offline_access", "default-roles-bus"}}
+		c["groups"] = []string{"other", testrealm.MemberGroup}
+	})
+	now := time.Now()
+	for _, a := range []string{"agent-a", "agent-b", "agent-broken", "agent-c"} {
+		if err := e.store.PutAgentTrust(ctx(t), directory.AgentTrust{Agent: a, Owner: "first.last", Channels: []string{"dev"},
+			Home: "dev", Exp: now.Add(10 * time.Minute).Unix(), Iat: now.Unix()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out struct {
+		Agents []struct {
+			Name    string `json:"name"`
+			Follows *bool  `json:"follows"`
+			Pinned  *bool  `json:"pinned"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/my-agents", dotted, "", 200)), &out); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, a := range out.Agents {
+		got[a.Name] = "unknown"
+		if a.Follows != nil && a.Pinned != nil {
+			got[a.Name] = strconv.FormatBool(*a.Follows) + " " + strconv.FormatBool(*a.Pinned)
+		}
+	}
+	want := map[string]string{"agent-a": "true true", "agent-b": "false false", "agent-broken": "unknown", "agent-c": "unknown"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
 }

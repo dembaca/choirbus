@@ -12,6 +12,7 @@ import { SpeechBubbleIcon } from "./icons"
 import { Markdown } from "./markdown"
 import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
+import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
 import "./Asks.css"
 
 /** An ask's group (#800), as the Progress page's (Home / Repo / Owner / None): (key, label). */
@@ -172,8 +173,11 @@ export function answeredText(ask: Ask): string {
  * answer (whyNotHere). The need is plain text, never markup. */
 export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null,
   onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {}, prefs = DEFAULT_PREFS,
-  onPrefs = () => {} }: {
+  onPrefs = () => {}, onFollow }: {
   api: ConsoleApi
+  /** Open a home's Crown form on the Manage page (RT-6.54 step 9); without it no ask offers
+   * "Yes, and follow here". */
+  onFollow?: (home: string) => void
   /** The grouping and the folded groups, remembered per person (#800). */
   prefs?: Prefs
   onPrefs?: (patch: Partial<Prefs>) => void
@@ -202,6 +206,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   const all = [...asks].sort((a, b) =>
     Number(b.forMe) - Number(a.forMe) || a.at - b.at)
   const counts = useCounts(api, asks, operator)
+  const offers = useFollowOffers(api, operator, onFollow)
   const [login, loginStale] = useLoginGate(operator)
   const focused = focusedAsk(all, focus)
   const focusKey = focused ? askKey(focused) : null
@@ -226,7 +231,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   }, [focusKey])
   const missing = focus !== null && loaded && focused === null
   return (
-    <>
+    <FollowOffersContext.Provider value={offers}>
       <AsksHead rows={all} prefs={prefs} onPrefs={onPrefs} />
       {notices}
       {missing && (
@@ -251,7 +256,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
             </AskRow>
           )
         }} />
-    </>
+    </FollowOffersContext.Provider>
   )
 }
 
@@ -647,6 +652,8 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   const status = useRef<HTMLDivElement | null>(null)
   const last = useRef<number | null>(null)
   const card = ask.cardSha256 ?? ""
+  const offer = useFollowOffer(ask, answers)
+  const [andFollow, setAndFollow] = useState(false)
   useEffect(() => { dispatch({ type: "card", card }) }, [card])
   useEffect(() => {
     if (state.picked !== null) sendButton.current?.focus()
@@ -660,47 +667,63 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
     dispatch({ type: "done", outcome })
     if (outcome.kind === "refused" && outcome.login) onLoginStale(outcome.login)
     if (outcome.kind !== "refused" || outcome.text === REFUSED.card) onAnswered()
+    // RT-6.54 step 9: the yes is out (or taken); the follow is the form's own act, with the passkey
+    if (andFollow && offer && (outcome.kind === "confirmed" || outcome.kind === "sent")) offer.go()
   }
   return (
     <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton} status={status} who={who}
-      onPick={(at) => { last.current = at; dispatch({ type: "pick", at, card }) }}
+      follow={offer ? { offer, picked: andFollow } : undefined}
+      onPick={(at, follow = false) => { last.current = at; setAndFollow(follow); dispatch({ type: "pick", at, card }) }}
       onSend={(at) => { void send(at, state.card) }}
-      onCancel={() => dispatch({ type: "cancel" })} />
+      onCancel={() => { setAndFollow(false); dispatch({ type: "cancel" }) }} />
   )
 }
 
 /** What the answer buttons show for a state (AnswerHere keeps the state). */
-export function AnswerView({ answers, state, buttons, sendButton, status, who = null, onPick, onSend, onCancel }: {
+export function AnswerView({ answers, state, buttons, sendButton, status, who = null, follow, onPick, onSend, onCancel }: {
   answers: readonly string[]
+  /** "Yes, and follow <owner> here" (RT-6.54 step 9): the offer, and whether it is what was picked. */
+  follow?: { offer: FollowOffer; picked: boolean }
   state: AnswerState
   buttons?: { current: (HTMLButtonElement | null)[] }
   sendButton?: { current: HTMLButtonElement | null }
   status?: { current: HTMLDivElement | null }
   /** The operator's username, which the answer goes out as. */
   who?: string | null
-  onPick: (at: number) => void
+  onPick: (at: number, follow?: boolean) => void
   onSend: (at: number) => void
   onCancel: () => void
 }) {
   const { picked, busy, outcome } = state
+  const following = follow?.picked === true && picked === 0
   const sent = sentAlready(state)
   const as = who ? `as ${who}` : "under your name"
   return (
     <>
       <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
         {answers.map((a, i) => (
-          <button key={i} type="button" disabled={busy || sent} aria-pressed={picked === i}
+          <button key={i} type="button" disabled={busy || sent} aria-pressed={picked === i && !(following && i === 0)}
             ref={(el) => { if (buttons) buttons.current[i] = el }}
             onClick={() => onPick(i)}>
             {answers.length > 2 && <kbd className="asks__key">{KEYS[i]}</kbd>}<span>{a}</span>
           </button>
         ))}
       </div>
+      {follow && (
+        <div className="asks__answers asks__answers--stack">
+          <button type="button" disabled={busy || sent} aria-pressed={following} onClick={() => onPick(0, true)}>
+            <span>Yes, and follow {follow.offer.owner} here</span>
+          </button>
+        </div>
+      )}
       {picked !== null && !sent && (
         <div className="asks__confirm" role="group" aria-label="Send the answer">
           <p className="small">
             Send “{answers[picked]}”? It goes out {as} and counts like your reaction in the
             chat; the agent's server decides whether it approves.
+            {following && follow && <> Then the Manage page opens the form to follow {follow.offer.owner}'s crown
+              in {follow.offer.home}: this answer counts for this one ask, and your agents follow only once you
+              save that form with your passkey.</>}
           </p>
           <button type="button" disabled={busy} ref={(el) => { if (sendButton) sendButton.current = el }}
             onKeyDown={holdKeyRepeat} onClick={() => onSend(picked)}>Send</button>

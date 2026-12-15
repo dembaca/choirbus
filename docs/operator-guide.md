@@ -77,7 +77,7 @@ public keys and file paths only. A test starts a server from it, so it does not 
    service starts with the ask cards off and makes the stream once a reload grants
    them. `TRUST` (the carrier of a person's signed trust objects to an agent's host,
    ADR-024, RT-6.52; `CB_AUTH_TRUST_PREFIX`, default `trust`) keeps at most 90 days,
-   32 messages per subject (`<trust>.<home>.<anchor>` and `<trust>.in.<home>.<anchor>`,
+   32 messages per subject (`<trust>.<home>.<anchor>`,
    so one subject per sender and home, the oldest of that subject discarded first),
    8 KiB per message and 256 MiB in all; a stream that keeps more or longer is refused.
    **Watch its size**: the login service logs `the trust stream is over three quarters full`
@@ -263,10 +263,10 @@ the names with their old spellings in
 | `CB_AUTH_NATS_SEED_FILE`, `CB_AUTH_ISSUER_SEED_FILE`, `CB_AUTH_XKEY_SEED_FILE`, `CB_AUTH_JS_SEED_FILE` | the four seed files of chapter 2, each mode 0600 (or 0400), owned by the user the service runs as |
 | `CB_AUTH_ACCOUNT` | the tenant account, `BUS` in the example |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | the realm, its keys (`…/protocol/openid-connect/certs`) and the bus's client |
-| `CB_AUTH_APPROVER_GROUP` | the approvers' group |
+| `CB_AUTH_APPROVER_GROUP` | the approvers' group; a value that is `/`, ends in `/` or holds white space refuses the login service's start (it would match no one) |
 | `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_AGENT_LOBBY`. Unset, a session without a bot gets no lobby over NATS and falls back to a Mattermost bot |
 | `CB_AUTH_ADMIN_LISTEN_ADDR`, `CB_AUTH_ADMIN_TLS_CERT_FILE`, `CB_AUTH_ADMIN_TLS_KEY_FILE` | the channel directory's admin listener and its certificate (without one, a loopback address only) |
-| `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group |
+| `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group; the same rule as the approvers' group: a top-level group with or without its `/`, a subgroup by its full path, and a malformed value refuses the start |
 | `CB_AUTH_MEMBER_GROUP` | **required since 0.118.0** (unset, the login service does not start): the Keycloak group of everyone who may use the bus, as the group mapper writes it (with or without a leading `/`; the group mapper's claim is `CB_AUTH_APPROVER_CLAIM`, default `groups`). A token without it gets no credential for an agent (`login: not a member of the bus's group`) and no console route; take someone out of the bus by taking them out of this group (or out of Keycloak) |
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the directory has its `meta.imported` mark (chapter 7): a missing bucket or mark then refuses every login |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
@@ -917,25 +917,26 @@ RT-6.52). In your own shell on that host (never in a sandbox; the command refuse
    key there. Without the yes, after 10 minutes, or with two keys for one code, nothing is pinned and you start
    again. A host pins one owner: `choirbus-trust reset` first to change it.
 
-Then people (the console's Manage page, "People your agents trust"). They show only with `?trust=1` on the page, until
-the flag is lifted. An operator sees all of them; a person outside the operators group (the invited person,
-usually) sees only the member's side (accept, another key, leave), and only once the login service lists them as a member of a home, sent with the login service's send-only
-credential, which can publish only their own trust subjects, for a minute, and subscribe to nothing ([RT-6.52 step 10c](arc42/06-runtime-view.md#652-trusted-people-by-invitation-the-signed-objects)):
+**Only your own key is pinned (0.123.0).** Inviting another person to a host is removed (ADR-024's amendment of
+2026-12-15): the page has no invitation, acceptance, renewal or removal of other persons any more, and a pin an
+older release made for an invited person is ignored at the host (`choirbus-trust list` says how many are). The
+page's steps show without a flag (`?trust=1` is gone). A person outside the operators group pins their own key
+the same way, for the hosts of their own agents: the console sends for them with the login service's send-only
+credential, which can publish only their own trust subject in the homes where an agent of theirs runs, for a
+minute, and subscribe to nothing
+([RT-6.52 step 10c](arc42/06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
+What is left beside the first key:
 
-- **Invite.** Pick the home, the person's anchor, the days (1 to 90) and the classes, sign with your passkey
-  and send. The page shows the **invitation text** and a **code**: hand the person the code another way than the
-  text (in person or by phone, never in a post or the same message). The code is shown once and kept nowhere.
-- **Accept.** The person pastes the text and types the code on their page, with their own passkey; it reaches the
-  host as a signed object. Nothing is pinned yet.
-- **Confirm.** At the host: `choirbus-trust receive --inbox [<folder>]` takes what the carrier brought into the
-  host's inbox (a corral session's folder as above), and `choirbus-trust confirm` shows each waiting pin (person,
-  device, classes, agents and homes, term) and asks one `yes` per item. Only then is the person trusted there, for
-  at most 90 days.
-- **Renew, remove, leave.** `choirbus-trust renew <anchor> [--days N]` and `remove <anchor> [--key <id>]` at the
-  host, or the page's "Renew or take away"; a person can add another key or leave from their page. A removal made at the host's terminal (`choirbus-trust remove`) acts at
-  once; one made on the page acts when the host next runs `receive --inbox` (a host that was offline reads it from
-  the stream, which keeps at most 90 days), so run it after a removal you need now. A removal refuses older grants
-  of the same person.
+- **Another key** (a security key, a phone). On the page's "Add another key": your current key signs the new one
+  in. At the host, `choirbus-trust receive --inbox [<folder>]` takes what the carrier brought into the host's
+  inbox (a corral session's folder as above), and `choirbus-trust confirm` shows the waiting key (device,
+  algorithm, credential id) and asks for a `yes`. Only then does the key count.
+- **A lost key.** On the page's "Remove a lost key": another key of yours signs the removal, and the host acts
+  when it next runs `receive --inbox`, without a yes (a host that was offline reads it from the stream, which
+  keeps at most 90 days). At the host's terminal `choirbus-trust remove <your anchor> --key <start of the id>`
+  acts at once, and without `--key` takes the whole pin.
+- **Renew.** `choirbus-trust renew <your anchor> [--days N]` at the host: a pin ends 90 days after you last
+  looked at it there, and only this command extends it.
 
 A host before 0.120.0 does not read the carrier: it gets none of this, and the console offers the actions only for
 a home with an agent on 0.120.0 or later. What the carrier needs from NATS and the login service is chapter 2
@@ -967,6 +968,16 @@ The order:
    the new one starts.
 3. **The hosts** then update their plugin as the
    [harness guides](../adapters/) say.
+
+**Upgrading to 0.123.0: the bridge, then the login service, then the hosts (ADR-030 part C).** The
+login service's attestation then carries `home_owner`, and only the owner's agents can hold a home's
+crown. A bridge before 0.123.0 drops an attestation with a key it does not know, so with the login
+service first its crown records leave every agent out and permission prompts stop by direct message:
+update the bridge first. A login service before 0.123.0 states no home owner, so hosts on 0.123.0 see
+no crown in any home until it is updated: update it before the hosts. **Give every home an owner
+first:** a home made with `authd dir` or an import may have none (`authd dir` shows it), and such a
+home has no crown from 0.123.0. After an ownership change of a home (ADR-023's hand-over), the old
+owner's agents hold until they log in again, at most about 15 minutes.
 
 **An agent's rights come with its credential.** The login service writes an agent's NATS
 rights into the credential it issues at each login (the auth callout). An agent that logged
@@ -1010,7 +1021,9 @@ steps in this order; each says how to check it.
    rights change between 0.117.1 and 0.118.0). From 0.118.0 the login service publishes the identity
    record (`<presence>.identity.<anchor>.v1`) and the anchor record (`<presence>.anchor.<anchor>.v1`).
    - Add `presence.identity.*.v1` and `presence.anchor.*.v1` to the publish list of the NATS user the
-     login service connects as (`presence` is the example's prefix: use your own), and reload the server.
+     login service connects as (`presence` is the example's prefix: use your own), and apply it the way your
+     NATS server takes a permission change: where its reloader cannot hot-reload the callout's rights, that
+     is a restart, which drops every session's connection briefly; they reconnect by themselves.
      **Keep** the two subjects of 0.117.x, `presence.account.mattermost.*.v1` and
      `presence.account.mattermost.*.auth.v1` (or `presence.account.mattermost.>`, which covers both; a
      single `presence.account.mattermost.*` matches neither, since `*` is one token), until the bridge

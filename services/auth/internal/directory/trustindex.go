@@ -122,7 +122,7 @@ func (s *Store) agentTrust(ctx context.Context, key string) (AgentTrust, uint64,
 	if err != nil {
 		return r, 0, false, err
 	}
-	if err := json.Unmarshal(e.Value(), &r); err != nil {
+	if err := json.Unmarshal(e.Value(), &r); err != nil || r.Agent == "" || agentTrustKey(r.Agent) != key {
 		return AgentTrust{}, e.Revision(), true, errUnreadable
 	}
 	return r, e.Revision(), true, nil

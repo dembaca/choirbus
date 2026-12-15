@@ -258,6 +258,7 @@ func (n NATSAttester) directGet(ctx context.Context, req map[string]any) ([]dire
 type directMsg struct {
 	Subject string `json:"subject"`
 	Data    []byte `json:"data"`
+	Time    string `json:"time"` // when the stream stored it (RFC 3339)
 }
 
 // LastAlias implements AliasReads: the agent's own previous record's alias,
@@ -405,7 +406,28 @@ func (s *Service) issueAliasAndAttest(ctx context.Context, at Attester, tr Trust
 		// the request itself is done: the record write below fails with it,
 		// as any other login at its deadline does (never the alias's doing).
 	}
-	return s.attest(ctx, at, tr, agent, home, readable,
+	return s.attest(ctx, at, tr, agent, home, readable, s.homeOwner(ctx, home),
 		directory.Trusted{Anchor: anchor, Name: owner},
 		hello.Trusted, hello.TrustedCut, now.Unix(), exp)
+}
+
+// HomeOwners gives a home's owner as an anchor (directory.Channels): the attestation states it
+// beside the home (ADR-030 part C), so a host reads who owns the home its crown is for.
+type HomeOwners interface {
+	HomeOwnerAnchor(ctx context.Context, home string) (string, error)
+}
+
+// homeOwner is the anchor of the granted home's owner, "" for none or when it cannot be read: a
+// login never fails over it (the record then states none, and a host that needs it follows nobody).
+func (s *Service) homeOwner(ctx context.Context, home string) string {
+	ho, ok := s.channels.(HomeOwners)
+	if !ok || home == "" {
+		return ""
+	}
+	anchor, err := ho.HomeOwnerAnchor(ctx, home)
+	if err != nil {
+		s.log.Warn("auth callout", "event", "home owner not read", "home", home, "reason", err.Error())
+		return ""
+	}
+	return anchor
 }

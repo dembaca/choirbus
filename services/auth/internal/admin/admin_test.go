@@ -20,6 +20,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 func ctx(t *testing.T) context.Context {
@@ -125,6 +126,11 @@ func TestNewNeedsAnAdminGroup(t *testing.T) {
 	}
 	if _, err := New(Config{AdminGroup: "/"}, nil, nil); err == nil {
 		t.Fatal("empty admin group accepted")
+	}
+	for _, g := range []string{"/x/", "x/", "a b", " x", "x\t"} {
+		if _, err := New(Config{AdminGroup: g, MemberGroup: "m"}, nil, nil); err == nil {
+			t.Fatalf("admin group %q accepted", g)
+		}
 	}
 }
 
@@ -419,6 +425,22 @@ func TestTheAdminGroupMatchIsExact(t *testing.T) {
 		tok := e.realm.Token("bob", func(c jwt.MapClaims) { c["groups"] = groups })
 		code, body, _ := e.do(t, "PUT", "/v1/directory/channels/x", tok, `{}`, "If-None-Match", "*")
 		want(t, "groups "+strings.Join(groups, ","), code, 403, body)
+	}
+}
+
+// #376: the admin group follows the approvers' rule: a top-level group with or without
+// its "/", a subgroup only by its full path.
+func TestTheAdminGroupFollowsTheApproversRule(t *testing.T) {
+	h := &handler{cfg: Config{AdminGroup: "/" + testrealm.Group}}
+	g := testrealm.Group
+	for groups, want := range map[string]bool{g: true, "/" + g: true, "/p/" + g: false, "p/" + g: false, "//" + g: false} {
+		if got := h.isAdmin(token.Identity{Groups: []string{groups}}); got != want {
+			t.Errorf("group %q: admin %v, want %v", groups, got, want)
+		}
+	}
+	sub := &handler{cfg: Config{AdminGroup: "/p/" + g}}
+	if !sub.isAdmin(token.Identity{Groups: []string{"/p/" + g}}) || sub.isAdmin(token.Identity{Groups: []string{g}}) {
+		t.Error("a subgroup path matches only itself")
 	}
 }
 

@@ -53,7 +53,8 @@ func TestTheTrustPrefixMustDiffer(t *testing.T) {
 }
 
 // An agent whose home is one of its channels gets a trust consumer from the
-// start of the stream on both of its home's subjects; none without a home, for a
+// start of the stream on its home's subject (the owners' own keys; the invitees'
+// <trust>.in.<home>.* is no filter since 0.123.0); none without a home, for a
 // guest channel's sake, or while the carrier is off.
 func TestAnAgentsTrustConsumerNamesItsHomeOnly(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats", Trust: "trust"}}
@@ -67,7 +68,7 @@ func TestAnAgentsTrustConsumerNamesItsHomeOnly(t *testing.T) {
 	}
 	w := find("home", []string{"home", "ga"})
 	if w == nil || w.stream != TrustStream || w.name != "agent-a_trust" || w.deliver != "deliver.agent-a.trust" ||
-		!slices.Equal(w.filters, []string{"trust.home.*", "trust.in.home.*"}) {
+		!slices.Equal(w.filters, []string{"trust.home.*"}) {
 		t.Fatalf("trust consumer %+v", w)
 	}
 	if c := m.config(*w, "agent-a", owned{"alice", Identity{}}, nil); c.DeliverPolicy != nats.DeliverAllPolicy {
@@ -77,7 +78,7 @@ func TestAnAgentsTrustConsumerNamesItsHomeOnly(t *testing.T) {
 		t.Error("a trust consumer without a home granted")
 	}
 	for _, f := range w.filters {
-		if match(f, "trust.ga.alice") || match(f, "trust.in.ga.alice") {
+		if match(f, "trust.ga.alice") || match(f, "trust.in.ga.alice") || match(f, "trust.in.home.alice") {
 			t.Errorf("filter %s delivers a guest channel's object", f)
 		}
 	}
@@ -178,5 +179,44 @@ func TestAFullTrustStreamIsSaidAtALogin(t *testing.T) {
 	m.warnTrustFill(ctx)
 	if n := strings.Count(logs.String(), "over three quarters full"); n != 1 {
 		t.Fatalf("%d warnings for a stream at 80 %%, want one: %s", n, logs.String())
+	}
+}
+
+// A trust consumer a 0.122.0 login service made carries the invitees' filter too
+// (<trust>.in.<home>.*). The agent's next credential leaves it with the home's own
+// subject alone, so nothing published on the gone subject reaches a host any more.
+func TestATrustConsumerOf0122LosesTheInviteesFilterAtTheNextCredential(t *testing.T) {
+	nc := embedded(t)
+	m, err := New(nc, Config{Bus: "bus", Presence: "presence", Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := m.EnsureStreams(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Reconcile(ctx, "agent-a", "alice", "alice", []string{"home"}, "home", nil); err != nil {
+		t.Fatal(err)
+	}
+	js, _ := nc.JetStream()
+	ci, err := js.ConsumerInfo(TrustStream, "agent-a_trust")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := ci.Config
+	old.FilterSubject, old.FilterSubjects = "", []string{"trust.home.*", "trust.in.home.*"}
+	if _, err := js.UpdateConsumer(TrustStream, &old); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Reconcile(ctx, "agent-a", "alice", "alice", []string{"home"}, "home", nil); err != nil {
+		t.Fatal(err)
+	}
+	ci, err = js.ConsumerInfo(TrustStream, "agent-a_trust")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := filtersOf(ci.Config); !slices.Equal(got, []string{"trust.home.*"}) {
+		t.Fatalf("the trust consumer's filters after the next credential: %v", got)
 	}
 }

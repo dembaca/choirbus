@@ -129,6 +129,10 @@ export interface HomeRecord {
 export interface MemberHome {
   name: string
   owner: string
+  /** The owner's anchor as the directory holds it, a dot kept (not the subject token with "~"): the form
+   * agents read from the owner's agents' login records, so a follow record names it exactly as it comes
+   * (RT-6.54). Absent from a login service before 0.123.0, or while the owner has no anchor yet. */
+  owner_anchor?: string
   state: "active" | "halted" | "retired"
 }
 
@@ -142,6 +146,11 @@ export interface MyAgent {
   alias?: string
   home: string
   last_login: number
+  /** What the agent's own fresh presence states (RT-6.54 step 8, 0.123.0): its host follows its
+   * home's crown now, and its host holds a live pin of her key. Both absent while its presence
+   * is not known (not fresh, an older login service): "not known", never "no". */
+  follows?: boolean
+  pinned?: boolean
 }
 
 /** `GET /v1/homes`. */
@@ -743,9 +752,9 @@ export interface ConsoleApi {
   trustSend(body: TrustSend): Promise<void>
 }
 
-/** What `POST /v1/trust/send` takes: the home, the side (`owner`: the owner's own objects,
- * `in`: what a person sends in) and the envelope's canonical JSON text (at most 8 KiB). */
-export interface TrustSend { home: string; side: "owner" | "in"; envelope: string }
+/** What `POST /v1/trust/send` takes: the home and the envelope's canonical JSON text (at most
+ * 8 KiB), an object for the person's own key or their follow record (RT-6.54). */
+export interface TrustSend { home: string; envelope: string }
 
 /** Why the server sent nothing (`login_stale`: a fresh login first, `login` names its path). */
 export class TrustRefused extends Error {

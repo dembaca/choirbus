@@ -1,22 +1,21 @@
 """Signed objects of ADR-024 and ADR-022: the canonical bytes, the strict reader and the checks
 of the signatures a host makes on them (RT-6.52).
 
-Nothing calls this module yet (#817, slice 1): it is the foundation the pin store and the
-checks at the host build on. It holds
+The foundation of the pin store (`trust.py`), the checks at the host (`pinning.py`) and the
+console's twin of the encoding (`console/web/src/trust/`; #817). It holds
 
 - the **encoding** (ADR-022 point 3): canonical JSON by the ask card v2's rules
   (`natsbus.ask_card_bytes_v2`: sorted keys, no spaces, UTF-8 not escaped, no NaN) plus four
   rules: integers only, bytes as base64url without padding, nothing but the keys a kind names,
   and a reader that fails closed. `parse` takes the bytes a signature covers and refuses
   everything that does not re-encode to exactly them;
-- the **kinds** of ADR-024 (`owner-key`, `invitation`, `acceptance`, `key-added`,
-  `key-removed`, `renewal`, `removal`, `withdrawal`): their keys and types. What a host does
-  with them (who may sign which, the 90 days, the pins) is the next slice's;
+- the **kinds** of ADR-024 a host takes (`owner-key`, `key-added`, `key-removed`): their keys
+  and types. What a host does with them (who may sign which, the pins) is `pinning.py`'s. The
+  kinds for inviting other persons (`invitation`, `acceptance`, `renewal`, `removal`,
+  `withdrawal`) left with 0.123.0: an object of one of them is of an unknown kind and refused;
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
-  EdDSA, RS256) against a public key the host pinned, the code key's Ed25519 signature, the
-  owner-key's MAC, the time window by the host's own clock;
-- the **code key's derivation** (ADR-024 point 4), which the console's page repeats in the
-  browser: Argon2id over the invitation code and the salt gives an Ed25519 key pair.
+  EdDSA, RS256) against a public key the host pinned, the owner-key's MAC, the time window by
+  the host's own clock.
 
 `tests/vectors/signed-approval.json` is the file the Python, Go and TypeScript implementations
 share (ADR-022 point 3); `mcp/tests/test_signedobj.py` runs it.
@@ -38,7 +37,6 @@ from typing import Any
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
-from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
 V = 1
 INT_MAX = 2**53 - 1  # JavaScript's safe integers: the TypeScript twin reads no more
@@ -47,24 +45,15 @@ MAX_OBJECT_BYTES = 8 * 1024  # ADR-022 point 4's limit of a signed answer, an ob
 
 ALGS = ("ES256", "EdDSA", "RS256")
 CLASSES = ("approach", "effect", "host")  # ADR-021
-KINDS = ("owner-key", "invitation", "acceptance", "key-added", "key-removed", "renewal",
-         "removal", "withdrawal")
+KINDS = ("owner-key", "key-added", "key-removed", "follow")
 
-# Longest lives, in seconds (ADR-024 points 3 to 6).
+# Longest lives, in seconds (ADR-024 points 3, 5 and 6).
 OWNER_KEY_LIFE = 10 * 60
-INVITATION_LIFE = 7 * 24 * 3600
 KEY_ADDED_LIFE = 7 * 24 * 3600
 TERM_MAX = 90 * 24 * 3600
 APPROVAL_LIFE = 10 * 60  # ADR-022 point 3, for the kinds ADR-022 adds
 
-# The code key's derivation (`v: 1`; the parameters are constants of the vectors, and the
-# console's page uses the same).
-CODE_LEN = 26  # characters of base32: 130 bits (ADR-024 point 4)
-OWNER_CODE_LEN = 16  # 80 bits (point 3)
-SALT_LEN = 16
-ARGON2_ITERATIONS = 3
-ARGON2_MEMORY_KIB = 65536
-ARGON2_LANES = 1
+OWNER_CODE_LEN = 16  # characters of base32: 80 bits (ADR-024 point 3)
 
 
 class SignedObjectError(ValueError):
@@ -138,8 +127,7 @@ def _plain(v: Any) -> Any:
 
 
 def digest(raw: bytes) -> str:
-    """The digest of an object's canonical bytes as an invitation names it: SHA-256, 64
-    lower-case hex characters."""
+    """The digest of an object's canonical bytes: SHA-256, 64 lower-case hex characters."""
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -220,13 +208,6 @@ def _bytes(n: int | None = None, maxlen: int = 1024, minlen: int = 1) -> Check:
     return check
 
 
-def _bytes_or_empty(maxlen: int = 1024) -> Check:
-    def check(v: Any) -> None:
-        if v != "":
-            _bytes(maxlen=maxlen)(v)
-    return check
-
-
 def _hex64(v: Any) -> None:
     if not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v):
         raise _bad("a SHA-256 digest in 64 lower-case hex characters is needed")
@@ -269,53 +250,55 @@ def _fit(v: Any, schema: Mapping[str, Check]) -> None:
 
 _ANCHOR = _str(128)
 _NAME = _str(128)
+FOLLOW_MAX = 16       # persons and hosts a follow record names at most
+FOLLOW_REPO_MAX = 256
+_HOME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_REPO_RE = re.compile(r"[a-z0-9._~/*-]{0,%d}" % FOLLOW_REPO_MAX)
+
+
+def _REPO(v: Any) -> None:  # noqa: N802 — a check like _HOME
+    """A follow record's repo pattern: a git remote as `host/path` in lower case, `*` for any run
+    of signs, '' for none. No regular expression (follow.repo_match says why)."""
+    if not isinstance(v, str) or not _REPO_RE.fullmatch(v):
+        raise _bad("a repo pattern is needed: lower case letters, digits and ._~/-, with * for any run")
+
+
+def _HOME(v: Any) -> None:  # noqa: N802 — a check like _ANCHOR and _NAME
+    """A home's name by the directory's channel rule (RT-6.39 step 1)."""
+    if not isinstance(v, str) or not _HOME_RE.fullmatch(v):
+        raise _bad("a home's name is needed")
 # A key as a pin holds it (ADR-024 point 1): the credential's id, its public key as SPKI (what
 # `getPublicKey()` gives, so the host parses no CBOR), the algorithm and the device label.
 KEY = _obj({"cred": _bytes(maxlen=1024), "pub": _bytes(maxlen=1024), "alg": _enum(*ALGS),
             "label": _str(64)})
 _TIMES = {"iat": _int(), "exp": _int(), "nonce": _bytes(n=16)}
-_CLASSES = _list(_enum(*CLASSES), 1, 3)
 
 SCHEMAS: dict[str, dict[str, Check]] = {
     # point 3: the owner's first key, at the host. Its MAC (HMAC-SHA-256 keyed by the code) and
     # the assertion travel beside it, in the envelope.
     "owner-key": {"anchor": _ANCHOR, "host": _NAME, "key": KEY, "rp": _str(253),
                   "origin": _str(256), **_TIMES},
-    # point 4: the owner invites. `class` and `action` are the typed action of ADR-021
-    # (`host`, `trust`), as an approval carries them.
-    "invitation": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "person": _ANCHOR,
-                   "agents": _list(_NAME, 0, 32), "homes": _list(_NAME, 0, 32),
-                   "classes": _CLASSES, "until": _int(), "salt": _bytes(n=SALT_LEN),
-                   "code_key": _bytes(n=32), "class": _enum("host"), "action": _enum("trust"),
-                   **_TIMES},
-    # the invitee: the invitation's digest and the key they accept with. The accepted key's
-    # assertion and the code key's signature travel beside it.
-    "acceptance": {"invitation": _hex64, "signer": _ANCHOR, "key": KEY, **_TIMES},
-    # point 5: a pinned key of the person adds another device's; the new key signs the same
+    # point 5: a pinned key of the owner adds another device's; the new key signs the same
     # bytes as its proof of possession.
     "key-added": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "key": KEY, **_TIMES},
     "key-removed": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024),
                     "target": _bytes(maxlen=1024), **_TIMES},
-    # point 6: the owner extends live pins; it adds no key, class or scope.
-    "renewal": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024),
-                "persons": _list(_ANCHOR, 1, 64), "until": _int(), "class": _enum("host"),
-                "action": _enum("trust"), **_TIMES},
-    # point 7: the owner removes a person (`target` empty) or one of their keys; the person
-    # withdraws with any key pinned for them.
-    "removal": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "person": _ANCHOR,
-                "target": _bytes_or_empty(), "class": _enum("host"),
-                "action": _enum("trust"), **_TIMES},
-    "withdrawal": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), **_TIMES},
+    # ADR-030 point 3 (RT-6.54): the person's agents in `home`, a home of another person, follow
+    # its crown. `persons`: whose crown (anchors); `owner` "any": the home's owner, whoever it is,
+    # only with `sandboxed` "yes"; `repo`: a pattern the agent's git remote must match as a whole
+    # (`host/path`, `*` for any run of signs), "" none; `hosts`: the host names it counts on, none: all. One that names nobody ends the follow.
+    "follow": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "home": _HOME,
+               "persons": _list(_ANCHOR, 0, FOLLOW_MAX), "owner": _enum("named", "any"),
+               "sandboxed": _enum("yes", "no"), "repo": _REPO,
+               "hosts": _list(_NAME, 0, FOLLOW_MAX), "until": _int(), **_TIMES},
 }
 # Exactly these kinds are ADR-024's: a test holds the two lists together.
 assert set(SCHEMAS) == set(KINDS)
 
-# The longest life of each kind's `exp` after its `iat` (point 3 to 7); the bounds of `until`
-# are the host's, from its pins.
+# The longest life of each kind's `exp` after its `iat` (points 3 and 5).
 LIFE: dict[str, int] = {
-    "owner-key": OWNER_KEY_LIFE, "invitation": INVITATION_LIFE, "acceptance": INVITATION_LIFE,
-    "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE, "renewal": KEY_ADDED_LIFE,
-    "removal": KEY_ADDED_LIFE, "withdrawal": KEY_ADDED_LIFE,
+    "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
+    "follow": KEY_ADDED_LIFE,
 }
 
 
@@ -331,16 +314,22 @@ def check_object(obj: Any) -> str:
         raise SignedObjectError("kind", "an unknown kind")
     _fit({k: v for k, v in obj.items() if k not in ("v", "kind")}, SCHEMAS[kind])
     # What holds whatever the clock says: a life that ends after it begins and within the kind's
-    # longest (ADR-024 points 3 to 7), and an invitation that names something and a term of at
-    # most 90 days from its `iat`.
+    # longest (ADR-024 points 3 and 5).
     if obj["exp"] <= obj["iat"] or obj["exp"] - obj["iat"] > LIFE[kind]:
         raise SignedObjectError("life", "exp must be after iat and within the kind's longest life")
-    if kind == "invitation":
-        if not obj["agents"] and not obj["homes"]:
-            raise _bad("an invitation names an agent or a home")
-        if not obj["iat"] < obj["until"] <= obj["iat"] + TERM_MAX:
-            raise SignedObjectError("term", "until must be after iat and at most 90 days after it")
+    if kind == "follow":
+        _check_follow(obj)
     return kind
+
+
+def _check_follow(obj: Mapping[str, Any]) -> None:
+    """What a follow record holds whatever the clock says: a term of at most 90 days, "the home's
+    owner, whoever it is" only for sandboxed agents and with no person named beside it. The
+    rules are the same for the host and the browser."""
+    if not obj["iat"] < obj["until"] <= obj["iat"] + TERM_MAX:
+        raise SignedObjectError("term", "until must be after iat and at most 90 days after it")
+    if obj["owner"] == "any" and (obj["sandboxed"] != "yes" or obj["persons"]):
+        raise _bad("the home's owner, whoever it is, is followed by sandboxed agents only, and names no person")
 
 
 def encode(obj: Mapping[str, Any]) -> bytes:
@@ -365,13 +354,11 @@ def parse(raw: bytes) -> tuple[str, dict[str, Any]]:
 
 
 def check_signed_times(obj: Mapping[str, Any], now: int, *, skew: int = SKEW_SEC) -> None:
-    """The times of an object that may reach a host late (an acceptance, `key-added`, `renewal`,
-    and above all `removal`, `withdrawal` and `key-removed`; ADR-024 points 4 and 8): `iat` no
-    later than now plus the skew, by the host's own clock. It does not refuse an `exp` in the
-    past: a removal that reaches a host that was offline for more than its life must still
-    apply, and an acceptance goes by the times it was signed, not by its arrival. What a late
-    object may still do (pending lives, the invitation's `exp`) is the host's rule for its
-    kind. The bounds of `exp` after `iat` are `check_object`'s."""
+    """The times of an object that may reach a host late (a `key-added` and above all a
+    `key-removed`; ADR-024 points 5 and 8): `iat` no later than now plus the skew, by the host's
+    own clock. It does not refuse an `exp` in the past: a key removal that reaches a host that
+    was offline for more than its life must still apply. What a late object may still do (a
+    waiting key's life) is the host's rule for its kind. The bounds of `exp` after `iat` are `check_object`'s."""
     if obj["iat"] > now + skew:
         raise SignedObjectError("iat-future", "signed in the future")
 
@@ -388,7 +375,7 @@ def check_window(obj: Mapping[str, Any], now: int, *, skew: int = SKEW_SEC) -> N
         raise SignedObjectError("life", "valid longer than this kind may be")
 
 
-# --- the code, its key and the owner-key's MAC -------------------------------------------
+# --- the code and the owner-key's MAC ----------------------------------------------------
 
 _BASE32 = re.compile(r"[A-Z2-7]+\Z")
 
@@ -400,29 +387,6 @@ def normalise_code(code: str, length: int) -> str:
     if len(text) != length or not _BASE32.match(text):
         raise SignedObjectError("code", f"{length} characters of A-Z and 2-7 are needed")
     return text
-
-
-def derive_code_key(code: str, salt: bytes) -> tuple[bytes, bytes]:
-    """(private seed, public key) of the **code key** of an invitation (ADR-024 point 4):
-    Argon2id over the code and the salt, 32 bytes, as the seed of an Ed25519 key. The host does
-    not need it (it checks the code key's signature against the public half in the invitation);
-    it is here for the vectors and the tests."""
-    text = normalise_code(code, CODE_LEN)
-    if len(salt) != SALT_LEN:
-        raise SignedObjectError("salt", f"{SALT_LEN} bytes are needed")
-    seed = Argon2id(salt=salt, length=32, iterations=ARGON2_ITERATIONS, lanes=ARGON2_LANES,
-                    memory_cost=ARGON2_MEMORY_KIB).derive(text.encode("ascii"))
-    key = ed25519.Ed25519PrivateKey.from_private_bytes(seed)
-    return seed, key.public_key().public_bytes(serialization.Encoding.Raw,
-                                               serialization.PublicFormat.Raw)
-
-
-def verify_ed25519(public: bytes, message: bytes, signature: bytes) -> None:
-    """The code key's signature over an acceptance's bytes (point 4.2)."""
-    try:
-        ed25519.Ed25519PublicKey.from_public_bytes(public).verify(signature, message)
-    except (InvalidSignature, ValueError):
-        raise SignedObjectError("signature", "the code key's signature does not verify") from None
 
 
 def owner_key_mac(code: str, message: bytes) -> bytes:

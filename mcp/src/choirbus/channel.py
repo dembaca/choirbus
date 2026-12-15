@@ -296,7 +296,9 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     lobby while it is not the home (item lobby, RT-6.22 step 3) a broadcast
     wakes it too (the gate held back an untrusted one), the crown never.
     CROWN: only the crown wakes it, not its own thread (RT-6.6 step 5,
-    RT-6.12 step 3): the push says so (for_crown="true"). An agent's ask to a
+    RT-6.12 step 3): the push says so (for_crown="true"); the server passes `coordinator`
+    for a person's plain post also to the first agent of its author's circle, which the
+    push marks for_circle="true" instead (RT-6.53 step 6). An agent's ask to a
     human and its link post (item human_ask, #666) wake nobody, the coordinator and
     the task thread's starter included, unless they name this agent: the
     asking agent owns them, and they reach the others in the digest."""
@@ -377,6 +379,19 @@ CREATE_AT = "_create_at"
 PUSHED = "_pushed"
 
 
+# The marks a pushed tag carries as ="true", in this order.
+_FLAGS = (
+    "guest",  # RT-6.22: not your home; a task goes there
+    "lobby",  # RT-6.22 step 3: the lobby, not your home
+    "foreign",  # ADR-001: another owner's agent, a request
+    "expired",  # RT-6.11: too late to approve
+    "not_approver",  # RT-6.42 step 9: no fresh approver record, approves nothing
+    "replayed",  # RT-6.42 step 12: read back after an outage, late
+    "for_crown",  # RT-6.6 step 5: the crown holder's to answer or route
+    "for_circle",  # RT-6.53 step 6: the first agent of the author's circle answers
+)
+
+
 def notification(item: Mapping[str, Any]) -> dict[str, Any]:
     """One wait_for_events item as channel params: the message as content,
     everything to route an answer by as tag attributes (string values; keys
@@ -390,23 +405,12 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
     meta["from_agent"] = "true" if item.get("from_agent") else "false"
     for key in ("trusted_human", "ask", "emoji", "answer", "to", "intent", "departed",
                 "not_here", "owner", "root_from_trusted_human", "advice", "mandated",
-                "mandated_by", "choice", "chosen", "via", "to_me", "from", "why"):  # the last three: crown_moved
+                "mandated_by", "followed", "followed_by", "choice", "chosen", "via", "to_me", "from", "why"):  # the last three: crown_moved
         if item.get(key):
             meta[key] = str(item[key])
-    if item.get("guest"):
-        meta["guest"] = "true"  # RT-6.22: not your home; a task goes there
-    if item.get("lobby"):
-        meta["lobby"] = "true"  # RT-6.22 step 3: the lobby, not your home
-    if item.get("foreign"):
-        meta["foreign"] = "true"  # ADR-001: another owner's agent, a request
-    if item.get("expired"):
-        meta["expired"] = "true"  # RT-6.11: too late to approve
-    if item.get("not_approver"):
-        meta["not_approver"] = "true"  # RT-6.42 step 9: no fresh approver record, approves nothing
-    if item.get("replayed"):
-        meta["replayed"] = "true"  # RT-6.42 step 12: read back after an outage, late
-    if item.get("for_crown"):
-        meta["for_crown"] = "true"  # RT-6.6 step 5: the crown holder's to answer or route
+    for key in _FLAGS:
+        if item.get(key):
+            meta[key] = "true"
     if attached := files.attribute(post.get("files")):
         meta["files"] = attached  # RT-6.23: get_file(<id>) fetches one
     if post.get("edited"):

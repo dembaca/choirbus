@@ -6,21 +6,26 @@ Handled means handed to the agent (wait_for_events, the channel push), gated
 (RT-6.16), or the bot's own. A channel without a line reads from the bot's
 creation: nothing older can be for this session.
 
-``read-<uid>.env`` in the private state directory, 0600, one line per channel:
-``<channel_id> <post_id> <create_at>``. Keyed on the bot, not the session, so
-the next server of the same bot (``claude --continue``, the workspace's next
-server, RT-6.10) goes on from it; it goes when the bot is unregistered, and
-with the host's state directory (RT-6.18).
+``read-<key>.env`` in the private state directory, 0600, one line per lane:
+``<lane> <post_id> <create_at>``. The key is the session's state key
+(session_file.state_key: its NATS name, else the bot id), which the next server of
+the session (``claude --continue``, the workspace's next server, RT-6.10) takes
+over (RT-6.2 step 9) and goes on from; it goes with the host's state directory
+(RT-6.18).
 
 A mark only moves forward, except for hold(): a post that reaches the inbox
 behind the mark (it was on its way while the bot posted) pulls it back, so it
 counts as pending until it is handed over.
 
-A home over NATS (RT-6.36) has two lanes, two marks: its Mattermost posts
-(people, asks, a BYE) under the channel id, its NATS posts under
-``<channel_id>:nats`` (lane()). Each post carries its own server's time, and
-the two clocks are never compared: a NATS post handled with a time ahead of
-Mattermost's never moves past a person's post that comes later.
+A home over NATS (RT-6.36) has two lanes, two marks (lane()): its NATS posts, the
+only ones a session is handed since 0.118.0 (ADR-032: no session has a Mattermost
+account), under ``<channel_id>:nats``, and under the bare channel id the lane of
+the Mattermost posts, which older versions moved: the bridge's copies and the
+people's posts there, which the port drops (RT-6.36 step 4), so unread.py passes
+that mark itself. Direct messages between agents have their own lane, ``@dm``
+(RT-6.36 step 7). Each post carries its own server's time, and the clocks of two
+lanes are never compared: a NATS post handled with a time ahead of Mattermost's
+never moves past a post of the other lane that comes later.
 """
 
 from __future__ import annotations

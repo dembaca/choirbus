@@ -43,12 +43,6 @@ var ErrNATSDown = errors.New("the bridge's NATS connection is down")
 // channel is that home is not known yet.
 var ErrHomeUnresolved = errors.New("a home's channel id is not resolved yet")
 
-// ErrRecordsMissing: the login service writes records (RT-6.38 step 1, #400),
-// and a qualified claimant has none that is fresh (not read yet, expired, an
-// outage of the login service), so nobody can tell who stands (neither one nor
-// none): the sessions' own view is unknown then too (NatsPort.crown_view).
-var ErrRecordsMissing = errors.New("a crown claimant's login record is missing or expired")
-
 // Candidate is one qualified claimant of a home's crown.
 type Candidate struct {
 	Name string // its NATS name
@@ -60,10 +54,9 @@ type Candidate struct {
 
 // Crown is one home's crown as the bridge's view has it: the candidates in the
 // RT-6.38 order, at most MaxCandidates, Truncated when more qualified. The
-// bridge does not pick the holder: the home's standing rule (lease.standing)
-// depends on the reading session's trust, so each session applies that rule to
-// the whole list itself (the owner's decision of 2026-11-29). No candidate:
-// nobody.
+// bridge does not pick the holder: each session takes the first candidate with
+// an owner (lease.holder_order, RT-6.53 step 5), the owner-less ones only where
+// none has an owner. No candidate: nobody.
 type Crown struct {
 	Home       string // the home's channel name, lower case
 	Candidates []Candidate
@@ -107,13 +100,14 @@ type CrownView struct {
 	ids    map[string]string    // home -> its resolved channel id
 	tried  map[string]time.Time // home -> when its lookup began (in flight) or last failed
 	logged map[string]bool      // home -> its failure was logged since the last success
-	// missing is, per home, the claimants without a fresh record last logged
-	// (ErrRecordsMissing): a log line only when that set changes.
+	// missing is, per home, the claimants passed over for want of a fresh
+	// record, last logged: a log line only when that set changes.
 	missing map[string]string
 }
 
-// noteMissing logs which claimants of home have no fresh record, once per
-// change of that set; names "" clears it.
+// noteMissing logs which claimants of home are passed over for want of a
+// fresh record (RT-6.53 step 1), once per change of that set; names ""
+// clears it.
 func (v *CrownView) noteMissing(home, names string) {
 	v.mu.Lock()
 	if v.missing == nil {
@@ -129,7 +123,7 @@ func (v *CrownView) noteMissing(home, names string) {
 	if log == nil {
 		log = slog.Default()
 	}
-	log.Warn("crown record: not known, a claimant has no fresh login record (RT-6.38)",
+	log.Warn("crown record: passed over for want of a fresh login record (RT-6.53)",
 		"home", home, "claimants", names)
 }
 
@@ -188,13 +182,52 @@ func (v *CrownView) resolve(ctx context.Context, home string) (string, bool) {
 	return "", false
 }
 
+// usable keeps the qualified claimants q of home that stand by the home-wide
+// rule (RT-6.53 step 1, as NatsPort.crown_view): a fresh login record whose
+// owner is set, is the one its presence subject names and is the home's owner
+// the record states for this home (ADR-030 part C: only the home owner's agents hold; no
+// stated owner, nobody holds; a record of a later login for another home, same name, says
+// nothing of this one). The others are left
+// out and block nobody; those without a fresh record (not read yet, expired,
+// an outage of the login service) are logged once per change. It runs over
+// every qualified claimant, also those a cut list leaves out. owner maps each
+// kept claimant to its owner anchor.
+func (v *CrownView) usable(home string, q []Claimant) ([]Claimant, map[string]string) {
+	kept, owner, unread := v.filter(home, q)
+	v.noteMissing(home, strings.Join(unread, ", "))
+	return kept, owner
+}
+
+// filter is usable without its log line: the kept claimants, their owners, and the names without
+// a fresh record (CrownView.Holder asks too and must not repeat the warning).
+func (v *CrownView) filter(home string, q []Claimant) (kept []Claimant, owner map[string]string, unread []string) {
+	owner = map[string]string{}
+	kept = q[:0:0]
+	for _, k := range q {
+		a, ok := v.Attest.Get(k.Name)
+		if !ok {
+			unread = append(unread, k.Name)
+			continue
+		}
+		info, _ := v.Presence.Get(k.Name)
+		if a.Owner == "" || a.Owner != OwnerAnchor(info.Owner) || a.Owner != a.HomeOwner ||
+			!a.HasHome || a.Home != home {
+			continue
+		}
+		owner[k.Name] = a.Owner
+		kept = append(kept, k)
+	}
+	return kept, owner, unread
+}
+
 // Of is the crown of the home whose Mattermost channel id is channelID; ok
 // false when it is no home of the bridge. ErrClaimsUnread before the claims,
-// the memberships and the attestations were read;
-// ErrRecordsMissing while a qualified claimant's
-// record is missing or expired; ErrNATSDown while the NATS connection is
-// down or not wired; ErrHomeUnresolved when no home matches and
-// a home's id is not resolved.
+// the memberships and the attestations were read; ErrNATSDown while the NATS
+// connection is down or not wired; ErrHomeUnresolved when no home matches and
+// a home's id is not resolved. A qualified claimant without a fresh login
+// record, or whose record names no owner or another owner than its presence,
+// is left out and blocks nobody (RT-6.53 step 1, ADR-030 point 1), as
+// NatsPort.crown_view passes it over.
 func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, error) {
 	unresolved := false
 	for _, home := range v.Homes.List() {
@@ -217,37 +250,7 @@ func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, erro
 		// The raw claim order, never the handover's taker: the record lists every
 		// candidate, and a reading session applies its own view to it (RT-6.38
 		// step 12).
-		q := v.Claims.Qualified(home, v.Presence, CrownWindow, v.Presence.CrownMember)
-		// As NatsPort.crown_view (#397, #400): a qualified
-		// claimant without a fresh record makes the crown not known, so a login
-		// service outage never lets the record name a holder the sessions do not
-		// see; one whose record names another owner than its presence subject
-		// does not stand at all, so it is left out. The check runs over every
-		// qualified claimant, also those a cut list leaves out.
-		owner := map[string]string{}
-		{
-			var unread []string
-			kept := q[:0:0]
-			for _, k := range q {
-				a, ok := v.Attest.Get(k.Name)
-				if !ok {
-					unread = append(unread, k.Name)
-					continue
-				}
-				info, _ := v.Presence.Get(k.Name)
-				if a.Owner != OwnerAnchor(info.Owner) {
-					continue
-				}
-				owner[k.Name] = a.Owner
-				kept = append(kept, k)
-			}
-			if len(unread) > 0 {
-				v.noteMissing(home, strings.Join(unread, ", "))
-				return Crown{}, false, ErrRecordsMissing
-			}
-			q = kept
-		}
-		v.noteMissing(home, "")
+		q, owner := v.usable(home, v.Claims.Qualified(home, v.Presence, CrownWindow, v.Presence.CrownMember))
 		c := Crown{Home: home}
 		if len(q) > MaxCandidates {
 			q, c.Truncated = q[:MaxCandidates], true
@@ -263,4 +266,49 @@ func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, erro
 		return Crown{}, false, ErrHomeUnresolved
 	}
 	return Crown{}, false, nil
+}
+
+// Holders names the holder of a home's crown: Claims by the claims alone, CrownView by the hosts'
+// rule as well (RT-6.53 step 1).
+type Holders interface {
+	Holder(channel string, p PresenceOf, window time.Duration, member func(channel, name string) bool) string
+	// Ready says what Holder reads was read to its end: before that it names nobody, which a caller
+	// must not take for "nobody holds" (a refusal, a 👑 taken away).
+	Ready() bool
+}
+
+// Ready says the claims and the login service's attestations were read (after a dropped
+// connection both count again only from their next caught-up point).
+func (v *CrownView) Ready() bool {
+	return v.Claims != nil && v.Claims.Read() && v.Attest != nil && v.Attest.Read()
+}
+
+// Holder is the home's crown holder by the same rule the hosts and the crown record use (RT-6.53
+// step 1, ADR-030 parts A and C): of the qualified claimants (as Claims.Holder counts them) those
+// `usable` keeps, the taker of a handover that counts, else the first. A handover counts only
+// while its releaser stood, as at the hosts (`_handover_of`: it is kept, or it left and its login
+// record still makes it stand, `_left_releaser`). A first claimant without a usable login record,
+// a foreign one, or one whose owner is not the home's, is passed over, so the 👑 shows on the real
+// holder and its header line and goal writes are accepted. "" for none, and while the claims or
+// the attestations are not read (Ready: fails closed, nothing is shown or written).
+func (v *CrownView) Holder(channel string, p PresenceOf, window time.Duration,
+	member func(channel, name string) bool) string {
+	if !v.Ready() {
+		return ""
+	}
+	q, _, _ := v.filter(channel, v.Claims.Qualified(channel, p, window, member))
+	name, _ := v.Claims.pick(channel, q, v.releaserStood(channel))
+	return name
+}
+
+// releaserStood says the releaser of channel's recorded handover stood when it released: its login
+// record is usable, whether it still claims or left (its bye, a stale presence). True where no
+// handover is recorded, since pick then has no handover to count.
+func (v *CrownView) releaserStood(channel string) bool {
+	from := v.Claims.releaser(channel)
+	if from == "" {
+		return true
+	}
+	kept, _, _ := v.filter(channel, []Claimant{{Name: from}})
+	return len(kept) == 1
 }

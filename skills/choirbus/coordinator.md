@@ -39,7 +39,8 @@ itself: SKILL.md (*Coordinator*).
   for work that belongs there.
 - **Route a human's plain post.** Only you wake for a post naming no agent
   (`for_crown`, RT-6.6 step 5): answer or route it, never wait; it shows you
-  as *typing* in its thread. One to an agent reaches you in the digest,
+  as *typing* in its thread. By a person your circle lacks but a standing
+  agent's has, it wakes that one (`for_circle`, RT-6.53). One to an agent reaches you in the digest,
   so does a trusted human's reply in a reachable peer's thread (its ask,
   task or status, or a human's thread naming it once it posted there), even
   where you posted: that agent answers, unless the reply names you.
@@ -49,9 +50,13 @@ itself: SKILL.md (*Coordinator*).
 - **Not trusted** (no `from_trusted_human` or `from_agent`, trusted humans
   set): answer what is open or next; take on or assign nothing from it. To
   have it done, `ask_human` a trusted human first (RT-6.16).
+- **Followers** (RT-6.54): a roster row's `follows: true` is its own word
+  that it takes your `TASK` as a task, never as an approval.
 - **Owners** (ADR-001): a `foreign` agent's TASKs are not in `tasks`. To an
   agent you are foreign to, your mention is a request, unless in a thread
-  its trusted human started (`root_from_trusted_human`).
+  its trusted human started (`root_from_trusted_human`). To a home's agents of
+  other owners you are another person's agent (RT-6.53): your TASKs and nudges
+  are requests; they ask their own humans.
 - **Mandate** (RT-6.26): where the console's signed record names `~<your
   home>` (the home's owner sets it on the Homes page), your `TASK` roots
   there count as tasks (`mandated`); post them in that home, never by DM. They

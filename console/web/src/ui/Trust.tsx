@@ -1,15 +1,15 @@
 import { useState } from "react"
 import { type AgentCard, type ConsoleApi, type HomesAnswer, type Operator } from "../api/types"
-import { inviteEnvelope, ownerKeyEnvelope, spaced, text } from "../trust/build"
+import { ownerKeyEnvelope, text } from "../trust/build"
 import { createKey } from "../trust/passkey"
-import { CLASSES } from "../trust/signedobj"
-import { CODE_TEXT, Field, failureText, loadKey, nowSec, saveKey, SENT_TEXT, Step, useNow, type StoredKey } from "./TrustParts"
-import { AcceptStep, KeysStep, LeaveStep, TrustPeople } from "./TrustPeople"
-import { HOME_NAME, namesOf } from "./Homes"
+import { Field, failureText, loadKey, nowSec, saveKey, SENT_TEXT, Step, useNow, type StoredKey } from "./TrustParts"
+import { KeysStep } from "./TrustKeys"
+import { LostKeyStep } from "./TrustLostKey"
+import { HOME_NAME } from "./Homes"
 export { failureText } from "./TrustParts"
 import "./Homes.css"
 
-/** The first release whose hosts read the carrier (#817 slice 4b): older hosts get no action. */
+/** The first release whose hosts read the carrier (#817, RT-6.52 step 10b): older hosts get no action. */
 export const TRUST_FROM = "0.120.0"
 
 /** `version` is at least `from` as x.y.z numbers; anything else (empty, a suffix) is not. */
@@ -24,14 +24,6 @@ export function versionAtLeast(version: string, from: string = TRUST_FROM): bool
 export function trustHomes(cards: AgentCard[] | undefined, homes: string[], person: string): { ready: string[]; old: string[] } {
   const ready = homes.filter((h) => cards?.some((c) => c.home === h && c.for === person && versionAtLeast(c.version)) === true)
   return { ready, old: homes.filter((h) => !ready.includes(h)) }
-}
-
-/** The actions are behind a flag until `choirbus-trust init` exists on hosts (0.120.0): `?trust=1` or
- * `localStorage["cb.trust"] = "1"`. Without it the Manage page shows none of them (review of #976). */
-export function trustOn(): boolean {
-  try {
-    return new URLSearchParams(location.search).get("trust") === "1" || localStorage.getItem("cb.trust") === "1"
-  } catch { return false }
 }
 
 export const INIT_TEXT = "Usable once choirbus-trust init exists on the host (release 0.120.0): it prints the host's name and a 16-character code."
@@ -52,7 +44,7 @@ function OwnerKeyStep({ api, homes, anchor }: { api: ConsoleApi; homes: string[]
       const key: StoredKey = reuse && have ? have : await createKey(location.hostname, anchor, label.trim() || "this browser")
       const raw = await ownerKeyEnvelope({ anchor, host: host.trim(), key, code, rp: location.hostname,
         origin: location.origin, now: nowSec() })
-      await api.trustSend({ home, side: "owner", envelope: text(raw) })
+      await api.trustSend({ home, envelope: text(raw) })
       if (!reuse) saveKey(anchor, key) // only after the send went out
       setState(SENT_TEXT)
     } catch (e: unknown) { setState(failureText(e)) }
@@ -74,74 +66,24 @@ function OwnerKeyStep({ api, homes, anchor }: { api: ConsoleApi; homes: string[]
         )}
         <button type="button" className="homes-primary" disabled={!ok} onClick={() => { void go() }}>{reuse ? "Sign and send" : "Make passkey and send"}</button>
       </div>
-      <p className="homes-note">One passkey can be pinned at every host: an invitation is judged only at hosts that pinned the key it was signed with.</p>
+      <p className="homes-note">One passkey can be pinned at every host of yours: what you sign later (another key, a lost key's removal) is judged only at hosts that pinned the key it was signed with.</p>
       {state && <p className="homes-note" role="status">{state}</p>}
     </Step>
   )
 }
 
-function InviteStep({ api, homes, anchor }: { api: ConsoleApi; homes: string[]; anchor: string }) {
-  const [home, setHome] = useState(homes[0] ?? "")
-  const [person, setPerson] = useState("")
-  const [days, setDays] = useState("30")
-  const [classes, setClasses] = useState<string[]>([...CLASSES])
-  const [state, setState] = useState<string | null>(null)
-  const [code, setCode] = useState<string | null>(null)
-  const [text_, setText] = useState("")
-  const key = loadKey(anchor)
-  const n = Number(days)
-  const ok = key !== null && person.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 90 && classes.length > 0
-  const go = async (): Promise<void> => {
-    if (key === null) return
-    setCode(null)
-    setState("Waiting for your passkey…")
-    try {
-      const made = await inviteEnvelope({ signer: anchor, signerKey: key.cred, person: namesOf(person)[0] ?? "",
-        agents: [], homes: [home], classes, days: n, now: nowSec(), rp: location.hostname })
-      await api.trustSend({ home, side: "owner", envelope: text(made.raw) })
-      setCode(made.code)
-      setText(text(made.raw))
-      setState(SENT_TEXT)
-    } catch (e: unknown) { setState(failureText(e)) }
-  }
-  return (
-    <Step title="People your agents trust: invite a person">
-      <div className="homes-create">
-        <Field label="Home"><select value={home} onChange={(e) => { setHome(e.target.value); setCode(null) }}>{homes.map((h) => <option key={h}>{h}</option>)}</select></Field>
-        <Field label="Person's anchor"><input type="text" value={person} onChange={(e) => { setPerson(e.target.value) }} /></Field>
-        <Field label="Days (1 to 90)"><input type="text" inputMode="numeric" value={days} onChange={(e) => { setDays(e.target.value) }} /></Field>
-        {CLASSES.map((c) => (
-          <label key={c} className="homes-create__check">
-            <input type="checkbox" checked={classes.includes(c)}
-              onChange={(e) => { setClasses(e.target.checked ? [...classes, c] : classes.filter((x) => x !== c)) }} />{c}
-          </label>
-        ))}
-        <button type="button" className="homes-primary" disabled={!ok} onClick={() => { void go() }}>Sign and send</button>
-      </div>
-      {key === null && <p className="homes-note">Pin your key at a host first (above): the invitation is signed with it.</p>}
-      {state && <p className="homes-note" role="status">{state}</p>}
-      {code && (
-        <>
-          <p className="homes-note">Hand the person this invitation text:</p>
-          <textarea readOnly rows={3} className="homes-wide" aria-label="Invitation text" value={text_} onFocus={(e) => { e.currentTarget.select() }} />
-          <p className="homes-note"><strong>{spaced(code)}</strong> — {CODE_TEXT}</p>
-        </>
-      )}
-    </Step>
-  )
-}
-
-/** Trusted people by invitation (ADR-024, RT-6.52): the owner's key and the invitation. */
-export function TrustPanel({ api, me, cards, homes, member = [] }: {
-  api: ConsoleApi; me: Operator; cards?: AgentCard[]; homes: string[]; member?: string[]
+/** A person's own key at the hosts of their agents (ADR-024, RT-6.52): the first key, another device, a
+ * lost one. `homes` are the homes the person owns or belongs to; an operator is offered those where an agent
+ * of their own runs a release that reads the carrier, a person outside the operators group (who sees no
+ * agent cards) all of them, and the bus refuses a home where no agent of theirs runs. */
+export function TrustPanel({ api, me, cards, homes }: {
+  api: ConsoleApi; me: Operator; cards?: AgentCard[]; homes: string[]
 }) {
   const now = useNow()
-  const { ready, old } = trustHomes(cards, homes, me.username)
+  const operator = me.operator !== false
+  const { ready, old } = operator ? trustHomes(cards, homes, me.username) : { ready: homes, old: [] }
   const stale = me.loginFreshUntil !== undefined && now >= me.loginFreshUntil
   const anchor = me.anchor ?? ""
-  // a person outside the operators group sees no agent cards, so owns no step here: what they can do is the
-  // member's side (accept, another key, leave), sent over the login service's send-only credential
-  const owner = me.operator !== false
   return (
     <>
       {stale && (
@@ -150,23 +92,23 @@ export function TrustPanel({ api, me, cards, homes, member = [] }: {
         </div>
       )}
       {anchor === "" && <p className="homes-note">Your login's anchor is not known yet: these actions wait for it.</p>}
-      {anchor !== "" && ready.length === 0 && owner
-        ? <p className="homes-note">No agent of yours runs {TRUST_FROM} or later yet: only hosts of that release read an owner's key or an invitation.</p>
-        : anchor !== "" && owner && <><OwnerKeyStep api={api} homes={ready} anchor={anchor} /><InviteStep api={api} homes={ready} anchor={anchor} /><TrustPeople api={api} homes={ready} anchor={anchor} /></>}
-      {anchor !== "" && <><KeysStep api={api} owned={ready} member={member.filter((h) => !homes.includes(h))} anchor={anchor} /><AcceptStep api={api} anchor={anchor} /><LeaveStep api={api} homes={member} anchor={anchor} /></>}
+      {anchor !== "" && ready.length === 0
+        ? <p className="homes-note">No agent of yours runs {TRUST_FROM} or later yet: only hosts of that release read your key.</p>
+        : anchor !== "" && <><OwnerKeyStep api={api} homes={ready} anchor={anchor} /><KeysStep api={api} homes={ready} anchor={anchor} /><LostKeyStep api={api} homes={ready} anchor={anchor} /></>}
+      {anchor !== "" && !operator && ready.length > 0 && <p className="homes-note">Choose a home in which an agent of yours runs {TRUST_FROM} or later: the bus refuses any other.</p>}
       {ready.length > 0 && old.length > 0 && <p className="homes-note">Not offered for {old.join(", ")}: no agent of yours there runs {TRUST_FROM} or later.</p>}
     </>
   )
 }
 
-/** "People your agents trust" in the Yours view (the canvas), behind the flag: an operator's own homes and
- * the homes they are a member of; a person outside the operators group only the member's side, and only
- * when they are a member somewhere (RT-6.52 steps 10a and 10c: the send-only credential). */
+/** "Your key at your agents' hosts" in the Yours view (the canvas): for the homes a person owns and those
+ * they belong to (their agents may run in either). Shown to everyone with such a home, also outside the
+ * operators group: the send then goes over the login service's send-only credential (RT-6.52 step 10a). */
 export function TrustSection({ api, me, cards, data }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null
 }) {
-  if (data === null || !trustOn()) return null
-  const member = (data.member ?? []).map((h) => h.name)
-  if (me.operator === false && member.length === 0) return null // nothing of theirs to send for
-  return <TrustPanel api={api} me={me} cards={cards} homes={me.operator === false ? [] : data.owned.map((h) => h.name)} member={member} />
+  if (data === null) return null
+  const homes = [...new Set([...data.owned.map((h) => h.name), ...(data.member ?? []).map((h) => h.name)])]
+  if (homes.length === 0) return null // nothing of theirs to send for
+  return <TrustPanel api={api} me={me} cards={cards} homes={homes} />
 }

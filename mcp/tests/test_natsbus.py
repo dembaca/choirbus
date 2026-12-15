@@ -296,14 +296,6 @@ def test_presence_states_its_bots_username() -> None:
     assert decode_presence_name(b"junk") == ""
 
 
-def test_a_bus_states_only_a_valid_username() -> None:
-    bus, _ = _unit_bus()
-    bus.link_bot(BOT, "agent-mac-ai-agent-716d72")
-    assert bus._bot_name == "agent-mac-ai-agent-716d72"
-    bus.link_bot(BOT, "Not A Name")
-    assert bus._bot == BOT and bus._bot_name == ""
-
-
 def test_link_tag_is_the_start_of_the_hash_part() -> None:
     name = "abcdefghijklmnopqrstuvwxy"  # 25 characters, no prefix (#274)
     assert link_tag(name) == "abcdefghijklmnop" and link_tag(VECTOR_NAME) == VECTOR_NAME[:16]
@@ -312,14 +304,11 @@ def test_link_tag_is_the_start_of_the_hash_part() -> None:
     assert link_tag("a" * 24) == "" and link_tag("a" * 25) == "a" * 16
 
 
-def test_a_bus_links_only_a_valid_bot() -> None:
+def test_a_bus_names_no_bot_in_its_presence() -> None:
+    """#902: no session has a Mattermost bot (ADR-032): nothing links one, the presence names none."""
     bus, _ = _unit_bus()
-    assert bus._bot == ""
-    for bad in ("", "short", BOT.upper(), BOT + "x"):
-        with pytest.raises(ValueError):
-            bus.link_bot(bad)
-    bus.link_bot(BOT)
-    assert bus._bot == BOT
+    assert bus._bot == "" and not hasattr(bus, "link_bot")
+    assert decode_presence_bot(bus._presence_body("online")) == ""
 
 
 # --- unit: JetStream metadata, gaps, crown, CONNECT --------------------------------------------
@@ -1196,7 +1185,7 @@ def _consumer_specs(agent: str, channels: list[str], since: dict[str, int]) -> l
         if since.get(ch):  # what the login service does with `since`
             c["deliver_policy"], c["opt_start_seq"] = "by_start_sequence", since[ch] + 1
         out.append(("BUS", c["durable_name"], c))
-        filters += [f"presence.crown.{ch}.*", f"presence.member.{ch}.*", f"presence.planb.{ch}.v1"]
+        filters += [f"presence.crown.{ch}.*", f"presence.member.{ch}.*"]
     filters.append(f"presence.directory.{agent}.v1")  # its channel record (RT-6.39 step 6)
     filters.append(f"presence.homestate.{agent}.v1")  # its closed homes (RT-6.50 step 8)
     # the DMs and, since plan B piece 10 (RT-6.13), a person's DM to this agent
@@ -1249,7 +1238,7 @@ class Rig:
         assert bus.name == self.names[who]
         await _login_service(self.admin, bus.name, channels, {})
         if bot:
-            bus.link_bot(bot)
+            bus._bot = bot  # an older host's presence that names its bot (no session links one since #902)
         await bus.start()
         self.buses.append(bus)
         return bus, events
@@ -2661,7 +2650,6 @@ def test_the_bus_reads_the_card_at_each_presence() -> None:
     """RT-6.37: the card's data is read for every presence, so a change shows with the next
     heartbeat; a failing source sends a presence without it."""
     bus, _ = _unit_bus()
-    bus.link_bot(BOT, "agent-mac-ai-agent-716d72")
     assert decode_presence_card(bus._presence_body("online")) == PresenceCard()
     state = {"asks": 0}
     bus.card_source = lambda: PresenceCard(harness="claude-code", task="t", asks=state["asks"])
@@ -2684,6 +2672,21 @@ def test_every_presence_states_that_the_bus_reads_its_dm_lane() -> None:
     assert body["dm_lane"] is True
     assert "dm" not in body  # the home's switch is off here: unchanged
     assert natsbus.decode_presence_dm_lane(bus._presence_body("bye")) is True
+
+
+def test_every_presence_states_the_follow_flags_its_source_gives() -> None:
+    """RT-6.54 step 8: `follows` and `pinned` as the port's source says them at each presence; a
+    failing source states neither, and the bus reads them back only from a fresh presence."""
+    bus, _ = _unit_bus()
+    assert natsbus.decode_presence_trust(bus._presence_body("online")) == (False, False)
+    bus.trust_source = lambda: (True, True)
+    assert natsbus.decode_presence_trust(bus._presence_body("online")) == (True, True)
+    bus.trust_source = lambda: (False, True)
+    assert natsbus.decode_presence_trust(bus._presence_body("away")) == (False, True)
+    bus.trust_source = lambda: 1 / 0  # type: ignore[assignment,return-value]
+    assert natsbus.decode_presence_trust(bus._presence_body("online")) == (False, False)
+    bus._trust_flags["peer"] = (True, True)
+    assert bus.follows_of("peer") is False   # no fresh presence of it
 
 
 def test_the_hello_carries_the_session_part_only_when_the_key_is_shared() -> None:
@@ -2916,95 +2919,16 @@ async def test_a_request_under_another_agent_s_name_is_refused(rig: Rig) -> None
     with pytest.raises(natsbus.NatsBusError, match="no permission"):
         await bus._publish(f"deliver.{bus.name}.req.0123456789abcdef", b"{}")  # noqa: SLF001
 
-def _planb_body(channel: str = "home", pieces: object = (1, 3), **extra: object) -> bytes:
-    return json.dumps({"v": 1, "channel": channel, "pieces": list(pieces), **extra}).encode()  # type: ignore[call-overload]
-
-
-async def _planb_rec(bus: NatsBus, ch: str, seq: int, t: float, body: bytes, cseq: int = 0) -> None:
-    reply = _presence_reply(bus, seq, cseq or bus._presence_cseq + 1, t)  # a delivery number that rises
-    await bus._on_presence_msg(FakeMsg(f"presence.planb.{ch}.v1", reply, body))
-
-
-async def test_a_plan_b_record_switches_its_pieces_on_for_a_granted_channel() -> None:
-    """RT-6.39 step 5: the record of a channel the bus has is read."""
+async def test_a_plan_b_record_is_read_by_nobody() -> None:
+    """RT-6.39 step 5, #1023: since 0.123.0 the host reads no plan B record (the login service
+    writes none since 0.122.0, and no agent's consumer delivers one): one that still comes
+    is dropped like any subject the bus does not know, and the replay still ends."""
     bus, _ = _unit_bus()
-    await _planb_rec(bus, "home", 1, T0, _planb_body())
-    assert bus.planb_held("home") == frozenset({1, 3})
-
-
-@pytest.mark.parametrize("body", [
-    _planb_body(pieces=(1, 16)), _planb_body(pieces=(0,)), _planb_body(pieces=(True,)),
-    _planb_body(pieces=(1, 1)), _planb_body("other"), _planb_body(extra=1),
-    json.dumps({"v": 2, "channel": "home", "pieces": [1]}).encode(), b"nope",
-])
-async def test_a_plan_b_record_that_does_not_decode_switches_nothing_on(body: bytes) -> None:
-    """RT-6.39 step 5: a malformed record gives an empty set."""
-    bus, _ = _unit_bus()
-    await _planb_rec(bus, "home", 1, T0 - 10, _planb_body())
-    await _planb_rec(bus, "home", 2, T0, body)
-    assert bus.planb_held("home") == frozenset()
-
-
-async def test_an_older_plan_b_record_does_not_override_a_newer_one() -> None:
-    """RT-6.39 step 5: the order is the server time, then the sequence."""
-    bus, _ = _unit_bus()
-    await _planb_rec(bus, "home", 5, T0, _planb_body(pieces=(2,)))
-    await _planb_rec(bus, "home", 4, T0 - 5, _planb_body(pieces=(7,)))
-    assert bus.planb_held("home") == frozenset({2})
-
-
-async def test_a_plan_b_record_reads_on_while_the_replay_runs() -> None:
-    """RT-6.39 step 5 (#244): after a consumer made anew the old record holds until the replay is complete."""
-    bus, _ = _unit_bus()
-    await _planb_rec(bus, "home", 5, T0, _planb_body())
-    assert bus.planb_held("home") == frozenset({1, 3})
-
-    def mid_replay(sseq: int, cseq: int, t: float) -> str:  # pending 2: not caught up
-        return f"$JS.ACK.PRESENCE.{bus.name}_presence.1.{sseq}.{cseq}.{int(t * 1e9)}.2"
-
-    await bus._on_presence_msg(FakeMsg("presence.planb.elsewhere.v1", mid_replay(6, 1, T0 + 1), b"{}"))
-    assert not bus.synced and bus.planb_held("home") == frozenset({1, 3})  # before the replay
-    await _planb_rec(bus, "home", 5, T0, _planb_body(), cseq=2)  # replay done, with the record
-    assert bus.synced and bus.planb_held("home") == frozenset({1, 3})
-    await bus._on_presence_msg(FakeMsg("presence.planb.elsewhere.v1", mid_replay(6, 1, T0 + 1), b"{}"))  # anew again
-    assert bus.planb_held("home") == frozenset({1, 3})
-    await _planb_rec(bus, "elsewhere", 6, T0 + 1, b"{}", cseq=2)  # replay done, no record of home
-    assert bus.planb_held("home") == frozenset()
-
-
-async def test_two_consumers_made_anew_in_a_row_keep_the_old_plan_b_records() -> None:
-    """RT-6.39 step 5 (#244): a second recreation before the replay is complete loses no channel."""
-    bus, _ = _unit_bus()
-    await _planb_rec(bus, "home", 5, T0, _planb_body())
-    await _planb_rec(bus, "elsewhere", 6, T0, _planb_body("elsewhere"), cseq=6)
-
-    def mid(sseq: int, cseq: int) -> str:
-        return f"$JS.ACK.PRESENCE.{bus.name}_presence.1.{sseq}.{cseq}.{int(T0 * 1e9)}.2"
-
-    await bus._on_presence_msg(FakeMsg("presence.planb.elsewhere.v1", mid(6, 1), _planb_body("elsewhere")))
-    await bus._on_presence_msg(FakeMsg("presence.planb.elsewhere.v1", mid(6, 1), _planb_body("elsewhere")))  # anew again
-    assert bus.planb_held("home") == frozenset({1, 3})  # home's record not replayed yet in either
-
-
-async def test_a_consumer_made_anew_forgets_the_plan_b_records() -> None:
-    """RT-6.39 step 5: the consumer delivers the last record per subject again."""
-    bus, _ = _unit_bus()
-    await _planb_rec(bus, "home", 5, T0, _planb_body())
-    await _planb_rec(bus, "elsewhere", 6, T0 + 1, b"{}", cseq=1)  # delivery number 1 again
-    assert bus.planb_held("home") == frozenset()
-
-
-def test_decode_planb_is_strict() -> None:
-    """RT-6.39 step 5: exactly v, channel and pieces."""
-    assert natsbus.decode_planb(_planb_body(pieces=()), "home") == frozenset()
-    assert natsbus.decode_planb(_planb_body(pieces=range(1, 14)), "home") == frozenset(range(1, 14))
-    assert natsbus.decode_planb(_planb_body(pieces=(1, 15)), "home") == frozenset({1, 15})
-    with pytest.raises(natsbus.MessageError):
-        natsbus.decode_planb(_planb_body(pieces=range(1, 17)), "home")
-    with pytest.raises(natsbus.MessageError):
-        natsbus.decode_planb(b'{"v":1,"channel":"home"}', "home")
-    with pytest.raises(natsbus.MessageError):
-        natsbus.decode_planb(b'{"v":1,"channel":"home","pieces":"1"}', "home")
+    body = json.dumps({"v": 1, "channel": "home", "pieces": [10]}).encode()
+    reply = _presence_reply(bus, 1, bus._presence_cseq + 1, T0)  # pending 0: the replay ends
+    await bus._on_presence_msg(FakeMsg("presence.planb.home.v1", reply, body))
+    assert bus.synced
+    assert not hasattr(bus, "planb_held") and not hasattr(natsbus, "decode_planb")
 
 
 def test_each_request_kind_gets_its_own_default_timeout() -> None:
@@ -3362,3 +3286,27 @@ def test_the_card_states_the_agents_project_bounded() -> None:
         assert card.project is None, bad
     assert decode_presence_card(b'{"v":1,"status":"online","project":"a/b"}').project == "a/b"
     assert decode_presence_card(b"not json").project is None
+
+
+async def test_a_published_membership_counts_before_its_echo_is_back() -> None:
+    """RT-6.6 step 6, #378: the connect-time crown tick runs before the presence consumer
+    returns the session's own membership, so on a first start `is_member` was false and the tick
+    claimed nothing. Once the announcement is published the bus records it locally; the echo
+    (later by the server's clock) replaces the record."""
+    bus, _ = _unit_bus()
+    bus._memberships = ["home", "g1"]
+    bus._server_now = T0
+
+    async def publish(subject: str, data: bytes) -> None:
+        if ".member.g1." in subject:
+            raise natsbus.NatsBusError("publish refused by the server: no permission for it")
+
+    bus._publish = publish  # type: ignore[method-assign]
+    assert not bus.is_member("home", bus.name)
+    await bus._announce_once()
+    assert bus.is_member("home", bus.name)
+    assert not bus.is_member("g1", bus.name)  # a refused announcement is no membership
+    await _member(bus, bus.name, "home", 3, T0 - 50)  # a replayed older echo pushes nothing back
+    assert bus._members["home"][bus.name] == (0, T0)
+    await _member(bus, bus.name, "home", 7, T0 + 5)  # the echo, later by the server's clock
+    assert bus._members["home"][bus.name] == (7, T0 + 5)

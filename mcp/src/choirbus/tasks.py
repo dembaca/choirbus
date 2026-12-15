@@ -11,10 +11,13 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Collection, Mapping, Sequence
+from types import MappingProxyType
 from typing import Any
 
 from . import a2a, asks, ids, session_file
 from .model import Mark, Post, Reaction, RosterEntry
+
+_NONE: Mapping[str, str] = MappingProxyType({})
 
 WINDOW_DAYS = 14
 DONE_KEEP_MS = 24 * 3600 * 1000
@@ -89,6 +92,7 @@ def build(
     untrusted: Collection[str] = (),
     coordinators: Collection[str] = (),
     mandated: Mapping[str, str] | None = None,
+    followed: Mapping[str, str] = _NONE,
 ) -> list[dict[str, Any]]:
     """The tasks of the work channel: top-level TASK / DELEGATE posts and
     their threads, newest change last. Only the task's own thread moves it:
@@ -97,7 +101,8 @@ def build(
     agent does not trust, RT-6.16) is no task. `coordinators`: usernames of
     the crown holder now (lease.roster), who may close any task; an agent's
     close written while it held the crown (props.a2a.crown) counts too.
-    `mandated`: root id -> the mandate post that covers it (RT-6.26 step 5)."""
+    `mandated`: root id -> the mandate post that covers it (RT-6.26 step 5). `followed`: root id
+    -> the follow record that covered it (RT-6.54 step 5)."""
     now_ms = now_ms or int(time.time() * 1000)
     order = _live(posts)
 
@@ -120,6 +125,7 @@ def build(
                 "status": "open", "spec": ", ".join(dict.fromkeys(refs).keys()) or None,
                 "pr": None, "branch": None, "updated": p.create_at,
                 "mandated": (mandated or {}).get(p.id),
+                "followed": followed.get(p.id),
                 "_candidates": [m for m in mentions(msg) if m != who(p)],
             }
     for p in order:
@@ -382,6 +388,15 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
         out.append({k: v for k, v in row.items() if v})
     _usage(out, usage or {}, owners or {})
     return out
+
+
+def mark_followers(rows: list[dict[str, Any]], followers: Collection[str]) -> list[dict[str, Any]]:
+    """`follows: true` in the roster rows of the agents whose host says it follows this home's
+    crown (RT-6.54 step 8); the caller passes them only to the crown's holder."""
+    for row in rows:
+        if row["agent"] in followers:
+            row["follows"] = True
+    return rows
 
 
 def _usage(rows: list[dict[str, Any]], usage: Mapping[str, Mapping[str, Any]],

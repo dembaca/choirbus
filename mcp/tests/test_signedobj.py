@@ -84,36 +84,6 @@ def test_the_vectors_cover_each_algorithm_and_the_refusals_the_review_named() ->
     assert any(c["why"] == "an RSA key below 2048 bits" and c["rule"] == "key" for c in VECTORS["assertions"])
 
 
-@pytest.mark.parametrize("case", VECTORS["code_key"], ids=lambda c: c["normalised"])
-def test_the_code_key_derivation_vector(case: dict[str, Any]) -> None:
-    assert case["argon2id"] == {"iterations": so.ARGON2_ITERATIONS, "memory_kib": so.ARGON2_MEMORY_KIB,
-                                "lanes": so.ARGON2_LANES, "length": 32}
-    assert so.normalise_code(case["code"], so.CODE_LEN) == case["normalised"]
-    seed, public = so.derive_code_key(case["code"], so.unb64u(case["salt"]))
-    assert (so.b64u(seed), so.b64u(public)) == (case["seed"], case["public"])
-
-
-def test_the_code_key_needs_the_whole_code_and_a_salt_of_its_length() -> None:
-    salt = bytes(16)
-    for bad in ("ABC", "A" * 25 + "1", "A" * 27, ""):
-        with pytest.raises(so.SignedObjectError):
-            so.derive_code_key(bad, salt)
-    with pytest.raises(so.SignedObjectError):
-        so.derive_code_key("A" * 26, bytes(15))
-    assert so.derive_code_key("a" * 26, salt) == so.derive_code_key("AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AA", salt)
-    assert so.derive_code_key("A" * 26, salt) != so.derive_code_key("A" * 26, bytes(range(16)))
-
-
-@pytest.mark.parametrize("case", VECTORS["ed25519"], ids=lambda c: c["why"])
-def test_code_key_signature_vectors(case: dict[str, Any]) -> None:
-    args = (so.unb64u(case["public"]), so.unb64u(case["message"]), so.unb64u(case["signature"]))
-    if case["accepted"]:
-        so.verify_ed25519(*args)
-    else:
-        with pytest.raises(so.SignedObjectError):
-            so.verify_ed25519(*args)
-
-
 @pytest.mark.parametrize("case", VECTORS["mac"], ids=lambda c: c["why"])
 def test_owner_key_mac_vectors(case: dict[str, Any]) -> None:
     args = (case["code"], so.unb64u(case["message"]), so.unb64u(case["mac"]))
@@ -129,8 +99,8 @@ def test_the_owner_key_code_is_sixteen_characters() -> None:
         so.owner_key_mac("A" * 26, b"x")
 
 
-def _withdrawal(**kw: Any) -> dict[str, Any]:
-    obj = next(json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "withdrawal")
+def _removal(**kw: Any) -> dict[str, Any]:
+    obj = next(json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "key-removed")
     obj.update(kw)
     return obj
 
@@ -148,7 +118,7 @@ NOW = 1_800_000_300
     ({"iat": NOW + 60, "exp": NOW + 60 + 7 * 24 * 3600}, None),
 ])
 def test_the_live_window_by_the_hosts_own_clock(kw: dict[str, Any], rule: str | None) -> None:
-    obj = _withdrawal(**kw)
+    obj = _removal(**kw)
     if rule is None:
         so.check_window(obj, NOW)
         return
@@ -158,9 +128,9 @@ def test_the_live_window_by_the_hosts_own_clock(kw: dict[str, Any], rule: str | 
 
 
 def test_a_late_removal_still_applies_by_its_signed_times() -> None:
-    """ADR-024 points 4 and 8: a removal that reaches a host offline for longer than its life,
-    or an acceptance that comes late, is not refused for being old; only the future is."""
-    for kind in ("removal", "withdrawal", "key-removed", "acceptance"):
+    """ADR-024 points 4 and 8: a key removal, or a key added, that reaches a host offline for longer
+    than its life is not refused for being old; only the future is."""
+    for kind in ("key-removed", "key-added"):
         obj = next(json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == kind)
         so.check_signed_times(obj, obj["exp"] + 90 * 24 * 3600)
         so.check_signed_times(obj, obj["iat"])
@@ -179,25 +149,32 @@ def test_the_owner_key_lives_ten_minutes_at_most() -> None:
 
 
 def test_an_object_of_another_kind_does_not_fit_a_kind_s_keys() -> None:
-    # an invitation's keys on a withdrawal, and a withdrawal's on an invitation, are both refused
-    inv = next(json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "invitation")
+    # a key removal's keys on a key-added, and a key-added's on a key removal, are both refused
+    added = next(json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "key-added")
     with pytest.raises(so.SignedObjectError):
-        so.encode(dict(inv, kind="withdrawal"))
+        so.encode(dict(added, kind="key-removed"))
     with pytest.raises(so.SignedObjectError):
-        so.encode(dict(_withdrawal(), kind="invitation"))
+        so.encode(dict(_removal(), kind="key-added"))
 
 
-def test_a_class_outside_adr_021_and_an_eight_key_pin_list_shape_are_refused() -> None:
-    inv = next(json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "invitation")
-    for bad in (dict(inv, classes=["root"]), dict(inv, classes=[]), dict(inv, classes=["host", "host"]),
-                dict(inv, agents=["a"] * 2), dict(inv, until="soon"), dict(inv, **{"class": "effect"})):
-        with pytest.raises(so.SignedObjectError):
-            so.encode(bad)
+_OLD_KIND_WHY = "no kind since 0.123.0"
+
+
+def test_the_five_kinds_that_left_with_0_123_0_are_refused_as_unknown() -> None:
+    cases = [c for c in VECTORS["bad_objects"] if c["why"].endswith(_OLD_KIND_WHY)]
+    assert {json.loads(c["raw"])["kind"] for c in cases} == {
+        "invitation", "acceptance", "renewal", "removal", "withdrawal"}
+    for c in cases:
+        with pytest.raises(so.SignedObjectError) as e:
+            so.parse(c["raw"].encode())
+        assert e.value.rule == "kind", c["why"]
+    # the person's own key (ADR-024) and the follow record (ADR-030, RT-6.54): nothing that invites
+    assert set(so.KINDS) == {"owner-key", "key-added", "key-removed", "follow"}
 
 
 def test_a_raw_number_is_not_read_as_a_boolean() -> None:
     with pytest.raises(so.SignedObjectError):
-        so.encode(_withdrawal(iat=True))
+        so.encode(_removal(iat=True))
 
 
 class _Flipping(Mapping[str, Any]):
@@ -224,7 +201,7 @@ class _Flipping(Mapping[str, Any]):
 def test_encode_reads_the_mapping_once() -> None:
     # `signer` is a valid name on its first read and another after: the bytes must carry the
     # value that was checked (the first), never a second read (the console's encode, #1008).
-    obj = _Flipping(_withdrawal())
+    obj = _Flipping(_removal())
     out = so.encode(obj)
     assert b'"signer":"hu:ann"' in out
     assert b"hu:eve" not in out

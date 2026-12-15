@@ -152,6 +152,65 @@ async def test_a_holder_that_yields_itself_is_told_why(w: World, told: list[dict
     assert [(e["to_me"], e["why"]) for e in told] == [(False, "idle")]
 
 
+def _cards(monkeypatch: pytest.MonkeyPatch, w: World, states: dict[str, str]) -> None:
+    """The presence cards' state words of the peers (`idle`, `working` …); others state none."""
+    monkeypatch.setattr(w.fake, "card_of", lambda n: natsbus.PresenceCard(state=states.get(n)), raising=False)
+
+
+async def test_an_idle_holder_keeps_the_crown_while_every_peer_is_idle(
+        w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 5, #1028: over NATS every live peer's presence is `online`, so the card's state
+    word tells an idle peer: a 💤 holder yields only to an awake one; with every peer 💤 it keeps
+    the crown (no move, no line), instead of handing it down the claim order."""
+    posts = _posts(monkeypatch, w.port)
+    await _three(w, {NAME_ME: 5, NAME_A: 6, NAME_B: 7})
+    await w.tick()
+    assert lease.crown_held(NAME_ME)
+    _cards(monkeypatch, w, {NAME_A: "idle", NAME_B: "idle"})
+    await lease.set_status(w.port, "idle")  # type: ignore[arg-type] — 💤: not reachable
+    claims = len(w.fake.claimed_homes)
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    await w.tick()
+    assert len(w.fake.claimed_homes) == claims and w.view().holder == NAME_ME  # type: ignore[union-attr]
+    assert told == [] and _moved(posts) == []
+    _cards(monkeypatch, w, {NAME_A: "idle", NAME_B: "working"})  # agent-b wakes: now it yields, once
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert len(w.fake.claimed_homes) == claims + 1
+
+
+async def test_an_idle_session_the_claims_pass_through_tells_no_move(
+        w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 5, #1028: a 💤 session that comes first in the claim order while a peer is awake
+    yields at the same beat; it posts no `moved` line and keeps the holder it saw last, so the
+    awake one tells the one move, from the old holder, why idle."""
+    posts = _posts(monkeypatch, w.port)
+    await _three(w, {NAME_A: 5, NAME_ME: 6, NAME_B: 7})
+    await w.tick()
+    assert w.view().holder == NAME_A  # type: ignore[union-attr]
+    _cards(monkeypatch, w, {NAME_A: "idle", NAME_B: "working"})
+    await lease.set_status(w.port, "idle")  # type: ignore[arg-type]
+    claims = len(w.fake.claimed_homes)
+    w.fake.claims[HOME][NAME_A] = (20, w.fake.server_now)  # agent-a yielded: this one comes first
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert len(w.fake.claimed_homes) == claims + 1  # it yields at once
+    assert _moved(posts) == [] and [e for e in told if e["to_me"]] == []
+    assert crownmove.came_from() is None
+
+
+async def test_a_peer_that_yielded_while_idle_is_left_why_idle(
+        w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point 2, #1028: over NATS the old holder's row is reachable (its presence is `online`); its
+    card's 💤 `idle` makes the why idle, not the claim order."""
+    posts = _posts(monkeypatch, w.port)
+    await _two(w, me_first=False)
+    await w.tick()
+    _cards(monkeypatch, w, {NAME_A: "idle"})
+    w.fake.claims[HOME][NAME_A] = (50, w.fake.server_now)  # agent-a's self-yield
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert [p["message"] for p in _moved(posts)] == [f"{CROWN} moved from {NAME_A} to {NAME_ME}: idle"]
+    assert [(e["to_me"], e["why"]) for e in told] == [(True, "idle")]
+
+
 async def test_a_release_or_a_step_aside_is_no_move(w: World, told: list[dict[str, Any]],
                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     """Point 2: the agent's own release (and a step aside for a handover) is told by its answer."""
@@ -432,3 +491,81 @@ async def test_a_handover_taker_that_holds_is_the_holder_seen_last(monkeypatch: 
     await lease._nats_moves(None, "u" * 26, lease.CrownView(me=NAME_ME, holder=NAME_ME))  # type: ignore[arg-type]
     assert [old.key for _, _, old, _, _ in _to_tell] == [NAME_B]
     assert crownmove.came_from().key == NAME_B  # type: ignore[union-attr]
+
+
+async def test_the_awake_session_tells_one_move_from_the_holder_before_the_idle_ones(
+        w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1028, as the awake session sees it over beats: agent-b holds, goes 💤 and yields; agent-a,
+    💤 too, holds for a beat and yields; this one, awake, gains it. Agent-a is no holder to
+    remember (it was not awake while this one was), so the one line names agent-b, why idle."""
+    posts = _posts(monkeypatch, w.port)
+    await _three(w, {NAME_B: 5, NAME_A: 6, NAME_ME: 7})
+    await lease.set_status(w.port, "working")  # type: ignore[arg-type]
+    await w.tick()
+    assert w.view().holder == NAME_B  # type: ignore[union-attr]
+    _cards(monkeypatch, w, {NAME_A: "idle", NAME_B: "idle"})
+    w.fake.claims[HOME][NAME_B] = (20, w.fake.server_now)  # agent-b's self-yield
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert w.view().holder == NAME_A and told == [] and posts == []  # type: ignore[union-attr]
+    w.fake.claims[HOME][NAME_A] = (21, w.fake.server_now)  # agent-a's, at its next beat
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert [p["message"] for p in _moved(posts)] == [f"{CROWN} moved from {NAME_B} to {NAME_ME}: idle"]
+    assert [(e["to_me"], e["from"]) for e in told] == [(True, NAME_B)]
+
+
+async def test_the_old_holder_is_told_the_move_to_the_awake_one_not_to_the_idle_one_between(
+        w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1028, as the old holder sees it: 💤, it yields; agent-a, 💤, holds for a beat before agent-b,
+    awake, gains it. Its event names agent-b, the agent that holds, once."""
+    await _three(w, {NAME_ME: 5, NAME_A: 6, NAME_B: 7})
+    await w.tick()
+    assert lease.crown_held(NAME_ME)
+    _cards(monkeypatch, w, {NAME_A: "idle", NAME_B: "working"})
+    await lease.set_status(w.port, "idle")  # type: ignore[arg-type]
+    await lease.nats_beat(w.port)  # type: ignore[arg-type] — it yields
+    w.fake.claims[HOME][NAME_ME] = (20, w.fake.server_now)
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert w.view().holder == NAME_A and told == []  # type: ignore[union-attr]
+    w.fake.claims[HOME][NAME_A] = (21, w.fake.server_now)  # agent-a yields too
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert [(e["to_me"], e["from"], e["to"]) for e in told] == [(False, NAME_ME, NAME_B)]
+
+
+async def test_a_silent_holder_in_its_grace_is_remembered_so_the_lines_agree(
+        w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1037: a silent holder keeps the crown one crown lease (#64), so it is no holder the claims
+    only pass through, unlike a 💤 idle one: the awake session remembers it, and its line names it,
+    as the silent one's own line did."""
+    posts = _posts(monkeypatch, w.port)
+    await _three(w, {NAME_B: 5, NAME_A: 6, NAME_ME: 7})
+    await lease.set_status(w.port, "working")  # type: ignore[arg-type]
+    await w.tick()
+    assert w.view().holder == NAME_B  # type: ignore[union-attr]
+    silent = natsbus.PresenceCard(state="working", silent=int(time.time()) - 60)
+    monkeypatch.setattr(w.fake, "card_of", lambda n: silent if n == NAME_A else natsbus.PresenceCard(),
+                        raising=False)
+    w.fake.claims[HOME][NAME_B] = (20, w.fake.server_now)  # agent-b yields to agent-a, silent
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert w.view().holder == NAME_A and posts == []  # type: ignore[union-attr]
+    w.fake.claims[HOME][NAME_A] = (21, w.fake.server_now)  # its grace over, agent-a yields
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert [p["message"] for p in _moved(posts)] == [f"{CROWN} moved from {NAME_A} to {NAME_ME}: silent"]
+
+
+async def test_a_non_holder_reads_the_roster_only_when_the_holder_changed(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1037: at each crown beat a session that does not hold reads no roster while the holder it
+    saw last still holds; a new holder is read once."""
+    await _two(w, me_first=False)
+    await w.tick()
+    reads: list[int] = []
+    kept = lease._rows
+
+    async def rows(*a: Any, **k: Any) -> Any:
+        reads.append(1)
+        return await kept(*a, **k)
+
+    monkeypatch.setattr(lease, "_rows", rows)
+    for _ in range(3):
+        await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert reads == []

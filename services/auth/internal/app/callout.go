@@ -640,7 +640,10 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		acfg := admin.Config{AdminGroup: s.DirectoryAdminGroup, MemberGroup: s.MemberGroup, Log: log,
 			HomesPerPerson: s.HomesPerPerson, HomesRetiredTerm: s.HomesRetiredTerm,
 			HomesBridges: s.HomesBridges,
-			Rooms:        mgr} // mgr is never nil here, so no typed nil in the interface
+			Rooms:        mgr, // mgr is never nil here, so no typed nil in the interface
+			// RT-6.54 step 8: what a person's own agents say about the follow, for her list
+			Presence: callout.PresenceFlags{Reads: callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream},
+				Presence: s.Callout.Subjects.Presence}}
 		withPerson(&acfg, pv, s.Callout.Console.ClientID, svc.EnrolMember)
 		h, err := newAdmin(acfg, s, v, dir)
 		if err != nil {

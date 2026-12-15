@@ -1,0 +1,261 @@
+import { useState } from "react"
+import type { ConsoleApi, MemberHome, MyAgent, Operator } from "../api/types"
+import { followEnvelope } from "../trust/build"
+import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
+import { Chip } from "./Homes"
+import { Field, failureText, loadKey, nowSec, sender } from "./TrustParts"
+
+/** What a person chose for one home of another person (ADR-030 point 3, RT-6.54): whether their agents
+ * there follow its crown, and under which conditions. */
+export interface FollowChoice {
+  on: boolean
+  /** `owner`: the home's owner now, by anchor; `any`: the home's owner, whoever it is (sandboxed only). */
+  whose: "owner" | "any"
+  sandboxed: boolean
+  repo: string
+  hosts: string
+}
+export const FOLLOW_DEFAULT: FollowChoice = { on: false, whose: "owner", sandboxed: true, repo: "", hosts: "" }
+
+/** What this browser last sent for a home, kept per anchor: the page cannot read a host, so the row says
+ * what was signed here and until when, never what a host holds. `owner` is the anchor the record named. */
+export interface SavedFollow extends FollowChoice {
+  until: number; owner: string
+  /** The owner anchor for which the person said "Leave it" to the notice that the follow ended. */
+  left?: string
+}
+
+/** The home's owner is no longer the person the record this browser signed names, so no host follows there
+ * any more (RT-6.54 step 4): true until the person follows the new owner or says "Leave it" for that owner.
+ * "The home's owner, whoever it is" follows the home and never ends this way. */
+export function followEnded(s: SavedFollow | undefined, ownerAnchor: string | undefined, now: number): boolean {
+  return s !== undefined && s.on && s.whose === "owner" && now < s.until && ownerAnchor !== undefined
+    && s.owner !== ownerAnchor && s.left !== ownerAnchor
+}
+const KEY = (anchor: string): string => `cb.trust.follow.${anchor}`
+const isSaved = (v: unknown): v is SavedFollow => {
+  const s = v as Partial<SavedFollow> | null
+  return typeof s?.on === "boolean" && (s.whose === "owner" || s.whose === "any") && typeof s.sandboxed === "boolean"
+    && typeof s.repo === "string" && typeof s.hosts === "string" && typeof s.until === "number" && typeof s.owner === "string"
+    && (s.left === undefined || typeof s.left === "string")
+}
+export function loadFollows(anchor: string): Record<string, SavedFollow> {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY(anchor)) ?? "{}") as unknown
+    if (v === null || typeof v !== "object" || Array.isArray(v)) return {}
+    return Object.fromEntries(Object.entries(v).filter((e): e is [string, SavedFollow] => isSaved(e[1])))
+  } catch { return {} }
+}
+export function saveFollow(anchor: string, home: string, s: SavedFollow): void {
+  try { localStorage.setItem(KEY(anchor), JSON.stringify({ ...loadFollows(anchor), [home]: s })) } catch { /* private mode */ }
+}
+
+/** Host names as typed, split at commas and blanks, lower case, each once. */
+export function hostsOf(text: string): string[] {
+  return [...new Set(text.toLowerCase().split(/[\s,]+/).filter((h) => h !== ""))]
+}
+
+/** The repo pattern as typed, in the record's form: lower case, no blanks around it. */
+export const repoOf = (text: string): string => text.trim().toLowerCase()
+
+/** Why the choice cannot be signed, or null: the rules the record itself has (`signedobj`), said before a gesture. */
+export function followProblem(c: FollowChoice, ownerAnchor: string | undefined): string | null {
+  if (!c.on) return null // the end of a follow names nobody and has no condition
+  if (c.whose === "any" && !c.sandboxed) return "Following the home's owner, whoever it is, needs \"Sandboxed only\"."
+  if (c.whose === "owner" && !ownerAnchor) return "The owner's anchor is not known here (the owner has not logged in over the bus yet, or the login service is older than 0.123.0): choose the home's owner, whoever it is, or wait."
+  if (repoOf(c.repo).length > FOLLOW_REPO_MAX) return `The repo pattern is longer than ${FOLLOW_REPO_MAX} characters.`
+  if (!/^[a-z0-9._~/*-]*$/.test(repoOf(c.repo))) return "The repo pattern takes letters, digits and . _ ~ / - with * for any run of them, as in github.com/acme/*."
+  if (hostsOf(c.hosts).length > FOLLOW_MAX) return `At most ${FOLLOW_MAX} hosts.`
+  if (hostsOf(c.hosts).some((x) => x.length > 128)) return "A host name has at most 128 characters."
+  return null
+}
+
+/** One line for a row: what this browser signed for the home, as of `now` (seconds). */
+export function followText(s: SavedFollow | undefined, ownerAnchor: string | undefined, now: number): string {
+  if (s === undefined || !s.on) return "requests only"
+  if (now >= s.until) return "requests only (the follow you signed here ran out)"
+  // an owner change (ADR-023's handover, an administrator's new owner) ends a follow that names a person
+  if (s.whose === "owner" && ownerAnchor !== undefined && s.owner !== ownerAnchor) return "requests only (the home has another owner than the one you follow)"
+  return `followed until ${new Date(s.until * 1000).toISOString().slice(0, 10)}`
+}
+
+export const FOLLOW_NOTE = "Counts only on hosts where your key is pinned (choirbus-trust init), and each host checks the record itself: "
+  + "this page shows what you signed in this browser, not what a host holds. A followed crown gives your agents tasks in your name, never an approval. "
+  + "A record lasts 90 days: save again to renew it."
+export const REPO_NOTE = "The repo pattern is compared with the whole git remote as host/path (github.com/acme/* for every repo of acme, github.com/acme/app for one); * stands for any run of characters. A filter, not a boundary: an agent can change its git remote. \"Sandboxed only\" and the hosts are what your host's own server states."
+
+/** The button's word: with the switch off, saving signs the record that ends the follow, and says so. */
+export const saveLabel = (c: FollowChoice): string => c.on ? "Save with passkey" : "End the follow with passkey"
+
+/** Builds the record for `choice`, has the passkey sign it, sends it to the home's trust subject and only then
+ * keeps what was signed in this browser; a cancelled gesture or a refused send keeps nothing. The person
+ * followed is named by `owner_anchor` exactly as the login service gave it: the hosts compare it as it is. */
+export async function signFollow(i: {
+  api: ConsoleApi; anchor: string; signerKey: string; home: MemberHome; choice: FollowChoice; now: number; rp: string
+}): Promise<SavedFollow> {
+  const c = i.choice, until = i.now + TERM_MAX, owner = i.home.owner_anchor ?? ""
+  await sender(i.api)(i.home.name, await followEnvelope({
+    signer: i.anchor, signerKey: i.signerKey, home: i.home.name, now: i.now, until, rp: i.rp,
+    persons: c.on && c.whose === "owner" ? [owner] : [], anyOwner: c.on && c.whose === "any",
+    sandboxed: c.on && c.sandboxed, repo: c.on ? repoOf(c.repo) : "", hosts: c.on ? hostsOf(c.hosts) : [],
+  }))
+  const s: SavedFollow = { ...c, until, owner }
+  saveFollow(i.anchor, i.home.name, s)
+  return s
+}
+
+function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
+  api: ConsoleApi; anchor: string; home: MemberHome; ownerName: string; saved: SavedFollow | undefined
+  onSaved: (s: SavedFollow) => void
+}) {
+  const [c, setC] = useState<FollowChoice>(saved ?? FOLLOW_DEFAULT)
+  const [state, setState] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const set = (patch: Partial<FollowChoice>): void => { setC((was) => ({ ...was, ...patch })) }
+  const signerKey = loadKey(anchor)?.cred ?? null
+  const problem = followProblem(c, home.owner_anchor)
+  const h = home.name
+  const save = async (): Promise<void> => {
+    if (signerKey === null || problem !== null || busy) return
+    setBusy(true) // one gesture at a time: a second click starts no second passkey request
+    setState("Waiting for your passkey…")
+    try {
+      onSaved(await signFollow({ api, anchor, signerKey, home, choice: c, now: nowSec(), rp: location.hostname }))
+      setState(c.on ? "Sent. Your hosts with your pinned key follow from their next look; bus_info on a host says whether it counts there."
+        : "Sent. Your hosts take the crown's tasks as requests again.")
+    } catch (e: unknown) { setState(failureText(e)) }
+    setBusy(false)
+  }
+  return (
+    <div className="home-row__edit">
+      <label className="homes-create__check">
+        <input type="checkbox" role="switch" aria-label={`Follow the crown of ${h}`} checked={c.on} onChange={(e) => { set({ on: e.target.checked }) }} />
+        Follow the crown: its tasks are tasks for my agents here, in my name
+      </label>
+      {c.on && (
+        <fieldset className="homes-follow">
+          <legend>Conditions</legend>
+          <div className="homes-create">
+            <Field label="Whose crown">
+              <select aria-label={`Whose crown in ${h}`} value={c.whose} onChange={(e) => { set({ whose: e.target.value === "any" ? "any" : "owner" }) }}>
+                <option value="owner">{ownerName} (the owner now)</option>
+                <option value="any">Home owner (whoever it is)</option>
+              </select>
+            </Field>
+            <label className="homes-create__check">
+              <input type="checkbox" aria-label={`Sandboxed agents only in ${h}`} checked={c.sandboxed} onChange={(e) => { set({ sandboxed: e.target.checked }) }} />Sandboxed only
+            </label>
+            <Field label="Repo (pattern on the git remote, optional)">
+              <input type="text" maxLength={FOLLOW_REPO_MAX} aria-label={`Repo pattern for ${h}`} placeholder="github.com/acme/*" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
+            </Field>
+            <Field label="Hosts (names, optional: all)">
+              <input type="text" aria-label={`Hosts for ${h}`} placeholder="all hosts" value={c.hosts} onChange={(e) => { set({ hosts: e.target.value }) }} />
+            </Field>
+          </div>
+          <p className="homes-note">{REPO_NOTE}</p>
+        </fieldset>
+      )}
+      <div className="homes-create">
+        <button type="button" className="homes-primary" disabled={signerKey === null || problem !== null || busy}
+          aria-label={c.on ? `Save the follow of ${h} with your passkey` : `End the follow of ${h} with your passkey`}
+          onClick={() => { void save() }}>{saveLabel(c)}</button>
+      </div>
+      {problem !== null && <p className="homes-note" role="alert">{problem}</p>}
+      {signerKey === null && <p className="homes-note">No key of yours is known in this browser: pin one under "Your key at a host", or use the browser where you pinned it.</p>}
+      {state && <p className="homes-note" role="status">{state}</p>}
+    </div>
+  )
+}
+
+/** "Homes of other people" on the Manage page (#927, ADR-030 point 3, RT-6.54): the homes the person belongs
+ * to without owning them, read-only (name, owner, state), and for each whether their own agents there follow
+ * its crown. The switch and its conditions make a `follow` record, signed by the person's passkey and sent to
+ * the home's trust subject under their own login; without `api` and `me` (or an anchor) the rows are the list only. */
+/** What the person's own agents in a home state in their presence (RT-6.54 step 8), as the login
+ * service's list of her agents gives it: of those whose presence is known, how many say their
+ * host holds her pinned key and how many follow the home's crown now. Null where no agent of
+ * hers in the home states anything (none signed in, or an older login service). Their own word,
+ * for her only: a label, never a proof. */
+export function agentsText(agents: readonly MyAgent[] | null | undefined, home: string): string | null {
+  const known = (agents ?? []).filter((a) => a.home === home && a.pinned !== undefined && a.follows !== undefined)
+  if (known.length === 0) return null
+  const n = known.length
+  const of = (k: number): string => `${k} of ${n}`
+  return `Your agents here now: ${of(known.filter((a) => a.pinned).length)} on a host with your key pinned, `
+    + `${of(known.filter((a) => a.follows).length)} following the crown.`
+}
+
+export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open }: {
+  member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
+  /** Her own agents signed in now (`GET /v1/my-agents`), for each home's count. */
+  agents?: readonly MyAgent[] | null
+  /** The home whose form is open from the start (RT-6.54 step 9: "Yes, and follow here"). */
+  open?: string
+}) {
+  // keyed by the anchor: it arrives after the first paint (`/v1/me`) and again on a reconnect, and rows read
+  // before it would show "requests only" with the switch off, one click from signing an end by mistake
+  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} />
+}
+
+function OtherHomesOf({ member, names, api, me, now, agents, first }: {
+  member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
+  agents?: readonly MyAgent[] | null; first?: string
+}) {
+  const anchor = me?.anchor ?? ""
+  const [open, setOpen] = useState<string | null>(first ?? null)
+  const [saved, setSaved] = useState<Record<string, SavedFollow>>(() => anchor === "" ? {} : loadFollows(anchor))
+  if (member.length === 0) return null
+  const can = api !== undefined && anchor !== ""
+  const sec = Math.floor(now / 1000)
+  const ended = can ? member.filter((m) => followEnded(saved[m.name], m.owner_anchor, sec)) : []
+  const leave = (m: MemberHome): void => {
+    const was = saved[m.name]
+    if (was === undefined || m.owner_anchor === undefined) return
+    const s = { ...was, left: m.owner_anchor }
+    saveFollow(anchor, m.name, s)
+    setSaved((all) => ({ ...all, [m.name]: s }))
+  }
+  return (
+    <section className="homes-card" aria-label="Homes of other people">
+      <div className="homes-card__head">
+        <div className="homes-card__title"><h2>Homes of other people</h2></div>
+      </div>
+      {ended.map((m) => {
+        const owner = names[m.owner] ?? "the new owner"
+        return (
+          <div key={m.name} className="notice" role="alert" aria-label={`No longer followed: ${m.name}`}>
+            <span>Your agents in {m.name} no longer follow its crown: the home has another owner than the one you chose to follow. Its tasks are requests again.</span>
+            <button type="button" aria-label={`Also follow ${owner} in ${m.name}`} onClick={() => { setOpen(m.name) }}>Also follow {owner}</button>
+            <button type="button" aria-label={`Leave ${m.name} as it is`} onClick={() => { leave(m) }}>Leave it</button>
+          </div>
+        )
+      })}
+      {can && <p className="homes-note homes-card__note">{FOLLOW_NOTE}</p>}
+      <ul className="homes-list">
+        {member.map((m) => {
+          const owner = names[m.owner] ?? "unknown"
+          const stated = can ? agentsText(agents, m.name) : null
+          return (
+            <li key={m.name} className={`home-row${open === m.name ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
+              <div className="home-row__main">
+                <span className="homes-row__name">{m.name}</span>
+                <span className="homes-row__meta">
+                  <span className="homes-note">owner {owner}</span>
+                  {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
+                  {can && <span className="homes-note">{followText(saved[m.name], m.owner_anchor, sec)}</span>}
+                  {can && <button type="button" aria-expanded={open === m.name} aria-label={`Follow settings of ${m.name}`}
+                    onClick={() => { setOpen(open === m.name ? null : m.name) }}>Crown</button>}
+                </span>
+              </div>
+              {stated !== null && <p className="homes-note homes-follow__agents">{stated}</p>}
+              {can && open === m.name && (
+                <FollowForm api={api} anchor={anchor} home={m} ownerName={owner} saved={saved[m.name]}
+                  onSaved={(s) => { setSaved((was) => ({ ...was, [m.name]: s })) }} />
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}

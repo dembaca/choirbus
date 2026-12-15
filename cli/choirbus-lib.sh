@@ -784,28 +784,11 @@ cb_bus_keyless() {
   [[ -n "${CB_BUS_MCP_ENDPOINT:-}" ]]
 }
 
-# This session's bot id without asking anyone: CB_MM_BOT_USER_ID from the
-# environment, else the one the MCP server put into its endpoint file. For the
-# local steps that must not wait on the server (the prompt hook stopping the
-# listener and clearing the turn state, RT-6.17 error handling). Exports it.
-cb_bus_uid() {
-  local uid="${CB_MM_BOT_USER_ID:-}" f
-  if ! [[ "$uid" =~ ^[a-z0-9]{26}$ ]]; then
-    f="$(cb_bus_file)" || return 1
-    uid="$(cb_kv "$f" CB_MM_BOT_USER_ID MM_BOT_USER_ID)"
-    [[ "$uid" =~ ^[a-z0-9]{26}$ ]] || return 1
-  fi
-  cb_env_set CB_MM_BOT_USER_ID MM_BOT_USER_ID "$uid"
-}
-
-# Who this session's bot is, from the hook API: exports CB_MM_BOT_USER_ID and
-# CB_MM_BOT_USERNAME (the per-bot state files key on them), sets cb_bus_me_id (the
-# session's own id: the bot id, or the NATS name of a session without a bot),
-# CB_BUS_PROJECT (1 in a project channel), CB_CROWN_UNTIL (epoch, 0 without the
-# crown) and CB_BUS_CHANNEL (1 once the agent confirmed the channel check,
-# RT-6.12). A session without a Mattermost bot (plan B piece 14c-2b) answers
-# with its NATS name: a state key (cb_state_key_re), never exported as
-# CB_MM_BOT_USER_ID, which cb_bus_uid and the status line take for a bot id.
+# Who this session is, from the hook API: exports CB_MM_BOT_USERNAME (the name the status
+# line shows), sets cb_bus_me_id (the session's own id: its NATS name, since no session holds
+# a Mattermost bot, ADR-032), CB_BUS_PROJECT (1 in a project channel), CB_CROWN_UNTIL (epoch,
+# 0 without the crown) and CB_BUS_CHANNEL (1 once the agent confirmed the channel check,
+# RT-6.12). The id is a state key (cb_state_key_re).
 # Fails without jq or a bus session: the hook then exits 0 and stays quiet (RT-6.4).
 # shellcheck disable=SC2034  # cb_bus_me_id, CB_BUS_PROJECT, CB_CROWN_UNTIL are read by the callers
 cb_bus_me() {
@@ -817,13 +800,11 @@ cb_bus_me() {
     (if .channel then 1 else 0 end)' <<<"$CB_BUS_BODY" 2>/dev/null)
   [[ "${uid:-}" =~ $cb_state_key_re ]] || return 1
   cb_bus_me_id="$uid"
-  [[ "$uid" =~ ^[a-z0-9]{26}$ ]] && cb_env_set CB_MM_BOT_USER_ID MM_BOT_USER_ID "$uid"
   cb_env_set CB_MM_BOT_USERNAME MM_BOT_USERNAME "${name:-}"
-  # The kept state's key when it is not the bot id (RT-6.2 step 9): for cb_state_key. A
-  # variable of this process only, never one inherited from the environment. Without a
-  # bot the NATS name is the key.
+  # The kept state's key (RT-6.2 step 9): for cb_state_key. A variable of this process only,
+  # never one inherited from the environment. The NATS name, unless the server names another.
   cb_state_key_me="$(jq -r '.state_key // ""' <<<"$CB_BUS_BODY" 2>/dev/null)" || cb_state_key_me=""
-  [[ -n "$cb_state_key_me" || "$uid" =~ ^[a-z0-9]{26}$ ]] || cb_state_key_me="$uid"
+  [[ -n "$cb_state_key_me" ]] || cb_state_key_me="$uid"
   CB_BUS_PROJECT="${project:-0}"
   CB_BUS_CHANNEL="${channel:-0}"
   CB_CROWN_UNTIL="${crown:-0}"
@@ -835,9 +816,8 @@ cb_bus_me() {
 # name once the MCP server keys its state by it (plan B piece 2 on), as its endpoint
 # file says (CB_STATE_KEY, only while that server runs: cb_pid_gone), else its /v1/me answer (state_key, kept by cb_bus_me in
 # cb_state_key_me; an inherited CB_STATE_KEY variable is never read);
-# else the bot id, $1 or CB_MM_BOT_USER_ID. Fails without a key. The one place the
-# scripts take a per-bot state file's key from (tests/hooks/test_state_key_shell.py):
-# with the switch off it is the bot id, as before.
+# else $1 (a key a caller names). Fails without a key. The one place the scripts take
+# a per-bot state file's key from (tests/hooks/test_state_key_shell.py).
 cb_state_key_me=""
 # The two forms a state key takes, as session_file.key_ok checks them: a bot id
 # (26 [a-z0-9]) or a NATS name (25 lower-case base32). The key names files, so
@@ -856,7 +836,7 @@ cb_state_key() {
     key="$(cb_kv "$f" CB_STATE_KEY)"
   fi
   [[ -n "$key" ]] || key="${cb_state_key_me:-}"
-  [[ "$key" =~ $cb_state_key_re ]] || key="${1:-${CB_MM_BOT_USER_ID:-}}"
+  [[ "$key" =~ $cb_state_key_re ]] || key="${1:-}"
   [[ "$key" =~ $cb_state_key_re ]] || return 1
   printf '%s' "$key"
 }

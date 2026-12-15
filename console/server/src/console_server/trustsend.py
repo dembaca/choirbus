@@ -1,8 +1,9 @@
-"""A person's signed object to a home's host over the trust carrier (RT-6.52 step 6, ADR-024,
-#817 slice 5): the browser posts ``{"home":"<home>","side":"owner"|"in","envelope":"<text>"}``
+"""A person's signed object for their own key to a home's host over the trust carrier (RT-6.52
+step 6, ADR-024, #817 slice 5): the browser posts ``{"home":"<home>","envelope":"<text>"}``
 to ``POST /v1/trust/send``; the server publishes the envelope as it came on
-``<trust>.<home>.<anchor>`` (side ``owner``) or ``<trust>.in.<home>.<anchor>`` (side ``in``)
-with the person's own NATS credential. The anchor comes from the login's own record, never
+``<trust>.<home>.<anchor>`` with the person's own NATS credential. The body's ``side`` and the
+subject ``<trust>.in.<home>.<anchor>`` of an invited person left with 0.123.0: a body that
+still names a side is refused (400). The anchor comes from the login's own record, never
 from the browser; the console reads no envelope and signs nothing: the host checks every
 object (ADR-024) and the browser holds the keys.
 
@@ -23,10 +24,9 @@ REQUEST_MAX = 2 * ENVELOPE_MAX + 512   # the JSON around the envelope: every quo
 PER_MINUTE = 12              # sends per person in RATE_WINDOW_SEC
 RATE_WINDOW_SEC = 60.0
 PEOPLE_MAX = 1024            # people whose times are kept (a flood clears, never grows)
-SIDES = ("owner", "in")
 # A home's name as the NATS posts have it (mcp ids.NATS_POST)
 _HOME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-_KEYS = {"home", "side", "envelope"}
+_KEYS = {"home", "envelope"}
 
 
 class BadRequest(ValueError):
@@ -40,13 +40,12 @@ class TooLarge(BadRequest):
 @dataclass(frozen=True)
 class Request:
     home: str
-    side: str          # "owner" or "in"
     envelope: bytes    # the text's UTF-8 bytes, as they go out
 
 
 def decode_request(raw: bytes) -> Request:
-    """Strict: a JSON object of exactly ``home``, ``side`` and ``envelope``, the home a plain
-    name, the side owner or in, the envelope a non-empty text of at most ENVELOPE_MAX bytes
+    """Strict: a JSON object of exactly ``home`` and ``envelope``, the home a plain
+    name, the envelope a non-empty text of at most ENVELOPE_MAX bytes
     in UTF-8. The envelope is not read further."""
     if len(raw) > REQUEST_MAX:
         raise TooLarge("the body is larger than the envelope's limit")
@@ -55,12 +54,10 @@ def decode_request(raw: bytes) -> Request:
     except (UnicodeDecodeError, ValueError):
         raise BadRequest("the body is no JSON object") from None
     if not isinstance(doc, dict) or set(doc) != _KEYS:
-        raise BadRequest("the body takes exactly home, side and envelope")
-    home, side, envelope = doc["home"], doc["side"], doc["envelope"]
+        raise BadRequest("the body takes exactly home and envelope")
+    home, envelope = doc["home"], doc["envelope"]
     if not isinstance(home, str) or not _HOME.fullmatch(home):
         raise BadRequest("home: a plain home name")
-    if side not in SIDES:
-        raise BadRequest("side: owner or in")
     if not isinstance(envelope, str) or not envelope:
         raise BadRequest("envelope: the signed object's text")
     try:
@@ -69,13 +66,12 @@ def decode_request(raw: bytes) -> Request:
         raise BadRequest("envelope: not UTF-8 text") from None
     if len(data) > ENVELOPE_MAX:
         raise TooLarge(f"the envelope is larger than {ENVELOPE_MAX} bytes")
-    return Request(home=home, side=side, envelope=data)
+    return Request(home=home, envelope=data)
 
 
 def subject(trust: str, req: Request, anchor: str) -> str:
     """The carrier subject: the person's own anchor, never the browser's."""
-    middle = f"{req.home}" if req.side == "owner" else f"in.{req.home}"
-    return f"{trust}.{middle}.{anchor}"
+    return f"{trust}.{req.home}.{anchor}"
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

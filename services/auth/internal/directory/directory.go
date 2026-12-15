@@ -26,6 +26,7 @@
 package directory
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -315,11 +316,36 @@ func (s *Store) get(ctx context.Context, key string, v any) (uint64, bool, error
 	if err != nil {
 		return 0, false, err
 	}
-	if err := json.Unmarshal(e.Value(), v); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(e.Value()))
+	if _, strict := v.(strictRecord); strict {
+		dec.DisallowUnknownFields() // a pushed record of another kind (#247) carries fields this one has not
+	}
+	if err := dec.Decode(v); err != nil {
 		return 0, false, fmt.Errorf("directory %s: %w", key, err)
+	}
+	if k, ok := v.(keyed); ok && !k.ownKey(key) {
+		return 0, false, fmt.Errorf("directory %s: %w", key, ErrNotRecord)
 	}
 	return e.Revision(), true, nil
 }
+
+// ErrNotRecord: the value decodes, but it names another key than the one it sits at (or none), so it
+// is no record of this bucket: a server's answer to a request, a record pushed to a subject the
+// pusher may not publish on (#247: the bridge's credential makes the server write such values).
+var ErrNotRecord = errors.New("directory: the value is no record of this key")
+
+// strictRecord is a record whose fields are all known to every reader of the bucket, so an unknown
+// field refuses it: the token replay guard and the identity (a real record of another bucket,
+// pushed by a consumer the bridge creates, carries fields of its own).
+type strictRecord interface{ strict() }
+
+func (*Identity) strict() {}
+
+// keyed is a record that names its own key; get refuses a value that does not.
+type keyed interface{ ownKey(key string) bool }
+
+func (c *Channel) ownKey(key string) bool  { return c.Name != "" && channelPrefix+c.Name == key }
+func (i *Identity) ownKey(key string) bool { return i.Sub != "" && identityPrefix+i.Sub == key }
 
 // put writes v at key: created when rev is 0 (refused if it exists), else
 // only over that revision. ErrConflict when someone was faster.

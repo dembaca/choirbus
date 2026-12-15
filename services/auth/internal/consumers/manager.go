@@ -418,8 +418,7 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 				filters: []string{m.cfg.Bus + ".hu." + ch + ".*", m.cfg.Bus + ".ans." + ch + ".*",
 					m.cfg.Bus + ".remark." + ch + ".*"}}) // a person's remark in an ask's thread (#770, ADR-031 point 3)
 		filters = append(filters, m.cfg.Presence+".crown."+ch+".*", m.cfg.Presence+".member."+ch+".*",
-			m.cfg.Presence+".bridge."+ch+".v1", // whether the bridge carries the channel's people
-			m.cfg.Presence+".planb."+ch+".v1")  // the plan B pieces switched on there (RT-6.39 step 5)
+			m.cfg.Presence+".bridge."+ch+".v1") // whether the bridge carries the channel's people
 	}
 	// the agent's own channel record: the chat's ids of its channels (RT-6.39 step 6), and
 	// beside it why an asked-for home was not granted, when it is halted or retired (RT-6.50
@@ -435,13 +434,15 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 			filters: []string{m.cfg.Goals + "." + home + ".v1"}})
 	}
 	if home != "" && slices.Contains(channels, home) && m.TrustOn() {
-		// The home's trust objects (ADR-024): the owner's and an invitee's, one
-		// subject per person's anchor. From the start of the stream: the host reads
+		// The home's trust objects (ADR-024): each owner's own key, one subject per
+		// person's anchor. The filter <trust>.in.<home>.* (an invitee's objects) left
+		// with 0.123.0: a consumer that still has it is updated in place at the
+		// agent's next credential (updateFilters). From the start of the stream: the host reads
 		// the whole retained history at each start, a replay is harmless. None while
 		// the TRUST stream is not there (TrustStarter).
 		out = append(out, spec{stream: TrustStream, name: agent + "_trust", trust: true,
 			deliver: DeliverPrefix + "." + agent + ".trust",
-			filters: []string{m.cfg.Trust + "." + home + ".*", m.cfg.Trust + ".in." + home + ".*"}})
+			filters: []string{m.cfg.Trust + "." + home + ".*"}})
 	}
 	out = append(out,
 		// The direct-message lane carries the agents' DMs and, since plan B piece 10 (RT-6.13),
@@ -1280,7 +1281,6 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 		m.cfg.Goals + "." + channel + ".v1":     true,
 		m.cfg.AskCards + "." + channel + ".*.*": true,
 		m.cfg.Trust + "." + channel + ".*":      true,
-		m.cfg.Trust + ".in." + channel + ".*":   true,
 	}
 	// By filter only, never by name: a channel name may hold `_`, so the
 	// consumer of home `a_ch_dev` also ends in `_ch_dev` (review

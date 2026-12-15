@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest"
 import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
 import { NAV, VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
-import { AdminLater, ADMIN_TEXT, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
-  HomeActions, HomeRow, Inbox, MemberHomes, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
+import { AdminLater, ADMIN_TEXT, noAgentsText, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
+  HomeActions, HomeRow, Inbox, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
+import { OtherHomes } from "./TrustFollow"
 import { mockApi } from "../api/mock"
 
 type Props = { children?: ReactNode; [k: string]: unknown }
@@ -93,6 +94,17 @@ describe("the Homes page", () => {
     expect(personName({}, "0123456789abcdef")).toBe("01234567…")
   })
 
+  it("says when a home carries no agents (#855)", () => {
+    expect(noAgentsText(home({ public: false, members: ["a"] }))).toBeNull()
+    expect(noAgentsText(home({ public: true, members: [] }))).toBeNull()
+    expect(noAgentsText(home({ public: false, members: [] }))).toContain("the owner's neither")
+    expect(noAgentsText(home({ halt: { why: "x", by: "a", at: "t" } } as Partial<HomeRecord>))).toBe("carries no agents")
+    expect(noAgentsText(home({ retired: { by: "a", at: "t" } } as Partial<HomeRecord>))).toBe("carries no agents")
+    expect(noAgentsText(home({ public: false, members: [], bindings: {} }))).not.toBeNull()
+    expect(renderToStaticMarkup(row(home({ public: false, members: [] })))).toContain("no members: no agent can join")
+    expect(renderToStaticMarkup(row(home({ public: false, members: ["a"], bindings: {} })))).not.toContain("carries no agents")
+  })
+
   it("shows the summary of the agent settings and no chat channel", () => {
     const html = renderToStaticMarkup(row(home({ bindings: {}, agents: {
       ask_mode: "coordinator", mandate: { home: "ops", until: "2026-12-20", by: "dion", at: "x" } } })))
@@ -168,15 +180,18 @@ describe("the Homes page", () => {
   })
 
   it("lists the homes she belongs to, read-only, with the owner's name and a closed state (#927)", () => {
-    const html = renderToStaticMarkup(<MemberHomes names={{ "sub-carol": "carol" }}
+    const html = renderToStaticMarkup(<OtherHomes names={{ "sub-carol": "carol" }}
       member={[{ name: "mine", owner: "sub-carol", state: "active" }, { name: "old", owner: "sub-x", state: "halted" }]} />)
-    expect(html).toContain("Homes you belong to")
+    expect(html).toContain("Homes of other people")
     expect(html).toContain("mine")
     expect(html).toContain("owner carol")
     expect(html).toContain("owner unknown")
     expect(html).toContain(">halted<")
     expect(html).not.toContain("<button")
-    expect(renderToStaticMarkup(<MemberHomes names={{}} member={[]} />)).toBe("")
+    // the owner's notes about a home that carries no agents are not the member's to see (#855, the read of #1041)
+    expect(html).not.toContain("carries no agents")
+    expect(html).not.toContain("no members")
+    expect(renderToStaticMarkup(<OtherHomes names={{}} member={[]} />)).toBe("")
   })
 
   it("lists her own agents signed in now, saying an empty list is not none (#927)", () => {

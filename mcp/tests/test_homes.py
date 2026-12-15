@@ -91,7 +91,7 @@ async def test_an_ambassador_is_listed_with_its_homes_crown(home):
     home.agent(OLDER, "agent-b", 1000, "crown", "coordinator · working · y · ~team-b")
     home.agent(YOUNGER, "agent-c", 3000, "hammer_and_wrench", "working · z · ~team-b")
     rows = await lease.roster(home)
-    assert rows == [RosterEntry("agent-me", "working", coordinator=True),
+    assert rows == [RosterEntry("agent-me", "working"),  # no crown here: no coordinator (#902)
                     RosterEntry("agent-b", "working", crown_of="team-b")]
     assert [r for r in tasks.roster(rows, [], {}) if r.get("crown")] == [
         {"agent": "agent-b", "status": "working", "crown": "\U0001F451 of ~team-b"}]
@@ -196,12 +196,12 @@ async def _ticks(home) -> bool:
 
 
 @pytest.mark.parametrize("why", ["unreadable", "no-account"])
-async def test_trusted_humans_not_resolved_keep_a_foreign_older_agent_from_standing(
+async def test_trusted_humans_not_resolved_keep_an_agent_of_another_owner_no_peer(
         owned, monkeypatch, why):
     """RT-6.6 step 2, ADR-016: MM_TRUSTED_HUMANS names dembaca, but the lookup
     resolves nobody (a 503, or a typo's 404): the split stays on with the
-    configured names, so an older reachable agent of another owner does not
-    stand, and neither does anyone beside it."""
+    configured names, so an agent of another owner is no peer: as the crown's
+    holder it is a foreign holder here (RT-6.53 step 2), never this session's 👑."""
     monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
     owned.trusted = {}
     if why == "unreadable":
@@ -209,47 +209,43 @@ async def test_trusted_humans_not_resolved_keep_a_foreign_older_agent_from_stand
             raise RuntimeError("503")
         monkeypatch.setattr(owned, "trusted_humans", down)
     owned.descriptions[FAR] = CAROL
-    rows = [{"id": FAR, "reachable": True}, {"id": BOT, "reachable": True}]
-    assert (await lease._election(owned, rows)).ids == []
+    # RT-6.53: who holds the crown no longer depends on this; what the holder is for this
+    # session does (lease.holder_is), and an agent of another owner is no peer here
+    assert FAR in await owners.foreign(owned, {FAR})
+    assert not await owners.peer(owned, FAR)
 
 
 @pytest.mark.parametrize("far", [CAROL, "for @\x00unresolved · trusts @\x00unresolved · via agent-registrar"],
                          ids=["another-owner", "a-name-no-username-has"])
-async def test_trusted_humans_configured_by_id_alone_keep_a_foreign_agent_from_standing(
+async def test_trusted_humans_configured_by_id_alone_keep_a_foreign_agent_no_peer(
         owned, monkeypatch, far):
     """RT-6.6 step 2, ADR-016: only MM_TRUSTED_HUMAN_USER_IDS is set and the
     names behind the ids cannot be read: still in doubt, never "none
-    configured", so an older agent of another owner does not stand. Nor does
-    one whose description names an owner no username can be (a NUL): "nobody
+    configured", so an agent of another owner is no peer (RT-6.53 step 2). Nor
+    is one whose description names an owner no username can be (a NUL): "nobody
     is a peer" is a value, not a name a description could match."""
     monkeypatch.delenv("CB_TRUSTED_HUMANS", raising=False)
     monkeypatch.setenv("CB_MM_TRUSTED_HUMAN_USER_IDS", "h" * 26)
     owned.trusted = {}
     owned.descriptions[FAR] = far
-    rows = [{"id": FAR, "reachable": True}, {"id": BOT, "reachable": True}]
-    ids = (await lease._election(owned, rows)).ids
-    assert FAR not in ids
-    if far == CAROL:
-        assert ids == []  # a foreign owner circle: nobody stands
     names, _ = await owners.mine(owned)
     assert names, "the owner split turned off"
     assert FAR in await owners.foreign(owned, {FAR})
     assert not await owners.peer(owned, FAR)
 
 
-async def test_a_short_outage_keeps_a_peer_standing(owned, monkeypatch):
-    """RT-6.6 step 2, ADR-016: an owner read a moment ago stands while its
-    description cannot be read, for OWNER_GRACE_SEC; then nobody stands."""
+async def test_a_short_outage_keeps_a_peer_a_peer(owned, monkeypatch):
+    """ADR-016: an owner read a moment ago keeps its agent a peer while its
+    description cannot be read, for OWNER_GRACE_SEC; then it is none."""
     clock = [1000.0]
     monkeypatch.setattr(owners, "monotonic", lambda: clock[0])
     owned.descriptions[YOUNGER] = MINE
-    rows = [{"id": BOT, "reachable": True}, {"id": YOUNGER, "reachable": True}]
-    assert (await lease._election(owned, rows)).ids == [BOT, YOUNGER]
+    assert await owners.peer(owned, YOUNGER)
     del owned.descriptions[YOUNGER]  # Mattermost fails for it
     clock[0] += owners.OWNER_GRACE_SEC - 1
-    assert (await lease._election(owned, rows)).ids == [BOT, YOUNGER]
+    assert await owners.peer(owned, YOUNGER)
     clock[0] += 1
-    assert (await lease._election(owned, rows)).ids == []
+    assert not await owners.peer(owned, YOUNGER)
 
 
 async def test_an_unbound_server_does_not_claim_beside_a_bound_agent(home):
@@ -295,13 +291,13 @@ async def test_two_crowns_a_bound_holder_keeps_it_against_an_unbound_one(home):
     assert lease.crown_held(BOT)  # younger, but the other does not stand
 
 
-async def test_the_roster_names_no_unbound_or_foreign_coordinator(owned):
-    """RT-6.6 steps 2-3: without a live crown the roster marks the oldest agent
-    that stands, never an unbound or foreign one."""
+async def test_the_roster_names_no_coordinator_without_a_crown(owned):
+    """RT-6.38 step 4, #902: without a live crown the roster marks no coordinator, not the
+    oldest agent that stands (the Mattermost election is gone), whoever stands."""
     owned.agent(OLDER, "agent-unbound", 1000)
     owned.descriptions[OLDER] = UNBOUND
     assert [(r.username, r.coordinator) for r in await lease.roster(owned)] == [
-        ("agent-me", True), ("agent-unbound", False)]
+        ("agent-unbound", False), ("agent-me", False)]
     owned.descriptions[OLDER] = CAROL
     assert [(r.username, r.coordinator) for r in await lease.roster(owned)] == [
         ("agent-unbound", False), ("agent-me", False)]

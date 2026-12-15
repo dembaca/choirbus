@@ -95,7 +95,6 @@ OPEN_SYNC_SEC = 10
 # At most one reconnect per flush timeout within this interval: a server that answers
 # every agent slowly must not make every agent reconnect at once.
 FLUSH_RECONNECT_SEC = 30.0
-PLANB_STALE_SEC = 7200.0  # a plan B record older than two republish periods (callout.PlanBRepublish, 1 h) counts as off
 MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presence are gone
 MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the stream keeps 24 h)
 MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
@@ -668,7 +667,7 @@ _CARD_SHED = ("capabilities", "usage", "release", "project", "task", "model", "b
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     card: PresenceCard | None = None, dm: bool = False,
                     shown: Mapping[str, Any] | None = None,
-                    dm_lane: bool = False) -> bytes:
+                    dm_lane: bool = False, follows: bool = False, pinned: bool = False) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -681,7 +680,10 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     None or out of bounds, which the bridge reads as "not mine to show". `dm_lane` (RT-6.36
     step 7): this session reads its DM lane whatever its home's switch says, so a sender that
     has no Mattermost path may DM it over NATS; stated by every MCP server whose NATS bus runs,
-    left out when False, which every sender reads as "no lane".
+    left out when False, which every sender reads as "no lane". `follows` (RT-6.54 step 8):
+    this host's follow record counts for the home's crown holder now; `pinned`: this host holds
+    a live pin of its owner's key. Booleans only, no key material and nothing of the record;
+    each left out when False, which an older reader and the console read as "no".
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -690,10 +692,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         body["bot"] = bot
     if bot_name:
         body["name"] = bot_name
-    if dm:
-        body["dm"] = True
-    if dm_lane:
-        body["dm_lane"] = True
+    body.update({key: True for key, on in (("dm", dm), ("dm_lane", dm_lane), ("follows", follows),
+                                           ("pinned", pinned)) if on})
     if card is not None:
         clean = clean_card(card)
         for key in _CARD_KEYS:
@@ -787,6 +787,17 @@ def decode_presence_dm(data: bytes) -> bool:
         return _obj(data).get("dm") is True
     except MessageError:
         return False
+
+
+def decode_presence_trust(data: bytes) -> tuple[bool, bool]:
+    """(follows, pinned) of a presence body (RT-6.54 step 8), each True only for a literal `true`:
+    an older MCP server states neither, and a malformed body states nothing. Self-stated by the
+    agent's own server: what a roster and a page show, never a reason to trust or to follow."""
+    try:
+        obj = _obj(data)
+    except MessageError:
+        return False, False
+    return obj.get("follows") is True, obj.get("pinned") is True
 
 
 def decode_presence_dm_lane(data: bytes) -> bool:
@@ -903,6 +914,9 @@ class Attestation:
     # (an older service, or nothing fit); a malformed one is ignored, the record stands —
     # it decides nothing of trust, and dropping a whole record over it would un-peer an agent.
     alias: str | None = None
+    # The anchor of the granted home's owner (ADR-030 part C, RT-6.41): the login service's word,
+    # '' when the record states none (an older service, an ownerless home, a malformed value).
+    home_owner: str = ""
 
 
 def _person(obj: Any, what: str) -> tuple[str, str]:
@@ -923,6 +937,22 @@ def _int(obj: dict[str, Any], key: str) -> int:
     return v
 
 
+def _attested_alias(obj: dict[str, Any]) -> str | None:
+    """#413: the alias counts only in the service's form, and a malformed one is ignored — never
+    a reason to drop the record (it decides nothing of trust)."""
+    raw = obj.get("alias")
+    if isinstance(raw, str) and _ALIAS_RE.fullmatch(raw) and "-" in raw:  # #523's read, 6: no bare reserved or name form
+        return raw
+    return None
+
+
+def _attested_home_owner(obj: dict[str, Any]) -> str:
+    """ADR-030 part C: the anchor of the home's owner, '' when absent or malformed (like the alias,
+    it decides no trust of the record's own)."""
+    raw = obj.get("home_owner")
+    return raw if isinstance(raw, str) and OWNER_RE.fullmatch(raw) else ""
+
+
 def decode_attestation(data: bytes, agent: str) -> Attestation:
     """Strict: anything that is not a well-formed v1 attestation of `agent` raises MessageError."""
     obj = _obj(data)  # refuses any `v` but 1, as for every message
@@ -935,16 +965,6 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     cut = obj.get("cut")
     if not isinstance(cut, bool):
         raise MessageError("cut is not a boolean")
-    # #413: the alias counts only in the service's form, and a malformed one is
-    # ignored — never a reason to drop the record (it decides nothing of trust).
-    raw_alias = obj.get("alias")
-    if raw_alias is None:
-        alias: str | None = None
-    elif (isinstance(raw_alias, str) and _ALIAS_RE.fullmatch(raw_alias)
-          and "-" in raw_alias):  # #523's read, 6: no bare reserved or name form
-        alias = raw_alias
-    else:
-        alias = None
     home: str | None = None
     if "home" in obj:  # absent: an older login service states none, which is not "no home"
         home = obj["home"]
@@ -953,7 +973,8 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     _int(obj, "iat")
     return Attestation(owner_anchor=owner[0], owner_name=owner[1],
                        trusted=tuple(_person(t, "a trusted entry") for t in trusted),
-                       cut=cut, exp=float(_int(obj, "exp")), home=home, alias=alias)
+                       cut=cut, exp=float(_int(obj, "exp")), home=home, alias=_attested_alias(obj),
+                       home_owner=_attested_home_owner(obj))
 
 
 # An agent's readable name as the service issues it (#413): lower-case, a
@@ -1870,26 +1891,6 @@ def decode_goal(data: bytes) -> dict[str, Any]:
     return rec
 
 
-def decode_planb(data: bytes, channel: str) -> frozenset[int]:
-    """Strict: the login service's v1 record of the plan B pieces switched on for `channel`."""
-    obj = _obj(data)
-    _exact(obj, {"v", "channel", "pieces"})
-    if _int(obj, "v") != 1:
-        raise MessageError("not a v1 record")
-    if obj["channel"] != channel:
-        raise MessageError("record of another channel")
-    pieces = obj["pieces"]
-    if not isinstance(pieces, list) or len(pieces) > MAX_PIECE:
-        raise MessageError("pieces is not a short list")
-    for n in pieces:
-        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_PIECE:
-            raise MessageError("a piece is not a plan B piece")
-    out = frozenset(pieces)
-    if len(out) != len(pieces):
-        raise MessageError("a piece twice")
-    return out
-
-
 # --- JetStream metadata and gaps -----------------------------------------------------
 
 @dataclass(frozen=True)
@@ -2470,6 +2471,9 @@ class NatsBus:
         # in every presence the bus sends; the MCP server sets it. None or a failing source
         # states nothing, which every sender reads as "stay on Mattermost".
         self.dm_source: Callable[[], bool] | None = None
+        # RT-6.54 step 8: (follows, pinned) of this host for its home, stated in every presence
+        self.trust_source: Callable[[], tuple[bool, bool]] | None = None
+        self._trust_flags: dict[str, tuple[bool, bool]] = {}
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -2520,13 +2524,9 @@ class NatsBus:
         # when a later signal has none or the signal runs out: the copies made stay in the channel
         self._bridge_prefix: dict[str, str] = {}
         self._bridge_pieces: dict[str, frozenset[int]] = {}  # channel -> plan B pieces its signal names
-        # channel -> (stream sequence, server time, pieces) of the plan B switches (RT-6.39 step 5)
-        self._planb: dict[str, tuple[int, float, frozenset[int]]] = {}
         # home -> (stream sequence, server time, record) of the goal records (RT-6.46), as the
         # goals consumer delivers them: last per subject, so a new session reads the current one
         self._goal: dict[str, tuple[int, float, dict[str, Any]]] = {}
-        # the map before the presence consumer was made anew: read while the replay runs (#244)
-        self._planb_prev: dict[str, tuple[int, float, frozenset[int]]] = {}
         # RT-6.39 step 6: the channel record of this credential (stream sequence, server time,
         # channel -> Mattermost id); None until one was read.
         self._chan_record: tuple[int, float, dict[str, str]] | None = None
@@ -3210,6 +3210,10 @@ class NatsBus:
         for ch in list(self._memberships):
             try:
                 await self._publish(f"{self._s.presence}.member.{ch}.{self.name}", encode_claim())
+                # Recorded here as well: the echo of the presence consumer comes later, and
+                # the connect-time crown tick (RT-6.6 step 6) runs before it. The echo, newer
+                # by the server's clock, replaces this record (#378).
+                self._members.setdefault(ch, {}).setdefault(self.name, (0, self._server_now))
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 — the next renewal tries again
@@ -3391,16 +3395,26 @@ class NatsBus:
                 shown = self.shown_source()
             except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
                 log.info("nats bus: the shown status was not read (%s): not stated", type(exc).__name__)
+        follows, pinned = self._own_trust_flags()
         return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
-                               dm_lane=True)  # RT-6.36 step 7: this bus reads its DM lane
+                               dm_lane=True,  # RT-6.36 step 7: this bus reads its DM lane
+                               follows=follows, pinned=pinned)
 
-    def link_bot(self, bot_id: str, username: str = "") -> None:
-        """The Mattermost bot this agent's presence names (RT-6.37), and its username for
-        people (one that is no valid username is left out); before start."""
-        if not BOT_RE.fullmatch(bot_id):
-            raise ValueError("not a Mattermost user id")
-        self._bot = bot_id
-        self._bot_name = username if USERNAME_RE.fullmatch(username) else ""
+    def _own_trust_flags(self) -> tuple[bool, bool]:
+        """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""
+        if self.trust_source is None:
+            return False, False
+        try:
+            follows, pinned = self.trust_source()
+        except Exception as exc:  # noqa: BLE001 — in doubt neither: the safe side
+            log.info("nats bus: the follow flags were not read (%s): not stated", type(exc).__name__)
+            return False, False
+        return bool(follows), bool(pinned)
+
+    def follows_of(self, agent: str) -> bool:
+        """Whether the agent's newest presence says its host follows this home's crown now
+        (RT-6.54 step 8), while that presence is fresh; an offline or missing one says no."""
+        return self._trust_flags.get(agent, (False, False))[0] and self.presence_of(agent) != "offline"
 
     def bot_of(self, agent: str) -> str:
         """The bot the agent's presence names, '' for none."""
@@ -3541,13 +3555,23 @@ class NatsBus:
         return att.home
 
     async def _on_trust_msg(self, msg: Any) -> None:
-        """A person's signed object from the carrier (`<trust>.<home>.<anchor>` or
-        `<trust>.in.<home>.<anchor>`): kept as a file for `choirbus-trust receive --inbox` and
-        judged nowhere here (trustinbox). A message that is not the TRUST consumer's is dropped."""
-        if parse_ack(msg.reply, TRUST_STREAM, f"{self.name}_trust") is None:
+        """A person's signed object from the carrier (`<trust>.<home>.<anchor>`). A follow record
+        (RT-6.54) is judged here against the host's pins and kept in memory (follow.offer): it
+        pins nothing. Any other is kept as a file for `choirbus-trust receive --inbox` and judged
+        nowhere here (trustinbox). A message that is not the TRUST consumer's is dropped."""
+        from . import follow  # it imports the crown's view (lease), which this module must not
+
+        ack = parse_ack(msg.reply, TRUST_STREAM, f"{self.name}_trust")
+        if ack is None:
             log.warning("nats bus: dropped a trust object without this consumer's JetStream metadata")
             return
-        await asyncio.to_thread(trustinbox.put, bytes(msg.data))
+        data = bytes(msg.data)
+        try:
+            is_follow = len(data) <= trustinbox.MAX_BYTES and await asyncio.to_thread(follow.offer, data)
+        finally:
+            follow.delivered(ack.pending)  # after the record itself: the last one of a replay counts with it
+        if not is_follow:
+            await asyncio.to_thread(trustinbox.put, data)
 
     async def _on_goal_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, GOALS_STREAM, f"{self.name}_goals")
@@ -4172,12 +4196,6 @@ class NatsBus:
             self._last_gap_reconnect = time.monotonic()
             self._wake.set()
 
-    def planb_held(self, channel: str) -> frozenset[int]:
-        """The pieces of the plan B record this bus holds for `channel`, stale or not (plan B
-        piece 10, RT-6.13 step 7): a piece in a record that went stale is not known off."""
-        got = self._planb.get(channel) or self._planb_prev.get(channel)
-        return got[2] if got is not None else frozenset()
-
     async def _on_presence_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, PRESENCE_STREAM, f"{self.name}_presence")
         if ack is None:
@@ -4191,17 +4209,11 @@ class NatsBus:
             self._claims.clear()
             self._claim_at.clear()
             self._claim_flags.clear()
-            # the consumer delivers the last record per subject again: until it has, the old
-            # records stay readable, or every piece would flap to Mattermost (#244)
-            # (a second recreation before the replay is complete keeps what the first left)
-            self._planb_prev = {**self._planb_prev, **self._planb}
-            self._planb = {}
             self._synced = False  # until a delivery with pending 0: the replay is not read yet
         self._presence_cseq = ack.consumer_seq
         if ack.pending == 0:
             self._synced = True
             self._presence_read = True
-            self._planb_prev = {}  # the replay is complete: a channel without a record reads off
         t = msg.subject.split(".")
         p = self._s.presence
         try:
@@ -4227,6 +4239,7 @@ class NatsBus:
                     self._bots.pop(agent, None)
                 self._dm[agent] = decode_presence_dm(msg.data)  # plan B piece 3: DMs over NATS
                 self._dm_lane[agent] = decode_presence_dm_lane(msg.data)  # RT-6.36 step 7
+                self._trust_flags[agent] = decode_presence_trust(msg.data)  # RT-6.54 step 8
                 owner = owner_of_token(t[1])
                 if owner:
                     self._owners[agent] = owner
@@ -4275,16 +4288,6 @@ class NatsBus:
                         log.warning("nats bus: a bridge signal that does not decode (seq %d): people on "
                                     "Mattermost", ack.stream_seq)
                     self._bridge_signal[t[2]] = (ack.stream_seq, ack.time, exp)
-            elif len(t) == 4 and t[0] == p and t[1] == "planb" and t[3] == "v1" and CHANNEL_RE.fullmatch(t[2]):
-                seq0, at0, _pb = self._planb.get(t[2], (0, 0.0, frozenset()))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    try:
-                        pieces = decode_planb(msg.data, t[2])
-                    except MessageError:
-                        pieces = frozenset()
-                        log.warning("nats bus: a plan B record that does not decode (seq %d): its pieces off",
-                                    ack.stream_seq)
-                    self._planb[t[2]] = (ack.stream_seq, ack.time, pieces)
             elif len(t) == 4 and t[0] == p and t[1] in ("directory", "homestate") and t[2] == self.name \
                     and t[3] == "v1":
                 self._on_own_record(t[1], msg.data, ack)

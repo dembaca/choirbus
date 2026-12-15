@@ -105,6 +105,7 @@ class Owner:
     by_anchor: bool = False  # owner and trusts are the login service's anchors, not names (NATS)
     shown: str = ""  # the owner's name to show when `owner` is an anchor; never compared
     shown_trusts: frozenset[str] = frozenset()  # the trusted entries' names to show when by anchor; never compared
+    home_owner: str = ""  # the anchor of the home's owner as this claimant's login record states it (ADR-030 part C)
 
     def display(self) -> str:
         """The owner as people read it: its name, also when it is compared by anchor."""
@@ -260,7 +261,7 @@ async def names_in_doubt(client: ChatPort) -> tuple[AbstractSet[str], str]:
     (set(), '') only when none are configured. With trust closed (plan B
     piece 4 without a fresh own attestation, ChatPort.trust_closed) none
     read is NOBODY, neither the last names nor the host's variables. Never
-    raises: the crown election (lease._election, NATS prime) and `mine` read
+    raises: the crown (NATS prime, NatsPort.crown_view) and `mine` read
     them here."""
     global _mine
     now = monotonic()

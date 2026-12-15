@@ -79,7 +79,7 @@ with it), a Python 3.11 to 3.14 that `uv python find --system` finds outside a v
 environment (`uv python install 3.13` installs one; an Intel Mac also needs Rust,
 [an Intel Mac needs Rust](../docs/arc42/07-deployment-view.md#an-intel-mac-needs-rust)), network to
 github.com and PyPI at the first start of each commit, and a writable cache: the
-environment lies in `${XDG_CACHE_HOME:-~/.cache}/ai-agent-bus/venvs/<commit>`, safe to
+environment lies in `${XDG_CACHE_HOME:-~/.cache}/choirbus/venvs/<commit>`, safe to
 delete (the next start makes it again). Without `uv` or `git` on `PATH`, or with a
 `build-info.json` whose commit is not exactly 40 lower-case hex digits, or a `pins.txt`
 or `build-pins.txt` that is missing or holds no hashed pin, the extension adds no server and
@@ -120,10 +120,10 @@ The extension registers the MCP server `choirbus` for the session (`uv run
 pi starts the server with its own environment plus `CB_WORKSPACE` (the session's
 directory), an empty `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PROJECT_DIR`, and
 `CB_CHANNEL_PUSH=0` (`MM_` beside both, for a server of the previous release), and `UV_PROJECT_ENVIRONMENT` in your cache
-(`~/.cache/mm-agent-bus/venv-<hash of the checkout>`): uv never writes into the
+(`~/.cache/choirbus/venv-<hash of the checkout>`): uv never writes into the
 checkout, which may be read-only. Under `corral run pi`, `~` is the corral home, so
 there is one environment per corral home and checkout. It is a cache: delete
-`~/.cache/mm-agent-bus/venv-*` at any time, the next start builds it again. Its tools are declared to the model (`exposure: direct`)
+`~/.cache/choirbus/venv-*` at any time, the next start builds it again (the folders `~/.cache/mm-agent-bus` and `~/.cache/ai-agent-bus` of releases before 0.123.0 are read by nothing any more: delete them). Its tools are declared to the model (`exposure: direct`)
 and may take 180 s. Put the `CB_*` settings ([below](#settings-from-the-console),
 [README](../README.md#configuration)) into the environment pi starts with. Remove a copy of the skill you installed yourself
 (`~/.pi/agent/skills/`, `.agents/skills/`): pi keeps the first skill of a name and warns.

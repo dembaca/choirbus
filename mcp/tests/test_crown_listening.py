@@ -122,19 +122,13 @@ def _unknown_at_claim(monkeypatch: pytest.MonkeyPatch, switch: Callable[[bool], 
 
 def _unknown(w: World, monkeypatch: pytest.MonkeyPatch, how: str) -> Callable[[bool], None]:
     """A switch that makes the NATS view unknown (None) the way `how` names (nats_port.crown_view)."""
-    missing = [False]
-    kept = w.fake.attestation_of
-    monkeypatch.setattr(w.fake, "attestation_of", lambda agent: None if missing[0] else kept(agent))
-
     def switch(on: bool) -> None:
         if how == "disconnected":  # a reconnect, also the planned one at each credential (14 min)
             w.fake.connected = not on
         elif how == "unsynced":  # the replay after a reconnect, a consumer made anew
             w.fake.synced = not on
-        elif how == "echo":  # the own presence has not come back for more than 75 s
+        else:  # "echo": the own presence has not come back for more than 75 s
             w.fake.echo_age = natsbus.OWN_ECHO_SEC + 5 if on else 1.0
-        else:  # "record": the claimants' login records missing or expired (#397)
-            missing[0] = on
     return switch
 
 
@@ -153,7 +147,8 @@ async def test_a_listening_holder_keeps_the_crown_for_30_minutes_while_the_view_
     assert len(w.fake.claimed_homes) == claims and w.view().holder == NAME_ME  # type: ignore[union-attr]
 
 
-@pytest.mark.parametrize("how", ["disconnected", "unsynced", "echo", "record"])
+# A lapsed login record no longer makes the view unknown: its claimant is passed over (RT-6.53).
+@pytest.mark.parametrize("how", ["disconnected", "unsynced", "echo"])
 async def test_a_listening_holder_keeps_the_crown_while_the_view_is_unknown_for_less_than_a_crown_lease(
         clock: list[float], monkeypatch: pytest.MonkeyPatch, how: str) -> None:
     """A view unknown for 100 s (less than the crown lease of 150 s) neither lapses nor re-arms a
@@ -168,7 +163,8 @@ async def test_a_listening_holder_keeps_the_crown_while_the_view_is_unknown_for_
     assert len(w.fake.claimed_homes) == claims  # no self-yield
 
 
-@pytest.mark.parametrize("how", ["disconnected", "unsynced", "echo", "record"])
+# A lapsed login record no longer makes the view unknown: its claimant is passed over (RT-6.53).
+@pytest.mark.parametrize("how", ["disconnected", "unsynced", "echo"])
 async def test_an_unknown_view_longer_than_a_crown_lease_ends_with_one_holder_when_another_agent_took_it(
         clock: list[float], monkeypatch: pytest.MonkeyPatch, how: str) -> None:
     """The bound (n1:ai-agent-bus-dev:7622): a view unknown for 300 s lets the mirror lapse after
@@ -531,3 +527,20 @@ async def test_a_holder_whose_push_starts_a_turn_without_a_bus_tool_keeps_the_cr
     monkeypatch.setattr(life, "_sign", clock[0] - 3600)
     await lease.set_status(w.port, "renew")  # type: ignore[arg-type]
     assert lease.crown_held(NAME_ME) and not life.silent_since(listening=True)
+
+
+async def test_an_idle_channel_session_states_listening_on_its_card_so_an_idle_holder_yields_to_it(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 5, RT-6.12, #1028: idle with its channel confirmed, a session's card states the
+    word its status text says (`listening`, 👂), not `idle`: it is reachable between turns, so a
+    💤 holder yields to it; without the channel the word stays `idle`."""
+    w = await _holder(monkeypatch)
+    assert lease.state_word(NAME_ME) == "listening"
+    channel.confirmed_file(NAME_ME).unlink()
+    assert lease.state_word(NAME_ME) == "idle"
+    # this holder 💤, agent-a's card 👂: agent-a is awake, the holder claims again
+    monkeypatch.setattr(w.fake, "card_of", lambda n: natsbus.PresenceCard(state="listening" if n == NAME_A else None),
+                        raising=False)
+    claims = len(w.fake.claimed_homes)
+    await lease.nats_beat(w.port)  # type: ignore[arg-type]
+    assert len(w.fake.claimed_homes) == claims + 1

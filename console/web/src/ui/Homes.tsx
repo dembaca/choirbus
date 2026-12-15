@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react"
 import type { AgentCard, AgentsBy, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
+import { OtherHomes } from "./TrustFollow"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
@@ -275,6 +276,21 @@ export function StateChip({ home }: { home: HomeRecord }) {
   )
 }
 
+/** Why a home grants no agent a login, or null (RT-6.50 step 8, `directory.Grants`): halted or
+ * retired, or not public with no member; the owner is not counted either. A missing chat
+ * binding is not one (ADR-032: it only decides the Mattermost mirror). */
+export function noAgentsText(home: HomeRecord): string | null {
+  const state = stateOf(home)
+  if (state !== "active") return "carries no agents"
+  if (!home.public && (home.members ?? []).length === 0) return "no members: no agent can join, the owner's neither"
+  return null
+}
+
+/** A home's members as one line, or "none". */
+export function membersText(members: string[]): string {
+  return members.length > 0 ? members.join(", ") : "none"
+}
+
 /** "no agent yet", "1 agent", "n agents"; null where the console does not know (a person
  * outside the operators group reads no agents). */
 export function agentsText(count: number | undefined): string | null {
@@ -306,6 +322,7 @@ export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, onA
   const retired = stateOf(home) === "retired"
   const members = (home.members ?? []).map((m) => personName(names, m))
   const count = agentsText(agents)
+  const noAgents = noAgentsText(home)
   const a = home.agents
   return (
     <li className={`home-row${open ? " home-row--open" : ""}`} aria-label={`Home ${h}`}>
@@ -315,8 +332,9 @@ export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, onA
           {home.purpose && <span className="home-row__purpose">{home.purpose}</span>}
           <span className="home-row__sub">
             <StateChip home={home} />
+            {noAgents && <Chip kind="wait">{noAgents}</Chip>}
             {count && <span>{count}</span>}
-            <span>members: {members.length > 0 ? members.join(", ") : "none"}</span>
+            <span>members: {membersText(members)}</span>
             {home.offer && <span>offered to {personName(names, home.offer.to)}</span>}
           </span>
         </div>
@@ -484,29 +502,6 @@ export function agentCounts(cards: AgentCard[] | undefined): ((home: string) => 
   return (home) => by.get(bare(home)) ?? 0
 }
 
-/** The homes she belongs to without owning them (#927): name, owner and state, read-only. */
-export function MemberHomes({ member, names }: { member: MemberHome[]; names: Record<string, string> }) {
-  if (member.length === 0) return null
-  return (
-    <section className="homes-card" aria-label="Homes you belong to">
-      <div className="homes-card__head">
-        <div className="homes-card__title"><h2>Homes you belong to</h2></div>
-      </div>
-      <ul className="homes-list">
-        {member.map((m) => (
-          <li key={m.name} className="homes-row">
-            <span className="homes-row__name">{m.name}</span>
-            <span className="homes-row__meta">
-              <span className="homes-note">owner {names[m.owner] ?? "unknown"}</span>
-              {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-}
-
 /** Her own agents that hold a credential now (#927): the readable name (else the credential's name, which
  * is then the one line), home and the time of the last credential, read-only. An empty list says "none signed in now", never "you have none". */
 export function MyAgents({ agents, now = Date.now() }: { agents: MyAgent[] | null; now?: number }) {
@@ -578,14 +573,16 @@ export function YourHomes({ data, newOpen, onNew, form, children }: {
 
 /** The Manage page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
  * for the agent count per home. */
-export function Homes({ api, me, cards, onAddAgent }: {
+export function Homes({ api, me, cards, onAddAgent, follow }: {
   api: ConsoleApi; me: Operator | null; cards?: AgentCard[]; onAddAgent?: (home: string) => void
+  /** The home of another person whose Crown form is open from the start (RT-6.54 step 9). */
+  follow?: string
 }) {
-  return me === null ? null : <HomesPage api={api} me={me} cards={cards} onAddAgent={onAddAgent} />
+  return me === null ? null : <HomesPage api={api} me={me} cards={cards} onAddAgent={onAddAgent} follow={follow} />
 }
 
-function HomesPage({ api, me, cards, onAddAgent }: {
-  api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void
+function HomesPage({ api, me, cards, onAddAgent, follow }: {
+  api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void; follow?: string
 }) {
   const on = me.homes !== false
   // Administration has no action for anyone but the operators (#927): no tab for the others
@@ -611,11 +608,13 @@ function HomesPage({ api, me, cards, onAddAgent }: {
     }
   }, [api])
   useEffect(() => { if (on) void load() }, [on, load])
-  // her own agents: the operators read the Agents page; a person outside the group reads this list
+  // her own agents: a person outside the operators' group reads this list (the operators read the
+  // Agents page), and everyone's rows of other people's homes count them (RT-6.54 step 8)
   useEffect(() => {
-    if (!on || operator) return
+    if (!on) return
     api.myAgents().then((list) => { if (list === null) setMineGone(true); else setMine(list) }).catch((e: unknown) => {
-      if (!(e instanceof SignedOutError)) setError(e instanceof Error ? e.message : String(e))
+      // for an operator the list only feeds the counts (RT-6.54 step 8): no count, no banner
+      if (!operator && !(e instanceof SignedOutError)) setError(e instanceof Error ? e.message : String(e))
     })
   }, [on, operator, api])
 
@@ -673,7 +672,7 @@ function HomesPage({ api, me, cards, onAddAgent }: {
             ))}
           </YourHomes>
           <TrustSection api={api} me={me} cards={cards} data={data} />
-          {data?.member && <MemberHomes member={data.member} names={data.names} />}
+          {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} />}
           {!operator && !mineGone && <MyAgents agents={mine} />}
           <p className="homes-note">{ROOM_TEXT}</p>
         </div>

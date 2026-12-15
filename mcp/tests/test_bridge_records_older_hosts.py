@@ -59,8 +59,21 @@ PROVEN = {
         # #1009 (0.122.0): `signedobj.encode` reads its mapping once (`_dump` split out of `canonical`),
         # which this walk reaches through natsbus (`_plain` too reads a mapping's pairs once), no reader's behaviour: the tags pass again;
         # #1016 (0.122.0): config's #815 grace ended (REMOVED_SINCE keyed by the old name), which this
-        # walk reaches; no reader's behaviour: the tags pass again
-        "5c3e6162c075777b217497cc5d5d32dea8fe97d4ab9af562017f47900b00cfea",
+        # walk reaches; no reader's behaviour: the tags pass again; #1023 (0.123.0): natsbus lost
+        # plan B's reader (decode_planb, planb_held), which this walk reaches; no reader's behaviour;
+        # #902 (0.123.0): NatsBus.link_bot went (no caller since no session holds a bot), which this
+        # walk reaches; no reader's behaviour: the tags pass again; #378 (0.123.0): `_announce_once`
+        # records the own membership once published, which this walk reaches; no reader's behaviour;
+        # ADR-030 part C (0.123.0): `decode_attestation` reads the optional `home_owner` (`_attested_alias`
+        # split out), which this walk reaches; an older reader ignores the key: the tags pass again
+        # ADR-024's amendment of 2026-12-15 (0.123.0): inviting other persons left signedobj, trust and
+        # the trust handler's text, which this walk reaches through natsbus; no reader of a bridge
+        # record changed: the tags pass again; ADR-030 part D (0.123.0): signedobj gained the `follow`
+        # kind and the trust handler hands such a record to follow.py, which this walk reaches through
+        # natsbus; no reader of a bridge record changed: the tags pass again; RT-6.54 step 8 (0.123.0):
+        # the presence body gained `follows` and `pinned` (encode_presence, the bus's own flags), which
+        # this walk reaches; an older reader ignores the keys: the tags pass again
+        "8dcfbec3b7b6e91fef44113ad4c594684d5ea70294b7ba308e092a23e79d25f4",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
         "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",

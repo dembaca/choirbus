@@ -151,15 +151,9 @@ CROWN_NOT_KNOWN = ("the bridge does not know the crown of ~{home} yet (it has no
                    "claims): no holder")
 CROWN_NOT_READ = "the bridge's crown record for ~{home} was not read ({why}): no holder"
 CROWN_REFUSED = "the bridge's crown record for ~{home} was refused ({why}): no holder"
-# Another home's crown by its record and the home's own rule (lease.standing, #390 point 6):
-CROWN_FOREIGN = ("the home ~{home} has an agent of a foreign owner circle among its crown's "
-                 "candidates: no holder")
-CROWN_CUT = ("the bridge's crown record of ~{home} lists only the first {max} candidates, and "
-             "the home's rule needs them all: no holder")
-CROWN_UNBOUND = ("this session has no owner beside an agent with an owner among the crown's "
-                 "candidates of ~{home}: no holder")
-CROWN_UNREADABLE = ("an owner among the crown's candidates of ~{home}, or this session's own, is "
-                    "not readable: no holder")
+# Another home's crown by its record and the home-wide rule (lease.holder_order, RT-6.53 step 1):
+CROWN_CUT = ("the bridge's crown record of ~{home} lists only the first {max} candidates, none of "
+             "them with an owner, and the home's rule needs the rest: no holder")
 CROWN_OWNER_DIFFERS = ("the owner of {name} as this session reads it is not the one the bridge's "
                        "crown record of ~{home} names: no holder")
 CROWN_NOT_SYNCED = ("this session's bus is not synced ({why}): the crown of ~{home} is not judged "
@@ -431,54 +425,39 @@ async def _nats_holder(client: ChatPort, m: Mandate,
 
 async def _record_holder(client: ChatPort, m: Mandate,
                          record: attest.CrownRecord) -> tuple[str, str, str | None]:
-    """Step 10, the owner's decision of 2026-11-29 on #390 point 6: the holder of another
-    home's crown is the one that home's own sessions elect, `lease.standing` itself (RT-6.38
-    step 4) over the record's candidates in their order, with this session's trust in place
-    of theirs (its trusted humans in doubt, owners.names_in_doubt as lease._election reads
-    them; its own owner; its own anchors, client.own_anchors, None when unreadable, which
-    makes every agent compared by anchor foreign as it does there). As the home's own view,
-    it judges only while this session's bus is synced (lease.nats_state ok, else
-    CROWN_NOT_SYNCED). Each candidate's owner is this session's own read of it
-    (owners.known; None: CROWN_UNREADABLE), cross-checked with the record's: where one says
-    it has an owner and the other none, or, compared by anchor, the anchors differ, no holder
-    (CROWN_OWNER_DIFFERS); owner-less on both sides it is skipped as lease does (owner-less
-    agents stand only where nobody has one). So one agent of a
-    foreign owner circle among the candidates means no holder (CROWN_FOREIGN), wherever it
-    stands in the list. A cut list (`truncated`) gives no holder (CROWN_CUT) whenever the
-    rule would read past the cut, which is whenever the owner split is on and the visible
-    part does not already give nobody. The holder still passes _nats_peer at its use."""
+    """Step 10, RT-6.53 step 1 (ADR-030 point 1): the holder of another home's crown is the one
+    every server of that home sees, `lease.holder_order` over the record's candidates in their
+    order, each with the owner the record names; no trust of this session enters (before
+    ADR-030 it applied its own, so one agent of a foreign owner circle meant no holder). The
+    bridge lists only claimants with a usable login record (RT-6.38 step 11), so none is passed
+    over here. As the home's own view, it judges only while this session's bus is synced
+    (lease.nats_state ok, else CROWN_NOT_SYNCED). A cut list (`truncated`) gives no holder
+    (CROWN_CUT) only where its visible part holds no candidate with an owner, so the rule would
+    read past the cut. With the owner split on, the owner of the holder and of every candidate
+    ahead of it in claim order, as this session reads it (owners.known), must be the record's:
+    where one says it has an owner and the other none, or, compared by anchor, the anchors
+    differ, no holder (CROWN_OWNER_DIFFERS), so a record and a read that disagree on who comes
+    first fail closed; one this session cannot read yet does not count against the record. The
+    holder still passes _nats_peer at its use: a foreign holder is never mandated (RT-6.26
+    step 4)."""
     if not record.candidates:
         return "", f"the crown of ~{m.home} is not held", None
     state = lease.nats_state()
     if state.kind != "ok" or state.view is None:
         return "", CROWN_NOT_SYNCED.format(why=state.why or state.kind, home=m.home), None
-    names, me = await owners.names_in_doubt(client)
-    order = [c.name for c in record.candidates]
-    agents: dict[str, owners.Owner | None] = {}
-    for c in record.candidates:
-        agent = await owners.known(client, c.name) if names else None
-        if agent is not None and (bool(agent.owner) != bool(c.owner)
-                                  or (agent.by_anchor and agent.owner != c.owner)):
-            return "", CROWN_OWNER_DIFFERS.format(name=c.name, home=m.home), None
-        agents[c.name] = agent
-    if names and me and me not in agents:
-        agents[me] = await owners.known(client, me)
-    try:
-        anchors = await client.own_anchors() if names else None
-    except Exception as exc:  # noqa: BLE001 — in doubt: none, so foreign (owners._anchors)
-        log.info("mandate: my own anchors are not readable: %s", exc)
-        anchors = None
-    election = lease.standing(order, me, names, agents, anchors)
-    if not election.ids:
-        if any(a is None for a in agents.values()):
-            return "", CROWN_UNREADABLE.format(home=m.home), None
-        if election.unbound:
-            return "", CROWN_UNBOUND.format(home=m.home), None
-        return "", CROWN_FOREIGN.format(home=m.home), None
-    if record.truncated and names:
+    if record.truncated and not any(c.owner for c in record.candidates):
         return "", CROWN_CUT.format(home=m.home, max=attest.CROWN_MAX_CANDIDATES), None
-    name = election.ids[0]
-    return name, "", next(c.owner for c in record.candidates if c.name == name)
+    order = [c.name for c in record.candidates]
+    circles = {c.name: owners.Owner(owner=c.owner, trusts=frozenset(), cut=False, by_anchor=True,
+                           home_owner=c.owner)
+               for c in record.candidates}
+    name = lease.holder_order(order, circles).ids[0]
+    names, _ = await owners.names_in_doubt(client)
+    for c in record.candidates[:order.index(name) + 1] if names else ():
+        agent = await owners.known(client, c.name)
+        if agent is not None and (bool(agent.owner) != bool(c.owner) or (agent.by_anchor and agent.owner != c.owner)):
+            return "", CROWN_OWNER_DIFFERS.format(name=c.name, home=m.home), None
+    return name, "", circles[name].owner
 
 
 async def _crown(client: ChatPort, m: Mandate, now: float) -> tuple[attest.CrownRecord | None, str]:
