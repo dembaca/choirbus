@@ -231,12 +231,13 @@ REPLAY_SEEN_MAX = 5000  # people's events the replay remembers by count, not tim
 MM_CHANNEL_MAX = 10_000  # Mattermost post ids whose channel is kept for thread and reactions
 
 
-def _holder_owner(circle: owners.Owner | None) -> tuple[str, str]:
-    """(owner as people read it, owner anchor) of the crown's holder (RT-6.53 step 2,
-    CrownView.holder_owner and holder_anchor): the anchor only from a login record, '' else."""
+def _holder_owner(circle: owners.Owner | None) -> tuple[str, str, str]:
+    """(owner as people read it, owner anchor, the home's owner anchor) of the crown's holder
+    (RT-6.53 step 2, CrownView.holder_owner, holder_anchor and home_owner, ADR-030 part C): the
+    anchors only from a login record, '' else."""
     if circle is None:
-        return "", ""
-    return circle.display(), circle.owner if circle.by_anchor else ""
+        return "", "", ""
+    return circle.display(), circle.owner if circle.by_anchor else "", circle.home_owner
 
 
 def _handover_of(got: tuple[str, str, float] | None, now: float, me: str, standing: Sequence[str],
@@ -4556,7 +4557,7 @@ class NatsPort:
         if att is None or not anchor or att.owner_anchor != anchor:
             return None
         return AttestedCircle(att.owner_anchor, frozenset(a for a, _ in att.trusted), att.cut,
-                              att.owner_name, frozenset(n for _, n in att.trusted))
+                              att.owner_name, frozenset(n for _, n in att.trusted), att.home_owner)
 
     def _records_on(self) -> bool:
         """The login service writes records; with plan B piece 4 on always: then no owner is
@@ -4890,7 +4891,7 @@ class NatsPort:
         handover, handed_by, holder, awaited = self._crown_handover(bus, home, (me, order, standing), agents,
                                                                     records_on, info, pending)
         circle = agents.get(holder) if holder else None
-        shown, anchor = _holder_owner(circle)
+        shown, anchor, home_owner = _holder_owner(circle)
         return lease.CrownView(me=me, holder=holder, candidates=tuple(standing),
                                member=bus.is_member(home, me),
                                claim_age=bus.server_now - mine[1] if mine is not None else None,
@@ -4899,6 +4900,7 @@ class NatsPort:
                                takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by,
                                awaited=awaited, passed=held.passed,
                                holder_owner=shown, holder_anchor=anchor,
+                               home_owner=home_owner,
                                holder_is=lease.holder_is(holder, me, circle, self._names, self._own_anchors()))
 
     def _note_passed(self, passed: Sequence[str]) -> None:
@@ -4918,7 +4920,7 @@ class NatsPort:
         if circle is not None:
             return owners.Owner(owner=circle.owner_anchor, trusts=circle.trusted_anchors, cut=circle.cut,
                                 attested=True, by_anchor=True, shown=circle.owner_name,
-                                shown_trusts=circle.trusted_names)
+                                shown_trusts=circle.trusted_names, home_owner=circle.home_owner)
         if records_on:
             return None
         return owners.Owner(owner=bus.owner_of(agent), trusts=frozenset(), cut=False)

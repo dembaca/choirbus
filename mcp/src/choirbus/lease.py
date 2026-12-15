@@ -295,7 +295,8 @@ class CrownView:
     usable login record, in claim order (RT-6.53 step 1: they block nobody); holder_owner: the
     holder's owner as people read it; holder_anchor: that owner's anchor from the holder's login
     record ('' without records), for what checks the holder rather than shows it (a later follow,
-    ADR-030 part D); holder_is: what the holder is for this session's agent
+    ADR-030 part D); home_owner: the anchor of the home's owner as that record states it ('' when
+    it states none; ADR-030 part C, for the follow's condition "the home's owner"); holder_is: what the holder is for this session's agent
     (holder_is: HOLDER_SELF, HOLDER_PEER, HOLDER_SPLIT_OFF, HOLDER_FOREIGN; RT-6.53 step 2)."""
 
     me: str
@@ -314,6 +315,7 @@ class CrownView:
     passed: tuple[str, ...] = ()
     holder_owner: str = ""
     holder_anchor: str = ""
+    home_owner: str = ""
     holder_is: str = ""
 
     @property

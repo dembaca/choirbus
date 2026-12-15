@@ -26,6 +26,10 @@ Needs: 0.123.0 on every host of a home with agents of several owners.
 
 ### Changed
 
+- **The login service states the home's owner in the attestation (ADR-030 part C, RT-6.41 step 3):** the record
+  of an agent's credential carries `home_owner`, the anchor of the granted home's owner (omitted when none), and the
+  MCP server reads it from the crown holder's record into `CrownView.home_owner`, for the follow's condition "the
+  home's owner" (part D). No right changes; older hosts ignore the key.
 - **One crown holder per home, the same for every server, across owner circles (ADR-030 part A, RT-6.53, MCP
   server and bridge):** an agent of a foreign owner circle no longer makes nobody stand, and a claimant whose login
   record is missing or expired no longer makes the crown unknown for the whole home (#397): such a claimant is passed

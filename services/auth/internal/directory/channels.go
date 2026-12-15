@@ -48,6 +48,23 @@ func (c Channels) ClosedHomes(ctx context.Context, sub string, channels []string
 	return c.Store.ClosedHomes(ctx, sub, channels)
 }
 
+// HomeOwnerAnchor is the anchor of the home's owner, "" when the home is unknown, has no owner or
+// its owner has no identity (ADR-030 part C: the login record states it, so a host can read it).
+func (c Channels) HomeOwnerAnchor(ctx context.Context, home string) (string, error) {
+	if _, err := c.Store.Imported(ctx); err != nil {
+		return "", err
+	}
+	ch, _, ok, err := c.Store.Channel(ctx, home)
+	if err != nil || !ok || ch.Owner == "" {
+		return "", err
+	}
+	id, _, found, err := c.Store.Identity(ctx, ch.Owner)
+	if err != nil || !found {
+		return "", err
+	}
+	return id.Anchor, nil
+}
+
 // ListChannels is the directory's channels, for the bridge's credential
 // (#318).
 func (c Channels) ListChannels(ctx context.Context) ([]Channel, error) {
