@@ -5457,7 +5457,10 @@ longer read-only.
   login's window is 403 `no_right`, not `login_stale`: in a halted or retired home no
   login gives the right ("answer it in the chat"); only a trust the agent gave after the
   credential was issued is settled by a fresh login, so the link comes along without the
-  page's stale gate (#1088).
+  page's stale gate (#1088). The operator's anchor, which "for me", "I may answer" and the
+  Manage page's key panes wait for, comes with the login's own record up to 30 s after the
+  login: since 0.124.0 the page asks `/v1/me` again every 5 s while it is missing, for at
+  most a minute (RT-6.43 step 2).
 - **What is not here:** a remark from the
   thread drawer (open question 3: a later PR), and the bridge's note "answered in
   the console by <name>" under the ask's Mattermost copy (open question 2, yes),
