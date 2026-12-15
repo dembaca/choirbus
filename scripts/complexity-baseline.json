@@ -133,7 +133,7 @@
   "pi/choirbus.ts::waitResult": [24],
   "scripts/doc-check.py::env_page": [18],
   "services/auth/internal/admin/accounts.go::putAccount": [16],
-  "services/auth/internal/app/callout.go::LoadSettings": [29],
+  "services/auth/internal/app/callout.go::LoadSettings": [27],
   "services/auth/internal/app/callout.go::RunCallout": [31],
   "services/auth/internal/callout/config.go::check": [23],
   "services/auth/internal/callout/service.go::authorize": [31],

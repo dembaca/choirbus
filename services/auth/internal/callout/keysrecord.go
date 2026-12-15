@@ -1,7 +1,7 @@
 package callout
 
 // The key list record (RT-6.55 step 2, ADR-024's amendment of 2026-12-15): the passkeys a person
-// registered with the console, on `<presence>.keys.<anchor token>.v1`, a subject only this service
+// registered with the console, on `<presence>_keys.<anchor token>.v1`, a subject only this service
 // may publish on (perms.go gives no agent and no console login a right there; the PRESENCE
 // stream keeps the newest message per subject). A host's MCP server reads the newest record for its
 // owner's anchor and judges the keys by its own rules (ADR-024): this service states what it was

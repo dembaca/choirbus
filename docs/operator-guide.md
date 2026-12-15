@@ -280,6 +280,7 @@ the names with their old spellings in
 | `CB_AUTH_MEMBER_GROUP` | **required since 0.118.0** (unset, the login service does not start): the Keycloak group of everyone who may use the bus, as the group mapper writes it (with or without a leading `/`; the group mapper's claim is `CB_AUTH_APPROVER_CLAIM`, default `groups`). A token without it gets no credential for an agent (`login: not a member of the bus's group`) and no console route; take someone out of the bus by taking them out of this group (or out of Keycloak) |
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the directory has its `meta.imported` mark (chapter 7): a missing bucket or mark then refuses every login |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
+| `CB_AUTH_CONSOLE_RP_ID`, `CB_AUTH_CONSOLE_ORIGIN` | from 0.125.0 the relying party id (`console.example.org`) and the web origin (`https://console.example.org`) of the console's passkeys, both or neither; without them `PUT /v1/me/keys` answers 503 (RT-6.55 step 4) |
 | `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; since 0.113.0 a username holds nobody unless it is the person's anchor (until 0.112.0 it held whoever logged in with it); write the anchor line too, since consumers older than 0.111.0 carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
 
 Leave the subject prefixes at their defaults unless you change them on every side.
@@ -1143,10 +1144,11 @@ also makes the stream `KEYS` and one consumer per agent (`<agent>_keys`).
    ([`services/auth/nats-server.example.conf`](../services/auth/nats-server.example.conf); `presence`
    is the example's prefix: use your own, the records' subject is that prefix with `_keys` after
    it). No agent, console login or bridge user gets them.
-2. **Without them** the logins go on: the service logs that the key list records are off, writes
-   none and makes the stream once a reload grants the rights; no host reads a person's keys (none
-   are registered yet in the first part, so nothing is lost).
-3. **Order:** the login service first, then the console and the hosts (the release's `Needs:` line).
+2. **Set the relying party** (`CB_AUTH_CONSOLE_RP_ID` and `CB_AUTH_CONSOLE_ORIGIN`, the Helm chart's `auth.consoleRpId` and `auth.consoleOrigin`): the host name the console is served from, and its origin. A first key is made for exactly this pair; a person cannot name another. Unset, registering a key answers 503 and everything else goes on. Set them to what the console's page asks the browser for, as a key is bound to them: after a change, people re-register their keys (a list with no live key takes the new pair; a host that remembers the old pair counts the new record as nothing).
+3. **Without the rights** the logins go on: the service logs that the key list records are off, writes
+   none and makes the stream once a reload grants the rights; a registered key is kept
+   in the directory all the same and its record follows once the stream is there.
+4. **Order:** the login service first, then the console and the hosts (the release's `Needs:` line).
 
 ### Hosts before a bridge that makes readable bots
 
