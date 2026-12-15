@@ -37,7 +37,10 @@ type Attestation struct {
 	Home    string   // the home the login service stated
 	HasHome bool     // false: an older login service stated none
 	Alias   string   // the agent's readable name the login service issued (#413): "" without one
-	Exp     time.Time
+	// HomeOwner is the anchor of the stated home's owner (ADR-030 part C): "" when the login service
+	// states none (an older one, an ownerless home, a malformed value, which never drops the record).
+	HomeOwner string
+	Exp       time.Time
 }
 
 // Names says whether anchor is the owner or one of the trusted humans.
@@ -79,15 +82,17 @@ func AttestAgent(subject string) (agent string, ok bool) {
 // boolean, no other field, exp after iat. home may be absent.
 func DecodeAttestation(agent string, body []byte) (Attestation, error) {
 	var raw struct {
-		V       *int            `json:"v"`
-		Agent   *string         `json:"agent"`
-		Home    *string         `json:"home"`
-		Alias   any             `json:"alias"` // #413: a non-string is ignored, never the record
-		Owner   *attestPerson   `json:"owner"`
-		Trusted *[]attestPerson `json:"trusted"`
-		Cut     *bool           `json:"cut"`
-		Iat     *int64          `json:"iat"`
-		Exp     *int64          `json:"exp"`
+		V     *int    `json:"v"`
+		Agent *string `json:"agent"`
+		Home  *string `json:"home"`
+		Alias any     `json:"alias"` // #413: a non-string is ignored, never the record
+		// HomeOwner: ADR-030 part C, ignored when malformed like the alias
+		HomeOwner any             `json:"home_owner"`
+		Owner     *attestPerson   `json:"owner"`
+		Trusted   *[]attestPerson `json:"trusted"`
+		Cut       *bool           `json:"cut"`
+		Iat       *int64          `json:"iat"`
+		Exp       *int64          `json:"exp"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
@@ -122,6 +127,9 @@ func DecodeAttestation(agent string, body []byte) (Attestation, error) {
 		a.Home, a.HasHome = *raw.Home, true
 	}
 	a.Alias = attestAlias(raw.Alias) // #413: malformed or non-string is "", the record stands
+	if s, ok := raw.HomeOwner.(string); ok && attestAnchorRE.MatchString(s) {
+		a.HomeOwner = s
+	}
 	return a, nil
 }
 

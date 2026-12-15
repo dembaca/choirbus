@@ -259,22 +259,26 @@ async def test_the_crown_over_nats_stands_for_peers_by_anchor_and_not_for_a_fore
     view = w.view()
     assert view is not None and view.holder == NAME_B and view.candidates == (NAME_B, NAME_ME)
     assert view.holder_is == lease.HOLDER_PEER
-    # an older claimant of another anchor, though it is called alice: it holds for every server
-    # (RT-6.53 step 1), and to this session it is a foreign holder, never a peer by its name (step 2)
+    # an older claimant of another anchor, though it is called alice: since ADR-030 part C (second
+    # amendment) it never holds, the home's owner being u1 (RT-6.53 step 1)
     attested(w.fake, NAME_A, ("u2", "alice"), (("u2", "alice"),))
+    w.fake.attestations[NAME_A] = dataclasses.replace(w.fake.attestations[NAME_A], home_owner="u1")
     claimant(w.fake, NAME_A, 10, owner="u2")
     view = w.view()
-    assert view is not None and view.holder == NAME_A and view.candidates == (NAME_A, NAME_B, NAME_ME)
-    assert view.holder_is == lease.HOLDER_FOREIGN
+    assert view is not None and view.holder == NAME_B and view.candidates == (NAME_B, NAME_ME)
+    assert view.holder_is == lease.HOLDER_PEER
     # the view keeps the holder owner's anchor beside the name people read (Fable's point 2,
     # n1:ai-agent-bus-dev:21756): a later follow checks the anchor, never the name
-    assert (view.holder_owner, view.holder_anchor) == ("alice", "u2")
-    # ADR-030 part C: the home's owner as the holder's record states it, '' when it states none
-    assert view.home_owner == ""
-    att = w.fake.attestations[NAME_A]
-    w.fake.attestations[NAME_A] = dataclasses.replace(att, home_owner="u9")
+    assert (view.holder_owner, view.holder_anchor) == ("alice", "u1")
+    # ADR-030 part C: the home's owner as the holder's record states it
+    assert view.home_owner == "u1"
+    # no home owner stated anywhere (an older login service): nobody holds
+    for n in (NAME_ME, NAME_B, NAME_A):
+        w.fake.attestations[n] = dataclasses.replace(w.fake.attestations[n], home_owner="")
+    w.fake.attestation_of = lambda agent: (  # type: ignore[method-assign]
+        w.fake.attestations.get(agent))
     view = w.view()
-    assert view is not None and view.holder == NAME_A and view.home_owner == "u9"
+    assert view is None or view.holder == ""
 
 
 async def test_the_crown_over_nats_without_my_own_attestation_passes_me_over(w: World) -> None:

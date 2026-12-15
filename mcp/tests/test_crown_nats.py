@@ -129,7 +129,7 @@ class World:
             if agent in fake.attestations:
                 return kept_att(agent)
             o = anchor_of(agent)
-            return natsbus.Attestation(o, o, ((o, o),), False, fake.server_now + 3600)
+            return natsbus.Attestation(o, o, ((o, o),), False, fake.server_now + 3600, home_owner=o)
 
         fake.anchor_of = anchor_of  # type: ignore[method-assign]
         fake.attestation_of = attestation_of  # type: ignore[method-assign]
@@ -240,13 +240,22 @@ def test_the_holder_rule_by_itself() -> None:
     """RT-6.53 step 1: lease.holder_order. Passed over without a record, owners before
     owner-less claimants, claim order otherwise; `leads` (ADR-030's part C) comes first."""
     def o(owner: str) -> owners.Owner:
-        return owners.Owner(owner=owner, trusts=frozenset({owner} if owner else set()), cut=False, by_anchor=True)
+        return owners.Owner(owner=owner, trusts=frozenset({owner} if owner else set()), cut=False, by_anchor=True,
+                            home_owner=owner)
     circles: dict[str, owners.Owner | None] = {"a": o(""), "b": None, "c": o("carol"), "d": o("alice")}
     got = lease.holder_order(["a", "b", "c", "d"], circles)
     assert got.ids == ["c", "d"] and got.passed == ("b",)
     assert lease.holder_order(["a", "b"], circles).ids == ["a"]  # nobody with an owner: the readable stand
     assert lease.holder_order(["b"], circles).ids == []
     assert lease.holder_order(["a", "b", "c", "d"], circles, leads=frozenset({"alice"})).ids == ["d", "c"]
+    # ADR-030 part C (second amendment): by anchor only the home owner's claimants stand
+    def of(owner: str, home_owner: str) -> owners.Owner:
+        return owners.Owner(owner=owner, trusts=frozenset({owner}), cut=False, by_anchor=True, home_owner=home_owner)
+    foreign_first = {"f": of("carol", "alice"), "g": of("alice", "alice"), "h": of("alice", "")}
+    assert lease.holder_order(["f", "g"], foreign_first).ids == ["g"]  # the foreign claimant first never holds
+    assert lease.holder_order(["f"], foreign_first).ids == []  # no owner's agent: no crown
+    assert lease.holder_order(["h", "g"], foreign_first).ids == ["g"]  # a record stating no home owner never stands
+    assert lease.holder_order(["h"], foreign_first).ids == []  # and where none does, nobody holds
     assert lease.holder_is("", "me", None, {"x"}, None) == ""
     assert lease.holder_is("me", "me", o("x"), {"x"}, frozenset({"x"})) == lease.HOLDER_SELF
     assert lease.holder_is("c", "me", o("x"), {"x"}, None) == lease.HOLDER_FOREIGN  # own anchors unread

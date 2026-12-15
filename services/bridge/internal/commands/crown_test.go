@@ -128,7 +128,7 @@ func TestTheCrownRecordOverHTTP(t *testing.T) {
 // loginRecord writes a login record that stays fresh for the agent, naming owner
 // (the anchor its presence subject names).
 func loginRecord(a *presence.Attestations, agent, owner string, seq uint64) {
-	a.Observed(agent, presence.Attestation{Owner: owner, Trusted: []string{}, Exp: time.Now().Add(100 * 365 * 24 * time.Hour)}, seq)
+	a.Observed(agent, presence.Attestation{Owner: owner, HomeOwner: owner, Trusted: []string{}, Exp: time.Now().Add(100 * 365 * 24 * time.Hour)}, seq)
 }
 
 // noRecords is an attestation replay read to its end that held none (#400).

@@ -1634,14 +1634,18 @@ def holder_order(order: Sequence[str], circles: Mapping[str, owners.Owner | None
     usable login record (None: missing, expired or not its presence's owner). A claimant without
     one is passed over and blocks nobody; of the others those with an owner stand, and only where
     none has one every readable claimant stands (an agent without an owner never stands beside
-    one with an owner). No server's own trust enters: not its trusted humans, not its anchors.
+    one with an owner). By anchor (the login service's records) a claimant stands only when its
+    owner is the home's owner its record states (ADR-030 part C, the second amendment): a foreign
+    claimant never holds, and no stated home owner means nobody holds. No server's own trust
+    enters: not its trusted humans, not its anchors.
 
     `leads` is the place of the home's leads (ADR-030's amendment, part C): owner anchors whose
     claimants come first, in claim order among themselves. Empty until the leads are built."""
     readable = [a for a in order if circles.get(a) is not None]
     passed = tuple(a for a in order if circles.get(a) is None)
-    owned = [a for a in readable if (c := circles[a]) is not None and c.owner]
-    ids = owned or readable
+    owned = [a for a in readable if (c := circles[a]) is not None and c.owner
+             and (not c.by_anchor or c.owner == c.home_owner)]
+    ids = owned or [a for a in readable if (c := circles[a]) is not None and not c.owner]
     if leads:
         ids = sorted(ids, key=lambda a: getattr(circles[a], "owner", "") not in leads)  # stable
     return Standing(ids, passed)

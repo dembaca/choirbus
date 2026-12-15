@@ -203,8 +203,12 @@ class FakeNats:
         return self.owners.get(agent, "")
 
     def attestation_of(self, agent: str) -> Attestation | None:
+        """The fake's world: unless a test states the home's owner, the claimant's own owner owns the
+        home (ADR-030 part C, RT-6.53 step 1: only its agents stand), so the older cases hold."""
         att = self.attestations.get(agent)
-        return att if att is not None and att.exp > self.server_now else None
+        if att is None or att.exp <= self.server_now:
+            return None
+        return att if att.home_owner else dataclasses.replace(att, home_owner=att.owner_anchor)
 
     def attestations_of(self, agent: str) -> list[Attestation]:
         return ([self.attestations[agent]] if agent in self.attestations else [])
