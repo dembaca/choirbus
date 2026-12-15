@@ -68,7 +68,8 @@ push version tags.
 Once the owner's signed tag is pushed, `.github/workflows/publish.yml` verifies it
 (`scripts/verify-release-tag.sh`) against the repository variable `RELEASE_SIGNERS`,
 packs exactly its commit and, after the owner approves the `npm-publish` environment,
-publishes `@choirbus/opencode` and `@choirbus/pi` with npm's provenance
+publishes the three service images and the Helm chart to ghcr.io (from 0.124.0, with GitHub's
+build provenance) and `@choirbus/opencode` and `@choirbus/pi` with npm's provenance
 ([publishing the packages](docs/operator-guide.md#publishing-the-packages-the-repositorys-owner)).
 Agents never publish and never approve that environment.
 
