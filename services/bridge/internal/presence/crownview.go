@@ -261,3 +261,25 @@ func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, erro
 	}
 	return Crown{}, false, nil
 }
+
+// Holders names the holder of a home's crown: Claims by the claims alone, CrownView by the hosts'
+// rule as well (RT-6.53 step 1).
+type Holders interface {
+	Holder(channel string, p PresenceOf, window time.Duration, member func(channel, name string) bool) string
+}
+
+// Holder is the home's crown holder by the same rule the hosts and the crown record use (RT-6.53
+// step 1, ADR-030 parts A and C): of the qualified claimants (as Claims.Holder counts them) those
+// `usable` keeps, the taker of a handover that counts, else the first. A first claimant without a
+// usable login record, a foreign one, or one whose owner is not the home's, is passed over, so the
+// 👑 shows on the real holder and its header line and goal writes are accepted. "" for none, and
+// while the claims or the attestations are not read (fails closed: nothing is shown or written).
+func (v *CrownView) Holder(channel string, p PresenceOf, window time.Duration,
+	member func(channel, name string) bool) string {
+	if v.Claims == nil || v.Attest == nil || !v.Claims.Read() || !v.Attest.Read() {
+		return ""
+	}
+	q, _ := v.usable(channel, v.Claims.Qualified(channel, p, window, member))
+	name, _ := v.Claims.pick(channel, q)
+	return name
+}

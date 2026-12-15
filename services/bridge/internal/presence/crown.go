@@ -338,9 +338,8 @@ type PresenceOf interface {
 // first by (claim time, stream sequence, name); "" for none, and before the
 // claims were read. It is the MCP server's natsbus.crown_candidates, first
 // entry, except while a handover names its taker (HolderClaim, #597). The MCP server's own view also passes over a claimant without
-// a usable login record (lease.holder_order, RT-6.53 step 1): where that differs, the bridge
-// names another holder than the sessions, so no crown shows and no header
-// line is written.
+// a usable login record (lease.holder_order, RT-6.53 step 1), which Claims alone cannot see: the
+// 👑 mirror, the header line and the goal record's writer take CrownView.Holder instead (Holders).
 func (c *Claims) Holder(channel string, p PresenceOf, window time.Duration,
 	member func(channel, name string) bool) string {
 	name, _ := c.HolderClaim(channel, p, window, member)
@@ -354,7 +353,13 @@ func (c *Claims) Holder(channel string, p PresenceOf, window time.Duration,
 // nats_port._view_holder; otherwise the first of the claim order.
 func (c *Claims) HolderClaim(channel string, p PresenceOf, window time.Duration,
 	member func(channel, name string) bool) (string, time.Time) {
-	q := c.Qualified(channel, p, window, member)
+	return c.pick(channel, c.Qualified(channel, p, window, member))
+}
+
+// pick is the holder among the qualified claimants q of channel, in claim order: the taker of a
+// handover that counts, else the first. q may be the qualified ones less those without a usable
+// login record (CrownView.Holder); "" and the zero time for none.
+func (c *Claims) pick(channel string, q []Claimant) (string, time.Time) {
 	if len(q) == 0 {
 		return "", time.Time{}
 	}

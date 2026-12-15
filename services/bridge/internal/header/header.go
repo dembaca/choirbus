@@ -195,8 +195,11 @@ type Writer struct {
 	Homes     *homes.Set // the homes the bridge serves
 	ChannelID func(ctx context.Context, home string) (string, error)
 	Claims    *presence.Claims
-	Presence  presence.PresenceOf
-	Bots      Bots
+	// Holders names the home's crown holder; nil is Claims alone. The bridge sets a
+	// presence.CrownView, so the holder is the one the hosts name (RT-6.53 step 1, #1059).
+	Holders  presence.Holders
+	Presence presence.PresenceOf
+	Bots     Bots
 	// Member says whether an agent is a member of a channel, as the crown
 	// counts it (presence.Snapshot.CrownMember, #597); nil checks no
 	// membership (the claims alone).
@@ -281,7 +284,7 @@ func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) 
 	if window == 0 {
 		window = 90 * time.Second
 	}
-	if holder := w.Claims.Holder(p.Channel, w.Presence, window, w.Member); holder != agent {
+	if holder := w.holders().Holder(p.Channel, w.Presence, window, w.Member); holder != agent {
 		return nil, fmt.Errorf("not the crown holder of ~%s by the claims (RT-6.38)", p.Channel)
 	}
 	cid, err := w.ChannelID(ctx, p.Channel)
@@ -348,4 +351,12 @@ func cut(text string, room int) string {
 		return strings.TrimRightFunc(string(r[:room-1]), unicode.IsSpace) + "…"
 	}
 	return ""
+}
+
+// holders is what names the crown holder: Holders, else the claims alone.
+func (w *Writer) holders() presence.Holders {
+	if w.Holders != nil {
+		return w.Holders
+	}
+	return w.Claims
 }

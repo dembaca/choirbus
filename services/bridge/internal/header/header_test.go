@@ -610,3 +610,22 @@ func TestALineBeforeTheMembershipsWereReadIsRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type holderIs string
+
+func (h holderIs) Holder(string, presence.PresenceOf, time.Duration, func(channel, name string) bool) string {
+	return string(h)
+}
+
+// #1059: the line is written for the holder Holders names (the hosts' rule), not for the first claimant by the claims.
+func TestTheLineIsWrittenForTheHolderTheHostsName(t *testing.T) {
+	e := newEnv(t)
+	e.w.Holders = holderIs("agent-b")
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, line(OldBusHeader))); err == nil ||
+		!strings.Contains(err.Error(), "crown holder") || e.bot.header != "" {
+		t.Fatalf("the claims' first is not the holder: %v, header %q", err, e.bot.header)
+	}
+	if _, err := e.w.Piece(context.Background(), "agent-b", req(t, line(OldBusHeader))); err != nil {
+		t.Fatal(err)
+	}
+}

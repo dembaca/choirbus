@@ -204,8 +204,11 @@ func (n NATS) Publish(ctx context.Context, subject string, body []byte) error {
 // Writer answers one home's goal request: the home is served, the claims name
 // the sender its holder, and the record validates. The zero Writer refuses.
 type Writer struct {
-	Homes    *homes.Set // the homes the bridge serves
-	Claims   *presence.Claims
+	Homes  *homes.Set // the homes the bridge serves
+	Claims *presence.Claims
+	// Holders names the home's crown holder; nil is Claims alone. The bridge sets a
+	// presence.CrownView, so the holder is the one the hosts name (RT-6.53 step 1, #1059).
+	Holders  presence.Holders
 	Presence presence.PresenceOf
 	Prefix   string // the goals subject prefix; "" takes DefaultPrefix
 	Window   time.Duration
@@ -275,7 +278,7 @@ func (w *Writer) holds(agent string, req requests.Request) (Payload, error) {
 	if window == 0 {
 		window = Window
 	}
-	if holder := w.Claims.Holder(p.Home, w.Presence, window, w.Member); holder != agent {
+	if holder := w.holders().Holder(p.Home, w.Presence, window, w.Member); holder != agent {
 		return p, fmt.Errorf("not the crown holder of ~%.64s by the claims (RT-6.38)", p.Home)
 	}
 	return p, nil
@@ -476,4 +479,12 @@ func realDate(s string) bool {
 	}
 	_, err := time.Parse("2006-01-02", s)
 	return err == nil
+}
+
+// holders is what names the crown holder: Holders, else the claims alone.
+func (w *Writer) holders() presence.Holders {
+	if w.Holders != nil {
+		return w.Holders
+	}
+	return w.Claims
 }

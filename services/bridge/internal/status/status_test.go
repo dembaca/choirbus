@@ -338,3 +338,21 @@ func TestTheCrownShowsOnTheTakerRightAfterTheRelease(t *testing.T) {
 	e.pass(t, 2)
 	e.want(t, "b", "status online", fmt.Sprintf("custom crown|coordinator · listening · ~home|%d", unix(10*time.Minute)))
 }
+
+type holderIs string
+
+func (h holderIs) Holder(string, presence.PresenceOf, time.Duration, func(channel, name string) bool) string {
+	return string(h)
+}
+
+// #1059: the crown shows on the holder Holders names (the hosts' rule), not on the first claimant by the claims.
+func TestTheCrownShowsOnTheHolderTheHostsNameNotTheFirstClaimant(t *testing.T) {
+	e := newEnv(t)
+	e.claims.Observed("home", "b", 1, now.Add(-2*time.Hour)) // first by the claims, a foreign one
+	e.snap.Observed("b", "o", "", presence.Online, now)
+	e.m.Holders = holderIs("a")
+	e.shown.Observed("a", &presence.Shown{Home: "home", Emoji: "hammer_and_wrench", Text: "working · ~home",
+		Until: now.Add(10 * time.Minute), Crown: true}, now.Add(time.Second))
+	e.pass(t, 1)
+	e.want(t, "a", "status online", fmt.Sprintf("custom crown|coordinator · working · ~home|%d", unix(10*time.Minute)))
+}

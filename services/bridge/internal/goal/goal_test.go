@@ -474,3 +474,22 @@ func TestARecordBeforeTheMembershipsWereReadIsRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type holderIs string
+
+func (h holderIs) Holder(string, presence.PresenceOf, time.Duration, func(channel, name string) bool) string {
+	return string(h)
+}
+
+// #1059: a record is accepted from the holder Holders names, not from the first claimant by the claims.
+func TestTheRecordIsAcceptedFromTheHolderTheHostsName(t *testing.T) {
+	e := newEnv(t)
+	e.w.Holders = holderIs("agent-b")
+	if _, err := e.w.Piece(context.Background(), "agent-a", req(t, payload(validGoals()))); err == nil ||
+		!strings.Contains(err.Error(), "crown holder") {
+		t.Fatalf("the claims' first is not the holder: %v", err)
+	}
+	if _, err := e.w.Piece(context.Background(), "agent-b", req(t, payload(validGoals()))); err != nil {
+		t.Fatal(err)
+	}
+}
