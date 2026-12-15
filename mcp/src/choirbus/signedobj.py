@@ -295,6 +295,54 @@ SCHEMAS: dict[str, dict[str, Check]] = {
 # Exactly these kinds are ADR-024's: a test holds the two lists together.
 assert set(SCHEMAS) == set(KINDS)
 
+# ADR-022 point 3 (#1047): what a person signs to approve an ask, and the certificate by which a passkey
+# lets a session key sign `effect` approvals for a day. Kept apart from ADR-024's kinds: the trust
+# inbox and `pinning` never take them.
+SESSION_KEY_LIFE = 8 * 3600
+APPROVAL_SCHEMAS: dict[str, dict[str, Check]] = {
+    "signed-approval": {"ask": _str(80), "agent": _NAME, "card": _hex64, "class": _enum("effect", "host"),
+                        "action": _str(32), "object": _str(200, 0), "scope": _str(200, 0),
+                        "answer": _str(120), "signer": _ANCHOR, "key": _bytes(maxlen=1024), **_TIMES},
+    "session-key": {"pub": _bytes(maxlen=1024), "signer": _ANCHOR, "classes": _list(_enum("effect"), 1, 1),
+                    "homes": _list(_HOME, 1, 16), **_TIMES},
+}
+APPROVAL_KIND_LIFE: dict[str, int] = {"signed-approval": APPROVAL_LIFE, "session-key": SESSION_KEY_LIFE}
+
+
+def check_approval_object(obj: Any) -> str:
+    """The kind of an object of ADR-022 point 3 (`signed-approval`, `session-key`): `v` 1, the kind's
+    keys and types, `exp` after `iat` within the kind's life, and for an approval an action on its
+    class's list (ADR-021 point 3). Fails closed on anything else."""
+    from . import askclass
+
+    if not isinstance(obj, dict):
+        raise _bad("an object is needed")
+    if obj.get("v") != V or isinstance(obj.get("v"), bool):
+        raise SignedObjectError("version", "an unknown v")
+    kind = obj.get("kind")
+    if not isinstance(kind, str) or kind not in APPROVAL_SCHEMAS:
+        raise SignedObjectError("kind", "an unknown kind")
+    _fit({k: v for k, v in obj.items() if k not in ("v", "kind")}, APPROVAL_SCHEMAS[kind])
+    if obj["exp"] <= obj["iat"] or obj["exp"] - obj["iat"] > APPROVAL_KIND_LIFE[kind]:
+        raise SignedObjectError("life", "exp must be after iat and within the kind's longest life")
+    if kind == "signed-approval":
+        try:
+            askclass.check(obj["class"], obj["action"])
+        except askclass.ClassError:
+            raise SignedObjectError("action", "the action is not on the class's list") from None
+    return kind
+
+
+def parse_approval(raw: bytes) -> tuple[str, dict[str, Any]]:
+    """(kind, object) of the bytes of an approval or a certificate, canonical and checked as
+    `parse` checks the kinds of ADR-024."""
+    obj = loads(raw)
+    kind = check_approval_object(obj)
+    if canonical(obj) != bytes(raw):
+        raise SignedObjectError("not-canonical", "the bytes are not the canonical ones")
+    return kind, obj
+
+
 # The longest life of each kind's `exp` after its `iat` (points 3 and 5).
 LIFE: dict[str, int] = {
     "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
