@@ -8,7 +8,7 @@ import time
 import httpx
 import pytest
 
-from choirbus import hookapi, identity, lease, ownpost, release, session_file, stall, turnend, unread
+from choirbus import gate, hookapi, identity, lease, ownpost, release, session_file, stall, turnend, unread
 from choirbus.mmjson import post_of
 from choirbus.model import UnreadChannel
 
@@ -169,8 +169,61 @@ async def test_wake_says_what_the_listener_would(api, unread_rows, monkeypatch):
     assert (await h.get(f"/v1/wake?since={since}&until={until}")).json()["wake"] is False
     # The coordinator sees every post (RT-6.6).
     client.posts = [post("p", "what is next?", at=now - 1000), mine]
-    monkeypatch.setattr(lease, "crown_until", lambda uid: int(time.time()) + 600)
+    monkeypatch.setattr(lease, "wakes_as_crown", lambda uid: True)  # #618: the awaited taker too
     assert (await h.get(f"/v1/wake?since={since}&until={until}")).json()["reason"] == "addressed"
+
+
+async def test_the_wake_follows_the_circle_rule_through_the_hook_api(api, unread_rows, monkeypatch):
+    """RT-6.53 step 6 (#1057) through GET /v1/wake: a person's plain post wakes the first agent of
+    its author's circle, not the holder; a person's reply in another agent's thread wakes neither
+    (the circle's agent gets agent_thread marks as the holder does, RT-6.6 step 5); a mention
+    still wakes, a gated post never; with no holder in the view the circle's agent wakes."""
+    now = int(time.time() * 1000)
+    bob, carol = "hu:bob", "hu:carol"
+    mine = post("h", "HELLO · agent-me", user=UID, at=now - 60_000)
+    client = FakeClient(agents={OTHER}, posts=[mine])
+    client.trusted = {bob: "bob", carol: "carol"}
+    client.project_channel_name = "proj"
+    h = await api(client)
+    q = f"since={now - 30_000}&until={int(time.time()) + 600}"
+    holder_view = lease.CrownView(me=UID, holder=UID, claimants=(UID, "x"),
+                                  circles=((UID, frozenset({"carol"})), ("x", frozenset({"bob"}))))
+    second_view = lease.CrownView(me=UID, holder="a", claimants=("a", UID),
+                                  circles=(("a", frozenset({"carol"})), (UID, frozenset({"bob"}))))
+    no_holder = lease.CrownView(me=UID, claimants=(UID,), circles=((UID, frozenset({"bob"})),))
+    views = {"view": holder_view}
+    monkeypatch.setattr(lease, "_plain_view", lambda author: views["view"] if author.startswith("hu:") else None)
+    monkeypatch.setattr(gate, "other_agents_thread", lambda client, root, uid: _true_for(root, "t"))
+
+    async def woken(*posts):
+        client.posts = [*posts, mine]
+        return (await h.get(f"/v1/wake?{q}")).json()
+
+    # This session holds the crown: bob's plain post is agent x's (his circle), not addressed to it.
+    monkeypatch.setattr(lease, "wakes_as_crown", lambda uid: True)
+    assert (await woken(post("p", "what is next?", user=bob, at=now - 1000)))["wake"] is False
+    assert (await woken(post("p", "what is next?", user=carol, at=now - 1000)))["reason"] == "addressed"
+    # This session stands second, first of bob's circle: his plain post wakes it.
+    monkeypatch.setattr(lease, "wakes_as_crown", lambda uid: False)
+    views["view"] = second_view
+    assert (await woken(post("p", "what is next?", user=bob, at=now - 1000)))["reason"] == "addressed"
+    # bob's reply in agent OTHER's thread is OTHER's: this session is not woken (it was, and two answered).
+    root = post("t", "TASK · build it", user=OTHER, at=now - 50_000)
+    assert (await woken(post("r", "and the docs", user=bob, root="t", at=now - 1000), root))["wake"] is False
+    # A mention still wakes; a gated post never.
+    assert (await woken(post("m", "@agent-me look", user=bob, root="t", at=now - 1000), root))["reason"] == "addressed"
+    d = session_file.state_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"gate-{UID}.env").write_text(f"GATED=g {int(time.time())}\n")
+    assert (await woken(post("g", "what is next?", user=bob, at=now - 1000)))["wake"] is False
+    # A view without a holder: bob's post is still this session's, carol's (nobody's here) waits.
+    views["view"] = no_holder
+    assert (await woken(post("p", "what is next?", user=bob, at=now - 1000)))["reason"] == "addressed"
+    assert (await woken(post("p", "what is next?", user=carol, at=now - 1000)))["wake"] is False
+
+
+async def _true_for(root, wanted):
+    return root == wanted
 
 
 async def test_a_stall_event_drains_and_wakes_like_a_message(api, unread_rows, monkeypatch):

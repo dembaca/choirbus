@@ -958,14 +958,25 @@ async def _agent_threads(client: ChatPort, raw: list[Post], uid: str) -> set[str
     return {p.id for p in replies if await gate.other_agents_thread(client, p.root_id, uid)}
 
 
+def _marks_agent_threads(raw: list[Post], uid: str) -> bool:
+    """Whether /v1/posts marks agent_thread (RT-6.6 step 5): where this agent wakes as the 👑
+    (lease.wakes_as_crown: the holder, or the awaited taker, #618), or where a reply's author is
+    a person whose plain post wakes it as the first agent of their circle (RT-6.53 step 6,
+    #1057), as the push decides it (server: `agent_thread=crown and …`). Without the marks
+    such an agent counts a person's reply in another agent's thread as its own, and two wake."""
+    return lease.wakes_as_crown(uid) or any(
+        lease.plain_wakes_listener(p.user_id, False) for p in raw if p.root_id and p.user_id)
+
+
 async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """The work channel's posts (or ?channel=), newest first: the last
     ?limit=N, or those since ?since=MS (created or edited). Each says whether
     it is for all agents, an agent's fyi post (RT-6.14), gated by the
     server (RT-6.16), names an agent (no task for the coordinator, RT-6.6 step 5)
     or one gone or not here that this server answers (RT-6.21), and names its
-    files (RT-6.23). While this agent holds the crown, agent_thread marks a
-    human's reply in a thread another agent owns (RT-6.6 step 5,
+    files (RT-6.23). While this agent wakes as the crown, or for a reply's author as
+    the first agent of their circle (_marks_agent_threads), agent_thread marks a
+    human's reply in a thread another agent owns (RT-6.6 step 5, RT-6.53 step 6,
     _agent_threads). With ?since=, my_thread / my_root mark a reply in a
     thread this agent posted in / started, read from the whole thread
     (gate.in_thread: one read per root, kept), so the listener and /v1/wake
@@ -994,7 +1005,7 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
         # (RT-6.2 step 4). A root the request carries costs no read; a root read for
         # one is kept for the other (gate._roots).
         mine = await _my_threads(client, raw, uid) if since else {}
-        agent_threads = await _agent_threads(client, raw, uid) if lease.crown_held(uid) else set()
+        agent_threads = await _agent_threads(client, raw, uid) if _marks_agent_threads(raw, uid) else set()
     gated, absent = gate.gated(uid), gate.absent(uid)
     # Which channel this is, for choirbus-poll.sh to say: as asked, else the work channel's name.
     return 200, {"channel": query.get("channel", "") or client.work_channel_name,
@@ -1474,10 +1485,11 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     uid = who.id
     own = await _own_posts(client, uid, body)
     _, new = await posts(client, {"since": str(since)}, body)
+    holds = lease.wakes_as_crown(uid)  # the holder, or the awaited taker (#618), as the push
     return 200, turnend.wake(new["posts"], own, me=uid,
                              username=who.username, since_ms=since,
-                             coordinator=lease.crown_until(uid) > time.time(),
-                             digest_sec=channel.digest_sec())
+                             coordinator=holds, digest_sec=channel.digest_sec(),
+                             plain=lambda p: lease.plain_wakes_listener(str(p.get("user_id") or ""), holds))
 
 
 async def handoff(client: ChatPort, query: Mapping[str, str],

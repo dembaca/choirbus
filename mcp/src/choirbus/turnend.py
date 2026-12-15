@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from . import a2a, config, files
@@ -145,9 +145,17 @@ def named(post: Mapping[str, Any], username: str) -> bool:
     return bool(words & {"@" + username.lower(), *_BROADCAST})
 
 
+def _coordinator_of(coordinator: bool, plain: Callable[[Mapping[str, Any]], bool] | None
+                    ) -> Callable[[Mapping[str, Any]], bool]:
+    """Whether a post counts as the coordinator's (RT-6.6 step 5): `plain`'s answer per post
+    (RT-6.53 step 6, #1057), else the one flag."""
+    return plain if plain is not None else (lambda _post: coordinator)
+
+
 def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]], *,
          me: str, username: str, since_ms: int, coordinator: bool, digest_sec: float,
-         now: float | None = None) -> dict[str, Any]:
+         now: float | None = None,
+         plain: Callable[[Mapping[str, Any]], bool] | None = None) -> dict[str, Any]:
     """The listener's rules for the work channel's posts since `since_ms`
     (RT-6.2 step 4): a post named for the agent, one naming an absent agent
     its server answers (RT-6.21), one in a thread it posted in, or holding the
@@ -155,7 +163,12 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
     fyi post in a thread the agent did not start (RT-6.14) or gated (RT-6.16);
     holding the 👑, a human's reply in another agent's thread (agent_thread)
     wakes it in no way but a name (RT-6.6 step 5);
+    `plain` (RT-6.53 step 6, #1057) decides per post instead of `coordinator`: a person's plain
+    post wakes this agent as the holder or as the first agent of its author's circle, the
+    same check as the channel push (lease.plain_wake), so the holder gets another circle's
+    post only with its digest;
     the rest wakes it for a digest once the oldest is `digest_sec` old."""
+    coord_of = _coordinator_of(coordinator, plain)
     own = [p for p in recent if p.get("user_id") == me]
     threads = {p.get("root_id") or p.get("id") for p in own}
     roots = {p.get("id") for p in own if not p.get("root_id")}
@@ -165,9 +178,10 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
                 or int(p.get("create_at") or 0) < since_ms):
             continue  # a quiet post: another agent's context line (RT-6.6 step 9)
         root = p.get("root_id") or ""
-        others_thread = coordinator and bool(p.get("agent_thread"))  # RT-6.6 step 5
+        coord = coord_of(p)
+        others_thread = coord and bool(p.get("agent_thread"))  # RT-6.6 step 5
         # my_thread / my_root: from the whole thread (RT-6.2 step 4), beyond `recent`.
-        seen = not others_thread and ((coordinator and not p.get("names_agent"))
+        seen = not others_thread and ((coord and not p.get("names_agent"))
                                       or (bool(root) and root in threads) or bool(p.get("my_thread")))
         mine = (bool(root) and root in roots) or bool(p.get("my_root"))
         if not p.get("gated") and (named(p, username) or p.get("absent")
