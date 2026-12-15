@@ -429,7 +429,9 @@ def _open_asks() -> list[natsbus.OpenAsk]:
                             context=card["context"], recommendation=card["recommendation"],
                             decision=card["decision"], where=card["where"],
                             answers=tuple(card["answers"]), chosen=card["chosen"],
-                            full=bool(card.get("full", True)))
+                            full=bool(card.get("full", True)),
+                            cls=card.get("class", ""), action=card.get("action", ""),
+                            object=card.get("object", ""), scope=card.get("scope", ""))
             for pid, at, human, title, kind, done, card in asks.records(me)]
 
 
@@ -3533,7 +3535,7 @@ def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> 
     and a remark need no signature, and a question (RT-6.25) is of the class `approach`, which
     words still answer. On an ask with answers 👎 picks the second one, which the ask records as
     what it approved: it is signed like any answer."""
-    if not trust.pinned():
+    if not trust.pinned() or item.get("signed") is True:  # RT-6.56: signed, and checked at this host
         return False
     if kind == "reaction" and (not (item.get("answer") or item.get("choice"))
                                or (item.get("answer") == "no" and not item.get("chosen"))):
@@ -3739,6 +3741,12 @@ def _via(raw: Mapping[str, Any]) -> dict[str, str]:
     return {"via": raw["via"]} if raw.get("via") else {}
 
 
+def _signed(raw: Mapping[str, Any]) -> dict[str, bool]:
+    """RT-6.56: `signed` for a console answer whose approval this host checked (`approvals.verify`
+    in NatsPort); it comes only with `via: console` and only from the port's own event."""
+    return {"signed": True} if raw.get("signed") is True and raw.get("via") == "console" else {}
+
+
 def _own_fields(event: Any) -> dict[str, Any]:
     """What a server's own event carries beside its text: crown_moved's to_me, from, to, why
     (ADR-007 amendment 2 point 2); none for the others."""
@@ -3843,7 +3851,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
             # RT-6.11: 👍/✅ yes, 👎/❌ no — an approval only from a trusted human,
             # and only for this ask.
             item |= {"ask": e.raw["ask"], "emoji": e.raw["emoji"],
-                     "answer": asks.answer_of(e.raw["emoji"]), **_via(e.raw)}
+                     "answer": asks.answer_of(e.raw["emoji"]), **_via(e.raw), **_signed(e.raw)}
             posted = asks.answers_of(uid, e.raw["ask"]) if uid else []
             if (choice := asks.choice_of(e.raw["emoji"])) is not None:
                 item["choice"] = choice  # RT-6.11: the keycap of one alternative

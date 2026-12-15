@@ -146,7 +146,9 @@ from . import (
     natsfiles,
     owners,
     records,
+    approvals,
     session_file,
+    signedobj,
     startstage,
     trust,
 )
@@ -864,6 +866,7 @@ class NatsPort:
         # Events that came over NATS from a person without a fresh approver record, judged as
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
+        self._nonces = approvals.NonceStore()  # RT-6.56: one signed approval approves one ask once
         # ... and those judged with one: plan B piece 4 judges every other event of a bound
         # Mattermost account at the read, by that account's record then (`unapproved`)
         self._approved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -3504,7 +3507,7 @@ class NatsPort:
             return "the ask is not in this session's home"  # the record lists the home's asks alone
         try:
             shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
-            full = natsbus.ask_card_sha256_v2(ask)
+            full = natsbus.ask_card_sha256_v3(ask) if ask.cls else natsbus.ask_card_sha256_v2(ask)
         except (UnicodeError, ValueError) as exc:  # no card a console could hash
             return f"the card cannot be hashed ({type(exc).__name__})"
         bus = self._live()
@@ -3518,6 +3521,11 @@ class NatsPort:
         emoji = console_emoji(got.choice, len(shown.answers))
         if emoji is None:
             return "the choice is none of the ask's answers"
+        signed = False
+        if got.proof:
+            if why := self._check_proof(ask, got, ev.anchor, full):
+                return why
+            signed = True
         if not self._new_answer(ask, ev.anchor, emoji, CONSOLE, self._person_approves(ev.anchor)):
             return REPEAT
         uid, ms, target = person_id(ev.anchor), int(ev.time * 1000), post_id(ch, got.ask)
@@ -3526,7 +3534,28 @@ class NatsPort:
         self._judge(("reaction", target, emoji, ev.anchor), ev.anchor)
         self._keep_reaction(ch, got.ask, emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=ms),
-                                        cid, via=CONSOLE, answer_seq=ev.stream_seq))
+                                        cid, via=CONSOLE, answer_seq=ev.stream_seq,
+                                        signed=signed))
+        return ""
+
+    def _check_proof(self, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer, anchor: str, card: str) -> str:
+        """RT-6.56: the signed approval a console answer carries, checked at this host against its
+        pinned keys (approvals.verify); "" when it counts, else why not. The signer must be the
+        answer's own subject, the approval's answer the answer's choice, and its nonce unused;
+        the nonce is spent only for an approval that passed."""
+        if not ask.cls or ask.cls == "approach":
+            return "the ask takes no signed approval"
+        try:
+            facts = approvals.AskFacts(
+                id=ask.mm, agent=self.own_name(), home=self._s.home.lstrip("~").lower(), card=card,
+                cls=ask.cls, action=ask.action, object=ask.object, scope=ask.scope, answers=(got.choice,))
+            verified = approvals.verify(got.proof, facts, trust.load(), int(time.time()))
+        except signedobj.SignedObjectError as exc:
+            return f"the signed approval was refused ({exc.rule})"
+        if verified.signer.lower() != anchor.lower():
+            return "the signed approval is another person's"
+        if not self._nonces.claim(verified.nonce, verified.exp, int(time.time())):
+            return "the signed approval was used before"
         return ""
 
     def _judge(self, key: tuple[str, ...], anchor: str, approved: bool | None = None, *,
