@@ -32,7 +32,8 @@
 {{- $_ := set $env $f.env (printf "/run/choirbus/%s" $f.file) }}
 {{- end }}
 {{- if or $k.metrics.seed $k.metrics.token }}
-{{- $_ := set $env "CB_CONSOLE_METRICS_LISTEN_ADDR" "0.0.0.0:8748" }}
+{{- if not (hasSuffix ":8748" $k.metrics.listenAddr) }}{{ fail "console.metrics.listenAddr: the port stays 8748 (the Service and the NetworkPolicy use it); only the address may change" }}{{ end }}
+{{- $_ := set $env "CB_CONSOLE_METRICS_LISTEN_ADDR" $k.metrics.listenAddr }}
 {{- end }}
 {{- range $key, $v := dict "CB_CONSOLE_DIRECTORY_API" $k.directoryApi "CB_CONSOLE_TRUSTED_PROXIES" $k.trustedProxies "CB_CONSOLE_SERVE_LOGIN_ISSUER" $k.serve.loginIssuer "CB_CONSOLE_SERVE_LOGIN_CLIENT_ID" $k.serve.loginClientId "CB_CONSOLE_SERVE_NATS_URL" $k.serve.natsUrl "CB_CONSOLE_SERVE_RECORDS_URL" $k.serve.recordsUrl "CB_CONSOLE_SERVE_RECORD_SIGNERS" $k.serve.recordSigners "CB_CONSOLE_SERVE_NATS_HOMES" $k.serve.natsHomes "CB_CONSOLE_SERVE_AGENT_LOBBY" $k.serve.agentLobby "CB_CONSOLE_SERVE_AGENT_HOMES" $k.serve.agentHomes "CB_CONSOLE_SERVE_MM_CHAT_URL" $k.serve.mmChatUrl "CB_CONSOLE_SERVE_MM_TEAM" $k.serve.mmTeam "CB_CONSOLE_SERVE_MM_BRIDGE_BOT" $k.serve.mmBridgeBot "CB_CONSOLE_PIN_TAG" $k.pin.tag "CB_CONSOLE_PIN_COMMIT" $k.pin.commit }}
 {{- if $v }}{{ $_ := set $env $key $v }}{{ end }}
@@ -79,20 +80,27 @@ metadata:
   labels: {{- include "choirbus.labels" $c | nindent 4 }}
 spec:
   replicas: 1
+  {{- with $k.strategy }}
+  strategy: {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels: {{- include "choirbus.selector" $c | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "choirbus.labels" $c | nindent 8 }}
+      labels: {{- include "choirbus.podLabels" (dict "c" $c "extra" $k.podLabels "path" "console") | nindent 8 }}
+      {{- with (include "choirbus.podAnnotations" (dict "base" (dict) "extra" $k.podAnnotations "path" "console")) }}
+      {{- . | nindent 6 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
       {{- include "choirbus.pullSecrets" . | nindent 6 }}
+      {{- with (include "choirbus.podPlacement" $k) }}{{ . | nindent 6 }}{{ end }}
       securityContext:
         runAsNonRoot: true
-        runAsUser: {{ .Values.secretMounts.uid }}
-        runAsGroup: {{ .Values.secretMounts.uid }}
-        fsGroup: {{ .Values.secretMounts.uid }}
+        runAsUser: {{ default .Values.secretMounts.uid $k.uid }}
+        runAsGroup: {{ default .Values.secretMounts.uid $k.uid }}
+        fsGroup: {{ default .Values.secretMounts.uid $k.uid }}
         seccompProfile:
           type: RuntimeDefault
       {{- if $files }}
@@ -140,6 +148,8 @@ spec:
             - {name: release-signers, mountPath: /etc/choirbus, readOnly: true}
             {{- end }}
             - {name: tmp, mountPath: /tmp}
+            {{- with $k.extraVolumeMounts }}{{ toYaml . | nindent 12 }}{{ end }}
+      {{- with $k.extraContainers }}{{ toYaml . | nindent 8 }}{{ end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -156,6 +166,7 @@ spec:
         - name: release-signers
           configMap: {name: {{ $name }}-release-signers}
         {{- end }}
+        {{- with $k.extraVolumes }}{{ toYaml . | nindent 8 }}{{ end }}
 ---
 apiVersion: v1
 kind: Service

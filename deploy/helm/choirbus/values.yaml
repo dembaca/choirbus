@@ -20,6 +20,26 @@ auth:
     digest: "sha256:@@digest-of-auth@@"
   resources: {}
   logLevel: info
+  # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
+  # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
+  # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
+  # the pod's own; affinity, nodeSelector and tolerations place it. uid replaces secretMounts.uid
+  # (the pod's user, group and fsGroup) for this service. strategy replaces the Deployment's
+  # (Recreate for the login service and the bridge, the cluster's default for the console).
+  # extraContainers (e.g. a metrics sidecar), extraVolumes and extraVolumeMounts (mounted into the
+  # login service's own container) are Kubernetes objects as they are: the chart checks nothing of them.
+  podLabels: {}
+  podAnnotations: {}
+  hostAliases: []
+  dnsConfig: {}
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+  uid: ""
+  strategy: {}
+  extraContainers: []
+  extraVolumes: []
+  extraVolumeMounts: []
 
   # CB_AUTH_NATS_URL (required) and CB_AUTH_ACCOUNT: the NATS server and the tenant account.
   # The bundled NATS's account is BUS (its configuration is the example's).
@@ -138,6 +158,26 @@ bridge:
     repository: ghcr.io/dembaca/choirbus-bridge
     digest: "sha256:@@digest-of-bridge@@"
   resources: {}
+  # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
+  # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
+  # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
+  # the pod's own; affinity, nodeSelector and tolerations place it. uid replaces secretMounts.uid
+  # (the pod's user, group and fsGroup) for this service. strategy replaces the Deployment's
+  # (Recreate for the login service and the bridge, the cluster's default for the console).
+  # extraContainers (e.g. a metrics sidecar), extraVolumes and extraVolumeMounts (mounted into the
+  # bridge's own container) are Kubernetes objects as they are: the chart checks nothing of them.
+  podLabels: {}
+  podAnnotations: {}
+  hostAliases: []
+  dnsConfig: {}
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+  uid: ""
+  strategy: {}
+  extraContainers: []
+  extraVolumes: []
+  extraVolumeMounts: []
   # CB_BRIDGE_NATS_URL (required); the login service's bridgeNkey is this user's public key.
   natsUrl: ""
   # CB_BRIDGE_MM_URL and CB_BRIDGE_MM_TEAM (required): Mattermost is not in the chart.
@@ -176,6 +216,26 @@ console:
     repository: ghcr.io/dembaca/choirbus-console
     digest: "sha256:@@digest-of-console@@"
   resources: {}
+  # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
+  # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
+  # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
+  # the pod's own; affinity, nodeSelector and tolerations place it. uid replaces secretMounts.uid
+  # (the pod's user, group and fsGroup) for this service. strategy replaces the Deployment's
+  # (Recreate for the login service and the bridge, the cluster's default for the console).
+  # extraContainers (e.g. a metrics sidecar), extraVolumes and extraVolumeMounts (mounted into the
+  # console's own container) are Kubernetes objects as they are: the chart checks nothing of them.
+  podLabels: {}
+  podAnnotations: {}
+  hostAliases: []
+  dnsConfig: {}
+  affinity: {}
+  nodeSelector: {}
+  tolerations: []
+  uid: ""
+  strategy: {}
+  extraContainers: []
+  extraVolumes: []
+  extraVolumeMounts: []
   # CB_CONSOLE_PUBLIC_URL (required): https://<host>; the client's redirect address follows from it.
   publicUrl: ""
   issuer: ""
@@ -192,6 +252,9 @@ console:
   metrics:
     seed: {}
     token: {}
+    # Where the page listens (CB_CONSOLE_METRICS_LISTEN_ADDR); the port stays 8748. 127.0.0.1 keeps it
+    # inside the pod, for a sidecar (extraContainers) that scrapes it and sends it on.
+    listenAddr: "0.0.0.0:8748"
   # What the console serves to a person's host (RT-6.48), under the fingerprint.
   serve:
     loginIssuer: ""

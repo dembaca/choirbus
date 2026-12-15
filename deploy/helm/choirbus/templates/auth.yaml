@@ -64,27 +64,25 @@ metadata:
 spec:
   # Exactly one instance at any moment: its locks live in the process (ADR-033, point 5).
   replicas: 1
-  strategy:
-    type: Recreate
+  strategy: {{- toYaml (default (dict "type" "Recreate") $a.strategy) | nindent 4 }}
   selector:
     matchLabels: {{- include "choirbus.selector" $c | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "choirbus.labels" $c | nindent 8 }}
-      {{- if .Values.nats.bundled }}
-      annotations:
-        # A changed NATS configuration restarts the login service after it (ADR-033, point 5).
-        checksum/nats-config: {{ include (print $.Template.BasePath "/nats.yaml") . | sha256sum }}
+      labels: {{- include "choirbus.podLabels" (dict "c" $c "extra" $a.podLabels "path" "auth") | nindent 8 }}
+      {{- with (include "choirbus.podAnnotations" (dict "comment" "A changed NATS configuration restarts the login service after it (ADR-033, point 5)." "base" (ternary (dict "checksum/nats-config" (include (print $.Template.BasePath "/nats.yaml") . | sha256sum)) (dict) .Values.nats.bundled) "extra" $a.podAnnotations "path" "auth")) }}
+      {{- . | nindent 6 }}
       {{- end }}
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
       {{- include "choirbus.pullSecrets" . | nindent 6 }}
+      {{- with (include "choirbus.podPlacement" $a) }}{{ . | nindent 6 }}{{ end }}
       securityContext:
         runAsNonRoot: true
-        runAsUser: {{ .Values.secretMounts.uid }}
-        runAsGroup: {{ .Values.secretMounts.uid }}
-        fsGroup: {{ .Values.secretMounts.uid }}
+        runAsUser: {{ default .Values.secretMounts.uid $a.uid }}
+        runAsGroup: {{ default .Values.secretMounts.uid $a.uid }}
+        fsGroup: {{ default .Values.secretMounts.uid $a.uid }}
         seccompProfile:
           type: RuntimeDefault
       initContainers:
@@ -122,6 +120,8 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: seeds, mountPath: /run/choirbus, readOnly: true}
+            {{- with $a.extraVolumeMounts }}{{ toYaml . | nindent 12 }}{{ end }}
+      {{- with $a.extraContainers }}{{ toYaml . | nindent 8 }}{{ end }}
       volumes:
         - name: seeds-in
           projected:
@@ -130,6 +130,7 @@ spec:
         - name: seeds
           emptyDir:
             medium: Memory
+        {{- with $a.extraVolumes }}{{ toYaml . | nindent 8 }}{{ end }}
 ---
 apiVersion: v1
 kind: Service

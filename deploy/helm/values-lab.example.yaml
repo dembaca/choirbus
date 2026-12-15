@@ -39,6 +39,14 @@ auth:
     enabled: true
     tlsCert: {name: choirbus-auth-admin-tls, key: tls.crt}
     tlsKey: {name: choirbus-auth-admin-tls, key: tls.key}
+  # What the lab's own network policies and certificates need of the pod (chapter 13, "What a pod can
+  # take beyond the chart's own"): their labels (the policies select `app: choirbus-*`), the
+  # NATS certificate's one name, the DNS resolver's ndots and the node the volume lives on.
+  podLabels: {app: choirbus-auth}
+  hostAliases:
+    - {ip: <the NATS Service's cluster IP>, hostnames: [<the NATS certificate's name>]}
+  dnsConfig: {options: [{name: ndots, value: "1"}]}
+  nodeSelector: {kubernetes.io/hostname: <the node>}
 
 # Who may reach the login service's admin API (the VPN's addresses): required with the admin API.
 networkPolicy:
@@ -61,6 +69,10 @@ bridge:
     mmToken: {name: choirbus-bridge-keys, key: mm.token}
     signingKey: {name: choirbus-bridge-keys, key: signing.key}
     natsCa: {name: choirbus-ca, key: ca.pem}
+  podLabels: {app: choirbus-bridge}
+  hostAliases:
+    - {ip: <the NATS Service's cluster IP>, hostnames: [<the NATS certificate's name>]}
+  dnsConfig: {options: [{name: ndots, value: "1"}]}
 
 console:
   enabled: true
@@ -74,6 +86,22 @@ console:
   directoryApi: https://<login service admin address>:8443
   directoryCa: {name: choirbus-ca, key: ca.pem}
   trustedProxies: <the ingress controller's pod range>
+  podLabels: {app: choirbus-console}
+  hostAliases:
+    - {ip: <the NATS Service's cluster IP>, hostnames: [<the NATS certificate's name>]}
+    - {ip: <the login service's admin Service address>, hostnames: [<the admin certificate's name>]}
+  dnsConfig: {options: [{name: ndots, value: "1"}]}
+  strategy: {type: Recreate}
+  # The metrics page stays inside the pod; a sidecar scrapes it and sends it on (its image, its
+  # configuration and its volumes are the lab's own: the chart checks nothing of them).
+  metrics:
+    listenAddr: 127.0.0.1:8748
+  extraContainers:
+    - name: scrape
+      image: <registry>/<scraper>@sha256:<digest>
+      volumeMounts: [{name: scrape-config, mountPath: /etc/scrape, readOnly: true}]
+  extraVolumes:
+    - {name: scrape-config, configMap: {name: <the scraper's ConfigMap>}}
   ingress:
     enabled: true
     className: <ingress class>
