@@ -17,7 +17,7 @@ import (
 
 func TestPiece9NeedsTheAgentsOwnBots(t *testing.T) {
 	p := newPiece9(config.Config{}, homes.Fixed("home"), slog.New(slog.NewTextHandler(io.Discard, nil)),
-		mm.New("http://127.0.0.1:1", "x"), nil, presence.New(), &presence.Claims{})
+		mm.New("http://127.0.0.1:1", "x"), nil, presence.New(), &presence.Claims{}, nil)
 	if p != nil || len(p.handlers()) != 0 || p.shownStore() != nil {
 		t.Fatal("piece 9 runs without the agents' own bots")
 	}
@@ -52,7 +52,7 @@ func TestPiece9HandlersAcceptOtherPiecesWithoutBots(t *testing.T) {
 func TestTheClaimsReaderWaitsForAServedHome(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	p := newPiece9(config.Config{Deliver: "deliver.bridge"}, homes.Fixed(),
-		log, mm.New("http://127.0.0.1:1", "x"), &agentbots.Bots{}, presence.New(), &presence.Claims{})
+		log, mm.New("http://127.0.0.1:1", "x"), &agentbots.Bots{}, presence.New(), &presence.Claims{}, nil)
 	if p == nil || p.handlers()["header"] == nil || p.shownStore() == nil {
 		t.Fatal("piece 9 is not wired with the agents' own bots")
 	}
@@ -73,7 +73,7 @@ func TestTheClaimsReaderWaitsForAServedHome(t *testing.T) {
 		t.Fatal("run did not end with its context")
 	}
 	p = newPiece9(config.Config{Deliver: "deliver.bridge"}, homes.Fixed("home", "other"),
-		log, mm.New("http://127.0.0.1:1", "x"), &agentbots.Bots{}, presence.New(), &presence.Claims{})
+		log, mm.New("http://127.0.0.1:1", "x"), &agentbots.Bots{}, presence.New(), &presence.Claims{}, nil)
 	if !p.on() {
 		t.Fatal("piece 9 off in a served home")
 	}
@@ -103,8 +103,8 @@ func TestTheCrownsMembershipIsWired(t *testing.T) {
 	claims.Seed(now)
 	claims.Commit()
 	p := newPiece9(cfg, set, slog.New(slog.NewTextHandler(io.Discard, nil)), mm.New("http://127.0.0.1:1", "x"),
-		&agentbots.Bots{}, snap, claims)
-	gw := goalWriter(set, cfg, claims, snap, nil)
+		&agentbots.Bots{}, snap, claims, nil)
+	gw := goalWriter(set, cfg, claims, snap, nil, nil)
 	for what, read := range map[string]func() bool{
 		"claims": claims.MembersRead, "status": p.mirror.MembersRead, "header": p.writer.MembersRead, "goal": gw.MembersRead,
 	} {

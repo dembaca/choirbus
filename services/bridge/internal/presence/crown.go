@@ -338,9 +338,8 @@ type PresenceOf interface {
 // first by (claim time, stream sequence, name); "" for none, and before the
 // claims were read. It is the MCP server's natsbus.crown_candidates, first
 // entry, except while a handover names its taker (HolderClaim, #597). The MCP server's own view also passes over a claimant without
-// a usable login record (lease.holder_order, RT-6.53 step 1): where that differs, the bridge
-// names another holder than the sessions, so no crown shows and no header
-// line is written.
+// a usable login record (lease.holder_order, RT-6.53 step 1), which Claims alone cannot see: the
+// 👑 mirror, the header line and the goal record's writer take CrownView.Holder instead (Holders).
 func (c *Claims) Holder(channel string, p PresenceOf, window time.Duration,
 	member func(channel, name string) bool) string {
 	name, _ := c.HolderClaim(channel, p, window, member)
@@ -354,9 +353,29 @@ func (c *Claims) Holder(channel string, p PresenceOf, window time.Duration,
 // nats_port._view_holder; otherwise the first of the claim order.
 func (c *Claims) HolderClaim(channel string, p PresenceOf, window time.Duration,
 	member func(channel, name string) bool) (string, time.Time) {
-	q := c.Qualified(channel, p, window, member)
+	return c.pick(channel, c.Qualified(channel, p, window, member), true)
+}
+
+// Ready says the claims were read to their end (Holders).
+func (c *Claims) Ready() bool { return c != nil && c.Read() }
+
+// releaser is who released the crown in channel's recorded handover, "" for none.
+func (c *Claims) releaser(channel string) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.handovers[channel].from
+}
+
+// pick is the holder among the qualified claimants q of channel, in claim order: the taker of a
+// handover that counts, else the first. q may be the qualified ones less those without a usable
+// login record (CrownView.Holder); "" and the zero time for none. A handover counts only with
+// `handover` set: CrownView.Holder clears it when the releaser did not stand, as the hosts do.
+func (c *Claims) pick(channel string, q []Claimant, handover bool) (string, time.Time) {
 	if len(q) == 0 {
 		return "", time.Time{}
+	}
+	if !handover {
+		return q[0].Name, q[0].At
 	}
 	if k, ok := c.taker(channel, q); ok {
 		return k.Name, k.At
@@ -374,7 +393,7 @@ func (c *Claims) HolderClaim(channel string, p PresenceOf, window time.Duration,
 // qualifies or left after its release (its bye, a stale presence: release(to=)
 // and then session_end is the normal way): the handover was recorded only
 // while it was first of the claim order, so it stood when it released
-// (_left_releaser); the bridge applies no record rule here (lease.holder_order).
+// (_left_releaser); taker applies no record rule itself: Claims.Holder counts the claims alone, and CrownView.Holder asks whether the releaser stood (releaserStood) before it counts the handover, as the hosts do (lease.holder_order).
 func (c *Claims) taker(channel string, q []Claimant) (Claimant, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

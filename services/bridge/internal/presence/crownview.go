@@ -193,9 +193,16 @@ func (v *CrownView) resolve(ctx context.Context, home string) (string, bool) {
 // every qualified claimant, also those a cut list leaves out. owner maps each
 // kept claimant to its owner anchor.
 func (v *CrownView) usable(home string, q []Claimant) ([]Claimant, map[string]string) {
-	owner := map[string]string{}
-	var unread []string
-	kept := q[:0:0]
+	kept, owner, unread := v.filter(home, q)
+	v.noteMissing(home, strings.Join(unread, ", "))
+	return kept, owner
+}
+
+// filter is usable without its log line: the kept claimants, their owners, and the names without
+// a fresh record (CrownView.Holder asks too and must not repeat the warning).
+func (v *CrownView) filter(home string, q []Claimant) (kept []Claimant, owner map[string]string, unread []string) {
+	owner = map[string]string{}
+	kept = q[:0:0]
 	for _, k := range q {
 		a, ok := v.Attest.Get(k.Name)
 		if !ok {
@@ -210,8 +217,7 @@ func (v *CrownView) usable(home string, q []Claimant) ([]Claimant, map[string]st
 		owner[k.Name] = a.Owner
 		kept = append(kept, k)
 	}
-	v.noteMissing(home, strings.Join(unread, ", "))
-	return kept, owner
+	return kept, owner, unread
 }
 
 // Of is the crown of the home whose Mattermost channel id is channelID; ok
@@ -260,4 +266,49 @@ func (v *CrownView) Of(ctx context.Context, channelID string) (Crown, bool, erro
 		return Crown{}, false, ErrHomeUnresolved
 	}
 	return Crown{}, false, nil
+}
+
+// Holders names the holder of a home's crown: Claims by the claims alone, CrownView by the hosts'
+// rule as well (RT-6.53 step 1).
+type Holders interface {
+	Holder(channel string, p PresenceOf, window time.Duration, member func(channel, name string) bool) string
+	// Ready says what Holder reads was read to its end: before that it names nobody, which a caller
+	// must not take for "nobody holds" (a refusal, a 👑 taken away).
+	Ready() bool
+}
+
+// Ready says the claims and the login service's attestations were read (after a dropped
+// connection both count again only from their next caught-up point).
+func (v *CrownView) Ready() bool {
+	return v.Claims != nil && v.Claims.Read() && v.Attest != nil && v.Attest.Read()
+}
+
+// Holder is the home's crown holder by the same rule the hosts and the crown record use (RT-6.53
+// step 1, ADR-030 parts A and C): of the qualified claimants (as Claims.Holder counts them) those
+// `usable` keeps, the taker of a handover that counts, else the first. A handover counts only
+// while its releaser stood, as at the hosts (`_handover_of`: it is kept, or it left and its login
+// record still makes it stand, `_left_releaser`). A first claimant without a usable login record,
+// a foreign one, or one whose owner is not the home's, is passed over, so the 👑 shows on the real
+// holder and its header line and goal writes are accepted. "" for none, and while the claims or
+// the attestations are not read (Ready: fails closed, nothing is shown or written).
+func (v *CrownView) Holder(channel string, p PresenceOf, window time.Duration,
+	member func(channel, name string) bool) string {
+	if !v.Ready() {
+		return ""
+	}
+	q, _, _ := v.filter(channel, v.Claims.Qualified(channel, p, window, member))
+	name, _ := v.Claims.pick(channel, q, v.releaserStood(channel))
+	return name
+}
+
+// releaserStood says the releaser of channel's recorded handover stood when it released: its login
+// record is usable, whether it still claims or left (its bye, a stale presence). True where no
+// handover is recorded, since pick then has no handover to count.
+func (v *CrownView) releaserStood(channel string) bool {
+	from := v.Claims.releaser(channel)
+	if from == "" {
+		return true
+	}
+	kept, _, _ := v.filter(channel, []Claimant{{Name: from}})
+	return len(kept) == 1
 }

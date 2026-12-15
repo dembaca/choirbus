@@ -38,12 +38,13 @@ func wired(t *testing.T, cfg config.Config, bots *agentbots.Bots) (requestWiring
 	set := homes.Fixed("home")
 	snapshot := presence.New()
 	claims := newClaims(cfg, snapshot)
-	p9 := newPiece9(cfg, set, log, client, bots, snapshot, claims)
+	attests := &presence.Attestations{Now: snapshot.ServerNow}
+	p9 := newPiece9(cfg, set, log, client, bots, snapshot, claims, attests)
 	var wg sync.WaitGroup
 	ctx, cancel := context.WithCancel(context.Background())
 	rw := wireRequests(ctx, requestDeps{cfg: cfg, log: log, nc: nc, set: set, client: client,
 		accounts: &inbound.Accounts{Log: log, Deliver: cfg.Deliver + ".identity", Stream: "PRESENCE"},
-		attests:  &presence.Attestations{Now: snapshot.ServerNow}, snapshot: snapshot, claims: claims,
+		attests:  attests, snapshot: snapshot, claims: claims,
 		copies: &mirror.Copies{}, bots: bots, p9: p9, wg: &wg})
 	stop := func() {
 		cancel()
