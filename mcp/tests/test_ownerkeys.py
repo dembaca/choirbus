@@ -448,9 +448,9 @@ def test_an_agent_with_no_right_over_the_record_cannot_make_a_key_count_for_appr
 
 # --- the corrections of the review of #1103 ------------------------------------------------------
 
-def test_a_removed_key_stays_out_after_its_removal_note_is_pushed_out(host: Path) -> None:
-    """A record of 1024 invented removals pushes the note of a real one out of the list; what the memory held
-    and lost is in `retired`, so the old key and its still valid key-added bring nothing back."""
+def test_a_removal_note_is_never_pushed_out_while_a_key_added_can_still_live(host: Path) -> None:
+    """1024 invented removals do not push the note of a real one out: a note younger than seven days and a
+    skew stays, and a list of young notes with no room refuses approvals for new keys instead."""
     old = _chain(OWN_PHONE, OWN)
     _see(_rec(_entry(OWN), _entry(OWN_PHONE, old)))
     assert _creds(_state_now()) == {OWN.cred, OWN_PHONE.cred}
@@ -458,13 +458,61 @@ def test_a_removed_key_stays_out_after_its_removal_note_is_pushed_out(host: Path
     assert _creds(_state_now()) == {OWN.cred}
     fake = {signedobj.b64u(f"fake-{i}".encode()): NOW + 6 + i for i in range(1024)}   # newer notes, ids nobody held
     _see(_rec(_entry(OWN), iat=NOW + 20, removed=fake), seq=3)
-    st = _state_now()
+    _state_now()
     mem = _memory(host)
-    assert OWN_PHONE.cred not in {r["credential_id"] for r in mem["removed"]} and OWN_PHONE.cred in mem["retired"]
-    assert all(r["at"] <= NOW + 20 for r in mem["removed"])                  # no note later than the record's iat
+    assert OWN_PHONE.cred in {r["credential_id"] for r in mem["removed"]} and OWN_PHONE.cred in mem["retired"]
+    assert all(r["at"] <= NOW + 20 for r in mem["removed"]) and len(mem["removed"]) >= 1024
     _see(_rec(_entry(OWN), _entry(OWN_PHONE, old), iat=NOW + 30), seq=4)
     st = _state_now()
     assert _creds(st) == {OWN.cred, OWN_PHONE.cred} and st.pins[0].approves == frozenset({OWN.cred})
+    _see(_rec(_entry(OWN), _entry(THIRD, _chain(THIRD, OWN)), iat=NOW + 40), seq=5)   # a new key, a good chain: no room
+    st = _state_now()
+    assert THIRD.cred in _creds(st) and THIRD.cred not in (st.pins[0].approves or ())
+    assert any("full" in line for line in ownerkeys.info()["changes"])
+
+
+def test_a_memory_that_would_break_its_own_schema_is_never_written(host: Path) -> None:
+    _see(_rec(_entry(OWN)))
+    _state_now()
+    before = (host / "owner_keys").read_text()
+    doc = json.loads(before)
+    doc["owners"][OWNER]["retired"] = [signedobj.b64u(str(i).encode()) for i in range(ownerkeys.RETIRED_MAX + 1)]
+    with pytest.raises(Refused):
+        ownerkeys.save_memory(doc["owners"])
+    assert (host / "owner_keys").read_text() == before
+
+
+def test_the_lock_of_the_memory_is_tried_for_a_short_time_and_a_failure_counts_nothing(
+        host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import fcntl
+
+    monkeypatch.setattr(ownerkeys, "LOCK_SEC", 0.2)
+    host.mkdir(mode=0o700, parents=True)
+    held = os.open(host / "owner_keys.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        _see(_rec(_entry(OWN)))
+        st = _state_now()
+        assert st.pinned and "held by another process" in st.problem and _creds(st) == set()
+    finally:
+        os.close(held)
+    ownerkeys.reset()
+    _see(_rec(_entry(OWN)))
+    assert _creds(_state_now()) == {OWN.cred}                                # the lock is free again
+    (host / "owner_keys.lock").unlink()
+    (host / "owner_keys.lock").symlink_to(host / "elsewhere")                # a link, never the code without a lock
+    ownerkeys.reset()
+    _see(_rec(_entry(OWN), iat=NOW + 9), seq=2)
+    st = _state_now()
+    assert st.pinned and "cannot be opened" in st.problem and _creds(st) == set()
+
+
+def test_an_origin_of_256_characters_is_read(host: Path) -> None:
+    origin = "https://" + "a" * 236 + ".example.org"
+    assert len(origin) <= 256
+    _see(_rec(_entry(OWN), origin=origin))
+    assert ownerkeys.record_of(OWNER).origin == origin                       # type: ignore[union-attr]
+    assert _creds(_state_now()) == {OWN.cred}
 
 
 def test_a_key_added_older_than_the_removal_does_not_bring_the_key_back_for_approvals(host: Path) -> None:

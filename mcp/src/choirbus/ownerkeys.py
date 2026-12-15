@@ -50,6 +50,10 @@ FORM = 1
 RECORD_MAX = 256 * 1024
 MAX_KEYS = 8
 MAX_REMOVED = 1024
+STORE_REMOVED = 2048   # what the memory file may hold of removal notes: young ones are never pushed out
+RETIRED_MAX = 1024     # keys the memory held and lost
+NOTE_KEEP_SEC = 7 * 24 * 3600 + 300  # a key-added lives seven days; a note this young is never pushed out
+LOCK_SEC = 2.0
 MAX_ANCHORS = 8        # the memory's entries
 HELD_ANCHORS = 16      # the records a host keeps before it knows its owner
 FUTURE_SEC = 300       # a record's `iat` ahead of the host's clock
@@ -66,7 +70,7 @@ _KEY: dict[str, _Check] = {
 }
 _RECORD: dict[str, _Check] = {
     "v": signedobj._int(1, 1), "anchor": signedobj._str(128), "rp_id": signedobj._str(253),
-    "origin": signedobj._str(200), "iat": signedobj._int(), "exp": signedobj._int(),
+    "origin": signedobj._str(256), "iat": signedobj._int(), "exp": signedobj._int(),
     "keys": lambda v: None, "removed": lambda v: None,  # judged below
 }
 _REMOVED = signedobj._obj({"credential_id": _CRED, "at": signedobj._int()})
@@ -206,11 +210,24 @@ def _mem_key(k: RecKey, now: int) -> dict[str, Any]:
     return {"credential_id": k.cred, "alg": k.alg, "public_key": k.pub, "label": k.label, "seen": now}
 
 
-def _removal_list(removed: Mapping[str, int], iat: int) -> list[dict[str, Any]]:
-    """The removal notes, newest 1024, no time later than the record's own `iat`. The server may push
-    notes out with ids nobody held; what the memory held and lost is in `retired`, never pushed out."""
-    items = sorted(((c, min(at, iat)) for c, at in removed.items()), key=lambda kv: (kv[1], kv[0]))[-MAX_REMOVED:]
-    return [{"credential_id": c, "at": at} for c, at in items]
+def _removal_list(removed: Mapping[str, int], iat: int, now: int) -> list[dict[str, Any]]:
+    """The removal notes, no time later than the record's own `iat`. A note younger than a `key-added`
+    can live (seven days and a skew) is never pushed out; older ones go oldest first beyond 1024. What
+    the memory held and lost is also in `retired`. A list of young notes over its room (`crowded`) is
+    kept to STORE_REMOVED and refuses approvals for new keys; nothing else is thrown away."""
+    items = sorted(((c, min(at, iat)) for c, at in removed.items()), key=lambda kv: (kv[1], kv[0]))
+    old = [kv for kv in items if kv[1] <= now - NOTE_KEEP_SEC]
+    young = [kv for kv in items if kv[1] > now - NOTE_KEEP_SEC]
+    keep = young + old[max(0, len(items) - MAX_REMOVED):] if len(items) > MAX_REMOVED else items
+    keep = sorted(keep, key=lambda kv: (kv[1], kv[0]))[-STORE_REMOVED:]
+    return [{"credential_id": c, "at": at} for c, at in keep]
+
+
+def crowded(entry: Mapping[str, Any], now: int) -> bool:
+    """Whether the memory's lists have no room for another key's history: 1024 young removal notes or
+    1024 retired keys. Then a new key counts for following only, whatever its `key-added` says."""
+    young = sum(1 for r in entry["removed"] if r["at"] > now - NOTE_KEEP_SEC)
+    return young >= MAX_REMOVED or len(entry["retired"]) >= RETIRED_MAX
 
 
 def _gone(entry: Mapping[str, Any]) -> set[str]:
@@ -223,7 +240,7 @@ def first_use(rec: Record, now: int) -> dict[str, Any]:
     excepted), their credential ids in `first_keys`, and its removals."""
     keys = [k for k in rec.keys if k.cred not in rec.removed]
     return {"rp_id": rec.rp, "origin": rec.origin, "first_seen": now, "first_keys": [k.cred for k in keys],
-            "keys": [_mem_key(k, now) for k in keys], "removed": _removal_list(rec.removed, rec.iat),
+            "keys": [_mem_key(k, now) for k in keys], "removed": _removal_list(rec.removed, rec.iat, now),
             "retired": [], "newest_iat": min(rec.iat, now), "newest_seq": rec.seq}
 
 
@@ -257,7 +274,7 @@ def _chain_ok(entry: Mapping[str, Any], anchor: str, k: RecKey, now: int) -> boo
 
 def _drop(entry: dict[str, Any], cred: str, removed: dict[str, int], at: int) -> None:
     if (any(k["credential_id"] == cred for k in entry["keys"]) or cred in entry["first_keys"]) \
-            and cred not in entry["retired"]:
+            and cred not in entry["retired"] and len(entry["retired"]) < RETIRED_MAX:
         entry["retired"].append(cred)  # held, then lost: no approvals again, whatever is pushed out later
     entry["keys"] = [k for k in entry["keys"] if k["credential_id"] != cred]
     entry["first_keys"] = [c for c in entry["first_keys"] if c != cred]
@@ -284,7 +301,7 @@ def merge(entry: Mapping[str, Any], rec: Record, now: int) -> tuple[dict[str, An
     have = {k["credential_id"]: k for k in out["keys"]}
     for k in rec.keys:
         said += _take(out, have, removed, rec, k, now)
-    out["removed"] = _removal_list(removed, rec.iat)
+    out["removed"] = _removal_list(removed, rec.iat, now)
     out["newest_iat"] = min(rec.iat, now)
     out["newest_seq"] = rec.seq
     return out, said
@@ -305,7 +322,9 @@ def _take(out: dict[str, Any], have: dict[str, dict[str, Any]], removed: dict[st
         out["keys"].append(key)
         return [f"listed again after its removal: {k.label} ({k.cred[:8]}): counts for following, never for approvals"]
     waits = ""
-    if _chain_ok(out, rec.anchor, k, now):
+    if crowded(out, now):
+        waits = ", the memory's lists of removed keys are full: no approvals for new keys until they have room"
+    elif _chain_ok(out, rec.anchor, k, now):
         key["approvals_since"] = now
     else:
         waits = ", waiting for a signed key-added before it counts for approvals"
@@ -316,9 +335,9 @@ def _take(out: dict[str, Any], have: dict[str, dict[str, Any]], removed: dict[st
 # --- the memory file ---------------------------------------------------------------------------
 
 _ENTRY: dict[str, _Check] = {
-    "rp_id": signedobj._str(253), "origin": signedobj._str(200), "first_seen": signedobj._int(),
-    "first_keys": signedobj._list(_CRED, 0, MAX_KEYS), "removed": signedobj._list(_REMOVED, 0, MAX_REMOVED),
-    "newest_iat": signedobj._int(), "newest_seq": signedobj._int(), "retired": signedobj._list(_CRED, 0, 4096),
+    "rp_id": signedobj._str(253), "origin": signedobj._str(256), "first_seen": signedobj._int(),
+    "first_keys": signedobj._list(_CRED, 0, MAX_KEYS), "removed": signedobj._list(_REMOVED, 0, STORE_REMOVED),
+    "newest_iat": signedobj._int(), "newest_seq": signedobj._int(), "retired": signedobj._list(_CRED, 0, RETIRED_MAX),
     "keys": signedobj._list(lambda v: _mem_check(v), 0, MAX_KEYS),
 }
 
@@ -359,6 +378,10 @@ def load_memory(store: keystore.HostFile | None = None) -> dict[str, dict[str, A
 
 
 def save_memory(owners: Mapping[str, Mapping[str, Any]], store: keystore.HostFile | None = None) -> None:
+    """Writes the memory after the same checks that read it: a memory that would break its own schema
+    is never written (SignedObjectError), the file stays as it was."""
+    for entry in owners.values():
+        signedobj._fit(entry, _ENTRY)
     (store or _store()).save(ENTRY, signedobj.canonical({"form": FORM, "owners": dict(owners)}).decode("utf-8"))
 
 
@@ -377,25 +400,40 @@ def _closed(why: str, **kw: Any) -> trust.State:
     return trust.State(True, (), problem=why, **kw)
 
 
+class LockError(OSError):
+    """The memory's lock cannot be taken: nothing counts meanwhile (fail closed)."""
+
+
 @contextlib.contextmanager
 def _file_lock() -> Iterator[None]:
-    """An exclusive lock for the memory's read-change-write, so that two servers of one user (their
-    process-wide lock apart) never write over each other. Without one (no folder), none is held."""
+    """An exclusive lock for the memory's read-change-write, so that two servers of one user never
+    write over each other. Taken without blocking and tried again for LOCK_SEC; a lock file that is a
+    link, cannot be opened or stays held leaves nothing counting (LockError), never the code without one."""
     fd = -1
     try:
         folder = keystore.store_directory()
         os.makedirs(folder, mode=0o700, exist_ok=True)
         fd = os.open(folder / (ENTRY + ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-    except OSError:
+        end = time.monotonic() + LOCK_SEC
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise LockError("the lock of the memory of the owner's keys is held by another process") from None
+                time.sleep(0.05)
+    except LockError:
+        os.close(fd)
+        raise
+    except OSError as exc:
         if fd >= 0:
             os.close(fd)
-        fd = -1
+        raise LockError(f"the lock of the memory of the owner's keys cannot be opened ({exc.strerror or 'error'})") from None
     try:
         yield
     finally:
-        if fd >= 0:
-            os.close(fd)
+        os.close(fd)
 
 
 def from_memory(owner: str, rec: Record | None, now: int) -> tuple[trust.State | None, dict[str, Any]]:
@@ -404,31 +442,39 @@ def from_memory(owner: str, rec: Record | None, now: int) -> tuple[trust.State |
     a key. A record without a key and no memory is a person who removed every key: nothing counts.
     The memory is written when a record is taken in."""
     info: dict[str, Any] = {"source": "memory"}
-    with _file_lock():
-        try:
-            owners = {**load_memory(), **_mem_only}
-        except (keystore.KeyStoreError, ValueError, OSError) as exc:
-            return _closed(f"the memory of the owner's keys is refused: {exc}"), {**info, "problem": str(exc)}
-        entry = owners.get(owner)
-        if entry is None:
-            if rec is None:
-                return (None, info) if not owners else (None, {**info, "elsewhere": len(owners)})
-            if not [k for k in rec.keys if k.cred not in rec.removed]:
-                why = "the owner's key list is empty: nothing counts until the person registers a key"
-                return _closed(why), {**info, "problem": why}
-            if len(owners) >= MAX_ANCHORS:
-                return _closed("the memory holds eight owners: delete owner_keys to start it anew"), info
-            entry = first_use(rec, now)
-            _note(f"first use: the owner's {len(entry['keys'])} key(s) from the server's list are remembered")
-            owners[owner] = entry
-            _persist(owners, owner)
-        elif rec is not None and (rec.rp, rec.origin) == (entry["rp_id"], entry["origin"]) \
-                and (rec.iat, rec.seq) > (entry["newest_iat"], entry["newest_seq"]):
-            entry, said = merge(entry, rec, now)
-            for line in said:
-                _note(line)
-            owners[owner] = entry
-            _persist(owners, owner)
+    try:
+        with _file_lock():
+            return _locked_memory(owner, rec, now, info)
+    except LockError as exc:
+        return _closed(f"{exc}: nothing counts"), {**info, "problem": str(exc)}
+
+
+def _locked_memory(owner: str, rec: Record | None, now: int,
+                   info: dict[str, Any]) -> tuple[trust.State | None, dict[str, Any]]:
+    try:
+        owners = {**load_memory(), **_mem_only}
+    except (keystore.KeyStoreError, ValueError, OSError) as exc:
+        return _closed(f"the memory of the owner's keys is refused: {exc}"), {**info, "problem": str(exc)}
+    entry = owners.get(owner)
+    if entry is None:
+        if rec is None:
+            return (None, info) if not owners else (None, {**info, "elsewhere": len(owners)})
+        if not [k for k in rec.keys if k.cred not in rec.removed]:
+            why = "the owner's key list is empty: nothing counts until the person registers a key"
+            return _closed(why), {**info, "problem": why}
+        if len(owners) >= MAX_ANCHORS:
+            return _closed("the memory holds eight owners: delete owner_keys to start it anew"), info
+        entry = first_use(rec, now)
+        _note(f"first use: the owner's {len(entry['keys'])} key(s) from the server's list are remembered")
+        owners[owner] = entry
+        _persist(owners, owner)
+    elif rec is not None and (rec.rp, rec.origin) == (entry["rp_id"], entry["origin"]) \
+            and (rec.iat, rec.seq) > (entry["newest_iat"], entry["newest_seq"]):
+        entry, said = merge(entry, rec, now)
+        for line in said:
+            _note(line)
+        owners[owner] = entry
+        _persist(owners, owner)
     return _counting(owner, entry, rec, now, info)
 
 
@@ -436,7 +482,7 @@ def _persist(owners: dict[str, dict[str, Any]], owner: str) -> None:
     try:
         save_memory(owners)
         _mem_only.pop(owner, None)
-    except (keystore.KeyStoreError, OSError) as exc:
+    except (keystore.KeyStoreError, OSError, SignedObjectError) as exc:
         _mem_only[owner] = owners[owner]
         _note(f"the memory could not be written ({exc}): kept for this run only")
 

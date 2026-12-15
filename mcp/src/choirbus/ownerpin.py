@@ -58,7 +58,7 @@ _SCHEMA: dict[str, signedobj.Check] = {
     "v": signedobj._int(1, 1),
     "anchor": signedobj._str(128),
     "rp_id": signedobj._str(253),
-    "origin": signedobj._str(200),
+    "origin": signedobj._str(256),
     "keys": signedobj._list(signedobj._obj({"alg": signedobj._enum(*signedobj.ALGS),
                                             "pk": signedobj._bytes(maxlen=1024)}), 1, MAX_KEYS),
 }
