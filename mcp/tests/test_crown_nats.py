@@ -1518,3 +1518,59 @@ async def test_a_change_of_the_circles_rechecks_the_held_posts(w: World, monkeyp
     _circle(w, NAME_ME, "alice", "bob")
     await w.tick()
     assert came == [True]
+
+
+def _post_by(author: str, pid: str) -> Any:
+    from choirbus.mmjson import post_of
+    return post_of({"id": pid * 26, "user_id": author, "channel_id": WORK, "message": "deploy now?",
+                    "create_at": int(time.time() * 1000)})
+
+
+async def test_the_circles_agent_types_and_owes_an_answer_for_its_post(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 step 6: for a post its circle takes (for_circle), the second claimant shows typing
+    in its home (RT-6.5), the delivery counts for its sign-off (RT-6.2 step 2) and the post waits
+    for its answer (unanswered)."""
+    from choirbus import ownpost, unanswered
+
+    claimant(w.fake, NAME_ME, 20)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "alice", "bob")
+    _circle(w, NAME_A, "carol")
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    events, items, woke = await _person_post(w, monkeypatch, "hu:bob")
+    assert woke and items[0].get("for_circle") is True
+    assert await server._plain_post_mine(w.port, NAME_ME, events[0])  # type: ignore[arg-type]
+    delivered: list[str] = []
+    waiting: list[str] = []
+    monkeypatch.setattr(ownpost, "delivered", lambda uid: delivered.append(uid))
+    monkeypatch.setattr(unanswered, "add", lambda uid, post, **k: waiting.append(post.id))
+    await server._note_delivered(events, items)
+    await server._note_unanswered(events, items)
+    assert delivered == [NAME_ME] and waiting == [events[0].post.id]
+
+
+async def test_the_holder_neither_types_nor_yields_over_another_circles_post(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 step 6, RT-6.38 step 5: this session holds; a post agent-a's circle takes shows no
+    typing here and is owed no receipt, so the silent holder's self-yield never fires over it; a
+    post of its own circle is owed as the crown's, as before."""
+    from choirbus import life
+
+    claimant(w.fake, NAME_ME, 5)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "alice", "bob")
+    _circle(w, NAME_A, "carol", "dave")
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    _file_crown()
+    events, _, woke = await _person_post(w, monkeypatch, "hu:dave")
+    assert not woke and not await server._plain_post_mine(w.port, NAME_ME, events[0])  # type: ignore[arg-type]
+    theirs, mine = _post_by("hu:dave", "q"), _post_by("hu:bob", "r")
+    await receipt.arrived(w.port, theirs, NAME_ME, False)  # type: ignore[arg-type]
+    await receipt.arrived(w.port, mine, NAME_ME, False)  # type: ignore[arg-type]
+    assert theirs.id not in receipt._owed and theirs.id not in receipt._crown_owed
+    assert mine.id in receipt._crown_owed  # the contrast: the holder's own circle, as before
+    receipt._owed.pop(mine.id)
+    receipt._crown_owed.discard(mine.id)
+    monkeypatch.setattr(life, "ack_wait_sec", lambda: 0)
+    assert not await receipt.silent_holder(w.port, NAME_ME)  # type: ignore[arg-type]
