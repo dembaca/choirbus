@@ -123,11 +123,13 @@ def delivered(pending: int) -> None:
         _caught_up = True
 
 
-def offer(raw: bytes, now: float | None = None) -> bool:
+def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
     """An envelope from the carrier. True when it is a follow record, kept or not: such a one
     is never for the trust inbox. It is kept when it verifies against the pins now and is newer
     by `iat` than the one held for its home; a record signed before its key was pinned here
-    counts only after this server's next start."""
+    counts only after this server's next start. `sender` is the anchor the carrier's subject
+    names (`<trust>.<home>.<anchor>`, the NATS server's word on who published, RT-6.52 step
+    10a), '' when it names none: only a suspension asks for it (_suspend, #1066)."""
     try:
         c = pinning.parse_envelope(raw)
     except SignedObjectError:
@@ -139,7 +141,7 @@ def offer(raw: bytes, now: float | None = None) -> bool:
         rec = _record(c, trust.load(), int(time.time() if now is None else now))
     except SignedObjectError as exc:
         _note(("refused", c.digest), "follow: a record for ~%s refused: %s", home, exc)
-        _suspend(c, exc)
+        _suspend(c, exc, sender)
         return True
     held = _kept.get(home)
     if held is not None and not _newer(c, held):
@@ -161,12 +163,24 @@ def _newer(c: pinning.Checked, held: pinning.Checked) -> bool:
     return not c.obj["persons"] and c.obj["owner"] != "any" and c.digest != held.digest
 
 
-def _suspend(c: pinning.Checked, exc: SignedObjectError) -> None:
+def _suspend(c: pinning.Checked, exc: SignedObjectError, sender: str) -> None:
     """A record refused for a reason of this host's, at least as new as the one held: it may end
-    or narrow the follow, and this host cannot tell. Fail safe: nothing counts for its home."""
+    or narrow the follow, and this host cannot tell. Fail safe: nothing counts for its home.
+
+    Only the owner's own record does that (RT-6.54 step 3, #1066): no signature is checked
+    before these refusals, so the record's fields are anybody's, and another person with an agent
+    in the home publishes on the carrier too, under their own anchor. So the subject must name the
+    record's signer, and the signer must be this host's owner: by the pin (`signer-key` is only
+    said of the pinned owner), or, while the pins are unusable (`not-pinned`), by the record held,
+    which verified against them. With nothing held nothing is in force to set aside."""
     home, iat = c.obj["home"], c.obj["iat"]
     held = _kept.get(home)
     if exc.rule not in HOST_SIDE or (held is not None and held.obj["iat"] > iat):
+        return
+    owner = c.obj["signer"] if exc.rule == "signer-key" else held.obj["signer"] if held is not None else ""
+    if not owner or sender != owner or c.obj["signer"] != owner:
+        _note(("not-owner", c.digest), "follow: a record for ~%s that this host cannot judge did not come "
+              "on its owner's subject (from %s): ~%s is not suspended", home, sender or "nobody", home)
         return
     if home in _suspended or len(_suspended) < HOMES_MAX:
         _suspended[home] = (max(iat, _suspended.get(home, (0, ""))[0]), str(exc))
