@@ -26,7 +26,7 @@ export function trustHomes(cards: AgentCard[] | undefined, homes: string[], pers
   return { ready, old: homes.filter((h) => !ready.includes(h)) }
 }
 
-/** The actions are behind a flag until `choirbus-trust init` exists on hosts (0.120.0): `?trust=1` or
+/** The actions are behind a flag until the lab has run the whole chain (`init` exists since 0.120.0, #817): `?trust=1` or
  * `localStorage["cb.trust"] = "1"`. Without it the Manage page shows none of them (review of #976). */
 export function trustOn(): boolean {
   try {
