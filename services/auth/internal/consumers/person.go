@@ -197,17 +197,25 @@ func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
 			}
 		}
 	}
+	dropped := 0
 	for _, a := range sp.Agents {
 		tok := ownerToken(a.Owner)
 		if tok == "-" || !agentRE.MatchString(a.Name) || a.Name == PersonDeliverToken {
+			dropped++
 			continue
 		}
 		add(p+"."+tok+"."+a.Name, p+".attest."+a.Name+".v1")
 	}
 	for _, ch := range sp.Homes {
-		if channelRE.MatchString(ch) {
-			add(p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*")
+		if !channelRE.MatchString(ch) {
+			dropped++
+			continue
 		}
+		add(p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*")
+	}
+	if dropped > 0 && m.log != nil {
+		// the count only: a value that is no subject token is not written to the log either
+		m.log.Warn("consumers", "event", "a member's sphere values that are no subject token left out", "dropped", dropped)
 	}
 	return f
 }

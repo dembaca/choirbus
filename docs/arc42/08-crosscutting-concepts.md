@@ -257,9 +257,9 @@ Columns: **Send-only** is a member who is no operator (tag `person-send`, RT-6.5
 step 10a); **Operator** a console login in the operators' group (tag `person`,
 the console's reader); **Member reader** a console login of a member who is no
 operator that names the kind `person-read` (tag `person-member`, ADR-035): its
-sphere is the open homes the person owns or is a member of and the homes of the
-person's own agents; its agents are the person's own and those whose attested
-home is one of those homes, by the trust index at each issue; **Administrator** has no NATS credential of its own: it acts
+sphere is the open homes the person owns or is a member of (at most 64); its
+agents are the person's own and those whose attested home is one of those homes
+(at most 256), by the trust index at each issue; **Administrator** has no NATS credential of its own: it acts
 through the login service's admin API (the `adminOnly` routes) and `authd dir`, its
 console login holds the send-only or the operator credential like anyone's (its acts
 in the console are planned, ADR-023 point 8, with four eyes, ADR-025 point 7);

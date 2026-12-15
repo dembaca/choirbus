@@ -824,9 +824,8 @@ type MemberConsumers interface {
 
 // authorizeMember is the member's reader (ADR-035): a member of the bus (CB_AUTH_MEMBER_GROUP) who
 // is no operator reads, through consumers the login service makes for this login, their own
-// sphere: the homes they own or belong to and their own agents' homes, their own agents and the
-// agents of those homes, the ask cards of those homes, the goal records of the homes they belong
-// to, and their own prompts and theft notices; never STATS. It publishes only the "Seen" on its own
+// sphere: the homes they own or belong to, their own agents and the agents of those homes, the ask
+// cards and goal records of those homes, and their own prompts and theft notices; never STATS. It publishes only the "Seen" on its own
 // theft notices (notice.confirm.<anchor>.<login>): no answer, remark or trust subject. 15 minutes,
 // as an operator's credential, and the login's own record as an operator's (AnswerUntil 0). key is
 // the login's public key as hostKey verified it. Every refusal after the verified token is the
@@ -891,8 +890,8 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 
 // memberConsumers makes the member's consumers (ADR-035 point 3) and denies the credential each
 // deliver subject this login did not make or check: stats always, goals, askcards and prompts as
-// personConsumers does. Goal records come from the homes the person belongs to, ask cards from the
-// whole sphere's homes.
+// personConsumers does. Goal records and ask cards come from the sphere's homes, the homes the
+// person owns or belongs to.
 func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *jwt.UserClaims, person string,
 	id consumers.Identity, login string, sp directory.Sphere) error {
 	agents := make([]consumers.MemberAgent, 0, len(sp.Agents))
@@ -904,7 +903,7 @@ func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *j
 		return fmt.Errorf("consumers could not be made: %w", err)
 	}
 	c := s.consumerHook()
-	goals, err := personGoals(ctx, c, person, id, login, sp.Belongs)
+	goals, err := personGoals(ctx, c, person, id, login, sp.Homes)
 	if err != nil {
 		return fmt.Errorf("consumers could not be made: %w", err)
 	}

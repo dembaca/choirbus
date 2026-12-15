@@ -150,7 +150,7 @@ func TestAMembersSphere(t *testing.T) {
 	}
 	exp := time.Now().Add(time.Hour).Unix()
 	for _, r := range []AgentTrust{
-		{Agent: "a-ann", Owner: "ann.k", Channels: []string{"theirs", "guest"}, Home: "theirs", Exp: exp, Iat: 1},
+		{Agent: "a-ann", Owner: "ann.k", Channels: []string{"open", "guest"}, Home: "open", Exp: exp, Iat: 1},
 		{Agent: "a-x", Owner: "x", Channels: []string{"mine"}, Home: "mine", Exp: exp, Iat: 5},
 		{Agent: "a-guest", Owner: "x", Channels: []string{"guest"}, Home: "guest", Exp: exp, Iat: 5},
 		{Agent: "a-open", Owner: "x", Channels: []string{"open"}, Home: "open", Exp: exp, Iat: 5},
@@ -165,12 +165,40 @@ func TestAMembersSphere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(sp.Belongs, []string{"mine", "own"}) || !slices.Equal(sp.Homes, []string{"mine", "own", "theirs"}) {
-		t.Fatalf("belongs %v, homes %v", sp.Belongs, sp.Homes)
+	// her own agent's home is the public channel open, which she does not belong to: not hers to read
+	if !slices.Equal(sp.Homes, []string{"mine", "own"}) {
+		t.Fatalf("homes %v", sp.Homes)
 	}
 	want := []SphereAgent{{Name: "a-ann", Owner: "ann.k"}, {Name: "a-x", Owner: "x"}}
 	if !slices.Equal(sp.Agents, want) || sp.Cut {
 		t.Fatalf("agents %v, cut %v", sp.Agents, sp.Cut)
+	}
+	// she leaves mine: at the next issue its home and its agent are gone
+	c, rev, _, err := s.Channel(ctx(t), "mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Members = nil
+	if _, err := s.PutChannel(ctx(t), c, rev); err != nil {
+		t.Fatal(err)
+	}
+	if sp, err = p.Sphere(ctx(t), "sub-ann"); err != nil || !slices.Equal(sp.Homes, []string{"own"}) ||
+		!slices.Equal(sp.Agents, []SphereAgent{{Name: "a-ann", Owner: "ann.k"}}) {
+		t.Fatalf("after leaving: %+v, %v", sp, err)
+	}
+}
+
+func TestAMembersHomesAreBounded(t *testing.T) {
+	s, _ := open(t)
+	p := Persons{Store: s}
+	for i := range SphereHomesMax + 3 {
+		if _, err := s.PutChannel(ctx(t), Channel{Name: "h" + strconv.Itoa(1000+i), Owner: "sub-ann"}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sp, err := p.Sphere(ctx(t), "sub-ann")
+	if err != nil || len(sp.Homes) != SphereHomesMax || !sp.Cut {
+		t.Fatalf("%d homes, cut %v, %v", len(sp.Homes), sp.Cut, err)
 	}
 }
 

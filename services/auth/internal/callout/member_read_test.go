@@ -25,8 +25,9 @@ import (
 
 // memberLab is answerLab's directory (ann, anchor ann.k; agent-bob1 of bob.k trusts ann in
 // bobhome, a guest in guestx; agent-cat1 in cathome; the public channel open) with ann's sphere:
-// her own home annown with her agent agent-ann1 (a guest in guestg), her agent agent-ann2 in
-// foreignhome, which she does not belong to, the home memberhome she is a
+// her own home annown with her agent agent-ann1 (a guest in guestg), her agent agent-ann2 whose
+// home is the public channel foreignhome, which she does not belong to (an agent's home needs only
+// to be public or to have its owner as a member), the home memberhome she is a
 // member of with agent-x1 of x.k, a public home pubmember she is a member of, a halted home she is
 // a member of with agent-h1, and agent-g1 of g.k whose home is guestg.
 func memberLab(t *testing.T) (*cl, *directory.Store) {
@@ -39,7 +40,7 @@ func memberLab(t *testing.T) (*cl, *directory.Store) {
 		{Name: "halted", Owner: "sub-x", Members: []string{"sub-ann"}, Halt: &directory.Halt{By: "sub-x", At: time.Now()}},
 		{Name: "bobhome", Owner: "sub-bob", Members: []string{"sub-bob"}},
 		{Name: "guestg", Owner: "sub-g", Members: []string{"sub-g"}},
-		{Name: "foreignhome", Owner: "sub-x", Members: []string{"sub-x"}},
+		{Name: "foreignhome", Owner: "sub-x", Public: true, Members: []string{"sub-x"}},
 	} {
 		if _, err := dir.PutChannel(ctx5(t), ch, 0); err != nil {
 			t.Fatal(err)
@@ -108,7 +109,6 @@ func TestAMembersReaderReadsTheirSphereAndNothingElse(t *testing.T) {
 		"presence.ann~k.agent-ann2", "presence.attest.agent-ann2.v1",
 		"presence.x~k.agent-x1", "presence.attest.agent-x1.v1",
 		"presence.crown.annown.*", "presence.member.annown.*", "presence.ask.annown.*",
-		"presence.crown.foreignhome.*", "presence.member.foreignhome.*", "presence.ask.foreignhome.*",
 		"presence.crown.memberhome.*", "presence.member.memberhome.*", "presence.ask.memberhome.*",
 		"presence.crown.pubmember.*", "presence.member.pubmember.*", "presence.ask.pubmember.*"}
 	if !slices.Equal(ci.Config.FilterSubjects, want) || ci.Config.DeliverSubject != "deliver.person."+login+".presence" ||
@@ -123,23 +123,24 @@ func TestAMembersReaderReadsTheirSphereAndNothingElse(t *testing.T) {
 		!slices.Equal(ni.Config.FilterSubjects, []string{notices.Filter("ann.k")}) {
 		t.Fatalf("notices consumer %+v", ni)
 	}
-	// the goal records of the homes she belongs to (not foreignhome), the ask cards of her whole sphere
+	// the goal records and ask cards of the homes she belongs to (not foreignhome, her agent's home)
 	if gi := c.info("GOALS", consumers.PersonGoalsName("person-ann~k", login)); gi == nil ||
 		!slices.Equal(gi.Config.FilterSubjects, []string{"goals.annown.v1", "goals.memberhome.v1", "goals.pubmember.v1"}) {
 		t.Fatalf("goals consumer %+v", gi)
 	}
 	if ki := c.info("ASKCARDS", consumers.PersonAskCardsName("person-ann~k", login)); ki == nil ||
-		!slices.Equal(ki.Config.FilterSubjects, []string{"askcards.annown.*.*", "askcards.foreignhome.*.*", "askcards.memberhome.*.*", "askcards.pubmember.*.*"}) {
+		!slices.Equal(ki.Config.FilterSubjects, []string{"askcards.annown.*.*", "askcards.memberhome.*.*", "askcards.pubmember.*.*"}) {
 		t.Fatalf("askcards consumer %+v", ki)
 	}
 
 	got := c.listen(a, "deliver.person."+login+".presence")
-	inside := []string{"presence.ann~k.agent-ann1", "presence.x~k.agent-x1", "presence.attest.agent-x1.v1",
+	inside := []string{"presence.ann~k.agent-ann1", "presence.ann~k.agent-ann2", "presence.x~k.agent-x1", "presence.attest.agent-x1.v1",
 		"presence.ask.memberhome.agent-x1", "presence.crown.annown.agent-ann1", "presence.member.pubmember.agent-x1"}
 	outside := []string{"presence.bob~k.agent-bob1", "presence.cat~k.agent-cat1", "presence.g~k.agent-g1",
 		"presence.x~k.agent-h1", "presence.x~k.agent-old", "presence.attest.agent-bob1.v1",
 		"presence.ask.bobhome.agent-bob1", "presence.ask.guestx.agent-bob1", "presence.member.guestg.agent-ann1",
-		"presence.crown.open.agent-cat1", "presence.ask.halted.agent-h1", "presence.ann~k.agent-other"}
+		"presence.crown.open.agent-cat1", "presence.ask.halted.agent-h1", "presence.ann~k.agent-other",
+		"presence.ask.foreignhome.agent-ann2", "presence.crown.foreignhome.agent-ann2"}
 	for _, s := range slices.Concat(inside, outside) {
 		if err := c.nc.Publish(s, []byte(`{"v":1}`)); err != nil {
 			t.Fatal(err)

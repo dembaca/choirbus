@@ -139,18 +139,23 @@ func (p Persons) ownedHomes(ctx context.Context, anchor string) ([]string, error
 // of the member's presence consumer.
 const SphereAgentsMax = 256
 
+// SphereHomesMax bounds the homes of a member's sphere: each takes three filters of the presence
+// consumer and one each of the goals and askcards consumers, so a member's presence consumer holds
+// at most 1 + 2*256 + 3*64 filters.
+const SphereHomesMax = 64
+
 // Sphere is what a member's reader may read (ADR-035 point 2), read by the login service at each
 // issue from the directory and the trust index, never from a request.
 type Sphere struct {
-	// Homes: the open homes the person owns or is a member of, and the homes of their own agents.
+	// Homes: the open homes the person owns or is a member of, sorted, at most SphereHomesMax.
+	// Not the homes of their own agents as such: an agent's home needs only to be public or to
+	// have its owner as a member (Memberships), so one they do not belong to is a public channel,
+	// which ADR-035 leaves out.
 	Homes []string
-	// Belongs: of Homes, the ones the person owns or is a member of; only their goal records are
-	// read (an agent's word is no membership, as Readable has it).
-	Belongs []string
 	// Agents: the person's own agents, then the other agents whose attested home is one of Homes,
 	// each by name and its owner's anchor; at most SphereAgentsMax, the newest credentials first.
 	Agents []SphereAgent
-	// Cut says that agents were left out at the bound.
+	// Cut says that homes or agents were left out at a bound.
 	Cut bool
 }
 
@@ -161,12 +166,12 @@ type SphereAgent struct {
 	Owner string
 }
 
-// Sphere reads the member's sphere of the identity `sub` (ADR-035 point 2): no public channel
-// they do not belong to, no guest channel, no home of an agent that only trusts them; halted and
-// retired homes are not in it. Without an anchor in the directory it is the homes they belong to
-// alone, with no agents: narrower than ADR-035's sphere, and not reached on the callout's path,
-// which writes the anchor (enrolPerson) before it reads the sphere. Fails closed: a read that
-// fails is an error, no partial sphere.
+// Sphere reads the member's sphere of the identity `sub` (ADR-035 point 2): the homes they own or
+// belong to, never a public channel they do not belong to, a guest channel or the home of an agent
+// that only trusts them; halted and retired homes are not in it. Their own agents are in it
+// wherever their homes are, by their presence alone. Without an anchor in the directory it has no
+// agents, which the callout's path never meets: it writes the anchor (enrolPerson) before it reads
+// the sphere. Fails closed: a read that fails is an error, no partial sphere.
 func (p Persons) Sphere(ctx context.Context, sub string) (Sphere, error) {
 	if err := checkKey(sub); err != nil {
 		return Sphere{}, err
@@ -178,29 +183,26 @@ func (p Persons) Sphere(ctx context.Context, sub string) (Sphere, error) {
 	var sp Sphere
 	for _, c := range all {
 		if checkChannel(c.Name) == nil && c.Halt == nil && c.Retired == nil && (c.Owner == sub || slices.Contains(c.Members, sub)) {
-			sp.Belongs = append(sp.Belongs, c.Name)
+			sp.Homes = append(sp.Homes, c.Name)
 		}
 	}
-	slices.Sort(sp.Belongs)
-	sp.Belongs = slices.Compact(sp.Belongs)
+	slices.Sort(sp.Homes)
+	sp.Homes = slices.Compact(sp.Homes)
+	if len(sp.Homes) > SphereHomesMax {
+		sp.Homes, sp.Cut = sp.Homes[:SphereHomesMax], true
+	}
 	id, _, ok, err := p.Store.Identity(ctx, sub)
 	if err != nil {
 		return Sphere{}, err
 	}
 	if !ok || id.Anchor == "" {
-		sp.Homes = slices.Clone(sp.Belongs)
 		return sp, nil
 	}
-	owned, err := p.ownedHomes(ctx, id.Anchor)
+	agents, cut, err := p.sphereAgents(ctx, id.Anchor, sp.Homes)
 	if err != nil {
 		return Sphere{}, err
 	}
-	owned = slices.DeleteFunc(owned, func(h string) bool { return checkChannel(h) != nil })
-	sp.Homes = slices.Compact(slices.Sorted(slices.Values(slices.Concat(sp.Belongs, owned))))
-	sp.Agents, sp.Cut, err = p.sphereAgents(ctx, id.Anchor, sp.Homes)
-	if err != nil {
-		return Sphere{}, err
-	}
+	sp.Agents, sp.Cut = agents, sp.Cut || cut
 	return sp, nil
 }
 
