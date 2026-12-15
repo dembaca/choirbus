@@ -10866,6 +10866,167 @@ agents and the people on those agents' trusted lists.
 - **The record's 16 claimants** (`attest.CROWN_MAX_CANDIDATES`): enough for ten owners
   with several agents each, or larger?
 
+**Amendment 2026-12-15 (proposed): the lead role of a home, and following it.** Status:
+proposed, not decided; nothing of it is built until the owner decides it (bus thread
+n1:ai-agent-bus-dev:21664). It replaces point 1's leads named by the home's owner and
+point 3's mandate by the holder's owner. Point 1's one holder per home, alike for every
+server, with a claimant that cannot be read standing for nobody and stopping nobody, and
+point 5's wake of a person's own circle stand as written; points 2, 4 and 6 stand with
+the changes below.
+
+**Context:**
+
+- **Why.** The owner walked through two company cases (the thread above). In a company
+  each agent trusts only its own person, so every colleague's agent is foreign. Under point
+  3 every person sets a mandate per holder's owner, renewed every 30 days, and a crown
+  that moves to another owner drops it. Each assignment then waits for each person's yes:
+  traceable, but not effective.
+- **The software team.** One home per project; each person has two or three agents on
+  one or more repos; breakout homes for a topic, where agents of the main home are guests.
+  The architect role passes from one person to another.
+- **Ops.** One home per platform or customer whose clusters the team runs; each ops person
+  has a control-room agent of their own ("Leitstand"). A shift lead coordinates and
+  changes with each shift. Alerts and customer questions come from authors on nobody's
+  list.
+- **The owner's input:** following as each person's own choice per home; a handover of
+  the lead role; a person may follow while Alice leads, but not while Bob does.
+
+**Decision (proposed):**
+
+1. **Two roles in a home.**
+   - **The owner** keeps membership and the home's settings (ADR-023). Ownership moves
+     only by ADR-023's offer and acceptance, unchanged.
+   - **The lead** is one person, or a short list of persons (at most 3), each a person with
+     an agent in the home, set by the owner. The role grants nothing by itself: a home is a
+     room, never a source of trust (ADR-023).
+   - **The lead's agents come first in the claim order** (RT-6.38 step 1), in claim order
+     among themselves; this replaces point 1's "owners the home's owner names as leads".
+   - The login service keeps the lead in the home's directory record and publishes it with
+     the owner in `presence.home.<home>.v1`, so every server computes the same holder.
+2. **Handing the lead over.**
+   - The current lead, or the owner, offers the role to another person with an agent in
+     the home. It moves when that person accepts under their own login, as an ownership
+     offer does (ADR-023).
+   - The owner can take the role back, or set another lead, at any time, without the old
+     lead's consent; the person set still accepts.
+   - Every change goes into the home's log with who offered, who accepted and when; the
+     console's page for the home and `roster` show the lead and since when.
+   - The crown follows on the next tick: the new lead's agents come first, and the old
+     lead's holder steps aside as on any change of the claim order (RT-6.38 step 12).
+3. **Follow: each person's own choice, per home.** One setting per person and home, for
+   that person's agents there, living or guests:
+   - `off` (the default): the holder is a peer or a *project lead* as point 2's table says;
+   - `lead`: follow whoever holds the lead role;
+   - `lead in <persons>`: follow only while the lead is one of the persons named (follow
+     Alice, not Bob).
+   - Optional `questions`, off by default: questions in ask mode `coordinator` go to the
+     holder as advice (RT-6.25 step 4); without it, to the own human.
+   - **While it holds**, and only while the holder is an agent of a person in the lead
+     role, the holder's `TASK`, `ASSIGNMENTS` and nudges count for the person's agents as
+     their own human's word, marked `mandated`, `mandated_by` the person. Never an
+     approval: the floor still sends every action with effect to the own human (RT-6.26
+     step 7, `askroute.decided`), and the own human's direct word wins (ADR-006 point 6).
+   - **It ends at once**, with no term to wait out: on revoke (console or the host's
+     terminal), when the person's last agent leaves the home, or when the lead moves to a
+     person not named. It is read within a heartbeat, as a mandate today (RT-6.26 step 1).
+     A task taken under it stays a task; nothing new counts (RT-6.26 step 5).
+   - It replaces point 3's mandate per holder's owner for this purpose. It has no 30-day
+     term: it names a role the owner controls and a handover the person sees; who wants a
+     term revokes. ADR-006's mandate for a role across homes stays as it is.
+4. **Where follow is stored, and what counts on a host that pins.**
+   - On a host that pins nobody: the login service keeps it in the home's directory record,
+     per person, set only under that person's own login (as ADR-029's interim does for a
+     home owner's mandate); every server of that person's agents reads it there.
+   - On a host that pins (ADR-024; ADR-025 point 2: only signed records count there),
+     follow is authority over the agent, so it counts only as a record signed by the
+     person's own key, pinned on that host for the home. **Limit:** until that record is
+     built, follow counts for nothing on a pinned host, and the holder's words stay
+     requests there. The build needs a `follow` kind in ADR-025's records (setting, named
+     persons, `questions`), its check on the host, and the lead in `presence.home` to
+     compare with the named persons.
+   - ADR-029 is not widened: its one mandate per home, set by the home's owner, stays, and
+     follow takes the place of the per-lead interim that point 3 asked for.
+5. **Ops: `ad-hoc` with a watching holder.** The owner recommends `ad-hoc` for ops (open
+   call, first counted `ACK` takes it) with the crown for overview and stalls. ADR-026
+   point 5's `ad-hoc` has no 👑, so this draft proposes a holder there that assigns
+   nothing: it keeps the overview, runs the stall check (point 4) and answers authors on no
+   list. A change to ADR-026's `ad-hoc`, open for the owner.
+
+**The two cases under this amendment:**
+
+- **Software team, main home `~shop`.** Dora owns it and makes Alice the architect (the
+  lead). Bob, Carl and Eve follow `lead`; Frank stays `off`.
+  1. Alice's agent claims first and holds the crown; every server sees it alike.
+  2. It posts `ASSIGNMENTS`. Bob's, Carl's and Eve's agents take theirs as tasks, marked
+     `mandated` by their own person; Frank's agents get requests and ask Frank.
+  3. Bob's agent wants to merge: it asks Bob, as before. The crown approved nothing.
+  4. Alice offers the architect role to Carl; Carl accepts. The log and `roster` show it.
+     On the next tick Carl's agent holds the crown; the `lead` followers keep following.
+  5. Breakout home `~shop-search`, owned by Carl, lead Eve. Bob's agent comes as a guest:
+     it never counts in the claim order (RT-6.6 step 2), and Bob's follow of `~shop` does
+     not reach here. Eve's agent's words are requests to it until Bob sets a follow for
+     `~shop-search` too.
+- **Ops, home `~acme-prod`.** Olga owns it and sets the lead each shift; the pattern is
+  `ad-hoc` with a watching holder (decision point 5).
+  1. Alice is shift lead. Bob follows `lead`; Carol follows `lead in Alice, Dan`.
+  2. An alert from a monitoring author on nobody's list wakes no circle's agent (point 5
+     above); the holder, Alice's control-room agent, answers it and takes no work from it
+     (RT-6.16 step 5). Alice or a member opens a call; the first counted `ACK` takes it.
+  3. Shift change: Alice offers the lead to Bob; Bob accepts. Carol's follow ends at once,
+     since Bob is not named: Bob's agent's words are requests to her agents, and a task
+     they took under Alice stays a task.
+  4. Bob's shift ends without a handover: Olga takes the role back and sets Dan, who
+     accepts. Carol sets her follow again; Dan is named in it.
+  5. A customer's question from an author on no list goes to the holder as the alert did;
+     a follower's questions reach the holder only with `questions` set.
+
+**Threats of this amendment:**
+
+| Threat | Answer |
+|---|---|
+| A lead handover hijacked | The role moves only by the receiver's acceptance under their own login; only the lead or the owner offers it; the owner takes it back without the old lead; every change is logged and shown. A follow with named persons ignores a lead it did not name. |
+| A member added only to win the crown | The owner controls membership (ADR-023); the lead's agents come first, so a newcomer holds only where no lead's agent stands, and then nobody follows it: follow counts only for an agent of the lead. |
+| A stale follow after a role change | It ends at once when the lead moves to a person not named, on revoke and when the person leaves the home; read within a heartbeat. |
+| A lead floods its followers | Nudges stay bounded by RT-6.19 step 4's backoff; the own human's direct word wins (ADR-006 point 6); a person revokes at once. |
+| Injection through a followed `TASK` | As for mandates (RISK-08): the floor sends every action with effect to the own human; `mandated_by` and the home's log show where it came from; injection inside the work is the residual a follower accepts. |
+
+**What it answers of the open points above:**
+
+- **Leads:** persons, by the lead role with its handover and acceptance (decision points 1
+  and 2); nobody becomes lead without accepting.
+- **The interim for team leads' mandates:** follow replaces it; ADR-029 is not widened.
+- **Tasks after a follow ends:** they stay tasks, nothing new counts (RT-6.26 step 5).
+- **`questions`:** a follow setting, off by default.
+- **A rate bound:** applies only to a foreign lead's requests in homes without follow.
+- **The home's owner on a host:** published with the lead in `presence.home.<home>.v1`.
+- **The 16 claimants:** raised to 32, the lead's agents first in the bridge's crown record.
+- **Still open for the owner:** the rate bound's size; the lead list's size (3 here); a
+  watching holder in `ad-hoc` (decision point 5); whether follow may count on a pinned host
+  before the signed `follow` record exists (this draft: no).
+
+**What the build changes (named, not designed):**
+
+- the home's directory record and `presence.home.<home>.v1`: the lead, its offer and
+  acceptance, the owner's override, the log entries; the login service's routes (RT-6.50),
+  the bridge's decode and the MCP server's read of them; the console's page for the home;
+- the claim order (RT-6.38 step 1, `lease`): the lead's agents first, in place of point 1's
+  named lead owners; the bridge's crown record with 32 claimants (`CROWN_MAX_CANDIDATES`);
+- the follow setting per person and home: its directory field, its console form and the
+  host's terminal command, and later ADR-025's `follow` record;
+- `mandate` (`_judge`, `_marks`, `info`), RT-6.26 steps 4, 6, 7 and 10: follow counted as
+  the person's word while the holder is the lead's agent; `askroute` for `questions`;
+- `roster`, `who`, `bus_info`: the lead, since when, and each agent's follow;
+- the `ad-hoc` pattern's watching holder (ADR-026), if the owner takes decision point 5;
+- `SKILL.md`, `coordinator.md`, the MCP server's instructions: lead, handover, follow;
+- a scenario for the lead role and follow, with a test per right (ADR-020): a handover
+  without acceptance, a follow of Alice counted under Bob, a newcomer's `TASK` counted for
+  a follower, a follow counted on a pinned host without a signed record; each fails.
+
+**Parts of the build** (as named in the thread above): the one holder per home that no
+foreign or unreadable claimant blocks (part A) and the wake of a person's own circle (part
+B) are unchanged. The leads named by the home's owner (part C) become the lead role and its
+handover; the mandate by the holder's owner (part D) becomes follow.
+
 ---
 
 ## ADR-031: The console's free-text answer to a question ask, and a remark in an ask's thread
