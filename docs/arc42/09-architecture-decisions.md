@@ -5454,9 +5454,10 @@ longer read-only.
   login service grants a person's answer only there, through the trust index, so an ask
   in the lobby or a guest channel got buttons whose answer NATS refused, shown as a stale
   login (the lab of 2026-12-15). Since 0.124.0, too, a publish NATS refuses within the
-  login's window is 403 `no_right` ("answer it in the chat", no login link), not
-  `login_stale`: no login gives a right the credential lacks in that home, a halted or
-  retired one for instance (#1088).
+  login's window is 403 `no_right`, not `login_stale`: in a halted or retired home no
+  login gives the right ("answer it in the chat"); only a trust the agent gave after the
+  credential was issued is settled by a fresh login, so the link comes along without the
+  page's stale gate (#1088).
 - **What is not here:** a remark from the
   thread drawer (open question 3: a later PR), and the bridge's note "answered in
   the console by <name>" under the ask's Mattermost copy (open question 2, yes),

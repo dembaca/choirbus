@@ -527,7 +527,7 @@ async def test_a_publish_nats_refuses_is_never_sent(console, monkeypatch) -> Non
     reader.refused = True
     assert await view.answer_ask(req(), (A, go_ask()), "dion", wait=0.05) == "refused"
     status, doc = await post(console, body_of())
-    assert (status, doc) == (403, {"state": "no_right"})
+    assert (status, doc) == (403, {"state": "no_right", "login": "/login?fresh=1"})
     # the window ends between the route's first check and the refusal
     fresh = iter((True, False))
     monkeypatch.setattr(answers, "login_fresh", lambda *_a, **_k: next(fresh))
