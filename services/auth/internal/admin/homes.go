@@ -283,6 +283,12 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		h.storeError(w, err)
 		return
 	}
+	for i := range member {
+		if member[i].OwnerAnchor, err = h.anchorToken(r.Context(), member[i].Owner); err != nil {
+			h.storeError(w, err)
+			return
+		}
+	}
 	// limit and held let a page say "3 of 5"; limit 0: creating homes is off
 	out := map[string]any{"owned": owned, "offered": offered, "member": member, "names": names,
 		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject)}
@@ -358,11 +364,15 @@ func homeState(c directory.Channel) string {
 
 // memberHome is a home the caller belongs to and neither owns nor is offered (#927): its name,
 // its owner's sub and its state, read-only; nothing else of the record (no members, bindings,
-// chat ids, halt or offer).
+// chat ids, halt or offer). OwnerAnchor is the owner's anchor as one subject token, as the
+// agents in the home read it from the owner's agents' login records: what a follow record of
+// the caller names as the person whose crown is followed (ADR-030 point 3, RT-6.54); left out
+// while the directory holds no anchor for the owner.
 type memberHome struct {
-	Name  string `json:"name"`
-	Owner string `json:"owner"`
-	State string `json:"state"`
+	Name        string `json:"name"`
+	Owner       string `json:"owner"`
+	OwnerAnchor string `json:"owner_anchor,omitempty"`
+	State       string `json:"state"`
 }
 
 // namesOf maps every `sub` the records name (owner, members, the halt's,

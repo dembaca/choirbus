@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react"
 import type { AgentCard, AgentsBy, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
+import { OtherHomes } from "./TrustFollow"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
@@ -501,29 +502,6 @@ export function agentCounts(cards: AgentCard[] | undefined): ((home: string) => 
   return (home) => by.get(bare(home)) ?? 0
 }
 
-/** The homes she belongs to without owning them (#927): name, owner and state, read-only. */
-export function MemberHomes({ member, names }: { member: MemberHome[]; names: Record<string, string> }) {
-  if (member.length === 0) return null
-  return (
-    <section className="homes-card" aria-label="Homes you belong to">
-      <div className="homes-card__head">
-        <div className="homes-card__title"><h2>Homes you belong to</h2></div>
-      </div>
-      <ul className="homes-list">
-        {member.map((m) => (
-          <li key={m.name} className="homes-row">
-            <span className="homes-row__name">{m.name}</span>
-            <span className="homes-row__meta">
-              <span className="homes-note">owner {names[m.owner] ?? "unknown"}</span>
-              {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-}
-
 /** Her own agents that hold a credential now (#927): the readable name (else the credential's name, which
  * is then the one line), home and the time of the last credential, read-only. An empty list says "none signed in now", never "you have none". */
 export function MyAgents({ agents, now = Date.now() }: { agents: MyAgent[] | null; now?: number }) {
@@ -690,7 +668,7 @@ function HomesPage({ api, me, cards, onAddAgent }: {
             ))}
           </YourHomes>
           <TrustSection api={api} me={me} cards={cards} data={data} />
-          {data?.member && <MemberHomes member={data.member} names={data.names} />}
+          {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} />}
           {!operator && !mineGone && <MyAgents agents={mine} />}
           <p className="homes-note">{ROOM_TEXT}</p>
         </div>

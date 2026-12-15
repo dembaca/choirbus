@@ -1,5 +1,6 @@
-// The objects the Manage page signs (ADR-024, RT-6.52 step 10), all for the person's own key: the
-// first one at a host, another device's, a lost one's removal. Built here, checked by `checkObject` before anyone is asked for a gesture, signed
+// The objects the Manage page signs: for the person's own key (ADR-024, RT-6.52 step 10) the
+// first one at a host, another device's, a lost one's removal; and the follow record (ADR-030
+// point 3, RT-6.54). Built here, checked by `checkObject` before anyone is asked for a gesture, signed
 // by the person's own passkey and sent as an envelope the host judges again from its bytes.
 import {
   MAX_OBJECT_BYTES, OWNER_KEY_LIFE, V, b64u, canonical, KEY_ADDED_LIFE, checkObject, normaliseCode, ownerKeyMac,
@@ -64,4 +65,19 @@ export type KeyRemovedIn = { signer: string; signerKey: string; target: string; 
 /** A `key-removed` (point 5): another pinned key of the person takes one away, acted on at once. */
 export function keyRemovedEnvelope(i: KeyRemovedIn): Promise<Bytes> {
   return signed("key-removed", { ...owner(i), target: i.target }, i.rp, i.signerKey)
+}
+
+export type FollowIn = {
+  signer: string; signerKey: string; home: string; persons: string[]; anyOwner: boolean; sandboxed: boolean
+  repo: string; hosts: string[]; now: number; until: number; rp: string
+}
+
+/** A `follow` (ADR-030 point 3, RT-6.54): the person's agents in `home`, a home of another person, follow
+ * its crown under these conditions; with no person and not `anyOwner` it ends the follow. Signed by a pinned
+ * key of the person; each host judges it against its own pin. */
+export function followEnvelope(i: FollowIn): Promise<Bytes> {
+  return signed("follow", {
+    ...owner(i), home: i.home, persons: [...i.persons], owner: i.anyOwner ? "any" : "named",
+    sandboxed: i.sandboxed ? "yes" : "no", repo: i.repo, hosts: [...i.hosts], until: i.until,
+  }, i.rp, i.signerKey)
 }

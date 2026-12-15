@@ -851,8 +851,8 @@ func TestHomeListNamesThePeople(t *testing.T) {
 	}
 }
 
-// A member sees the homes she belongs to, read-only (#927): name, owner and state, the owner's
-// name beside it, and nothing of the record's other people; a person outside the home sees none.
+// A member sees the homes she belongs to, read-only (#927): name, owner, the owner's anchor
+// (RT-6.54: whose crown a follow record names) and state, the owner's name beside it, and nothing of the record's other people; a person outside the home sees none.
 func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	e := setupHomes(t, Config{})
 	e.create(t, e.console("carol", false), "mine")
@@ -879,8 +879,14 @@ func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	}
 	states := map[string]string{}
 	for _, m := range got.Member {
-		if len(m) != 3 || m["owner"] != "sub-carol" { // name, owner, state: nothing else
-			t.Fatalf("a member row carries more or another owner: %v", m)
+		// name, owner, the owner's anchor and state: nothing else. The anchor is the identity
+		// record's (here the one the setup wrote), what a follow record names (RT-6.54 step 1)
+		want, _, ok, err := e.store.Identity(ctx(t), "sub-carol")
+		if err != nil || !ok || want.Anchor == "" {
+			t.Fatalf("carol's identity: %+v %v %v", want, ok, err)
+		}
+		if len(m) != 4 || m["owner"] != "sub-carol" || m["owner_anchor"] != strings.ReplaceAll(want.Anchor, ".", "~") {
+			t.Fatalf("a member row carries more, another owner or another anchor: %v", m)
 		}
 		states[m["name"].(string)], _ = m["state"].(string)
 	}

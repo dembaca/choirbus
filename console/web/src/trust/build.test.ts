@@ -7,15 +7,15 @@ vi.mock("./passkey", () => ({
 }))
 
 import * as build from "./build"
-import { envelope, keyAddedEnvelope, keyRemovedEnvelope, ownerKeyEnvelope } from "./build"
+import { envelope, followEnvelope, keyAddedEnvelope, keyRemovedEnvelope, ownerKeyEnvelope } from "./build"
 import { loads, parse, unb64u, verifyOwnerKeyMac, type Bytes, type Json } from "./signedobj"
 
 const KEY = { cred: "Y3JlZA", pub: "cHVi", alg: "ES256" as const, label: "laptop" }
 const dec = (raw: Bytes) => loads(raw) as { object: string; proofs: Record<string, Json> }
 
 describe("RT-6.52 the page's objects", () => {
-  it("builds objects for the person's own key only: nothing that invites, accepts, renews or removes another person", () => {
-    expect(Object.keys(build).sort()).toEqual(["envelope", "keyAddedEnvelope", "keyRemovedEnvelope", "ownerKeyEnvelope", "text"])
+  it("builds objects for the person's own key and their follow record: nothing that invites, accepts, renews or removes another person", () => {
+    expect(Object.keys(build).sort()).toEqual(["envelope", "followEnvelope", "keyAddedEnvelope", "keyRemovedEnvelope", "ownerKeyEnvelope", "text"])
     expect(() => envelope({ a: "x".repeat(9000) }, {})).toThrow()
   })
 
@@ -49,5 +49,23 @@ describe("RT-6.52 the page's objects", () => {
     expect([fileKind, Object.keys(f).sort()]).toEqual([kind, Object.keys(o).sort()])
     expect({ ...f, nonce: "" }).toEqual({ ...o, nonce: "" })
     expect(Object.keys(file.proofs)).toEqual(Object.keys(made.proofs))
+  })
+
+  it("RT-6.54 a follow names the home, whose crown and the conditions, signed by the person's key alone", async () => {
+    const base = { signer: "ann", signerKey: "b2xk", home: "projekt-x", now: 1_800_000_000, until: 1_800_000_000 + 90 * 86400, rp: "console.example" }
+    const env = dec(await followEnvelope({ ...base, persons: ["alice"], anyOwner: false, sandboxed: true, repo: "acme/", hosts: ["mac-studio"] }))
+    const [kind, obj] = parse(unb64u(env.object))
+    expect(kind).toBe("follow")
+    expect(obj).toMatchObject({ signer: "ann", signer_key: "b2xk", home: "projekt-x", persons: ["alice"], owner: "named",
+      sandboxed: "yes", repo: "acme/", hosts: ["mac-studio"], until: base.until, iat: base.now })
+    expect(Object.keys(env.proofs)).toEqual(["assertion"])
+    // the home's owner, whoever it is: only for sandboxed agents, the record's own rule, before any gesture
+    const any = parse(unb64u(dec(await followEnvelope({ ...base, persons: [], anyOwner: true, sandboxed: true, repo: "", hosts: [] })).object))[1]
+    expect(any).toMatchObject({ owner: "any", persons: [], sandboxed: "yes" })
+    await expect(followEnvelope({ ...base, persons: [], anyOwner: true, sandboxed: false, repo: "", hosts: [] })).rejects.toThrow()
+    await expect(followEnvelope({ ...base, until: base.now + 91 * 86400, persons: ["alice"], anyOwner: false, sandboxed: true, repo: "", hosts: [] })).rejects.toThrow()
+    // one that names nobody ends the follow
+    const end = parse(unb64u(dec(await followEnvelope({ ...base, persons: [], anyOwner: false, sandboxed: false, repo: "", hosts: [] })).object))[1]
+    expect(end).toMatchObject({ owner: "named", persons: [] })
   })
 })
