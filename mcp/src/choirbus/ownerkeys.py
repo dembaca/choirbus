@@ -489,6 +489,15 @@ def _persist(owners: dict[str, dict[str, Any]], owner: str) -> None:
         _note(f"the memory could not be written ({exc}): kept for this run only")
 
 
+def _with_warning(shown: dict[str, Any], entry: Mapping[str, Any], now: int) -> dict[str, Any]:
+    """`shown` with the standing warning while the memory's lists are full (RT-6.55 step 7)."""
+    if crowded(entry, now):
+        shown["warning"] = ("the memory's lists of removed keys are full: new keys count for following only, "
+                            "and stay so until the file owner_keys is deleted; deleting it trusts the current "
+                            "record as a first use (RT-6.55 step 7)")
+    return shown
+
+
 def _counting(owner: str, entry: dict[str, Any], rec: Record | None, now: int,
               info: dict[str, Any]) -> tuple[trust.State, dict[str, Any]]:
     if rec is None:
@@ -504,11 +513,7 @@ def _counting(owner: str, entry: dict[str, Any], rec: Record | None, now: int,
                        rec, int(entry["first_seen"]))
     shown = {**info, "keys": [k.label for k in following],
              "approvals": sorted(c[:8] for c in ok & {k.cred for k in following})}
-    if crowded(entry, now):
-        shown["warning"] = ("the memory's lists of removed keys are full: new keys count for following only, "
-                            "and stay so until the file owner_keys is deleted; deleting it trusts the current "
-                            "record as a first use (RT-6.55 step 7)")
-    return state, shown
+    return state, _with_warning(shown, entry, now)
 
 
 def from_pin(pin: ownerpin.OwnerPin, owner: str, rec: Record | None, source: str) -> tuple[trust.State, dict[str, Any]]:
