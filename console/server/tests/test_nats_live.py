@@ -269,7 +269,8 @@ async def test_an_answer_goes_out_on_the_own_ans_subject_and_is_confirmed(rig) -
     await admin.publish(f"presence.dion.{agent}", encode_presence(
         "online", "", "agent-a", PresenceCard(release="v0.111.0")))
     await admin.publish(f"presence.attest.{agent}.v1", json.dumps(
-        {"v": 1, "agent": agent, "owner": {"anchor": "dion", "name": "dion"}, "trusted": [],
+        # the home the login service granted (RT-6.41): only there a console answer reaches (#1085)
+        {"v": 1, "agent": agent, "home": "dev", "owner": {"anchor": "dion", "name": "dion"}, "trusted": [],
          "cut": False, "iat": now, "exp": now + 900}).encode())
     await admin.publish(f"presence.ask.dev.{agent}", encode_ask_record([ask], now, home="dev"))
     await admin.flush()
