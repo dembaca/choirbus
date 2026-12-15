@@ -537,7 +537,7 @@ async def test_on_an_attestation_outage_the_claimants_without_a_record_are_passe
 
 # --- against a real server ----------------------------------------------------------------------------------
 
-async def _agent4(rig: Rig, who: str) -> tuple[NatsPort, FakeBus]:
+async def _agent4(rig: Rig, who: str, owner: str | None = None) -> tuple[NatsPort, FakeBus]:
     """An agent whose presence consumer delivers the login service's records, as
     consumers/manager.go makes it: attestations, account records and the home's plan B record."""
     inner = FakeBus(FakeRegistrar())
@@ -552,7 +552,7 @@ async def _agent4(rig: Rig, who: str) -> tuple[NatsPort, FakeBus]:
     port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})
     await _record(rig, who, {"home": WORK})  # the credential's channel record (piece 1)
-    await port.start(rig.logins[who], owner=who)
+    await port.start(rig.logins[who], owner=owner or who)
     return port, inner
 
 
@@ -566,8 +566,10 @@ async def test_against_a_real_server_no_records_give_no_crown_and_their_arrival_
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.38 step 1, #397: two sessions without a bot (alice's and bob's, peers by their
     records) claim the home over a real server before the login service wrote any attestation:
-    neither holds the crown, each view is not known. Once both records are on the PRESENCE
-    stream, the normal election resumes and exactly one of them holds it."""
+    neither holds the crown, and a claimant without a record is passed over (the view is known,
+    with no holder, since ADR-030 part A; #397 made it unknown). Once both records are on the
+    PRESENCE stream, and state alice as the home's owner (part C: only the owner's agents
+    stand), exactly one of them holds it: alice's."""
     a, _ia = await _agent4(rig, "alice")
     b, _ib = await _agent4(rig, "bob")
     try:
@@ -584,12 +586,14 @@ async def test_against_a_real_server_no_records_give_no_crown_and_their_arrival_
             assert bus is not None
             await until(lambda bus=bus: set(bus.claim_info("home")) >= set(names), what="both claims")
             await p.prime()
-        assert [p.crown_view("home") for p in ports] == [None, None]
+        first = [p.crown_view("home") for p in ports]
+        assert all(v is not None and v.holder == "" and set(v.passed) == set(names) for v in first), first
         now = int(time.time())
         circle = [{"anchor": "alice", "name": "alice"}, {"anchor": "bob", "name": "bob"}]
         for who, name in zip(("alice", "bob"), names, strict=True):
             await _publish(rig, f"presence.attest.{name}.v1", {
-                "v": 1, "agent": name, "owner": {"anchor": who, "name": who},
+                "v": 1, "agent": name, "home": "home", "home_owner": "alice",
+                "owner": {"anchor": who, "name": who},
                 "trusted": circle, "cut": False, "iat": now, "exp": now + 900})
         for p in ports:
             bus = p._bus
@@ -599,7 +603,7 @@ async def test_against_a_real_server_no_records_give_no_crown_and_their_arrival_
             await p.prime()
         views = [p.crown_view("home") for p in ports]
         assert all(v is not None for v in views), views
-        assert len({v.holder for v in views if v is not None}) == 1
+        assert {v.holder for v in views if v is not None} == {rig.names["alice"]}
         assert sorted(v.mine for v in views if v is not None) == [False, True]
     finally:
         for p in ports:

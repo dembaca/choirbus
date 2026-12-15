@@ -56,7 +56,7 @@ async def _records(rig: Any, name: str) -> None:
     for who, n in rig.names.items():
         owner = OWNERS[who]
         await rig.admin.publish(f"presence.attest.{n}.v1", json.dumps({
-            "v": 1, "agent": n, "home": HOME, "owner": {"anchor": owner, "name": owner},
+            "v": 1, "agent": n, "home": HOME, "home_owner": PEOPLE, "owner": {"anchor": owner, "name": owner},
             "trusted": [{"anchor": PEOPLE, "name": PEOPLE}], "cut": False, "iat": now,
             "exp": now + 3600}).encode())
     hu = {"durable_name": f"{name}_hu_{HOME}", "deliver_subject": f"deliver.{name}.hu.{HOME}",

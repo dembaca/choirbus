@@ -23,7 +23,8 @@ from typing import Any
 
 import pytest
 from fakes import WORK
-from test_natsbus import Rig, _api, _consumer_specs, until  # the rig fixture comes from conftest.py
+import test_planb_gate9_audit as gate9
+from test_natsbus import Rig, _api, _consumer_specs, until
 from test_planb_piece4 import _agent4, _publish
 
 from choirbus import identity, lease, natsbus
@@ -31,6 +32,12 @@ from choirbus.nats_port import NatsPort
 
 HOME = "home"
 WHO = {"H": "alice", "C": "bob", "B": "dave"}
+# Three logins of one owner: since ADR-030 part C only the home owner's agents stand, so the three
+# sessions are the agents of one person (their records state it as the home's owner).
+PEOPLE = "dembaca"
+OWNERS = {w: PEOPLE for w in WHO.values()}
+pytestmark = pytest.mark.parametrize("rig", [OWNERS], indirect=True, ids=["rig"])
+rig = gate9.rig  # a real nats-server, with these logins
 
 
 def _b(p: NatsPort) -> natsbus.NatsBus:
@@ -81,19 +88,19 @@ async def _bridge(rig: Rig) -> None:
 
 
 async def _world(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> dict[str, NatsPort]:
-    """H (alice), C (bob), B (dave): fresh members, peers by their records (one circle of three
-    owners); claims in the order H, C, B, so H holds and C is older than B."""
+    """H (alice), C (bob), B (dave): fresh members, peers by their records (three agents of one owner); claims in the order H, C, B, so H holds and C is older than B."""
     _ASIDE.clear()
     await _bridge(rig)
     now = int(time.time())
-    circle = [{"anchor": w, "name": w} for w in WHO.values()]
+    circle = [{"anchor": PEOPLE, "name": PEOPLE}]
     for w in WHO.values():
         await _publish(rig, f"presence.attest.{rig.names[w]}.v1", {
-            "v": 1, "agent": rig.names[w], "owner": {"anchor": w, "name": w},
+            "v": 1, "agent": rig.names[w], "home": HOME, "home_owner": PEOPLE,
+            "owner": {"anchor": PEOPLE, "name": PEOPLE},
             "trusted": circle, "cut": False, "iat": now, "exp": now + 3600})
         await _publish(rig, f"presence.directory.{rig.names[w]}.v1", {  # the channel record (RT-6.39 step 6)
             "v": 1, "agent": rig.names[w], "channels": {HOME: WORK}, "iat": now, "exp": now + 3600})
-    ports = {k: (await _agent4(rig, w))[0] for k, w in WHO.items()}
+    ports = {k: (await _agent4(rig, w, PEOPLE))[0] for k, w in WHO.items()}
     for p in ports.values():
         await _ready(rig, p)
     for k in ("H", "C", "B"):
@@ -398,7 +405,7 @@ async def test_a_server_that_missed_the_release_claim_agrees_within_two_beats(
         for stream, cname, _ in _consumer_specs(c, [HOME], {}):  # made anew, as the login service
             if cname.endswith("_presence"):                    # does at a new credential
                 await _api(rig.admin, f"$JS.API.CONSUMER.DELETE.{stream}.{cname}", {})
-        ports["C"] = await _ready(rig, (await _agent4(rig, WHO["C"]))[0])
+        ports["C"] = await _ready(rig, (await _agent4(rig, WHO["C"], PEOPLE))[0])
         bus_c = _b(ports["C"])
         await until(lambda: bus_c.claim_flags(HOME).get(h) == (False, b), what="C read the release claim")
         await _seen_everywhere(ports, lambda bus: c in bus.candidates(HOME))
