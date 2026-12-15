@@ -240,6 +240,28 @@ def test_the_login_service_rule_ignores_its_own_tests():
     ]
 
 
+def test_a_change_to_a_right_or_a_stream_asks_for_the_rights_matrix():
+    """The owner's request of 2026-12-15: the code that builds a credential's rights or a
+    stream asks for section 8.3; its own tests do not."""
+    rule = rules()["login service: NATS subjects, streams, consumers and credential rights"]
+    assert rule["docs"] == ["docs/arc42/08-crosscutting-concepts.md"]
+    for path in ("services/auth/internal/callout/perms.go",
+                 "services/auth/internal/callout/service.go",
+                 "services/auth/internal/callout/config.go",
+                 "services/auth/internal/callout/alias.go",
+                 "services/auth/internal/callout/attest.go",
+                 "services/auth/internal/callout/person.go",
+                 "services/auth/internal/callout/bridge.go",
+                 "services/auth/internal/callout/limit.go",
+                 "services/auth/internal/consumers/streams.go",
+                 "services/auth/internal/consumers/bridge_bucket.json",
+                 "services/auth/nats-server.example.conf"):
+        assert hits(rule, path) == [path], path
+    assert hits(rule, "services/auth/internal/callout/perms_test.go") == []
+    assert hits(rule, "services/auth/internal/consumers/testdata/x.json") == []
+    assert hits(rule, "services/auth/internal/callout/brake.go") == []
+
+
 def test_product_code_with_test_in_its_name_stays_covered():
     """The exclusion must not be widened into "*test*": that would silently drop
     services/auth/internal/testrealm/realm.go, real code that happens to live in a

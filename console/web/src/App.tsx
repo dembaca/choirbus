@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { keepAnchor, useAnchorWait } from "./anchorWait"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, PermissionPrompt, TheftNotice,
 } from "./api/types"
@@ -170,7 +171,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     api.me()
       .then((who) => {
         syncingSince.current = null  // a load that answered: no longer syncing
-        if (!gone) setMe(who)
+        if (!gone) setMe((prev) => keepAnchor(prev, who))
       })
       .catch((error: unknown) => {
         if (!gone && !quiet(error, syncing)) {
@@ -180,6 +181,11 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
       })
     return () => { gone = true }
   }, [api, syncing, attempt])
+
+  // An operator's anchor comes with the login's own record, up to 30 s after the login: until
+  // it does, /v1/me is asked again (every 5 s, at most a minute), so the Manage page's key
+  // panes appear without a reload; afterwards today's "not known yet" line stays.
+  useAnchorWait(api, me, setMe)
 
   // Asks change at turn ends; asking every 30 s is faster than that.
   const fail = useCallback((what: string, error: unknown) => {

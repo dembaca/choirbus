@@ -49,8 +49,9 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return w
 
 
-def _keep(obj: dict[str, Any], dev: Any = OWN, *, now: int = NOW + 60) -> bool:
-    got = follow.offer(_raw(obj, dev), now)
+def _keep(obj: dict[str, Any], dev: Any = OWN, *, now: int = NOW + 60, sender: str | None = None) -> bool:
+    """`sender` is the anchor of the carrier's subject: the record's signer unless said."""
+    got = follow.offer(_raw(obj, dev), now, sender=obj["signer"] if sender is None else sender)
     follow.delivered(0)
     return got
 
@@ -157,7 +158,8 @@ def test_a_host_without_a_pin_keeps_nothing(world: SimpleNamespace) -> None:
     world.state = trust.UNPINNED
     assert _keep(_obj()) is True
     world.state = _state(_pin(OWNER, OWN))                   # pinned later: the record counts after a restart
-    assert _now()[1].startswith("suspended:")                # it came while this host could not judge it
+    rec, why = _now()
+    assert rec is None and not why.startswith("suspended:")  # nothing was held, so nothing is set aside (#1066)
     assert _now(now=NOW + 31 * DAY)[0] is None
 
 
@@ -189,6 +191,64 @@ def test_a_newer_record_this_host_cannot_judge_suspends_the_home(world: SimpleNa
     _keep(_obj(signer=ALICE, signer_key=ANN_PC.cred, **_times(NOW + 30)), ANN_PC)   # not this host's owner
     _keep(_obj(persons=[], signer_key=OWN_PHONE.cred, **_times(NOW - 30)), OWN_PHONE, now=NOW + 60)  # older than held
     assert _now()[0] is not None
+
+
+def test_only_the_owners_own_subject_suspends_a_home(world: SimpleNamespace, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.54 step 3, #1066: the refusals that suspend come before any signature check, so a
+    well-formed record with any `signer_key` would do. Another person with an agent in the home
+    publishes on the carrier under their own anchor, never under the owner's: such a record is
+    logged and sets nothing aside, whatever it says its signer is."""
+    forged = _obj(persons=[], signer_key=ANN_PC.cred, **_times(NOW + 30))   # names the owner, unpinned key
+    for sender in (ALICE, BOB, ""):                          # another person's subject, or none readable
+        follow.reset()
+        _keep(_obj())
+        with caplog.at_level("INFO", logger=follow.log.name):
+            assert _keep(forged, ANN_PC, sender=sender) is True
+        assert _now()[0] is not None, sender
+        assert "is not suspended" in caplog.text
+    assert _keep(forged, ANN_PC) is True                     # the same on the owner's own subject: suspended
+    assert _now()[1].startswith("suspended:")
+
+    follow.reset()                                           # the pins unusable: the owner is the held record's signer
+    _keep(_obj())
+    world.state = trust.State(True, (), problem="the file does not decode")
+    _keep(_obj(persons=[], **_times(NOW + 30)), sender=ALICE)
+    _keep(_obj(signer=ALICE, persons=[], **_times(NOW + 30)), ANN_PC, sender=ALICE)   # herself, on her own subject
+    world.state = _state(_pin(OWNER, OWN))
+    assert _now()[0] is not None
+    world.state = trust.State(True, (), problem="the file does not decode")
+    _keep(_obj(persons=[], **_times(NOW + 30)))              # the owner's own end, on the owner's subject
+    world.state = _state(_pin(OWNER, OWN))
+    assert _now()[1].startswith("suspended:")
+
+
+def test_a_record_of_another_signer_on_the_owners_subject_suspends_nothing(
+        world: SimpleNamespace, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.54 step 3, #1081: the pins are unusable, the held record's signer is the owner, the
+    subject is the owner's, but the record names another signer: not-owner, nothing suspended."""
+    _keep(_obj())
+    world.state = trust.State(True, (), problem="the file does not decode")
+    with caplog.at_level("INFO", logger=follow.log.name):
+        assert _keep(_obj(signer=ALICE, persons=[], **_times(NOW + 30)), ANN_PC, sender=OWNER) is True
+    assert "is not suspended" in caplog.text
+    world.state = _state(_pin(OWNER, OWN))
+    assert _now()[0] is not None
+
+
+def test_the_log_once_memory_is_bounded(caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.54, #1081: each distinct refusal is logged once, and the memory of that holds at most
+    NOTED_MAX keys: the oldest is forgotten (and would be logged again), the newest stays."""
+    follow.reset()
+    with caplog.at_level("INFO", logger=follow.log.name):
+        for i in range(follow.NOTED_MAX + 5):
+            follow._note(("k", str(i)), "line %d", i)
+        assert len(follow._noted) == follow.NOTED_MAX
+        assert ("k", "0") not in follow._noted and ("k", str(follow.NOTED_MAX + 4)) in follow._noted
+        caplog.clear()
+        follow._note(("k", str(follow.NOTED_MAX + 4)), "again")
+        assert caplog.text == ""                              # a kept key is not logged twice
+        follow._note(("k", "0"), "forgotten")
+        assert "forgotten" in caplog.text
 
 
 def test_of_two_records_of_one_second_the_end_wins() -> None:
@@ -412,12 +472,19 @@ def test_a_follow_record_is_judged_by_the_server_and_never_put_into_the_inbox(
     asyncio.run(natsbus.NatsBus._on_trust_msg(bus, SimpleNamespace(reply=None, data=raw)))  # type: ignore[arg-type]
     assert follow._kept == {}                                # not this consumer's delivery: dropped
     asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
-        bus, SimpleNamespace(reply=reply.format(seq=1, pending=1), data=raw)))
+        bus, SimpleNamespace(reply=reply.format(seq=1, pending=1), data=raw, subject="trust.projekt-x.hu~x")))
     assert set(follow._kept) == {HOME} and _now()[0] is None  # kept, and one more is to come
     newer = _raw(_obj(persons=[BOB], **_times(NOW + 10)))
     asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
-        bus, SimpleNamespace(reply=reply.format(seq=2, pending=0), data=newer)))
+        bus, SimpleNamespace(reply=reply.format(seq=2, pending=0), data=newer, subject="trust.projekt-x.hu~x")))
     assert _now()[0].persons == {BOB}  # type: ignore[union-attr]
+    # RT-6.54 step 3, #1066: the handler hands on whom the subject names, the anchor of its last token
+    seen: list[str] = []
+    monkeypatch.setattr(follow, "offer", lambda _raw, sender="": seen.append(sender) or True)
+    for subject in ("trust.projekt-x.ann~lee", "trust.projekt-x.-", "trust.projekt-x.Ann"):
+        asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
+            bus, SimpleNamespace(reply=reply.format(seq=3, pending=0), data=raw, subject=subject)))
+    assert seen == ["ann.lee", "", ""]
     assert not inbox.exists() or trustinbox.items(inbox) == []
     assert trustinbox.put(raw, inbox) == "dropped"
 

@@ -33,6 +33,13 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # no libc. :nonroot runs as uid 65532.
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
+# What the image is: the release version and the commit it was built from. publish.yml sets both
+# from the signed tag (ADR-033, point 9); a build of main sets the version to ci-<short sha>.
+ARG VERSION=unknown
+ARG REVISION=unknown
+LABEL org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}"
+
 COPY --from=build /out/authd /usr/local/bin/authd
 
 USER nonroot:nonroot

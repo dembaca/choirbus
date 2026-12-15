@@ -602,6 +602,10 @@ def run(mm, tmp_path):
             if v is None:
                 base.pop(k, None)
         argv = ["bash", str(ROOT / script), *args]
+        if script == "cli/choirbus-listen.sh" and not any(p["user_id"] == ME for p in mm.posts):
+            # The listener's wake (GET /v1/wake) answers only a session that has posted: the Stop
+            # hook starts the listener after the agent's own last post.
+            mm.posts.append({"id": "pfirst", "user_id": ME, "create_at": 1000, "message": "IDLE · x"})
         with contextlib.ExitStack() as stack:
             if (script.startswith(API_USERS) or with_api):
                 if bus:

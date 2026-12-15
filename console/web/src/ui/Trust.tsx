@@ -101,6 +101,13 @@ export function TrustPanel({ api, me, cards, homes }: {
   )
 }
 
+/** The homes the key panes offer: the person's own and those they belong to, never a retired one (as the
+ * "Add agent" choices): no host of a retired home reads a carrier any more. */
+export function trustHomeNames(data: HomesAnswer): string[] {
+  const live = [...data.owned.filter((h) => !h.retired), ...(data.member ?? []).filter((h) => h.state !== "retired")]
+  return [...new Set(live.map((h) => h.name))]
+}
+
 /** "Your key at your agents' hosts" in the Yours view (the canvas): for the homes a person owns and those
  * they belong to (their agents may run in either). Shown to everyone with such a home, also outside the
  * operators group: the send then goes over the login service's send-only credential (RT-6.52 step 10a). */
@@ -108,7 +115,7 @@ export function TrustSection({ api, me, cards, data }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null
 }) {
   if (data === null) return null
-  const homes = [...new Set([...data.owned.map((h) => h.name), ...(data.member ?? []).map((h) => h.name)])]
+  const homes = trustHomeNames(data)
   if (homes.length === 0) return null // nothing of theirs to send for
   return <TrustPanel api={api} me={me} cards={cards} homes={homes} />
 }

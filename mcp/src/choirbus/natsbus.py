@@ -3567,7 +3567,10 @@ class NatsBus:
             return
         data = bytes(msg.data)
         try:
-            is_follow = len(data) <= trustinbox.MAX_BYTES and await asyncio.to_thread(follow.offer, data)
+            # the subject's last token is the publisher's own anchor (the login service grants no other)
+            sender = owner_of_token(str(msg.subject).rpartition(".")[2])
+            is_follow = len(data) <= trustinbox.MAX_BYTES and await asyncio.to_thread(
+                follow.offer, data, sender=sender)
         finally:
             follow.delivered(ack.pending)  # after the record itself: the last one of a replay counts with it
         if not is_follow:

@@ -78,6 +78,26 @@ docs = [
 ]
 
 [[rule]]
+# The owner's request of 2026-12-15: one list of the NATS subjects, streams, consumers,
+# buckets and each credential's rights. Whatever builds a right or a stream updates it.
+name = "login service: NATS subjects, streams, consumers and credential rights"
+paths = [
+  "services/auth/internal/callout/perms.go",
+  "services/auth/internal/callout/service.go",
+  "services/auth/internal/callout/config.go",
+  "services/auth/internal/callout/alias.go",
+  "services/auth/internal/callout/attest.go",
+  "services/auth/internal/callout/person.go",
+  "services/auth/internal/callout/bridge.go",
+  "services/auth/internal/callout/limit.go",
+  "services/auth/internal/consumers/*",
+  "services/auth/internal/notices/notices.go",
+  "services/auth/nats-server.example.conf",
+]
+exclude = ["*_test.go", "*/testdata/*"]
+docs = ["docs/arc42/08-crosscutting-concepts.md"]
+
+[[rule]]
 name = "central bridge: configuration, health, image"
 paths = ["services/bridge/*"]
 # Own tests and fixtures need no doc, as for the login service above.
@@ -101,6 +121,8 @@ name = "release: the tag check, the packages and their publishing"
 paths = [
   "scripts/verify-release-tag.sh",
   "scripts/pack-packages.sh",
+  "scripts/pack-chart.sh",
+  "scripts/build-images.sh",
   "scripts/package-start.py",
   ".github/workflows/publish.yml",
 ]

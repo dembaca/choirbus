@@ -19,7 +19,7 @@ from fakes import BOT, WORK, FakeBus
 from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's own name, unused here
 from test_nats_port import FakeNats, make
 
-from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, usage
+from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, turnend, usage
 from choirbus.buserror import BusRuntimeError
 from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
 from choirbus.nats_port import NatsPort
@@ -1566,6 +1566,42 @@ async def test_a_claimant_whose_record_states_another_home_does_not_stand(w: Wor
     w.fake.homes.pop(NAME_A)
     view = w.view()
     assert view is not None and view.holder == NAME_A  # the same record, stated for this home: stands
+
+
+async def test_the_turn_hooks_wake_follows_the_circle_rule(w: World) -> None:
+    """RT-6.53 step 6, #1057: `/v1/wake` (turnend.wake, the turn hooks of a session without the
+    push) decides a person's plain post as the push does (lease.plain_wake): agent-a of carol holds
+    the crown, this session of alice stands second. bob, in this session's list, wakes it (the
+    first agent of his circle); carol's post is the holder's, so it only goes into this session's
+    digest; a person nobody's list holds is the holder's too."""
+    claimant(w.fake, NAME_ME, 20)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "alice", "bob")
+    _circle(w, NAME_A, "carol", "dave")
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    view = w.view()
+    assert view is not None and view.holder == NAME_A and view.me == NAME_ME
+    assert lease.plain_wakes_listener("hu:bob", holds=False) is True  # the first of bob's circle
+    assert lease.plain_wakes_listener("hu:carol", holds=False) is False  # the holder's
+    assert lease.plain_wakes_listener("hu:zed", holds=False) is False  # nobody's: the holder's
+    assert lease.plain_wakes_listener(NAME_A, holds=False) is False  # an agent's post: the crown's rule
+    assert lease.plain_wakes_listener(NAME_A, holds=True) is True
+    # the same through the listener's rules: the post wakes at once for bob only
+    now = int(time.time() * 1000)
+
+    def plain(author: str) -> dict[str, Any]:
+        return {"id": "p1", "user_id": author, "create_at": now - 1000, "message": "what is next?"}
+
+    def woken(author: str, holds: bool = False) -> dict[str, Any]:
+        return turnend.wake([plain(author)], [], me=NAME_ME, username="agent-me", since_ms=now - 5000,
+                            coordinator=holds, digest_sec=1800,
+                            plain=lambda p: lease.plain_wakes_listener(str(p["user_id"]), holds))
+
+    assert woken("hu:bob")["wake"] is True and woken("hu:bob")["reason"] == "addressed"
+    assert woken("hu:carol")["wake"] is False
+    # this session holding the crown (a view without a holder of another circle): its own people
+    assert turnend.wake([plain("hu:zed")], [], me=NAME_ME, username="agent-me", since_ms=now - 5000,
+                        coordinator=True, digest_sec=1800)["reason"] == "addressed"  # no `plain`: as before
 
 
 async def test_a_change_of_the_circles_rechecks_the_held_posts(w: World, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -110,7 +110,7 @@ public keys and file paths only. A test starts a server from it, so it does not 
 5. **The bridge has no static user** (since 0.114.0, #318). Like an agent it logs in
    through the auth callout, with its own key and no token, once the login service's
    `CB_AUTH_BRIDGE_NKEY` names that key; its credential carries the rights of each home
-   the directory binds to Mattermost and keeps open, and the bridge connects again when
+   the directory binds to Mattermost and keeps open ([the rights matrix](arc42/08-crosscutting-concepts.md#rights-matrix)), and the bridge connects again when
    its homes change ([the channel directory (RT-6.39)](arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)
    step 7). The static user 0.114.0 still allowed is gone since 0.115.0: take it and its
    `auth_users` entry out before you update. The bridge's own names stay its defaults
@@ -542,7 +542,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    | Setting | Default | What it is |
    |---|---|---|
    | `CB_AUTH_HOMES_PER_PERSON` | `3` | homes one person holds; `0` turns making them off, accepting an offer stays |
-   | `CB_AUTH_HOMES_RETIRED_TERM` | `720h` | how long a retired home still counts against its owner |
+   | `CB_AUTH_HOMES_RETIRED_TERM` | `720h` | how long a retired home still counts against its owner and stays in the owner's list on the Manage page (0.124.0) |
    | `CB_AUTH_HOMES_BRIDGES` | none | the chat products a person may bind a home to (`mattermost`); none: their homes live on NATS |
 
    With `CB_AUTH_CONSOLE_CLIENT_ID` set the admin API takes the console's token on a
@@ -1103,8 +1103,9 @@ steps in this order; each says how to check it.
    - Check: `bus_info` of a restarted session says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty; a session whose home is not granted names it with the
      next step (`for_person`).
 8. **Retire the Mattermost-only homes** `nats-pilot`, `agents-stats` and `agent-playground`
-   on the console's Manage page or with `authd dir retire <home> --yes`. They leave every served
-   list, and the bridge archives their channels. Check `authd dir ls`: none left.
+   on the console's Manage page or with `authd dir retire <home> --yes`. They leave the persons' lists of the Manage page
+   (a member's at once, the owner's once `CB_AUTH_HOMES_RETIRED_TERM` is over, from 0.124.0;
+   before it a retired home stayed there for good), and the bridge archives their channels. Check the Manage page of a member and of the owner (the owner's after the term): none left. `authd dir ls`, the administrator's own list, still names them: a retired home keeps its name for good.
 9. **Offboarding changes.** A person deactivated, made a guest or unbound only in Mattermost is
    no longer refused at the next login. Disable them in Keycloak, or take them out of the member
    group (step 1) or out of the directory's homes; the [emergency
@@ -1145,7 +1146,7 @@ The channel can then go, in this order:
 1. **Every host runs 0.110.0 or later.** Hosts of 0.108.0 and 0.109.0 still post there.
    Once the channel is gone they only log that, and keep working: their day parts are
    not cut, and their whole session reaches NATS with its last part.
-2. **Nothing to import any more.** The import (`authd dir stats-import`) is gone with 0.118.0; the lines from before 0.110.0 that lay in the channel are no longer imported.
+2. **Nothing to import any more.** The import (`authd dir stats-import`) is gone with 0.118.0; the lines from before 0.110.0 that lay in the channel are no longer imported. Since 0.124.0 the example configuration (and the chart's copy) no longer grants the login service the publish right `stats.import.*`; a configuration of your own that still has it can drop it, nothing uses it.
 3. **Delete the channel** in Mattermost.
 
 `CB_MM_STATS_CHANNEL` now has one meaning: `off` switches the counting off on a host.
@@ -1372,7 +1373,9 @@ From 0.110.0 the OpenCode plugin and the pi extension are published on npm as
 on a pushed `v*` tag: it verifies the tag (`scripts/verify-release-tag.sh`: the name
 `v<x.y.z>`, an annotated tag signed by a release key, `plugin.json` naming the version,
 the commit on `main`), packs exactly that commit, and publishes the two tarballs it
-hashed through npm's trusted publishing, with provenance and without any npm token
+hashed through npm's trusted publishing, with provenance and without any npm token.
+**From 0.124.0 the same workflow also publishes the three service images and the Helm chart**
+(ADR-033 point 9, #811; [the images and the chart](#the-images-and-the-chart), below)
 (the addition of 2026-12-03 to the console's decision, its note *Built (0.110.0):
 publishing*, in [ADR-015](arc42/09-architecture-decisions.md#adr-015-operator-web-console), now in
 [its built reports](adr-records/adr-015-built-reports.md), block 8;
@@ -1411,7 +1414,9 @@ there), before the first tag after the rename.
    reviewer, and deployment limited to selected tags with the pattern `v*`. Leave
    "Prevent self-review" off: the owner pushes the tag and approves the run. The
    publish job waits there until the owner approves it; it is the only job with
-   `id-token: write`.
+   `id-token: write` and `packages: write`, and from 0.124.0 it gates the images and the
+   chart as well as the npm packages: one approval for the whole release, and the
+   environment's name stays, since npm's trusted publisher names it.
 4. **A tag ruleset** for `refs/tags/v*` (Settings, Rules, Rulesets, a tag ruleset,
    active): restrict creations, restrict updates, restrict deletions, block force
    pushes; tags are never moved. Its bypass list holds only what the owner pushes tags
@@ -1467,6 +1472,46 @@ there), before the first tag after the rename.
    the package's Publishing access, "Require two-factor authentication and disallow
    tokens", so no token publishes beside the workflow.
 
+#### The images and the chart
+
+From 0.124.0 the workflow builds, besides the npm tarballs, the three service images and
+the chart from exactly the commit the verify job named (never the tag's name again):
+
+- **Build jobs, read-only.** `scripts/build-images.sh` builds the login service, the bridge
+  and the console (`linux/amd64`, as the builds on `main`) into OCI layouts, with the
+  release version and the commit as build arguments and as the labels
+  `org.opencontainers.image.version` and `.revision`; `scripts/pack-chart.sh` writes the
+  three digests into the chart in place of the markers `sha256:@@digest-of-<service>@@` of
+  `values.yaml`, adds the commit (`annotations`) and the repository (`sources`) to
+  `Chart.yaml`, and refuses a marker that is left, a chart whose `version` or `appVersion`
+  is not the tag's, and a `values.yaml` that does not name this repository's images. Their
+  outputs (the digests, the files' sha256) are what the publish job checks.
+- **One publish job, no checkout, no build.** It runs in the environment `npm-publish`
+  (above). It checks every downloaded file against its sha256, pushes the images with
+  `crane` (a fixed release whose archive's checksum is checked) so the manifests stay
+  as built and the registry's digest is the one the chart names, then pushes the chart
+  (`helm push`), checks that the registry holds the packed file's layer, attests each of the
+  four with GitHub's build provenance (stored in the registry), and last publishes the npm
+  packages, so a half-done release never leaves a chart that points at an image that is
+  missing.
+- **A version is never replaced.** Before a push the job asks the registry for `:<version>`
+  of each image and for the chart's version: another digest stops the job, the same digest
+  passes and is not pushed again. Re-run only the failed jobs; a full re-run builds again (the
+  builds are not reproducible), gets other digests and is refused by that rule.
+- **The owner's part, once.** The GHCR packages `choirbus-auth`, `choirbus-bridge` and
+  `choirbus-console` exist and take the repository's `GITHUB_TOKEN`; the new package
+  `charts/choirbus` starts private and linked to the repository (its source annotation):
+  make it public in the package's settings after the first publish, and check that the
+  repository has write access on it (Package settings, Manage Actions access). Helm's own
+  `.prov` signature needs a PGP key the project does not use, so none comes in.
+- **What it does not prove,** as under *Check what you install* (chapter 13): the
+  attestation names the workflow, not the owner's tag; the chart's revision annotation and
+  `git verify-tag` close that gap.
+- **A dry run on every pull request** that touches these paths (the `release-dry-run` job of
+  `checks.yml`) builds the three images and packs the chart without pushing and runs the
+  chart's tests, so the build and pack path does not wait for a tag to be tried. The push
+  and the attestations are only tried by a tag.
+
 **Reading the settings back** (read-only; `{owner}/{repo}` is the repository `gh` is in):
 
 ```bash
@@ -1499,22 +1544,37 @@ server with JetStream into one Kubernetes namespace. It is the supported way fro
 the hand-made way of chapters 2 to 8 stays as the description of what the chart renders.
 The chart installs neither Mattermost nor Keycloak: you give it their addresses, the
 realm, the clients and the groups (chapters 3 and 5). It lives in
-[`deploy/helm/choirbus`](../deploy/helm/choirbus). **No OCI chart exists yet:** the decision
-is to publish it as `ghcr.io/dembaca/charts/choirbus` from the owner's signed tag, with the
-three images it names by digest, by the workflow that publishes the packages
-([publishing the packages](#publishing-the-packages-the-repositorys-owner)), but
-`publish.yml` builds and pushes neither images nor chart so far (open: ADR-033 point 9,
-#811). Until then the chart is installed **from its directory in a checkout of the owner's
-signed tag**, and the images are named by digest (below, *A lab or a pre-release
-installation*). Its version is the release's; a fix to the chart is a release.
+[`deploy/helm/choirbus`](../deploy/helm/choirbus). **From 0.124.0 every release tag has the
+chart as an OCI artifact, `ghcr.io/dembaca/charts/choirbus:<version>`, and an image of each
+service at `:<version>`** (`ghcr.io/dembaca/choirbus-auth`, `-bridge`, `-console`): the workflow
+that publishes the packages builds them from exactly the commit of the owner's verified tag, and
+the chart in the registry already names those three images by digest, so
+`helm install choirbus oci://ghcr.io/dembaca/charts/choirbus --version <version> -f values.yaml`
+needs no image value
+([publishing the packages](#publishing-the-packages-the-repositorys-owner); ADR-033 point 9,
+#811). A release before 0.124.0 has neither: install it from the chart's directory in a checkout
+of the owner's signed tag and name the images by digest (below, *A lab or a pre-release
+installation*). A new package on GHCR starts private until the owner makes it public, so a
+pull secret (`imagePullSecrets`) may be needed until then. The chart's version is the release's;
+a fix to the chart is a release.
 
-**Check what you install.** Today: `git verify-tag v<version>` on the checkout you install
-from ([the version pin and its signature check](#the-version-pin-and-its-signature-check)),
-and the images by digest, as you deploy any image. Once the chart is published, its
-provenance will prove which workflow built it, not that the owner's tag is the one built:
-check the attestation (`gh attestation verify oci://ghcr.io/dembaca/charts/choirbus:<version>
---owner dembaca`) and that the chart's revision annotation is the commit of a tag that
-`git verify-tag` accepts.
+**Check what you install.** Two checks, which prove different things: the signed tag
+and the attestation. `git verify-tag v<version>` on a checkout of the repository
+([the version pin and its signature check](#the-version-pin-and-its-signature-check)) proves
+the owner signed that commit. The attestation proves which workflow built a package, not that
+the owner's tag is the one it built, so put them side by side: `gh attestation verify
+oci://ghcr.io/dembaca/charts/choirbus:<version> --repo dembaca/choirbus
+--signer-workflow dembaca/choirbus/.github/workflows/publish.yml --source-ref
+refs/tags/v<version> --source-digest <commit>` (and the same for each image,
+`oci://ghcr.io/dembaca/choirbus-auth:<version>` and so on). `--owner dembaca` alone would
+also accept the attestations of the builds on `main` (`auth.yml`, `bridge.yml`, the console job
+of `checks.yml`), which push to the same packages without anyone's approval: only the
+signer workflow, the tag as its source and the commit tie the package to the owner's tag.
+Then read the chart's
+revision (`helm show chart oci://ghcr.io/dembaca/charts/choirbus --version <version>`, its
+`annotations`, `org.opencontainers.image.revision`) and see that it is the commit
+`git rev-parse v<version>^{commit}` prints in a checkout where `git verify-tag` accepted the tag.
+The images' own label `org.opencontainers.image.revision` says the same commit.
 
 ### Before the first install
 
@@ -1636,10 +1696,11 @@ reads the admin API's certificate at its start only: after a renewal, restart it
 
 ### A lab or a pre-release installation
 
-No release has images from its signed tag yet (#811: `publish.yml` builds none, and the builds
-on `main` exist only for a service whose own paths changed). Install the chart from the
-repository's directory, at the signed tag or at a release branch, and name the images of the
-builds on `main`: the digests are in
+A release from 0.124.0 on has its images and its chart (chapter 13's introduction); this section is
+for an installation that runs a release branch or `main`, or a release before 0.124.0, where no
+image has the tag's version and the builds on `main` exist only for a service whose own paths
+changed. Install the chart from the repository's directory, at the signed tag or at a release
+branch, and name the images of the builds on `main`: the digests are in
 each build's job summary, or `docker buildx imagetools inspect ghcr.io/dembaca/choirbus-auth:main`
 (`choirbus-bridge`, `choirbus-console` alike):
 
@@ -1748,8 +1809,10 @@ names (`exists and cannot be imported`). Make the move **one change to the GitOp
    the old NATS application, its volume and its configuration: they are not part of the move.
 2. **Point the application at the chart's path in this repository, at the owner's signed tag**
    (`path: deploy/helm/choirbus`, `targetRevision: v<version>`, after `git verify-tag` on that
-   tag), while no OCI chart exists (ADR-033 point 9, #811). Name the images by digest in the
-   values (*A lab or a pre-release installation*).
+   tag), as long as the release has no OCI chart (a release before 0.124.0; from then on
+   `chart: oci://ghcr.io/dembaca/charts/choirbus`, `targetRevision: <version>` takes the
+   published chart, which names the images by digest itself). For a release before it, name
+   the images by digest in the values (*A lab or a pre-release installation*).
 3. **Keep the data and the identities.** `nats.bundled: false` leaves the NATS server and its
    volume alone. The values reference the Secrets that exist (the same bytes as today's: the
    seeds, the bridge's token and signing key, the CA, the admin API's certificate), and set

@@ -69,6 +69,9 @@ export interface WireAskCard {
   /** The console may answer it: an ask over NATS, whole, open, of a reachable agent whose
    * release reads console answers. A hint; the server checks again. */
   console_answer?: boolean
+  /** Asked outside the asking agent's attested home (the lobby, a guest channel): no console
+   * answer reaches it there, so it is answered in the chat. Absent otherwise. */
+  outside_home?: boolean
 }
 
 /** `GET /v1/me`: the operator in the ADR's spelling, and the console's
@@ -228,6 +231,7 @@ function askOf(row: WireAsk): Ask {
       ...(row.card.cut === undefined ? {} : { cut: row.card.cut }),
       ...(row.card.full === undefined ? {} : { full: row.card.full }),
       ...(row.card.console_answer === undefined ? {} : { consoleAnswer: row.card.console_answer }),
+      ...(row.card.outside_home === true ? { outsideHome: true } : {}),
     }),
   }
 }

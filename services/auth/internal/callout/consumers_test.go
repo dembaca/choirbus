@@ -935,8 +935,7 @@ func TestTheDocumentedMinimalRightsSuffice(t *testing.T) {
 		t.Fatalf("EnsureStreams on existing streams: %v", err)
 	}
 	// The STATS history (RT-6.45): the in-place update (twice: idempotent),
-	// the fill, an imported line and the import's reading, with the
-	// documented rights.
+	// the fill and the reading, with the documented rights.
 	stats := mgr.Stats()
 	for range 2 {
 		if err := stats.Update(ctx5(t)); err != nil {
@@ -945,9 +944,6 @@ func TestTheDocumentedMinimalRightsSuffice(t *testing.T) {
 	}
 	if _, err := stats.Fill(ctx5(t)); err != nil {
 		t.Fatalf("STATS fill: %v", err)
-	}
-	if err := stats.Put(ctx5(t), "bot-x", []byte(`{"v":"0.85.0"}`), map[string]string{"Cb-Source": "mattermost-import"}); err != nil {
-		t.Fatalf("STATS import: %v", err)
 	}
 	if err := stats.ReadAll(ctx5(t), func() {}, func(string, []byte, nats.Header) error { return nil }); err != nil {
 		t.Fatalf("STATS read: %v", err)

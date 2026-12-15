@@ -759,11 +759,30 @@ def plain_wake(user_id: str, author: str) -> str:
     as the first agent of the author's circle that is not the holder (plain_post_wakes), or '':
     another agent is woken and this one gets it with its digest. An agent's post, a view not known
     or a home not over NATS: the crown's rule, as before."""
+    circle = _circle_wake(author)
+    if circle is not None:
+        return circle
+    return WAKE_CROWN if wakes_as_crown(user_id) else ""
+
+
+def _circle_wake(author: str) -> str | None:
+    """RT-6.53 step 6: where the author's circle decides, WAKE_CIRCLE for this session when it is
+    the first agent of that circle, '' when another agent is woken instead; None where the
+    crown's rule decides (an agent's post, a view not known, the holder's own circle)."""
     view = _plain_view(author)
     woken = plain_post_wakes(view, author) if view is not None else ""
     if view is not None and woken != view.holder:
         return WAKE_CIRCLE if woken == view.me else ""
-    return WAKE_CROWN if wakes_as_crown(user_id) else ""
+    return None
+
+
+def plain_wakes_listener(author: str, holds: bool) -> bool:
+    """Whether a person's plain post wakes this session at the turn hooks' wake (`/v1/wake`,
+    #1057, RT-6.53 step 6): as the first agent of its author's circle, else as the holder
+    (`holds`: hookapi.wake passes wakes_as_crown, the awaited taker included) unless another
+    agent is woken. The same check as the channel push (plain_wake)."""
+    circle = _circle_wake(author)
+    return holds if circle is None else bool(circle)
 
 
 def my_owner_wakes(view: CrownView) -> str:

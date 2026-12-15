@@ -382,6 +382,9 @@ export interface Ask {
   /** The console may answer it (RT-6.43 step 14): an ask over NATS, whole, open, of a
    * reachable agent whose release reads console answers. A hint; the server checks again. */
   consoleAnswer?: boolean
+  /** Asked outside the asking agent's attested home (the lobby, a guest channel): a person's
+   * answer right covers only that home, so the console does not answer it (RT-6.43 step 14). */
+  outsideHome?: boolean
 }
 
 /** What an answer from the console sends (docs/protocol.md): go or no for an ask with
