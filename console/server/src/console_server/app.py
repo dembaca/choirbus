@@ -37,7 +37,7 @@ from urllib.parse import quote, urlsplit
 from choirbus.natsbus import NO_OWNER
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, keys, prompts, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
+from . import (answers, askcards, auth, prompts, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
                served, stats_view, telemetry, trustsend)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -78,10 +78,8 @@ REACH_CACHE_SEC = 5.0               # /healthz asks NATS at most this often
 HOMES_PATH = "/v1/homes"
 MY_AGENTS_PATH = "/v1/my-agents"
 HOMES_ACT_PATH = "/v1/homes/act"
-KEYS_PATH = "/v1/keys"                # a person's own passkeys (RT-6.55 step 4)
-KEYS_ACT_PATH = "/v1/keys/act"
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer", HOMES_ACT_PATH,
-              KEYS_ACT_PATH, trustsend.PATH)
+              trustsend.PATH)
 ANSWER_PATH = "/v1/asks/answer"
 DIRECTORY_EVERY_SEC = 60.0          # a send-only person: the login service is asked for their anchor and homes this seldom
 HOMES_ACT_BURST = 10                # acts per person within the window (the login
@@ -188,7 +186,7 @@ class Console:
             trustsend.PATH: self._trust_send,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
-            MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act}
+            MY_AGENTS_PATH: self._my_agents}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
         self.trust_bounds = trustsend.Bounds()  # RT-6.52 step 6: per person
         # the Manage page's calls to the login service as the person (RT-6.50); off
@@ -812,58 +810,6 @@ class Console:
                                        API_HEADERS)
         log.info("console homes: %s %s by %s: %d", req.act, req.home, person.username,
                  answer.status)
-        return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
-
-    async def _keys_list(self, query: dict[str, str],
-                         headers: dict[str, str]) -> httpd.Response:
-        """`GET /v1/keys` (RT-6.55 step 4): the person's own key list, as the login service
-        answers it for their token (keys, removed ids, relying party id and origin)."""
-        got = await self._as_person(headers)
-        if isinstance(got, httpd.Response):
-            return got
-        _person, access = got
-        assert self.directory is not None
-        try:
-            answer = await self.directory.keys_list(access)
-        except homes.Unreachable as exc:
-            log.warning("console keys: %s", exc)
-            return httpd.Response.json({"error": "the login service did not answer"}, 502,
-                                       API_HEADERS)
-        return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
-
-    async def _keys_act(self, query: dict[str, str],
-                        headers: dict[str, str]) -> httpd.Response:
-        """`POST /v1/keys/act` (RT-6.55 step 4): register a key (`put`, an envelope the page
-        signed) or remove one, sent to the login service as the person. The page's own fetch
-        only (403), JSON of at most KEYS.REQUEST_MAX bytes (415, 413, 400), at most
-        HOMES_ACT_BURST acts per person in HOMES_ACT_WINDOW_SEC (429); the login service's status
-        and answer as they come. One INFO line names the act and the person, never a token or
-        an envelope."""
-        if not self._same_origin(headers):
-            return httpd.Response.json({"error": "cross-site request"}, 403, API_HEADERS)
-        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
-            return httpd.Response.json({"error": "JSON only"}, 415, API_HEADERS)
-        raw = headers.get(":body", "").encode("latin-1")
-        if len(raw) > keys.REQUEST_MAX:
-            return httpd.Response.json({"error": "body too large"}, 413, API_HEADERS)
-        try:
-            req = keys.decode(raw)
-        except keys.BadAct as exc:
-            return httpd.Response.json({"error": str(exc)}, 400, API_HEADERS)
-        got = await self._as_person(headers)
-        if isinstance(got, httpd.Response):
-            return got
-        person, access = got
-        if not self._act_allowed(person.sub or person.username):
-            return httpd.Response.json({"error": "too many requests"}, 429, API_HEADERS)
-        assert self.directory is not None
-        try:
-            answer = await self.directory.keys_act(access, req)
-        except homes.Unreachable as exc:
-            log.warning("console keys: %s: %s", req.act, exc)
-            return httpd.Response.json({"error": "the login service did not answer"}, 502,
-                                       API_HEADERS)
-        log.info("console keys: %s by %s: %d", req.act, person.username, answer.status)
         return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
 
     def _act_allowed(self, who: str) -> bool:

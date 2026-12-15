@@ -43,15 +43,6 @@ describe("RT-6.52 the Manage page's trust actions", () => {
     expect(on).toContain("value=\"ann\"")
   })
 
-  it("RT-6.55 shows \"Your keys\" in the place of the host steps only while an agent of the person's own runs 0.125.0", () => {
-    const on = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("a", "0.125.0")]} homes={["a"]} />)
-    expect(on).toContain("Your keys")
-    for (const t of ["Your key at a host", "Add another key", "Remove a lost key", "choirbus-trust init"]) expect(on).not.toContain(t)
-    const other = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("a", "0.125.0", "bob")]} homes={["a"]} />)
-    expect(other).not.toContain("Your keys")
-    expect(trust.KEYS_FROM).toBe("0.125.0")
-  })
-
   it("shows the owner-key's anchor read-only, from the login", () => {
     const on = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("a", "0.120.0")]} homes={["a"]} />)
     expect(on).toMatch(/<input[^>]*value="ann"[^>]*readonly=""|<input[^>]*readonly=""[^>]*value="ann"/)

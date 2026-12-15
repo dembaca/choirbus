@@ -37,22 +37,6 @@ export async function ownerKeyEnvelope(i: OwnerKeyIn): Promise<Bytes> {
   return envelope(obj, { assertion, mac: b64u(mac) })
 }
 
-export type FirstKeyIn = { anchor: string; key: PinKey; rp: string; origin: string; now: number }
-
-/** A person's `first-key` (RT-6.55 step 4): the login service's own object for a list with no live key,
- * signed by the new key alone as its proof of possession; the relying party id and origin are the ones the
- * login service was told to accept. */
-export async function firstKeyEnvelope(i: FirstKeyIn): Promise<Bytes> {
-  const obj: Record<string, Json> = {
-    v: V, kind: "first-key", anchor: i.anchor, key: { ...i.key }, rp: i.rp, origin: i.origin,
-    iat: i.now, exp: i.now + OWNER_KEY_LIFE, nonce: nonce(),
-  }
-  // not one of the host's kinds (the Python and Go readers and the shared vectors know none such): the
-  // login service reads it alone, with its own checks, and says why when it refuses
-  if (i.anchor === "" || i.rp === "" || i.origin === "") throw new SignedObjectError("schema", "an anchor, a relying party id and an origin are needed")
-  return envelope(obj, { new_key_assertion: await sign(i.rp, i.key.cred, canonical(obj)) })
-}
-
 const owner = (i: { signer: string; signerKey: string; now: number }): Record<string, Json> => ({
   v: V, signer: i.signer, signer_key: i.signerKey, iat: i.now, exp: i.now + KEY_ADDED_LIFE, nonce: nonce(),
 })

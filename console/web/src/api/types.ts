@@ -753,28 +753,11 @@ export interface ConsoleApi {
   /** `POST /v1/trust/send` (RT-6.52 step 10c): one signed envelope to a home's trust subject,
    * published under the person's own login; throws TrustRefused when nothing was sent. */
   trustSend(body: TrustSend): Promise<void>
-  /** The person's own passkeys (RT-6.55 step 4); throws KeysRefused with the login service's word. */
-  keysList(): Promise<KeysView>
-  /** Registers a key (an envelope the page signed, as base64url) or removes one; answers the list after it. */
-  keysPut(envelope: string): Promise<KeysView>
-  keysRemove(credentialId: string): Promise<KeysView>
 }
 
 /** What `POST /v1/trust/send` takes: the home and the envelope's canonical JSON text (at most
  * 8 KiB), an object for the person's own key or their follow record (RT-6.54). */
 export interface TrustSend { home: string; envelope: string }
-
-/** A key of a person's list as the login service states it (RT-6.55 step 4). */
-export interface PersonKey { credential_id: string; alg: "ES256" | "EdDSA" | "RS256"; public_key: string; label: string; added: number; key_added?: string }
-/** The person's own key list: `rp_id` and `origin` are "" before the first key. */
-export interface KeysView { rp_id: string; origin: string; keys: PersonKey[]; removed: { credential_id: string; at: number }[]; published?: boolean }
-/** A refusal of the keys routes: the login service's status, its word and its rule. */
-export class KeysRefused extends Error {
-  constructor(readonly status: number, text: string, readonly rule: string) {
-    super(text)
-    this.name = "KeysRefused"
-  }
-}
 
 /** Why the server sent nothing (`login_stale`: a fresh login first, `login` names its path). */
 export class TrustRefused extends Error {

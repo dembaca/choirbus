@@ -9,7 +9,7 @@
 // relative to that name).
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, HomesAnswer, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent,
@@ -593,7 +593,6 @@ const liveAsk = (end: Ask["end"]): AskWire => ({
 export function mockApi(): ConsoleApi {
   let cardsNow: AgentCard[] = withTasks(cards())
   let askEnd: Ask["end"] | null = null
-  let keys: KeysView = { rp_id: "", origin: "", keys: [], removed: [] }
   const seenNotices = new Set<string>()
   const answeredHere = new Map<string, string | null>()   // ask id → the answer chosen here
   return {
@@ -742,20 +741,6 @@ export function mockApi(): ConsoleApi {
     },
     trustSend(_body: TrustSend): Promise<void> {
       return Promise.resolve()
-    },
-    keysList(): Promise<KeysView> {
-      return Promise.resolve(keys)
-    },
-    keysPut(envelope: string): Promise<KeysView> {
-      // the stand-in takes any envelope as one more key, named by its length
-      keys = { ...keys, rp_id: "console.example", origin: "https://console.example",
-        keys: [...keys.keys, { credential_id: `mock-${keys.keys.length}`, alg: "ES256", public_key: "AA", label: `key ${envelope.length}`, added: 0 }] }
-      return Promise.resolve(keys)
-    },
-    keysRemove(credentialId: string): Promise<KeysView> {
-      keys = { ...keys, keys: keys.keys.filter((k) => k.credential_id !== credentialId),
-        removed: [...keys.removed, { credential_id: credentialId, at: 0 }] }
-      return Promise.resolve(keys)
     },
   }
 }

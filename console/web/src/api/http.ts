@@ -17,9 +17,9 @@
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
   GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
-  AnswerChoice, AnswerSent, KeysView,
+  AnswerChoice, AnswerSent,
 } from "./types"
-import { AnswerRefused, KeysRefused, TrustRefused } from "./types"
+import { AnswerRefused, TrustRefused } from "./types"
 
 /** The wire contract: snake_case where the ADR spells it that way. Only
  * the fields the app maps itself are declared; everything else passes
@@ -243,24 +243,8 @@ async function errorText(res: Response, path: string): Promise<string> {
     ? body.error : `${path}: ${res.status} ${res.statusText}`
 }
 
-/** The login service's answer on a person's keys: the list, or KeysRefused with its word and rule. */
-async function keysAnswer(res: Response): Promise<KeysView> {
-  const body = await res.json().catch(() => null) as (Partial<KeysView> & { error?: unknown; rule?: unknown }) | null
-  if (res.ok && body !== null && Array.isArray(body.keys) && Array.isArray(body.removed)) {
-    return { rp_id: body.rp_id ?? "", origin: body.origin ?? "", keys: body.keys, removed: body.removed,
-      ...(typeof body.published === "boolean" ? { published: body.published } : {}) }
-  }
-  throw new KeysRefused(res.status, typeof body?.error === "string" ? body.error : `${res.status} ${res.statusText}`,
-    typeof body?.rule === "string" ? body.rule : "")
-}
-
 export function httpApi(base: string): ConsoleApi {
   const strip = base.endsWith("/") ? base.slice(0, -1) : base
-  const keysAct = async (body: Record<string, string>): Promise<KeysView> =>
-    keysAnswer(await call(`${strip}/v1/keys/act`, {
-      method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }))
   return {
     async me() {
       const me = await json<WireMe>(strip, "/v1/me")
@@ -393,16 +377,6 @@ export function httpApi(base: string): ConsoleApi {
       })
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
-    },
-    async keysList(): Promise<KeysView> {
-      const res = await call(`${strip}/v1/keys`, { method: "GET", credentials: "same-origin" })
-      return keysAnswer(res)
-    },
-    keysPut(envelope: string): Promise<KeysView> {
-      return keysAct({ act: "put", envelope })
-    },
-    keysRemove(credentialId: string): Promise<KeysView> {
-      return keysAct({ act: "remove", credential_id: credentialId })
     },
     async trustSend(body: TrustSend): Promise<void> {
       const path = "/v1/trust/send"
