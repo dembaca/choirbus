@@ -92,6 +92,16 @@ public keys and file paths only. A test starts a server from it, so it does not 
    there, and makes the stream once a reload grants them. A host does not keep a
    place in it: it reads what the stream still holds after every start, and each
    object it has already judged is a repeat with no effect.
+   `KEYS` (since 0.125.0, the people's passkeys as the login service states them, RT-6.55;
+   subjects `<presence>_keys.<anchor>.v1`, the presence prefix with `_keys` after it, no setting of its own)
+   keeps one record per person, at most 90 days, 256 KiB per message (a record is at most about
+   200 KiB, eight keys and 256 removed ids; `PRESENCE` takes 4 KiB, which is why the records
+   have a stream of their own) and 64 MiB in all; a stream that keeps longer or smaller messages
+   is refused. Only the login service publishes on it; each agent's `<agent>_keys`
+   consumer reads it. Its five rights in the example (`$JS.API.STREAM.CREATE.KEYS`,
+   `.INFO.KEYS`, `$JS.API.CONSUMER.*.KEYS` and `.>`, and `$JS.API.STREAM.MSG.GET.KEYS` to read a record back) and the subject right `presence_keys.*.v1`
+   are the trust carrier's kind: without them the login service starts with the carrier off,
+   writes no key list record and makes the stream once a reload grants them.
    `PROMPTS` (the permission prompts the console shows, read only, since 0.120.0) is a
    memory stream of at most 4 MiB, 35 minutes, written by the bridge and read by each
    console login for its own anchor only; it needs its four rights in the example too,
@@ -1118,6 +1128,25 @@ steps in this order; each says how to check it.
 login service): the directory's `planb` list and `authd dir planb`, `authd dir import` and
 `stats-import`, the Mattermost address, team and token of the login service. `CB_HOST` has been refused
 since 0.114.0. The development stack's seed makes its homes with `authd dir create --bridge mattermost`.
+
+### Upgrading to 0.125.0: the person's key list record
+
+From 0.125.0 the login service publishes a person's registered passkeys as a record on
+`<presence>_keys.<anchor>.v1`, on a stream `KEYS` of its own ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)),
+the first part of the owner's key reaching a host without a command there. The update
+also makes the stream `KEYS` and one consumer per agent (`<agent>_keys`).
+
+1. **Add the rights before the update.** The subject right `presence_keys.*.v1` and the five rights
+   of the stream `KEYS` (`$JS.API.STREAM.CREATE.KEYS`, `$JS.API.STREAM.INFO.KEYS`,
+   `$JS.API.CONSUMER.*.KEYS`, `$JS.API.CONSUMER.*.KEYS.>`, `$JS.API.STREAM.MSG.GET.KEYS`) go into the publish list of the NATS
+   user the login service connects as, beside `presence.identity.*.v1` and `presence.anchor.*.v1`
+   ([`services/auth/nats-server.example.conf`](../services/auth/nats-server.example.conf); `presence`
+   is the example's prefix: use your own, the records' subject is that prefix with `_keys` after
+   it). No agent, console login or bridge user gets them.
+2. **Without them** the logins go on: the service logs that the key list records are off, writes
+   none and makes the stream once a reload grants the rights; no host reads a person's keys (none
+   are registered yet in the first part, so nothing is lost).
+3. **Order:** the login service first, then the console and the hosts (the release's `Needs:` line).
 
 ### Hosts before a bridge that makes readable bots
 
