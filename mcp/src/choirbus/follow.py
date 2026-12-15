@@ -86,7 +86,8 @@ _delivered = False  # the carrier delivered anything at all since this server's 
 # unusable, or the signing credential is not (yet) one of the owner's pinned keys.
 HOST_SIDE = frozenset({"not-pinned", "signer-key"})
 _judged: dict[str, tuple[str, str]] = {}  # TASK root id -> (record id, by), ('', '') none
-_noted: set[tuple[str, ...]] = set()
+NOTED_MAX = 256      # log lines kept once each; the oldest goes first, so a flood of records cannot grow it
+_noted: dict[tuple[str, ...], None] = {}  # insertion order = age
 
 
 def reset() -> None:
@@ -101,7 +102,9 @@ def reset() -> None:
 
 def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
     if key not in _noted:
-        _noted.add(key)
+        _noted[key] = None
+        while len(_noted) > NOTED_MAX:
+            del _noted[next(iter(_noted))]
         log.info(msg, *args)
 
 

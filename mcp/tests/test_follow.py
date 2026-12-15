@@ -222,6 +222,35 @@ def test_only_the_owners_own_subject_suspends_a_home(world: SimpleNamespace, cap
     assert _now()[1].startswith("suspended:")
 
 
+def test_a_record_of_another_signer_on_the_owners_subject_suspends_nothing(
+        world: SimpleNamespace, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.54 step 3, #1081: the pins are unusable, the held record's signer is the owner, the
+    subject is the owner's, but the record names another signer: not-owner, nothing suspended."""
+    _keep(_obj())
+    world.state = trust.State(True, (), problem="the file does not decode")
+    with caplog.at_level("INFO", logger=follow.log.name):
+        assert _keep(_obj(signer=ALICE, persons=[], **_times(NOW + 30)), ANN_PC, sender=OWNER) is True
+    assert "is not suspended" in caplog.text
+    world.state = _state(_pin(OWNER, OWN))
+    assert _now()[0] is not None
+
+
+def test_the_log_once_memory_is_bounded(caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.54, #1081: each distinct refusal is logged once, and the memory of that holds at most
+    NOTED_MAX keys: the oldest is forgotten (and would be logged again), the newest stays."""
+    follow.reset()
+    with caplog.at_level("INFO", logger=follow.log.name):
+        for i in range(follow.NOTED_MAX + 5):
+            follow._note(("k", str(i)), "line %d", i)
+        assert len(follow._noted) == follow.NOTED_MAX
+        assert ("k", "0") not in follow._noted and ("k", str(follow.NOTED_MAX + 4)) in follow._noted
+        caplog.clear()
+        follow._note(("k", str(follow.NOTED_MAX + 4)), "again")
+        assert caplog.text == ""                              # a kept key is not logged twice
+        follow._note(("k", "0"), "forgotten")
+        assert "forgotten" in caplog.text
+
+
 def test_of_two_records_of_one_second_the_end_wins() -> None:
     _keep(_obj())
     _keep(_obj(persons=[]))
