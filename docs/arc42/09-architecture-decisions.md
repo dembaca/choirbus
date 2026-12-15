@@ -8108,6 +8108,8 @@ built.
      removes it, with a fresh gesture. The host acts at once and needs no
      confirmation, since it only takes away. The owner can remove it at the
      terminal too, or by a removal (point 7).
+     The console's Manage page has the form ("Remove a lost key", behind the
+     `?trust=1` flag, RT-6.52 step 10c).
    - **No key left:** the owner invites the person again; it is a new
      invitation, code and confirmation.
    - **The owner's own key lost:** at the terminal `choirbus-trust` removes it,

@@ -56,6 +56,22 @@ export const clearMember = (home: string, anchor: string): void => {
   try { localStorage.removeItem(MEMBER_KEY(home, anchor)) } catch { /* private mode */ }
 }
 
+/** The keys this browser had signed in for a person ("Add another key"), kept per anchor as credential id and
+ * label: what "Remove a lost key" offers, since the host's own list shows only the start of an id. No private key. */
+export interface AddedKey { cred: string; label: string }
+const ADDED = (anchor: string): string => `cb.trust.added.${anchor}`
+export function loadAdded(anchor: string): AddedKey[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(ADDED(anchor)) ?? "[]") as unknown
+    return Array.isArray(v) ? v.filter((k): k is AddedKey => typeof k?.cred === "string" && typeof k?.label === "string") : []
+  } catch { return [] }
+}
+const saveAdded = (anchor: string, keys: AddedKey[]): void => {
+  try { localStorage.setItem(ADDED(anchor), JSON.stringify(keys)) } catch { /* private mode */ }
+}
+export const recordAdded = (anchor: string, k: AddedKey): void => { saveAdded(anchor, [...loadAdded(anchor).filter((x) => x.cred !== k.cred), k]) }
+export const forgetAdded = (anchor: string, cred: string): void => { saveAdded(anchor, loadAdded(anchor).filter((x) => x.cred !== cred)) }
+
 /** Where "Add another key" can send: an owned home on the owner side only, and a home the person is only a
  * member of on the `in` side (a home that is both is offered as the owner's: the owner's key signs there; the
  * login service would grant the `in` subject as well, so this is the page's choice, not a limit of the grant). */

@@ -4,7 +4,7 @@ import { inviteEnvelope, ownerKeyEnvelope, spaced, text } from "../trust/build"
 import { createKey } from "../trust/passkey"
 import { CLASSES } from "../trust/signedobj"
 import { CODE_TEXT, Field, failureText, loadKey, nowSec, saveKey, SENT_TEXT, Step, useNow, type StoredKey } from "./TrustParts"
-import { AcceptStep, KeysStep, LeaveStep, TrustPeople } from "./TrustPeople"
+import { AcceptStep, KeysStep, LeaveStep, LostKeyStep, TrustPeople } from "./TrustPeople"
 import { HOME_NAME, namesOf } from "./Homes"
 export { failureText } from "./TrustParts"
 import "./Homes.css"
@@ -153,7 +153,7 @@ export function TrustPanel({ api, me, cards, homes, member = [] }: {
       {anchor !== "" && ready.length === 0 && owner
         ? <p className="homes-note">No agent of yours runs {TRUST_FROM} or later yet: only hosts of that release read an owner's key or an invitation.</p>
         : anchor !== "" && owner && <><OwnerKeyStep api={api} homes={ready} anchor={anchor} /><InviteStep api={api} homes={ready} anchor={anchor} /><TrustPeople api={api} homes={ready} anchor={anchor} /></>}
-      {anchor !== "" && <><KeysStep api={api} owned={ready} member={member.filter((h) => !homes.includes(h))} anchor={anchor} /><AcceptStep api={api} anchor={anchor} /><LeaveStep api={api} homes={member} anchor={anchor} /></>}
+      {anchor !== "" && <><KeysStep api={api} owned={ready} member={member.filter((h) => !homes.includes(h))} anchor={anchor} /><LostKeyStep api={api} owned={ready} member={member.filter((h) => !homes.includes(h))} anchor={anchor} /><AcceptStep api={api} anchor={anchor} /><LeaveStep api={api} homes={member} anchor={anchor} /></>}
       {ready.length > 0 && old.length > 0 && <p className="homes-note">Not offered for {old.join(", ")}: no agent of yours there runs {TRUST_FROM} or later.</p>}
     </>
   )
