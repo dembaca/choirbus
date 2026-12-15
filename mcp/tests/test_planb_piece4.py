@@ -500,11 +500,12 @@ async def test_on_a_linked_mirror_keeps_its_crown_after_the_import() -> None:
     assert await lease._linked_owned(port, port, rows) == {PEERBOT: NAME_A}  # type: ignore[arg-type]
 
 
-async def test_on_an_attestation_outage_gives_no_session_the_crown_until_the_records_return() -> None:
-    """RT-6.38 step 1, #397: two bot-less sessions of one circle claim the home while the login
-    service writes no records (an outage). Neither sees itself as the only claimant and holder:
-    both views are not known (never free, never mine). One record back is not enough; once
-    both are, both views name the same one holder, the lower claim."""
+async def test_on_an_attestation_outage_the_claimants_without_a_record_are_passed_over() -> None:
+    """RT-6.53 step 1 (ADR-030 point 1, what it gives up of #397 on purpose): two bot-less sessions
+    of one circle claim the home while the login service writes no records (an outage). Both
+    are passed over: nobody holds, and neither sees itself as the holder. The first record back
+    makes its claimant hold in every view, the later claim; once both are back, both views name
+    the lower claim. A record that expires again passes its claimant over, never the home."""
     port, _inner, fake = _world()
     fake.attestations.clear()
     me = fake.name
@@ -519,17 +520,19 @@ async def test_on_an_attestation_outage_gives_no_session_the_crown_until_the_rec
         finally:
             fake.name = me
 
-    assert view_of(me) is None and view_of(NAME_A) is None
+    def holders() -> list[str]:
+        return [v.holder if v is not None else "?" for v in (view_of(me), view_of(NAME_A))]
+
+    assert holders() == ["", ""]
     _attest(fake, me, ("u1", "alice"), ALICE)
-    assert view_of(me) is None and view_of(NAME_A) is None  # the other's record is still missing
+    assert holders() == [me, me]  # the other's record is still missing: passed over
     _attest(fake, NAME_A, ("u1", "alice"), ALICE)
     await port.prime()
     views = [view_of(me), view_of(NAME_A)]
     assert all(v is not None and v.holder == NAME_A for v in views)
     assert [v.mine for v in views if v is not None] == [False, True]
-    # a record that expires again (a failed renewal) makes the view not known once more
     _attest(fake, NAME_A, ("u1", "alice"), ALICE, exp=fake.server_now - 1)
-    assert view_of(me) is None and view_of(NAME_A) is None
+    assert holders() == [me, me]
 
 
 # --- against a real server ----------------------------------------------------------------------------------

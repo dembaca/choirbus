@@ -501,7 +501,7 @@ func withRecords(v *CrownView) *CrownView {
 }
 
 // noRecords is an attestation replay read to its end that held none: the login
-// service wrote no records (yet), so a claimant makes the crown not known.
+// service wrote no records (yet), so every claimant is passed over.
 func noRecords() *Attestations {
 	a := &Attestations{Now: func() time.Time { return t0 }}
 	a.CaughtUp()
@@ -540,34 +540,39 @@ func TestTheCrownViewWaitsForTheRecordsReplay(t *testing.T) {
 			t.Errorf("%s: %v, want ErrClaimsUnread", name, err)
 		}
 	}
-	// Read, no record ever seen: not known, never the presences' owners.
-	if _, _, err := recordsView(noRecords()).Of(context.Background(), idHome); !errors.Is(err, ErrRecordsMissing) {
-		t.Fatalf("no record: %v", err)
+	// Read, no record ever seen: every claimant passed over, never the
+	// presences' owners (RT-6.53 step 1).
+	got, ok, err := recordsView(noRecords()).Of(context.Background(), idHome)
+	if err != nil || !ok || len(got.Candidates) != 0 {
+		t.Fatalf("no record: %+v %v %v", got, ok, err)
 	}
 }
 
-// RT-6.38 step 11, #400 (as NatsPort.crown_view since #397): with records on,
-// a qualified claimant whose record is missing or expired makes the crown not
-// known (ErrRecordsMissing, 503), logged once per change; with every record
-// fresh, the owners are the records'.
-func TestTheCrownViewFailsClosedWithoutALoginRecord(t *testing.T) {
+// RT-6.38 step 11, RT-6.53 step 1 (ADR-030 point 1, as NatsPort.crown_view): a
+// qualified claimant whose record is missing or expired is left out and blocks
+// nobody, logged once per change (before ADR-030 it made the crown not known,
+// #400); with every record fresh, the owners are the records'.
+func TestTheCrownViewPassesOverAClaimantWithoutALoginRecord(t *testing.T) {
 	var buf bytes.Buffer
 	a := &Attestations{Now: func() time.Time { return t0 }}
 	a.Observed("agent-a", attested("anchor-a", t0.Add(time.Hour)), 1)
 	a.CaughtUp()
 	v := recordsView(a)
 	v.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	onlyA := []Candidate{{Name: "agent-a", Owner: "anchor-a", Since: t0.Add(-2 * time.Hour)}}
 	for range 2 {
-		if _, ok, err := v.Of(context.Background(), idHome); ok || !errors.Is(err, ErrRecordsMissing) {
-			t.Fatalf("agent-b without a record: %v %v", ok, err)
+		got, ok, err := v.Of(context.Background(), idHome)
+		if err != nil || !ok || !reflect.DeepEqual(got.Candidates, onlyA) {
+			t.Fatalf("agent-b without a record: %+v %v %v", got, ok, err)
 		}
 	}
-	if n := strings.Count(buf.String(), "no fresh login record"); n != 1 || !strings.Contains(buf.String(), "agent-b") {
+	if n := strings.Count(buf.String(), "passed over for want of a fresh login record"); n != 1 ||
+		!strings.Contains(buf.String(), "agent-b") {
 		t.Fatalf("logged %d times: %s", n, buf.String())
 	}
 	a.Observed("agent-b", attested("anchor-b", t0), 2) // expired at the server's time: as none
-	if _, _, err := v.Of(context.Background(), idHome); !errors.Is(err, ErrRecordsMissing) {
-		t.Fatalf("agent-b expired: %v", err)
+	if got, _, err := v.Of(context.Background(), idHome); err != nil || !reflect.DeepEqual(got.Candidates, onlyA) {
+		t.Fatalf("agent-b expired: %+v %v", got, err)
 	}
 	a.Observed("agent-b", attested("anchor-b", t0.Add(time.Minute)), 3)
 	got, ok, err := v.Of(context.Background(), idHome)
@@ -578,11 +583,14 @@ func TestTheCrownViewFailsClosedWithoutALoginRecord(t *testing.T) {
 	if err != nil || !ok || !reflect.DeepEqual(got.Candidates, want) {
 		t.Fatalf("all fresh: %+v %v %v", got, ok, err)
 	}
-	// The first's record expires (an outage of the login service): not known
-	// again, never the next claimant as the holder.
-	a.Now = func() time.Time { return t0.Add(2 * time.Hour) }
-	if _, _, err := v.Of(context.Background(), idHome); !errors.Is(err, ErrRecordsMissing) {
-		t.Fatalf("after the records expired: %v", err)
+	// The first's record expires (an outage of the login service): it is passed
+	// over and the one with a fresh record stands, as every session sees it.
+	a.Now = func() time.Time { return t0.Add(30 * time.Minute) }
+	onlyB := []Candidate{{Name: "agent-b", Owner: "anchor-b", Since: t0.Add(-time.Hour)}}
+	a.Observed("agent-b", attested("anchor-b", t0.Add(time.Hour)), 4)
+	a.Observed("agent-a", attested("anchor-a", t0.Add(time.Minute)), 5)
+	if got, _, err := v.Of(context.Background(), idHome); err != nil || !reflect.DeepEqual(got.Candidates, onlyB) {
+		t.Fatalf("after agent-a's record expired: %+v %v", got, err)
 	}
 }
 
@@ -608,9 +616,10 @@ func TestAClaimantWithAnotherRecordOwnerIsLeftOut(t *testing.T) {
 	}
 }
 
-// RT-6.38 step 11, #400: the record check runs over every qualified claimant,
-// also one a cut list leaves out: its missing record makes the crown not known.
-func TestAMissingRecordBeyondTheCutCounts(t *testing.T) {
+// RT-6.38 step 11, RT-6.53 step 1: the record check runs over every qualified
+// claimant before the cut, so one without a record is left out and the one
+// behind it moves up into the list.
+func TestAMissingRecordBeforeTheCutLetsTheNextIn(t *testing.T) {
 	claims := map[string]time.Duration{}
 	names := make([]string, MaxCandidates+1)
 	for i := range names {
@@ -624,7 +633,7 @@ func TestAMissingRecordBeyondTheCutCounts(t *testing.T) {
 	for i, n := range names {
 		snap.Observed(n, "anchor-x", "", Online, t0)
 		snap.ObservedMember("home", n, t0.Add(-time.Hour), 1)
-		if i < MaxCandidates { // the last, cut from the list, has none
+		if i != 0 { // the first has none
 			a.Observed(n, attested("anchor-x", t0.Add(time.Hour)), uint64(i+1))
 		}
 	}
@@ -632,7 +641,9 @@ func TestAMissingRecordBeyondTheCutCounts(t *testing.T) {
 	a.CaughtUp()
 	v := crownView(c, snap)
 	v.Attest = a
-	if _, _, err := v.Of(context.Background(), idHome); !errors.Is(err, ErrRecordsMissing) {
-		t.Fatalf("the cut claimant without a record: %v", err)
+	got, ok, err := v.Of(context.Background(), idHome)
+	if err != nil || !ok || got.Truncated || len(got.Candidates) != MaxCandidates ||
+		got.Candidates[0].Name != names[1] || got.Candidates[MaxCandidates-1].Name != names[MaxCandidates] {
+		t.Fatalf("the first without a record: %+v %v %v", got, ok, err)
 	}
 }

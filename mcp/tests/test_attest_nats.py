@@ -243,25 +243,37 @@ async def test_the_crown_over_nats_stands_for_peers_by_anchor_and_not_for_a_fore
     claimant(w.fake, NAME_B, 20, owner="u1")
     view = w.view()
     assert view is not None and view.holder == NAME_B and view.candidates == (NAME_B, NAME_ME)
-    # an older claimant of another anchor, though it is called alice: nobody stands
+    assert view.holder_is == lease.HOLDER_PEER
+    # an older claimant of another anchor, though it is called alice: it holds for every server
+    # (RT-6.53 step 1), and to this session it is a foreign holder, never a peer by its name (step 2)
     attested(w.fake, NAME_A, ("u2", "alice"), (("u2", "alice"),))
     claimant(w.fake, NAME_A, 10, owner="u2")
     view = w.view()
-    assert view is not None and view.holder == "" and view.candidates == ()
+    assert view is not None and view.holder == NAME_A and view.candidates == (NAME_A, NAME_B, NAME_ME)
+    assert view.holder_is == lease.HOLDER_FOREIGN
+    # the view keeps the holder owner's anchor beside the name people read (Fable's point 2,
+    # n1:ai-agent-bus-dev:21756): a later follow checks the anchor, never the name
+    assert (view.holder_owner, view.holder_anchor) == ("alice", "u2")
 
 
-async def test_the_crown_over_nats_without_my_own_attestation_does_not_stand_for_attested_peers(w: World) -> None:
+async def test_the_crown_over_nats_without_my_own_attestation_passes_me_over(w: World) -> None:
+    """RT-6.53 step 1: without my own record this session is passed over, and the claimant with
+    one holds (before ADR-030 the crown was not known, #397); without my own anchors I cannot
+    show it is a peer, so it is a foreign holder to me (step 2)."""
     attested(w.fake, NAME_B, ("u1", "alice"), ALICE)
     claimant(w.fake, NAME_ME, 30, owner="alice")
     claimant(w.fake, NAME_B, 20, owner="u1")
-    assert w.view() is None  # without my own record the crown is not known (RT-6.38, #397)
+    view = w.view()
+    assert view is not None and view.holder == NAME_B and view.passed == (NAME_ME,)
+    assert view.holder_is == lease.HOLDER_FOREIGN
 
 
 @pytest.mark.parametrize("whose", ["mine", "the other claimant's"])
-async def test_a_holder_loses_crown_held_while_a_record_has_expired(w: World, whose: str) -> None:
-    """RT-6.38 step 1, #397: the holder's crown_held drops while its own record or another
-    claimant's has expired (a failed renewal, an outage), `take` says why, and it comes back
-    with the record."""
+async def test_an_expired_record_passes_only_its_own_claimant_over(w: World, whose: str) -> None:
+    """RT-6.53 step 1 (ADR-030 point 1, giving up #397 on purpose): a claimant whose record has
+    expired (a failed renewal, an outage) is passed over and blocks nobody. The holder's own
+    lapsed record hands the crown to the next claimant until it returns; another claimant's
+    leaves the holder holding."""
     for name in (NAME_ME, NAME_B):
         attested(w.fake, name, ("u1", "alice"), ALICE)
     claimant(w.fake, NAME_ME, 10, owner="u1")
@@ -271,12 +283,12 @@ async def test_a_holder_loses_crown_held_while_a_record_has_expired(w: World, wh
     assert lease.crown_held(NAME_ME)
     gone = NAME_ME if whose == "mine" else NAME_B
     attested(w.fake, gone, ("u1", "alice"), ALICE, exp=w.fake.server_now - 1)
-    assert not lease.crown_held(NAME_ME)
-    answer = await lease.command(w.port, "take")  # type: ignore[arg-type]
-    assert answer == ("pending: the NATS crown cannot be read now "
-                      f"(no usable login record of {gone}: missing or expired)")
+    view = w.view()
+    assert view is not None and view.passed == (gone,)
+    assert lease.crown_held(NAME_ME) is (whose != "mine")
+    assert view.holder == (NAME_B if whose == "mine" else NAME_ME)
     attested(w.fake, gone, ("u1", "alice"), ALICE)
-    assert lease.crown_held(NAME_ME)
+    assert lease.crown_held(NAME_ME) and w.view().passed == ()  # type: ignore[union-attr]
 
 
 async def test_a_foreign_sender_is_shown_by_name_not_by_its_anchor(w: World) -> None:
@@ -313,10 +325,9 @@ async def test_with_my_own_record_a_sender_without_a_usable_one_has_no_owner_and
     claimant(w.fake, NAME_ME, 30, owner="u1")
     claimant(w.fake, NAME_B, 20, owner="alice")  # older: it would hold the crown by name
     view = w.view()
-    if case == "another anchor":  # a usable record says it is not alice's: it does not stand
-        assert view is not None and NAME_B not in view.candidates and view.holder == NAME_ME
-    else:  # its record is not known: nobody holds, not even me (RT-6.38, #397)
-        assert view is None
+    # a record that is missing, expired or for another anchor: passed over (RT-6.53 step 1)
+    assert view is not None and NAME_B not in view.candidates and view.holder == NAME_ME
+    assert view.passed == (NAME_B,)
 
 
 async def test_a_record_for_another_anchor_is_foreign_even_without_my_own_record(w: World) -> None:
@@ -329,7 +340,8 @@ async def test_a_record_for_another_anchor_is_foreign_even_without_my_own_record
     assert await foreign(w, NAME_B) == {NAME_B: ""}
     claimant(w.fake, NAME_ME, 30, owner="alice")
     claimant(w.fake, NAME_B, 20, owner="alice")
-    assert w.view() is None  # without my own record the crown is not known (RT-6.38, #397)
+    view = w.view()  # neither has a usable record: both passed over, nobody stands (RT-6.53 step 1)
+    assert view is not None and view.holder == "" and view.passed == (NAME_B, NAME_ME)
     attested(w.fake, NAME_ME, ("alice", "alice"), (("alice", "alice"),))
     view = w.view()
     assert view is not None and NAME_B not in view.candidates and view.holder == NAME_ME
@@ -451,7 +463,8 @@ async def test_my_own_record_expired_keeps_an_old_name_holder_foreign(w: World) 
     assert not await owners.peer(w.port, NAME_A)  # type: ignore[arg-type]
     claimant(w.fake, NAME_ME, 30, owner="u1")
     claimant(w.fake, NAME_A, 10, owner="alice")
-    assert w.view() is None  # neither record is usable: the crown is not known (RT-6.38, #397)
+    view = w.view()  # neither record is usable: both passed over, nobody holds (RT-6.53 step 1)
+    assert view is not None and view.holder == "" and view.passed == (NAME_A, NAME_ME)
 
 
 async def test_before_my_own_record_arrives_another_record_already_ends_the_name_comparison(w: World) -> None:
@@ -465,7 +478,8 @@ async def test_a_lone_claimant_without_a_record_does_not_show_as_the_holder(w: W
     attested(w.fake, NAME_ME, ("u1", "alice"), ALICE)
     w.fake.claims.clear()
     claimant(w.fake, NAME_A, 10, owner="alice")  # I am no claimant
-    assert w.view() is None  # its record is not known yet (RT-6.38, #397)
+    view = w.view()  # its record is not known yet: passed over (RT-6.53 step 1)
+    assert view is not None and view.holder == "" and view.passed == (NAME_A,)
     w.fake.attestations[NAME_A] = Attestation("u9", "alice", (("u9", "alice"),), False,
                                               w.fake.server_now + 600)  # not the presence's anchor
     view = w.view()

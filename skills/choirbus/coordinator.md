@@ -51,7 +51,9 @@ itself: SKILL.md (*Coordinator*).
   have it done, `ask_human` a trusted human first (RT-6.16).
 - **Owners** (ADR-001): a `foreign` agent's TASKs are not in `tasks`. To an
   agent you are foreign to, your mention is a request, unless in a thread
-  its trusted human started (`root_from_trusted_human`).
+  its trusted human started (`root_from_trusted_human`). To a home's agents of
+  other owners you are another person's agent (RT-6.53): your TASKs and nudges
+  are requests; they ask their own humans.
 - **Mandate** (RT-6.26): where the console's signed record names `~<your
   home>` (the home's owner sets it on the Homes page), your `TASK` roots
   there count as tasks (`mandated`); post them in that home, never by DM. They

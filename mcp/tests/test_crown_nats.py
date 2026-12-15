@@ -18,7 +18,7 @@ from fakes import BOT, WORK, FakeBus
 from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's own name, unused here
 from test_nats_port import FakeNats, make
 
-from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, receipt, server, usage
+from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, usage
 from choirbus.buserror import BusRuntimeError
 from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
 from choirbus.nats_port import NatsPort
@@ -207,21 +207,60 @@ async def test_the_holder_is_the_lowest_claim_among_fresh_member_standing_peers(
     assert w.view().holder == NAME_B  # type: ignore[union-attr]
 
 
-async def test_a_foreign_owner_stops_the_candidates_as_the_mattermost_election_does(w: World) -> None:
+async def test_a_foreign_owner_holds_and_stops_nobody(w: World) -> None:
+    """RT-6.53 steps 1 and 2 (ADR-030 points 1 and 2): an agent of another owner circle no
+    longer stops the crown; the first claim holds for every server, and to this session it is
+    the foreign holder (before ADR-030 nobody stood)."""
     w.inner.trusted = {HUMAN: "alice"}
     await w.prime()
     claimant(w.fake, NAME_ME, 30, owner="alice")
-    claimant(w.fake, NAME_A, 10, owner="carol")  # another owner circle: nobody stands
+    claimant(w.fake, NAME_A, 10, owner="carol")  # another owner circle
     view = w.view()
-    assert view is not None and view.holder == "" and view.candidates == ()
+    assert view is not None and view.holder == NAME_A and view.candidates == (NAME_A, NAME_ME)
+    assert view.holder_is == lease.HOLDER_FOREIGN and view.holder_owner == "carol" and view.why == ""
+
+
+async def test_sessions_with_different_trust_see_one_holder(w: World) -> None:
+    """RT-6.53 step 1 (ADR-030 point 1): no server's own trust enters who holds; only what the
+    holder is for the session does (step 2)."""
+    claimant(w.fake, NAME_ME, 30, owner="alice")
+    claimant(w.fake, NAME_A, 10, owner="carol")
+    seen = []
+    for mine, trusted in (("alice", "alice"), ("carol", "carol")):
+        w.fake.owners[NAME_ME] = mine  # this session's own login record follows its owner
+        w.inner.trusted = {HUMAN: trusted} if trusted else {}
+        await w.prime()
+        view = w.view()
+        assert view is not None
+        seen.append((view.holder, view.holder_is))
+    assert seen == [(NAME_A, lease.HOLDER_FOREIGN), (NAME_A, lease.HOLDER_PEER)]
+
+
+def test_the_holder_rule_by_itself() -> None:
+    """RT-6.53 step 1: lease.holder_order. Passed over without a record, owners before
+    owner-less claimants, claim order otherwise; `leads` (ADR-030's part C) comes first."""
+    def o(owner: str) -> owners.Owner:
+        return owners.Owner(owner=owner, trusts=frozenset({owner} if owner else set()), cut=False, by_anchor=True)
+    circles: dict[str, owners.Owner | None] = {"a": o(""), "b": None, "c": o("carol"), "d": o("alice")}
+    got = lease.holder_order(["a", "b", "c", "d"], circles)
+    assert got.ids == ["c", "d"] and got.passed == ("b",)
+    assert lease.holder_order(["a", "b"], circles).ids == ["a"]  # nobody with an owner: the readable stand
+    assert lease.holder_order(["b"], circles).ids == []
+    assert lease.holder_order(["a", "b", "c", "d"], circles, leads=frozenset({"alice"})).ids == ["d", "c"]
+    assert lease.holder_is("", "me", None, {"x"}, None) == ""
+    assert lease.holder_is("me", "me", o("x"), {"x"}, frozenset({"x"})) == lease.HOLDER_SELF
+    assert lease.holder_is("c", "me", o("x"), {"x"}, None) == lease.HOLDER_FOREIGN  # own anchors unread
+    assert lease.holder_is("c", "me", o("carol"), set(), None) == lease.HOLDER_SPLIT_OFF  # no trusted humans
+    assert lease.holder_is("c", "me", o("carol"), owners.NOBODY, frozenset({"x"})) == lease.HOLDER_FOREIGN  # in doubt
 
 
 @pytest.mark.parametrize("why", ["unreadable", "no-account"])
-async def test_trusted_humans_not_resolved_keep_a_foreign_owner_from_the_crown(
+async def test_trusted_humans_not_resolved_keep_another_owners_holder_foreign(
         w: World, monkeypatch: pytest.MonkeyPatch, why: str) -> None:
     """ADR-016, RT-6.38: MM_TRUSTED_HUMANS names alice, but the lookup resolves nobody
-    (a 503, or a typo's 404): prime takes the configured names, never "none", so an older
-    claim of another owner does not hold the crown."""
+    (a 503, or a typo's 404): prime takes the configured names, never "none". The older claim
+    of another owner holds for every server (RT-6.53 step 1), and to this session it is a
+    foreign holder, never a peer (step 2)."""
     monkeypatch.setenv("CB_TRUSTED_HUMANS", "alice")
     w.inner.trusted = {}
     if why == "unreadable":
@@ -232,13 +271,14 @@ async def test_trusted_humans_not_resolved_keep_a_foreign_owner_from_the_crown(
     claimant(w.fake, NAME_ME, 30, owner="alice")
     claimant(w.fake, NAME_A, 10, owner="carol")
     view = w.view()
-    assert view is not None and view.holder == "" and view.candidates == ()
+    assert view is not None and view.holder == NAME_A and view.holder_is == lease.HOLDER_FOREIGN
 
 
-async def test_trusted_humans_configured_by_id_alone_keep_a_foreign_owner_from_the_crown(
+async def test_trusted_humans_configured_by_id_alone_keep_another_owners_holder_foreign(
         w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-016, RT-6.38: only MM_TRUSTED_HUMAN_USER_IDS is set and nothing resolves:
-    prime is in doubt, never "none", so an older claim of another owner does not hold."""
+    prime is in doubt, never "none", so the holder of another owner is a foreign holder here
+    (RT-6.53 step 2), never a peer and never "the owner split is off"."""
     monkeypatch.delenv("CB_TRUSTED_HUMANS", raising=False)
     monkeypatch.setenv("CB_MM_TRUSTED_HUMAN_USER_IDS", HUMAN)
     w.inner.trusted = {}
@@ -246,7 +286,7 @@ async def test_trusted_humans_configured_by_id_alone_keep_a_foreign_owner_from_t
     claimant(w.fake, NAME_ME, 30, owner="alice")
     claimant(w.fake, NAME_A, 10, owner="carol")
     view = w.view()
-    assert view is not None and view.holder == "" and view.candidates == ()
+    assert view is not None and view.holder == NAME_A and view.holder_is == lease.HOLDER_FOREIGN
 
 
 PEERS = "alice"
@@ -401,49 +441,97 @@ async def test_take_says_a_holder_without_a_linked_bot_by_its_nats_name(w: World
     assert out.startswith(f"pending: @{NAME_A} holds the crown over NATS;")
 
 
+def _no_record(w: World, *names: str) -> None:
+    """The login records of `names` have expired (a failed renewal, an outage of the login service)."""
+    for n in names:
+        o = w.fake.owners.get(n) or OWNER
+        w.fake.attestations[n] = natsbus.Attestation(o, o, ((o, o),), False, w.fake.server_now - 1)
+
+
 async def test_take_says_nobody_stands_with_the_reason(w: World) -> None:
-    """RT-6.38 step 4: members exist, but a foreign owner circle keeps everyone from the crown."""
+    """RT-6.38 step 4, RT-6.53 step 1: members claim, but no claimant has a usable login record:
+    nobody stands, and `take` names the claimants passed over."""
+    claimant(w.fake, NAME_ME, 30, owner="alice")
+    claimant(w.fake, NAME_A, 10, owner="alice")
+    _no_record(w, NAME_ME, NAME_A)
+    out = await lease.command(w.port, "take")  # type: ignore[arg-type]
+    assert out == ("no holder: nobody stands (no claimant has a usable login record (missing, expired, or "
+                   f"not its presence's owner): {NAME_A}, {NAME_ME})")
+    view = w.view()
+    assert view is not None and view.claimants == (NAME_A, NAME_ME) and view.why in out
+
+
+async def test_a_newcomer_of_another_owner_cannot_take_ahead_of_the_order(w: World) -> None:
+    """RT-6.53 (ADR-030's test per right): this session claims after a foreign holder: `take`
+    only marks its take and answers pending, the claim order decides; it never jumps the order.
+    And the other way round, a newcomer of another owner claiming last stands behind it."""
     w.inner.trusted = {HUMAN: "alice"}
     await w.prime()
     claimant(w.fake, NAME_ME, 30, owner="alice")
     claimant(w.fake, NAME_A, 10, owner="carol")
     out = await lease.command(w.port, "take")  # type: ignore[arg-type]
-    assert out == f"no holder: nobody stands (the home has an agent of a foreign owner circle: {NAME_A} (carol))"
+    assert out.startswith(f"pending: @{NAME_A} holds the crown over NATS") and not lease.crown_held(NAME_ME)
+    assert w.view().holder == NAME_A  # type: ignore[union-attr]
+    # Many agents of another owner claiming later queue behind the holder, whoever they are.
+    for i, n in enumerate((NAME_B, "c" * 25, "d" * 25)):
+        claimant(w.fake, n, 40 + i, owner="dave")
     view = w.view()
-    assert view is not None and view.claimants == (NAME_A, NAME_ME) and view.why in out
+    assert view is not None and view.holder == NAME_A and view.candidates[0] == NAME_A
+    assert set(view.candidates[1:]) == {NAME_ME, NAME_B, "c" * 25, "d" * 25}
 
 
-async def test_who_and_roster_say_why_nobody_stands(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.6 step 2, RT-6.38 step 4: an agent of a foreign owner circle in the home keeps everyone
-    from the crown; `who`, `roster` and `take` name it by NATS name and owner, so no agent reports
-    the crown as about to come back (the lab's bgl-infra, n1:ai-agent-bus-dev:13551)."""
+async def test_who_and_roster_name_a_foreign_holder(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 step 2 (ADR-030 point 2): an agent of another owner circle holds the home's crown
+    (the lab's bgl-infra, n1:ai-agent-bus-dev:13551, had none before); `who` and `roster` name it,
+    its owner and what it is for this agent: a foreign holder whose TASKs are requests."""
     w.inner.trusted = {HUMAN: "alice"}
     await w.prime()
     claimant(w.fake, NAME_ME, 30, owner="alice")
     claimant(w.fake, NAME_A, 10, owner="carol")
     monkeypatch.setattr(server, "_get_client", lambda: w.port)
-    why = f"nobody stands: the home has an agent of a foreign owner circle: {NAME_A} (carol)"
-    assert lease.no_coordinator(HOME) == why
-    view = w.view()
-    assert view is not None and view.foreign == ((NAME_A, "carol"),) and view.candidates == ()
+    assert lease.no_coordinator(HOME) == ""
+    assert lease.crown_of(HOME) == {"crown_owner": "carol", "crown_is": lease.HOLDER_TEXT[lease.HOLDER_FOREIGN]}
     who = json.loads(await server.coordinator("who"))
-    assert who["result"] == "(no coordinator)" and who["no_coordinator"] == why
-    assert json.loads(await server.coordinator("roster"))["no_coordinator"] == why
-    take = await lease.command(w.port, "take")  # type: ignore[arg-type]
-    assert take == f"no holder: nobody stands (the home has an agent of a foreign owner circle: {NAME_A} (carol))"
+    assert who["result"] == NAME_A and "no_coordinator" not in who
+    assert who["crown_owner"] == "carol" and who["crown_is"].startswith("another person's agent:")
+    assert "requests" in who["crown_is"] and "your questions go to your human" in who["crown_is"]
+    roster = json.loads(await server.coordinator("roster"))
+    assert roster["crown_owner"] == "carol" and roster["crown_is"] == who["crown_is"]
+
+
+async def test_a_question_never_goes_to_a_foreign_holder(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 step 2, RT-6.25 step 5 (ADR-030's test per right): with a holder of another owner
+    circle a question in ask mode coordinator goes to the own human at once, never to it."""
+    from choirbus import askroute
+    w.inner.trusted = {HUMAN: "alice"}
+    await w.prime()
+    await _two(w, me_first=False)
+
+    async def holder_of(_client: Any, _channel: str) -> str:  # the roster's 👑, as who finds it
+        return PREFIX + NAME_A
+    monkeypatch.setattr(lease, "coordinator_of", holder_of)
+    w.inner.descriptions[BOT_A] = "for @carol · trusts @carol"
+    w.fake.owners[NAME_A] = "carol"
+    assert w.view().holder_is == lease.HOLDER_FOREIGN  # type: ignore[union-attr]
+    holder, why = await askroute.coordinator(w.port, "agent-me")  # type: ignore[arg-type]
+    assert holder == "" and why == f"the home's 👑 {PREFIX + NAME_A} is not a peer of this session: asked the human at once"
 
 
 async def test_who_and_roster_say_nothing_more_while_a_peer_holds_the_crown(
         w: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.38 step 4: with a holder the answers carry no `no_coordinator`, and the view no foreign
-    agent; a home that does not run over NATS has none either."""
+    """RT-6.38 step 4, RT-6.53 step 2: with a holder the answers carry no `no_coordinator`, but its
+    owner and that it is a peer; a home that does not run over NATS has none of it."""
+    w.inner.trusted = {HUMAN: "alice"}
+    await w.prime()
     await _two(w, me_first=False)
     monkeypatch.setattr(server, "_get_client", lambda: w.port)
     who = json.loads(await server.coordinator("who"))
     assert who["result"] == PREFIX + NAME_A and "no_coordinator" not in who
+    assert who["crown_owner"] == "alice" and who["crown_is"] == lease.HOLDER_TEXT[lease.HOLDER_PEER]
     view = w.view()
-    assert view is not None and view.foreign == ()
+    assert view is not None and view.passed == ()
     assert lease.no_coordinator(HOME) == "" and lease.no_coordinator("elsewhere") == ""
+    assert lease.crown_of("elsewhere") == {}
 
 
 async def test_who_says_when_the_crown_cannot_be_read(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -493,12 +581,13 @@ async def test_the_crown_debug_category_logs_the_view_at_each_tick(
         w.inner.trusted = {HUMAN: "alice"}
         await w.prime()
         claimant(w.fake, NAME_A, 3, owner="carol")
+        _no_record(w, NAME_ME)
         caplog.clear()
         with caplog.at_level(logging.INFO):
             await w.tick()
         line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("crown view:"))
-        assert "holder none; nobody stands: the home has an agent of a foreign owner circle" in line
-        assert "standing none" in line
+        assert f"standing {NAME_A}; holder {NAME_A} (foreign); passed over {NAME_ME}" in line
+        assert "nobody stands" not in line
     finally:
         debug.reset()
 
@@ -1119,13 +1208,14 @@ async def test_an_agent_steps_aside_only_once_per_handover(w: World) -> None:
 
 
 @pytest.mark.parametrize("case", ["no take", "stale take", "old handover", "taker gone", "no handover",
-                                  "holder left, past the bound", "holder left, foreign"])
+                                  "holder left, past the bound", "holder left, no record"])
 async def test_without_a_handover_that_counts_the_claim_order_decides(w: World, case: str) -> None:
     """RT-6.38 step 12, condition 2: without a pending take of the named agent (none, or older than
     TAKE_PENDING_SEC), with a handover older than HANDOVER_SEC, a taker that is no candidate or
     no handover at all, or a holder that recorded it but does not stand (#478's read: a peer by its
     login record, as any holder): gone after its release once two crown beats passed (#593), or gone
-    and of a foreign owner, nobody steps aside: the first claim holds the crown as before."""
+    and without a usable login record (RT-6.53 step 1), nobody steps aside: the first claim holds
+    the crown as before. A releaser of another owner still stands (RT-6.53 step 4)."""
     if case == "stale take":
         await _three(w, {NAME_ME: 5, NAME_A: 9, NAME_B: 8})
         w.fake.claims[HOME][NAME_ME] = (5, w.fake.server_now - natsbus.TAKE_PENDING_SEC - 100)
@@ -1145,10 +1235,8 @@ async def test_without_a_handover_that_counts_the_claim_order_decides(w: World, 
         w.fake.handovers.clear()
     elif case.startswith("holder left"):
         w.fake.presence[NAME_A] = "offline"
-        if case.endswith("foreign"):  # with trusted humans: carol's agent is no peer of alice's
-            w.inner.trusted = {HUMAN: PEERS}
-            await w.prime()
-            w.fake.owners[NAME_A] = "carol"
+        if case.endswith("no record"):  # its login record lapsed: passed over (RT-6.53 step 1)
+            _no_record(w, NAME_A)
     view = w.view()
     assert view is not None and view.handover is None and not lease._step_aside_due(view)
     await w.tick()

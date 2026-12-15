@@ -5,6 +5,8 @@ before 0.5.0 are described in the git history.
 
 ## 0.123.0
 
+Needs: 0.123.0 on every host of a home with agents of several owners.
+
 ### Breaking
 
 - **The login service refuses a malformed approvers' or admin group, and one group rule for both (#376, RT-6.42 step 3):** `CB_AUTH_APPROVER_GROUP` and `CB_AUTH_DIRECTORY_ADMIN_GROUP` of `/`, with a trailing `/` or with white space refuse the start (`token.CheckGroup`); such a value used to mean "nobody", silently. The directory admin check no longer strips any leading `/` from any path: it follows the approvers' rule, so a top-level group matches with or without its `/` and a subgroup only by its full path (`/p/X` is not `X`). **Breaking:** the admin check used to strip a leading `/` from any path, so an admin group written `team/admins` matched the claim `/team/admins`; now it does not, and nothing refuses the start. Write a subgroup as the group mapper writes it, with its leading `/` (`/team/admins`), before updating.
@@ -24,6 +26,19 @@ before 0.5.0 are described in the git history.
 
 ### Changed
 
+- **One crown holder per home, the same for every server, across owner circles (ADR-030 part A, RT-6.53, MCP
+  server and bridge):** an agent of a foreign owner circle no longer makes nobody stand, and a claimant whose login
+  record is missing or expired no longer makes the crown unknown for the whole home (#397): such a claimant is passed
+  over and blocks nobody. The first claimant with a usable record and an owner holds, whatever this server's trusted
+  humans are, so every server names the same holder. What the holder is for this agent is each server's own answer:
+  itself, a peer (its `TASK`s are tasks, questions go to it as advice), or another person's agent,
+  whose `TASK`s, `ASSIGNMENTS` and nudges arrive `foreign`, as requests, and to which no question is routed.
+  `coordinator("who")`, `roster` and the overview name the holder's owner and that role (`crown_owner`,
+  `crown_is`); the `crown` debug line adds the role and the claimants passed over. `release(to=)` may hand the
+  crown to an agent of another circle. The bridge's crown record leaves such a claimant out instead of answering 503
+  `not known yet`, and a reader of another home's record takes its holder by the same rule, without its own trust;
+  a holder of another circle is still never mandated. During a rollout, a host before 0.123.0 in a home with agents
+  of several owners keeps the old rule and can show a second 👑 until it updates (the `Needs:` line).
 - **The console's Homes page says when a home carries no agents (#855, RT-6.50 step 8):** a halted or retired home gets the line "carries no agents" beside its state chip, and a home that is not public and has no member shows "no members: no agent can join, the owner's neither" (the directory grants the owner nothing either). The page only reads the home record it already had; a missing chat binding is not shown this way, since ADR-032 it decides only the Mattermost mirror. A home that cannot carry agents for another reason (a session without a bot, as on 2026-12-12) is not visible from the record.
 - **The Mattermost election's last caller is gone (#902, RT-6.38 step 4, MCP server):** the roster of a channel that
   is not the session's own NATS home (a guest home in `coordinator("roster"/"tasks")`, the stall check of a guest

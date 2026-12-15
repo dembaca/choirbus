@@ -554,7 +554,10 @@
        signs the list because the rule depends on the reading session's own
        trust list: a holder the bridge picked could not apply it, and a
        second copy of the rule in the bridge would drift from the MCP
-       server's.
+       server's. Since 0.123.0 (ADR-030 part A, RT-6.53) the rule no longer
+       depends on the reader's trust: the bridge leaves out the claimants
+       without a usable login record, and every reader takes the same holder
+       from the list, a foreign one included, which is never mandated.
   10. **Permission prompts by DM to the responsible human** (RT-6.13), and
       a person's other DMs to the agent. Needs the roster (piece 2) and
       people's events with a fresh signal.
