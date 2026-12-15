@@ -10,7 +10,7 @@ import { HOME_NAME, namesOf } from "./Homes"
 export { failureText } from "./TrustParts"
 import "./Homes.css"
 
-/** The first release whose hosts read the carrier (#817 slice 4b): older hosts get no action. */
+/** The first release whose hosts read the carrier (#817, RT-6.52 step 10b): older hosts get no action. */
 export const TRUST_FROM = "0.120.0"
 
 /** `version` is at least `from` as x.y.z numbers; anything else (empty, a suffix) is not. */
@@ -27,7 +27,7 @@ export function trustHomes(cards: AgentCard[] | undefined, homes: string[], pers
   return { ready, old: homes.filter((h) => !ready.includes(h)) }
 }
 
-/** The actions are behind a flag until `choirbus-trust init` exists on hosts (0.120.0): `?trust=1` or
+/** The actions are behind a flag until the lab has run the whole chain (`init` exists since 0.120.0, #817): `?trust=1` or
  * `localStorage["cb.trust"] = "1"`. Without it the Manage page shows none of them (review of #976). */
 export function trustOn(): boolean {
   try {
