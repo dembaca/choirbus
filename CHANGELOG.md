@@ -23,6 +23,7 @@ before 0.5.0 are described in the git history.
 ### Docs
 
 - **The owner's key reaches a host without a command there (ADR-024 amended, decided, not built):** the person's passkeys from the console's "Your keys" in a key list record of the login service, a first-use memory at the host or a fixed pin `CB_OWNER_PIN` / `CB_OWNER_PIN_FILE`, always intersected with the record; `choirbus-trust` and the `owner-key` object go, `trust.json` counts as a fixed pin for a transition; RISK-48 names a pin the agent can write and blocking by a taken-over server side. Details in [the proposal](docs/proposals/pin-without-host-commands/README.md).
+- **NATS resources and rights in one place** (the owner's request of 2026-12-15): [section 8.3 of the crosscutting concepts](docs/arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights) lists every subject, stream, consumer and bucket with its purpose, writers, readers and limits, and one matrix of what each credential may do; the runtime view, protocol.md and the operator guide link to it, CLAUDE.md and the doc map ask for it with every change of a subject or a right. The administrator's row of section 8.2 now names the `adminOnly` routes, the home routes among them.
 
 ## 0.123.0
 
