@@ -561,8 +561,9 @@ steps 1 to 4). Both sides are built: the login service's, and the console's serv
 | Refused | Another client's token, one whose `aud` names both clients, an expired one, one without the operators' group, a `sub` without an anchor in the directory, a new login above `CB_AUTH_PERSON_MAX_LOGINS` (default 8) of one person: no credential, the reason in the login service's log |
 
 The server subscribes to its deliver subjects by their literal names, with no
-inbox: the credential holds no right to make a request. Its one publish, the
-owner's "Seen", is `{"v": 1, "key": "<the notice's key>"}` on
+inbox: the credential holds no right to make a request. The owner's "Seen"
+(the answer, the remark and the trust objects are the other publishes in the
+Rights row) is `{"v": 1, "key": "<the notice's key>"}` on
 `notice.confirm.<anchor>.<login>`, the anchor from the login's own record; the
 login service answers nothing and writes the record `confirmed`
 (`{"v":1,"key","kind","verdict","agent","iat","exp","state","confirmed_at","confirmed_by"}`), which

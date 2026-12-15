@@ -246,6 +246,10 @@ def test_a_change_to_a_right_or_a_stream_asks_for_the_rights_matrix():
     rule = rules()["login service: NATS subjects, streams, consumers and credential rights"]
     assert rule["docs"] == ["docs/arc42/08-crosscutting-concepts.md"]
     for path in ("services/auth/internal/callout/perms.go",
+                 "services/auth/internal/callout/service.go",
+                 "services/auth/internal/callout/config.go",
+                 "services/auth/internal/callout/alias.go",
+                 "services/auth/internal/callout/attest.go",
                  "services/auth/internal/callout/person.go",
                  "services/auth/internal/callout/bridge.go",
                  "services/auth/internal/callout/limit.go",
@@ -255,7 +259,7 @@ def test_a_change_to_a_right_or_a_stream_asks_for_the_rights_matrix():
         assert hits(rule, path) == [path], path
     assert hits(rule, "services/auth/internal/callout/perms_test.go") == []
     assert hits(rule, "services/auth/internal/consumers/testdata/x.json") == []
-    assert hits(rule, "services/auth/internal/callout/service.go") == []
+    assert hits(rule, "services/auth/internal/callout/brake.go") == []
 
 
 def test_product_code_with_test_in_its_name_stays_covered():

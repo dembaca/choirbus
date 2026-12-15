@@ -83,6 +83,10 @@ docs = [
 name = "login service: NATS subjects, streams, consumers and credential rights"
 paths = [
   "services/auth/internal/callout/perms.go",
+  "services/auth/internal/callout/service.go",
+  "services/auth/internal/callout/config.go",
+  "services/auth/internal/callout/alias.go",
+  "services/auth/internal/callout/attest.go",
   "services/auth/internal/callout/person.go",
   "services/auth/internal/callout/bridge.go",
   "services/auth/internal/callout/limit.go",

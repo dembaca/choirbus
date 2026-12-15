@@ -177,7 +177,7 @@ and the static users in `services/auth/nats-server.example.conf`.
 | Placeholder | Means | Setting (default) |
 |-------------|-------|-------------------|
 | `<bus>` | the bus's subject prefix | `CB_AUTH_SUBJECT_PREFIX` (`bus`); the bridge's `CB_BRIDGE_BUS_PREFIX`, the console's `CB_CONSOLE_BUS_SUBJECT` name the same |
-| `<presence>` | presence and record prefix | `CB_AUTH_PRESENCE_PREFIX` (`presence`); the example configuration writes the login service's rights with the default |
+| `<presence>` | presence and record prefix | `CB_AUTH_PRESENCE_PREFIX` (`presence`); the example configuration writes the login service's rights with the default, as it does `stats.import.*` for `<stats>` |
 | `<stats>` | STATS lines | `CB_AUTH_STATS_PREFIX` (`stats`) |
 | `<goals>` | goal records | `CB_AUTH_GOALS_PREFIX` (`goals`), the bridge's `CB_BRIDGE_GOALS_PREFIX` |
 | `<askcards>` | ask cards | `CB_AUTH_ASKCARDS_PREFIX` (`askcards`) |
@@ -191,10 +191,12 @@ and the static users in `services/auth/nats-server.example.conf`.
 
 Fixed names, no setting: `deliver`, `notice.confirm`, `bridge.members.mattermost`,
 `bridge.chatid.mattermost`, `_INBOX_bridge`, the stream and bucket names. Every
-stream is made by the login service alone, with `no_ack`, retention by limits,
+stream `streams.go` defines is made by the login service alone, with `no_ack`, retention by limits,
 the oldest discarded, `deny_delete` and `deny_purge`, every `allow_*` off, on
 file except `PROMPTS` (memory); it refuses to run against one that differs
-(`streams.go`, ADR-014).
+(`streams.go`, ADR-014). The bridge's two buckets have their own configuration
+(`bridge_bucket.json`, `bridge_seen_bucket.json`): roll-up headers allowed, and
+`KV_BUS_BRIDGE` discards new messages when full.
 
 ### Resource directory
 
@@ -205,13 +207,13 @@ file except `PROMPTS` (memory); it refuses to run against one that differs
 | `<bus>.hu.<home>.<anchor>` | `BUS` | a person's post or reaction from the chat | the bridge, per carried home | the channel's agents (`<agent>_hu_<ch>`), the bridge | as `BUS` | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) |
 | `<bus>.hu.dm.<agent>.<anchor>` | `BUS` | a person's DM to one agent | the bridge | that agent (`<agent>_dm`) | as `BUS` | [RT-6.13](06-runtime-view.md#613-permission-prompts-answered-from-mattermost) |
 | `<bus>.relay.dm.<agent>.<user id>` | `BUS` | a Mattermost bot's reply the DM relay carries | the bridge | that agent (`<agent>_dm`) | as `BUS` | [RT-6.47](06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot) |
-| `<bus>.ans.<home>.<anchor>` | `BUS` | a person's answer to an ask from the console | an operator's console login | the home's agents (`<agent>_hu_<ch>`), the bridge | as `BUS`; 8 KiB by the person's payload | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 14 |
+| `<bus>.ans.<home>.<anchor>` | `BUS` | a person's answer to an ask from the console | an operator's console login | every agent the channel is granted to, guests included (`<agent>_hu_<ch>`), the bridge for a carried home | as `BUS`; 8 KiB by the person's payload | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 14 |
 | `<bus>.remark.<home>.<anchor>` | `BUS` | a person's remark in an ask's thread (ADR-031) | an operator's console login | as the answer | as the answer | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) |
 | `<presence>.<owner>.<agent>` | `PRESENCE` | an agent's presence | the agent | every agent, every operator, the bridge (`bridge_presence`), the console's metrics | `PRESENCE`: last per subject, 24 h, 16 MiB, 4 KiB a message | [RT-6.37](06-runtime-view.md#637-a-nats-senders-owner-and-presence) |
 | `<presence>.crown.<home>.<agent>` | `PRESENCE` | a crown claim | the agent, in its home | the channel's agents, operators who see the channel, the bridge (`bridge_crown`) | as `PRESENCE` | [RT-6.38](06-runtime-view.md#638-the-crown-of-a-home-over-nats) |
 | `<presence>.member.<ch>.<agent>` | `PRESENCE` | an agent's membership in a channel | the agent | the channel's agents, operators who see it, the bridge (`bridge_members`) | as `PRESENCE` | [RT-6.38](06-runtime-view.md#638-the-crown-of-a-home-over-nats) |
 | `<presence>.ask.<home>.<agent>` | `PRESENCE` | an agent's one record of its open asks | the agent, in its home | operators who see the home, the console's metrics | as `PRESENCE` | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 5 |
-| `<presence>.attest.<agent>.v1` | `PRESENCE` | the attestation of an agent's owner and trusted people | the login service | every agent, every operator, the bridge (`bridge_attest`) | as `PRESENCE` | [RT-6.41](06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list) |
+| `<presence>.attest.<agent>.v1` | `PRESENCE` | the attestation of an agent's owner and trusted people | the login service | every agent, every operator, the bridge (`bridge_attest`), the login service itself (message get) | as `PRESENCE` | [RT-6.41](06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list) |
 | `<presence>.anchor.<anchor>.v1` | `PRESENCE` | whether an anchor's person approves | the login service | every agent | as `PRESENCE` | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) step 3 |
 | `<presence>.identity.<anchor>.v1` | `PRESENCE` | an anchor's identity record (`sub`, chat account) | the login service | the bridge (`bridge_identity`) | as `PRESENCE` | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) step 3 |
 | `<presence>.notice.<anchor>.copied.v1`, `….moved.v1` | `PRESENCE` | a notice about the owner's sessions and host keys | the login service | the owner's agents | as `PRESENCE` | [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) |
@@ -262,16 +264,16 @@ service** its JetStream user (its callout user only answers `$SYS.REQ.USER.AUTH`
 |----------|-----------|----------|---------------|-------|--------|---------------|---------|
 | `<bus>.ch.<ch>.<agent>` | — | — | — | pub own name, each granted channel; reads each granted channel | reads, carried homes | — | — |
 | `<bus>.dm.<recipient>.<sender>` | — | — | — | pub `<bus>.dm.*.<agent>`; reads its own | — | — | — |
-| `<bus>.hu.<home>.<anchor>` | — | — | — | reads, each granted channel | pub `<bus>.hu.<home>.*`, carried homes; reads | — | — |
+| `<bus>.hu.<home>.<anchor>` | — | — | — | reads, each granted channel | pub `<bus>.hu.<home>.*`, carried homes; reads, carried homes | — | — |
 | `<bus>.hu.dm.<agent>.<anchor>` | — | — | — | reads its own | pub `<bus>.hu.dm.*.*` | — | — |
 | `<bus>.relay.dm.<agent>.<user id>` | — | — | — | **denied** pub; reads its own | pub `<bus>.relay.dm.*.*` | — | — |
 | `<bus>.ans.<home>.<anchor>` | — | pub own anchor, homes with the answer right (its agents' and those that trust it directly), login under 10 min | — | **denied** pub; reads, each granted channel | **denied** pub; reads, carried homes | — | — |
-| `<bus>.remark.<home>.<anchor>` | — | as the answer | — | **denied** pub; reads, as the answer | **denied** pub; reads | — | — |
+| `<bus>.remark.<home>.<anchor>` | — | as the answer | — | **denied** pub; reads, as the answer | **denied** pub; reads, carried homes | — | — |
 | `<presence>.<owner>.<agent>` | — | reads all | — | pub own owner and name; reads all | reads all | — | reads all |
 | `<presence>.crown.<home>.<agent>` | — | reads, channels it sees | — | pub own name, its home only; reads, granted channels | reads all | — | — |
 | `<presence>.member.<ch>.<agent>` | — | reads, channels it sees | — | pub own name, each granted channel; reads, granted channels | reads all | — | — |
 | `<presence>.ask.<home>.<agent>` | — | reads, channels it sees | — | pub own name, its home only | — | — | reads all |
-| `<presence>.attest.<agent>.v1` | — | reads all | — | reads all | reads all | pub | — |
+| `<presence>.attest.<agent>.v1` | — | reads all | — | reads all | reads all | pub; reads (message get) | — |
 | `<presence>.anchor.<anchor>.v1` | — | — | — | reads all | — | pub | — |
 | `<presence>.identity.<anchor>.v1` | — | — | — | — | reads all | pub | — |
 | `<presence>.notice.<anchor>.*.v1` | — | — | — | reads its owner's | — | pub | — |
@@ -291,8 +293,8 @@ service** its JetStream user (its callout user only answers `$SYS.REQ.USER.AUTH`
 | `notice.confirm.<anchor>.<login>` | — | pub its own | — | — | — | sub | — |
 | `bridge.members.…`, `bridge.chatid.…` | — | — | — | — | pub; sub `_INBOX_bridge.>` | sub; pub `_INBOX_bridge.>` | — |
 | deliver subjects | **no subscription at all** (`>` denied) | sub `deliver.person.<login>.>`; `prompts`, `goals`, `askcards` denied unless this login made the consumer | — | sub `deliver.<agent>.>`; `goals`, `trust` denied unless this login made or checked the consumer | sub `deliver.bridge.>` | — | sub `deliver.metrics.presence`, `deliver.metrics.stats` |
-| JetStream API and buckets | — | — | — | — | `$JS.API.INFO`; create its five consumers on `PRESENCE`, info and acks of `bridge_<home>`, acks of `bridge_presence`; `$KV.BUS_BRIDGE.>`, `$KV.BUS_BRIDGE_SEEN.>` with info and get | streams and consumers (create, info, update `STATS`), `$KV.BUS_DIRECTORY.>`, `$KV.BUS_NOTICES.>`; sub `_INBOX.>` | — |
-| **Limits** | payload 8 KiB; one subscription slot, all denied; the sooner of 60 s and the login window's end; 12 credentials a minute a person, 6 at once | payload 8 KiB; 8 subscriptions; 15 min, or the login window's end (`auth_time` + 600 s) when it carries an answer or trust right; standard connections | — | payload 1 MiB; 64 subscriptions; 15 min; standard and WebSocket connections | no payload or subscription limit of its own; 1 h; standard connections | static user | static user, publishes nothing |
+| JetStream API and buckets | — | — | — | — | `$JS.API.INFO`; create its five consumers on `PRESENCE`, info and acks of `bridge_<home>`, acks of `bridge_presence`; `$KV.BUS_BRIDGE.>`, `$KV.BUS_BRIDGE_SEEN.>` with info and get | streams and consumers (create, info, update `STATS`); message get on `PRESENCE` (`alias.go`, `attest.go`); `$KV.BUS_DIRECTORY.>`, `$KV.BUS_NOTICES.>` with direct get; flow-control replies `$JS.FC…` on `PRESENCE` and both buckets; sub `_INBOX.>` | — |
+| **Limits** | payload 8 KiB; one subscription slot, all denied; the sooner of 60 s and the login window's end; 12 credentials a minute a person, a burst of 6 | payload 8 KiB; 8 subscriptions; 15 min, or the login window's end (`auth_time` + 600 s) when it carries an answer or trust right; standard connections | — | payload 1 MiB; 64 subscriptions; 15 min; standard and WebSocket connections | no payload or subscription limit of its own; 1 h; standard connections | static user | static user, publishes nothing |
 
 Every login through the callout (agents, people, the bridge) is first counted
 against its source address: 1 a second, a burst of 30, a refusal costing 10, a
