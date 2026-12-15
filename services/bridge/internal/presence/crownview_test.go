@@ -510,7 +510,12 @@ func noRecords() *Attestations {
 
 // attested is an attestation of an agent whose owner is anchor, valid until exp.
 func attested(anchor string, exp time.Time) Attestation {
-	return Attestation{Owner: anchor, Trusted: []string{}, Exp: exp}
+	return Attestation{Owner: anchor, HomeOwner: anchor, Home: "home", HasHome: true, Trusted: []string{}, Exp: exp}
+}
+
+// attestedIn is an attestation of an agent whose owner is anchor in a home that homeOwner owns.
+func attestedIn(anchor, homeOwner string, exp time.Time) Attestation {
+	return Attestation{Owner: anchor, HomeOwner: homeOwner, Home: "home", HasHome: true, Trusted: []string{}, Exp: exp}
 }
 
 // recordsView is a crown view over claimants agent-a (first) and agent-b, both
@@ -645,5 +650,46 @@ func TestAMissingRecordBeforeTheCutLetsTheNextIn(t *testing.T) {
 	if err != nil || !ok || got.Truncated || len(got.Candidates) != MaxCandidates ||
 		got.Candidates[0].Name != names[1] || got.Candidates[MaxCandidates-1].Name != names[MaxCandidates] {
 		t.Fatalf("the first without a record: %+v %v %v", got, ok, err)
+	}
+}
+
+// ADR-030 part C, RT-6.53 step 1: only the home owner's agents are candidates. A foreign claimant
+// first in the claim order never holds; the owner's later claimant does; where the record states no
+// home owner (an older login service, an ownerless home) nobody does.
+func TestOnlyTheHomeOwnersClaimantsStand(t *testing.T) {
+	a := &Attestations{Now: func() time.Time { return t0 }}
+	// agent-a (anchor-a) claimed first, agent-b (anchor-b) later; the home is anchor-b's
+	a.Observed("agent-a", attestedIn("anchor-a", "anchor-b", t0.Add(time.Hour)), 1)
+	a.Observed("agent-b", attestedIn("anchor-b", "anchor-b", t0.Add(time.Hour)), 2)
+	a.CaughtUp()
+	got, ok, err := recordsView(a).Of(context.Background(), idHome)
+	want := []Candidate{{Name: "agent-b", Owner: "anchor-b", Since: t0.Add(-time.Hour)}}
+	if err != nil || !ok || !reflect.DeepEqual(got.Candidates, want) {
+		t.Fatalf("crown %+v %v %v, want %+v", got, ok, err, want)
+	}
+	// no home owner stated: nobody holds, and nobody is blocked either (an empty list)
+	b := &Attestations{Now: func() time.Time { return t0 }}
+	b.Observed("agent-a", attestedIn("anchor-a", "", t0.Add(time.Hour)), 1)
+	b.Observed("agent-b", attestedIn("anchor-b", "", t0.Add(time.Hour)), 2)
+	b.CaughtUp()
+	if got, ok, err = recordsView(b).Of(context.Background(), idHome); err != nil || !ok || len(got.Candidates) != 0 {
+		t.Fatalf("without a stated home owner: %+v %v %v", got, ok, err)
+	}
+}
+
+// A record that states another home says nothing of this one: a claim lasts 24 h, so an agent that
+// claimed in this home and then logged in again for its own (same NATS name) must not stand here
+// as the owner of "its" home (ADR-030 part C).
+func TestARecordOfAnotherHomeDoesNotStand(t *testing.T) {
+	a := &Attestations{Now: func() time.Time { return t0 }}
+	other := attestedIn("anchor-a", "anchor-a", t0.Add(time.Hour))
+	other.Home = "elsewhere"
+	a.Observed("agent-a", other, 1)
+	a.Observed("agent-b", attestedIn("anchor-b", "anchor-b", t0.Add(time.Hour)), 2)
+	a.CaughtUp()
+	got, ok, err := recordsView(a).Of(context.Background(), idHome)
+	want := []Candidate{{Name: "agent-b", Owner: "anchor-b", Since: t0.Add(-time.Hour)}}
+	if err != nil || !ok || !reflect.DeepEqual(got.Candidates, want) {
+		t.Fatalf("crown %+v %v %v, want %+v", got, ok, err, want)
 	}
 }

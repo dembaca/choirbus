@@ -671,7 +671,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # ADR-030 part A (RT-6.53): SKILL.md, coordinator.md and the instructions say a 👑 can be another person's agent.
 # ADR-030 part B (RT-6.53 step 6): SKILL.md, coordinator.md, the instructions and wait_for_events name `for_circle`,
 # and the pushed tag carries for_circle="true".
-_MODEL_TEXT_SHA256 = "41b5c24fea678cd6324526c5d552e95e3ebd3f425be1476e8968ec53e6fb4a27"
+# ADR-030 part C (second amendment): SKILL.md says only the home owner's agents hold the crown.
+_MODEL_TEXT_SHA256 = "19890a3d51c48b260ce7b75d9cbc6fbdbb30e48e4f3b7d3fcbd4232615b9cc41"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

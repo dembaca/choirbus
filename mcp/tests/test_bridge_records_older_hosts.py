@@ -64,10 +64,12 @@ PROVEN = {
         # #902 (0.123.0): NatsBus.link_bot went (no caller since no session holds a bot), which this
         # walk reaches; no reader's behaviour: the tags pass again; #378 (0.123.0): `_announce_once`
         # records the own membership once published, which this walk reaches; no reader's behaviour;
+        # ADR-030 part C (0.123.0): `decode_attestation` reads the optional `home_owner` (`_attested_alias`
+        # split out), which this walk reaches; an older reader ignores the key: the tags pass again
         # ADR-024's amendment of 2026-12-15 (0.123.0): inviting other persons left signedobj, trust and
         # the trust handler's text, which this walk reaches through natsbus; no reader of a bridge
         # record changed: the tags pass again
-        "652d790f6ba97ae6bae7ba100567459455704e9dc7e1b08feff8fea8d148171f",
+        "c25e5cdae856365b4b8e01d3c7de53181d1bfbe793097e36600d8cba0c9efa5c",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
         "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",

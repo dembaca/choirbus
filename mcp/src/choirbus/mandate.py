@@ -448,7 +448,8 @@ async def _record_holder(client: ChatPort, m: Mandate,
     if record.truncated and not any(c.owner for c in record.candidates):
         return "", CROWN_CUT.format(home=m.home, max=attest.CROWN_MAX_CANDIDATES), None
     order = [c.name for c in record.candidates]
-    circles = {c.name: owners.Owner(owner=c.owner, trusts=frozenset(), cut=False, by_anchor=True)
+    circles = {c.name: owners.Owner(owner=c.owner, trusts=frozenset(), cut=False, by_anchor=True,
+                           home_owner=c.owner)
                for c in record.candidates}
     name = lease.holder_order(order, circles).ids[0]
     names, _ = await owners.names_in_doubt(client)

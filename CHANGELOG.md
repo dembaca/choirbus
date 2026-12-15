@@ -6,9 +6,12 @@ before 0.5.0 are described in the git history.
 ## 0.123.0
 
 Needs: 0.123.0 on every host of a home with agents of several owners.
+Needs: the bridge at 0.123.0 before the login service.
+Needs: the login service at 0.123.0 before the hosts, and an owner for every home.
 
 ### Breaking
 
+- **A home has a crown only if it has an owner, and only the owner's agents can hold it (ADR-030 part C, RT-6.53 step 1):** operators give every home an owner (homes made with `authd dir` or an import may have none; they have no crown from this release) and update the bridge, then the login service, then the hosts: a bridge before 0.123.0 drops the attestation's new `home_owner` key, and a login service before it states none, so the crown of every home is unknown until both are updated. After an ownership change (ADR-023), the old owner's agents hold until they log in again, about 15 minutes at most ([the update order](docs/operator-guide.md#12-updating)).
 - **Inviting other persons to a host is removed; a host pins its owner's own keys only (ADR-024's amendment of 2026-12-15, RT-6.52):** whom an agent listens to beside its owner is the follow record's (ADR-030), so the second way, with its own objects, code and pages, is taken out, not hidden.
   - **Hosts:** the kinds `invitation`, `acceptance`, `renewal`, `removal` and `withdrawal` are refused as unknown, from the carrier, a file or an older store; `choirbus-trust` loses `--home` and `--agent`, `receive` takes a new key or a key removal of the owner, `confirm` a new key, `renew` and `remove` the owner's own pin. `trust.json` keeps form 1 and is read as strictly as before, but **a pin of an invited person that an older release wrote is ignored**: that person is not trusted and approves nothing, and `bus_info.trust` and `choirbus-trust list` say how many pins were ignored. The file changes only at the command's next write, which keeps the owner's pin alone. `trust.pending.json` is written as form 2; a form 1 store is read without its invitations. The Argon2id code key and the Ed25519 check are gone from `signedobj.py`.
   - **Login service:** no credential carries `<trust>.in.<home>.<anchor>` any more, and a membership of a home gives no right on the carrier; a person publishes on `<trust>.<home>.<own anchor>` in the homes of their own agents only. The send-only credential stays for exactly that: a person outside the operators group pins their own key with it. An agent's trust consumer has one filter, `<trust>.<home>.*`; one made by 0.122.0 with two is brought to it at the agent's next credential. A host of 0.122.0 behind this login service gets no invitation, acceptance or withdrawal any more.
@@ -30,6 +33,11 @@ Needs: 0.123.0 on every host of a home with agents of several owners.
 
 ### Changed
 
+- **The login service states the home's owner in the attestation (ADR-030 part C, RT-6.41 step 3):** the record
+  of an agent's credential carries `home_owner`, the anchor of the granted home's owner (omitted when none), and the
+  MCP server reads it from the crown holder's record into `CrownView.home_owner`, for the follow's condition "the
+  home's owner" (part D). No right changes; older hosts ignore the key.
+- **Only the home owner's agents can hold the crown (ADR-030 part C, second amendment, RT-6.53 step 1):** `lease.holder_order` and the bridge's crown record count a claimant only when its owner anchor is the home owner the login record states (`home_owner`); a foreign claimant never holds, however early it claimed, and a record that states no home owner (an older login service) stands for nobody, so such a home has no crown. A person's plain post still goes to their own circle's agent (part B). A host before 0.123.0 still lets a foreign agent hold (RT-6.53's rollout row).
 - **One crown holder per home, the same for every server, across owner circles (ADR-030 part A, RT-6.53, MCP
   server and bridge):** an agent of a foreign owner circle no longer makes nobody stand, and a claimant whose login
   record is missing or expired no longer makes the crown unknown for the whole home (#397): such a claimant is passed
