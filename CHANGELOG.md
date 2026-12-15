@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## Unreleased
 
+### Fixed
+
+- **The turn hooks' wake follows the circle rule for a person's plain post (#1057, RT-6.53 step 6):** `GET /v1/wake`, which the turn hooks of a session without the channel push use, decided such a post by the crown alone, so the first agent of the author's circle was not woken and the holder was. It now asks the same check as the push (`lease.plain_wakes_listener`): the circle's agent wakes, the holder gets the post with its digest. A host before this release keeps the old rule; no record changes.
+
 ### Added
 
 - **The chart takes a pod's cluster-specific settings as values, so a lab moves onto it with values only (ADR-033, the operator guide's chapter 13):** each of `auth`, `bridge` and `console` takes `podLabels`, `podAnnotations`, `hostAliases`, `dnsConfig`, `affinity`, `nodeSelector`, `tolerations`, `uid`, `strategy`, `extraContainers`, `extraVolumes` and `extraVolumeMounts`, and the console `metrics.listenAddr` (the port stays 8748). All are empty by default and the render without them is unchanged (a test checks that none of them shows up; the release's render before and after was compared once by hand); a label or annotation the chart sets cannot be replaced, so the selector never moves. Only the console takes a `strategy`: the login service and the bridge stay `Recreate` and a `strategy` there stops the render. The image of an `extraContainers` entry must be pinned by digest. The chapter says what each is for, that an old Deployment's selector cannot be adopted (the old Deployments are replaced), how a policy of your own binds to the pods and how a Gateway API route replaces the Ingress.

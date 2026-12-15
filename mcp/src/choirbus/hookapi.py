@@ -1477,7 +1477,9 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     return 200, turnend.wake(new["posts"], own, me=uid,
                              username=who.username, since_ms=since,
                              coordinator=lease.crown_until(uid) > time.time(),
-                             digest_sec=channel.digest_sec())
+                             digest_sec=channel.digest_sec(),
+                             plain=lambda p: lease.plain_wakes_listener(
+                                 str(p.get("user_id") or ""), lease.crown_until(uid) > time.time()))
 
 
 async def handoff(client: ChatPort, query: Mapping[str, str],
