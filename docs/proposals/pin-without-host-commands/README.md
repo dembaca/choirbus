@@ -53,7 +53,9 @@ n1:ai-agent-bus-dev:22600. In summary, not his words except where quoted:
 5. **The four questions of the first draft, decided by the owner on 2026-12-15:**
    - **A new key counts for approvals only with a `key-added` signed by an old key**, as "Add
      another key" does today. No waiting time lets an unsigned key in. When every key is lost, the
-     person sets a fixed pin with the new key, or deletes the host's memory file for a new first use.
+     proposed way back is a fixed pin with the new key. Deleting the host's memory file makes a new
+     first use, which trusts the server side exactly when it may be the cause of the loss: the
+     person does it only after checking that "Your keys" lists their own devices and nothing else.
    - **The fixed pin is set by `CB_OWNER_PIN` or `CB_OWNER_PIN_FILE`**: a `cbpin1-…` line the console
      creates and shows. No command at the host makes or checks it.
    - **`choirbus-trust` goes.** An existing `trust.json` counts as a fixed pin for a few releases.
@@ -108,6 +110,10 @@ publishes per person (`<presence>.anchor.<anchor token>.v1`,
   sequence, as the host keeps only the newest attestation record (RT-6.41 steps 5 and 6). An older
   record that arrives later, a replay included, changes nothing. The memory keeps the newest `iat`
   it took, so a restart does not go back to an older record either.
+- **No record from the future:** a record whose `iat` is more than five minutes ahead of the host's
+  clock, or whose `exp` is more than seven days after its `iat`, is refused, and the memory never
+  stores a newest `iat` later than the host's own time. So one record with a far `iat` cannot freeze
+  every later one out.
 - A record of its own, not a field of the anchor record, because older hosts read that one strictly.
 - **Readable by every agent of the bus**, as the anchor and attestation records are. It holds public
   keys, credential ids and device labels: a public key is no secret, and a signature needs the
@@ -146,8 +152,10 @@ gesture each. A passkey the person does not send is not in the record and counts
   corral in the sandbox's private home): `owner-keys.json`, 0600 in a 0700 directory, written whole
   and moved into place; a link or another user's file is not read.
 - **Format:** `{"form":1, "owners":{"<anchor>":{"rp_id", "origin", "first_seen", "first_keys":[…],
-  "keys":[{"credential_id", "alg", "public_key", "label", "seen"}], "removed":[{"credential_id",
-  "at"}], "newest_iat"}}}`. One entry per anchor, at most eight anchors. An entry is never replaced
+  "keys":[{"credential_id", "alg", "public_key", "label", "seen", "approvals_since"}],
+  "removed":[{"credential_id", "at"}], "newest_iat", "pin"}}}`. `rp_id` and `origin` are fixed at
+  first use: a record that names another relying party id or origin counts nothing, with the
+  reason. `pin` is the fixed pin last taken for this anchor, if any (below). One entry per anchor, at most eight anchors. An entry is never replaced
   and never emptied by the server: a host whose owner changes gets a second entry beside the first.
   A ninth anchor finds no room: nothing counts for it, and `bus_info` says to delete the file.
 - **First use, only for a missing file or a missing entry:** the server takes the newest record's
@@ -161,16 +169,24 @@ gesture each. A passkey the person does not send is not in the record and counts
   counting; added by the agent, it counts nothing. No record read yet, or one past `exp`: nothing
   counts, as with the attestation record (RT-6.41 step 6).
 - **Removed keys stay removed.** Each credential id the record's `removed` names, or that the record
-  drops, goes into the entry's `removed` with the removal's time (at most 1024, those older than a
-  month first to go). A `key-added` with an `iat` no later than that time never counts, and a removed
-  id never counts for approvals again, as RT-6.52 step 10 does today. A replayed older record or a
-  replayed `key-added` cannot bring it back.
+  drops, goes into the entry's `removed` with the removal's time. The notes are not dropped by age;
+  at most 1024 are kept, and only a 1025th pushes out the oldest. A `key-added` with an `iat` no
+  later than that time never counts, and a removed id never counts for approvals again, as RT-6.52
+  step 10 does today. A replayed older record or a replayed `key-added` cannot bring it back.
+- **A removal also cleans the memory:** the removed id leaves `first_keys` and loses its
+  `approvals_since`. So a first key never comes back for approvals through a removal note that was
+  pushed out.
 - **A key new on the server** enters the memory and is reported. For following it counts at once.
-- **Approvals are derived, not stored.** A key counts for approvals when it is one of `first_keys`,
-  or when the record carries a `key-added` for it that verifies against a key that itself counts for
-  approvals, back to `first_keys`. The host checks that chain at every record it takes, with the
-  checks that stay (below). No flag in the memory says "approvals"; `first_keys` is written once, at
-  first use, and never added to.
+  **A removed id the server lists again** enters the memory again for following, like any new key,
+  and is reported as one that was removed; it never counts for approvals again.
+- **Approvals, judged once per key.** A key counts for approvals when it is one of `first_keys`, or
+  when it has an `approvals_since`. The host writes that time when it first sees a `key-added` for
+  the key that verifies (with the checks that stay, below) and whose signer, at that moment, counted
+  for approvals and was not removed. The key keeps approvals afterwards, also when its signer is
+  removed later: removing a lost device takes away that device's key, not the keys it signed in.
+  `first_keys` is written once, at first use, and never added to. Both are in the memory, which the
+  agent can write; that is no weaker than `first_keys` alone, since a key counts only while the
+  record holds it (the threats table says so).
 - **The report:** the start's line; `bus_info.trust.keys` (source `memory` or `pin`, the keys that
   count, those new, dropped or waiting for approvals, by label and the start of the credential id);
   and an ask to the owner, posted as the host's login approval ask is
@@ -191,7 +207,10 @@ gesture each. A passkey the person does not send is not in the record and counts
   because an assertion's origin must be the pinned one (RT-6.52 step 3). Each key is in its shortest
   form: 33 bytes for ES256, 32 for EdDSA, and for RS256, which stays allowed (some platform
   authenticators make only RS256), the modulus of 2048 to 4096 bits with the exponent 65537 alone.
-  Two ES256 keys make about 400 characters; eight RS256 keys of 4096 bits about 7,800. No credential
+  Two ES256 keys with a usual anchor and console address make about 370 characters. The largest line:
+  eight RS256 keys of 4096 bits (683 characters each in base64url), an anchor of 64 characters and a
+  relying party id of 253, makes 6,291 bytes before the base64url and 8,395 characters with
+  `cbpin1-`. No credential
   id: the host tries the at most eight keys. "Your keys" shows it with a copy button, anew after each
   change.
 - **Where it goes:** `CB_OWNER_PIN`, or a path in `CB_OWNER_PIN_FILE` (both set refuses the start).
@@ -200,6 +219,20 @@ gesture each. A passkey the person does not send is not in the record and counts
   served answer that names one is refused (RT-6.48 step 9), and a join file that names one is refused
   too. RT-6.48 step 14 gets them beside `CB_MM_BOT_TOKEN` as names that are never served. A pin that a
   console could serve would be the console's word again.
+- **It protects only out of the agent's reach.** An agent that can write `CB_OWNER_PIN` can put its
+  own software ES256 key there and sign its own approvals, and the pin outranks everything else.
+  Under corral the harness's settings (the `env` of `.claude/settings.json`, the MCP server
+  definitions) and the project's `.corral.yml` lie where the agent can write. The fixed pin protects
+  where it sits outside that reach: a file the sandbox mounts read-only, an environment the host sets
+  outside the sandbox (a pod's or a cloud environment's start configuration, corral's configuration
+  on the host's side).
+- **A changed pin adds no key (proposed rule, needs the owner's yes).** A pin that differs from the
+  `pin` the memory last held for the anchor counts only for keys that are in the current record or
+  in the memory. So a pin written by the agent can only take keys away, never bring its own in. The
+  server side still cannot change a pin once it is taken. This softens the decision that a fixed pin
+  ignores the server for a changed pin, and so waits for the owner. It holds only where the memory
+  survives: with no memory at all (a short-lived host, or a deleted file) the pin is taken as it is
+  and becomes the memory's `pin`.
 - **What the server does:** a line that does not parse refuses the start, as a malformed
   `CB_SETTINGS_FINGERPRINT` does. An anchor that is not this session's owner leaves no key counting,
   with the reason in `bus_info`. Otherwise its keys count for following and approvals, and nothing
@@ -208,18 +241,19 @@ gesture each. A passkey the person does not send is not in the record and counts
   removal to bound. A key the server removes still counts at this host, by the owner's decision; the
   record's difference is shown.
 - **A place the agent could write:** the file must be this user's regular file, not a link, not
-  writable by group or others, at most 8 KiB, as `trust.json` is checked (RT-6.52 step 7); under a
+  writable by group or others, at most 16 KiB, as `trust.json` is checked (RT-6.52 step 7); under a
   sandbox the server also refuses a file, or a folder around it, that its own process can write. A
-  refused file leaves no key counting, never back to the memory. The variable cannot be checked:
-  under corral it comes from corral's configuration on the host's side; outside a sandbox the agent
-  can edit the harness's settings, as it can edit `trust.json` there today, and `bus_info` warns.
+  refused file leaves no key counting, never back to the memory. The variable cannot be checked: it
+  may come from corral's configuration on the host's side, or from settings the agent wrote; outside
+  a sandbox the agent can edit the harness's settings, as it can edit `trust.json` there today, and
+  `bus_info` warns.
 
 ### What counts, in short
 
 | | Without a fixed pin | With a fixed pin |
 |---|---|---|
 | Keys for following | in the record and in the memory | the pin's |
-| Keys for approvals | as above, first seen at first use or signed in by such a key | the pin's |
+| Keys for approvals | as above, first seen at first use or signed in by a key that counted then | the pin's |
 | A key added on the server | counts for following, reported; for approvals only with a signed `key-added` | reported, counts nothing |
 | A key removed on the server | stops counting with the next record, and for approvals never again | reported, still counts |
 
@@ -273,7 +307,7 @@ start's line and an ask on the bus, read in the chat or on the console's Asks pa
 
 | Who or what | Without a fixed pin | With a fixed pin |
 |---|---|---|
-| **An agent in a sandbox** | Can remove keys from the memory, never add one that counts. Deleting the memory makes the next start a first use, and writing a credential id into `first_keys` makes that key count for approvals: both harm only together with a taken-over server side, since a key counts only while the record holds it. Cannot register a key: only the console's client can. | Cannot change a variable set outside the sandbox; a pin file it could write counts nothing. |
+| **An agent in a sandbox** | Can remove keys from the memory, never add one that counts. Deleting the memory makes the next start a first use, and writing a credential id into `first_keys` or an `approvals_since` makes that key count for approvals: both harm only together with a taken-over server side, since a key counts only while the record holds it. Cannot register a key: only the console's client can. | Cannot change a variable set outside the sandbox; a pin file it could write counts nothing. A variable it can write (the harness's settings, `.corral.yml`) lets it pin its own key and approve itself; with the proposed rule for a changed pin, only on a host without a memory. |
 | **An agent without a sandbox**, or one that rewrote its server (RISK-37) | Nothing holds, as today (ADR-024 point 2); `bus_info` warns. | The same. |
 | **The console server taken over** | At a host's first use, its own key counts. Later, a key it adds counts for following, reported on every host; for approvals only with a `key-added` signed by an older key, which it gets only by making the person sign on its page while showing something else (ADR-024 point 9). Removing keys stops approvals and follows. | Cannot add or change a key. A wrong line shown at the moment of copying is the remaining risk. |
 | **Keycloak taken over** | Logs in as the person and registers keys through the console: as above. Trusted by the owner's decision. | Cannot add a key; still decides who the host's owner is. |
@@ -328,6 +362,13 @@ login service's `_test.go` files):
 - A removed key stays removed: an older record and a replayed `key-added` with an `iat` no later
   than the removal leave it out, for approvals for good.
 - An older record, by `iat` or by sequence, after a newer one changes nothing, also across a restart.
+- A record with an `iat` more than five minutes ahead, or an `exp` more than seven days after its
+  `iat`, is refused, and no newest `iat` later than the host's time is stored.
+- A key signed in keeps approvals when its signer is removed later; a removed first key leaves
+  `first_keys` and stays out after its removal note is pushed out.
+- A record with another relying party id or origin than the memory's counts nothing.
+- A changed fixed pin with a key that neither the record nor the memory holds leaves that key out
+  (once the owner agrees to the rule).
 - `CB_OWNER_PIN` and `CB_OWNER_PIN_FILE` in a served answer and in a join file are refused
   (`test_served.py`, `test_hostsettings.py`).
 - Approvals derived from the chain: a server-added key without a `key-added` counts for following
