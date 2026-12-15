@@ -10851,7 +10851,7 @@ agents and the people on those agents' trusted lists.
   (point 5); a foreign lead's nudges are requests that may wake a model; the home's
   owner's leads are one more setting; a release with a `Needs:` line for mixed homes.
 
-**Open points for the owner** (answered by the amendment above, except where named):
+**Open points for the owner** (answered by the amendment above, except where named; still open: the invitation's place in the console, point 5 of the amendment):
 
 - **The interim for team leads' mandates.** ADR-029 keeps one mandate per home, set by the
   home's owner. Wait for ADR-025's records, where each lead sets their own, or widen
@@ -10868,7 +10868,7 @@ agents and the people on those agents' trusted lists.
 - **The record's 16 claimants** (`attest.CROWN_MAX_CANDIDATES`): enough for ten owners
   with several agents each, or larger?
 
-**Amended 2026-12-15** (the owner's decisions in the thread of ask n1:ai-agent-bus-dev:21664: his answers 1 to 11 to the independent assessment's questions, and the posts before them; ADR-024's trust invitation and the follow merged into one check). This block replaces what it names; everything else of the decision stands.
+**Amended 2026-12-15** (the owner's decisions in the thread of ask n1:ai-agent-bus-dev:21664: the owner's answers 1 to 11 to the independent assessment's questions, and the posts before them; ADR-024's trust invitation and the follow merged into one check). This block replaces what it names; everything else of the decision stands.
 
 1. **The home's owner leads; there is no lead role.**
    - Point 1's order stays: the claimants of the home's owner come first, in claim order among themselves, then the others. The leads the home's owner named, the list of up to three of them and the console's page to set them are **dropped**: a home that must change hands uses the home's offer with acceptance (ADR-023). A separate lead role, with a hand-over, is deferred; if the operation needs it later (shift teams), it comes as one more field of the home ("the crown goes first to these people"), not as a role. Until then a team's lead stays the home's owner, and the others choose the pool they follow (point 4).
@@ -10885,7 +10885,7 @@ agents and the people on those agents' trusted lists.
    - **Who sees it:** only the person who is followed sees who follows them; the crown sees its followers in `roster`.
    - **From a request:** the person's answer to a request of a foreign crown offers "yes, and follow this person in this home".
 4. **One check in the code**, in this order, and each step stops it: the holder is a peer of the agent (the same circle, ADR-001) or an invited person of ADR-024: a task. Else a matching follow record on this host: a task in the follower's name, never an approval. Else: a request, as the draft says.
-5. **The invitation of ADR-024 stays**, smaller and apart from following: it makes another person's answer count as an approval, "a stand-in for approvals" (leave, cover, four eyes), not a way to follow.
+5. **The invitation of ADR-024 stays as built, apart from following:** it makes another person's answer count as an approval (leave, cover, four eyes), not a way to follow. **Open:** whether the console keeps it as a small "stand-in for approvals" below follow, per host instead of per agent, or hides it for now so that only the person approves; the owner has asked what the question means (n1:ai-agent-bus-dev:21786) and not yet decided.
 6. **How a person learns of a foreign home:** a human tells them, and they add it to `CB_AGENT_HOMES` by hand. A link or token with a join command is later.
 7. **Ops:** the home stays with the team lead (who owns the shift's home), and each person follows the pool of people they name for that shift; the pattern `coordinator` serves the alarms of bots, `ad-hoc` wakes nobody for them.
 8. **What each part builds, after this block:** part A (#1054) the one holder and the owner's anchor in the crown's view; part B (#1055) the wake of a person's plain post; part C the owner of the home read from that view on every host; part D the signed follow record (console, carrier, host check) with the conditions above, which needs `?trust=1` gone (#1053) and the lab's run of ADR-024's chain. Parts for the crown's view of all circles (E) wait.
