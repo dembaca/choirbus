@@ -443,7 +443,7 @@ each component's pull request renames its own reads.
 | `CB_IDLE_ASK_SEC` | `CB_IDLE_ASK_SEC` | no | `ownpost.py`; `hooks/hooks.json` | new with 0.119.0 (#869): no old spelling; at most one IDLE request per session in this many seconds, default 1800, `0` = at every turn end with news |
 | `MM_LEASE_SEC` | `CB_LEASE_SEC` | no | `departed.py`, `lease.py`, `life.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | |
 | `MM_LISTEN_COORD_SEC` | `CB_LISTEN_COORD_SEC` | no | `turnend.py`; `hooks/hooks.json`, `hooks/stop-inbox-check.sh` | |
-| `MM_LISTEN_DIGEST_SEC` | `CB_LISTEN_DIGEST_SEC` | no | `channel.py`, `server.py`; `cli/choirbus-listen.sh` | |
+| `MM_LISTEN_DIGEST_SEC` | `CB_LISTEN_DIGEST_SEC` | no | `channel.py`, `server.py` | the server applies it to the listener's wake too (#1084) |
 | `MM_LISTEN_SEC` | `CB_LISTEN_SEC` | no | `turnend.py`; `hooks/hooks.json`, `hooks/stop-inbox-check.sh` | |
 | `MM_LOGIN_CLIENT_ID` | `CB_LOGIN_CLIENT_ID` | no | `compose.py`, `login.py` | |
 | `MM_LOGIN_ISSUER` | `CB_LOGIN_ISSUER` | no | `compose.py`, `login.py` | |

@@ -23,7 +23,7 @@
 # does not trust, already answered, RT-6.16) is not for it; the server counts
 # it nowhere.
 # Other posts wake it only for a digest, once the oldest of them is
-# CB_LISTEN_DIGEST_SEC (default 1800 s) old: every wake-up is a full model turn,
+# CB_LISTEN_DIGEST_SEC (default 1800 s, applied by the server) old: every wake-up is a full model turn,
 # and a busy channel would otherwise wake every member for every post.
 # Its last line tells the woken agent what to do. It only looks; collecting a
 # message (and moving the read watermark) stays with the MCP tool wait_for_events.
