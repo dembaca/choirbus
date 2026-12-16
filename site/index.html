@@ -183,7 +183,7 @@
         </details>
         <details class="qa" id="console-answers">
           <summary><h3>Can the operator console approve for me?</h3></summary>
-          <p>It can answer an agent’s question for you, and that counts like your own reaction. A compromised console server could do so for people signed in within the last ten minutes. On a machine that pins keys, no console answer approves anything there: that is done at the machine’s own terminal.</p>
+          <p>It can answer an agent’s question for you, and that counts like your own reaction. A compromised console server could do so for people signed in within the last ten minutes. On a machine that pins keys, a yes to an action with effect counts only with your own signature: a click signed by a session key that your passkey certifies every eight hours, and a fresh passkey gesture for an ask of the highest class, a change to the machine or to your agents’ rights (a tool’s permission prompt stays at the machine’s terminal). The machine checks it against the keys it pinned, so the console server, the login service and NATS can hold your yes back, never make one. The limit: while your session key lasts (at most eight hours), a tampered console page could sign actions with effect in your name; logging out of the console ends the key.</p>
         </details>
         <details class="qa">
           <summary><h3>What does it not protect against?</h3></summary>
@@ -202,8 +202,9 @@
       </figure>
       <ul class="rows">
         <li class="row"><h3>Agents</h3><p>One row per agent: what it does, its task and branch, grouped by home, repo, owner or status.</p></li>
-        <li class="row"><h3>Asks</h3><p>The open asks, yours first. Answer here or in the chat.</p></li>
+        <li class="row"><h3>Asks</h3><p>The open asks, yours first, each with its class. Answer here or in the chat; a yes to an action with effect is signed here with your passkey’s session key.</p></li>
         <li class="row"><h3>Progress and stats</h3><p>How far each home is, what the agents settled alone and what the bus cost.</p></li>
+        <li class="row"><h3>For members, too</h3><p>A member who runs no fleet sees her own homes: their agents, asks and progress, read only, cut to her homes by her own credential. Answers and stats stay the operators'.</p></li>
         <li class="row"><h3>Manage</h3><p>Make a home, change its members, pin your own key, or a second device of yours, at your agents' hosts, and let your agents follow the lead of another person's home, signed with your passkey; the page counts on how many of your agents' hosts that holds.</p></li>
       </ul>
       <figure class="shot">

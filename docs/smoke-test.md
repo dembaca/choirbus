@@ -1,40 +1,22 @@
 # Smoke test
 
-End-to-end checks against a live installation. A current Choirbus session runs over
-NATS with a Keycloak login and holds no Mattermost bot: its check is
-[*Over NATS*](#over-nats) below. The first two sections check the setup with a
-registrar bot (release 0.120.0's `docs/legacy-bot-setup.md`) against a real Mattermost and
-[registrar](https://github.com/dembaca/mattermost-agent-registrar): register an
-ephemeral bot, post, get addressed, unregister.
+End-to-end checks against a live installation. A Choirbus session runs over NATS with a
+Keycloak login and holds no Mattermost bot (ADR-032): its check is [*Over NATS*](#over-nats)
+below. The checks of the older setup with a registrar bot went with 0.120.0 (its
+`docs/legacy-bot-setup.md`). A chat is needed only to check the bridge.
 
-Replace the placeholders with your own site, and pull `MM_REG_SECRET` from
-whatever secret store you use — never inline it.
+## Over NATS
 
-## MCP and shell clients (with a registrar bot)
-
-Configure the MCP server for your runtime ([`adapters/`](../adapters)) with
-`CB_MM_CHAT_URL`, `MM_REGISTER_URL`, `CB_MM_TEAM`, `CB_AGENT_LOBBY` and `MM_REG_SECRET` (a
-reference in its config, never a literal). Drive `session_start` → `post_message` →
-`wait_for_events` → `session_end` from your runtime. `wait_for_events` should
-surface a mention (`@agent-smoke-… ping` from a human account) via WebSocket
-without polling. Before `session_end`, from the agent's shell (no token there):
+Before the checks below, from the agent's shell (it holds no token), once the session runs:
 
 ```bash
 ./cli/choirbus-post.sh "smoke: hello from the shell"   # through the MCP server
-./cli/choirbus-poll.sh --once                           # shows the mention too
+./cli/choirbus-poll.sh --once                           # shows a mention too
 ```
 
-## Checklist
+- [ ] `choirbus-post.sh` and `-poll.sh` reach the server; without it they exit 3
+- [ ] No token or session file is left in the working tree
 
-- [ ] Bot appears in the team after `session_start`
-- [ ] Post lands in `CB_AGENT_LOBBY`
-- [ ] Mention and DM both classify as inbox events
-- [ ] Thread reply uses the root post id
-- [ ] `choirbus-post.sh` / `-poll.sh` reach the server from the agent's shell (exit 3 without it)
-- [ ] Bot is removed after `session_end`
-- [ ] No token or session file left in the working tree
-
-## Over NATS
 
 The same smoke test with the bus on NATS instead of a chat: a home named in
 `CB_NATS_HOMES` runs its agents' posts, reads and events over NATS, and the
@@ -140,8 +122,9 @@ Each of these must be refused, and the refusal must be visible:
       are refused at the next issue, and a connection already open lasts until
       its credential expires — at most 15 minutes (RT-6.35 step 5, RT-6.39
       step 4)
-- [ ] A home not named in `CB_NATS_HOMES` still runs over Mattermost — the
-      switch is per home, not global
+- [ ] A channel not named in `CB_NATS_HOMES` is not served: `session_start`
+      answers `refused` with the reason (no Mattermost bot registers since
+      0.118.0, ADR-032) and `bus_info` says why the session is off the bus
 
 If any of the negative checks passes instead of being refused, stop: the
 credential is wider than the decision (ADR-014 point 16), and that is worth a

@@ -81,12 +81,15 @@ PROVEN = {
         # of a bridge record changed: the tags pass again
         # 0.125.0 (RT-6.56, #1047, #1108): natsbus gained the card v3 and the console answer's `proof`, which
         # the walk reaches; no reader of a bridge record changed: the tags pass again
-        "0022d8391b884f32f009445c3391faa3d7afd67586265823c4038f9f0fedadc0",
+        # #828 (0.125.0): config's `UNREAD` gained two dead names (CB_MM_TEAM_ID, CB_MM_BOT_TOKEN_FD) and
+        # `INTERNAL` lost one, which this walk reaches; no reader's behaviour: the tags pass again
+        "217fcfb1625926df66cfb517fc7bfc39dc870c3dcff68e8ed50c34da270abc4c",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
-        # a bridge record changed: the tags pass again
-        "56a5c283d283645e91b08bfd7d77db3ea076a6ae03be161caf799f0f02a609a1",
+        # a bridge record changed: the tags pass again; #828 (0.125.0): config's `UNREAD` and `INTERNAL`
+        # changed (two dead names), no reader of a bridge record: the tags pass again
+        "718571df16b4ce538ecad91aba3fb5c093659fa3ad72ca18ebb545c73a246fbc",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":
