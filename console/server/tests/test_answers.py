@@ -410,10 +410,10 @@ def body_of(ask: str = GO_ASK, choice: str = "go", of: OpenAsk | None = None) ->
 
 async def test_the_route_refuses_before_it_publishes(console, monkeypatch, caplog) -> None:
     """GET 405; no or another Origin, or Fetch Metadata cross-site 403; not JSON 415; more
-    than 512 bytes 413; a body off the rules 400; a login older than 10 minutes 403
-    `login_stale` with the fresh login's path; another owner's ask 404, an expired one 410,
+    than 512 bytes 413; a body off the rules 400; another owner's ask 404, an expired one 410,
     a choice the ask does not offer or a changed card 409. Nothing is published, and each
-    refusal is counted by its reason on /metrics."""
+    refusal is counted by its reason on /metrics. A login older than 10 minutes is no refusal
+    since 0.127.0 (#1167, RT-6.43 step 14): its answer goes out."""
     f, _feed = fleet_of([go_ask(), abc_ask(), go_ask(mm="n1:dev:1", asked=int(NOW) - ASK_EXPIRED_SEC)])
     view, reader = view_of(f)
     monkeypatch.setattr(console, "_view", lambda token: view)
@@ -437,13 +437,15 @@ async def test_the_route_refuses_before_it_publishes(console, monkeypatch, caplo
     stale = auth.Operator(operator=True, username="dion", display="Dion", groups=(), sub="s-1",
                           auth_time=time.time() - 601)
     monkeypatch.setattr(console, "_operator", lambda headers: stale)
-    status, doc = await post(console, body_of())
-    assert status == 403 and doc == {"state": "login_stale", "login": "/login?fresh=1"}
     assert reader.sent == []
+    monkeypatch.setattr(answers, "CONFIRM_WAIT_SEC", 0.05)
+    status, doc = await post(console, body_of())
+    assert (status, doc) == (202, {"state": "sent"}) and len(reader.sent) == 1
     page = console.telemetry.render()
     for reason, n in (("cross_site", 4), ("media_type", 1), ("body", 2), ("unknown", 1),
-                      ("expired", 1), ("choice", 1), ("card", 1), ("login_stale", 1)):
+                      ("expired", 1), ("choice", 1), ("card", 1)):
         assert f'choirbus_console_answers_refused_total{{reason="{reason}"}} {n}' in page, reason
+    assert 'reason="login_stale"' not in page
 
 
 async def test_an_answer_goes_out_once_and_is_bounded(console, monkeypatch, caplog) -> None:
@@ -492,7 +494,7 @@ async def test_nothing_sent_is_no_repeat(console, monkeypatch) -> None:
 
 async def test_a_credential_without_the_right_is_refused_before_the_publish(console,
                                                                           monkeypatch) -> None:
-    """#628, RT-6.43 step 14: a fresh login by the console's own check, but its credential's
+    """#628, RT-6.43 step 14: the credential's
     record says the answer right ended (`answer_until` passed) or never came (0): 403
     `login_stale` with the fresh login's path, nothing published. Still in it, or a record
     that names none (a login service before 0.111.0): the answer goes out."""
@@ -515,10 +517,10 @@ async def test_a_credential_without_the_right_is_refused_before_the_publish(cons
 
 async def test_a_publish_nats_refuses_is_never_sent(console, monkeypatch) -> None:
     """#628, #1088: the publish went out, but NATS refused it: never 202 `sent`. Within the
-    login's window the credential has no answer right in that home (a halted home, an ask
-    outside the agent's attested home): 403 `no_right`, no login link, since a fresh login
-    would not help. A window that ended meanwhile: 403 `login_stale` with the fresh login's
-    path. The next try is no repeat of either."""
+    credential's answer right the credential has no right in that home (a halted home, an
+    ask outside the agent's attested home): 403 `no_right`. A right that ended meanwhile
+    (`answer_until` passed; no fresh-login window since 0.127.0, #1167): 403 `login_stale`
+    with the fresh login's path. The next try is no repeat of either."""
     f, _feed = fleet_of()
     view, reader = view_of(f)
     monkeypatch.setattr(console, "_view", lambda token: view)
@@ -528,9 +530,9 @@ async def test_a_publish_nats_refuses_is_never_sent(console, monkeypatch) -> Non
     assert await view.answer_ask(req(), (A, go_ask()), "dion", wait=0.05) == "refused"
     status, doc = await post(console, body_of())
     assert (status, doc) == (403, {"state": "no_right", "login": "/login?fresh=1"})
-    # the window ends between the route's first check and the refusal
-    fresh = iter((True, False))
-    monkeypatch.setattr(answers, "login_fresh", lambda *_a, **_k: next(fresh))
+    # the right ends between the route's first check and the refusal
+    right = iter((True, False))
+    monkeypatch.setattr(view, "answer_right", lambda *_a, **_k: next(right))
     status, doc = await post(console, body_of())
     assert (status, doc) == (403, {"state": "login_stale", "login": "/login?fresh=1"})
     monkeypatch.undo()
@@ -547,7 +549,8 @@ async def test_a_publish_nats_refuses_is_never_sent(console, monkeypatch) -> Non
 def test_the_window_is_the_login_services() -> None:
     """#628: the console's LOGIN_FRESH_SEC and LOGIN_SKEW_SEC are the login service's
     AnswerLoginWindow and AnswerLoginSkew (services/auth/internal/callout/person.go), which
-    gate the answer right in the credential; its answer_test.go reads ours back."""
+    gate the trust right in the credential (the answer right too until 0.127.0, #1167); its
+    answer_test.go reads ours back."""
     go = (Path(__file__).resolve().parents[3]
           / "services/auth/internal/callout/person.go").read_text()
     window = re.search(r"\n\tAnswerLoginWindow\s*=\s*(\d+) \* time\.Second\n", go)

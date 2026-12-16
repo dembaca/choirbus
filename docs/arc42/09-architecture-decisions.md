@@ -2118,6 +2118,19 @@ from the login's own record, never from the browser.
   window gets the same end. Rollout: the console server before the login service (an older console drops a login's
   own record with `answer_until`), and the gate holds only once every login service replica runs 0.111.0; the realm's
   access token must carry `auth_time` (Keycloak's default since version 25), else nobody can answer.
+- **No fresh login for an answer any more** (#1167, the owner's decision of 2026-12-16 in the bus thread
+  `yij7o31yuibeppodmeqkmunuha`, built 0.127.0). The 10-minute window made people log in with the password again for
+  most console answers, while a 👍 in the chat asks for none, and since 0.125.0 an answer that needs more is signed
+  with the person's passkey (RT-6.56), which a captured console does not hold. So the login service grants
+  `<bus>.ans` and `<bus>.remark` from any console login (`callout.answerRight`), for the credential's life of 15
+  minutes (`callout.Lifetime`), `answer_until` its `exp`; the console renews it every 10 minutes while the Keycloak
+  session hands out tokens, so that session's lifetime is the bound now (RISK-12): a stolen console session answers
+  unsigned, as a stolen Mattermost session reacts, and approves nothing with effect on a host that pins keys. The
+  console no longer checks `auth_time` before an answer, and its page no longer counts down to "Log in again". The
+  window stays for the trust right (RT-6.52 step 10a), which still ends a credential that carries it at
+  `auth_time` + 600 s. Rollout: the login service before the console, or the console's answers after 10 minutes
+  end as `login_stale` from the old service's `answer_until`; an older console against a new login service keeps
+  its own 10-minute check.
 - **The risk it makes real:** a captured console server can approve as every logged-in trusted human inside that
   window (RISK-12); then only the asking agent's checks (trusted list, approver's record, 24 h, its own open ask, the
   card hash) and the person's publish right remain. So the bridge's note "answered in the console by <name>" under

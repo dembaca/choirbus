@@ -11,7 +11,8 @@ asking host's check, never the console's. The anchor comes from the login's own 
 ``name`` is display only (the asking MCP server checks its form and drops it).
 
 Pure here: the request's decoder, which choices an ask offers, the body (checked with the MCP
-server's own decoder before it goes out), the login's age, and the bounds: six answers a
+server's own decoder before it goes out), the login's age (for the trust right's window alone
+since 0.127.0: an answer asks for no fresh login, #1167), and the bounds: six answers a
 minute per person, one per ten seconds per person and ask, and a repeat within a minute
 answered from the first result without a second publish. The fleet finds the ask, the reader
 publishes, the app wires the route.
@@ -35,7 +36,7 @@ REQUEST_MAX = 512             # bytes of the browser's body without a proof
 # the other keys at their largest (an 18-digit ask, the hash, a name of 64 four-byte characters).
 PROOF_CHARS_MAX = natsbus.ANSWER_PROOF_MAX - 512
 REQUEST_PROOF_MAX = REQUEST_MAX + PROOF_CHARS_MAX   # bytes of the browser's body with one
-LOGIN_FRESH_SEC = 600.0       # the person's login (Keycloak's auth_time) at most 10 min old
+LOGIN_FRESH_SEC = 600.0       # sending keys: the login (Keycloak's auth_time) at most 10 min old
 LOGIN_SKEW_SEC = 60.0         # an auth_time may lie this far ahead of the server's clock
 PER_MINUTE = 6                # answers a person publishes within RATE_WINDOW_SEC
 RATE_WINDOW_SEC = 60.0
@@ -208,11 +209,11 @@ def login_fresh(auth_time: float, now: float | None = None) -> bool:
 
 
 def login_fresh_sec(auth_time: float, now: float | None = None) -> int:
-    """The whole seconds left until the login is no longer fresh enough to answer
-    (login_fresh), 0 when it is not fresh now. `/v1/me` hands it to the page, which
-    shows "log in again" in place of the answer buttons once it runs out (RT-6.43
-    step 14): a hint the browser counts down; the route checks every answer again,
-    `answer_until` included."""
+    """The whole seconds left until the login is no longer fresh enough to send keys
+    (login_fresh, the trust right's window, RT-6.52 step 10a), 0 when it is not fresh now.
+    `/v1/me` hands it to the page, whose Your keys page asks for a fresh login once it
+    runs out: a hint the browser counts down. Answering an ask needs no fresh login since
+    0.127.0 (#1167)."""
     at = time.time() if now is None else now
     if not login_fresh(auth_time, at):
         return 0

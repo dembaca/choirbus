@@ -250,14 +250,14 @@ const MaxAnswer = 1024
 // limit that signed approvals plan for the answer's format v2 (ADR-022 point 4).
 const MaxPersonPayload = 8 * 1024
 
-// The answer right's window (RT-6.43 step 2, #628, the addition to ADR-015):
-// a person's credential carries an answer subject only while the Keycloak
+// The fresh-login window of the trust right (RT-6.52 step 10a, #628, the addition to
+// ADR-015): a person's credential carries a trust subject only while the Keycloak
 // login it comes from (the token's `auth_time`, which a refresh keeps) is
 // less than AnswerLoginWindow old, or at most AnswerLoginSkew ahead of this
-// service's clock, and it ends when the window does. The console's
-// answers.LOGIN_FRESH_SEC and LOGIN_SKEW_SEC are the same numbers (a test
-// reads both sides); the console's check is the friendlier first word, this
-// one the gate.
+// service's clock, and it ends when the window does. The answer right had the
+// same window until 0.127.0; it has none since (#1167, the owner's decision of
+// 2026-12-16). The console's answers.LOGIN_FRESH_SEC and LOGIN_SKEW_SEC are the
+// same numbers (a test reads both sides).
 const (
 	AnswerLoginWindow = 600 * time.Second
 	AnswerLoginSkew   = 60 * time.Second
@@ -265,32 +265,29 @@ const (
 
 // answerRight is what a person's credential may answer: the homes of the
 // directory's answerable ones that are channel tokens, the credential's
-// expiry and the right's end (Unix seconds). With a fresh login and at least
-// one home, the expiry is capped at the window's end and the right ends with
-// the credential; otherwise no home, the expiry Lifetime from now, and 0. A
-// token without `auth_time` never answers (fail closed) and says so in the
-// log, once per issue.
-func (s *Service) answerRight(id token.Identity, homes []string, now time.Time) (granted []string, exp, until int64) {
+// expiry (Lifetime from now) and the right's end (Unix seconds): with at least
+// one home the right ends with the credential, else 0. No fresh login is asked
+// for since 0.127.0 (#1167, the owner's decision of 2026-12-16 in the bus thread
+// yij7o31yuibeppodmeqkmunuha): a 👍 in the chat asks for none either, and an
+// approval that needs more is signed with a passkey (RT-6.56). The right is
+// read at every issue, so it lasts as long as the console renews the
+// credential, that is as long as the Keycloak session gives it tokens.
+func answerRight(homes []string, now time.Time) (granted []string, exp, until int64) {
 	exp = now.Add(Lifetime).Unix()
-	end, ok := s.loginWindow(id, now)
-	if !ok {
-		return nil, exp, 0
-	}
 	granted = slices.DeleteFunc(slices.Clone(homes), func(h string) bool { return checkToken(h) != nil })
 	if len(granted) == 0 {
 		return nil, exp, 0
 	}
-	exp = min(exp, end.Unix())
 	return granted, exp, exp
 }
 
-// loginWindow is the end of the fresh-login window the answer right and the trust right share
-// (RT-6.43 step 2): ok only for a token with `auth_time` less than AnswerLoginWindow old and at
+// loginWindow is the end of the trust right's fresh-login window (RT-6.52 step 10a; the answer
+// right's too until 0.127.0): ok only for a token with `auth_time` less than AnswerLoginWindow old and at
 // most AnswerLoginSkew ahead of now. A token without `auth_time` never has one (fail closed) and
 // says so in the log.
 func (s *Service) loginWindow(id token.Identity, now time.Time) (end time.Time, ok bool) {
 	if id.AuthTime.IsZero() {
-		s.log.Warn("auth callout", "event", "console token without auth_time: no answer right", "sub", id.Subject)
+		s.log.Warn("auth callout", "event", "console token without auth_time: no trust right", "sub", id.Subject)
 		return time.Time{}, false
 	}
 	end = id.AuthTime.Add(AnswerLoginWindow)
@@ -333,7 +330,7 @@ type trustRight struct {
 	owned  []string
 }
 
-// trustRightOf reads the person's homes and applies the answer right's window: the right is
+// trustRightOf reads the person's homes and applies the fresh-login window: the right is
 // there only for a fresh login, and the credential expires with the window when it is. exp is
 // the credential's expiry so far; the new one and the right's homes come back. The stream not
 // being there (trustOn false) grants nothing.
@@ -633,15 +630,16 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
 	}
-	// Only from a fresh Keycloak login, and never past its window (#628).
-	homes, exp, answerUntil := s.answerRight(id, homes, now)
-	who = append(who, "answer_homes", homes, "answer_until", answerUntil)
-	// The right to publish trust objects (ADR-024, RT-6.52): the same fresh login, the homes of
-	// the person's own agents.
+	// No fresh login since 0.127.0 (#1167): the right lasts the credential's life.
+	homes, exp, answerUntil := answerRight(homes, now)
+	// The right to publish trust objects (ADR-024, RT-6.52): a fresh login, the homes of the
+	// person's own agents; it may end the credential sooner, and the answer right with it.
 	trust, exp, err := s.trustRightOf(ctx, h.dir, id, now, exp, s.trustOn())
 	if err != nil {
 		return "", who, err
 	}
+	answerUntil = min(answerUntil, exp) // 0 stays 0; else the credential's end, which the trust right may cut
+	who = append(who, "answer_homes", homes, "answer_until", answerUntil)
 	who = append(who, "trust_owned", trust.owned)
 
 	uc := jwt.NewUserClaims(req.UserNkey)

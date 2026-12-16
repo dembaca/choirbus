@@ -423,11 +423,11 @@ def test_the_own_record_is_decoded_strictly() -> None:
     now = 1_800_000_000
     good = {"v": 1, "name": "person-ann", "anchor": "ann", "iat": now, "exp": now + 900}
     assert nats_read.decode_record(json.dumps(good).encode(), now=now) == (
-        "person-ann", "ann", now + 900, None)
+        "person-ann", "ann", now + 900, None, now)
     # answer_until (#628): 0 none, else within iat and exp; absent from an older service
     capped = {**good, "exp": now + 600, "answer_until": now + 600}
     assert nats_read.decode_record(json.dumps(capped).encode(), now=now) == (
-        "person-ann", "ann", now + 600, now + 600)
+        "person-ann", "ann", now + 600, now + 600, now)
     assert nats_read.decode_record(json.dumps({**good, "answer_until": 0}).encode(),
                                    now=now).answer_until == 0  # type: ignore[union-attr]
     for bad in ({**good, "v": True}, {**good, "v": 1.0}, {**good, "iat": float(now)},
@@ -474,6 +474,22 @@ def test_a_capped_credential_is_renewed_at_its_end_not_in_a_loop() -> None:
     assert r._renew_after(login) == 600.0
     r.credential_exp, r.answer_until = login + 900, None
     assert r._renew_after(login) == 600.0
+
+
+def test_an_answer_right_of_a_full_life_renews_as_usual() -> None:
+    """#1167: since 0.127.0 the login service grants the answer right with no fresh login, for
+    the credential's full 15 minutes, `answer_until` its `exp`. Such a credential is not capped:
+    it renews RENEW_BEFORE_SEC before its end, so the connection never lapses, and the right
+    goes on with the next one. One cut short by the trust right's window still waits for its
+    end."""
+    dialer = Dialer()
+    r, _view = reader_with(dialer, renew=None, renew_sec=1200.0)
+    now = 1_800_000_000
+    r.credential_iat, r.credential_exp, r.answer_until = now, now + 900, now + 900
+    assert not r._capped() and r._renew_after(now) == 600.0
+    assert r._retry_until() == now + 900
+    r.credential_iat, r.credential_exp, r.answer_until = now, now + 400, now + 400
+    assert r._capped() and r._renew_after(now) == 400.0
 
 
 async def test_the_renewal_waits_for_the_capped_end() -> None:

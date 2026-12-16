@@ -431,7 +431,7 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, decision: "Merge PR 118" }}
       fresh={0} onThread={noop} login={login} />)
     expect(html).toContain("Log in again to answer")
-    expect(html).toContain("Keycloak login of the last 10 minutes")
+    expect(html).toContain("its right to answer has ended")
     expect(html).toContain('<a class="asks__login-go" href="/login?fresh=1">Log in again</a>')
     expect(html).not.toContain(">go</span>")
     expect(html).not.toMatch(/<button[^>]*aria-pressed/)        // no answer button at all

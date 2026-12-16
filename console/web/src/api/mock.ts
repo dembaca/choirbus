@@ -603,7 +603,7 @@ export function mockApi(): ConsoleApi {
         username: "dion", displayName: "dion", groups: ["operators"], operator: true, homes: true,
         // no image build behind the mock: the footer says n/a
         build: { version: null, revision: null },
-        // a login of just now: the answer buttons show for 10 minutes, then "Log in again"
+        // a login of just now: keys may be sent for 10 minutes (answers need no fresh login)
         loginFreshUntil: Date.now() + 10 * 60_000, freshLogin: "/login?fresh=1", anchor: "dion",
       })
     },

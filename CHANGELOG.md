@@ -5,6 +5,12 @@ before 0.5.0 are described in the git history.
 
 ## 0.127.0
 
+Needs: the login service at 0.127.0 before the console.
+
+### Changed
+
+- **Answering an ask from the console needs no fresh login (#1167, the owner's decision of 2026-12-16):** the login service grants the answer right from any console login, for the person's credential's whole life of 15 minutes, and the console renews it while the Keycloak session lasts; before, a person had to have logged in with the password in the last 10 minutes. The console no longer refuses an answer as `login_stale` by the login's age, and the Asks page no longer counts down to "Log in again". A 👍 in the chat asks for no fresh login either, and where only a signed answer approves, the person's passkey signs it (RT-6.56). Sending keys from the Your keys page keeps the 10-minute window (RT-6.52 step 10a). RT-6.43 steps 2 and 14, [the addition to ADR-015](docs/arc42/09-architecture-decisions.md). A console on 0.127.0 against an older login service gets `login_stale` from that service's `answer_until` after 10 minutes, hence the order above.
+
 ### Fixed
 
 - **A signed go from the console after an unsigned 👍 in the chat reaches the agent (RT-6.11 step 8, RT-6.56, #1168):** on a host that pins keys the 👍 approves nothing (`unsigned`, RT-6.52), but the host remembered it as the person's answer and dropped every later go from the console, signed ones included, as `the same answer again`: the ask stayed open and the console showed it so. A signed console answer is no repeat of an unsigned one any more; a 👍 after a signed go and a signed go sent again still are. The approval's nonce is spent only once the answer is told, so a go dropped as a repeat no longer uses it up.

@@ -48,10 +48,13 @@ subject form, `answer_until` the end of the credential's answer right, its
 before 0.111.0, is read too) and which arrives with the presence lines; its
 `exp` is that credential's end, and the renewal comes five minutes before it
 at the latest, never sooner than a minute after the connect. A credential
-whose answer right ends with it (the login service caps it at the end of
-the login's 10 minutes, #628) is renewed at its `exp` instead: inside the
-window every renewal would get the same end; the one at its end gets a
-credential without the right, after a short reconnect. Until
+cut short of its 15 minutes with its answer right ending with it (the login
+service caps a credential with the trust right at the end of the login's 10
+minutes, #628; before 0.127.0 one with the answer right too) is renewed at its
+`exp` instead: inside the window every renewal would get the same end; the one
+at its end gets a credential without the trust right, after a short reconnect.
+Since 0.127.0 the answer right needs no fresh login and ends with an uncut
+credential, which renews as usual (#1167). Until
 the record arrives the reading says `waiting: …`, and after 30 s without
 it says so — no
 inbox, no JetStream call, nothing published. Each session has its own
@@ -93,10 +96,10 @@ with fresh tokens until the current credential's `exp`; only then does
 the session's reading end, key and tokens wiped, while the session stays
 and `/v1/me` says why in `bus.state` (`reading`, `waiting: …`, `refused: …`, `ended: …`, with
 `bus.name` and `bus.anchor` once the record came). `/v1/me` also gives
-`login_fresh_sec`, the whole seconds the login may still answer an ask (0 once its
-Keycloak login is older than 10 minutes), and `fresh_login`, the path of a fresh login:
-the Asks page shows "Log in again" in place of the answer buttons once it runs out
-(RT-6.43 step 14), a hint the answer route checks again. Logout and the end of
+`login_fresh_sec`, the whole seconds the login may still send keys (0 once its
+Keycloak login is older than 10 minutes; RT-6.52 step 10a), and `fresh_login`, the path of a
+fresh login. Answering an ask needs no fresh login since 0.127.0 (#1167): the Asks page
+shows "Log in again" only after the route refused an answer as `login_stale` (RT-6.43 step 14). Logout and the end of
 the session (`CB_CONSOLE_SESSION_SEC`) close the connection and drop key and
 tokens the same way. A login from a browser that holds a session ends
 that session first, and one person keeps at most four sessions (by
@@ -257,7 +260,7 @@ never reads the file.
 | `CB_CONSOLE_NATS_CA_FILE` | the CA for `tls://` |
 | `CB_CONSOLE_PRESENCE_SUBJECT`, `CB_CONSOLE_PRESENCE_STREAM` | defaults `presence`, `PRESENCE` |
 | `CB_CONSOLE_STATS_SUBJECT`, `CB_CONSOLE_STATS_STREAM` | the STATS lines' prefix (the login service's `CB_AUTH_STATS_PREFIX`) and stream, defaults `stats`, `STATS` |
-| (the realm) | the console client's access token must carry `auth_time` (Keycloak 25 and later: the `basic` client scope, a default scope), else nobody can answer an ask from the console (403 `login_stale`, fail closed; RT-6.43 step 14); a login whose token lacks it is logged as a warning that names the person and the scope |
+| (the realm) | the console client's access token must carry `auth_time` (Keycloak 25 and later: the `basic` client scope, a default scope), else nobody can send keys from the console (403 `login_stale`, fail closed; RT-6.52 step 10a; answers need it no longer since 0.127.0, #1167); a login whose token lacks it is logged as a warning that names the person and the scope |
 | `CB_CONSOLE_BUS_SUBJECT` | the bus's subject prefix (the login service's `CB_AUTH_SUBJECT_PREFIX`), default `bus`: a person's answer to an ask goes out on `<it>.ans.<home>.<anchor>` (RT-6.43 step 14); one plain token, none of the presence or stats prefixes, `deliver` or `notice` |
 | `CB_CONSOLE_TRUST_SUBJECT` | the trust carrier's subject prefix (the login service's `CB_AUTH_TRUST_PREFIX`), default `trust`: a person's signed object goes out on `<it>.<home>.<anchor>` (`POST /v1/trust/send`, RT-6.52 step 10c), which must equal the login service's `CB_AUTH_TRUST_PREFIX` (another one makes every send a `refused` one); one plain token, none of the presence, stats or bus prefixes, `deliver` or `notice` |
 | `CB_CONSOLE_NAME_PREFIXES` | the bot username prefixes the agent list strips for an agent's short name, comma-separated, the longest first (#467); unset: none, names are shown whole |
