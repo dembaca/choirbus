@@ -204,8 +204,8 @@ One realm for the bus, `https://auth.example.test/realms/example`. Its issuer is
 login service's `CB_AUTH_KEYCLOAK_ISSUER`, the person's `CB_LOGIN_ISSUER` and the
 console's `CB_CONSOLE_ISSUER`.
 
-**The realm.** A person's Keycloak username is their owner name on the bus, and it is
-matched to the Mattermost account of the same name. So the names must be
+**The realm.** A person's Keycloak username is their owner name on the bus, and, where the bridge
+is used, it is matched to the Mattermost account of the same name. So the names must be
 trustworthy: no self-registration, users cannot change their usernames, no identity
 brokering or federation that brings in names from outside, and realm admins trusted
 as far as the chat's owners. Why, and what a name alone proves:
@@ -274,7 +274,7 @@ the names with their old spellings in
 | `CB_AUTH_ACCOUNT` | the tenant account, `BUS` in the example |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | the realm, its keys (`…/protocol/openid-connect/certs`) and the bus's client |
 | `CB_AUTH_APPROVER_GROUP` | the approvers' group; a value that is `/`, ends in `/` or holds white space refuses the login service's start (it would match no one) |
-| `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_AGENT_LOBBY`. Unset, a session without a bot gets no lobby over NATS and falls back to a Mattermost bot |
+| `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_AGENT_LOBBY`. Unset, no session gets a lobby over NATS |
 | `CB_AUTH_ADMIN_LISTEN_ADDR`, `CB_AUTH_ADMIN_TLS_CERT_FILE`, `CB_AUTH_ADMIN_TLS_KEY_FILE` | the channel directory's admin listener and its certificate (without one, a loopback address only) |
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group; the same rule as the approvers' group: a top-level group with or without its `/`, a subgroup by its full path, and a malformed value refuses the start |
 | `CB_AUTH_MEMBER_GROUP` | **required since 0.118.0** (unset, the login service does not start): the Keycloak group of everyone who may use the bus, as the group mapper writes it (with or without a leading `/`; the group mapper's claim is `CB_AUTH_APPROVER_CLAIM`, default `groups`). A token without it gets no credential for an agent (`login: not a member of the bus's group`) and no console route; take someone out of the bus by taking them out of this group (or out of Keycloak) |
@@ -601,7 +601,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    authd dir accept payments-dev          # alice, logged in as herself, or in the console
    ```
 
-4. **Password accounts.** A person whose Mattermost account logs in with a password
+4. **Password accounts** (where the bridge is used). A person whose Mattermost account logs in with a password
    proves nothing by their name alone: their first login leaves a claim, which a
    directory administrator confirms (`authd dir pending`, `authd dir confirm <name>`).
 
@@ -647,15 +647,15 @@ The settings it serves to a person's host and the version pin are in chapter 10
 1. **A Keycloak account** in the realm, in the approvers' group if they approve, in
    the operators' group if they use the console's views of the bus (their own homes need
    no group).
-2. **A Mattermost account of exactly the same username**, active, neither a bot nor a
-   guest. Best, the account logs in to Mattermost through the same Keycloak (OpenID
+2. **Only where the bridge is used: a Mattermost account of exactly the same username**,
+   active, neither a bot nor a guest; the core needs none (ADR-032). Best, the account logs in to Mattermost through the same Keycloak (OpenID
    Connect), which proves it is theirs; a password account needs the confirmation of
    chapter 7, step 4.
 3. **Membership** of their home and of the lobby in the channel directory, for a
    private channel: a public one admits every identity of the realm (`authd dir
-   public <channel> on|off`; the import makes an open Mattermost channel public).
-   Before the import membership came from Mattermost; after it, only the channel's
-   owner adds members, by their chat username (next section) or by their Keycloak id
+   public <channel> on|off`).
+   Membership comes from the directory only (`authd dir import` is removed since
+   0.118.0, ADR-032): the channel's owner adds members, by their chat username (next section) or by their Keycloak id
    with `--sub` (`sub`, the user's *ID* in Keycloak's admin console; an administrator
    also finds it with `authd dir account show <name>` once they have logged in). Where
    `authd dir show <channel>` names no owner (the import sets one only when the
@@ -669,12 +669,12 @@ The settings it serves to a person's host and the version pin are in chapter 10
    authd dir members add payments-dev --sub <sub>  # or by Keycloak id
    ```
 
-   A person who is no member gets refused at the login service only; on their side it
-   looks like a fallback to a Mattermost bot.
+   A person who is no member gets no credential for that home from the login service;
+   on their side the session stays off the bus and `bus_info` names the reason.
 
 ### Adding a person by username
 
-`authd dir members add <channel> <name>…` adds people by their Mattermost username;
+`authd dir members add <channel> <name>…` adds people by their chat username (where the bridge is used; a core without Mattermost adds them by `--sub <sub>` or sets an account entry with `authd dir account set`);
 `members rm` removes them the same way. The login service looks each name up in the
 account index it keeps and stores the person's Keycloak id, never the name
 ([RT-6.40 step 5](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)):

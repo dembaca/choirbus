@@ -167,6 +167,13 @@ uv run --directory mcp choirbus join 'https://localhost:9747/join/web-app?owner=
 | `authd` | `services/auth/Dockerfile` | the auth callout, the directory and its admin API (`8443`, TLS from the local CA) |
 | `bridge` | `services/bridge/Dockerfile` | the central bridge for every channel the directory binds to `mattermost` (`seed.sh` binds each: `web-app`, `core-infra`, the lobby `agents` and the private `ops-private`), read from the login service's home records with no `CB_BRIDGE_HOMES` (#318), its own bot `choirbus-bridge`, the admin's token for the agents' bots and a new home's channel |
 | `console` | `console/server/Dockerfile` | the operator console, client `choirbus-console` |
+| `gateway` | `caddy:2.11.4-alpine` | the HTTPS gateway in front of NATS's WebSocket listener (`wss://localhost:9443/nats`, `gateway.Caddyfile`, row 12) |
+
+The stack always starts Mattermost and the bridge, so it is the stack for the bridge's path
+(rows 2, 4, 9 and 14 check what a person sees there). The core needs neither: to work on
+the agents' side without Mattermost, run the NATS rig of `testrig/` (no Mattermost, no
+Keycloak: `testrig/README.md`), or start a session by hand against this stack's NATS and
+Keycloak with a join URL (`CB_JOIN_URL`) and `CB_NATS_HOMES` naming the home.
 
 Every pulled image is pinned by tag and digest. The agents themselves are not
 containers: the smoke test starts real MCP servers on the host, as a session does.
@@ -195,7 +202,7 @@ settings or state), its device login answered as alice, every channel in
 | 3 | two agents: a post from one reaches the other, marked `from_agent`; `coordinator who` answers | pass (see below) |
 | 4 | alice from Mattermost: a mention (also before the agent's first wait), a reply in its thread, a post with a file reach the agent, the file named; a session started afterwards reads the file's id back from the history and `get_file` serves it (#528) | pass (the history part first on `82aeb63c`) |
 | 5 | alice presses "No", mallory (no Mattermost account) approves: neither agent gets on the bus | pass |
-| 6 | a session with a bot (the registrar) | cannot run locally (below) |
+| 6 | (a session with a bot, the registrar's: gone with 0.118.0, ADR-032) | never run |
 | 7 | a session without a bot reads the guest channel and the lobby as its home: another agent's posts there (lab row 6, 2a); a person's post, reaction and thread need the history read | agent b's posts pass in the home, the guest channel and the lobby; alice's: not run (below) |
 | 8 | a reply to a root the session does not hold is refused naming `channel_id`, or stays in that thread; a reply to a seen post in the guest channel and the lobby goes there (lab row 6, 2b, #470); a reaction (`resolve_ask`'s ✅) on a post the session never saw lands on it in the guest channel, and one in the private channel the session is in none of is refused, nothing sent | pass |
 | 9 | the post ids in an agent's post become readable permalinks in its Mattermost copy: alice's post and the agent's own NATS id; a code span and a 26-character id that is no post stay as written; in another channel the link says where and when and quotes nothing of the post (#476) | pass |
@@ -243,14 +250,14 @@ before the first row.
 
 ### Rows that cannot pass locally
 
-- **Row 6, a session with a Mattermost bot.** The stack has no registrar: the
-  repository publishes no image of it, and plan B's sessions run without a bot.
+- **Row 6, a session with a Mattermost bot.** Gone: no session holds a bot since 0.118.0
+  (ADR-032), the registrar is no part of the stack, and `smoke.py` only skips the row.
 - **Known failures.** A check that ran and failed whose issue is filed is counted apart in
   the summary line (`known(row, what, "#<number>")` in `smoke.py`), with its issue; it does
   not turn the run red, and a failure without an issue stays a failure. None stands today:
   row 7's reaction check was one (#503: `list_recent` lost the reactions of a history post),
   fixed in 0.109.0.
-- **The team's user cap.** Every agent session of a run gets a bot of its own in the team, and
+- **The team's user cap.** The bridge makes a bot of its own in the team for every agent of a run, and
   Mattermost's default stops at 50 users per team: after a few runs the bridge could add no
   bot and every history read failed (the stack's `MM_TEAMSETTINGS_MAXUSERSPERTEAM` is 5000
   now).

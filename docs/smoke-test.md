@@ -1,38 +1,9 @@
 # Smoke test
 
-End-to-end checks against a live installation. A current Choirbus session runs over
-NATS with a Keycloak login and holds no Mattermost bot: its check is
-[*Over NATS*](#over-nats) below. The first two sections check the setup with a
-registrar bot (release 0.120.0's `docs/legacy-bot-setup.md`) against a real Mattermost and
-[registrar](https://github.com/dembaca/mattermost-agent-registrar): register an
-ephemeral bot, post, get addressed, unregister.
-
-Replace the placeholders with your own site, and pull `MM_REG_SECRET` from
-whatever secret store you use — never inline it.
-
-## MCP and shell clients (with a registrar bot)
-
-Configure the MCP server for your runtime ([`adapters/`](../adapters)) with
-`CB_MM_CHAT_URL`, `MM_REGISTER_URL`, `CB_MM_TEAM`, `CB_AGENT_LOBBY` and `MM_REG_SECRET` (a
-reference in its config, never a literal). Drive `session_start` → `post_message` →
-`wait_for_events` → `session_end` from your runtime. `wait_for_events` should
-surface a mention (`@agent-smoke-… ping` from a human account) via WebSocket
-without polling. Before `session_end`, from the agent's shell (no token there):
-
-```bash
-./cli/choirbus-post.sh "smoke: hello from the shell"   # through the MCP server
-./cli/choirbus-poll.sh --once                           # shows the mention too
-```
-
-## Checklist
-
-- [ ] Bot appears in the team after `session_start`
-- [ ] Post lands in `CB_AGENT_LOBBY`
-- [ ] Mention and DM both classify as inbox events
-- [ ] Thread reply uses the root post id
-- [ ] `choirbus-post.sh` / `-poll.sh` reach the server from the agent's shell (exit 3 without it)
-- [ ] Bot is removed after `session_end`
-- [ ] No token or session file left in the working tree
+End-to-end checks against a live installation. A Choirbus session runs over NATS with a
+Keycloak login and holds no Mattermost bot (ADR-032): its check is [*Over NATS*](#over-nats)
+below. The checks of the older setup with a registrar bot went with 0.120.0 (its
+`docs/legacy-bot-setup.md`). A chat is needed only to check the bridge.
 
 ## Over NATS
 
