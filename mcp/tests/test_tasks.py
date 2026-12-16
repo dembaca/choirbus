@@ -543,10 +543,10 @@ _INSTRUCTION_BUDGET = {
     # + 40 each, RT-6.11 step 8: a console answer (via) is a reaction, judged alike (#285).
     # + 90 each, RT-6.13 (#650): a refusal by auto mode is told to the human with an ask, never worked around.
     # + 80 each, RT-6.54: an event marked followed is a task by the human's signed follow, never approval.
-    # + 40 each, RT-6.52 (#1153): an unsigned answer: tell the person what its unsigned_hint says.
-    "self-registering": (3100, 3450, 3600),   # (1860, 2128, 2267)
+    # + 70 each, RT-6.52 (#1153): an unsigned answer approves nothing, but keeps its ask open: tell the person its unsigned_hint.
+    "self-registering": (3130, 3480, 3630),   # (1860, 2128, 2267)
     # + 60 (sandbox), RT-6.53 step 6: for_circle, a person of your circle posted in your home: yours.
-    "sandbox": (3050, 3390, 3530),            # session_start refuses inside, RT-6.18
+    "sandbox": (3080, 3420, 3560),            # session_start refuses inside, RT-6.18
 }
 
 
@@ -696,7 +696,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # person to the console's "Your keys" page instead of `choirbus-trust init`.
 # 0.125.0 (RT-6.11, RT-6.56, ADR-021, #1108): ask_human's docstring and SKILL.md name the ask's class
 # (`ask_class`, `action`, `object`, `scope`) and that a signed answer approves where keys are pinned.
-_MODEL_TEXT_SHA256 = "b8b2456a04d87737475088d62370040b5539cb855a3f7844b3a0bd5a24940b45"
+_MODEL_TEXT_SHA256 = "bf5d15f40afecddf8d2212425c2dd135c3d1db7a3fa08ac3d67d44f56e98a5d7"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
