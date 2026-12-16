@@ -571,12 +571,16 @@ AGENT_A = "a" * 25
 AGENT_B = "b" * 25
 
 
-def attestation_of(agent: str, anchor: str, name: str, exp: float = 1e12) -> tuple[str, bytes]:
+def attestation_of(agent: str, anchor: str, name: str, exp: float = 1e12,
+                   home: str | None = None) -> tuple[str, bytes]:
     """The login service's attestation of an owner (RT-6.41): the anchor in name form,
     as the directory holds it ("." kept, e.g. `sub-alice` or `alice.one`), the human's
-    name beside it. The login's *own* record carries the subject form instead."""
-    body = {"v": 1, "agent": agent, "owner": {"anchor": anchor, "name": name},
-            "trusted": [], "cut": False, "iat": 1, "exp": int(exp)}
+    name beside it. The login's *own* record carries the subject form instead. `home`,
+    when given, is the hello's home as the service granted it."""
+    body: dict = {"v": 1, "agent": agent, "owner": {"anchor": anchor, "name": name},
+                  "trusted": [], "cut": False, "iat": 1, "exp": int(exp)}
+    if home is not None:
+        body["home"] = home
     return f"presence.attest.{agent}.v1", json.dumps(body).encode()
 
 
@@ -881,3 +885,43 @@ def test_a_members_view_lists_only_the_agents_whose_presence_came() -> None:
         assert f.agents() == (["b"] if member else ["b", "guest-x"])
         assert len(listed) == len(f.agents())
         assert f.holder_of("home") == "b"
+
+
+def _own_agent_elsewhere(member: bool, att_exp: float | None) -> Fleet:
+    """Her own agent "mine" working in vtpm-mds, a home of someone else's: its presence and,
+    unless `att_exp` is None, its attestation naming that home; no membership, claim or ask."""
+    f = Fleet(presence_only=member)
+    s, d = presence("mine", "ann~k", "online")
+    rows = [(s, d, ack("PRESENCE", "console", 1, 1, 1000.0))]
+    if att_exp is not None:
+        rows.append((*attestation_of("mine", "ann", "ann", exp=att_exp, home="vtpm-mds"),
+                     ack("PRESENCE", "console", 2, 2, 1001.0)))
+    feed(f, *rows)
+    return f
+
+
+def test_a_members_view_takes_her_own_agents_home_from_its_attestation() -> None:
+    """ADR-035 point 5, #1149: her reader delivers no membership of a home outside her own, so
+    her own agent there showed "no home". The fresh attestation's granted home names it; nothing
+    else of that home is read: no channel, so no channel node and no goals."""
+    from console_server import groups
+    f = _own_agent_elsewhere(member=True, att_exp=1e12)
+    (card,) = f.cards()
+    assert card["home"] == "vtpm-mds"
+    assert f.channels() == [] and f.channels_of("mine") == [] and f.guests_of("mine") == []
+    answer = groups.groups(f.cards(), [], [], by="home", scope="everyone",
+                           own=set(), own_or_trusted=set())
+    assert [g["label"] for g in answer["groups"]] == ["vtpm-mds"]
+
+
+@pytest.mark.parametrize("att_exp", [None, 999.0])
+def test_a_members_view_without_a_fresh_attestation_shows_no_home(att_exp: float | None) -> None:
+    """ADR-035 point 5, #1149: an absent or stale attestation names no home: "no home"."""
+    assert _own_agent_elsewhere(member=True, att_exp=att_exp).home_of("mine") == ""
+
+
+def test_an_operators_view_takes_no_home_from_an_attestation() -> None:
+    """ADR-035, #1149: the operator's view is unchanged; a home needs a membership there."""
+    f = _own_agent_elsewhere(member=False, att_exp=1e12)
+    (card,) = f.cards()
+    assert card["home"] == ""

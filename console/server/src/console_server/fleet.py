@@ -373,7 +373,11 @@ class Fleet:
         service grants a claim in the home alone, RT-6.38); else the first
         channel it is a member of. "" without any of them — never guessed from
         a name. A statement that does not sit beside a membership is no home
-        (a record can outlive a lost channel): the next step answers then."""
+        (a record can outlive a lost channel): the next step answers then.
+        A member's view (``presence_only``) takes, as the last source, the home
+        its own agent's fresh attestation names, the login service's grant: her
+        reader delivers no membership, claim or ask of a home outside her own,
+        and of that home the name alone is shown (ADR-035 point 5, #1149)."""
         row = self._asks.get(agent)
         if row is not None and row[2] and self.is_member(row[2], agent):
             return row[2]
@@ -385,7 +389,14 @@ class Fleet:
         if claimed:
             return claimed[0]
         channels = self.channels_of(agent)
-        return channels[0] if channels else ""
+        if channels:
+            return channels[0]
+        return self._attested_home(agent) if self.presence_only else ""
+
+    def _attested_home(self, agent: str) -> str:
+        """The home a fresh attestation of the agent names, or "" (none stated, or stale)."""
+        att = self._fresh_attestation(agent)
+        return att.home if att and isinstance(att.home, str) and att.home else ""
 
     def guests_of(self, agent: str) -> list[str]:
         """The channels it is a member of beside its home: a guest is a

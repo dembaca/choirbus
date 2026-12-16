@@ -7254,7 +7254,10 @@ who are no operators see more in the console (#927).
    delivers, without answer buttons, and no Stats and no Administration tab. Her send-only
    credential for trust objects stays a connection of its own per send (RT-6.52 step 10a). The
    gate in the console is the second line; what she can read at all is set by point 3, so a
-   console that opened a route by mistake shows nothing beyond her sphere.
+   console that opened a route by mistake shows nothing beyond her sphere. In her view, the
+   home of her own agent working in a home outside hers is taken from that agent's fresh
+   attestation, its name only (`Fleet.home_of`, #1149); nothing else of that home is read, and
+   her homes stay those of point 2.
 6. **Renewal and loss** (new in the console: today `_renew` checks nothing for a session that
    is not an operator's). At each renewal the console verifies the token again and also ends
    a member's session when the token now carries the operators group (the next login gets the
