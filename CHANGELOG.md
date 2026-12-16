@@ -8,6 +8,7 @@ before 0.5.0 are described in the git history.
 ### Fixed
 
 - **A change of a person's key list is published at once again (RT-6.55 step 4, #1146):** after `PUT /v1/me/keys` and `DELETE /v1/me/keys/<id>` the login service wrote the key list record with the request's context, which has no deadline, and the record's flush on NATS refused it (`nats: context requires a deadline`); the answer said `"published": false`, and hosts got the change only at the person's next login or the six-hourly refresh, a removed key included. The write now takes ten seconds of its own and outlives a browser that goes away.
+- **A member's own agent in someone else's home shows that home in her console view (ADR-035 point 5, #1149):** her reader delivers no membership, crown claim or ask of a home outside her own, so her agent working there was grouped under "no home". In a member's view the console now takes, as the last source, the home its fresh attestation names (the login service's grant), the name only: no channel, graph node or goal of that home is read. An operator's view is unchanged.
 
 ## 0.125.0
 

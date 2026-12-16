@@ -1548,6 +1548,7 @@ class Console:
             view.sender = SendOnly(s)       # the send-only credential: one key, one connection a send
         if s.nats_url:
             view.fleet.presence_only = not in_group
+            view.fleet.member_anchor = None if in_group else view.anchor
             view.reader = PersonReader(s, tokens, view.keys.refresh, view,
                                        until=time.time() + s.session_sec,
                                        on_end=lambda: self.sessions.end(view),
