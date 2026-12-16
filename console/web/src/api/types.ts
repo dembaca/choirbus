@@ -57,8 +57,9 @@ export interface Operator {
   groups: string[]
   /** The console's own build, for the footer (#182). */
   build: BuildInfo
-  /** When this login stops being fresh enough to answer an ask (RT-6.43 step 14: a
-   * Keycloak login of at most 10 minutes), in the browser's milliseconds: the server's
+  /** When this login stops being fresh enough to send keys (RT-6.52 step 10a: a Keycloak
+   * login of at most 10 minutes; answering an ask needs none since 0.127.0, #1167), in the
+   * browser's milliseconds: the server's
    * seconds left, counted from when `/v1/me` came. Absent from a server that does not
    * say (before this release): then the page learns it from a refusal. A hint only. */
   loginFreshUntil?: number
@@ -412,7 +413,7 @@ export type AnswerChoice = "go" | "no" | "A" | "B" | "C" | "D"
 export type AnswerSent = "confirmed" | "sent"
 
 /** Why the server sent no answer (RT-6.43 step 14), its `state` word. `login` names the
- * path of a fresh login when the operator's login is older than 10 minutes. */
+ * path of a fresh login when the credential's answer right ended (`login_stale`). */
 export class AnswerRefused extends Error {
   constructor(readonly state: string, readonly status: number, readonly login: string | null = null) {
     super(`the answer was not sent: ${state}`)

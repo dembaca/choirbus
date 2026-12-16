@@ -143,6 +143,10 @@ def _anchor_field(view: View) -> dict[str, str]:
     return {"anchor": anchor} if anchor else {}
 
 
+def _renewing(view: View | None) -> bool:
+    """A credential the fresh-login window cut awaits its renewal (#1167, View.answer_renewing)."""
+    return view is not None and view.answer_renewing()
+
 class Console:
     def __init__(self, settings: config.Settings):
         self.settings = settings
@@ -458,20 +462,22 @@ class Console:
         """`POST /v1/asks/answer` (RT-6.43 step 14, #285): the operator's answer to an agent's
         open ask over NATS, published under that person's own NATS credential on
         `<bus>.ans.<home>.<anchor>`. The page's own fetch only (403), a session (401), JSON
-        of at most 512 bytes (415, 413, 400), a Keycloak login of at most 10 minutes (403
-        `login_stale`, with the path of a fresh login); the ask an open ask over NATS of an
+        of at most 512 bytes (415, 413, 400); no fresh Keycloak login since 0.127.0 (#1167, the
+        owner's decision of 2026-12-16: a 👍 in the chat asks for none, a passkey signs what
+        needs more, RT-6.56); the ask an open ask over NATS of an
         agent that names the operator as owner or trusted (404), within 24 h (410), its
         whole wording in the record, its agent reachable and on a release that reads
         answers, the choice one it offers and the card hash the one the browser showed
         (409); the login's credential still carrying its answer right, by its own record's
-        `answer_until` (403 `login_stale`: the login service grants the right only from a
-        login of the last 10 minutes and ends it with that window, #628); six answers a
+        `answer_until` (403 `login_stale`: the right ends with the credential, which the
+        console renews; a login service before 0.127.0 grants it only from a login of the
+        last 10 minutes, #628); six answers a
         minute per person, one per ten seconds per person and ask (429).
         The same answer again within a minute returns the first result and publishes
         nothing. 200 `confirmed` when the agent's ask record shows it within 5 s, else 202
         `sent`: whether it approves is the asking agent's server's decision, never the
-        console's. A publish NATS refuses is never `sent`: 403 `login_stale` once the login's
-        window ended, 403 `no_right` within it (#1088, `_answer_not_sent`), or 503 when the
+        console's. A publish NATS refuses is never `sent`: 403 `login_stale` once the
+        credential's answer right ended, 403 `no_right` while it holds (#1088, `_answer_not_sent`), or 503 when the
         refusal cannot be told apart. One INFO line names home, ask, choice and anchor; never the card, a
         token, a cookie or a key."""
         if not self._same_origin(headers):
@@ -484,8 +490,6 @@ class Console:
         req = self._answer_request(headers.get(":body", "").encode("latin-1"))
         if isinstance(req, httpd.Response):
             return req
-        if not answers.login_fresh(operator.auth_time):
-            return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
         who = operator.sub or operator.username
         repeated = await self._repeated(who, req)
         if repeated is not None:
@@ -495,6 +499,9 @@ class Console:
         if target is None:
             return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
         if not view.answer_right():
+            if view.answer_renewing():
+                # a credential cut by the fresh-login window, renewed at its end (#1167)
+                return self._answer_refused("unavailable", 503)
             # the credential's own record: its answer right ended, or it has none (#628)
             return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
         slot = self.answer_bounds.take(who, req)
@@ -508,7 +515,7 @@ class Console:
             slot.cancel()
             raise
         if sent in ("unavailable", "refused"):
-            return self._answer_not_sent(who, req, slot, sent, operator.auth_time, view)
+            return self._answer_not_sent(who, req, slot, sent, view)
         log.info("console answer: home %s ask %s choice %s by %s: %s", req.home, req.ask,
                  req.choice, view.anchor(), sent)
         result = answers.Result(200 if sent == "confirmed" else 202, {"state": sent})
@@ -608,20 +615,24 @@ class Console:
 
     def _answer_not_sent(self, who: str, req: answers.Request,
                          slot: "asyncio.Future[answers.Result]", sent: str,
-                         auth_time: float = 0.0, view: View | None = None) -> httpd.Response:
-        """Nothing reached the agent: never 202 `sent` (#628). NATS refused the publish: past
-        the login's window (the Keycloak login, `auth_time`, older than 10 minutes, or the
-        own record's `answer_until` passed) 403 `login_stale` with the path of a fresh login;
-        within it 403 `no_right` (#1088): the credential has no answer right in that home (a
+                         view: View | None = None) -> httpd.Response:
+        """Nothing reached the agent: never 202 `sent` (#628). NATS refused the publish: once
+        the credential's answer right ended (its own record's `answer_until` passed; no
+        fresh-login window since 0.127.0, #1167) 403 `login_stale` with the path of a fresh login;
+        while it holds 403 `no_right` (#1088): the credential has no answer right in that home (a
         halted or retired home, an ask outside the agent's attested home: answer in the
         chat), or the agent trusted the person only after this credential was issued, which
         a fresh login settles, so the path of one comes along, but no stale gate. No
-        connection, or a refusal that cannot be told apart, 503. The next try is no repeat."""
+        connection, a refusal that cannot be told apart, or one while a credential the
+        fresh-login window cut is being renewed (#1167, `View.answer_renewing`), 503. The next
+        try is no repeat."""
         self.answer_bounds.forget(who, req)
-        stale = not answers.login_fresh(auth_time) or view is None or not view.answer_right()
+        if sent == "refused" and _renewing(view):
+            sent = "unavailable"
+        stale = view is None or not view.answer_right()
         if sent == "refused" and not stale:
-            log.warning("console answer: NATS refused the answer in home %s within the login's"
-                        " window: no answer right there", req.home)
+            log.warning("console answer: NATS refused the answer in home %s while the credential"
+                        " holds its answer right: no answer right there", req.home)
             slot.set_result(answers.Result(403, {"state": "no_right", "login": FRESH_LOGIN}))
             return self._answer_refused("no_right", 403, {"login": FRESH_LOGIN})
         if sent == "refused":
@@ -1094,8 +1105,9 @@ class Console:
                  # the session's own reading (RT-6.43): "reading", "waiting: …",
                  # "refused: …", "ended…" — the reason a fleet stays empty
                  "bus": view.bus(), "build": self.build.as_json(),
-                 # how long this login may still answer an ask, and the way to a
-                 # fresh one (RT-6.43 step 14): the page's hint, the route checks again
+                 # how long this login may still send its keys (the trust right's
+                 # fresh-login window, RT-6.52 step 10a; answering an ask needs none
+                 # since 0.127.0, #1167), and the way to a fresh one: the page's hint
                  "login_fresh_sec": answers.login_fresh_sec(operator.auth_time),
                  "fresh_login": FRESH_LOGIN,
                  # in the operators group: today's views ("Administration" until that
@@ -1503,9 +1515,9 @@ class Console:
         log.info("console login: %s", operator.username)
         if operator.auth_time <= 0:
             # Without it no login is ever fresh, and the person would loop through the
-            # password prompt on every answer (RT-6.43 step 14, console/server/README.md).
+            # password prompt on every key they send (RT-6.52 step 10a, console/server/README.md).
             log.warning("console login: %s: the access token carries no auth_time, so this person"
-                        " cannot answer asks from the console; give the console's client the"
+                        " cannot send keys from the console; give the console's client the"
                         " realm's \"basic\" client scope", operator.username)
         return response
 

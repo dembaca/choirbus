@@ -161,6 +161,7 @@ class OwnRecord(NamedTuple):
     anchor: str            # its subject form
     exp: int               # the credential's end (Unix seconds)
     answer_until: int | None   # the answer right's end; 0 none; None: the record names none
+    iat: int               # the credential's issue (Unix seconds)
 
 
 _RECORD_KEYS = frozenset({"v", "name", "anchor", "iat", "exp"})
@@ -205,7 +206,7 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
             and iat <= at + RECORD_LEEWAY_SEC and exp > at
             and iat < exp <= iat + RECORD_SPAN_MAX_SEC and _until_ok(doc, iat, exp)):
         return None
-    return OwnRecord(name, anchor, exp, until)
+    return OwnRecord(name, anchor, exp, until, iat)
 
 
 class Dedupe:
@@ -398,6 +399,15 @@ class View:
         r = self.reader
         until = None if r is None else r.answer_until
         return until is None or (time.time() if now is None else now) < until
+
+    def answer_renewing(self, now: float | None = None) -> bool:
+        """The answer right ended with a credential the fresh-login window cut short (it
+        carried the trust or the remark right, #1167), whose renewal at its ``exp`` is still
+        to come: from a login service on 0.127.0 or later the renewed one answers again, so
+        an answer meanwhile is "try again" (503), not a fresh login. One from an older login
+        service carries no answer right, and the next try says so."""
+        r = self.reader
+        return r is not None and r._capped() and not self.answer_right(now)
 
     async def answer_ask(self, req: answers.Request, target: tuple[str, natsbus.OpenAsk],
                          name: str, wait: float | None = None) -> str:
@@ -722,6 +732,7 @@ class PersonReader(_Publisher):
         self.credential_exp: int | None = None  # the record's exp (Unix seconds)
         # the record's answer_until (#628): 0 no answer right, None the record names none
         self.answer_until: int | None = None
+        self.credential_iat: int | None = None   # the record's iat: a credential shorter than a full life is capped
         self._record = asyncio.Event()
         self._issued = asyncio.Event()          # the current connection's own record came
         self.state = "connecting"
@@ -906,10 +917,14 @@ class PersonReader(_Publisher):
             pass   # the renewal: a fresh token, the same key
 
     def _capped(self) -> bool:
-        """The last record's credential ends with its answer right (#628): capped at the
-        end of the login's window."""
-        exp, until = self.credential_exp, self.answer_until
-        return exp is not None and bool(until) and exp <= (until or 0)
+        """The last record's credential ends with its answer right and was cut short of a
+        full life (CREDENTIAL_SEC after its ``iat``): capped at the end of the login's window
+        (#628; since 0.127.0 only a credential with the remark or trust right is, #1167, while an
+        answer right alone ends with an uncut credential, which renews as usual). A record
+        whose ``iat`` is not known counts as capped when the right ends with it."""
+        exp, until, iat = self.credential_exp, self.answer_until, self.credential_iat
+        cut = iat is None or exp is None or exp - iat < CREDENTIAL_SEC
+        return exp is not None and bool(until) and exp <= (until or 0) and cut
 
     def _retry_until(self) -> float:
         """Until when a connect NATS refuses is retried: the current credential's ``exp``,
@@ -971,7 +986,7 @@ class PersonReader(_Publisher):
                 if record is None:
                     log.warning("console: login %.10s…: an unreadable own record", login)
                 else:
-                    self.name, self.anchor, self.credential_exp, self.answer_until = record
+                    self.name, self.anchor, self.credential_exp, self.answer_until, self.credential_iat = record
                     self._record.set()
                     self._issued.set()
                     if self.state.startswith("waiting: no record") or \
