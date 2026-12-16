@@ -39,7 +39,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; nothing built | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; nothing built | orchestration-modes |
-| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_SETTINGS_URL` (one more release) and `CB_HOST` (at once); the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built | manage-page |
+| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_HOST` (at once) and `CB_SETTINGS_URL` (still read, a join URL beside it wins); since 0.119.0 (#814) the URL's home is only a default; the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built | manage-page |
 | ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Accepted 2026-12-10 by the owner (bus ask n1:ai-agent-bus-dev:13157), point 4 amended the same day (n1:ai-agent-bus-dev:13243: the hosts' parse takes `hu:<anchor>`); for 0.115.0 | #745 |
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended the same day; parts A (one holder per home, sorted per session) and B (the wake) built for 0.123.0: RT-6.53; of part D the host's side (the signed follow record and its check) and the console's page that signs it built for 0.123.0: RT-6.54 | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Proposed 2026-12-11, cross-reviewed (PR #797), accepted 2026-12-11 (ask n1:ai-agent-bus-dev:14889); built in part for 0.118.0: the subject, its rights and the consumer filters | #770 |
@@ -689,9 +689,9 @@ restarted at once, and a human's plain post woke nobody. The presence lease is l
 sleeping laptop or a session thinking for minutes must not lose its presence), and a live server does
 not mean a live holder: the server may renew while its agent sees nothing. Three cases of 2026-11-04
 showed it: a holder whose session sat in a background terminal and processed nothing while its server
-renewed the crown for two days; 13 old bus MCP servers (plugin 0.42.2 to 0.70.0) still running under
-Cursor's MCP helper after their entries were disabled; and an unbound bot of nobody's circle winning
-the election. On 2026-12-03 a 👑 started as a channel lost the crown between its turns, silently, to a
+renewed the crown for two days (case 1); 13 old bus MCP servers (plugin 0.42.2 to 0.70.0) still running
+under Cursor's MCP helper after their entries were disabled (case 2); and an unbound bot of nobody's
+circle winning the election (case 3). On 2026-12-03 a 👑 started as a channel lost the crown between its turns, silently, to a
 peer that had not asked for it, and handing it back took three posts in a set order. Everything that
 finds a dead holder runs in the MCP servers: an agent that polls costs model turns.
 
@@ -710,10 +710,11 @@ finds a dead holder runs in the MCP servers: an agent that polls costs model tur
    RT-6.53 step 1).
 3. **A receipt on demand (👀).** When a post wakes the 👑 (a human's plain post in the home, a mention
    of it, a question routed to it), the holder's **server** reacts 👀 without a model turn, so a human
-   sees that someone has it; when it is set, see amendment step 2. The claim another server made over a
-   missing 👀 after `CB_ACK_WAIT_SEC` (default 45) belonged to the Mattermost election and is gone (it
-   never ran over NATS; RT-6.6 step 10); a holder that takes nothing up is found by its silence
-   (amendment step 1) and the self-yield of RT-6.38 step 5.
+   sees that someone has it; when it is set, see amendment step 2. The receipt is still the test:
+   a post that needs the holder and gets neither 👀 nor ⏳ within `CB_ACK_WAIT_SEC` (default 45) makes
+   the holder itself yield (RT-6.38 step 5, `lease.py` `_nats_holder_checks`). The claim another server
+   made over the missing 👀 belonged to the Mattermost election and is gone (it never ran over NATS;
+   RT-6.6 step 10); a holder that takes nothing up is also found by its silence (amendment step 1).
 4. **The crown stays with the new holder.** A holder that lost the crown does not get it back by being
    older: over NATS its next claim stands behind the others (RT-6.38 step 5). It gets the crown back
    only as any agent does: a
@@ -804,10 +805,11 @@ harness with an MCP server, corral or not. No new risk; a false takeover is boun
    claimant without its login record): an unknown view keeps such a holder's crown for at most one
    crown lease, counted from its own last presence echo, so a server cut off from NATS still lets it
    go. **It takes nothing else away:** a holder that takes up nothing loses the crown by `silent` and
-   the self-yield as before, since a hung model or a lost terminal with a live server is confirmed
+   the self-yield by the missing receipt as before, since a hung model or a lost terminal with a live server is confirmed
    and connected too. The confirmation counts only while the channel's push works: a failed push or
    a closed connection ends it, so a server whose session is gone shows 💤 and loses the crown after
-   one crown lease. A live, connected server alone is **no** sign of listening: a session started
+   one crown lease. These two limits are why the rule narrows RISK-07 (a stalled coordinator) for channel
+   sessions: without them it would widen it. A live, connected server alone is **no** sign of listening: a session started
    without a channel cannot be woken between turns and would leave `for_crown` posts unanswered.
 2. **Every move that is no handover is told, once, in the home.** When an agent becomes holder
    without a `take` of its own or a `HANDOVER` naming it (a lapsed holder, a self-yield, the claim
@@ -9001,8 +9003,7 @@ ADR-023. No code is designed here; the build tasks are named.
 accepted with the merge of #774, ask n1:ai-agent-bus-dev:14036; built 0.116.0): the owner comes from the
 join's own login, and the login's link and code reach the human only, in every harness (points 3, 4 and
 5 below say it as it stands). Changed on 2026-12-13 (#814, built 0.119.0): the join URL's home is only
-a default (point 1). Not built: the approval page naming the host and the home (point 5), and
-`console-settings-fingerprint`'s part beyond the record's line. How it runs:
+a default (point 1). Not built: the approval page naming the host and the home (point 5). How it runs:
 [RT-6.48](06-runtime-view.md#648-the-console-serves-a-persons-settings) (the fetch and the fingerprint),
 [RT-6.51](06-runtime-view.md#651-joining-with-one-url) (the join),
 [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) (the login).
@@ -9208,7 +9209,9 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      (`CLAUDE_CODE_REMOTE=true`), Cursor, Codex and Vibe, and OpenCode and pi without a UI (`opencode
      run`, the desktop app, a cloud session, pi's print and RPC mode; #788). The server tells them by the
      MCP client's name in the handshake and by `CLAUDE_CODE_REMOTE`; an unknown or missing name counts as
-     such a session. OpenCode's and pi's plugins report a UI over the hook API (`POST /v1/client/ui`); at
+     such a session. `CLAUDE_CODE_REMOTE` is an environment variable, not the harness's own word: the
+     environment that could set or clear it could as well name another `?owner=`, so it gains an attacker
+     nothing more. OpenCode's and pi's plugins report a UI over the hook API (`POST /v1/client/ui`); at
      the handshake a `?owner=` join waits up to 20 s for that word. The word is the plugin's, which any
      local process of the person could send: it decides where the code is shown, never who may approve.
      There `bus_info.login` keeps the link, the code and `tell_human`, and `CB_JOIN_URL` needs a preset
