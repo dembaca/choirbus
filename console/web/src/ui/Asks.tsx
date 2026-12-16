@@ -86,19 +86,19 @@ export function toggled(was: ReadonlySet<string>, key: string): ReadonlySet<stri
  * number) and the replies by others (the red number's base). */
 interface Counts { total: number; others: number }
 
-/** The posts of each ask's thread, read from the API (GET /v1/threads/<id>), again
- * whenever the asks are read again. An ask whose thread cannot be read has no entry:
- * no count, never a guessed 0. */
 const NO_ASKS: Ask[] = []
 
 /** A member's own view reads asks without threads (ADR-035 point 5): no thread counted, no
  * thread opened, and with that no answer box (``Unfolded``). */
-function readOnlyOf(operator: Operator | null, asks: Ask[], onThread: (ask: Ask) => void): {
+export function readOnlyOf(operator: Operator | null, asks: Ask[], onThread: (ask: Ask) => void): {
   counted: Ask[]; thread: ((ask: Ask) => void) | null
 } {
   return operator?.memberView === true ? { counted: NO_ASKS, thread: null } : { counted: asks, thread: onThread }
 }
 
+/** The posts of each ask's thread, read from the API (GET /v1/threads/<id>), again
+ * whenever the asks are read again. An ask whose thread cannot be read has no entry:
+ * no count, never a guessed 0. */
 function useCounts(api: ConsoleApi, asks: Ask[], operator: Operator | null): Record<string, Counts> {
   const [counts, setCounts] = useState<Record<string, Counts>>({})
   useEffect(() => {

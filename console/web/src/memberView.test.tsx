@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "./api/mock"
 import type { Ask, Operator } from "./api/types"
 import { App, operatorReads, roleOf } from "./App"
-import { Asks, Unfolded } from "./ui/Asks"
+import { Asks, readOnlyOf, Unfolded } from "./ui/Asks"
 import { MEMBER_NAV, NAV, TopBar } from "./ui/TopBar"
 
 // ADR-035 point 5: a member who is no operator reads her own sphere: Agents, Asks, Progress and
@@ -62,6 +62,18 @@ describe("a member's shell (ADR-035)", () => {
     expect(operatorReads(true, false)).toBe(true)
     const op = renderToStaticMarkup(<App api={mockApi()} initialMe={who({ operator: true })} />)
     expect(op).toContain('aria-label="Graph, folded"')
+  })
+})
+
+describe("a member's asks read no thread (ADR-035)", () => {
+  // the tests render on the server, where no effect runs: what the thread counts would read is
+  // the asks readOnlyOf hands useCounts, so that is what is pinned here
+  it("hands the thread counts no ask and opens no thread", () => {
+    const open = () => {}
+    expect(readOnlyOf(who({ operator: false, memberView: true }), [ask], open))
+      .toEqual({ counted: [], thread: null })
+    expect(readOnlyOf(who({ operator: true }), [ask], open)).toEqual({ counted: [ask], thread: open })
+    expect(readOnlyOf(null, [ask], open)).toEqual({ counted: [ask], thread: open })
   })
 })
 

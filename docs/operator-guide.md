@@ -618,8 +618,8 @@ login service of 0.125.0) sees Agents, Asks and Progress of her own homes, read 
 console login gets a reading credential of its own, cut by the login service to the homes
 she owns or belongs to and their agents, without stats, answers or threads
 ([a member's own view (ADR-035)](arc42/09-architecture-decisions.md#adr-035-a-members-own-view-in-the-console-asks-agents-and-progress-of-her-own-sphere)), with nothing to set. Both readers are described in
-([the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator),
-[the console decision (ADR-015)](arc42/09-architecture-decisions.md#adr-015-operator-web-console)).
+[the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) and
+[the console decision (ADR-015)](arc42/09-architecture-decisions.md#adr-015-operator-web-console).
 The console's Keycloak client needs the `roles` client scope among its default scopes: the login service takes a person's Homes calls only with the realm role `offline_access` in their token, which the agents need too, and without the scope no token carries it. To keep some people of the realm out of the console entirely, close its Keycloak client
 to them (a client role or an authentication flow that requires one); the console itself
 no longer refuses a login outside the group.
