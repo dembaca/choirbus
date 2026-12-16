@@ -364,8 +364,15 @@ func TestTheStatsRoom(t *testing.T) {
 	if err := admin.Publish("stats.agent-a", bytes.Repeat([]byte("x"), 1000)); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.Flush(); err != nil {
-		t.Fatal(err)
+	// STATS takes no ack (no_ack), and a Flush waits only for the server, not
+	// for the stream to store the line: wait until it holds it (the test
+	// flaked on CI reading the empty stream).
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if n, err := s.info(tctx(t)); err == nil && n.State.Msgs == 1 {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("the line never reached the stream: %v", err)
+		}
 	}
 	if after, err := s.Room(tctx(t)); err != nil || after > before-1000 {
 		t.Fatalf("after a line: %d, %v", after, err)
