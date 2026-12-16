@@ -72,6 +72,12 @@ export interface WireAskCard {
   /** Asked outside the asking agent's attested home (the lobby, a guest channel): no console
    * answer reaches it there, so it is answered in the chat. Absent otherwise. */
   outside_home?: boolean
+  /** A classed ask (card v3, RT-6.56 step 1): its typed action and the asking agent's NATS name. */
+  class?: "approach" | "effect" | "host"
+  action?: string
+  object?: string
+  scope?: string
+  agent?: string
 }
 
 /** `GET /v1/me`: the operator in the ADR's spelling, and the console's
@@ -88,6 +94,8 @@ export interface WireMe {
   anchor?: string
   /** In the operators group; absent from an older server (then true). */
   operator?: boolean
+  /** A member who is no operator, reading her own sphere (ADR-035); absent from an older server. */
+  member_view?: boolean
   homes?: boolean
   join?: JoinInfo | null
 }
@@ -232,6 +240,9 @@ function askOf(row: WireAsk): Ask {
       ...(row.card.full === undefined ? {} : { full: row.card.full }),
       ...(row.card.console_answer === undefined ? {} : { consoleAnswer: row.card.console_answer }),
       ...(row.card.outside_home === true ? { outsideHome: true } : {}),
+      ...(row.card.class === undefined ? {} : { typed: {
+        class: row.card.class, action: row.card.action ?? "", object: row.card.object ?? "",
+        scope: row.card.scope ?? "", agent: row.card.agent ?? "" } }),
     }),
   }
 }
@@ -252,6 +263,11 @@ async function keysAnswer(res: Response): Promise<KeysView> {
   }
   throw new KeysRefused(res.status, typeof body?.error === "string" ? body.error : `${res.status} ${res.statusText}`,
     typeof body?.rule === "string" ? body.rule : "")
+}
+
+/** The answer's JSON body: a signed approval (RT-6.56) only where the page made one: a classed ask's yes. */
+function answerBody(ask: Ask, choice: AnswerChoice, proof: string | null): Record<string, string> {
+  return { ask: ask.id, choice, card: ask.cardSha256 ?? "", ...(proof ? { proof } : {}) }
 }
 
 export function httpApi(base: string): ConsoleApi {
@@ -276,6 +292,7 @@ export function httpApi(base: string): ConsoleApi {
           ? { freshLogin: me.fresh_login } : {}),
         ...(typeof me.anchor === "string" && me.anchor !== "" ? { anchor: me.anchor } : {}),
         ...(typeof me.operator === "boolean" ? { operator: me.operator } : {}),
+        ...(me.member_view === true ? { memberView: true } : {}),
         ...(typeof me.homes === "boolean" ? { homes: me.homes } : {}),
         ...(me.join === undefined ? {} : { join: me.join }),
       }
@@ -327,7 +344,7 @@ export function httpApi(base: string): ConsoleApi {
       const body = await res.json() as { state?: unknown }
       return body.state === "confirmed" ? "confirmed" : "sent"
     },
-    async answerAsk(ask: Ask, choice: AnswerChoice): Promise<AnswerSent> {
+    async answerAsk(ask: Ask, choice: AnswerChoice, proof: string | null = null): Promise<AnswerSent> {
       // The console's answer (RT-6.43 step 14): a same-origin POST of JSON, so the server
       // sees the page's own Origin; the ask, the choice and the card hash this page showed,
       // nothing about who answers: the server takes the person from the login.
@@ -335,7 +352,7 @@ export function httpApi(base: string): ConsoleApi {
       const res = await call(`${strip}${path}`, {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ask: ask.id, choice, card: ask.cardSha256 ?? "" }),
+        body: JSON.stringify(answerBody(ask, choice, proof)),
       })
       const body = await res.json().catch(() => ({})) as { state?: unknown; login?: unknown }
       if (res.status === 200 || res.status === 202) {

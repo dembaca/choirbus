@@ -457,7 +457,7 @@ func TestAnUnsetLobbyWarnsOnceAtTheStart(t *testing.T) {
 	}
 	msg, _ := rec["msg"].(string)
 	if rec["level"] != "WARN" || !strings.Contains(msg, "CB_AUTH_LOBBY") ||
-		!strings.Contains(msg, "falls back to a Mattermost bot") {
+		!strings.Contains(msg, "no session gets a lobby over NATS") {
 		t.Errorf("warning = %v", rec)
 	}
 	if rec["setting"] != "CB_AUTH_LOBBY" {

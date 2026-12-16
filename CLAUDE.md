@@ -198,7 +198,7 @@ No CI job runs it: it is part of "Before you push" and of the reviewer's read.
 ```bash
 python3 scripts/arc42-lint/arc42-lint.py docs/arc42 --strict
 python3 scripts/doc-check.py --base origin/main
-uv run --no-project --with lizard==1.26.1 scripts/complexity.py --base origin/release/0.108.0   # the complexity ratchet: origin/<the branch the PR targets>
+uv run --no-project --with lizard==1.26.1 scripts/complexity.py --base origin/release/<version>   # the complexity ratchet: origin/<the branch the PR targets>
 uv run --directory mcp pytest -q
 uv run --directory mcp pytest -q ../tests/hooks
 git ls-files -z '*.sh' '*.sh.example' | xargs -0 shellcheck -S warning
@@ -209,3 +209,19 @@ npm --prefix site ci && npm --prefix site run typecheck && npm --prefix site run
 
 `scripts/arc42-lint/` is vendored from MSiccDev/arc42-toolkit — do not edit it;
 own checks go into `scripts/doc-check.py`.
+
+## CodeScene's findings
+
+CodeScene reviews each PR ([docs/codescene.md](docs/codescene.md)) and posts its findings as
+annotations on a check run, "CodeScene Code Health Review (<target branch>)" (app `codescene-access`). Before you call a PR done, read them for
+its head:
+
+```bash
+gh api repos/dembaca/choirbus/commits/<head>/check-runs \
+  --jq '.check_runs[] | select(.app.slug | test("codescene"; "i")) | "\(.id) \(.name) \(.conclusion)"'
+gh api repos/dembaca/choirbus/check-runs/<id>/annotations \
+  --jq '.[] | "\(.path):\(.start_line) \(.annotation_level) \(.title): \(.message)"'
+```
+
+Fix the findings your change brings in, or say in one line in the PR why not. The reviewer's
+read looks at them too. A finding in code the PR does not touch is not the PR's.

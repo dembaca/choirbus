@@ -466,8 +466,7 @@ func WarnLobbyUnset(s Settings, log *slog.Logger) {
 	if s.Callout.Lobby != "" || log == nil {
 		return
 	}
-	log.Warn("CB_AUTH_LOBBY is unset: a session without a bot gets no lobby over NATS and "+
-		"falls back to a Mattermost bot", "setting", "CB_AUTH_LOBBY")
+	log.Warn("CB_AUTH_LOBBY is unset: no session gets a lobby over NATS", "setting", "CB_AUTH_LOBBY")
 }
 
 // startStreams makes the core streams and starts the goal records (RT-6.46), the ask cards

@@ -2,7 +2,8 @@
 
 An asking agent publishes the whole wording of each open ask on ``askcards.<home>.<agent>.<seq>``
 in the stream ``ASKCARDS`` (``natsbus.ask_card_bytes_v2``: the ten keys of v 2, sorted, no
-spaces). The login's own consumer delivers them on ``deliver.person.<login>.askcards``. The
+spaces; a classed ask's card is v 3, ``natsbus.ask_card_bytes_v3``: four keys more, ``class``,
+``action``, ``object`` and ``scope``, ADR-021 point 3, RT-6.56 step 3). The login's own consumer delivers them on ``deliver.person.<login>.askcards``. The
 console reads them with a strict decoder, and a card only counts for an ask its record (the
 ask record of the same agent) lists too (``Fleet.asks``): it is the wording, never the list.
 
@@ -17,7 +18,7 @@ import logging
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from choirbus import natsbus
+from choirbus import askclass, natsbus
 from choirbus.natsbus import parse_ack
 
 log = logging.getLogger("console.askcards")
@@ -28,6 +29,7 @@ PER_AGENT_MAX = 20
 CARDS_MAX = 2000
 _KEYS = frozenset({"v", "mm", "kind", "title", "asked", "context", "recommendation",
                    "decision", "where", "answers"})
+_KEYS_V3 = _KEYS | {"class", "action", "object", "scope"}
 _TEXTS = ("title", "context", "recommendation", "decision", "where")
 
 
@@ -67,6 +69,38 @@ def _texts_ok(obj: dict[str, Any]) -> None:
         raise Refused("the texts are over their bound")
 
 
+def _typed(obj: dict[str, Any]) -> askclass.Typed:
+    """A v 3 card's class and typed action (ADR-021 point 3): a class and an action of its list,
+    `object` and `scope` one line of at most askclass.TEXT_MAX characters each."""
+    cls, action = obj["class"], obj["action"]
+    if not isinstance(cls, str) or not isinstance(action, str):
+        raise Refused("class or action is no text")
+    try:
+        askclass.check(cls, action)
+    except askclass.ClassError:
+        raise Refused("class or action is none of ADR-021's") from None
+    for key in ("object", "scope"):
+        if not isinstance(obj[key], str) or len(obj[key]) > askclass.TEXT_MAX:
+            raise Refused(f"{key} is no text of at most {askclass.TEXT_MAX} characters")
+    return askclass.Typed(cls, action, obj["object"], obj["scope"])
+
+
+def _header(obj: Any, home: str, seq: str) -> bool:
+    """A card's keys, `v`, `mm`, `kind` and `asked`; True for a v 3 card."""
+    if not isinstance(obj, dict) or set(obj) not in (_KEYS, _KEYS_V3):
+        raise Refused("not the ten keys of v 2 or the fourteen of v 3")
+    v3 = set(obj) == _KEYS_V3
+    if type(obj["v"]) is not int or obj["v"] != (3 if v3 else 2):
+        raise Refused("not v 3" if v3 else "not v 2")
+    if obj["mm"] != f"n1:{home}:{seq}":
+        raise Refused("names another ask than its subject")
+    if obj["kind"] not in natsbus.ASK_KINDS:
+        raise Refused("kind is none the ask has")
+    if type(obj["asked"]) is not int or obj["asked"] < 0:
+        raise Refused("asked is no time")
+    return v3
+
+
 def _subject(subject: str) -> tuple[str, str, str]:
     t = subject.split(".")
     if (len(t) != 4 or t[0] != ASKCARDS_PREFIX or not natsbus.CHANNEL_RE.fullmatch(t[1])
@@ -85,17 +119,9 @@ def decode_card(subject: str, data: bytes) -> tuple[str, str, int, natsbus.OpenA
         obj = json.loads(data.decode("utf-8"), parse_constant=_no_constant)
     except (ValueError, RecursionError):
         raise Refused("not JSON") from None
-    if not isinstance(obj, dict) or set(obj) != _KEYS:
-        raise Refused("not the ten keys")
-    if type(obj["v"]) is not int or obj["v"] != 2:
-        raise Refused("not v 2")
-    if obj["mm"] != f"n1:{home}:{seq}":
-        raise Refused("names another ask than its subject")
-    if obj["kind"] not in natsbus.ASK_KINDS:
-        raise Refused("kind is none the ask has")
-    if type(obj["asked"]) is not int or obj["asked"] < 0:
-        raise Refused("asked is no time")
+    v3 = _header(obj, home, seq)
     _texts_ok(obj)
+    typed = _typed(obj) if v3 else askclass.Typed("")
     if json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False
                   ).encode("utf-8") != data:
         raise Refused("not the canonical bytes")
@@ -103,8 +129,10 @@ def decode_card(subject: str, data: bytes) -> tuple[str, str, int, natsbus.OpenA
         mm=obj["mm"], kind=obj["kind"], human=natsbus.NO_OWNER, title=obj["title"],
         asked=obj["asked"], answered=False, context=obj["context"],
         recommendation=obj["recommendation"], decision=obj["decision"], where=obj["where"],
-        answers=tuple(obj["answers"]), chosen="", full=True)
-    if natsbus.ask_card_bytes_v2(ask) != data:   # what the agent hashes is what we hash
+        answers=tuple(obj["answers"]), chosen="", full=True, cls=typed.cls, action=typed.action,
+        object=typed.object, scope=typed.scope)
+    again = natsbus.ask_card_bytes_v3(ask) if v3 else natsbus.ask_card_bytes_v2(ask)
+    if again != data:   # what the agent hashes is what we hash
         raise Refused("not what the agent's own card encodes to")
     return home, agent, int(seq), ask
 

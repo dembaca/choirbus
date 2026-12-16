@@ -365,9 +365,9 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
   const ask: Ask = { ...base, id: "n1:dev:2105", threadId: "n1:dev:2105", answers: ["go", "no-go"],
     cardSha256: card, consoleAnswer: true }
   const spyApi = (answer: () => Promise<"sent" | "confirmed">) => {
-    const calls: { ask: Ask; choice: string }[] = []
-    const api = { ...mockApi(), answerAsk: async (a: Ask, choice: string) => {
-      calls.push({ ask: a, choice }); return await answer() } } as ConsoleApi
+    const calls: { ask: Ask; choice: string; proof?: string | null }[] = []
+    const api = { ...mockApi(), answerAsk: async (a: Ask, choice: string, proof?: string | null) => {
+      calls.push({ ask: a, choice, proof }); return await answer() } } as ConsoleApi
     return { api, calls }
   }
   const noop = () => {}
@@ -405,6 +405,25 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     expect(await sendAnswer(api, { ...ask, answers: ["a", "b", "c"] }, ["a", "b", "c"], 2))
       .toEqual({ kind: "confirmed" })
     expect(calls[1].choice).toBe("C")
+  })
+
+  it("RT-6.56: an ask without a class is answered as before, no gesture and no proof; a classed yes carries its proof", async () => {
+    const { api, calls } = spyApi(async () => "sent")
+    const sign = vi.fn(async () => "PROOF")
+    expect(await sendAnswer(api, ask, ["go", "no-go"], 0)).toEqual({ kind: "sent" })   // the page passes no signer for it
+    expect(calls[0].proof).toBeNull()
+    expect(sign).not.toHaveBeenCalled()
+    const typed = { ...ask, typed: { class: "effect" as const, action: "merge", object: "o/r#1", scope: "PR 1", agent: "a" } }
+    expect(await sendAnswer(api, typed, ["go", "no-go"], 0, null, sign)).toEqual({ kind: "sent" })
+    expect(sign).toHaveBeenCalledWith("go", card)
+    expect(calls[1].proof).toBe("PROOF")
+  })
+
+  it("RT-6.56: a gesture that did not happen sends nothing", async () => {
+    const { api, calls } = spyApi(async () => "sent")
+    const out = await sendAnswer(api, ask, ["go", "no-go"], 0, null, async () => { throw new Error("no gesture was made") })
+    expect(out).toMatchObject({ kind: "refused", text: expect.stringContaining("not signed") })
+    expect(calls).toHaveLength(0)
   })
 
   it("a login too old to answer: \"Log in again\" stands in place of the buttons (dembaca, 2026-12-07)", () => {

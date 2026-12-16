@@ -52,11 +52,14 @@ export async function createKey(rpId: string, user: string, label: string): Prom
 }
 
 /** One gesture of the passkey `cred` over `raw` (an object's canonical bytes): the challenge
- * is SHA-256 of them, so the host can tell that no other wording was signed. */
-export async function sign(rpId: string, cred: string, raw: Bytes): Promise<AssertionProof> {
+ * is SHA-256 of them, so the host can tell that no other wording was signed. Several
+ * credential ids let the browser take whichever of them it holds (a session key's
+ * certificate names no key id; the host tries the person's keys). */
+export async function sign(rpId: string, cred: string | readonly string[], raw: Bytes): Promise<AssertionProof> {
+  const ids = typeof cred === "string" ? [cred] : cred
   const got = await supported().get({ publicKey: {
     rpId, challenge: await sha256(raw), userVerification: "required", timeout: 120_000,
-    allowCredentials: [{ type: "public-key", id: unb64u(cred) }],
+    allowCredentials: ids.map((id) => ({ type: "public-key" as const, id: unb64u(id) })),
   } }) as PublicKeyCredential | null
   if (got === null) throw new PasskeyError("cancelled", "no gesture was made")
   const r = got.response as AuthenticatorAssertionResponse
