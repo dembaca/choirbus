@@ -150,6 +150,9 @@ kubectl -n "$NS" create secret generic bridge-keys \
 # --- stand-ins for Keycloak and Mattermost -------------------------------------
 # The services need their addresses to start; a static server answers the JWKS document
 # (no keys: no login works) and the bridge's bot lookup; Mattermost's WebSocket stays unanswered (the bridge retries and stays ready).
+# It listens on 443 itself: the chart's network policies let the pods reach Keycloak and Mattermost
+# only on 443 (networkPolicy.egress), and a policy matches the pod's port, not the Service's (#1158).
+# The pod's safe sysctl lets the unprivileged nginx bind it.
 say "== stand-ins for Keycloak and Mattermost"
 kubectl -n "$NS" apply -f - >/dev/null <<EOF
 apiVersion: v1
@@ -158,7 +161,7 @@ metadata: {name: stub}
 data:
   default.conf: |
     server {
-      listen 8443 ssl;
+      listen 443 ssl;
       ssl_certificate /tls/tls.crt;
       ssl_certificate_key /tls/tls.key;
       default_type application/json;
@@ -175,10 +178,12 @@ spec:
   template:
     metadata: {labels: {app: stub}}
     spec:
+      securityContext:
+        sysctls: [{name: net.ipv4.ip_unprivileged_port_start, value: "0"}]
       containers:
         - name: nginx
           image: nginxinc/nginx-unprivileged:1.27-alpine
-          ports: [{containerPort: 8443}]
+          ports: [{containerPort: 443}]
           volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}, {name: tls, mountPath: /tls}]
       volumes: [{name: conf, configMap: {name: stub}}, {name: tls, secret: {secretName: stub-tls}}]
 ---
@@ -187,7 +192,7 @@ kind: Service
 metadata: {name: stub}
 spec:
   selector: {app: stub}
-  ports: [{port: 443, targetPort: 8443}]
+  ports: [{port: 443, targetPort: 443}]
 EOF
 kubectl -n "$NS" rollout status deploy/stub --timeout=180s >/dev/null
 
