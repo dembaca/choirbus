@@ -389,6 +389,18 @@ export interface Ask {
   /** Asked outside the asking agent's attested home (the lobby, a guest channel): a person's
    * answer right covers only that home, so the console does not answer it (RT-6.43 step 14). */
   outsideHome?: boolean
+  /** A classed ask's typed action (card v3, ADR-021), what a signed approval binds, and the asking
+   * session's NATS name (RT-6.56 step 1); absent for an ask without a class. */
+  typed?: AskTyped
+}
+
+/** The class and typed action of an ask (ADR-021 point 3) as its card v3 holds them. */
+export interface AskTyped {
+  class: "approach" | "effect" | "host"
+  action: string
+  object: string
+  scope: string
+  agent: string
 }
 
 /** What an answer from the console sends (docs/protocol.md): go or no for an ask with
@@ -737,7 +749,8 @@ export interface ConsoleApi {
   confirmNotice(id: string): Promise<NoticeSeen>
   /** `POST /v1/asks/answer`: the operator's answer to an ask over NATS, published under
    * their own name (RT-6.43 step 14); throws AnswerRefused when nothing was sent. */
-  answerAsk(ask: Ask, choice: AnswerChoice): Promise<AnswerSent>
+  /** `proof`: base64url of a signed approval's envelope (RT-6.56), only for a classed ask. */
+  answerAsk(ask: Ask, choice: AnswerChoice, proof?: string | null): Promise<AnswerSent>
   /** `GET /v1/groups`: the groups of the list and the panel's numbers (#283). */
   groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer>
   /** `GET /v1/graph`: the graph beside the list, over the same scope (#353). */

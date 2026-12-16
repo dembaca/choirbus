@@ -13,6 +13,8 @@ import { Markdown } from "./markdown"
 import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
+import { needsProof } from "../trust/approve"
+import { HostKeyPick, SignedWhat, SignerContext, signHint, useAskSigning, useSigner } from "./AskSign"
 import "./Asks.css"
 
 /** An ask's group (#800), as the Progress page's (Home / Repo / Owner / None): (key, label). */
@@ -220,6 +222,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   const { counted, thread } = readOnlyOf(operator, asks, onThread)
   const counts = useCounts(api, counted, operator)
   const offers = useFollowOffers(api, operator, onFollow)
+  const signer = useSigner(api, operator, asks)
   const [login, loginStale] = useLoginGate(operator)
   const focused = focusedAsk(all, focus)
   const focusKey = focused ? askKey(focused) : null
@@ -244,7 +247,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   }, [focusKey])
   const missing = focus !== null && loaded && focused === null
   return (
-    <FollowOffersContext.Provider value={offers}>
+    <FollowOffersContext.Provider value={offers}><SignerContext.Provider value={signer}>
       <AsksHead rows={all} prefs={prefs} onPrefs={onPrefs} />
       {notices}
       {missing && (
@@ -270,7 +273,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
             </AskRow>
           )
         }} />
-    </FollowOffersContext.Provider>
+    </SignerContext.Provider></FollowOffersContext.Provider>
   )
 }
 
@@ -644,9 +647,20 @@ export function holdKeyRepeat(e: { repeat: boolean; preventDefault: () => void }
  * failure after the request left may or may not have reached the server, and a second
  * try within a minute is never sent twice. */
 export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly string[],
-                                 at: number, card: string | null = null): Promise<Outcome> {
+                                 at: number, card: string | null = null,
+                                 sign: Sign | null = null): Promise<Outcome> {
+  const choice = choiceOf(answers, at)
+  const shown = card ? { ...ask, cardSha256: card } : ask
+  let proof: string | null = null
   try {
-    return { kind: await api.answerAsk(card ? { ...ask, cardSha256: card } : ask, choiceOf(answers, at)) }
+    // RT-6.56: a classed ask's yes is signed here first; nothing is sent without its gesture
+    proof = sign ? await sign(choice, shown.cardSha256 ?? "") : null
+  } catch (err) {
+    return { kind: "refused", login: null,
+             text: `Not sent: the answer was not signed (${err instanceof Error ? err.message : String(err)}).` }
+  }
+  try {
+    return { kind: await api.answerAsk(shown, choice, proof) }
   } catch (err) {
     if (err instanceof AnswerRefused) {
       return err.state === "login_stale"
@@ -665,6 +679,9 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
              text: "The answer may not have been sent: try again (the same answer within a minute is not sent twice)." }
   }
 }
+
+/** Signs a choice for the answer box (RT-6.56): the proof, or null when none is needed. */
+export type Sign = (choice: AnswerChoice, card: string) => Promise<string | null>
 
 /** The answer buttons that send (RT-6.43 step 14): a click picks an answer, a second
  * step sends it, so a stray click approves nothing. What went out, and what the server
@@ -689,6 +706,14 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   const card = ask.cardSha256 ?? ""
   const offer = useFollowOffer(ask, answers)
   const [andFollow, setAndFollow] = useState(false)
+  const signing = useAskSigning(ask)
+  const signer = signing.sign
+  const sign: Sign | null = !ask.typed ? null   // no class: a plain answer, no gesture (a host before 0.125.0)
+    : signer ? (choice, shownCard) => signer.proof(ask, choice, shownCard, signing.hostKey)
+      : async (choice) => {
+        if (needsProof(ask, choice)) throw new Error("your login's anchor is not known yet")
+        return null
+      }
   useEffect(() => { dispatch({ type: "card", card }) }, [card])
   useEffect(() => {
     if (state.picked !== null) sendButton.current?.focus()
@@ -698,20 +723,24 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   }, [state])
   const send = async (at: number, pickedOn: string | null) => {
     dispatch({ type: "sending" })
-    const outcome = await sendAnswer(api, ask, answers, at, pickedOn)
+    const outcome = await sendAnswer(api, ask, answers, at, pickedOn, sign)
     dispatch({ type: "done", outcome })
     if (outcome.kind === "refused" && outcome.login) onLoginStale(outcome.login)
     if (outcome.kind !== "refused" || outcome.text === REFUSED.card) onAnswered()
     // RT-6.54 step 9: the yes is out (or taken); the follow is the form's own act, with the passkey
     if (andFollow && offer && (outcome.kind === "confirmed" || outcome.kind === "sent")) offer.go()
   }
-  return (
+  const hint = signHint(ask)
+  return (<>
+    {hint && <p className="ask__signs">{hint}</p>}
+    <SignedWhat ask={ask} />
+    {signing.pick && <HostKeyPick pick={signing.pick} />}
     <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton} status={status} who={who}
       follow={offer ? { offer, picked: andFollow } : undefined}
       onPick={(at, follow = false) => { last.current = at; setAndFollow(follow); dispatch({ type: "pick", at, card }) }}
       onSend={(at) => { void send(at, state.card) }}
       onCancel={() => { setAndFollow(false); dispatch({ type: "cancel" }) }} />
-  )
+  </>)
 }
 
 /** What the answer buttons show for a state (AnswerHere keeps the state). */

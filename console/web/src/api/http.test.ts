@@ -185,6 +185,10 @@ describe("an answer from the console (RT-6.43 step 14)", () => {
       { ask: "n1:dev:2105", choice: "go", card: "c".repeat(64) })
     answerWith(200, { state: "confirmed" })
     expect(await http.httpApi("").answerAsk(ask, "no")).toBe("confirmed")
+    answerWith(202, { state: "sent" })
+    await http.httpApi("").answerAsk(ask, "go", "UFJPT0Y")   // RT-6.56: a signed approval's envelope
+    expect(JSON.parse(sent.at(-1)?.init.body as string)).toEqual(
+      { ask: "n1:dev:2105", choice: "go", card: "c".repeat(64), proof: "UFJPT0Y" })
   })
 
   it("throws the server's refusal with its state, and the fresh login's path only for a stale login", async () => {
