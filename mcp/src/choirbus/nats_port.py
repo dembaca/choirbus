@@ -752,6 +752,13 @@ def _kept_step(s: Any) -> Any:
     return {k: v for k, v in s.items() if not (k in _STEP_OPTIONAL and not v)} if isinstance(s, dict) else s
 
 
+def _repeats(last: tuple[str, str, bool], answer: str, via: str, signed: bool) -> bool:
+    """Whether an answer repeats the person's `last` one (RT-6.11 step 8): the same answer, the
+    console on one side of it, and not a signed one after an unsigned (#1168)."""
+    same = last[0] == answer and CONSOLE in (last[1], via)
+    return same and (last[2] or not signed)
+
+
 class NatsPort:
     """The chat port of a session with a home over NATS (module docstring). No member is
     handed on to a Mattermost adapter: none stands behind it (ADR-032)."""
@@ -3456,8 +3463,7 @@ class NatsPort:
             while len(self._answered) > MAX_ANSWERED_ASKS:
                 self._answered.popitem(last=False)
         last = held.get(anchor)
-        if last is not None and last[0] == answer and CONSOLE in (last[1], via) \
-                and not (signed and not last[2]):
+        if last is not None and _repeats(last, answer, via, signed):
             return False
         if last is not None or len(held) < MAX_REACTIONS:
             held[anchor] = (answer, via, signed)
