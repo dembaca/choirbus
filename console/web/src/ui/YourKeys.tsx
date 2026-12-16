@@ -3,6 +3,7 @@ import { KeysRefused, type ConsoleApi, type KeysView, type PersonKey } from "../
 import { firstKeyEnvelope, keyAddedEnvelope } from "../trust/build"
 import { b64u } from "../trust/signedobj"
 import { createKey, type PinKey } from "../trust/passkey"
+import { pinLine } from "../trust/pinline"
 import { Field, failureText, loadKey, nowSec, Step } from "./TrustParts"
 
 /** What the person is told of a refusal of the keys routes: the login service's word, with the one
@@ -67,6 +68,28 @@ export async function envelopeFor(anchor: string, fresh: PinKey, signer: PersonK
  * sign. The list is the login service's; this page makes a passkey in the browser, signs it in (the
  * first key by itself, every further one with a key already on the list) and sends it over the console's
  * own route. A passkey this browser made for "Your key at a host" is offered once, to move it here. */
+/** The owner's fixed pin line (RT-6.55 step 8): for a person who wants the console and the login
+ * service to have no say over which keys a host counts. Not needed otherwise. */
+export function PinLine({ anchor, view }: { anchor: string; view: KeysView | null }) {
+  const [line, setLine] = useState<string | null>(null)
+  useEffect(() => {
+    let gone = false
+    if (view === null) { setLine(null); return }
+    void pinLine(anchor, view).then((l) => { if (!gone) setLine(l) })
+    return () => { gone = true }
+  }, [anchor, view])
+  if (line === null) return null
+  return (
+    <details className="homes-note">
+      <summary>Pin these keys at a host (optional)</summary>
+      <p>Set this line as <code>CB_OWNER_PIN</code> at a host, where your agents cannot write it, and the host counts only
+        these keys, and each only while this list also holds it: the console and the login service can then take a key away
+        there, never add one. A key you add later counts there once you set the new line.</p>
+      <textarea readOnly rows={3} value={line} aria-label="Your pin line" onFocus={(e) => { e.currentTarget.select() }} />
+    </details>
+  )
+}
+
 export function YourKeys({ api, anchor, freshLogin }: { api: ConsoleApi; anchor: string; freshLogin?: string }) {
   const [view, setView] = useState<KeysView | null>(null)
   const [state, setState] = useState<string | null>(null)
@@ -101,6 +124,7 @@ export function YourKeys({ api, anchor, freshLogin }: { api: ConsoleApi; anchor:
       <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} />
       {movable && stored !== null && (
         <p className="homes-note">This browser holds the passkey "{stored.label}" you made for a host. <button type="button" onClick={move}>Move it to your keys</button></p>)}
+      <PinLine anchor={anchor} view={view} />
       {(view?.removed.length ?? 0) > 0 && <p className="homes-note">{view?.removed.length} removed key(s) never count again.</p>}
       {keys.length > 0 && <p className="homes-note">If you lose a device, remove its key here: it needs only a fresh login.</p>}
       {state && <p className="homes-note" role="status">{state}</p>}

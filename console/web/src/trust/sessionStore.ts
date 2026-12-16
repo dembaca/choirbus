@@ -4,7 +4,7 @@
 // names: at most 8 hours); the person can end it early.
 import type { Bytes } from "./signedobj"
 
-export interface SessionRecord { pair: CryptoKeyPair; certificate: Bytes; exp: number; id: string }
+export interface SessionRecord { pair: CryptoKeyPair; certificate: Bytes; exp: number; id: string; homes?: string[] }
 
 /** The store the page uses: the IndexedDB one in a browser, any other in a test. */
 export interface SessionStore {

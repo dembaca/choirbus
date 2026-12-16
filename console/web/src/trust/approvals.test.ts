@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("./passkey", () => ({
@@ -8,7 +10,7 @@ import {
   approvalObject, certificateEnvelope, effectApprovalEnvelope, hostApprovalEnvelope, makeSessionKey, sessionKeyId,
   type ApprovalIn,
 } from "./approvals"
-import { loads, unb64u, type Bytes, type Json } from "./signedobj"
+import { canonical, loads, unb64u, type Bytes, type Json } from "./signedobj"
 
 const ASK: ApprovalIn = {
   ask: "n1:home:77", agent: "nats-ann-abc", card: "a".repeat(64), class: "effect", action: "run", object: "make test", scope: "repo",
@@ -55,5 +57,40 @@ describe("RT-6.11 the console's signed approvals (ADR-022)", () => {
     const env = dec(await hostApprovalEnvelope({ ...ASK, class: "host", action: "trust", rp: "console.example" }))
     expect(Object.keys(env.proofs)).toEqual(["assertion"])
     await expect(hostApprovalEnvelope({ ...ASK, rp: "console.example" })).rejects.toThrow()
+  })
+})
+
+// The shared vectors (tests/vectors/signed-approval.json, `approvals`; mcp/tests/test_approval_vectors.py
+// judges each with the host's approvals.verify): the page's objects are the same bytes.
+type VectorCase = { why: string; rule: string; envelope: string
+  facts: { id: string; agent: string; home: string; card: string; cls: "effect" | "host"; action: string; object: string; scope: string } }
+const PART = (JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/signed-approval.json", import.meta.url)), "utf8")) as {
+  approvals: { pins: { anchor: string; rp_id: string }; cases: VectorCase[] } }).approvals
+
+describe("RT-6.56 the page's signed approvals are the bytes the host checks (shared vectors)", () => {
+  const passing = PART.cases.filter((c) => c.rule === "ok")
+
+  it.each(passing.map((c) => [c.why, c] as const))("%s: the page builds the same object", (_why, c) => {
+    const stored = obj(unb64u(c.envelope))
+    const built = approvalObject({ ask: c.facts.id, agent: c.facts.agent, card: c.facts.card, class: c.facts.cls,
+      action: c.facts.action, object: c.facts.object, scope: c.facts.scope, answer: "go", anchor: PART.pins.anchor,
+      key: String(stored.key), now: Number(stored.iat) })
+    expect(canonical({ ...built, nonce: stored.nonce ?? "" })).toEqual(unb64u(dec(unb64u(c.envelope)).object))
+  })
+
+  it("an effect vector's session signature verifies in the browser's WebCrypto, over the certificate's key", async () => {
+    const c = passing.find((x) => x.facts.cls === "effect")
+    const env = dec(unb64u(c?.envelope ?? ""))
+    const cert = obj(unb64u(env.proofs.certificate ?? ""))
+    const pub = await crypto.subtle.importKey("spki", unb64u(cert.pub), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"])
+    expect(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, unb64u(env.proofs.session_signature ?? ""),
+      unb64u(env.object))).toBe(true)
+    expect(await sessionKeyId(unb64u(cert.pub))).toBe(obj(unb64u(c?.envelope ?? "")).key)
+    // the page's certificate has the stored one's shape: the same keys, class effect only
+    const { spki } = await makeSessionKey()
+    const mine = obj(await certificateEnvelope({ anchor: PART.pins.anchor, signerCred: ["K"], spki, homes: ["projekt-x"],
+      rp: PART.pins.rp_id, now: Number(cert.iat) }))
+    expect(Object.keys(mine).sort()).toEqual(Object.keys(cert).sort())
+    expect({ ...mine, pub: "", nonce: "" }).toEqual({ ...cert, pub: "", nonce: "" })
   })
 })

@@ -25,7 +25,7 @@ export async function makeSessionKey(): Promise<{ pair: CryptoKeyPair; spki: Byt
   return { pair, spki: new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey)) }
 }
 
-export type CertificateIn = { anchor: string; signerCred: string; spki: Bytes; homes: string[]; rp: string; now: number }
+export type CertificateIn = { anchor: string; signerCred: string | readonly string[]; spki: Bytes; homes: string[]; rp: string; now: number }
 
 /** The session key's certificate (`kind: "session-key"`) signed by the person's passkey: one gesture. Only class
  * `effect`, never `host`; the homes it may approve in (at most 16). */
