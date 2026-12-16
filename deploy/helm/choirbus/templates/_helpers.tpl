@@ -3,6 +3,18 @@
 {{- printf "%s-%s" .root.Release.Name .component | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{/*
+The bundled NATS's in-cluster address, the default of every natsUrl: empty without the bundled
+NATS, and empty when its cert-manager certificate leaves the in-cluster names out
+(nats.tls.certManager.internalNames: false, #1159), since the certificate would not match it.
+*/}}
+{{- define "choirbus.natsDefaultUrl" -}}
+{{- $n := .Values.nats -}}
+{{- if and $n.bundled (or (not $n.tls.certManager.enabled) $n.tls.certManager.internalNames) -}}
+{{- printf "tls://%s-nats:4222" .Release.Name -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "choirbus.labels" -}}
 app.kubernetes.io/name: choirbus-{{ .component }}
 app.kubernetes.io/instance: {{ .root.Release.Name }}

@@ -12,8 +12,12 @@ spec:
   secretName: {{ $nats }}-tls
   issuerRef: {{- required "nats.tls.certManager.issuerRef.name" (and $cm.issuerRef.name $cm.issuerRef) | toYaml | nindent 4 }}
   dnsNames:
+    {{- if $cm.internalNames }}
     - {{ $nats }}
     - {{ $nats }}.{{ .Release.Namespace }}.svc
+    {{- else if not $cm.dnsNames }}
+    {{- fail "nats.tls.certManager.dnsNames: the certificate's names, required with internalNames: false" }}
+    {{- end }}
     {{- range $cm.dnsNames }}
     - {{ . | quote }}
     {{- end }}
