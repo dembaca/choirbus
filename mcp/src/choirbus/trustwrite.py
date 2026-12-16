@@ -89,7 +89,7 @@ def locked() -> Iterator[None]:
 def fresh_state() -> trust.State:
     """The pins as they are on disk now, not as an earlier look cached them."""
     trust._cache = None
-    return trust.load()
+    return trust.load_file()
 
 
 def write_state(state: trust.State) -> None:

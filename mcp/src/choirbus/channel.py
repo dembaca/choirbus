@@ -386,6 +386,7 @@ _FLAGS = (
     "foreign",  # ADR-001: another owner's agent, a request
     "expired",  # RT-6.11: too late to approve
     "not_approver",  # RT-6.42 step 9: no fresh approver record, approves nothing
+    "signed",  # RT-6.56: a console answer whose signed approval this host checked against its pinned keys
     "replayed",  # RT-6.42 step 12: read back after an outage, late
     "for_crown",  # RT-6.6 step 5: the crown holder's to answer or route
     "for_circle",  # RT-6.53 step 6: the first agent of the author's circle answers

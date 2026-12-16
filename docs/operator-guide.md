@@ -913,6 +913,28 @@ else of the table above but what the console leaves out.
    without the mark in it; elsewhere its person sets `tls-only` by hand or with `choirbus join`. Never set
    `tls-only` on an agent's word.
 
+### The owner's keys from the key list record (0.125.0, the host's side)
+
+From 0.125.0 a host reads its owner's passkeys from the login service's key list record
+([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)),
+so a person registers a key once in the console and no command runs at the host. What to know when upgrading:
+
+- **A host with a `trust.json` counts nothing until the record names its keys.** `trust.json` is read as a fixed
+  pin, intersected by credential id with the record: until the login service writes a record (0.125.0 on the
+  login service) and the person has registered their passkeys on the console's "Your keys" page, the host
+  follows nobody and approves nothing from a key. The start's line says so; the lasting fix is to copy the
+  console's pin line into `CB_OWNER_PIN` (or a file in `CB_OWNER_PIN_FILE`), then remove `trust.json` and
+  `trust.pinned`. Upgrade the login service first, ask the person to register their keys, then the hosts.
+- **A person with a record is pinned on every host without doing anything.** A host with no pin and no memory
+  stays on names until a record with a key arrives; from then on only the owner's keys count, and the names
+  of `CB_TRUSTED_HUMANS` do not (RT-6.52 step 8).
+- **The memory** is the file `owner_keys` in the host's login store (mode 0600). If the console's origin or
+  relying party id changes on purpose, the host counts nothing; delete `owner_keys` to start it anew (the
+  next record is a first use).
+- **A full memory stays full.** Once the memory holds 1024 young removal notes or 1024 retired keys, a new key counts for following only; `bus_info.trust.keys.warning` says so. It lasts until the file `owner_keys` is deleted, which trusts the current record as a first use: check the console's list first.
+- **A record that is not newer, or past its `exp` (seven days), counts nothing;** the login service writes
+  it every six hours, and `bus_info.trust.keys` warns when the newest is over two days old.
+
 ### Pinning your key at a host: `choirbus-trust init` (0.120.0)
 
 A host trusts people by key only after its owner pinned their own key there (ADR-024 point 3,
