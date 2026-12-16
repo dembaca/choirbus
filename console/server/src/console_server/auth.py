@@ -401,11 +401,11 @@ def _check_claims(settings: config.Settings, endpoints: Endpoints,
     groups = payload.get("groups")
     if not isinstance(groups, list) or not all(isinstance(g, str) for g in groups):
         groups = []
-    # the match is exact, as the login service's verifier: name the group with
-    # its full path ("/operators") when the realm's group mapper writes the full
-    # path. An unset group makes nobody an operator (the config refuses to
-    # start without one anyway: defence in depth)
-    operator = bool(settings.operator_group) and settings.operator_group in groups
+    # the login service's rule (token.InGroup): a top-level group with or without
+    # its leading "/", a subgroup only by its full path. An unset group makes
+    # nobody an operator (the config refuses to start without one anyway:
+    # defence in depth)
+    operator = config.in_group(groups, settings.operator_group)
     sub = payload.get("sub")
     if not isinstance(sub, str) or not sub:
         raise Refused("token without a sub")

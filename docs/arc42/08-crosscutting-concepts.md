@@ -254,7 +254,8 @@ subject of a publish, never its reply subject (`perms.go`). A deny wins over eve
 allow.
 
 Columns: **Send-only** is a member who is no operator (tag `person-send`, RT-6.52
-step 10a); **Operator** a console login in the operators' group (tag `person`,
+step 10a); **Operator** a console login in the operators' group (matched as the member group, with or
+without the leading `/`, RT-6.43 step 2, RISK-49; tag `person`,
 the console's reader); **Member reader** a console login of a member who is no
 operator that names the kind `person-read` (tag `person-member`, ADR-035): its
 sphere is the open homes the person owns or is a member of (at most 64); its

@@ -2020,7 +2020,8 @@ card is the agent's own statement: displayed, never trusted.
 3. What an operator reads (point 4): decided by the owner on 2026-11-23, only direct trust.
 4. Who may open it: an operators' group of its own, since looking is not approving (`CB_CONSOLE_OPERATOR_GROUP`);
    built as recommended; since 0.114.0 the group marks the operator and others get the member's view (point 4, ask
-   n1:ai-agent-bus-dev:12489; ADR-035).
+   n1:ai-agent-bus-dev:12489; ADR-035). Since 0.125.1 the group matches as the member group does, with or
+   without its leading `/` (a site's client roles mapped from LDAP groups carry none; RT-6.43 step 2, RISK-49).
 5. Answers from the start or reading only until a human's review: decided 2026-11-23 (ask
    `7b1h39r8u3yr7d38edigxa7x5c`), reading only first, in the end a Keycloak login counting as much as a chat
    identity (ADR-016 point 3); the answer was switched on with the go of 2026-11-29 and built in 0.111.0.
@@ -7254,7 +7255,10 @@ who are no operators see more in the console (#927).
    delivers, without answer buttons, and no Stats and no Administration tab. Her send-only
    credential for trust objects stays a connection of its own per send (RT-6.52 step 10a). The
    gate in the console is the second line; what she can read at all is set by point 3, so a
-   console that opened a route by mistake shows nothing beyond her sphere.
+   console that opened a route by mistake shows nothing beyond her sphere. In her view, the
+   home of her own agent working in a home outside hers is taken from that agent's fresh
+   attestation, its name only (`Fleet.home_of`, #1149); nothing else of that home is read, and
+   her homes stay those of point 2.
 6. **Renewal and loss** (new in the console: today `_renew` checks nothing for a session that
    is not an operator's). At each renewal the console verifies the token again and also ends
    a member's session when the token now carries the operators group (the next login gets the

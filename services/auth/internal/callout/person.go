@@ -63,7 +63,8 @@ type Console struct {
 	// is off and no person's credential is issued.
 	ClientID string
 	// OperatorGroup must be in the token's group claim at every issue
-	// (CB_AUTH_OPERATOR_GROUP), compared exactly as the group mapper writes it.
+	// (CB_AUTH_OPERATOR_GROUP), compared as the member group is (token.InGroup): a
+	// top-level group with or without its leading "/", a subgroup by its full path.
 	OperatorGroup string
 	// PersonPrefix starts a person's name (CB_AUTH_PERSON_PREFIX).
 	PersonPrefix string
@@ -97,9 +98,13 @@ func (c Config) checkConsole() error {
 	if con.ClientID == "" {
 		return nil
 	}
+	if con.OperatorGroup == "" {
+		return errors.New("callout: the operators' group must be set with the console's client")
+	}
+	if err := token.CheckGroup(con.OperatorGroup); err != nil {
+		return fmt.Errorf("callout: the operators' %w", err)
+	}
 	switch {
-	case !strings.HasPrefix(con.OperatorGroup, "/") || len(strings.TrimSpace(con.OperatorGroup)) < 2:
-		return errors.New("callout: the operators' group must be set with the console's client, as a full path (\"/group\", the group mapper's full path on)")
 	case con.MaxLogins < 1 || con.MaxLogins > 64:
 		return fmt.Errorf("callout: at most %d logins per person: from 1 to 64", con.MaxLogins)
 	case !plain(con.PersonPrefix) || !strings.HasSuffix(con.PersonPrefix, "-"):
@@ -578,7 +583,7 @@ func (s *Service) nameOpenTo(ctx context.Context, id token.Identity) error {
 // personAllowed: the operator group names the console's operators (ErrNotOperator), and an
 // operator is first one of the bus's members (CB_AUTH_MEMBER_GROUP, ErrNotMember, ADR-032 point 3).
 func (s *Service) personAllowed(id token.Identity) error {
-	if !slices.Contains(id.Groups, s.cfg.Console.OperatorGroup) {
+	if !token.InGroup(id.Groups, s.cfg.Console.OperatorGroup) {
 		return ErrNotOperator
 	}
 	if !token.InGroup(id.Groups, s.cfg.MemberGroup) {

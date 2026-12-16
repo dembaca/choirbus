@@ -122,6 +122,9 @@ class Fleet:
     # too; only an agent whose presence came is listed, so one outside her sphere is never shown
     # offline. An operator's reader delivers every presence, and every member is listed.
     presence_only: bool = False
+    # A member's view: her anchor in subject form (the login service's word, View.anchor), so
+    # that her own agents are known; None until it arrived, and in an operator's view.
+    member_anchor: Callable[[], str | None] | None = None
 
     # agent -> (server time, status) of its last presence message
     _presence: dict[str, tuple[float, str]] = field(default_factory=dict)
@@ -373,7 +376,11 @@ class Fleet:
         service grants a claim in the home alone, RT-6.38); else the first
         channel it is a member of. "" without any of them — never guessed from
         a name. A statement that does not sit beside a membership is no home
-        (a record can outlive a lost channel): the next step answers then."""
+        (a record can outlive a lost channel): the next step answers then.
+        A member's view (``presence_only``) takes, as the last source, the home
+        its own agent's fresh attestation names, the login service's grant: her
+        reader delivers no membership, claim or ask of a home outside her own,
+        and of that home the name alone is shown (ADR-035 point 5, #1149)."""
         row = self._asks.get(agent)
         if row is not None and row[2] and self.is_member(row[2], agent):
             return row[2]
@@ -385,7 +392,19 @@ class Fleet:
         if claimed:
             return claimed[0]
         channels = self.channels_of(agent)
-        return channels[0] if channels else ""
+        if channels:
+            return channels[0]
+        return self._attested_home(agent) if self.presence_only else ""
+
+    def _attested_home(self, agent: str) -> str:
+        """The home a fresh attestation of her own agent names, or "": none stated, stale, her
+        anchor not known yet, or another person's agent (one of her homes' agents that lost its
+        membership names a home of someone else's, which is not hers to see)."""
+        anchor = self.member_anchor() if self.member_anchor else None
+        att = self._fresh_attestation(agent)
+        if not anchor or not att or anchor != owner_token(att.owner_anchor):
+            return ""
+        return att.home if isinstance(att.home, str) else ""
 
     def guests_of(self, agent: str) -> list[str]:
         """The channels it is a member of beside its home: a guest is a

@@ -305,9 +305,13 @@ steps 15 to 17; [the operator guide](../../docs/operator-guide.md#serving-claude
   service takes a person's Homes calls only with the realm role
   `offline_access` in `realm_access.roles` (RT-6.50 step 1), which only that
   scope writes;
-- a **group mapper** onto the `groups` claim: the match is exact — name
-  the group `operators` and set the mapper's full path off, or name it
-  `/operators` and set the full path on. The group marks the operators;
+- a **group mapper** onto the `groups` claim: the match is the login
+  service's — a top-level group with or without its leading `/` (`operators`
+  and `/operators` are the same group, either way the mapper writes it), a
+  subgroup only by its full path; `/` alone, a trailing `/` or white space
+  refuses the start. With short names in the claim, any group of that name
+  counts, a subgroup's too: keep the name unique in the realm or turn the
+  full path on (RISK-49). The group marks the operators;
   it keeps nobody out (the owner's decision, ask n1:ai-agent-bus-dev:12489):
   to close the console to some people of the realm, close this client to
   them in Keycloak.
@@ -339,8 +343,8 @@ any other path and `favicon.svg` are `no-cache` (revalidated on each load).
 - The Keycloak client needs **PKCE (S256)** and, in the **access token**:
   an **audience mapper** for the client id (`aud`, `azp`) and a **group
   mapper** onto `groups` (full path on, so the claim carries
-  `/operators`; `CB_CONSOLE_OPERATOR_GROUP` names what the check matches
-  exactly). **`preferred_username` is required** — it is the operator's
+  `/operators`; `CB_CONSOLE_OPERATOR_GROUP` names the group, with or
+  without its leading `/`). **`preferred_username` is required** — it is the operator's
   name on every view — and `name` (the display name) is welcome.
 - A `tls://` NATS URL needs the lab server's `handshake_first: true`
   (the console connects TLS first, as every host does).

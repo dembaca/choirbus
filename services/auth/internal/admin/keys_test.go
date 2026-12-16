@@ -6,6 +6,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -38,7 +39,11 @@ func setupKeys(t *testing.T) *keysEnv {
 func setupKeysFor(t *testing.T, rely passkeys.Relying) *keysEnv {
 	t.Helper()
 	k := &keysEnv{}
-	k.homesEnv = setupHomes(t, Config{Relying: rely, KeysChanged: func(_ context.Context, sub, anchor string) (string, error) {
+	k.homesEnv = setupHomes(t, Config{Relying: rely, KeysChanged: func(c context.Context, sub, anchor string) (string, error) {
+		// As the record's flush and read-back on NATS do (#1146): a context without a deadline is refused.
+		if _, ok := c.Deadline(); !ok {
+			return "", errors.New("nats: context requires a deadline")
+		}
 		k.published = append(k.published, sub+"/"+anchor)
 		return "", k.failWith
 	}})
