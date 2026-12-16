@@ -349,7 +349,9 @@ class View:
         stream's time), `cut` (the record does not carry the whole wording, and no full card of
         the ask was read, #667), `agent_gone`,
         `agent_release` (its release reads no console answer), `choice` (not one the ask
-        offers) or `card` (the wording changed since the browser showed it)."""
+        offers), `card` (the wording changed since the browser showed it) or `proof` (a proof
+        for an ask that takes none: not a classed ask, card v3, of an agent on 0.125.0 or
+        later, RT-6.56; such a host would drop the whole answer, so the page sends none)."""
         target = self.fleet.answer_target(self.anchor(), req.ask)
         if target is None:
             return "unknown", None
@@ -368,9 +370,11 @@ class View:
         shown = ask if whole is None else whole
         if req.choice not in answers.choices(shown.answers):
             return "choice", None
-        want = natsbus.ask_card_sha256(ask) if whole is None else natsbus.ask_card_sha256_v2(whole)
+        want = answers.card_sha256(ask, whole)
         if not hmac.compare_digest(want, req.card):
             return "card", None
+        if req.proof and not (shown.cls and answers.release_proofs(self.fleet.release_of(agent))):
+            return "proof", None
         return "ok", (agent, shown)   # the wording the person saw: `chosen` is told by its answers
 
     def answer_right(self, now: float | None = None) -> bool:

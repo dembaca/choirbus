@@ -1,0 +1,168 @@
+"""A classed ask's card (v3, ADR-021) and a console answer with a signed approval's `proof`
+(RT-6.56, ADR-022 point 4): the console's strict card decoder against the shared vectors
+(`tests/vectors/ask-card-v3.json`), the v3 hash and the typed action on `/v1/asks`, and the
+request's `proof`, which goes out only to an agent on 0.125.0 or later for a classed ask, in a
+body the MCP server's own decoder takes."""
+from __future__ import annotations
+
+import base64
+import dataclasses
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from choirbus import natsbus
+from choirbus.natsbus import OpenAsk, ask_card_bytes_v2, ask_card_bytes_v3, ask_card_sha256_v3
+
+from console_server import answers, askcards
+from console_server.answers import BadRequest, decode_request
+from test_answers import A, GO_ASK, go_ask, view_of
+from test_askcards import Feed, row_of, setup, subject
+
+VECTORS = json.loads((Path(__file__).resolve().parents[3] / "tests" / "vectors" / "ask-card-v3.json").read_text())
+ACCEPTED = [v for v in VECTORS if v["accepted"]]
+
+
+def vector_ask(v: dict[str, Any]) -> OpenAsk:
+    return OpenAsk(**{**v["ask"], "answers": tuple(v["ask"]["answers"]), "human": natsbus.NO_OWNER})
+
+
+@pytest.mark.parametrize("v", ACCEPTED, ids=[v["why"] for v in ACCEPTED])
+def test_the_console_takes_each_accepted_card_v3_as_the_agent_wrote_it(v: dict[str, Any]) -> None:
+    home, seq = v["ask"]["mm"].split(":")[1:]
+    data = v["card"].encode()
+    got_home, agent, got_seq, ask = askcards.decode_card(subject(seq=int(seq), home=home), data)
+    assert (got_home, agent, got_seq) == (home, A, int(seq))
+    want = {"action": "", "object": "", "scope": "", **v["ask"]}
+    assert (ask.cls, ask.action, ask.object, ask.scope) == (
+        want["cls"], want["action"], natsbus.card_text(want["object"], 200) or "",
+        natsbus.card_text(want["scope"], 200) or "")
+    assert ask_card_sha256_v3(ask) == v["sha256"]      # the console hashes what the agent hashed
+
+
+def _card(**over: Any) -> bytes:
+    obj = json.loads(ACCEPTED[0]["card"])
+    obj.update(over)
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def _mm_subject() -> str:
+    return subject(seq=4711, home="projekt-x")
+
+
+@pytest.mark.parametrize(("data", "rule"), [
+    (_card(v=2), "not v 3"),
+    (_card(**{"class": "admin"}), "none of ADR-021's"),
+    (_card(action="install"), "none of ADR-021's"),               # a host action on an effect ask
+    (_card(**{"class": "approach"}), "none of ADR-021's"),       # approach names no action
+    (_card(object="x" * 201), "object is no text"),
+    (_card(scope=7), "scope is no text"),
+    (_card(object=" o/r#12"), "not what the agent's own card encodes to"),   # not normalised
+    (json.dumps({k: v for k, v in json.loads(ACCEPTED[0]["card"]).items() if k != "scope"},
+                sort_keys=True, separators=(",", ":")).encode(), "not the ten keys"),
+])
+def test_the_decoder_refuses_a_card_v3_outside_the_rules(data: bytes, rule: str) -> None:
+    with pytest.raises(askcards.Refused, match=rule):
+        askcards.decode_card(_mm_subject(), data)
+
+
+def test_a_card_v2_still_reads_as_unclassed() -> None:
+    _h, _a, _s, ask = askcards.decode_card(subject(), ask_card_bytes_v2(go_ask()))
+    assert ask.cls == "" and ask.action == ""
+
+
+# --- /v1/asks and the answer check -----------------------------------------------------------
+
+def classed(**over: Any) -> OpenAsk:
+    return dataclasses.replace(go_ask(**over), cls="effect", action="merge", object="o/r#118",
+                               scope="PR 118")
+
+
+def setup_v3(release: str = "v0.125.0", card: OpenAsk | None = None) -> Any:
+    fleet, book = setup(release=release, record=go_ask())
+    assert Feed(book)(subject(), ask_card_bytes_v3(card or classed()))
+    return fleet
+
+
+def test_a_classed_ask_shows_its_typed_action_and_the_v3_hash() -> None:
+    c = row_of(setup_v3())["card"]
+    assert c["sha256"] == ask_card_sha256_v3(classed())
+    assert (c["class"], c["action"], c["object"], c["scope"], c["agent"]) == (
+        "effect", "merge", "o/r#118", "PR 118", A)
+    assert c["console_answer"] is True
+
+
+def test_an_unclassed_ask_shows_no_class() -> None:
+    fleet, _ = setup(release="v0.125.0", record=go_ask(), card=go_ask())
+    assert "class" not in row_of(fleet)["card"] and "agent" not in row_of(fleet)["card"]
+
+
+PROOF = base64.urlsafe_b64encode(b'{"v":1,"kind":"envelope"}').decode().rstrip("=")
+
+
+def req_of(proof: str | None = PROOF, card: str | None = None, **over: Any) -> answers.Request:
+    body: dict[str, Any] = {"ask": GO_ASK, "choice": "go",
+                            "card": card or ask_card_sha256_v3(classed()), **over}
+    if proof is not None:
+        body["proof"] = proof
+    return decode_request(json.dumps(body).encode())
+
+
+def test_answer_check_takes_the_v3_hash_and_a_proof_for_a_classed_ask_on_0_125_0() -> None:
+    view, _ = view_of(setup_v3())
+    assert view.answer_check(req_of(proof=None))[0] == "ok"
+    state, target = view.answer_check(req_of())
+    assert state == "ok" and target is not None and target[1].cls == "effect"
+
+
+@pytest.mark.parametrize("release", ["v0.124.0", "v0.113.0", ""])
+def test_a_proof_never_goes_to_an_agent_before_0_125_0(release: str) -> None:
+    """A host before 0.125.0 drops a body with `proof` (not format v1), so even a plain yes would
+    be lost: the console refuses the proof (`proof`), and the same answer without one goes."""
+    view, _ = view_of(setup_v3(release=release))
+    if release == "":
+        return   # no release: no console answer at all (agent_release), checked elsewhere
+    assert view.answer_check(req_of())[0] == "proof"
+    assert view.answer_check(req_of(proof=None))[0] == "ok"
+
+
+def test_a_proof_for_an_unclassed_ask_is_refused_and_the_plain_answer_goes() -> None:
+    fleet, _ = setup(release="v0.125.0", record=go_ask(), card=go_ask())
+    view, _ = view_of(fleet)
+    card = natsbus.ask_card_sha256_v2(go_ask())
+    assert view.answer_check(req_of(card=card))[0] == "proof"
+    assert view.answer_check(req_of(proof=None, card=card))[0] == "ok"
+
+
+def test_the_body_carries_the_proof_and_the_agents_decoder_takes_it() -> None:
+    r = req_of()
+    out = answers.body(r, "Dion")
+    got = natsbus.decode_console_answer(out)
+    assert got.proof == b'{"v":1,"kind":"envelope"}' and got.card == r.card
+    assert b'"proof"' not in answers.body(req_of(proof=None), "Dion")
+
+
+def test_the_largest_proof_with_the_largest_name_fits_the_agents_bound() -> None:
+    big = "A" * answers.PROOF_CHARS_MAX
+    r = decode_request(json.dumps({"ask": "n1:dev:" + "9" * 18, "choice": "go", "card": "0" * 64,
+                                   "proof": big}).encode())
+    out = answers.body(r, "\U0001f600" * natsbus.ANSWER_NAME_MAX)
+    assert len(out) <= natsbus.ANSWER_PROOF_MAX
+    natsbus.decode_console_answer(out)
+
+
+@pytest.mark.parametrize(("proof", "why"), [
+    ("", "proof"), ("a+b", "proof"), ("a=", "proof"), (7, "proof"),
+    ("A" * (answers.PROOF_CHARS_MAX + 1), "proof|bound"),
+])
+def test_a_proof_outside_its_form_is_a_bad_request(proof: Any, why: str) -> None:
+    with pytest.raises(BadRequest, match=why):
+        req_of(proof=proof)
+
+
+def test_a_body_without_a_proof_keeps_its_512_bytes() -> None:
+    with pytest.raises(BadRequest, match="512"):
+        decode_request(json.dumps({"ask": GO_ASK, "choice": "go", "card": "0" * 64}).encode()
+                       + b" " * 600)
