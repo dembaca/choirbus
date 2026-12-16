@@ -143,6 +143,10 @@ def _anchor_field(view: View) -> dict[str, str]:
     return {"anchor": anchor} if anchor else {}
 
 
+def _renewing(view: View | None) -> bool:
+    """A credential the fresh-login window cut awaits its renewal (#1167, View.answer_renewing)."""
+    return view is not None and view.answer_renewing()
+
 class Console:
     def __init__(self, settings: config.Settings):
         self.settings = settings
@@ -623,7 +627,7 @@ class Console:
         fresh-login window cut is being renewed (#1167, `View.answer_renewing`), 503. The next
         try is no repeat."""
         self.answer_bounds.forget(who, req)
-        if sent == "refused" and view is not None and view.answer_renewing():
+        if sent == "refused" and _renewing(view):
             sent = "unavailable"
         stale = view is None or not view.answer_right()
         if sent == "refused" and not stale:

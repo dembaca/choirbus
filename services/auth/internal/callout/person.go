@@ -363,27 +363,35 @@ func (s *Service) trustRightOf(ctx context.Context, dir Persons, id token.Identi
 	return trustRight{prefix: s.cfg.Subjects.Trust, owned: owned}, min(exp, end.Unix()), nil
 }
 
+// personRights is what a person's credential may publish in which homes: answers, remarks
+// (a fresh login's) and trust objects (personPermissions).
+type personRights struct {
+	homes, remarks []string
+	trust          trustRight
+}
+
+// allowEach allows subject(h) for each home h that is a channel token.
+func allowEach(list *jwt.StringList, homes []string, subject func(h string) string) {
+	for _, h := range homes {
+		if checkToken(h) == nil {
+			list.Add(subject(h))
+		}
+	}
+}
+
 // personPermissions: publish only the login's own confirmation subject
 // (RT-6.34), an answer under the person's own anchor in each of homes
 // (issue 285; channel tokens, no wildcard) and a remark in each of remarks
 // (#770, a fresh login's, ADR-031 point 1); an allow list, so every other
 // subject is refused, and no deny, which would win over it. Subscribe only on
 // the login's deliver subjects.
-func personPermissions(bus, tok, login string, homes, remarks []string, tr trustRight) jwt.Permissions {
+func personPermissions(bus, tok, login string, r personRights) jwt.Permissions {
 	var p jwt.Permissions
 	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
-	for _, h := range homes {
-		if checkToken(h) == nil {
-			p.Pub.Allow.Add(AnswerSubject(bus, h, tok))
-		}
-	}
-	for _, h := range remarks {
-		if checkToken(h) == nil {
-			p.Pub.Allow.Add(RemarkSubject(bus, h, tok))
-		}
-	}
-	for _, h := range tr.owned {
-		p.Pub.Allow.Add(TrustSubject(tr.prefix, h, tok))
+	allowEach(&p.Pub.Allow, r.homes, func(h string) string { return AnswerSubject(bus, h, tok) })
+	allowEach(&p.Pub.Allow, r.remarks, func(h string) string { return RemarkSubject(bus, h, tok) })
+	for _, h := range r.trust.owned {
+		p.Pub.Allow.Add(TrustSubject(r.trust.prefix, h, tok))
 	}
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
 	return p
@@ -662,7 +670,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = exp
-	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, homes, remarks, trust)
+	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, personRights{homes: homes, remarks: remarks, trust: trust})
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes, an
 	// answer of at most MaxAnswer or a remark of at most MaxPersonPayload
