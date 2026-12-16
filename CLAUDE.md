@@ -209,3 +209,19 @@ npm --prefix site ci && npm --prefix site run typecheck && npm --prefix site run
 
 `scripts/arc42-lint/` is vendored from MSiccDev/arc42-toolkit — do not edit it;
 own checks go into `scripts/doc-check.py`.
+
+## CodeScene's findings
+
+CodeScene reviews each PR (project 88637 on codescene.io, [docs/codescene.md](docs/codescene.md))
+and posts its findings as annotations on a check run. Before you call a PR done, read them for
+its head:
+
+```bash
+gh api repos/dembaca/choirbus/commits/<head>/check-runs \
+  --jq '.check_runs[] | select(.app.slug | test("codescene"; "i")) | "\(.id) \(.name) \(.conclusion)"'
+gh api repos/dembaca/choirbus/check-runs/<id>/annotations \
+  --jq '.[] | "\(.path):\(.start_line) \(.annotation_level) \(.title): \(.message)"'
+```
+
+Fix the findings your change brings in, or say in one line in the PR why not. The reviewer's
+read looks at them too. A finding in code the PR does not touch is not the PR's.
