@@ -510,7 +510,8 @@ class Console:
 
     async def _outsider_access(self, headers: dict[str, str], view: View,
                                req: trustsend.Request) -> str | httpd.Response:
-        """A person outside the operators group has no reader: their send is one connection of its own
+        """A person outside the operators group sends never over a reader (a member's reads only,
+        ADR-035): their send is one connection of its own
         with the login's access token (RT-6.52 step 10a: how such a person pins their own key), and
         only for a home the login service lists for them. The access token, or the refusal: 403 `refused` for a home not listed (no connection
         is made, so the login service is not asked to refuse, and charge, the console's address), 503
@@ -539,7 +540,7 @@ class Console:
         word (`choirbus-trust`). A publish NATS refuses is 403 `login_stale` once the login's window is
         over (the carrier right ended with it: a fresh login settles that), within it 403
         `refused` (no right in that home: a login would not help); no connection or a refusal that
-        cannot be told apart 503. A person outside the operators group has no reader: their send
+        cannot be told apart 503. A person outside the operators group never sends over a reader: their send
         is one connection of its own with the login's access token (the login service's send-only
         credential, `SendOnly.send`), under the anchor the login service's `GET /v1/homes` answered;
         none known is 503. One INFO line names home and anchor; never the envelope."""
@@ -662,8 +663,8 @@ class Console:
                                        API_HEADERS)
 
     async def _read_directory(self, view: View, access: str) -> None:
-        """Ask the login service's `GET /v1/homes` for a person outside the operators group (no
-        login record, no reader): their anchor and their owned and member homes, kept in the session's
+        """Ask the login service's `GET /v1/homes` for a person outside the operators group (their
+        send-only key has no login record; a member's reader may bring one, ADR-035): their anchor and their owned and member homes, kept in the session's
         view (RT-6.52 step 10a). At most once in DIRECTORY_EVERY_SEC, an unanswered or empty try
         included, so neither `/v1/me` nor a send hammers it."""
         if self.directory is None or _operator_reader(view):

@@ -265,8 +265,9 @@ class View:
         self.fleet.card_lookup = self.card_book.card
         self.wakes: set[asyncio.Event] = set()
         self.reader: PersonReader | None = None
-        # a person outside the operators group has no reader (the login service's send-only
-        # credential subscribes to nothing, RT-6.52 step 10a): one key per session to send with, and
+        # a person outside the operators group sends over no reader (the login service's send-only
+        # credential subscribes to nothing, RT-6.52 step 10a; a member's reader reads, ADR-035): one key
+        # per session to send with, and
         # the anchor the login service's `GET /v1/homes` answered (never a request's, never the login name)
         self.sender: SendOnly | None = None
         self.sender_anchor: str | None = None
@@ -633,8 +634,8 @@ class _Publisher:
 class SendOnly(_Publisher):
     """The console's send for a person outside the operators group (RT-6.52 step 10a, ADR-024
     amendment of 2026-12-13): the login service gives them a credential that publishes exactly their
-    own trust subject in the homes of their agents and subscribes to nothing, so there is no reader, no record and no
-    inbox. One key per console session; each send is its own connection: connect with the login's
+    own trust subject in the homes of their agents and subscribes to nothing, so this key has no record and no
+    inbox (a member's reading is a ``PersonReader`` of its own beside it, ADR-035). One key per console session; each send is its own connection: connect with the login's
     access token, publish, flush, close. A core publish has no ack, so as for ``PersonReader.trust_send``
     NATS's refusal is told by the -ERR it reports before the flush returns."""
 

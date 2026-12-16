@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import unittest.mock as mock
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -115,11 +117,11 @@ async def until(cond: Any, timeout: float = 3.0) -> None:
 
 def reader_with(dialer: Dialer, renew: Any, *, renew_sec: float = 60.0,
                 until_wall: float | None = None,
-                on_end: Any = None) -> tuple[PersonReader, View]:
+                on_end: Any = None, member: bool = False) -> tuple[PersonReader, View]:
     view = View("presence")
     r = PersonReader(SETTINGS, auth.Tokens("first-access", "first-refresh"),
                      renew, view, until=until_wall or time.time() + 3600,
-                     on_end=on_end or (lambda: None), renew_sec=renew_sec)
+                     on_end=on_end or (lambda: None), renew_sec=renew_sec, member=member)
     r.dial = lambda access, lost: dialer(r, access, lost)  # type: ignore[method-assign]
     view.reader = r
     return r, view
@@ -1092,3 +1094,35 @@ async def test_a_members_reader_without_its_record_ends_its_reading() -> None:
     assert r.state.startswith("refused: the login service issued no member's reader")
     assert len(dialer.tokens) == 1 and ended == [] and not r.holds_secrets
     assert view.anchor() == "pat~k"
+
+
+async def test_a_member_the_login_service_refuses_ends_her_reading_not_her_session() -> None:
+    """ADR-035 point 6: a member taken out of the bus's member group (or without it at her login)
+    is refused by the login service at each issue; NATS says "authorization violation". Her reader
+    retries for MEMBER_FIRST_SEC, then its reading ends `refused: …`, key and tokens wiped; the
+    session stays, so its Manage page still shows."""
+    dialer = Dialer(*["authz"] * 50)
+    ended: list[bool] = []
+
+    async def renew(refresh: str) -> auth.Tokens:
+        return auth.Tokens("x", "y")
+    r, view = reader_with(dialer, renew, on_end=lambda: ended.append(True), member=True)
+    with mock.patch.object(nats_read, "MEMBER_FIRST_SEC", 0.3), \
+            mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.05):
+        r.start()
+        await until(lambda: not r.running)
+    assert r.state.startswith("refused:")
+    assert view.bus()["state"] == r.state
+    assert not r.holds_secrets and ended == []
+    assert len(dialer.tokens) >= 2
+
+
+def test_the_members_kind_is_the_login_services() -> None:
+    """The kind a member's reader names at its connect is the login service's MemberReadKind
+    (services/auth/internal/callout/person.go): a rename on one side alone would leave every
+    member without her reader, silently, after RECORD_WAIT_SEC."""
+    go = (Path(__file__).resolve().parents[3]
+          / "services/auth/internal/callout/person.go").read_text()
+    kind = re.search(r'\nconst MemberReadKind = "([^"]+)"\n', go)
+    assert kind, "person.go: MemberReadKind not found"
+    assert kind.group(1) == nats_read.MEMBER_READ_KIND
