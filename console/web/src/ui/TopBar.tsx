@@ -23,6 +23,9 @@ export const NAV: readonly View[] = ["agents", "asks", "progress", "homes", "sta
 /** What a person outside the operators group sees: the Manage page alone. */
 const HOMES_ONLY: readonly View[] = ["homes"]
 
+/** What a member who is no operator sees (ADR-035 point 5): her own sphere, no Stats. */
+export const MEMBER_NAV: readonly View[] = NAV.filter((id) => id !== "stats")
+
 /** The top bar (the agreed design, 2026-11-25; #283): the Choirbus logo and
  * wordmark, which leads to the agents list, the four views Agents (the start page),
  * Asks, Progress (#326) and Stats, with the number of open asks and of the warnings
@@ -47,7 +50,7 @@ function useBarHeight() {
   return bar
 }
 
-export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, operator, theme, onToggleTheme, homesOnly = false }: {
+export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, operator, theme, onToggleTheme, homesOnly = false, member = false }: {
   view: View
   setView: (view: View) => void
   openAsks: number
@@ -60,6 +63,8 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
   onToggleTheme: () => void
   /** A person who is not an operator: only Manage, no Asks badge, no flock-stream state. */
   homesOnly?: boolean
+  /** A member's own view (ADR-035): every view but Stats. */
+  member?: boolean
 }) {
   const barHeight = useBarHeight()
   return (
@@ -71,7 +76,7 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
           <span>Choirbus</span>
         </button>
         <nav className="topbar__nav" aria-label="Views">
-          {(homesOnly ? HOMES_ONLY : NAV).map((id) => (
+          {(homesOnly ? HOMES_ONLY : member ? MEMBER_NAV : NAV).map((id) => (
             <button
               key={id}
               type="button"

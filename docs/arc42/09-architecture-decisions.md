@@ -46,7 +46,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418); built in 0.118.0 (#831) | #828 |
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13 (publishing: owner, ask n1:ai-agent-bus-dev:17383); built in part: the chart since 0.120.0, images and OCI chart from the signed tag built from 0.124.0 (#811; first proven by a tag), brake file not mountable, kind smoke test not in CI | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
-| ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 with the console's server, its pages not yet | #927 |
+| ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 | #927 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -12124,8 +12124,8 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
 **Status:** Accepted 2026-12-15 (the owner's go, ask n1:ai-agent-bus-dev:23416, with the
-accepted widening for the ask cards of a shared home); the login service's part and the
-console's server built for 0.125.0, the console's pages not yet.
+accepted widening for the ask cards of a shared home); built for 0.125.0: the login service's
+part, the console's server and its pages.
 Written on the 👑's task (bus post n1:ai-agent-bus-dev:23385) from the owner's wish that people
 who are no operators see more in the console (#927).
 
@@ -12150,7 +12150,11 @@ who are no operators see more in the console (#927).
   asks, prompts, notices and their "Seen", groups and goals; `Fleet.presence_only`;
   `/v1/me`'s `member_view`; `_renew`'s operators group check; tests in `test_everyone.py`,
   `test_person.py`, `test_fleet.py`). Point 6's member group check is the login service's
-  alone (amended there). The pages (point 5's views) follow.
+  alone (amended there).
+- **The console's pages are built for 0.125.0** (point 5's views: `App.roleOf` with `member`,
+  `TopBar.MEMBER_NAV` without Stats, no graph, no per-agent stats, the asks read only through
+  `Unfolded`'s `onThread={null}` around the answer box, no threads in `Detail`;
+  `memberView.test.tsx`), with the operator guide and the site.
 - **Read by an independent Opus subagent** before the owner's question; its two blockers (which
   credential a login gets, the fleet without other owners' presence) and its six other points
   are taken in (points 1, 2, 3, 5, 6 and the threats).

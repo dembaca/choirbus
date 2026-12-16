@@ -21,13 +21,39 @@ const busAge = (at: number | null): string => (at === null ? "n/a" : since(at))
 /** The bus-start time as the detail's facts show it: the bus's start (#367), n/a when not stated. */
 const helloFact = (at: number | null): string => (at === null ? "n/a" : `${clock(at)} · ${busAge(at)} ago`)
 
+/** The drawer's threads: the ask's when no card is open, the HELLO thread and the agent's
+ * open asks' threads. */
+function Threads({ api, card, ask, itsAsks, onFail }: {
+  api: ConsoleApi
+  card: AgentCard | null
+  ask: Ask | null
+  itsAsks: Ask[]
+  onFail: Fail
+}) {
+  return (
+    <>
+      {!card && ask && (
+        <Thread key={ask.threadId} title="Ask thread" api={api} onFail={onFail} threadId={ask.threadId} />
+      )}
+      {card?.helloPostId && (
+        <Thread key={card.helloPostId} title="HELLO thread" api={api}
+          onFail={onFail} threadId={card.helloPostId} />
+      )}
+      {itsAsks.map((a) => (
+        <Thread key={a.id} title={`Ask thread · ${a.need}`} api={api}
+          onFail={onFail} threadId={a.threadId} />
+      ))}
+    </>
+  )
+}
+
 /** An agent's detail, the content of the drawer from the right (#283; ADR-015
  * points 3 and 6): the full card, the task rows it holds, the session's age,
  * the time since its last post, its HELLO thread and the threads of its open
  * asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
  * closes it; the drawer around it handles Esc and the arrow keys (App). */
-export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, onShowAsk }: {
+export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, onShowAsk, threads = true }: {
   api: ConsoleApi
   card: AgentCard | null
   ask: Ask | null
@@ -40,6 +66,8 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
   /** A click on an ask here: the Asks page with that ask unfolded (#669); without
    * it the ask's link loads that address. */
   onShowAsk?: (ask: Pick<Ask, "id" | "by">) => void
+  /** false: no threads here (a member's own view, ADR-035: GET /v1/threads is the operators'). */
+  threads?: boolean
 }) {
   // #199: the agent's name; its id on the bus in the title and the facts
   const named = card ? agentName(card) : ask ? askerName(ask, []) : null
@@ -121,17 +149,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
             </section>
           )}
 
-          {!card && ask && (
-            <Thread key={ask.threadId} title="Ask thread" api={api} onFail={onFail} threadId={ask.threadId} />
-          )}
-          {card?.helloPostId && (
-            <Thread key={card.helloPostId} title="HELLO thread" api={api}
-              onFail={onFail} threadId={card.helloPostId} />
-          )}
-          {itsAsks.map((a) => (
-            <Thread key={a.id} title={`Ask thread · ${a.need}`} api={api}
-              onFail={onFail} threadId={a.threadId} />
-          ))}
+          {threads && <Threads api={api} card={card} ask={ask} itsAsks={itsAsks} onFail={onFail} />}
         </div>
 
         <aside className="detail__side">
