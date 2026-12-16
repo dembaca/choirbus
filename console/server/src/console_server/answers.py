@@ -19,6 +19,7 @@ publishes, the app wires the route.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import time
@@ -48,10 +49,6 @@ CONFIRM_WAIT_SEC = 5.0        # how long the route waits for the ask record to s
 ANSWER_RELEASE = (0, 111, 0)
 # The first release whose MCP server takes a console answer over the v2 hash of a full card (#667).
 FULL_CARD_RELEASE = (0, 113, 0)
-# The first release whose MCP server takes a console answer with a `proof` (RT-6.56): an older one
-# drops such a body as not format v1, so even a plain yes would be lost; a classed ask (card v3)
-# comes from it or a later one only.
-PROOF_RELEASE = (0, 125, 0)
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _CARD_HASH = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"ask", "choice", "card"}
@@ -75,6 +72,13 @@ class Request:
     choice: str    # one of ANSWER_CHOICES
     card: str      # the SHA-256 the browser showed
     proof: str = ""   # base64url of a signed approval's envelope (RT-6.56), "" for none
+
+    @property
+    def signed(self) -> str:
+        """What tells this answer's proof apart in the bounds: "" for none, else a digest of it, so a
+        new signed approval (the host dropped the first one, or the first try went unsigned) is a new
+        answer, not a repeat of the first try's result (the read of #1115)."""
+        return hashlib.sha256(self.proof.encode("ascii")).hexdigest()[:32] if self.proof else ""
 
 
 def decode_request(raw: bytes) -> Request:
@@ -166,13 +170,6 @@ def card_sha256(ask: natsbus.OpenAsk, whole: natsbus.OpenAsk | None) -> str:
     return natsbus.ask_card_sha256_v3(whole) if whole.cls else natsbus.ask_card_sha256_v2(whole)
 
 
-def release_proofs(version: str) -> bool:
-    """Whether an agent's stated release takes a console answer with a `proof` (PROOF_RELEASE or
-    later); False for none or an unreadable one."""
-    m = _VERSION.fullmatch(version or "")
-    return m is not None and tuple(int(x) for x in m.groups()) >= PROOF_RELEASE
-
-
 def display_name(display: str, username: str) -> str:
     """The body's ``name``: the person's display name as one line the MCP server's decoder
     takes, else the username, else "operator". Display only: no agent trusts it."""
@@ -232,17 +229,19 @@ class Bounds:
     """The answers' bounds, per person (the token's ``sub``, over all of a person's logins):
     PER_MINUTE published in RATE_WINDOW_SEC, one per ask in PER_ASK_SEC, and a repeat (the
     same person, ask and choice) within REPEAT_SEC answered with the first result, its
-    publish not made again; a repeat while the first still waits shares its result."""
+    publish not made again; a repeat while the first still waits shares its result. An answer with
+    a proof counts as its own (Request.signed) for the repeat and the one-per-ask bound: the person
+    may sign again after the host dropped a signed approval, within the per-minute bound."""
 
     def __init__(self) -> None:
         self._times: dict[str, deque[float]] = {}
-        self._per_ask: dict[tuple[str, str], float] = {}
-        self._repeats: dict[tuple[str, str, str], tuple[float, asyncio.Future[Result]]] = {}
+        self._per_ask: dict[tuple[str, str, str], float] = {}
+        self._repeats: dict[tuple[str, str, str, str], tuple[float, asyncio.Future[Result]]] = {}
 
     def repeat(self, who: str, req: Request, now: float | None = None
                ) -> asyncio.Future[Result] | None:
         at = time.monotonic() if now is None else now
-        held = self._repeats.get((who, req.ask, req.choice))
+        held = self._repeats.get((who, req.ask, req.choice, req.signed))
         if held is None or at - held[0] > REPEAT_SEC or held[1].cancelled():
             return None   # a first try that was cancelled (its client went) is no result
         return held[1]
@@ -258,21 +257,21 @@ class Bounds:
         seen = self._times.setdefault(who, deque())
         while seen and at - seen[0] > RATE_WINDOW_SEC:
             seen.popleft()
-        last = self._per_ask.get((who, req.ask))
+        last = self._per_ask.get((who, req.ask, req.signed))
         if len(seen) >= PER_MINUTE or (last is not None and at - last < PER_ASK_SEC):
             return None
         seen.append(at)
-        self._per_ask[(who, req.ask)] = at
+        self._per_ask[(who, req.ask, req.signed)] = at
         if len(self._repeats) >= REPEATS_MAX:
             self._sweep(at)
         future: asyncio.Future[Result] = asyncio.get_running_loop().create_future()
-        self._repeats[(who, req.ask, req.choice)] = (at, future)
+        self._repeats[(who, req.ask, req.choice, req.signed)] = (at, future)
         return future
 
     def forget(self, who: str, req: Request) -> None:
         """A reservation whose answer was not sent (refused before the publish): the next try
         is no repeat of it. Its rate slot stays taken."""
-        self._repeats.pop((who, req.ask, req.choice), None)
+        self._repeats.pop((who, req.ask, req.choice, req.signed), None)
 
     def _sweep(self, at: float) -> None:
         for key, (when, _f) in list(self._repeats.items()):
