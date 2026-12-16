@@ -220,8 +220,9 @@ func (v *Verifier) inApproverGroup(claims jwt.MapClaims) bool {
 // (that holds only for full-path claims: a short-name mapper writes a
 // subgroup as its bare name, so there any group named X counts), and nothing
 // else loosens: no case folding, no trimming, no prefix match, an
-// empty string never matches. The operator group compares exactly (package
-// callout, CB_AUTH_OPERATOR_GROUP).
+// empty string never matches. The operator group compares the same way (package
+// callout, CB_AUTH_OPERATOR_GROUP, through InGroup). tests/vectors/groups.json holds
+// the cases the console's twin (console_server.config.in_group) shares.
 func sameApproverGroup(claim, want string) bool {
 	return claim != "" && want != "" && topLevelGroup(claim) == topLevelGroup(want)
 }

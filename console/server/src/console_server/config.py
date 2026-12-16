@@ -417,6 +417,45 @@ def _listed(value: str) -> tuple[str, ...]:
     return tuple(p.strip() for p in value.split(",") if p.strip())
 
 
+def _top_level(group: str) -> str:
+    """A top-level group's short name for "/X"; any other string stays as it is."""
+    rest = group[1:] if group.startswith("/") else None
+    return rest if rest and "/" not in rest else group
+
+
+def in_group(groups: tuple[str, ...] | list[str], group: str) -> bool:
+    """Whether the token's group claim holds ``group``, as the login service's
+    token.InGroup says it: a top-level group with or without its leading "/"
+    (the group mapper's full path on or off, or a client role mapped from an
+    LDAP group), a subgroup only by its full path. Exact otherwise: no case
+    folding, no trimming; an empty group matches nothing. The shared cases are
+    tests/vectors/groups.json."""
+    want = _top_level(group)
+    return bool(group) and any(g and _top_level(g) == want for g in groups)
+
+
+def check_group(name: str) -> str | None:
+    """Why a configured group can never match a claim (the login service's
+    token.CheckGroup): "/" alone, a trailing "/", or any white space. None when
+    it can; an empty name is each setting's own matter."""
+    if name == "/" or name.endswith("/"):
+        return f"group {name!r}: it must not be \"/\" or end in \"/\""
+    if any(c.isspace() for c in name):
+        return f"group {name!r}: it must not hold white space"
+    return None
+
+
+def _check_operator_group(s: Settings) -> None:
+    if not s.login_off and not s.operator_group:
+        # fail closed (the reviews' blocker): every person may log in for their
+        # own homes, and today's views would otherwise have no group to stay with
+        raise ConfigError("CB_CONSOLE_OPERATOR_GROUP is required: only its"
+                          " members see the bus's views")
+    why = check_group(s.operator_group) if s.operator_group else None
+    if why:
+        raise ConfigError(f"CB_CONSOLE_OPERATOR_GROUP: {why}")
+
+
 def _required(given: Callable[[str], str], name: str) -> str:
     value = given(name)
     if not value:
@@ -428,11 +467,7 @@ def _check(s: Settings) -> None:
     if not s.login_off and (not s.issuer or not s.client_id):
         raise ConfigError("CB_CONSOLE_ISSUER and CB_CONSOLE_CLIENT_ID are required"
                           " (or CB_CONSOLE_LOGIN_OFF=1 for tests)")
-    if not s.login_off and not s.operator_group:
-        # fail closed (the reviews' blocker): every person may log in for their
-        # own homes, and today's views would otherwise have no group to stay with
-        raise ConfigError("CB_CONSOLE_OPERATOR_GROUP is required: only its"
-                          " members see the bus's views")
+    _check_operator_group(s)
     _check_directory(s)
     if s.login_off and s.listen_host not in ("127.0.0.1", "::1", "localhost"):
         raise ConfigError("CB_CONSOLE_LOGIN_OFF=1 refuses a non-loopback"

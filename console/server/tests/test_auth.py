@@ -262,10 +262,10 @@ def test_sessions_hash_the_token_in_memory() -> None:
     assert sessions.get(value) is None
 
 
-async def test_the_group_match_is_exact_and_the_full_path_works() -> None:
-    """The match is the Go verifier's: exact against the configured name.
-    A realm whose group mapper writes the full path names "/operators" in
-    the config; a bare "operators" is then not a match, and vice versa."""
+async def test_the_group_matches_with_or_without_the_slash() -> None:
+    """The match is the login service's (token.InGroup): a top-level group
+    with or without its leading "/" on either side, a subgroup only by its
+    full path (tests/vectors/groups.json holds the shared cases)."""
     private, jwk = keypair()
     keyring = Keyring()
     keyring._keys = {jwk["kid"]: jwk}
@@ -277,7 +277,20 @@ async def test_the_group_match_is_exact_and_the_full_path_works() -> None:
                                  token(private, groups=("/operators",)))
     assert operator.username == "dion" and operator.operator
     bare = await auth.verify(full, ENDPOINTS, keyring, token(private, groups=("operators",)))
-    assert not bare.operator
+    assert bare.operator
+    short = config.Settings(public_url="https://console.example",
+                            issuer="https://kc/realms/x", client_id="console",
+                            operator_group="operators")
+    for groups, want in ((("/operators",), True), (("operators",), True),
+                         (("/x/operators",), False), (("Operators",), False)):
+        person = await auth.verify(short, ENDPOINTS, keyring, token(private, groups=groups))
+        assert person.operator is want, groups
+    sub = config.Settings(public_url="https://console.example",
+                          issuer="https://kc/realms/x", client_id="console",
+                          operator_group="/x/operators")
+    for groups, want in ((("/x/operators",), True), (("operators",), False)):
+        person = await auth.verify(sub, ENDPOINTS, keyring, token(private, groups=groups))
+        assert person.operator is want, groups
 
 
 async def test_an_empty_group_makes_nobody_an_operator() -> None:

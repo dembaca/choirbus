@@ -596,8 +596,9 @@ func TestTheConsolesConfigurationIsChecked(t *testing.T) {
 	}
 	for name, con := range map[string]Console{
 		"no operators' group":     {ClientID: "c", PersonPrefix: "person-"},
-		"a group without a path":  {ClientID: "c", OperatorGroup: "g", PersonPrefix: "person-"},
 		"only the root":           {ClientID: "c", OperatorGroup: "/", PersonPrefix: "person-"},
+		"a trailing slash":        {ClientID: "c", OperatorGroup: "ops/", PersonPrefix: "person-"},
+		"white space":             {ClientID: "c", OperatorGroup: "a b", PersonPrefix: "person-"},
 		"prefix = name prefix":    {ClientID: "c", OperatorGroup: "/g", PersonPrefix: "agent-"},
 		"prefix starts the other": {ClientID: "c", OperatorGroup: "/g", PersonPrefix: "a-"},
 		"other starts the prefix": {ClientID: "c", OperatorGroup: "/g", PersonPrefix: "agent-p-"},
@@ -621,6 +622,32 @@ func TestTheConsolesConfigurationIsChecked(t *testing.T) {
 	c.Console = Console{ClientID: "c", OperatorGroup: "/g", PersonPrefix: "person-"}.withDefaults()
 	if err := c.check(); err != nil || c.Console.MaxLogins != DefaultMaxLogins {
 		t.Fatal(err)
+	}
+	// a short name, as a client role mapped from an LDAP group writes it, and a subgroup's path
+	for _, g := range []string{"ops", "DGI-app-choirbus-operator", "/a/b"} {
+		c.Console = Console{ClientID: "c", OperatorGroup: g, PersonPrefix: "person-"}.withDefaults()
+		if err := c.check(); err != nil {
+			t.Errorf("operators' group %q refused: %v", g, err)
+		}
+	}
+}
+
+// The operator group compares as the member group does (token.InGroup): a top-level group
+// with or without its "/" on either side, a subgroup only by its full path.
+func TestTheOperatorGroupMatchesWithOrWithoutTheSlash(t *testing.T) {
+	for _, tc := range []struct {
+		group, claim string
+		want         bool
+	}{
+		{"ops", "ops", true}, {"ops", "/ops", true}, {"/ops", "ops", true}, {"/ops", "/ops", true},
+		{"/a/b", "/a/b", true}, {"/a/b", "b", false}, {"/a/b", "/b", false},
+		{"ops", "/x/ops", false}, {"ops", "Ops", false},
+	} {
+		s := &Service{cfg: Config{MemberGroup: "bus", Console: Console{OperatorGroup: tc.group}}}
+		err := s.personAllowed(token.Identity{Groups: []string{"bus", tc.claim}})
+		if (err == nil) != tc.want || (!tc.want && !errors.Is(err, ErrNotOperator)) {
+			t.Errorf("operators' group %q, claim %q: %v", tc.group, tc.claim, err)
+		}
 	}
 }
 
