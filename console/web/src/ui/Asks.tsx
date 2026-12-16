@@ -14,9 +14,9 @@ import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
 import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./AskSign"
+import "./Asks.css"
 
 export type { Sign } from "./AskSign"
-import "./Asks.css"
 
 /** An ask's group (#800), as the Progress page's (Home / Repo / Owner / None): (key, label). */
 export function askGroup(ask: Pick<Ask, "home" | "repo" | "owner">, by: GoalBy): [string, string] {
@@ -643,9 +643,9 @@ export function holdKeyRepeat(e: { repeat: boolean; preventDefault: () => void }
 }
 
 /** RT-6.56: a classed ask's yes is signed first; nothing is sent without its gesture. */
-async function signFirst(sign: Sign | null, choice: AnswerChoice, card: string): Promise<{ proof: string | null } | Outcome> {
+async function signFirst(sign: Sign | null, choice: AnswerChoice, card: string): Promise<{ kind: "signed"; proof: string | null } | Outcome> {
   try {
-    return { proof: sign ? await sign(choice, card) : null }
+    return { kind: "signed", proof: sign ? await sign(choice, card) : null }
   } catch (err) {
     return { kind: "refused", login: null,
              text: `Not sent: the answer was not signed (${err instanceof Error ? err.message : String(err)}).` }
@@ -663,7 +663,7 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
   const choice = choiceOf(answers, at)
   const shown = card ? { ...ask, cardSha256: card } : ask
   const signed = await signFirst(sign, choice, shown.cardSha256 ?? "")
-  if ("kind" in signed) return signed
+  if (signed.kind !== "signed") return signed
   const { proof } = signed
   try {
     return { kind: await api.answerAsk(shown, choice, proof) }
