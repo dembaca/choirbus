@@ -44,7 +44,7 @@ export function useSigner(api: ConsoleApi, operator: Operator | null, asks: read
         const { rp, keys } = await read()
         if (!rp) throw new Error("no passkey is listed for you: add one on the page \"Your keys\"")
         const signing: Signing = { anchor, rp, keys: keys.map((k) => k.credential_id), store, homes: homesRef.current }
-        return await proofFor(ask, choice, card, signing, hostKey)
+        return await proofFor({ ask, choice, card }, signing, hostKey)
       },
     }
   }, [api, anchor, store])
@@ -64,18 +64,55 @@ export function useAskSigning(ask: Ask): { sign: Signer | null; hostKey: string 
     return () => { gone = true }
   }, [host, sign])
   const slot = HOST_KEY + (sign?.anchor ?? "")
-  const remembered = typeof localStorage === "undefined" ? null : localStorage.getItem(slot)
-  const list = keys
-  const fallback = list.find((k) => k.credential_id === remembered)?.credential_id ?? list[0]?.credential_id ?? null
-  const hostKey = host ? chosen ?? fallback : null
-  const pick = host && list.length > 1 ? {
-    keys: list, value: hostKey ?? "",
+  const hostKey = host ? chosen ?? fallbackKey(keys, readRemembered(slot)) : null
+  const pick = host && keys.length > 1 ? {
+    keys, value: hostKey ?? "",
     onPick: (cred: string) => {
       setChosen(cred)
-      try { localStorage.setItem(slot, cred) } catch { /* private mode: not kept */ }
+      rememberKey(slot, cred)
     },
   } : null
   return { sign, hostKey, pick }
+}
+
+/** The passkey this browser signed a host approval with before (null: none, or no storage). */
+function readRemembered(slot: string): string | null {
+  return typeof localStorage === "undefined" ? null : localStorage.getItem(slot)
+}
+
+function rememberKey(slot: string, cred: string): void {
+  try { localStorage.setItem(slot, cred) } catch { /* private mode: not kept */ }
+}
+
+/** The remembered key while it is listed, else the first listed. */
+function fallbackKey(list: readonly PersonKey[], remembered: string | null): string | null {
+  return list.find((k) => k.credential_id === remembered)?.credential_id ?? list[0]?.credential_id ?? null
+}
+
+/** What the answer box signs with (RT-6.56): null for an ask without a class (a plain answer, no gesture;
+ * a host before 0.125.0), else the signer's proof, or a refusal while the login's anchor is not known. */
+export type Sign = (choice: AnswerChoice, card: string) => Promise<string | null>
+
+export function useAnswerSign(ask: Ask): { sign: Sign | null; pick: Picker | null } {
+  const signing = useAskSigning(ask)
+  const signer = signing.sign
+  const sign: Sign | null = !ask.typed ? null
+    : signer ? (choice, shownCard) => signer.proof(ask, choice, shownCard, signing.hostKey)
+      : async (choice) => {
+        if (needsProof(ask, choice)) throw new Error("your login's anchor is not known yet")
+        return null
+      }
+  return { sign, pick: signing.pick }
+}
+
+/** What the answer box says before its buttons: the hint, what a yes signs, the passkey choice. */
+export function AskSigns({ ask, pick }: { ask: Ask; pick: Picker | null }) {
+  const hint = signHint(ask)
+  return (<>
+    {hint && <p className="ask__signs">{hint}</p>}
+    <SignedWhat ask={ask} />
+    {pick && <HostKeyPick pick={pick} />}
+  </>)
 }
 
 export interface Picker { keys: PersonKey[]; value: string; onPick: (cred: string) => void }

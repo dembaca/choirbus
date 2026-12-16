@@ -34,14 +34,14 @@ describe("RT-6.56 the page signs a classed ask's yes (ADR-022 point 2)", () => {
   it("an ask without a class, an approach ask and a refusal take no proof and no gesture", async () => {
     for (const [a, choice] of [[ask(), "go"], [ask("approach"), "go"], [ask("effect"), "no"], [ask("host"), "no"]] as const) {
       expect(needsProof(a, choice)).toBe(false)
-      expect(await proofFor(a, choice, "a".repeat(64), signing())).toBeNull()
+      expect(await proofFor({ ask: a, choice, card: "a".repeat(64) }, signing())).toBeNull()
     }
     expect(sign).not.toHaveBeenCalled()
   })
 
   it("an effect yes: one gesture makes the session key's certificate, the next yes in a home it names is a click", async () => {
     const store = memory()
-    const first = await proofFor(ask("effect"), "go", "b".repeat(64), signing(store))
+    const first = await proofFor({ ask: ask("effect"), choice: "go", card: "b".repeat(64) }, signing(store))
     expect(sign).toHaveBeenCalledTimes(1)
     expect(vi.mocked(sign).mock.calls[0]?.[1]).toEqual(["K1", "K2"])   // any listed key certifies
     expect(Object.keys(envelope(first ?? "").proofs).sort()).toEqual(["certificate", "session_signature"])
@@ -49,21 +49,21 @@ describe("RT-6.56 the page signs a classed ask's yes (ADR-022 point 2)", () => {
       card: "b".repeat(64), class: "effect", action: "merge", object: "o/r#118", scope: "PR 118", answer: "go", signer: "dion",
       key: store.map.get("dion")?.id, iat: NOW, exp: NOW + 600 })
     expect(store.map.get("dion")?.homes).toEqual(["dev", "ops"])
-    await proofFor({ ...ask("effect"), home: "ops" } as Ask, "go", "c".repeat(64), signing(store))
+    await proofFor({ ask: { ...ask("effect"), home: "ops" } as Ask, choice: "go", card: "c".repeat(64) }, signing(store))
     expect(sign).toHaveBeenCalledTimes(1)                               // no second gesture
-    await proofFor({ ...ask("effect"), home: "lab" } as Ask, "go", "c".repeat(64), signing(store))
+    await proofFor({ ask: { ...ask("effect"), home: "lab" } as Ask, choice: "go", card: "c".repeat(64) }, signing(store))
     expect(sign).toHaveBeenCalledTimes(2)                               // a home the certificate does not name
   })
 
   it("a host yes: the chosen passkey signs this one approval, and names itself as the key", async () => {
-    const proof = await proofFor(ask("host"), "go", "d".repeat(64), signing(), "K2")
+    const proof = await proofFor({ ask: ask("host"), choice: "go", card: "d".repeat(64) }, signing(), "K2")
     expect(vi.mocked(sign).mock.calls[0]?.[1]).toBe("K2")
     expect(Object.keys(envelope(proof ?? "").proofs)).toEqual(["assertion"])
     expect(object(proof ?? "")).toMatchObject({ class: "host", key: "K2", answer: "go" })
   })
 
   it("no listed passkey: nothing is signed and nothing sent", async () => {
-    await expect(proofFor(ask("effect"), "go", "a".repeat(64), signing(memory(), []))).rejects.toThrow(/Your keys/)
+    await expect(proofFor({ ask: ask("effect"), choice: "go", card: "a".repeat(64) }, signing(memory(), []))).rejects.toThrow(/Your keys/)
     expect(sign).not.toHaveBeenCalled()
   })
 
@@ -75,7 +75,7 @@ describe("RT-6.56 the page signs a classed ask's yes (ADR-022 point 2)", () => {
   it("of other alternatives than go and no-go, the second is signed too: only the host's plain refusal is not", async () => {
     const alt = { ...ask("effect"), answers: ["merge", "rebase"] } as Ask
     expect(needsProof(alt, "no")).toBe(true)
-    expect(await proofFor(alt, "no", "a".repeat(64), signing())).not.toBeNull()
+    expect(await proofFor({ ask: alt, choice: "no", card: "a".repeat(64) }, signing())).not.toBeNull()
     expect(needsProof({ ...ask("effect"), answers: [] } as Ask, "no")).toBe(false)
     expect(needsProof({ ...ask("effect"), answers: ["Go", "No-Go"] } as Ask, "no")).toBe(false)
   })
@@ -83,7 +83,7 @@ describe("RT-6.56 the page signs a classed ask's yes (ADR-022 point 2)", () => {
   it("what the page shows beside the buttons is what the approval signs (ADR-022: shown is signed)", async () => {
     for (const cls of ["effect", "host"] as const) {
       const a = ask(cls)
-      const proof = await proofFor(a, "go", "e".repeat(64), signing(), "K1")
+      const proof = await proofFor({ ask: a, choice: "go", card: "e".repeat(64) }, signing(), "K1")
       const signed = object(proof ?? "")
       for (const [k, v] of signedFields(a)) expect(signed[k]).toBe(v)
       const built = approvalObject({ ask: a.id, agent: a.typed?.agent ?? "", card: "e".repeat(64), class: cls,
@@ -97,10 +97,10 @@ describe("RT-6.56 the page signs a classed ask's yes (ADR-022 point 2)", () => {
 
   it("a certificate made while a key was listed is made anew once that key is removed", async () => {
     const store = memory()
-    await proofFor(ask("effect"), "go", "a".repeat(64), signing(store, ["K1", "K2"]))
-    await proofFor(ask("effect"), "go", "a".repeat(64), signing(store, ["K1", "K2", "K3"]))
+    await proofFor({ ask: ask("effect"), choice: "go", card: "a".repeat(64) }, signing(store, ["K1", "K2"]))
+    await proofFor({ ask: ask("effect"), choice: "go", card: "a".repeat(64) }, signing(store, ["K1", "K2", "K3"]))
     expect(sign).toHaveBeenCalledTimes(1)                     // a key added: the certificate holds
-    await proofFor(ask("effect"), "go", "a".repeat(64), signing(store, ["K2"]))
+    await proofFor({ ask: ask("effect"), choice: "go", card: "a".repeat(64) }, signing(store, ["K2"]))
     expect(sign).toHaveBeenCalledTimes(2)                     // K1 removed: a new gesture
   })
 })

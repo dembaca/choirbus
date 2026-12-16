@@ -13,8 +13,9 @@ import { Markdown } from "./markdown"
 import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
-import { needsProof } from "../trust/approve"
-import { HostKeyPick, SignedWhat, SignerContext, signHint, useAskSigning, useSigner } from "./AskSign"
+import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./AskSign"
+
+export type { Sign } from "./AskSign"
 import "./Asks.css"
 
 /** An ask's group (#800), as the Progress page's (Home / Repo / Owner / None): (key, label). */
@@ -641,6 +642,16 @@ export function holdKeyRepeat(e: { repeat: boolean; preventDefault: () => void }
   if (e.repeat) e.preventDefault()
 }
 
+/** RT-6.56: a classed ask's yes is signed first; nothing is sent without its gesture. */
+async function signFirst(sign: Sign | null, choice: AnswerChoice, card: string): Promise<{ proof: string | null } | Outcome> {
+  try {
+    return { proof: sign ? await sign(choice, card) : null }
+  } catch (err) {
+    return { kind: "refused", login: null,
+             text: `Not sent: the answer was not signed (${err instanceof Error ? err.message : String(err)}).` }
+  }
+}
+
 /** Send the answer at position `at` (the choice by position, and the card hash the pick was
  * made on, else the one the server gave), and say what came of it. A refusal names its reason; a stale login carries the
  * link to log in again; a 401 means the session ended (the page goes to the login); a
@@ -651,14 +662,9 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
                                  sign: Sign | null = null): Promise<Outcome> {
   const choice = choiceOf(answers, at)
   const shown = card ? { ...ask, cardSha256: card } : ask
-  let proof: string | null = null
-  try {
-    // RT-6.56: a classed ask's yes is signed here first; nothing is sent without its gesture
-    proof = sign ? await sign(choice, shown.cardSha256 ?? "") : null
-  } catch (err) {
-    return { kind: "refused", login: null,
-             text: `Not sent: the answer was not signed (${err instanceof Error ? err.message : String(err)}).` }
-  }
+  const signed = await signFirst(sign, choice, shown.cardSha256 ?? "")
+  if ("kind" in signed) return signed
+  const { proof } = signed
   try {
     return { kind: await api.answerAsk(shown, choice, proof) }
   } catch (err) {
@@ -679,9 +685,6 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
              text: "The answer may not have been sent: try again (the same answer within a minute is not sent twice)." }
   }
 }
-
-/** Signs a choice for the answer box (RT-6.56): the proof, or null when none is needed. */
-export type Sign = (choice: AnswerChoice, card: string) => Promise<string | null>
 
 /** The answer buttons that send (RT-6.43 step 14): a click picks an answer, a second
  * step sends it, so a stray click approves nothing. What went out, and what the server
@@ -706,14 +709,7 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   const card = ask.cardSha256 ?? ""
   const offer = useFollowOffer(ask, answers)
   const [andFollow, setAndFollow] = useState(false)
-  const signing = useAskSigning(ask)
-  const signer = signing.sign
-  const sign: Sign | null = !ask.typed ? null   // no class: a plain answer, no gesture (a host before 0.125.0)
-    : signer ? (choice, shownCard) => signer.proof(ask, choice, shownCard, signing.hostKey)
-      : async (choice) => {
-        if (needsProof(ask, choice)) throw new Error("your login's anchor is not known yet")
-        return null
-      }
+  const { sign, pick } = useAnswerSign(ask)
   useEffect(() => { dispatch({ type: "card", card }) }, [card])
   useEffect(() => {
     if (state.picked !== null) sendButton.current?.focus()
@@ -730,11 +726,8 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
     // RT-6.54 step 9: the yes is out (or taken); the follow is the form's own act, with the passkey
     if (andFollow && offer && (outcome.kind === "confirmed" || outcome.kind === "sent")) offer.go()
   }
-  const hint = signHint(ask)
   return (<>
-    {hint && <p className="ask__signs">{hint}</p>}
-    <SignedWhat ask={ask} />
-    {signing.pick && <HostKeyPick pick={signing.pick} />}
+    <AskSigns ask={ask} pick={pick} />
     <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton} status={status} who={who}
       follow={offer ? { offer, picked: andFollow } : undefined}
       onPick={(at, follow = false) => { last.current = at; setAndFollow(follow); dispatch({ type: "pick", at, card }) }}

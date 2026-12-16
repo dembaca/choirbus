@@ -265,6 +265,11 @@ async function keysAnswer(res: Response): Promise<KeysView> {
     typeof body?.rule === "string" ? body.rule : "")
 }
 
+/** The answer's JSON body: a signed approval (RT-6.56) only where the page made one: a classed ask's yes. */
+function answerBody(ask: Ask, choice: AnswerChoice, proof: string | null): Record<string, string> {
+  return { ask: ask.id, choice, card: ask.cardSha256 ?? "", ...(proof ? { proof } : {}) }
+}
+
 export function httpApi(base: string): ConsoleApi {
   const strip = base.endsWith("/") ? base.slice(0, -1) : base
   const keysAct = async (body: Record<string, string>): Promise<KeysView> =>
@@ -347,8 +352,7 @@ export function httpApi(base: string): ConsoleApi {
       const res = await call(`${strip}${path}`, {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        // a signed approval (RT-6.56) only where the page made one: a classed ask's yes
-        body: JSON.stringify({ ask: ask.id, choice, card: ask.cardSha256 ?? "", ...(proof ? { proof } : {}) }),
+        body: JSON.stringify(answerBody(ask, choice, proof)),
       })
       const body = await res.json().catch(() => ({})) as { state?: unknown; login?: unknown }
       if (res.status === 200 || res.status === 202) {

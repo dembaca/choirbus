@@ -27,10 +27,13 @@ export async function makeSessionKey(): Promise<{ pair: CryptoKeyPair; spki: Byt
 
 export type CertificateIn = { anchor: string; signerCred: string | readonly string[]; spki: Bytes; homes: string[]; rp: string; now: number }
 
+const validHomes = (homes: readonly string[]): boolean =>
+  homes.length > 0 && homes.length <= HOMES_MAX && new Set(homes).size === homes.length
+
 /** The session key's certificate (`kind: "session-key"`) signed by the person's passkey: one gesture. Only class
  * `effect`, never `host`; the homes it may approve in (at most 16). */
 export async function certificateEnvelope(i: CertificateIn): Promise<Bytes> {
-  if (i.homes.length === 0 || i.homes.length > HOMES_MAX || new Set(i.homes).size !== i.homes.length) {
+  if (!validHomes(i.homes)) {
     throw new SignedObjectError("homes", "a session key names one to 16 different homes")
   }
   const obj: Record<string, Json> = {
