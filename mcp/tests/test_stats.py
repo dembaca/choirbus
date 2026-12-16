@@ -71,7 +71,9 @@ def test_tool_results_and_posts_are_counted():
 # + 250 (RT-6.54, ADR-030 part D): the instructions' clause that an event marked followed is a task by
 # the human's signed follow, never an approval (80); wait_for_events names followed and followed_by,
 # bus_info its `follow` field (14,124 measured with push, trusted humans and a NATS home).
-STATIC_BOUND = 14_150
+# + 450 (RT-6.11 step 1, ADR-021, #1108): ask_human's `ask_class`, `action`, `object` and `scope` and
+# their docstring paragraph (14,363 measured, with push, trusted humans and a NATS home).
+STATIC_BOUND = 14_600
 
 
 def static_text_in(env_overrides: dict[str, str]) -> int:

@@ -336,6 +336,14 @@ most 1024 bytes, exactly these six keys:
 | `card` | SHA-256 of the ask's card as the console showed it, 64 lower-case hex characters (below) |
 | `name` | The person's display name for people reading along, one line of 1 to 64 characters without control or direction characters. Display only: the MCP server checks its form and drops it; it is never stored, shown to the agent or trusted, and a name of another person changes nothing |
 
+Since 0.125.0 the body may carry a seventh key, `proof`, the base64url (no padding) of a
+signed approval's envelope (`effect` and `host` asks on a host that pins keys; the
+format and the check are [arc42 §6.56](arc42/06-runtime-view.md#656-a-signed-approval-over-the-bus)),
+and then the body is at most 8192 bytes; `v` stays `1`, and a host before 0.125.0 refuses such a body.
+For an ask of a class (`class`, `action`, `object`, `scope`, [§6.11 step 9](arc42/06-runtime-view.md#611-asking-a-human))
+the ask card is **v3**, v2's ten keys with `v: 3` and those four, and `card` is its hash
+(`tests/vectors/ask-card-v3.json`).
+
 A decoder refuses an unknown key (an author or anchor field among them), a missing or
 duplicate one, a wrong type and a longer body; a dropped answer is logged with its
 reason and home alone, once a minute per reason and home.

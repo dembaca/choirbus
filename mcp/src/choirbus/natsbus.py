@@ -1090,6 +1090,12 @@ class OpenAsk:
     # only then is there a full card to publish and a v2 hash to take. Never in a record.
     full: bool = True
     cut: bool = False
+    # ADR-021, #1108 (RT-6.11): the class and typed action the asking server set; "" for an ask
+    # of a server before 0.125.0 (unclassed: its card stays v2). Never in the ask record.
+    cls: str = ""
+    action: str = ""
+    object: str = ""
+    scope: str = ""
 
 
 @dataclass(frozen=True)
@@ -1227,6 +1233,38 @@ def ask_card_v2(a: OpenAsk) -> dict[str, Any]:
             "where": card_text(a.where, _UNBOUNDED) or "", "answers": list(answers)}
 
 
+def ask_card_v3(a: OpenAsk) -> dict[str, Any]:
+    """The card of a classed ask (ADR-021 point 3, ADR-022 point 3; #1108): ask_card_v2's ten keys
+    with `v` 3 and four more: `class`, `action` (a word of the class's list, "" for `approach`),
+    `object` and `scope` (one line each, at most askclass.TEXT_MAX characters, normalised as
+    `where`). The class stands here once; a console reads it from nowhere else. A NatsBusError for
+    a class or an action that is none of ADR-021's, so no card is made for it."""
+    from . import askclass
+
+    try:
+        askclass.check(a.cls, a.action)
+    except askclass.ClassError as exc:
+        raise NatsBusError(f"an ask's class: {exc}") from None
+    card = ask_card_v2(a)
+    card["v"] = 3
+    card.update({"class": a.cls, "action": a.action,
+                 "object": card_text(a.object, askclass.TEXT_MAX) or "",
+                 "scope": card_text(a.scope, askclass.TEXT_MAX) or ""})
+    return card
+
+
+def ask_card_bytes_v3(a: OpenAsk) -> bytes:
+    """The canonical bytes of a classed ask's card (ask_card_v3), as ask_card_bytes_v2's."""
+    return json.dumps(ask_card_v3(a), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      allow_nan=False).encode("utf-8")
+
+
+def ask_card_sha256_v3(a: OpenAsk) -> str:
+    """The hash a signed approval carries in `card` (ADR-022 point 3): SHA-256 of ask_card_bytes_v3,
+    64 lower-case hex characters."""
+    return hashlib.sha256(ask_card_bytes_v3(a)).hexdigest()
+
+
 def card_whole(a: OpenAsk) -> bool:
     """Whether an ask's full card holds its whole wording (#667 part 2's reread): written by a
     release that keeps it (OpenAsk.full), and every answer kept whole by the record's rule (an
@@ -1261,7 +1299,7 @@ def ask_card_text_len(a: OpenAsk) -> int:
 def encode_ask_card(a: OpenAsk) -> bytes:
     """The body an asking session publishes on `<askcards>.<home>.<agent>.<seq>` (#667 part 2):
     ask_card_bytes_v2. A NatsBusError when it is longer than ASK_CARD_MAX_BYTES."""
-    body = ask_card_bytes_v2(a)
+    body = ask_card_bytes_v3(a) if a.cls else ask_card_bytes_v2(a)  # a classed ask has the card v3
     if len(body) > ASK_CARD_MAX_BYTES:
         raise NatsBusError(f"an ask's card is {len(body)} bytes, over {ASK_CARD_MAX_BYTES}")
     return body
@@ -1562,11 +1600,13 @@ def decode_person(data: bytes) -> PersonMessage:
 # the author, never the body. The body names the ask by its stream sequence and binds the answer
 # to the ask's id and wording by the hash of its card (ask_card_sha256). Strict as a person's
 # body: format v1 with exactly its fields, no unknown or duplicate key.
-ANSWER_MAX = 1024  # bytes of a console answer's body: the person's payload limit (callout.MaxAnswer)
+ANSWER_MAX = 1024  # bytes of a console answer's body without a proof: the person's payload limit (callout.MaxAnswer)
+ANSWER_PROOF_MAX = 8 * 1024  # with a `proof` (a signed approval's envelope, ADR-022 point 4): the raised limit
 ANSWER_CHOICES = ("go", "no", "A", "B", "C", "D")
 ANSWER_NAME_MAX = 64  # characters of the display name, which is shown and never stored or trusted
 ASK_SEQ_MAX = 10**18 - 1  # an ask's stream sequence, as ids.NATS_POST takes it (18 digits)
 _ANSWER_KEYS = {"v", "kind", "ask", "choice", "card", "name"}
+_B64U_RE = re.compile(r"[A-Za-z0-9_-]+")
 _CARD_HASH_RE = re.compile(r"[0-9a-f]{64}")
 DROP_LOG_SEC = 60.0  # a dropped message's line: once per reason and home this often
 
@@ -1602,6 +1642,24 @@ class ConsoleAnswer:
     ask: int  # the ask's stream sequence: the ask n1:<home>:<ask>
     choice: str  # one of ANSWER_CHOICES
     card: str  # ask_card_sha256 of the ask as the console showed it
+    proof: bytes = b""  # a signed approval's envelope (ADR-022 point 4), not yet checked; b"" for none
+
+
+def _answer_proof(obj: dict[str, Any], size: int) -> bytes:
+    """Takes `proof` out of a console answer's object and returns its bytes (b"" for none): the
+    signed approval's envelope (ADR-022 point 4, RT-6.56), base64url, in a body of at most
+    ANSWER_PROOF_MAX bytes; a body without one stays within ANSWER_MAX."""
+    proof = obj.pop("proof", None)
+    if proof is None:
+        if size > ANSWER_MAX:
+            raise MessageError("answer too big")
+        return b""
+    if not isinstance(proof, str) or not _B64U_RE.fullmatch(proof):
+        raise MessageError("proof is not base64url")
+    try:
+        return base64.urlsafe_b64decode(proof + "=" * (-len(proof) % 4))
+    except ValueError:
+        raise MessageError("proof is not base64url") from None
 
 
 def decode_console_answer(data: bytes) -> ConsoleAnswer:
@@ -1609,9 +1667,10 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
     kind `answer`, with exactly its fields, each of its type and bound; anything else raises
     MessageError, whose text holds none of the body. `name` is checked (one line of 1 to
     ANSWER_NAME_MAX characters, no control or direction character) and not kept."""
-    if len(data) > ANSWER_MAX:
+    if len(data) > ANSWER_PROOF_MAX:
         raise MessageError("answer too big")
     obj = _obj(data)
+    raw = _answer_proof(obj, len(data))
     _exact(obj, _ANSWER_KEYS)
     if obj["kind"] != "answer":
         raise MessageError("unknown kind")
@@ -1626,7 +1685,7 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
         raise MessageError("card is not a SHA-256 in hex")
     if not _card_line(obj["name"], ANSWER_NAME_MAX) or not _wellformed(obj["name"]):
         raise MessageError("name is not one line of display text")
-    return ConsoleAnswer(ask, choice, card)
+    return ConsoleAnswer(ask, choice, card, raw)
 
 
 @dataclass(frozen=True)
