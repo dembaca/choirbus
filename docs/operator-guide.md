@@ -625,7 +625,7 @@ no longer refuses a login outside the group.
 | `CB_CONSOLE_ADDR` | where it listens |
 | `CB_CONSOLE_PUBLIC_URL` | `https://console.example.test`, required; the client's redirect address follows from it |
 | `CB_CONSOLE_ISSUER`, `CB_CONSOLE_CLIENT_ID` | the realm and the console's client |
-| `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: only its members see the views of the bus |
+| `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: only its members see the views of the bus over every agent. Set it to the same group as the login service's `CB_AUTH_OPERATOR_GROUP`: where they differ, a person the console takes for a member gets the operator's reader from the login service and so reads the whole bus in a session the console runs as a member's |
 | `CB_CONSOLE_NATS_URL`, `CB_CONSOLE_NATS_CA_FILE` | the NATS server and your CA |
 | `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API (`CB_AUTH_ADMIN_LISTEN_ADDR`, as `authd dir`'s `CB_AUTHD_DIR_API`) and its CA: the Manage page's calls go there as the person; unset, the page is off |
 

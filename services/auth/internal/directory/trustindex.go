@@ -209,13 +209,45 @@ func (s *Store) AgentsOf(ctx context.Context, anchor string, now time.Time) ([]A
 			out = append(out, r)
 		}
 	}
-	slices.SortFunc(out, func(a, b AgentTrust) int {
-		if a.Iat != b.Iat {
-			return cmp.Compare(b.Iat, a.Iat)
-		}
-		return strings.Compare(a.Agent, b.Agent)
-	})
+	slices.SortFunc(out, newestFirst)
 	return out, nil
+}
+
+// AgentsIn lists the unexpired records whose attested home is one of homes, newest credential
+// first (ADR-035 point 2): the agents of a member's homes, whoever owns them. A guest channel
+// counts for nothing here, only the record's home. Read like AgentsOf: a record that cannot be
+// read is left out, a failed read of the bucket is an error.
+func (s *Store) AgentsIn(ctx context.Context, homes []string, now time.Time) ([]AgentTrust, error) {
+	if len(homes) == 0 {
+		return nil, nil
+	}
+	keys, err := s.keysWith(ctx, agentTrustPrefix)
+	if err != nil {
+		return nil, err
+	}
+	var out []AgentTrust
+	for _, k := range keys {
+		r, _, ok, err := s.agentTrust(ctx, k)
+		if errors.Is(err, errUnreadable) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if ok && r.Home != "" && r.Exp > now.Unix() && slices.Contains(homes, r.Home) {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, newestFirst)
+	return out, nil
+}
+
+// newestFirst orders trust records by their credential's issue time, newest first, then by name.
+func newestFirst(a, b AgentTrust) int {
+	if a.Iat != b.Iat {
+		return cmp.Compare(b.Iat, a.Iat)
+	}
+	return strings.Compare(a.Agent, b.Agent)
 }
 
 // PruneAgentTrust purges the records expired before now and those that

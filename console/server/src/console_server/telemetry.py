@@ -3,7 +3,7 @@ in the text exposition format, two kinds of numbers on one page.
 
 **Console metrics** are the process's own observations, aggregated over
 all sessions: HTTP requests by bucketed route and status, the open fleet
-streams, the operator sessions held, the session readers' NATS
+streams, the sessions held (operators' and members'), the session readers' NATS
 connections and their states, the operator credentials' renewals and
 failures (RT-6.43), and the records the strict decoders refused. **Agent
 metrics** are the numbers the Reports/Stats tab shows (``/v1/stats``:

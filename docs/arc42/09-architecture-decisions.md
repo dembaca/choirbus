@@ -46,7 +46,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418); built in 0.118.0 (#831) | #828 |
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13 (publishing: owner, ask n1:ai-agent-bus-dev:17383); built in part: the chart since 0.120.0, images and OCI chart from the signed tag built from 0.124.0 (#811; first proven by a tag), brake file not mountable, kind smoke test not in CI | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
-| ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to and her agents' homes; her agents and the agents of those homes), with the asks, memberships, crown claims and her own prompts and notices there and the goal records of her own homes; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); to be built for 0.125.0 | #927 |
+| ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 with the console's server, its pages not yet | #927 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -12124,7 +12124,8 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
 **Status:** Accepted 2026-12-15 (the owner's go, ask n1:ai-agent-bus-dev:23416, with the
-accepted widening for the ask cards of a shared home); to be built for 0.125.0, not built yet.
+accepted widening for the ask cards of a shared home); the login service's part and the
+console's server built for 0.125.0, the console's pages not yet.
 Written on the 👑's task (bus post n1:ai-agent-bus-dev:23385) from the owner's wish that people
 who are no operators see more in the console (#927).
 
@@ -12138,6 +12139,18 @@ who are no operators see more in the console (#927).
   agent's publish right on its presence (`callout/perms.go`), and the console
   (`console/server/src/console_server/app.py`: `_not_operator`, `_open_session`, `_renew`;
   `fleet.py`: `state_of`, `own`, `owner_of`; the crown's holder from claims and presence).
+- **The login service's part is built for 0.125.0** (points 1 to 4: `callout.authorizeMember`,
+  `memberPermissions`, `memberConsumers`; `consumers.EnsureMember`, `memberFilters`;
+  `directory.Persons.Sphere`, `Store.AgentsIn`; tests in `callout/member_read_test.go` on a real
+  NATS server, among them the consumer with her own agent in her home). An agent of her sphere
+  is filtered by its exact subject with its owner, which is narrower than the `<presence>.*.<agent>`
+  of the first draft, and her homes are only those she owns or belongs to (point 2).
+- **The console's server is built for 0.125.0** (points 5 and 6: `PersonReader(member=True)`
+  with `MEMBER_READ_KIND`, no stats subscription; `Console._not_reader` for the fleet stream,
+  asks, prompts, notices and their "Seen", groups and goals; `Fleet.presence_only`;
+  `/v1/me`'s `member_view`; `_renew`'s operators group check; tests in `test_everyone.py`,
+  `test_person.py`, `test_fleet.py`). Point 6's member group check is the login service's
+  alone (amended there). The pages (point 5's views) follow.
 - **Read by an independent Opus subagent** before the owner's question; its two blockers (which
   credential a login gets, the fleet without other owners' presence) and its six other points
   are taken in (points 1, 2, 3, 5, 6 and the threats).
@@ -12198,14 +12211,18 @@ who are no operators see more in the console (#927).
 2. **Her sphere, computed by the login service at each issue** (every renewal, 15 minutes at
    most), from the directory and the trust index and nothing the console or the browser sends:
    - **her homes**: the homes she owns or is a member of (the directory's `Members`), not
-     halted or retired, and the homes of her own agents (`ownedHomes`: the attested home of
-     each unexpired trust-index record whose owner is her anchor, open ones only);
-   - **her agents**: the agents whose presence subject carries her anchor's token;
+     halted or retired, at most 64. **Not the homes of her own agents as such** (amended in the
+     build, after the 👑's independent read of #1112): an agent's home needs only to be public or
+     to have its owner as a member (`Memberships`), so a home of hers she does not belong to is
+     a public channel, and through it she would read the crown claims, memberships, ask cards
+     and agents of any public channel;
+   - **her agents**: her own agents with a credential now (the trust index's records whose
+     owner is her anchor), wherever their homes are, by their presence and attestation alone;
    - **the agents of her homes**: the unexpired trust-index records whose attested home is one
-     of her homes, at most 256 (the newest issues first); past the bound the rest are left out
-     and the console says the list is cut.
+     of her homes; with her own, at most 256 (hers first, then the newest issues); past a bound
+     the rest are left out and the login service's log says so.
 
-   Her agents' guest channels, public channels she is not a member of, and the homes of other
+   Her agents' guest channels and homes she does not belong to, public channels she is not a member of, and the homes of other
    people's agents that only trust her are **not** part of it (an operator's reading keeps the
    ones it sees). An empty sphere is a valid sphere: the consumers then read her own records
    only, never without a filter.
@@ -12213,19 +12230,17 @@ who are no operators see more in the console (#927).
    `deliver.person.<login>.<what>`, gone 15 minutes after nobody listens, counted against
    `CB_AUTH_PERSON_MAX_LOGINS`), made by a member path of their own, not by `EnsurePerson` as it
    stands (it always makes the stats consumer, which has no filter):
-   - `presence`: her login's own record; `<presence>.<her token>.*` (her agents); for each agent
-     of her homes that is not hers (its trust-index owner is not her anchor: NATS refuses a
-     consumer whose filters overlap, and her own agents are matched by her token already)
-     `<presence>.*.<agent>` (its presence: every other record under `<presence>` has four
-     tokens or more, the last token of a three-token subject is the publisher's own name by its
-     publish right, and the name is a hash per identity, #274, so another owner cannot take it);
-     and `<presence>.attest.<agent>.v1` for every agent of her homes and her own; and for each of her homes `<presence>.member.<home>.*`,
-     `<presence>.crown.<home>.*`, `<presence>.ask.<home>.*`. **No** `<presence>.*.*` and **no**
-     `<presence>.attest.*.v1`.
-   - `askcards`: her homes.
-   - `goals`: only the homes she owns or is a member of, not her agents' homes she does not
-     belong to: an operator's goal records are cut to memberships for the same reason
-     (an agent's word is no membership).
+   - `presence`: her login's own record; for each agent of her sphere (her own and those of her
+     homes) its exact presence subject `<presence>.<owner token>.<agent>`, the owner as the
+     trust index holds it, and `<presence>.attest.<agent>.v1`; and for each of her homes
+     `<presence>.member.<home>.*`, `<presence>.crown.<home>.*`, `<presence>.ask.<home>.*`. **No**
+     `<presence>.*.*`, **no** `<presence>.<her token>.*` and **no** `<presence>.attest.*.v1`:
+     NATS refuses a consumer whose filters overlap, and `<presence>.<her token>.*` overlaps the
+     exact subject of any agent (a three-token subject's last token is the publisher's own name
+     by its publish right, its second the owner the login service attested; every other record
+     under `<presence>` has four tokens or more).
+   - `askcards` and `goals`: her homes. An operator's goal records are cut to memberships and
+     public channels; hers to her memberships alone.
    - `notices` and `prompts`: her own anchor, exactly as an operator's.
    - **No** `stats` consumer: the Stats view counts the whole tenant and stays the operators'.
 
@@ -12251,7 +12266,10 @@ who are no operators see more in the console (#927).
 6. **Renewal and loss** (new in the console: today `_renew` checks nothing for a session that
    is not an operator's). At each renewal the console verifies the token again and also ends
    a member's session when the token now carries the operators group (the next login gets the
-   operator's reader) or no longer carries the member group. The login service decides each
+   operator's reader). The member group is the login service's check alone (amended in the
+   build: the console holds no setting of it, `CB_AUTH_MEMBER_GROUP` is the login service's):
+   a token without it gets no credential at the next issue, and the reading shows the refusal
+   as an operator's does. The login service decides each
    issue by the token's groups as well, so a renewal of a member's reader never yields the
    operator's. A person whom the brake holds gets no credential and the session ends, as an
    operator's does (RT-6.43 step 4). A sphere that changed (a home joined or left, an agent
@@ -12282,7 +12300,9 @@ who are no operators see more in the console (#927).
   consumers are made by their own path, from lists checked by form, never with an empty filter
   list (point 3); a directory or trust index read that fails refuses the credential, as for an
   operator.
-- **Load.** More people hold consumers, each with up to about 260 filters on `PRESENCE`. The
+- **Load.** More people hold consumers, each with at most 705 filters on `PRESENCE` (her own
+  record, two for each of 256 agents, three for each of 64 homes) and 64 on `GOALS` and
+  `ASKCARDS`. The
   heavy one, `STATS` 365 days back, is not made for members; the per-person login cap stands.
 - **Confusing the two readers.** The tag says which one a credential is (`person` or
   `person-member`), and the console takes the scope from its own session flag, never from the
