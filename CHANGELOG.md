@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## 0.126.0
 
+### Fixed
+
+- **`helm test` passes on a fresh install, and the chart's smoke test on kind runs through (#1158):** the test pods' `nats` CLI waited for the server's greeting while the server, with `handshake_first`, waits for the TLS handshake, so both tests timed out; they now pass `--tlsfirst`. The second test asked `nats stream info`, which first lists the stream names (`$JS.API.STREAM.NAMES`), a right the login service's JetStream user does not hold; it now asks each stream's and consumer's `INFO` subject and fails at the first object it cannot read (before, only the last check could fail it). `deploy/helm/smoke.sh`'s stand-in for Keycloak and Mattermost listens on 443 itself, since the chart's network policies let the pods reach them only there.
+
 ### Added
 
 - **A NATS certificate from cert-manager without the in-cluster names (#1159):** `nats.tls.certManager.internalNames: false` leaves `<release>-nats` and `<release>-nats.<namespace>.svc` out of the chart's Certificate, which a public ACME issuer such as Let's Encrypt refuses; it then holds only `nats.tls.certManager.dnsNames`, which become required. No `natsUrl` (`auth`, `bridge`, `console`, `tests`) falls back to the in-cluster address then: each is set to the public name, reached through `hostAliases` on the NATS Service's ClusterIP where the cluster's DNS does not resolve it ([the operator guide](docs/operator-guide.md#certificates-by-cert-manager)). The default, `true`, renders as before.

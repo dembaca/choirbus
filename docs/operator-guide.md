@@ -254,8 +254,9 @@ running from a release you checked.
    the process is up, not that its dependencies are.
 2. **`helm test choirbus -n choirbus`:** a client without a credential is refused, and the
    streams `BUS`, `PRESENCE`, `STATS`, the bridge's buckets and its consumers exist. The
-   second test reads with the JetStream user's seed on purpose; where its rights do not reach,
-   it names the first object it could not read.
+   second test reads with the JetStream user's seed on purpose, on the JetStream API's `INFO`
+   subjects that user holds; it stops at the first object it could not read and names it
+   (`stream BUS missing`). Both tests start with the TLS handshake, as the server wants.
 3. **[The smoke test's NATS part](smoke-test.md#over-nats):** the device login with `aud`,
    `groups` and `offline_access` in the token, a first session, a home with two agents, and
    the negative checks. If a negative check passes, stop.

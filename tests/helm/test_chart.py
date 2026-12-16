@@ -635,6 +635,14 @@ def test_the_test_pods_connect_to_the_bundled_nats_by_default():
     assert own and all("tls://other.example.test:4222" in yaml.safe_dump(p) for p in own)
 
 
+def test_the_test_pods_start_with_the_tls_handshake():
+    """The server has handshake_first: a client that waits for INFO first times out (#1158)."""
+    for p in _test_pods():
+        script = p["spec"]["containers"][0]["command"][2]
+        lines = [ln for ln in script.splitlines() if "nats --server" in ln]
+        assert lines and all("--tlsfirst" in ln for ln in lines), p["metadata"]["name"]
+
+
 def test_the_two_test_pods_are_helm_test_hooks():
     pods = {p["metadata"]["name"]: p for p in _test_pods()}
     assert sorted(pods) == ["t-test-jetstream-objects", "t-test-refuses-no-credential"]
@@ -655,10 +663,15 @@ def test_the_first_test_expects_the_refusal_and_reads_no_secret():
 def test_the_second_test_reads_the_streams_the_buckets_and_the_bridges_consumers():
     p = {p["metadata"]["name"]: p for p in _test_pods()}["t-test-jetstream-objects"]
     script = p["spec"]["containers"][0]["command"][2]
-    for want in ("stream info BUS ", "stream info PRESENCE ", "stream info STATS ", "stream info KV_BUS_BRIDGE ",
-                 "stream info KV_BUS_BRIDGE_SEEN ", "consumer info PRESENCE bridge_presence",
-                 "consumer info BUS bridge_alpha", "consumer info BUS bridge_beta"):
+    # The INFO subjects the JetStream user holds; the CLI's `stream info` would need STREAM.NAMES (#1158).
+    for want in ("STREAM.INFO.BUS'", "STREAM.INFO.PRESENCE'", "STREAM.INFO.STATS'", "STREAM.INFO.KV_BUS_BRIDGE'",
+                 "STREAM.INFO.KV_BUS_BRIDGE_SEEN'", "CONSUMER.INFO.PRESENCE.bridge_presence'",
+                 "CONSUMER.INFO.BUS.bridge_alpha'", "CONSUMER.INFO.BUS.bridge_beta'"):
         assert want in script, want
+    assert "stream info" not in script and "consumer info" not in script
+    # Every check stops the script itself: `sh -e` does not stop inside an && list.
+    checks = [ln for ln in script.splitlines() if "req --raw" in ln]
+    assert len(checks) == 8 and all("exit 1; }" in ln for ln in checks)
     seed = next(v for v in p["spec"]["volumes"] if v["name"] == "seed")["secret"]
     assert seed["secretName"] == "choirbus-auth-keys" and seed["items"][0]["key"] == "js.seed"
 

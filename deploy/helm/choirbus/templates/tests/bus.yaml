@@ -62,22 +62,32 @@ spec:
 {{- $url := default (default (include "choirbus.natsDefaultUrl" .) .Values.auth.natsUrl) $t.natsUrl | required "tests.natsUrl: the NATS address the tests connect to (the bundled NATS, not with nats.tls.certManager.internalNames: false, and auth.natsUrl are the defaults)" -}}
 {{- $c := dict "root" . "component" "test" }}
 
-{{- $tls := ternary "--tlsca /ca/ca.pem" "" (not (empty $t.ca)) }}
+{{- /* --tlsfirst: the server wants the TLS handshake before its INFO (handshake_first, as the
+     example configuration and every agent have it); without it the CLI times out (#1158). */}}
+{{- $tls := ternary "--tlsfirst --tlsca /ca/ca.pem" "--tlsfirst" (not (empty $t.ca)) }}
 {{- /* 1. a client with no credential is refused by the login service's callout / the server */}}
 {{- $refused := printf "out=$(nats --server \"$NATS_URL\" %s pub choirbus.test x 2>&1) && { echo \"connected without a credential\"; exit 1; }; echo \"$out\"; echo \"$out\" | grep -qi 'authorization violation'" $tls }}
 ---
 {{ include "choirbus.test.pod" (dict "c" $c "test" "refuses-no-credential" "url" $url "script" $refused "ca" $t.ca) }}
 
-{{- /* 2. the streams, the buckets and the bridge's consumers exist */}}
+{{- /* 2. the streams, the buckets and the bridge's consumers exist. Asked on the JetStream API's
+     INFO subjects, which the login service's JetStream user holds: the CLI's `stream info` first
+     lists the stream names ($JS.API.STREAM.NAMES), a right that user does not have (#1158).
+     A reply without "created" is an error reply. Each check exits on its own: under `sh -e` a
+     failing command inside an && list does not stop the script. */}}
+{{- $req := printf "nats --server \"$NATS_URL\" %s --nkey /seed/seed req --raw" $tls }}
 {{- $lines := list }}
 {{- range $s := list "BUS" "PRESENCE" "STATS" "KV_BUS_BRIDGE" "KV_BUS_BRIDGE_SEEN" }}
-{{- $lines = append $lines (printf "nats --server \"$NATS_URL\" %s --nkey /seed/seed stream info %s >/dev/null && echo 'stream %s ok'" $tls $s $s) }}
+{{- $lines = append $lines (printf "%s '$JS.API.STREAM.INFO.%s' '' | grep -q '\"created\"' || { echo 'stream %s missing'; exit 1; }; echo 'stream %s ok'" $req $s $s $s) }}
 {{- end }}
-{{- $lines = append $lines (printf "nats --server \"$NATS_URL\" %s --nkey /seed/seed consumer info PRESENCE bridge_presence >/dev/null && echo 'consumer bridge_presence ok'" $tls) }}
+{{- $consumers := list "PRESENCE.bridge_presence" }}
 {{- range $h := splitList "," (default "" .Values.bridge.homes) }}
 {{- if trim $h }}
-{{- $lines = append $lines (printf "nats --server \"$NATS_URL\" %s --nkey /seed/seed consumer info BUS bridge_%s >/dev/null && echo 'consumer bridge_%s ok'" $tls (trim $h) (trim $h)) }}
+{{- $consumers = append $consumers (printf "BUS.bridge_%s" (trim $h)) }}
 {{- end }}
+{{- end }}
+{{- range $k := $consumers }}
+{{- $lines = append $lines (printf "%s '$JS.API.CONSUMER.INFO.%s' '' | grep -q '\"created\"' || { echo 'consumer %s missing'; exit 1; }; echo 'consumer %s ok'" $req $k $k $k) }}
 {{- end }}
 ---
 {{ include "choirbus.test.pod" (dict "c" $c "test" "jetstream-objects" "url" $url "script" (join "\n" $lines) "ca" $t.ca "seed" (required "auth.secrets.jsSeed: the JetStream user's seed (the test reads the streams with it)" .Values.auth.secrets.jsSeed)) }}
