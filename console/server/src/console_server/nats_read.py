@@ -79,9 +79,15 @@ BACKOFF_MAX_SEC = 60.0
 CONNECT_TIMEOUT_SEC = 5.0
 REACH_TIMEOUT_SEC = 3.0
 PERSON = "person"          # deliver.person.<login>.… (the login service's contract)
+# The kind a member's reader names in the NATS connect option `name` (ADR-035 point 1): with it
+# the login service issues a member who is no operator a reader cut to their sphere, without it
+# the send-only credential; an operator gets the operator's reader whatever it names
+# (callout.MemberReadKind).
+MEMBER_READ_KIND = "person-read"
 RECORD_MAX = 4096
 RECORD_WAIT_SEC = 30.0     # no own record this long after a connect: say so
 CREDENTIAL_SEC = 900.0     # a person's credential, when no record told its exp
+MEMBER_FIRST_SEC = 120.0   # a member's reader refused before its first record: retried this long
 RECORD_LEEWAY_SEC = 60.0   # an own record's iat may lie this far ahead
 RECORD_SPAN_MAX_SEC = 1200.0   # exp at most 20 minutes after iat
 SEEN_MAX = 512             # deliveries remembered to drop a renewal's repeats
@@ -295,6 +301,10 @@ class View:
         that record arrived."""
         if self.reader is None:
             return self.sender_anchor
+        if getattr(self.reader, "member", False):
+            # a member's anchor: her reader's own record, else the login service's `GET /v1/homes`
+            # answer (both the login service's word, never the browser's)
+            return self.reader.anchor or self.sender_anchor
         return self.reader.anchor
 
     def asks(self) -> list[dict[str, Any]]:
@@ -431,8 +441,9 @@ class View:
         """Hand a signed object to this login's reader (`PersonReader.trust_send`) or, for a person
         outside the operators group, send it over one connection of its own (`SendOnly.send`, with the
         login's access token): `sent`, `refused` or `unavailable`; `unavailable` without either."""
-        if self.reader is not None:
+        if self.reader is not None and not getattr(self.reader, "member", False):
             return await self.reader.trust_send(req)
+        # a member's reader publishes her "Seen" alone (ADR-035): her objects go as before
         anchor = self.sender_anchor or ""
         if self.sender is None or not access or not notices.TOKEN_RE.fullmatch(anchor):
             return "unavailable"
@@ -533,6 +544,8 @@ class _Publisher:
 
     def __init__(self, settings: config.Settings) -> None:
         self.settings = settings
+        # the NATS connect option `name`: MEMBER_READ_KIND for a member's reader, else none
+        self.connect_name: str | None = None
         self._key: Any = nkeys.from_seed(
             nkeys.encode_seed(os.urandom(32), nkeys.PREFIX_BYTE_USER))
         self.public_key: str = self._key.public_key.decode()
@@ -559,9 +572,11 @@ class _Publisher:
             log.warning("console: NATS %s", connect_reason(exc))
 
         kw: dict[str, Any] = {}
+        if self.connect_name:
+            kw["name"] = self.connect_name
         tls = tls_context(self.settings)
         if tls is not None:
-            kw = {"tls": tls, "tls_handshake_first": True}
+            kw.update(tls=tls, tls_handshake_first=True)
         try:
             await asyncio.wait_for(
                 nc.connect([self.settings.nats_url], token=access,
@@ -665,13 +680,17 @@ class SendOnly(_Publisher):
 
 
 class PersonReader(_Publisher):
-    """One operator's login on the bus: its key, its tokens, its
-    connection, renewed every ``renew_sec`` until the session ends."""
+    """One person's login on the bus: its key, its tokens, its
+    connection, renewed every ``renew_sec`` until the session ends. An operator's
+    reads every agent; a member's (``member``, ADR-035) names MEMBER_READ_KIND at the
+    connect and reads what the login service cut to her sphere, with no stats."""
 
     def __init__(self, settings: config.Settings, tokens: Tokens, renew: Renew,
                  view: View, until: float, on_end: Callable[[], None],
-                 renew_sec: float = RENEW_SEC) -> None:
+                 renew_sec: float = RENEW_SEC, member: bool = False) -> None:
         super().__init__(settings)
+        self.member = member
+        self.connect_name = MEMBER_READ_KIND if member else None
         self.view = view
         self.until = until                      # the session's end, wall clock
         self.renew_sec = renew_sec
@@ -807,8 +826,8 @@ class PersonReader(_Publisher):
                     # reading ends and its secrets go
                     if time.time() >= self._retry_until():
                         raise Ended("refused: the bus refused this login (not an"
-                                    " operator, unknown to the directory, too"
-                                    " many logins, or the login service is"
+                                    " operator or member, unknown to the directory,"
+                                    " too many logins, or the login service is"
                                     " down); log out and in again") from None
                     self.state = "waiting: the bus refused the connect; retrying"
                 else:
@@ -858,6 +877,13 @@ class PersonReader(_Publisher):
                                    return_when=asyncio.FIRST_COMPLETED)
             finally:
                 issued.cancel()
+            if not self._record.is_set() and self.member and not closed.done() \
+                    and wait >= RECORD_WAIT_SEC:
+                # a login service before 0.125.0 issues a member the send-only credential: no
+                # record, and every subscribe refused. The reading ends here, before a renewal
+                # every minute would spend her send bucket (ADR-035, the console's part)
+                raise Ended("refused: the login service issued no member's reader"
+                            " (one before 0.125.0?); the Manage page works as before")
             if not self._record.is_set() and not closed.done():
                 self.state = ("waiting: no record from the login service"
                               f" after {RECORD_WAIT_SEC:.0f} s")
@@ -887,7 +913,8 @@ class PersonReader(_Publisher):
         the reader's start."""
         exp = self.credential_exp
         if exp is None:
-            return self._started + CREDENTIAL_SEC
+            # a member's first reader: a refusal (no member, the brake) is not retried for long
+            return self._started + (MEMBER_FIRST_SEC if self.member else CREDENTIAL_SEC)
         return exp + RENEW_BEFORE_SEC if self._capped() else float(exp)
 
     def _renew_after(self, dialed: float) -> float:
@@ -984,7 +1011,9 @@ class PersonReader(_Publisher):
                 view.fire()
 
         await nc.subscribe(self.deliver_presence, cb=presence)
-        await nc.subscribe(self.deliver_stats, cb=stats)
+        if not self.member:
+            # a member's reader has no stats consumer and its subscribe right denies the subject
+            await nc.subscribe(self.deliver_stats, cb=stats)
         await nc.subscribe(self.deliver_goals, cb=goal_records)
         try:
             await nc.subscribe(self.deliver_askcards, cb=ask_cards)

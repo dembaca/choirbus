@@ -46,7 +46,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Proposed and accepted 2026-12-12 (ask n1:ai-agent-bus-dev:15418); built in 0.118.0 (#831) | #828 |
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13 (publishing: owner, ask n1:ai-agent-bus-dev:17383); built in part: the chart since 0.120.0, images and OCI chart from the signed tag built from 0.124.0 (#811; first proven by a tag), brake file not mountable, kind smoke test not in CI | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
-| ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0, the console's not yet | #927 |
+| ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 with the console's server, its pages not yet | #927 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -12121,8 +12121,8 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
 **Status:** Accepted 2026-12-15 (the owner's go, ask n1:ai-agent-bus-dev:23416, with the
-accepted widening for the ask cards of a shared home); the login service's part built for
-0.125.0, the console's not yet.
+accepted widening for the ask cards of a shared home); the login service's part and the
+console's server built for 0.125.0, the console's pages not yet.
 Written on the 👑's task (bus post n1:ai-agent-bus-dev:23385) from the owner's wish that people
 who are no operators see more in the console (#927).
 
@@ -12141,8 +12141,13 @@ who are no operators see more in the console (#927).
   `directory.Persons.Sphere`, `Store.AgentsIn`; tests in `callout/member_read_test.go` on a real
   NATS server, among them the consumer with her own agent in her home). An agent of her sphere
   is filtered by its exact subject with its owner, which is narrower than the `<presence>.*.<agent>`
-  of the first draft, and her homes are only those she owns or belongs to (point 2). The
-  console's part (points 5 and 6) is not built yet.
+  of the first draft, and her homes are only those she owns or belongs to (point 2).
+- **The console's server is built for 0.125.0** (points 5 and 6: `PersonReader(member=True)`
+  with `MEMBER_READ_KIND`, no stats subscription; `Console._not_reader` for the fleet stream,
+  asks, prompts, notices and their "Seen", groups and goals; `Fleet.presence_only`;
+  `/v1/me`'s `member_view`; `_renew`'s operators group check; tests in `test_everyone.py`,
+  `test_person.py`, `test_fleet.py`). Point 6's member group check is the login service's
+  alone (amended there). The pages (point 5's views) follow.
 - **Read by an independent Opus subagent** before the owner's question; its two blockers (which
   credential a login gets, the fleet without other owners' presence) and its six other points
   are taken in (points 1, 2, 3, 5, 6 and the threats).
@@ -12258,7 +12263,10 @@ who are no operators see more in the console (#927).
 6. **Renewal and loss** (new in the console: today `_renew` checks nothing for a session that
    is not an operator's). At each renewal the console verifies the token again and also ends
    a member's session when the token now carries the operators group (the next login gets the
-   operator's reader) or no longer carries the member group. The login service decides each
+   operator's reader). The member group is the login service's check alone (amended in the
+   build: the console holds no setting of it, `CB_AUTH_MEMBER_GROUP` is the login service's):
+   a token without it gets no credential at the next issue, and the reading shows the refusal
+   as an operator's does. The login service decides each
    issue by the token's groups as well, so a renewal of a member's reader never yields the
    operator's. A person whom the brake holds gets no credential and the session ends, as an
    operator's does (RT-6.43 step 4). A sphere that changed (a home joined or left, an agent

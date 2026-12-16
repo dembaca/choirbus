@@ -1012,3 +1012,83 @@ async def test_a_prompt_record_reaches_the_book_through_the_subscription_callbac
         assert len(view.prompt_book) == 1                  # another consumer's delivery: dropped
     finally:
         await r.aclose()
+
+
+async def test_a_members_renewal_ends_when_the_token_is_an_operators_now(console: Console) -> None:
+    """ADR-035 point 6: a member's session ends at the renewal whose token carries the operators
+    group: the next login gets the operator's reader and views, never this session."""
+    async def fresh(*a: Any, **k: Any) -> auth.Tokens:
+        return auth.Tokens("new-access", "new-refresh")
+
+    async def now_operator(*a: Any, **k: Any) -> auth.Operator:
+        return auth.Operator(operator=True, username="pat", display="p", groups=("operators",),
+                             sub="sub-pat")
+
+    async def still_member(*a: Any, **k: Any) -> auth.Operator:
+        return auth.Operator(operator=False, username="pat", display="p", groups=("staff",),
+                             sub="sub-pat")
+    with mock.patch.object(auth, "refresh", fresh), \
+            mock.patch.object(auth, "verify", now_operator):
+        with pytest.raises(auth.Refused, match="operators group now"):
+            await console._renew("sub-pat", "r", in_group=False)
+    with mock.patch.object(auth, "refresh", fresh), \
+            mock.patch.object(auth, "verify", still_member):
+        assert (await console._renew("sub-pat", "r", in_group=False)).access == "new-access"
+
+
+async def test_a_members_reader_names_its_kind_at_the_connect() -> None:
+    """ADR-035 point 1: the member's reader names the kind person-read in the NATS connect
+    option `name`; an operator's names none, so an older login service sees no change."""
+    seen: list[dict[str, Any]] = []
+
+    class Client:
+        _public_nkey = ""
+
+        async def connect(self, servers: Any, **kw: Any) -> None:
+            seen.append(kw)
+    for member in (True, False):
+        view = View("presence")
+        r = PersonReader(SETTINGS, auth.Tokens("a", "r"), lambda _r: None, view,  # type: ignore[arg-type]
+                         until=time.time() + 60, on_end=lambda: None, member=member)
+        with mock.patch.object(nats_read, "NatsClient", Client):
+            await r.dial("a", lambda: None)  # type: ignore[arg-type]
+    assert seen[0]["name"] == "person-read" and "name" not in seen[1]
+
+
+async def test_a_members_reader_names_its_kind_over_tls_too() -> None:
+    """The kind survives the TLS options (a tls:// URL, every deployment off loopback)."""
+    import dataclasses
+    seen: list[dict[str, Any]] = []
+
+    class Client:
+        _public_nkey = ""
+
+        async def connect(self, servers: Any, **kw: Any) -> None:
+            seen.append(kw)
+    tls = dataclasses.replace(SETTINGS, nats_url="tls://nats.example:4222")
+    r = PersonReader(tls, auth.Tokens("a", "r"), lambda _r: None, View("presence"),  # type: ignore[arg-type]
+                     until=time.time() + 60, on_end=lambda: None, member=True)
+    with mock.patch.object(nats_read, "NatsClient", Client):
+        await r.dial("a", lambda: None)  # type: ignore[arg-type]
+    assert seen[0]["name"] == "person-read" and seen[0]["tls_handshake_first"] is True
+
+
+async def test_a_members_reader_without_its_record_ends_its_reading() -> None:
+    """A login service before 0.125.0 issues a member the send-only credential: no own record,
+    every subscribe refused. The reading ends after RECORD_WAIT_SEC instead of renewing a
+    credential every minute; the session stays (its Manage page works), and the anchor is the
+    directory's."""
+    dialer = Dialer()
+    view = View("presence")
+    ended: list[bool] = []
+    r = PersonReader(SETTINGS, auth.Tokens("first-access", "r"), None, view,  # type: ignore[arg-type]
+                     until=time.time() + 3600, on_end=lambda: ended.append(True), member=True)
+    r.dial = lambda access, lost: dialer(r, access, lost)  # type: ignore[method-assign]
+    view.reader = r
+    view.sender_anchor = "pat~k"
+    with mock.patch.object(nats_read, "RECORD_WAIT_SEC", 0.05):
+        r.start()
+        await until(lambda: not r.running)
+    assert r.state.startswith("refused: the login service issued no member's reader")
+    assert len(dialer.tokens) == 1 and ended == [] and not r.holds_secrets
+    assert view.anchor() == "pat~k"
