@@ -803,8 +803,11 @@ the Service's own names `<release>-nats` and `<release>-nats.<namespace>.svc`, a
 certificate then holds only your `dnsNames`. The services inside the cluster must then reach
 NATS by that public name: set `auth.natsUrl`, `bridge.natsUrl`, `console.natsUrl` and
 `tests.natsUrl` to it (the chart no longer fills in the in-cluster address), and where the
-cluster's DNS does not resolve it, point it at the load balancer's address with each
-component's `hostAliases`. The pods of `helm test` take no `hostAliases`: there the name must
+cluster's DNS does not resolve it, point it with each component's `hostAliases` at the
+ClusterIP of the `<release>-nats` Service (`kubectl get svc <release>-nats`): that way always
+stays inside the cluster. The load balancer's address works only where the cluster sends that
+traffic straight to the NATS pod; where it leaves for an outside load balancer and comes back,
+the chart's network policies drop it. The pods of `helm test` take no `hostAliases`: there the name must
 resolve in the cluster's DNS, or leave `tests.image` empty.
 
 ### A NATS of your own

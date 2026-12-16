@@ -28,7 +28,7 @@
       "CB_CONSOLE_ISSUER" (required "console.issuer" $k.issuer)
       "CB_CONSOLE_CLIENT_ID" (required "console.clientId" $k.clientId)
       "CB_CONSOLE_OPERATOR_GROUP" (required "console.operatorGroup" $k.operatorGroup)
-      "CB_CONSOLE_NATS_URL" (default (include "choirbus.natsDefaultUrl" .) $k.natsUrl | required "console.natsUrl: the NATS server (tls://...); the bundled NATS's service is the default") -}}
+      "CB_CONSOLE_NATS_URL" (default (include "choirbus.natsDefaultUrl" .) $k.natsUrl | required "console.natsUrl: the NATS server (tls://...); the bundled NATS's service is the default (not with nats.tls.certManager.internalNames: false)") -}}
 {{- range $f := $files }}
 {{- $_ := set $env $f.env (printf "/run/choirbus/%s" $f.file) }}
 {{- end }}
