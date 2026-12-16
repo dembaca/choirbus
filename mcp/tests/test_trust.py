@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from test_planb_piece4 import ALICE, HUMAN, _attest, _world
 
-from choirbus import asks, joinfile, server, signedobj, trust, trustcmd
+from choirbus import asks, channel, gate, joinfile, server, signedobj, trust, trustcmd
 from choirbus.nats_port import NatsPort, person_id
 from choirbus.natsbus import Attestation
 
@@ -312,6 +312,39 @@ def test_a_question_and_a_post_that_is_no_ask_are_of_the_class_approach(folder: 
 def test_an_unpinned_host_refuses_no_answer(folder: Path) -> None:
     _ask("bot1", "ask1")
     assert server._unsigned_approval("bot1", "ask1", "post", {}) is False
+
+
+def test_an_unsigned_yes_says_where_the_signed_answer_comes_from_also_in_the_pushed_tag(folder: Path) -> None:
+    """RT-6.52 (#1153): `unsigned` alone was read as "no right": the event carries `unsigned_hint`
+    (the console's Asks page with a passkey, or the go at the terminal), and a pushed tag carries
+    both, which it did not carry before."""
+    _write(folder, _file([_pin()]))
+    _ask("bot1", "ask1")
+    item: dict[str, Any] = {"kind": "reaction", "answer": "yes", "post": {"id": "r1", "root_id": "ask1"}}
+    server._mark_unsigned("bot1", "ask1", gate.TRUSTED, "reaction", item)
+    assert item["not_approver"] is True and item["unsigned"] is True
+    assert "console's Asks page" in item["unsigned_hint"] and "terminal" in item["unsigned_hint"]
+    meta = channel.notification(item)["meta"]
+    assert meta["unsigned"] == "true" and meta["not_approver"] == "true"
+    assert meta["unsigned_hint"] == server.UNSIGNED_HINT
+    plain: dict[str, Any] = {"kind": "reaction", "answer": "no", "post": {"id": "r2", "root_id": "ask1"}}
+    server._mark_unsigned("bot1", "ask1", gate.TRUSTED, "reaction", plain)  # a plain 👎: no hint
+    assert "unsigned_hint" not in channel.notification(plain)["meta"]
+
+
+async def test_bus_info_names_an_attested_person_without_a_name_by_the_anchor() -> None:
+    """#1153 (RT-6.52, RT-6.42): an attestation that names an anchor without a name showed
+    `username: null`, read as a missing account record; a person over NATS shows the anchor."""
+    class _Client:
+        trusted_source = "the login service's attestation of this session"
+
+        async def trusted_humans(self) -> dict[str, str]:
+            return {person_id("dembaca"): "", "mm-account": "", person_id("carol"): "Carol"}
+
+    humans = (await server._no_bot_trust(_Client()))["trusted_humans"]["humans"]  # type: ignore[arg-type]
+    assert humans == [{"id": person_id("dembaca"), "username": "dembaca"},
+                      {"id": "mm-account", "username": None},
+                      {"id": person_id("carol"), "username": "Carol"}]
 
 
 # --- bus_info and the terminal's command -----------------------------------------------------
