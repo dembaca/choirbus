@@ -820,14 +820,11 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 	if _, err := nc.Request("$JS.API.STREAM.INFO."+consumers.StatsStream, nil, 2*time.Second); err != nil {
 		t.Fatalf("STATS: %v", err)
 	}
-	// The STATS history (RT-6.45): the update and the reading, with the
+	// The STATS history (RT-6.45): the update, with the
 	// example's rights.
 	stats := mgr.Stats()
 	if err := stats.Update(ctx5(t)); err != nil {
 		t.Fatalf("STATS update: %v", err)
-	}
-	if err := stats.ReadAll(ctx5(t), func() {}, func(string, []byte, nats.Header) error { return nil }); err != nil {
-		t.Fatalf("STATS read: %v", err)
 	}
 	// The channel directory (ADR-016): the same user makes its bucket, opens
 	// it again, writes and reads it with exactly these rights.

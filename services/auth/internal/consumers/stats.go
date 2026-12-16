@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -236,60 +235,4 @@ func (s *Stats) WatchFill(ctx context.Context, every time.Duration) {
 			}
 		}
 	}()
-}
-
-// ReadAll calls fn with the name (the subject's last token), the body and the
-// headers of every line STATS holds, oldest stored first, through an
-// ephemeral push consumer without acknowledgements that it removes again
-// ($JS.API.CONSUMER.CREATE.STATS and $JS.API.CONSUMER.DELETE.STATS.<name>,
-// rights the operators' consumers need anyway). begin runs before the pass.
-// It stops at the first error of fn.
-func (s *Stats) ReadAll(ctx context.Context, begin func(), fn func(name string, body []byte, hdr nats.Header) error) error {
-	begin()
-	info, err := s.info(ctx)
-	if err != nil || info.State.Msgs == 0 {
-		return err
-	}
-	prefix := s.m.cfg.Stats + "."
-	inbox := s.m.nc.NewInbox()
-	sub, err := s.m.nc.SubscribeSync(inbox)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = sub.Unsubscribe() }()
-	_ = sub.SetPendingLimits(-1, -1)
-	req := map[string]any{"stream_name": StatsStream, "config": map[string]any{
-		"deliver_subject": inbox, "deliver_policy": "all", "ack_policy": "none",
-		"filter_subject": prefix + ">", "inactive_threshold": int64(time.Minute),
-		"mem_storage": true, "num_replicas": 1,
-	}}
-	var ci struct {
-		Name       string `json:"name"`
-		NumPending uint64 `json:"num_pending"`
-	}
-	if err := s.m.api(ctx, "$JS.API.CONSUMER.CREATE."+StatsStream, req, &ci); err != nil {
-		return fmt.Errorf("stream %s: reading it: %w", StatsStream, err)
-	}
-	defer func() {
-		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		_ = s.m.api(dctx, "$JS.API.CONSUMER.DELETE."+StatsStream+"."+ci.Name, nil, nil)
-	}()
-	for left := ci.NumPending; left > 0; {
-		mctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		msg, err := sub.NextMsgWithContext(mctx)
-		cancel()
-		if err != nil {
-			return fmt.Errorf("stream %s: reading it: %w", StatsStream, err)
-		}
-		md, err := msg.Metadata()
-		if err != nil {
-			continue // no stream message (a status)
-		}
-		if err := fn(strings.TrimPrefix(msg.Subject, prefix), msg.Data, msg.Header); err != nil {
-			return err
-		}
-		left = md.NumPending
-	}
-	return nil
 }

@@ -182,9 +182,12 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     return () => { gone = true }
   }, [api, syncing, attempt])
 
-  // An operator's anchor comes with the login's own record, up to 30 s after the login: until
-  // it does, /v1/me is asked again (every 5 s, at most a minute), so the Manage page's key
-  // panes appear without a reload; afterwards today's "not known yet" line stays.
+  // A person's anchor may come after the login (an operator's with the login's own record, up to
+  // 30 s later; another person's when the server has learnt it from the login service): until
+  // it does, /v1/me is asked again on the plan of anchorWait.ts (operators every 5 s for a
+  // minute, others every 30 s for five minutes), so the pages that need the anchor (the Manage
+  // page's key panes, "Your keys") appear without a reload (RT-6.43 step 2); afterwards
+  // today's "not known yet" line stays.
   useAnchorWait(api, me, setMe)
 
   // Asks change at turn ends; asking every 30 s is faster than that.
