@@ -735,8 +735,8 @@ console's certificate comes from a private CA, the person's own
 the installation's default. `CB_HOST`, which 0.112.0 and 0.113.0 took in place of the
 addresses, refuses the start since 0.114.0: a person who set it removes it and joins
 ([RT-6.49](arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
-`CB_SETTINGS_URL` is read in 0.114.0 for the last time, with a notice at every start;
-0.115.0 removes it. Without a console, ten values, by hand, out of band (a host needs no Mattermost address or team since 0.118.0: it ignores `CB_MM_CHAT_URL` and `CB_MM_TEAM`, which the console keeps serving: the fingerprint covers `CB_MM_CHAT_URL`, and hosts before 0.118.0 read `CB_MM_TEAM`):
+`CB_SETTINGS_URL` is still read, with a notice at every start that names the join, and a join URL
+beside it wins; no release that removes it is named. Without a console, ten values, by hand, out of band (a host needs no Mattermost address or team since 0.118.0: it ignores `CB_MM_CHAT_URL` and `CB_MM_TEAM`, which the console keeps serving: the fingerprint covers `CB_MM_CHAT_URL`, and hosts before 0.118.0 read `CB_MM_TEAM`):
 
 | Setting | Value in this guide's example |
 |---|---|
