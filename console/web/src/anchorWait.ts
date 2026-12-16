@@ -1,3 +1,4 @@
+// Waiting for a person's anchor after the login (RT-6.43 step 2): /v1/me is asked again on a plan.
 import { useEffect } from "react"
 import type { ConsoleApi, Operator } from "./api/types"
 

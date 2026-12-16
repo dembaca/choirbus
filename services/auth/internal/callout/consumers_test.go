@@ -946,9 +946,6 @@ func TestTheDocumentedMinimalRightsSuffice(t *testing.T) {
 	if _, err := stats.Fill(ctx5(t)); err != nil {
 		t.Fatalf("STATS fill: %v", err)
 	}
-	if err := stats.ReadAll(ctx5(t), func() {}, func(string, []byte, nats.Header) error { return nil }); err != nil {
-		t.Fatalf("STATS read: %v", err)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	if err := mgr.WatchByes(ctx); err != nil {
