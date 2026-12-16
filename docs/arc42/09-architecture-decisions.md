@@ -1020,7 +1020,7 @@ whether it is a peer (RT-6.25 step 3), and its answer settles the question
    - **Circles foreign to each other.** Where no agent of a home passes the
      second point, nobody is crowned on its own: a human's plain post
      reaches the members with their digest (RT-6.6, the error row for no
-     coordinator), and questions go to the human (RT-6.25 step 5).
+     coordinator), and questions go to the human (RT-6.25 step 9).
 
    **The trust gap in RT-6.25 step 3.** In ask mode `coordinator` the
    asking server finds the 👑 as `coordinator("who")` does
@@ -1031,7 +1031,7 @@ whether it is a peer (RT-6.25 step 3), and its answer settles the question
    and that answer settles the question (RT-6.25 step 6), so the worker's
    human is never asked. Decided: a question goes to the 👑 only when the 👑
    is a peer of the asking agent; with a foreign 👑 it goes to the human at
-   once, as in RT-6.25 step 5 (`route: human`, `route_note`: the 👑 is
+   once, as in RT-6.25 step 9 (`route: human`, `route_note`: the 👑 is
    another owner's agent). A reply or a reaction of a foreign agent in a
    question's thread settles nothing (RT-6.25 step 6). This holds with or
    without the rest of this step and is built first.
@@ -6991,7 +6991,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-021: The classes of what an agent asks a human for
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built. Design 2 of the goal *no-remote-control* (ADR-020, its consequences).
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1108): the three classes, the typed action and the server's floor, in `ask_human`, the v3 ask card and the host's check (RT-6.11 step 9, RT-6.25 step 9, RT-6.56); the owner's rules that spare asks (point 6) and the statistics per class (point 5) are not built. Design 2 of the goal *no-remote-control* (ADR-020, its consequences).
 
 **Built as / notes:**
 - The owner confirmed the cut into three classes on 2026-12-08 (bus ask n1:ai-agent-bus-dev:12141); the order of the designs was confirmed in bus ask n1:ai-agent-bus-dev:12105. The cut was first the input record's own proposal.
@@ -7166,7 +7166,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-022: Approvals and invitations signed by a key the person holds
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built. Design 3 of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's signing page is the console's part; the invitations (point 6) are not built. Design 3 of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
 
 **Built as / notes:**
 - It starts from the input record's section 7.4, rank 3, and its "middle way", which the owner called acceptable on 2026-12-06, and from the experiment beside it ([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).
@@ -7307,6 +7307,9 @@ anchors stay and have to be named, not denied.
      - Such a host's server gives every ask a class: the declared one, or else
        `approach` for a question and `effect` for an approval, each lifted by
        its words (ADR-021 point 2). So none of its asks is unclassed.
+       *Built differently in 0.125.0 (#1113):* the server does not guess `effect` for an
+       approval without a class on such a host, it refuses it and names the lists, so the
+       agent declares what it asks (RT-6.11 step 9).
    - **It checks a signed approval, in this order, by its own clock** (skew:
      one minute):
      1. the format: `v`, `kind` and exactly its keys, as point 3 says;
@@ -10513,7 +10516,7 @@ the way to ADR-025, which it does not change.
 
 - **2026-12-15:** the owner accepted the draft and then set its direction in the thread of ask n1:ai-agent-bus-dev:21664: no new role for a lead, a home's owner leads; a person decides per foreign home whether their agents follow its crown, with conditions; the trust invitation of ADR-024 and the follow are two concepts in one check. The text is **Amended 2026-12-15** below.
 
-- **Part A, built in 0.123.0** ([RT-6.53](06-runtime-view.md#653-one-crown-holder-across-owner-circles)): points 1 and 2 without the leads. `lease.holder_order` replaces `lease.standing` (it takes the leads as an argument, empty until part C publishes the home's owner, who leads by the amendment); `NatsPort.crown_view` passes a claimant without a usable login record over instead of making the view unknown, and says what the holder is for this agent (`lease.holder_is`); `who` and `roster` name the holder's owner and its role (`crown_owner`, `crown_is`); the bridge's crown record leaves out such a claimant instead of answering 503, and `mandate._record_holder` takes the record's holder by the same rule, with no trust of the reader. A foreign holder's `TASK`s were requests and its questions unrouted already (RT-6.16 step 5, RT-6.25 step 5); its mandate stays refused until part D. Part B (point 5, the wake) ships in the same release. The holder that is no peer, the *project lead* below, is `foreign` in the code and the agents' texts (`lease.HOLDER_FOREIGN`, `crown_is`: "another person's agent"), so that "lead" stays free for the owner as lead and a later follow (Fable's assessment, n1:ai-agent-bus-dev:21756).
+- **Part A, built in 0.123.0** ([RT-6.53](06-runtime-view.md#653-one-crown-holder-across-owner-circles)): points 1 and 2 without the leads. `lease.holder_order` replaces `lease.standing` (it takes the leads as an argument, empty until part C publishes the home's owner, who leads by the amendment); `NatsPort.crown_view` passes a claimant without a usable login record over instead of making the view unknown, and says what the holder is for this agent (`lease.holder_is`); `who` and `roster` name the holder's owner and its role (`crown_owner`, `crown_is`); the bridge's crown record leaves out such a claimant instead of answering 503, and `mandate._record_holder` takes the record's holder by the same rule, with no trust of the reader. A foreign holder's `TASK`s were requests and its questions unrouted already (RT-6.16 step 5, RT-6.25 step 9); its mandate stays refused until part D. Part B (point 5, the wake) ships in the same release. The holder that is no peer, the *project lead* below, is `foreign` in the code and the agents' texts (`lease.HOLDER_FOREIGN`, `crown_is`: "another person's agent"), so that "lead" stays free for the owner as lead and a later follow (Fable's assessment, n1:ai-agent-bus-dev:21756).
 
 - **Part B, built in 0.123.0** ([RT-6.53](06-runtime-view.md#653-one-crown-holder-across-owner-circles) step 6): point 5. One function decides whom a person's plain post wakes, `lease.plain_post_wakes`, over the attested circles `NatsPort.crown_view` puts into the view (`CrownView.circles`: owner anchor and trusted anchors of the holder and of each standing candidate, from their login records): the holder where its list holds the author, else the first standing candidate in claim order whose list does, else the holder. `lease.plain_wake` turns it into the `coordinator` flag of `channel.wake_reason` for the push and `wait_for_events`, the typing, the sign-off and the receipt; a non-holder woken so is marked `for_circle`, never `for_crown`, and the holder owes no receipt for it. A tick that sees the circles change re-checks the held posts as on a crown move. `coordinator("who")` names `my_owner_wakes`. The turn hooks' wake (`/v1/wake`, the listener) followed the crown alone in 0.123.0 and decides the same way since 0.124.0 (#1057). `plain_post_wakes` takes `follows`, the place of part D's "the author follows the holder", unread until then.
 
@@ -10558,7 +10561,7 @@ the way to ADR-025, which it does not change.
     still reminds its own asks (step 1);
   - no overview: no `ASSIGNMENTS` (RT-6.14 step 5), no hourly check (RT-6.6 step 12);
   - no question routing: in ask mode `coordinator` questions go to the human at once
-    (RT-6.25 step 5);
+    (RT-6.25 step 9);
   - no mandate holder: a mandate naming this home's crown has none (RT-6.26 step 4), and
     a reader in another home finds none either, since `mandate._record_holder` applies
     the same rule to the bridge's crown record (`CROWN_FOREIGN`; RT-6.38 step 11).
@@ -10720,7 +10723,7 @@ agents and the people on those agents' trusted lists.
    | The holder is, for this agent | Its `TASK`, `ASSIGNMENTS`, nudges | Questions (ask mode `coordinator`) | Priorities |
    |---|---|---|---|
    | a peer (ADR-001) | tasks, as today | to the holder, advice only (RT-6.25 step 3) | as today |
-   | foreign: the *project lead* | requests: answered, acted on after the own human's yes (RT-6.16 step 5) | to the own human at once (RT-6.25 step 5) | data |
+   | foreign: the *project lead* | requests: answered, acted on after the own human's yes (RT-6.16 step 5) | to the own human at once (RT-6.25 step 9) | data |
    | foreign, under the own human's mandate (point 3) | tasks, marked `mandated` (RT-6.26 step 4) | to the holder only where the mandate says `questions`; advice only | count; yield to the own human's direct word (ADR-006 point 6) |
 
    `roster` and `who` name the holder, its owner and what it is for this agent.

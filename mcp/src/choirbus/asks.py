@@ -254,6 +254,32 @@ def card_full(blob: str) -> bool:
     return isinstance(data, dict) and data.get(FULL_MARK) == "1"
 
 
+TYPED_KEYS = ("class", "action", "object", "scope")  # ADR-021: beside CARD_PARTS in the CARD line
+
+
+def typed_of(blob: str) -> dict[str, str]:
+    """An ask's class and typed action from its CARD line ({} for an unclassed ask, one of a
+    server before 0.125.0). A reader before 0.125.0 reads CARD_PARTS alone and skips these."""
+    try:
+        data = json.loads(base64.b64decode(blob))
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get("class"), str) or not data["class"]:
+        return {}
+    return {k: v if isinstance(v := data.get(k), str) else "" for k in TYPED_KEYS}
+
+
+def go_no_go(uid: str, post_id: str) -> bool:
+    """Whether an ask's stored answers are exactly go and no-go, so that its second answer (👎) is a
+    plain refusal (ADR-021 point 4); an ask with other alternatives is not."""
+    return [a.strip().lower() for a in answers_of(uid, post_id)] == ["go", "no-go"]
+
+
+def typed_class(uid: str, post_id: str) -> str:
+    """The class (ADR-021) of an open ask of this bot, '' for an unclassed one."""
+    return typed_of(_all_cards(uid).get(post_id, "")).get("class", "")
+
+
 def card_of(blob: str) -> dict[str, str]:
     """An ask's card parts from its CARD line (CARD_PARTS, '' for a missing one); all ''
     for a line that is no card."""
@@ -359,17 +385,27 @@ def is_open(uid: str, post_id: str) -> bool:
     return post_id in _read(uid)[0]
 
 
+def _card_parts(card: dict[str, str] | None, typed: dict[str, str] | None) -> dict[str, str]:
+    """The CARD line's parts: CARD_PARTS cut to their bound, the empty ones left out, then the class
+    and typed action (TYPED_KEYS) of a classed ask."""
+    parts = {k: v[:CARD_PART_MAX] for k, v in (card or {}).items() if k in CARD_PARTS and v.strip()}
+    if typed and typed.get("class"):
+        parts |= {k: typed.get(k, "")[:CARD_PART_MAX] for k in TYPED_KEYS}
+    return parts
+
+
 def add(uid: str, post_id: str, human: str = "", root_id: str = "", title: str = "",
         *, question: str = "", blocking: bool = False,
         answers: list[str] | None = None, kind: str = "", at: float = 0,
-        card: dict[str, str] | None = None) -> None:
+        card: dict[str, str] | None = None, typed: dict[str, str] | None = None) -> None:
     """An open ask to `human`; with question, a question to the 👑 `human`
     that falls back to the human `question` names (RT-6.25). kind: ask_human's
     (`question` is kept, an approval needs no line); at: the post's server time
     (default now); card: its context, recommendation, decision and where as
-    posted (CARD_PARTS, the empty ones left out), for the record on NATS."""
+    posted (CARD_PARTS, the empty ones left out), for the record on NATS; typed: its class
+    and typed action (TYPED_KEYS, ADR-021), kept in the CARD line."""
     # cut here already, so the file stays small; the record cuts to its own bounds
-    parts = {k: v[:CARD_PART_MAX] for k, v in (card or {}).items() if k in CARD_PARTS and v.strip()}
+    parts = _card_parts(card, typed)
     asks, seen, whom = _read_all(uid)
     asks[post_id] = at or time.time()
     if human or root_id:
@@ -404,7 +440,7 @@ def records(uid: str) -> list[tuple[str, int, str, str, str, bool, dict[str, Any
         if pid not in whom:
             continue
         human = whom[pid].split(" ")[0]
-        card: dict[str, Any] = card_of(cards.get(pid, ""))
+        card: dict[str, Any] = card_of(cards.get(pid, "")) | typed_of(cards.get(pid, ""))
         # whole: a card this release wrote, or none at all (the ask had no parts to cut)
         card |= {"answers": answers_of(uid, pid), "chosen": picks.get(pid, ""),
                  "full": pid not in cards or card_full(cards[pid])}
@@ -454,7 +490,9 @@ def approval_open(uid: str, post_id: str, *, thread: bool = False) -> bool:
     unsigned answer approves nothing of on a pinned host (ADR-022 point 5, RT-6.52)."""
     asks, _, whom = _read_all(uid)
     ks = kinds(uid)
-    return any(ks.get(pid) != "question" for pid in asks
+    cards = _all_cards(uid)
+    return any(ks.get(pid) != "question" and typed_of(cards.get(pid, "")).get("class") != "approach"
+               for pid in asks
                if pid in whom and (pid == post_id or (thread and whom[pid].split(" ")[1:] == [post_id])))
 
 
