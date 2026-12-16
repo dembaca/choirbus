@@ -2,16 +2,16 @@ choirbus {{ .Chart.AppVersion }} is installed (ADR-033): the login service, the 
 The chart reads every key from existing Secrets and holds none itself.
 
 What is left to the operator (ADR-033, point 3): switch auth.directoryImported on once the
-operator guide (chapter 7) says so. The bridge's buckets and its presence consumer are made by the
+operator guide ("Set up the directory and the first home") says so. The bridge's buckets and its presence consumer are made by the
 login service at its start (from 0.120.0); nothing to do by hand for the bridge.
 {{- if not .Values.nats.bundled }}
   - NATS is not bundled: it must be a server dedicated to the bus, set up as the operator
-    guide (chapter 2) lists.
+    guide's appendix "Installing without the chart" lists.
 {{- end }}
 {{- if .Values.nats.bundled }}
 
 The bundled NATS keeps the bus's whole state in the claim "data-{{ include "choirbus.name" (dict "root" . "component" "nats") }}-0".
-`helm uninstall` leaves it; back it up (operator guide).
+`helm uninstall` leaves it; back it up (operator guide, "Back up and restore").
 Inside the namespace the services reach it as tls://{{ include "choirbus.name" (dict "root" . "component" "nats") }}:4222 by default: the server's certificate
 must name that host (and the host name agents use from outside).
 {{- end }}

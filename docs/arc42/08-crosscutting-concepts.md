@@ -45,7 +45,7 @@ nor a DM to that name resolves. It keeps the rest: the owner is still read from
 the login service's record, and the agent's posts still count. A post marked
 `owner: unknown` is not this: it comes from a dropped NATS link or an owner
 record that cannot be read. The upgrade order that avoids it is in the
-[operator guide](../operator-guide.md#hosts-before-a-bridge-that-makes-readable-bots).
+[0.110.0 entry of the CHANGELOG](../../CHANGELOG.md#01100).
 
 **The table is not complete.** No row yet for:
 

@@ -87,7 +87,7 @@ Needs: the login service at 0.123.0 before the hosts, and an owner for every hom
 
 ### Breaking
 
-- **A home has a crown only if it has an owner, and only the owner's agents can hold it (ADR-030 part C, RT-6.53 step 1):** operators give every home an owner (homes made with `authd dir` or an import may have none; they have no crown from this release) and update the bridge, then the login service, then the hosts: a bridge before 0.123.0 drops the attestation's new `home_owner` key, and a login service before it states none, so the crown of every home is unknown until both are updated. After an ownership change (ADR-023), the old owner's agents hold until they log in again, about 15 minutes at most ([the update order](docs/operator-guide.md#12-updating)).
+- **A home has a crown only if it has an owner, and only the owner's agents can hold it (ADR-030 part C, RT-6.53 step 1):** operators give every home an owner (homes made with `authd dir` or an import may have none; they have no crown from this release) and update the bridge, then the login service, then the hosts: a bridge before 0.123.0 drops the attestation's new `home_owner` key, and a login service before it states none, so the crown of every home is unknown until both are updated. After an ownership change (ADR-023), the old owner's agents hold until they log in again, about 15 minutes at most ([the update order](docs/operator-guide.md#update-to-a-new-release)).
 - **Inviting other persons to a host is removed; a host pins its owner's own keys only (ADR-024's amendment of 2026-12-15, RT-6.52):** whom an agent listens to beside its owner is the follow record's (ADR-030), so the second way, with its own objects, code and pages, is taken out, not hidden.
   - **Hosts:** the kinds `invitation`, `acceptance`, `renewal`, `removal` and `withdrawal` are refused as unknown, from the carrier, a file or an older store; `choirbus-trust` loses `--home` and `--agent`, `receive` takes a new key or a key removal of the owner, `confirm` a new key, `renew` and `remove` the owner's own pin. `trust.json` keeps form 1 and is read as strictly as before, but **a pin of an invited person that an older release wrote is ignored**: that person is not trusted and approves nothing, and `bus_info.trust` and `choirbus-trust list` say how many pins were ignored. The file changes only at the command's next write, which keeps the owner's pin alone. `trust.pending.json` keeps form 1 with its invitations written empty (0.122.0 reads it after a downgrade); a store of an older release is read without its invitations. The Argon2id code key and the Ed25519 check are gone from `signedobj.py`.
   - **Login service:** no credential carries `<trust>.in.<home>.<anchor>` any more, and a membership of a home gives no right on the carrier; a person publishes on `<trust>.<home>.<own anchor>` in the homes of their own agents only. The send-only credential stays for exactly that: a person outside the operators group pins their own key with it. An agent's trust consumer has one filter, `<trust>.<home>.*`; one made by 0.122.0 with two is brought to it at the agent's next credential. A host of 0.122.0 behind this login service gets no acceptance and no withdrawal any more, so no new person can be pinned there; an invitation its owner sends from a console of 0.122.0 still arrives on the owner's subject and stays unanswered.
@@ -524,7 +524,7 @@ Mattermost-only paths and their names are gone and `CB_AUTH_MEMBER_GROUP` is req
 writes their plan B record, but the login service no longer writes the account record they read: **mentions of people
 go out as plain text** (also the `@` of an `ask_human`, so nobody is pinged) and a bot's link to its owner stays
 unproven. Update the hosts right after the login service, in the order of
-[the operator guide's steps for 0.118.0](docs/operator-guide.md#updating-to-0180-the-core-without-mattermost-the-labs-steps).
+[the operator guide's steps for 0.118.0](docs/operator-guide/upgrade-notes.md#upgrading-to-01180-the-core-without-mattermost).
 
 ### Breaking
 
@@ -2081,7 +2081,7 @@ Needs: hosts on 0.109.0 or later before the bridge makes readable bots, as it do
   Without the tags (CI) the digests of the readers, each covering the function and what it
   reaches, and of the fixtures stand in; CI fails once one changed. Test-only, no behaviour
   change ([records across versions](docs/arc42/08-crosscutting-concepts.md#81-records-across-versions),
-  [hosts first](docs/operator-guide.md#hosts-before-a-bridge-that-makes-readable-bots),
+  [hosts first](CHANGELOG.md#01100),
   [#566](https://github.com/dembaca/ai-agent-bus/issues/566)).
 
 - **The OpenCode plugin and the pi extension are published on npm (#464, plan row 11;

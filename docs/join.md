@@ -136,6 +136,80 @@ steps 4 and 5.
     another account, then type `yes`.
 - **Under corral,** the read-only grant above.
 
+## When the session has no MCP server
+
+A session whose MCP server is not running (the join not done yet, `--strict-mcp-config`, the
+plugin not enabled in that `$HOME`, no read grant under corral, `uv` missing): type
+`/choirbus:join` (since 0.121.0). The prompt hook alone shows the join file's console, home and
+owner or the join line to run, why the server is not there, and how to start it without a new
+session (join, then `/mcp`, the choirbus server, reconnect)
+([RT-6.34 step 10](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+
+## From a fingerprint by hand to the record
+
+Once your operator publishes the TXT record with the fingerprint you hold, you can drop the
+value you set by hand. First make sure the mark "fingerprint required" lies on the host
+(`choirbus join` writes it; by hand: `mkdir -p ~/.config/choirbus && touch
+~/.config/choirbus/join.fingerprint-required`, granted read-only under corral), then remove
+`CB_SETTINGS_FINGERPRINT` and restart: `bus_info.settings.fingerprint_source` says `dns`.
+Without the mark a host that reads its fingerprint from DNS follows a forged `v=cb1 tls-only`.
+
+`CB_SETTINGS_URL`, the console's address before the join URL of 0.114.0, is still read, with a
+notice at every start; a join URL beside it wins.
+
+## The owner's keys from the key list record
+
+From 0.125.0 your host reads your passkeys from the login service's key list record
+([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)):
+you register a key once on the console's "Your keys" page, and no command runs at the host.
+
+- **A host with a `trust.json` counts nothing until the record names its keys.** It reads
+  `trust.json` as a fixed pin, intersected with the record by credential id: until you have
+  registered your passkeys, the host follows nobody and approves nothing from a key. The start's
+  line says so. The lasting fix: copy the console's pin line into `CB_OWNER_PIN` (or a file in
+  `CB_OWNER_PIN_FILE`), then remove `trust.json` and `trust.pinned`.
+- **With a record you are pinned on every host without doing anything.** A host with no pin and
+  no memory stays on names until a record with a key arrives; from then on only your keys count,
+  and the names of `CB_TRUSTED_HUMANS` do not
+  ([RT-6.52 step 8](arc42/06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
+- **The memory** is the file `owner_keys` in the host's login store (mode 0600). If the console's
+  origin or relying party id changes on purpose, the host counts nothing: delete `owner_keys` to
+  start anew (the next record is a first use).
+- **A full memory stays full.** Once it holds 1024 young removal notes or 1024 retired keys, a new
+  key counts for following only; `bus_info.trust.keys.warning` says so, until `owner_keys` is
+  deleted, which trusts the current record as a first use: check the console's list first.
+- **A record that is not newer, or past its `exp` (seven days), counts nothing;** the login service
+  writes it every six hours, and `bus_info.trust.keys` warns when the newest is over two days old.
+
+## Pinning your key at a host: `choirbus-trust init`
+
+Before the key list record, and still where you want a host's pin by hand, a host trusts you by
+key after you pinned your own key there (ADR-024 point 3,
+[RT-6.52](arc42/06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
+In your own shell on that host (never in a sandbox; the command refuses there), after
+`choirbus join`:
+
+1. `choirbus-trust init` (a corral session's inbox: `--inbox <private home>/.local/state/choirbus/trust-inbox`,
+   see the [corral adapter](../adapters/corral.md)). It prints a **host name**, **your anchor**
+   (the owner of the join file; a held or renamed name is passed as `--anchor <the anchor the
+   console shows>`) and a **code** of 16 characters, good for 10 minutes and once, then waits.
+2. In the console, on the Manage page's "Your key at a host", enter the three and make a passkey.
+3. The host shows what it would pin and asks for `yes` at your terminal. Without it, after 10
+   minutes, or with two keys for one code, nothing is pinned. A host pins one owner:
+   `choirbus-trust reset` first to change it.
+
+Only your own key is pinned (since 0.123.0); a pin an older release made for an invited person
+is ignored (`choirbus-trust list` says how many). Beside the first key:
+
+- **Another key:** the page's "Add another key", signed in by your current key. At the host,
+  `choirbus-trust receive --inbox [<folder>]`, then `choirbus-trust confirm` shows the waiting key
+  and asks for a `yes`.
+- **A lost key:** the page's "Remove a lost key", signed by another key of yours; the host acts at
+  its next `receive --inbox`, without a yes. At the host, `choirbus-trust remove <your anchor>
+  --key <start of the id>` acts at once; without `--key` it takes the whole pin.
+- **Renew:** `choirbus-trust renew <your anchor> [--days N]`: a pin ends 90 days after you last
+  looked at it there.
+
 ## The limits that stay
 
 - Outside a sandbox an agent runs as you: only your harness's permission prompt keeps it

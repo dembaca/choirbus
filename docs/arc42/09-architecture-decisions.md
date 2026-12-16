@@ -6661,7 +6661,7 @@ publishing: the owner, ask n1:ai-agent-bus-dev:17383); the chart built since 0.1
 chart from the signed tag since 0.124.0 (#811); open: the emergency brake's file (point 7), the kind
 smoke test in CI (point 11), the roll-out (point 12).
 
-How to install with it is [the operator guide's chapter 13](../operator-guide.md#13-installing-with-the-helm-chart).
+How to install with it is [the operator guide's chapter 13](../operator-guide.md#install-with-the-chart).
 
 **Context:**
 
