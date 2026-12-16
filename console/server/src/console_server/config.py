@@ -434,13 +434,18 @@ def in_group(groups: tuple[str, ...] | list[str], group: str) -> bool:
     return bool(group) and any(g and _top_level(g) == want for g in groups)
 
 
+# str.isspace also holds the information separators U+001C..U+001F, which Go's
+# unicode.IsSpace does not: left out, so that both sides refuse the same names.
+_NOT_GO_SPACE = frozenset("\x1c\x1d\x1e\x1f")
+
+
 def check_group(name: str) -> str | None:
     """Why a configured group can never match a claim (the login service's
     token.CheckGroup): "/" alone, a trailing "/", or any white space. None when
     it can; an empty name is each setting's own matter."""
     if name == "/" or name.endswith("/"):
         return f"group {name!r}: it must not be \"/\" or end in \"/\""
-    if any(c.isspace() for c in name):
+    if any(c.isspace() and c not in _NOT_GO_SPACE for c in name):
         return f"group {name!r}: it must not hold white space"
     return None
 

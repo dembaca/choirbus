@@ -18,6 +18,6 @@
     {"group": "", "claims": [""], "in": false},
     {"group": "", "claims": ["ops"], "in": false}
   ],
-  "accepted": ["ops", "/ops", "/a/b", "DGI-app-choirbus-operator"],
-  "refused": ["/", "ops/", "/a/b/", "a b", " ops", "ops\t"]
+  "accepted": ["ops", "/ops", "/a/b", "DGI-app-choirbus-operator", "a\u001fb"],
+  "refused": ["/", "ops/", "/a/b/", "a b", " ops", "ops\t", "a\u3000b", "a\u00a0b"]
 }
