@@ -4,7 +4,7 @@
 // `approach` ask and a refusal ask for nothing: no gesture, no proof, the answer goes as before.
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { AnswerChoice, Ask, ConsoleApi, Operator, PersonKey } from "../api/types"
-import { needsProof, proofFor, type Signing } from "../trust/approve"
+import { needsProof, proofFor, signedFields, type Signing } from "../trust/approve"
 import { browserSessionStore, type SessionStore } from "../trust/sessionStore"
 
 /** What the answer box asks of the page: the proof for a choice (null: none needed), and the
@@ -40,6 +40,7 @@ export function useSigner(api: ConsoleApi, operator: Operator | null, asks: read
       async keys() { return (await read()).keys },
       async proof(ask, choice, card, hostKey) {
         if (!needsProof(ask, choice)) return null
+        listed = null   // the list as it is now: a key removed on "Your keys" no longer signs
         const { rp, keys } = await read()
         if (!rp) throw new Error("no passkey is listed for you: add one on the page \"Your keys\"")
         const signing: Signing = { anchor, rp, keys: keys.map((k) => k.credential_id), store, homes: homesRef.current }
@@ -90,10 +91,21 @@ export function HostKeyPick({ pick }: { pick: Picker }) {
   )
 }
 
+/** What a yes signs, beside the buttons: the fields the signed approval holds, as it holds them. */
+export function SignedWhat({ ask }: { ask: Ask }) {
+  const fields = signedFields(ask)
+  if (fields.length === 0) return null
+  return (
+    <dl className="ask__signed" aria-label="What a yes signs">
+      {fields.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v === "" ? "—" : v}</dd></div>)}
+    </dl>
+  )
+}
+
 /** What the answer box says before a gesture: the class of the ask and what the person's step is. */
 export function signHint(ask: Ask): string | null {
   switch (ask.typed?.class) {
-    case "effect": return "A yes here is signed: by your session key (one passkey gesture a day, then a click)."
+    case "effect": return "A yes here is signed by your session key: one passkey gesture every 8 hours, then a click."
     case "host": return "A yes here is signed with your passkey: your system's dialog asks for it."
     default: return null
   }

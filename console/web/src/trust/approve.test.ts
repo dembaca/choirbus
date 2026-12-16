@@ -5,7 +5,8 @@ vi.mock("./passkey", () => ({
 }))
 
 import type { Ask } from "../api/types"
-import { certHomes, needsProof, proofFor, type Signing } from "./approve"
+import { approvalObject } from "./approvals"
+import { certHomes, needsProof, proofFor, signedFields, type Signing } from "./approve"
 import { sign } from "./passkey"
 import type { SessionRecord, SessionStore } from "./sessionStore"
 import { loads, unb64u, type Json } from "./signedobj"
@@ -69,5 +70,37 @@ describe("RT-6.56 the page signs a classed ask's yes (ADR-022 point 2)", () => {
   it("a certificate names the ask's home first and at most 16 homes", () => {
     expect(certHomes("b", ["a", "b", "c"])).toEqual(["b", "a", "c"])
     expect(certHomes("x", Array.from({ length: 20 }, (_, i) => `h${i}`))).toHaveLength(16)
+  })
+
+  it("of other alternatives than go and no-go, the second is signed too: only the host's plain refusal is not", async () => {
+    const alt = { ...ask("effect"), answers: ["merge", "rebase"] } as Ask
+    expect(needsProof(alt, "no")).toBe(true)
+    expect(await proofFor(alt, "no", "a".repeat(64), signing())).not.toBeNull()
+    expect(needsProof({ ...ask("effect"), answers: [] } as Ask, "no")).toBe(false)
+    expect(needsProof({ ...ask("effect"), answers: ["Go", "No-Go"] } as Ask, "no")).toBe(false)
+  })
+
+  it("what the page shows beside the buttons is what the approval signs (ADR-022: shown is signed)", async () => {
+    for (const cls of ["effect", "host"] as const) {
+      const a = ask(cls)
+      const proof = await proofFor(a, "go", "e".repeat(64), signing(), "K1")
+      const signed = object(proof ?? "")
+      for (const [k, v] of signedFields(a)) expect(signed[k]).toBe(v)
+      const built = approvalObject({ ask: a.id, agent: a.typed?.agent ?? "", card: "e".repeat(64), class: cls,
+        action: a.typed?.action ?? "", object: a.typed?.object ?? "", scope: a.typed?.scope ?? "", answer: "go", anchor: "dion", key: "K", now: NOW })
+      expect(Object.keys(built).filter((k) => ["class", "action", "object", "scope", "agent"].includes(k)).sort())
+        .toEqual(signedFields(a).map(([k]) => k).sort())
+    }
+    expect(signedFields(ask())).toEqual([])
+    expect(signedFields(ask("approach"))).toEqual([])
+  })
+
+  it("a certificate made while a key was listed is made anew once that key is removed", async () => {
+    const store = memory()
+    await proofFor(ask("effect"), "go", "a".repeat(64), signing(store, ["K1", "K2"]))
+    await proofFor(ask("effect"), "go", "a".repeat(64), signing(store, ["K1", "K2", "K3"]))
+    expect(sign).toHaveBeenCalledTimes(1)                     // a key added: the certificate holds
+    await proofFor(ask("effect"), "go", "a".repeat(64), signing(store, ["K2"]))
+    expect(sign).toHaveBeenCalledTimes(2)                     // K1 removed: a new gesture
   })
 })

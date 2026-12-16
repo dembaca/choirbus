@@ -23,11 +23,23 @@ export interface Signing {
 }
 
 /** Whether `choice` on `ask` needs a signed approval: an ask of class `effect` or `host` (card v3),
- * and every choice but the refusal, the second of a go / no-go ask (ADR-022 point 2). */
+ * and every choice but the refusal. The refusal is the second answer only of an ask whose answers
+ * are none or exactly go and no-go, as the host's `asks.go_no_go` reads them (ADR-022 point 2);
+ * of other alternatives each one is signed. */
 export function needsProof(ask: Pick<Ask, "typed" | "answers">, choice: AnswerChoice): boolean {
   const cls = ask.typed?.class
   if (cls !== "effect" && cls !== "host") return false
-  return choice !== "no"
+  const answers = (ask.answers ?? []).map((a) => a.trim().toLowerCase())
+  const goNoGo = answers.length === 0 || (answers.length === 2 && answers[0] === "go" && answers[1] === "no-go")
+  return !(choice === "no" && goNoGo)
+}
+
+/** What a yes signs, as the person sees it beside the buttons (ADR-021: the console shows them;
+ * ADR-022: what is shown is what is signed): exactly the fields `approvalIn` puts into the object. */
+export function signedFields(ask: Pick<Ask, "typed">): [string, string][] {
+  const t = ask.typed
+  if (t === undefined || (t.class !== "effect" && t.class !== "host")) return []
+  return [["class", t.class], ["action", t.action], ["object", t.object], ["scope", t.scope], ["agent", t.agent]]
 }
 
 const seconds = (s: Signing): number => (s.now ?? (() => Math.floor(Date.now() / 1000)))()
@@ -48,11 +60,13 @@ export function certHomes(home: string, homes: readonly string[]): string[] {
  * certificate one gesture of any of the person's passkeys signs. */
 async function sessionFor(s: Signing, home: string, now: number) {
   const live = await liveSession(s.store, s.anchor, now)
-  if (live !== null && (live.homes ?? []).includes(home)) return live
+  // a key removed from the list since the certificate: the host no longer takes it, so a new one
+  const listed = live !== null && (live.keys ?? []).every((k) => s.keys.includes(k))
+  if (live !== null && listed && (live.homes ?? []).includes(home)) return live
   const { pair, spki } = await makeSessionKey()
   const homes = certHomes(home, s.homes)
   const certificate = await certificateEnvelope({ anchor: s.anchor, signerCred: s.keys, spki, homes, rp: s.rp, now })
-  const rec = { pair, certificate, exp: now + SESSION_LIFE, id: await sessionKeyId(spki), homes }
+  const rec = { pair, certificate, exp: now + SESSION_LIFE, id: await sessionKeyId(spki), homes, keys: [...s.keys] }
   await s.store.save(s.anchor, rec)
   return rec
 }

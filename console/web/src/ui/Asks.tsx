@@ -14,7 +14,7 @@ import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
 import { needsProof } from "../trust/approve"
-import { HostKeyPick, SignerContext, signHint, useAskSigning, useSigner } from "./AskSign"
+import { HostKeyPick, SignedWhat, SignerContext, signHint, useAskSigning, useSigner } from "./AskSign"
 import "./Asks.css"
 
 /** An ask's group (#800), as the Progress page's (Home / Repo / Owner / None): (key, label). */
@@ -703,6 +703,7 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   const hint = signHint(ask)
   return (<>
     {hint && <p className="ask__signs">{hint}</p>}
+    <SignedWhat ask={ask} />
     {signing.pick && <HostKeyPick pick={signing.pick} />}
     <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton} status={status} who={who}
       follow={offer ? { offer, picked: andFollow } : undefined}

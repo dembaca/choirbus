@@ -2,6 +2,7 @@ import { LogOut } from "lucide-react"
 import { useEffect, useRef } from "react"
 import type { ConnState } from "../api/types"
 import { toggleLabel, type Theme } from "../theme"
+import { clearAll } from "../trust/sessionStore"
 import { Logo, MoonIcon, SunIcon } from "./icons"
 import "./TopBar.css"
 
@@ -106,7 +107,7 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
           </span>
           {/* RT-6.43 step 9: a POST (no link or <img> can log anyone out);
               the server ends its session, then Keycloak's */}
-          <form method="post" action="/logout" className="topbar__logout">
+          <form method="post" action="/logout" className="topbar__logout" onSubmit={endSessionKeys}>
             <button type="submit" title="log out of the console and of Keycloak">
               <LogOut size={13} aria-hidden="true" /> Log out
             </button>
@@ -115,6 +116,15 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
       </div>
     </header>
   )
+}
+
+/** The logout ends the session keys this browser keeps (RT-6.56 step 7) before the form goes: a
+ * shared browser keeps no key that signs in the person's name. At most a second's wait. */
+export function endSessionKeys(e: { preventDefault: () => void; currentTarget: HTMLFormElement }, clear = clearAll): void {
+  e.preventDefault()
+  const form = e.currentTarget
+  const wait = new Promise((r) => setTimeout(r, 1000))
+  void Promise.race([clear().catch(() => {}), wait]).finally(() => { form.submit() })
 }
 
 /** What the Asks number counts: the open asks, those for the operator, and the
