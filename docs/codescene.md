@@ -1,7 +1,9 @@
 # CodeScene on the pull requests
 
-CodeScene's free plan for open source reviews this repository's pull requests: project 88637
-on codescene.io. Its findings come as annotations on a check run of the PR's head. How authors
+CodeScene's free plan for open source reviews this repository's pull requests. Its findings
+come as annotations on the check run "CodeScene Code Health Review (<target branch>)" of the
+PR's head, from the GitHub app `codescene-access`. The check run's summary links the project on
+codescene.io (89211 on 2026-12-16). How authors
 and reviewers read them is in [CLAUDE.md](../CLAUDE.md#codescenes-findings).
 
 ## What only the repository's owner can do
@@ -17,10 +19,10 @@ repository or the chat.
    annotations in the check run ("Post annotations in the Check Run"). It does not comment on
    every PR. The threshold is 80.
 3. **The PRs that matter are not filtered out.** Fix and feature PRs target a release
-   branch `release/<version>`, not `main` (see *Release branches* in CLAUDE.md). The release
-   PR's source is `release/<version>`. The integration's filters must let both through:
-   - "Ignore PR Stacks" off, if it skips PRs whose target is not the default branch;
-   - no source branch exclusion `^release/`, if the release PR into `main` is to be reviewed.
+   branch `release/<version>`, not `main` (see *Release branches* in CLAUDE.md); with
+   "Ignore PR Stacks" on they are reviewed (first seen on #1135). The source branch
+   exclusion `^release/` leaves out the release PR into `main`, which only carries what its
+   PRs were reviewed for.
 4. **The check.** After the next push to any open PR, the first `gh api` command in
    CLAUDE.md lists a check run whose app slug names CodeScene. If none comes, the
    integration does not reach this repository: check steps 1 to 3.

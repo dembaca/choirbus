@@ -212,8 +212,8 @@ own checks go into `scripts/doc-check.py`.
 
 ## CodeScene's findings
 
-CodeScene reviews each PR (project 88637 on codescene.io, [docs/codescene.md](docs/codescene.md))
-and posts its findings as annotations on a check run. Before you call a PR done, read them for
+CodeScene reviews each PR ([docs/codescene.md](docs/codescene.md)) and posts its findings as
+annotations on a check run, "CodeScene Code Health Review (<target branch>)" (app `codescene-access`). Before you call a PR done, read them for
 its head:
 
 ```bash
