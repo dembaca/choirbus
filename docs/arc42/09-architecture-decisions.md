@@ -2420,7 +2420,8 @@ service, not first for bot accounts the move removes; the action-bound approval 
     | Bot accounts per agent, welcome DM, bot sweep and kept bots (RT-6.1, RT-6.18 steps 9 and 10) | the bridge (RT-6.44); the bot outlives a session there |
     | Enrollment tokens and the owner binding (`/agent-token`), the shared registration secret | gone: the device login and the login service bind the owner |
     | Owner attestation (RT-6.24), per-agent trusted-humans list | the login service's attestation on `<presence>.attest.<name>.v1` (RT-6.41) |
-    | Ask mode, mandate, debug records (RT-6.25, RT-6.26, RT-6.31) and the visibility setting | signed records the bridge serves; set by the console (ADR-029) |
+    | Ask mode, mandate, debug records (RT-6.25, RT-6.26, RT-6.31) | signed records the bridge serves (with the crowns and the release record); set by the home's owner in the console (ADR-029) or by an administrator with `authd dir` (ADR-029 point 2) |
+    | The visibility setting | decided, not built (point 12) |
     | Release record and release-key distribution (RT-6.30, ADR-011) | the bridge; the release signature stays the owner's |
     | `/agent-*` slash commands | gone since 0.115.0 (ADR-029) |
     | Host state: read watermark; open asks, reminders, stall state | the consumer's sequence; the rest stays host state of the MCP server |
@@ -2434,7 +2435,7 @@ service, not first for bot accounts the move removes; the action-bound approval 
     named for what the hosts read there, since every `CB_BRIDGE_` name is the bridge's own
     ([docs/env-names.md](../env-names.md#which-prefix)).
 
-    **The bridge's admin account** (owner, 2026-11-26, ask `s6hymrijwtf4ic4ida1brb4s7o`; changed 2026-11-29,
+    **The bridge's admin account** (formerly open point 3; owner, 2026-11-26, ask `s6hymrijwtf4ic4ida1brb4s7o`; changed 2026-11-29,
     #366): a dedicated regular user with `system_admin` and a personal access token
     (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, a Kubernetes secret), used only by the bridge's bot management; not the bridge
     bot that posts, which has no admin right, and not a bot (Mattermost refuses `POST /api/v4/bots` to a bot's
@@ -2462,7 +2463,8 @@ service, not first for bot accounts the move removes; the action-bound approval 
     service lets an agent act as another agent or a human). A human reviews them fully, the owner or one the owner
     names, before they run beyond a test channel; the owner maintains and reviews the login service himself while
     it runs in the lab. Every rollout to Kubernetes, every Keycloak change and every new plugin version needs the
-    owner's approval, asked by the agent that carries it out, one decision per ask.
+    owner's approval, asked by the agent that carries it out, one decision per ask. Built and tried only in the lab;
+    no other Mattermost installation is touched.
 16. **The sender, with native NATS means: no signed envelope, no further service** (owner, 2026-11-22; proven
     against an embedded nats-server 2.15.3 with the real auth callout,
     `services/auth/internal/callout/native_sender_test.go`). NATS checks a publish's subject against the
@@ -5167,11 +5169,13 @@ in Keycloak does not change `anchor`; whoever then takes the old name gets their
 - **The import and the upkeep** (RT-6.40): a password account became a member only once an administrator confirmed
   its claim (RISK-18); a channel without a human creator with a `sub` gets no owner, so only administrators keep it.
 - **The account index after the import** (#59, RT-6.41 step 2): a login whose Mattermost account is bound by OpenID
-  to exactly the token's `sub` moved that account's name onto its identity, even from another; a password account,
-  the import or any other source never moves a name. On purpose: a trust list names names, so after a move the
-  trust goes to the **new** holder; the move is logged and recorded as `moved_from`; if the index cannot be
-  written the login fails, since a stale entry would trust the former holder; an entry whose new holder never logs
-  in stays until an administrator removes it (`authd dir account rm`). Changed by ADR-032 point 4: the binding of
+  to exactly the token's `sub` once moved that account's name onto its identity, even from another holder. Today a
+  login never takes a name another identity holds: it is refused (`ErrNameHeld`, RT-6.41 step 2) until an
+  administrator confirms the move (`authd dir account set`), and only that move records `moved_from`; a password
+  account, the import or any other source never moves a name. On purpose: a trust list names names, so after a
+  move the trust goes to the **new** holder; the move is logged; if the index cannot be written the login fails,
+  since a stale entry would trust the former holder; an entry whose new holder never logs in stays until an
+  administrator removes it (`authd dir account rm`). Changed by ADR-032 point 4: the binding of
   a Mattermost account is proven and kept by the bridge, by the same proofs; name equality alone proves nothing.
 
 **Alternatives considered:** (a) Mattermost stays the source of names and membership: nothing to build, but the bus
@@ -5210,9 +5214,8 @@ credential. Why one service: one component holds the Mattermost administrator ri
 privileged surface and one place to review (ask `8ar9duhmu7gx8fpoxozzhzp99y`, "one bridge bot", and the owner's
 follow-up: "so that all Mattermost-related functions are in one service").
 
-1. **One bot per agent** (after a pilot of 2026-11-24, #90, with one bridge bot naming the agent in each post): the
-   bridge makes and sweeps the agents' bots with the admin account of ADR-014 point 13 (RT-6.44). The registrar's
-   Go code moved into `services/bridge/internal/registrar` (#151) and the registrar is gone since 0.106.0.
+1. **The pilot (2026-11-24): one way, NATS to Mattermost**, with one bridge bot naming the agent in each post (#90);
+   it led to one bot per agent (point 3).
 2. **People's posts and reactions onto NATS**, the mechanics in
    [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) and `docs/protocol.md`. The owner accepted eighteen
    points as recommended (each with its reason and the alternative; 15 to 18 were details the first draft filled
@@ -5256,7 +5259,7 @@ follow-up: "so that all Mattermost-related functions are in one service").
       (ask `7iyd6k3r47difyomcy9koczm3r`, #266): the binding to one of the session's attested trusted anchors
       decides, the group stays a ceiling for logins only (ADR-014 point 10, RT-6.41 step 6).
    9. **An approver who runs no agent gets a record by a login of their own**, else a trusted approver without an
-      agent could never approve. Built through the console's login (#266), whose record is republished every hour;
+      agent could never approve. Built through the console's login (#266), whose record is written at each issue;
       the host's login without an agent is not built. Rejected at first: only the console's login, not yet built
       then.
    10. **Before the records exist, every person goes under `-`**: a Mattermost username is chosen by its holder,
@@ -5296,7 +5299,10 @@ follow-up: "so that all Mattermost-related functions are in one service").
    strict (format v1, exactly its fields, no unknown or duplicate key, no empty message), a record that does not
    decode counts as unbound and no approver, and direct get stays off on every stream so no stored message can be
    replayed there (RT-6.42 steps 2 and 10).
-3. **Asks and slash commands** were to move into the bridge; instead asks go over NATS (RT-6.11) and the slash
+3. **The registrar moves into the bridge: one bot per agent.** The bridge makes and sweeps the agents' bots with the
+   admin account of ADR-014 point 13 (RT-6.44). The registrar's Go code moved into
+   `services/bridge/internal/registrar` (#151), and the registrar is gone since 0.106.0.
+4. **Asks and slash commands** were to move into the bridge; instead asks go over NATS (RT-6.11) and the slash
    commands are gone since 0.115.0 (ADR-029).
 
 **Not part of this decision:** a bridge for Teams or Zulip, several tenants, and when Mattermost could be switched
