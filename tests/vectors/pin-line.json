@@ -1,0 +1,37 @@
+{
+ "about": "The owner's fixed pin line (RT-6.55 step 8, ownerpin.py) the console's page \"Your keys\" shows: the Python encoder and the TypeScript one (console/web/src/trust/pinline.ts) make the same line from the same key list. Generated once.",
+ "anchor": "dion",
+ "view": {
+  "rp_id": "console.example",
+  "origin": "https://console.example",
+  "keys": [
+   {
+    "credential_id": "AAAAAAAAAAAAAAAAAAAAAA",
+    "alg": "ES256",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZzCbIHufRomurm731OUw_UkV-_uIgeOqQd3BZFFger-c_Mr4e7OmRrQPC9CYCOThhgj4kDLTqsDSQUB_I069nA",
+    "label": "key 0",
+    "added": 1800000000
+   },
+   {
+    "credential_id": "AQEBAQEBAQEBAQEBAQEBAQ",
+    "alg": "EdDSA",
+    "public_key": "MCowBQYDK2VwAyEAiB42_ZiVuTo98FG-1ze27wBqYoNcur68tbe2ZNKaH9Q",
+    "label": "key 1",
+    "added": 1800000000
+   },
+   {
+    "credential_id": "AgICAgICAgICAgICAgICAg",
+    "alg": "RS256",
+    "public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2jvRnnyQc6nbjSHXTIiGZjels0UGUwnTluXDQVR_I2VN-xIOTZAqpSCw2fP6gv9Pz8ut6g8uzSVLyA9qq7YlC7V47odOyVof4ttTPRAhvC6vKqRdXWl_UZkSmqO4fnq5FD1VMkeDMX9OECXL_DKD7xAuT7cgnhvsS9_1CEaFyMZq6ZggX_G38IleDg7yz0cGJyhOYJTXm6Q91cJKwT9kFMeVmPffaG-H4XJEACuALZLjkykgbEuAFD29LhoiJTtvTl8aUvj2zAya5pAqKXs6nOS4fZxI031Mi-sRoKETA3-8M6qbwiSV2VhV3aH0V8RNCwwl61p9scsppzN6G0BVYQIDAQAB",
+    "label": "key 2",
+    "added": 1800000000
+   }
+  ]
+ },
+ "line": "cbpin1-eyJhbmNob3IiOiJkaW9uIiwia2V5cyI6W3siYWxnIjoiRVMyNTYiLCJwayI6IkFtY3dteUI3bjBhSnJxNXU5OVRsTVAxSkZmdjdpSUhqcWtIZHdXUlJZSHFfIn0seyJhbGciOiJFZERTQSIsInBrIjoiaUI0Ml9aaVZ1VG85OEZHLTF6ZTI3d0JxWW9OY3VyNjh0YmUyWk5LYUg5USJ9LHsiYWxnIjoiUlMyNTYiLCJwayI6IjJqdlJubnlRYzZuYmpTSFhUSWlHWmplbHMwVUdVd25UbHVYRFFWUl9JMlZOLXhJT1RaQXFwU0N3MmZQNmd2OVB6OHV0Nmc4dXpTVkx5QTlxcTdZbEM3VjQ3b2RPeVZvZjR0dFRQUkFodkM2dktxUmRYV2xfVVprU21xTzRmbnE1RkQxVk1rZURNWDlPRUNYTF9ES0Q3eEF1VDdjZ25odnNTOV8xQ0VhRnlNWnE2WmdnWF9HMzhJbGVEZzd5ejBjR0p5aE9ZSlRYbTZROTFjSkt3VDlrRk1lVm1QZmZhRy1INFhKRUFDdUFMWkxqa3lrZ2JFdUFGRDI5TGhvaUpUdHZUbDhhVXZqMnpBeWE1cEFxS1hzNm5PUzRmWnhJMDMxTWktc1JvS0VUQTMtOE02cWJ3aVNWMlZoVjNhSDBWOFJOQ3d3bDYxcDlzY3NwcHpONkcwQlZZUSJ9XSwib3JpZ2luIjoiaHR0cHM6Ly9jb25zb2xlLmV4YW1wbGUiLCJycF9pZCI6ImNvbnNvbGUuZXhhbXBsZSIsInYiOjF9",
+ "unpinnable": {
+  "why": "an RS256 key whose exponent is not 65537 has no pin form",
+  "alg": "RS256",
+  "public_key": "MIIBIDANBgkqhkiG9w0BAQEFAAOCAQ0AMIIBCAKCAQEArvyRjrcQOOwJWXfEATHwIGXMWtBBuZ3TekpikewRljGfeqt_q8CvPAev28XzJY2jykgw0--bOpMsAa-kOjG2iEqWBMQtRtz8s40oEDzolbr8bpD-AwyFY1D6CJKE1IeohiZ5KrnNhp6vZ6xxzi-ZknkKpGB2Qiil7Er2nv5eBBepdV1taHtHykZeYWg0OvXi_Y11i-6lLQ_VEAyUpvO185Dr77YrZOx0qmXu2EK1vNiI4bmCfXNOyFaNnw7lf0ZRhBChAmyvjein86H1PXvjhQmo1zl8ocljtpjbbLbBCscVg5zRSls6vXWGI46JBXjNzYWQRdbmaRk09xVyRVXyWwIBAw"
+ }
+}

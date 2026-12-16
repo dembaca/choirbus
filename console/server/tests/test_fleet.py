@@ -863,3 +863,21 @@ def test_a_bye_and_a_stale_presence_beat_an_open_ask() -> None:
     feed(f, (*presence(AGENT_B, "dion"),
              ack("PRESENCE", "console", 6, 6, 1003.0 + PRESENCE_FRESH_SEC)))
     assert f.state_of(AGENT_A) == "offline"
+
+
+def test_a_members_view_lists_only_the_agents_whose_presence_came() -> None:
+    """ADR-035 point 5: a member's reader delivers her home's memberships, which name every agent
+    in it (a guest of another home too), and the presence of her sphere's agents alone. An agent
+    with a membership but no presence is not listed in her view, never shown offline; the crown
+    still follows the claims and the presence that came."""
+    for member in (False, True):
+        f = Fleet(presence_only=member)
+        s_b, d_b = presence("b", "ann~k", "online")
+        feed(f, ("presence.member.home.b", b'{"v": 1}', ack("PRESENCE", "console", 1, 1, 1000.0)),
+             ("presence.member.home.guest-x", b'{"v": 1}', ack("PRESENCE", "console", 2, 2, 1000.0)),
+             ("presence.crown.home.b", b'{"v": 1}', ack("PRESENCE", "console", 3, 3, 1000.0)),
+             (s_b, d_b, ack("PRESENCE", "console", 4, 4, 1001.0)))
+        listed = [c["agent"] if "agent" in c else c["name"] for c in f.cards()]
+        assert f.agents() == (["b"] if member else ["b", "guest-x"])
+        assert len(listed) == len(f.agents())
+        assert f.holder_of("home") == "b"

@@ -35,6 +35,13 @@ const (
 	// agent's host (ADR-024, ADR-022 point 4): an agent reads those of its home
 	// through its trust consumer and publishes none.
 	TrustStream = "TRUST"
+	// KeysStream keeps one record per person on <presence>_keys.<anchor>.v1: the passkeys the
+	// login service states for them (RT-6.55). Only the login service publishes; every agent
+	// reads it through its keys consumer. It is a stream of its own, not a subject of PRESENCE:
+	// a record in its bounds (eight keys with their `key-added` envelopes, 256 removed ids) is
+	// far over PRESENCE's 4096 bytes a message, and raising that would let every agent publish
+	// more than a presence line.
+	KeysStream = "KEYS"
 	// PromptsStream keeps one record per agent on <prompt>.<owner>.<agent>: the
 	// owner's pending Claude Code tool permission prompts (console permission
 	// prompts, ADR-015 amendment, RT-6.43). Only the bridge publishes; only the
@@ -54,6 +61,11 @@ const DefaultGoalsPrefix = "goals"
 // DefaultAskCardsPrefix is the ask cards' subject prefix when none is set
 // (CB_AUTH_ASKCARDS_PREFIX, #667).
 const DefaultAskCardsPrefix = "askcards"
+
+// KeysPrefix is the subject prefix of the key list records (RT-6.55): the presence prefix with
+// "_keys" after it. Its first token differs from the presence prefix's, so the KEYS stream's
+// subjects do not overlap PRESENCE's (JetStream refuses overlapping streams); no setting of its own.
+func KeysPrefix(presence string) string { return presence + "_keys" }
 
 // DefaultTrustPrefix is the trust objects' subject prefix when none is set
 // (CB_AUTH_TRUST_PREFIX).
@@ -121,6 +133,12 @@ const (
 	TrustMaxMsgsPerSubject = 32
 	trustPerSubjectCeiling = TrustMaxMsgsPerSubject
 
+	// KeysMaxAge is how long a key list record stays when the login service does not renew it: a
+	// record is renewed every six hours, so 90 days outlast any outage and an absent person's
+	// record; a host also refuses one whose `exp` has passed. An existing KEYS with a longer age is
+	// refused, a shorter one is left as it is.
+	KeysMaxAge = 90 * 24 * time.Hour
+
 	// PromptsMaxAge is how long a prompt record stays: 35 minutes, a little
 	// over the longest a prompt waits (console permission prompts, ADR-015
 	// amendment). An existing PROMPTS with a longer age is refused.
@@ -136,6 +154,9 @@ const (
 	DefaultAskCardsMaxBytes int64 = 64 << 20
 	// DefaultTrustMaxBytes: TRUST discards the oldest object when full.
 	DefaultTrustMaxBytes int64 = 256 << 20
+	// DefaultKeysMaxBytes: KEYS discards the oldest record when full; a person's record is a few
+	// kilobytes, at most KeysMaxMsgSize.
+	DefaultKeysMaxBytes int64 = 64 << 20
 	// DefaultPromptsMaxBytes: PROMPTS discards the oldest record when full.
 	DefaultPromptsMaxBytes int64 = 4 << 20
 )
@@ -156,6 +177,11 @@ const (
 	// prompts, ADR-015 amendment).
 	promptsMaxMsgSize = 4096
 )
+
+// KeysMaxMsgSize holds the largest key list record the bounds of directory.PersonKeys allow:
+// eight keys (each with an envelope of at most 8 KiB, base64url) and 256 removed ids of at most
+// 255 bytes (about 200 KB together, as a list is a value of the directory bucket, 256 KiB at most), which a test publishes into this very configuration.
+const KeysMaxMsgSize = 256 * 1024
 
 // BusStreamJSON is the creation request of the BUS stream for the subject
 // prefix: the configuration native_sender_test.go proves. maxBytes <= 0 takes
@@ -224,6 +250,17 @@ func TrustStreamJSON(prefix string, maxBytes int64) string {
 		int64(TrustMaxAge), TrustMaxMsgsPerSubject, maxBytes, trustMaxMsgSize))
 }
 
+// KeysStreamJSON is the creation request of the KEYS stream (RT-6.55): one record per subject
+// <presence>_keys.<anchor>.v1, KeysMaxAge at most, KeysMaxMsgSize each, the oldest discarded.
+// maxBytes <= 0 takes DefaultKeysMaxBytes.
+func KeysStreamJSON(presence string, maxBytes int64) string {
+	if maxBytes <= 0 {
+		maxBytes = DefaultKeysMaxBytes
+	}
+	return streamJSON(KeysStream, KeysPrefix(presence)+".>", fmt.Sprintf(`"max_age":%d,"max_msgs_per_subject":1,"max_bytes":%d,"max_msg_size":%d`,
+		int64(KeysMaxAge), maxBytes, KeysMaxMsgSize))
+}
+
 // PromptsStreamJSON is the creation request of the PROMPTS stream (console
 // permission prompts, ADR-015 amendment, RT-6.43): one record per subject
 // <prompt>.<owner>.<agent>, 35 minutes at most, 4 KiB each, in memory, the
@@ -281,6 +318,7 @@ var ageCeilings = map[string]time.Duration{
 	GoalsStream:    goalsAgeCeiling,
 	AskCardsStream: AskCardsMaxAge,
 	TrustStream:    TrustMaxAge,
+	KeysStream:     KeysMaxAge,
 	PromptsStream:  PromptsMaxAge,
 }
 
@@ -295,6 +333,7 @@ var pinnedAs = map[string]struct {
 	GoalsStream:    {goalsPerSubjectCeiling, goalsMaxMsgSize, "file"},
 	AskCardsStream: {1, askCardsMaxMsgSize, "file"},
 	TrustStream:    {trustPerSubjectCeiling, trustMaxMsgSize, "file"},
+	KeysStream:     {1, KeysMaxMsgSize, "file"},
 	PromptsStream:  {1, promptsMaxMsgSize, "memory"},
 }
 

@@ -5,12 +5,17 @@ import { createKey } from "../trust/passkey"
 import { Field, failureText, loadKey, nowSec, saveKey, SENT_TEXT, Step, useNow, type StoredKey } from "./TrustParts"
 import { KeysStep } from "./TrustKeys"
 import { LostKeyStep } from "./TrustLostKey"
+import { YourKeys } from "./YourKeys"
 import { HOME_NAME } from "./Homes"
 export { failureText } from "./TrustParts"
 import "./Homes.css"
 
 /** The first release whose hosts read the carrier (#817, RT-6.52 step 10b): older hosts get no action. */
 export const TRUST_FROM = "0.120.0"
+
+/** The first release whose hosts take signed approvals and read the key list record (RT-6.55): "Your keys"
+ * shows only while an agent of the person's own runs it, and takes the place of the pages that need the host's terminal. */
+export const KEYS_FROM = "0.125.0"
 
 /** `version` is at least `from` as x.y.z numbers; anything else (empty, a suffix) is not. */
 export function versionAtLeast(version: string, from: string = TRUST_FROM): boolean {
@@ -84,6 +89,11 @@ export function TrustPanel({ api, me, cards, homes }: {
   const { ready, old } = operator ? trustHomes(cards, homes, me.username) : { ready: homes, old: [] }
   const stale = me.loginFreshUntil !== undefined && now >= me.loginFreshUntil
   const anchor = me.anchor ?? ""
+  // "Your keys" is for the person, not for a home: it shows while an agent of theirs runs KEYS_FROM, and the old
+  // steps stay for the homes where no agent does (a host of 0.123.0 reads only the carrier).
+  const keysHomes = operator ? homes.filter((h) => cards?.some((c) => c.home === h && c.for === me.username && versionAtLeast(c.version, KEYS_FROM)) === true) : []
+  const yourKeys = keysHomes.length > 0 && anchor !== ""
+  const legacy = ready.filter((h) => !keysHomes.includes(h))
   return (
     <>
       {stale && (
@@ -92,11 +102,26 @@ export function TrustPanel({ api, me, cards, homes }: {
         </div>
       )}
       {anchor === "" && <p className="homes-note">Your login's anchor is not known yet: these actions wait for it.</p>}
-      {anchor !== "" && ready.length === 0
-        ? <p className="homes-note">No agent of yours runs {TRUST_FROM} or later yet: only hosts of that release read your key.</p>
-        : anchor !== "" && <><OwnerKeyStep api={api} homes={ready} anchor={anchor} /><KeysStep api={api} homes={ready} anchor={anchor} /><LostKeyStep api={api} homes={ready} anchor={anchor} /></>}
-      {anchor !== "" && !operator && ready.length > 0 && <p className="homes-note">Choose a home in which an agent of yours runs {TRUST_FROM} or later: the bus refuses any other.</p>}
+      {yourKeys && <YourKeys api={api} anchor={anchor} {...(me.freshLogin ? { freshLogin: me.freshLogin } : {})} />}
+      {yourKeys && legacy.length > 0 && <p className="homes-note">For the homes {legacy.join(", ")} (no agent of yours runs {KEYS_FROM} there) the steps below still send your key to the host's carrier.</p>}
+      <HostSteps api={api} anchor={anchor} ready={ready} legacy={legacy} yourKeys={yourKeys} operator={operator} />
       {ready.length > 0 && old.length > 0 && <p className="homes-note">Not offered for {old.join(", ")}: no agent of yours there runs {TRUST_FROM} or later.</p>}
+    </>
+  )
+}
+
+/** The earlier steps (the owner-key, another device, a lost key) for the homes whose hosts read only the carrier. */
+function HostSteps({ api, anchor, ready, legacy, yourKeys, operator }: {
+  api: ConsoleApi; anchor: string; ready: string[]; legacy: string[]; yourKeys: boolean; operator: boolean
+}) {
+  if (anchor === "") return null
+  if (ready.length === 0) {
+    return yourKeys ? null : <p className="homes-note">No agent of yours runs {TRUST_FROM} or later yet: only hosts of that release read your key.</p>
+  }
+  return (
+    <>
+      {legacy.length > 0 && <><OwnerKeyStep api={api} homes={legacy} anchor={anchor} /><KeysStep api={api} homes={legacy} anchor={anchor} /><LostKeyStep api={api} homes={legacy} anchor={anchor} /></>}
+      {!operator && <p className="homes-note">Choose a home in which an agent of yours runs {TRUST_FROM} or later: the bus refuses any other.</p>}
     </>
   )
 }

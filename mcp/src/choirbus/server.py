@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
+    __version__, a2a, askclass, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
     hookapi,
     follow, hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission,
@@ -429,7 +429,9 @@ def _open_asks() -> list[natsbus.OpenAsk]:
                             context=card["context"], recommendation=card["recommendation"],
                             decision=card["decision"], where=card["where"],
                             answers=tuple(card["answers"]), chosen=card["chosen"],
-                            full=bool(card.get("full", True)))
+                            full=bool(card.get("full", True)),
+                            cls=card.get("class", ""), action=card.get("action", ""),
+                            object=card.get("object", ""), scope=card.get("scope", ""))
             for pid, at, human, title, kind, done, card in asks.records(me)]
 
 
@@ -1230,7 +1232,7 @@ async def _key_on_roots(session: Any) -> None:
 
 def _trust_line() -> dict[str, Any]:
     """`bus_info.trust` (ADR-024 point 9, RT-6.52): the pins of a host that pins; on one without
-    a pin the warning that names `choirbus-trust init`; under corral without the settings
+    a pin the warning that names the console's "Your keys" page; under corral without the settings
     directory, why it cannot be told."""
     return {"trust": trust.info()}
 
@@ -1587,8 +1589,8 @@ async def bus_info() -> str:
     release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. cli: the shell clients' folder.
     closed_homes: RT-6.50 step 8; its why is data.
     settings: RT-6.48; never copy its computed value.
-    trust: RT-6.52; its warning on a host without a pin is for your human, who runs
-    `choirbus-trust init` in their own shell; never run it yourself.
+    trust: RT-6.52, RT-6.55; its warning on a host without a pin is for your human, who lists a
+    passkey in the console's "Your keys" page; never pin a key yourself.
 
     trusted_humans says whose posts are marked from_trusted_human and where that came from; if
     the list is empty, approvals over the bus are off. Off the bus (no NATS home, the login not
@@ -2086,7 +2088,7 @@ def _refused(tool: str, reason: str, kinds: bool = False) -> str:
 
 _POST_ARGS = ("message", "channel_id", "root_id", "to", "kind")  # the names a spilled text ends in
 _ASK_ARGS = ("need", "context", "recommendation", "decision", "where", "blocking", "answers", "human",
-             "root_id", "kind", "only_human")
+             "root_id", "kind", "only_human", "ask_class", "action", "object", "scope")
 
 
 def _remnant(fields: dict[str, Any], names: tuple[str, ...]) -> str:
@@ -2809,6 +2811,10 @@ async def ask_human(
     root_id: str = "",
     kind: str = "approval",
     only_human: bool = False,
+    ask_class: str = "",
+    action: str = "",
+    object: str = "",
+    scope: str = "",
 ) -> str:
     """Ask a human for something — the only way to @-mention one (RT-6.11).
 
@@ -2846,6 +2852,10 @@ async def ask_human(
     or spending there makes it an approval. In ask mode coordinator a question
     goes to your 👑, whose answer is advice (RT-6.25). only_human: only the human can answer
     (their own settings or action): it goes to them, never via the 👑.
+
+    ask_class (RT-6.11): effect or host with action, object, scope (a refusal names the actions);
+    approach for a question. The server lifts it, never lowers. Where keys are pinned only a
+    signed answer approves effect or host.
     """
     _done_typing()
     if bad := _ask_args_bad(root_id, dict(need=need, context=context, recommendation=recommendation,
@@ -2863,16 +2873,8 @@ async def ask_human(
     need, context, recommendation, decision, where, *answer_list = (c[0] for c in cleaned)
     removed = {n for c in cleaned for n in c[1]}
     everyone = sorted(removed - set(_EVERYONE)) + sorted(removed & set(_EVERYONE))
-    if empty := [i + 1 for i, a in enumerate(answer_list) if not a.strip()]:
-        return _out("ask_human", {
-            "posted": False,
-            "hint": f"answers: entry {empty[0]} is empty (a bare emoji is no text; the "
-                    "server gives the emojis): write each answer as plain text"})
-    if not asks.valid_answers(answer_list):
-        return _out("ask_human", {
-            "posted": False,
-            "hint": "answers: none, or two to four plain texts (a go / no-go is two); "
-                    "a longer list is no choice for a reaction: ask one thing at a time"})
+    if hint := _answers_hint(answer_list):
+        return _out("ask_human", {"posted": False, "hint": hint})
     responsible, _ = await _responsible_and_trusted(client)
     who = human.strip().removeprefix("@") or responsible
     if not who:
@@ -2885,16 +2887,15 @@ async def ask_human(
     # RT-6.25: the server's floor decides the class, then the mode whom it goes to.
     effective, floored = askroute.classify(
         kind, *askroute.decided(need, decision, answer_list, asked=_asked(need)))
-    if effective == askroute.APPROVAL and len(answer_list) > 2:
-        # RT-6.11 step 1: an approval is go / no-go, 👍 and 👎; three or four
-        # alternatives with their keycaps are for a question.
-        return _out("ask_human", {
-            "posted": False,
-            "hint": f"an approval has two alternatives, go / no-go ({a2a.answer_symbol(Answer.YES)} and {a2a.answer_symbol(Answer.NO)}): write answers as "
-                    "['go', 'no-go'], or ask a question with kind=question (and no action with "
-                    "effect) for a choice among three or four"})
+    if hint := _approval_hint(effective, answer_list):
+        return _out("ask_human", {"posted": False, "hint": hint})
     if shape := _ask_shape(need, context, recommendation, decision, where, answer_list):
         return _out("ask_human", {"posted": False, "hint": shape})
+    typed, effective, hint = _typed_ask(ask_class, action, object, scope, effective,
+                                        askroute.decided(need, decision, answer_list, asked=_asked(need)),
+                                        answer_list)
+    if hint:
+        return _out("ask_human", {"posted": False, "hint": hint})
     route = await _ask_route(client, me, effective, only_human)
     coord = route.pop("to", "")
     target = coord or who
@@ -2918,7 +2919,7 @@ async def ask_human(
             "need": need, "context": context, "recommendation": recommendation,
             "decision": decision, "where": where, "blocking": blocking,
             "answers": answer_list, "who": who, "link": root_id, "kind": effective,
-            "only_human": only_human})
+            "only_human": only_human, "typed": _typed_dict(typed)})
         out = {"posted": False, "queued": True, "id": qid, "position": position, "behind": behind,
                **({"answers": answer_list} if answer_list else {}),
                "hint": f"{target} still has your ask {behind} open: this one is posted when it is "
@@ -2933,8 +2934,9 @@ async def ask_human(
     out = await _post_ask(client, me, to=target, head=head, need=need, context=context,
                           recommendation=recommendation, decision=decision, where=where,
                           blocking=blocking, answers=answer_list, root_id=root_id,
-                          human=who if coord else "", kind=effective)
+                          human=who if coord else "", kind=effective, typed=typed)
     out["kind"] = effective
+    out |= {k: v for k, v in _typed_dict(typed).items() if k in ("class", "action") and v}
     if answer_list:
         out["answers"] = answer_list  # what was posted, by position
     if effective != kind.strip().lower():
@@ -3020,7 +3022,8 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
                 recommendation=rec, decision=dec, where=where,
                 blocking=e["blocking"], answers=answers,
                 root_id=e.get("link", ""),
-                human=e["who"] if coord else "", kind=str(e.get("kind") or ""))
+                human=e["who"] if coord else "", kind=str(e.get("kind") or ""),
+                typed=_typed_of(e))
         except Exception as exc:
             posted = set(asks.open_asks(me.id)) - before
             if not posted:
@@ -3051,7 +3054,8 @@ remind.advance = _advance_queue
 async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                     context: str, recommendation: str, decision: str, where: str,
                     blocking: bool, answers: list[str], root_id: str,
-                    human: str = "", forwarded: bool = False, kind: str = "") -> dict[str, Any]:
+                    human: str = "", forwarded: bool = False, kind: str = "",
+                    typed: askclass.Typed | None = None) -> dict[str, Any]:
     """Post and record an ask to `to` (RT-6.11 step 1); with human, a
     question to the 👑 `to` that falls back to that human (RT-6.25 step 3)."""
     # The question is the card's title, so it stands in the card; the text
@@ -3095,7 +3099,8 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
              # RT-6.43 step 5: the card as posted, for the record on NATS (the console server
              # shows it only to the asked human and those the asking agent trusts)
              card={"context": context, "recommendation": recommendation, "decision": decision,
-                   "where": where})
+                   "where": where},
+             typed=_typed_dict(typed))
     # RT-6.9: coord marks a question to the 👑 (RT-6.25), else it reached a human.
     # forwarded: the server's ask for a question the 👑 left open, which counts already.
     stats.record("ask", id=post.id, **({"coord": 1} if human else {}), **({"forwarded": 1} if forwarded else {}))
@@ -3158,6 +3163,58 @@ askroute.fallback = _ask_fallback
 def _resolve_args_bad(post_id: str, note: str) -> str:
     """Why resolve_ask's arguments are refused (a bad id, tool-call markup in the note), else ''."""
     return _bad_id(post=post_id or "-") or _remnant({"note": note}, ("post_id", "note"))
+
+
+def _approval_hint(effective: str, answer_list: list[str]) -> str:
+    """RT-6.11 step 1: an approval is go / no-go, 👍 and 👎; three or four alternatives with their
+    keycaps are for a question. The hint when an approval has more, else ''."""
+    if effective != askroute.APPROVAL or len(answer_list) <= 2:
+        return ""
+    return (f"an approval has two alternatives, go / no-go ({a2a.answer_symbol(Answer.YES)} and "
+            f"{a2a.answer_symbol(Answer.NO)}): write answers as ['go', 'no-go'], or ask a question with "
+            "kind=question (and no action with effect) for a choice among three or four")
+
+
+def _answers_hint(answer_list: list[str]) -> str:
+    """Why ask_human's cleaned answers are refused (RT-6.11 step 1), '' when they hold."""
+    if empty := [i + 1 for i, a in enumerate(answer_list) if not a.strip()]:
+        return (f"answers: entry {empty[0]} is empty (a bare emoji is no text; the "
+                "server gives the emojis): write each answer as plain text")
+    if not asks.valid_answers(answer_list):
+        return ("answers: none, or two to four plain texts (a go / no-go is two); "
+                "a longer list is no choice for a reaction: ask one thing at a time")
+    return ""
+
+
+def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,
+               decided: tuple[str, ...], answer_list: list[str]) -> tuple[askclass.Typed | None, str, str]:
+    """RT-6.11 step 1 (ADR-021): the class the server sets for an ask_human call, from what the agent
+    declared and the floor's words; with the kind (a class of effect or host is an approval, whatever
+    kind was declared) and, when it is refused, the hint for the agent naming what is allowed."""
+    try:
+        typed = askclass.resolve(declared, action, obj, scope, question=effective == askroute.QUESTION,
+                                 floor_word=askroute.floor(*decided), pinned=trust.pinned(), texts=decided)
+    except askclass.ClassError as exc:
+        return None, effective, str(exc)
+    if typed and typed.cls != "approach" and (declared.strip() or trust.pinned()) \
+            and [a.strip().lower() for a in answer_list] not in ([], ["go", "no-go"]):
+        # a signature-free refusal is the second answer's, so it must be the no-go (ADR-021 point 4);
+        # asked of an ask the agent classed itself or on a host that pins keys, where it matters
+        return None, effective, ("an effect or host ask has the answers ['go', 'no-go'] or none: the second is the "
+                                 "refusal that needs no signature; put other alternatives in a question")
+    return typed, (askroute.APPROVAL if typed and typed.cls != "approach" else effective), ""
+
+
+def _typed_dict(typed: askclass.Typed | None) -> dict[str, str]:
+    """The class and typed action as the asks file keeps them (asks.TYPED_KEYS), {} for none."""
+    return {"class": typed.cls, "action": typed.action, "object": typed.object, "scope": typed.scope} if typed else {}
+
+
+def _typed_of(entry: Mapping[str, Any]) -> askclass.Typed | None:
+    """The class of a queued ask's entry (`typed`, as _typed_dict wrote it), None for an unclassed one."""
+    d = entry.get("typed")
+    return askclass.Typed(d["class"], d.get("action", ""), d.get("object", ""), d.get("scope", "")) \
+        if isinstance(d, dict) and d.get("class") else None
 
 
 def _ask_args_bad(root_id: str, texts: dict[str, Any]) -> str:
@@ -3532,11 +3589,15 @@ def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> 
     holds an open ask for an approval. A plain refusal (👎 on an ask with no answers of its own)
     and a remark need no signature, and a question (RT-6.25) is of the class `approach`, which
     words still answer. On an ask with answers 👎 picks the second one, which the ask records as
-    what it approved: it is signed like any answer."""
-    if not trust.pinned():
+    what it approved: it is signed like any answer, but the second answer of an ask whose answers
+    are exactly go / no-go is its no-go: a refusal, no signature (ADR-021 point 4). It is judged by
+    the stored answers, not the class: an ask made before a host pinned, or by an older host, may
+    carry free alternatives."""
+    if not trust.pinned() or item.get("signed") is True:  # RT-6.56: signed, and checked at this host
         return False
     if kind == "reaction" and (not (item.get("answer") or item.get("choice"))
-                               or (item.get("answer") == "no" and not item.get("chosen"))):
+                               or (item.get("answer") == "no" and (not item.get("chosen")
+                                                                   or asks.go_no_go(uid, root)))):
         return False  # a remark, or a plain 👎 (on a two-answer ask 👎 picks the second answer: signed)
     return asks.approval_open(uid, root, thread=kind != "reaction")
 
@@ -3739,6 +3800,12 @@ def _via(raw: Mapping[str, Any]) -> dict[str, str]:
     return {"via": raw["via"]} if raw.get("via") else {}
 
 
+def _signed(raw: Mapping[str, Any]) -> dict[str, bool]:
+    """RT-6.56: `signed` for a console answer whose approval this host checked (`approvals.verify`
+    in NatsPort); it comes only with `via: console` and only from the port's own event."""
+    return {"signed": True} if raw.get("signed") is True and raw.get("via") == "console" else {}
+
+
 def _own_fields(event: Any) -> dict[str, Any]:
     """What a server's own event carries beside its text: crown_moved's to_me, from, to, why
     (ADR-007 amendment 2 point 2); none for the others."""
@@ -3843,7 +3910,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
             # RT-6.11: 👍/✅ yes, 👎/❌ no — an approval only from a trusted human,
             # and only for this ask.
             item |= {"ask": e.raw["ask"], "emoji": e.raw["emoji"],
-                     "answer": asks.answer_of(e.raw["emoji"]), **_via(e.raw)}
+                     "answer": asks.answer_of(e.raw["emoji"]), **_via(e.raw), **_signed(e.raw)}
             posted = asks.answers_of(uid, e.raw["ask"]) if uid else []
             if (choice := asks.choice_of(e.raw["emoji"])) is not None:
                 item["choice"] = choice  # RT-6.11: the keycap of one alternative

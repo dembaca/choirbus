@@ -92,6 +92,16 @@ public keys and file paths only. A test starts a server from it, so it does not 
    there, and makes the stream once a reload grants them. A host does not keep a
    place in it: it reads what the stream still holds after every start, and each
    object it has already judged is a repeat with no effect.
+   `KEYS` (since 0.125.0, the people's passkeys as the login service states them, RT-6.55;
+   subjects `<presence>_keys.<anchor>.v1`, the presence prefix with `_keys` after it, no setting of its own)
+   keeps one record per person, at most 90 days, 256 KiB per message (a record is at most about
+   200 KiB, eight keys and 256 removed ids; `PRESENCE` takes 4 KiB, which is why the records
+   have a stream of their own) and 64 MiB in all; a stream that keeps longer or smaller messages
+   is refused. Only the login service publishes on it; each agent's `<agent>_keys`
+   consumer reads it. Its five rights in the example (`$JS.API.STREAM.CREATE.KEYS`,
+   `.INFO.KEYS`, `$JS.API.CONSUMER.*.KEYS` and `.>`, and `$JS.API.STREAM.MSG.GET.KEYS` to read a record back) and the subject right `presence_keys.*.v1`
+   are the trust carrier's kind: without them the login service starts with the carrier off,
+   writes no key list record and makes the stream once a reload grants them.
    `PROMPTS` (the permission prompts the console shows, read only, since 0.120.0) is a
    memory stream of at most 4 MiB, 35 minutes, written by the bridge and read by each
    console login for its own anchor only; it needs its four rights in the example too,
@@ -194,8 +204,8 @@ One realm for the bus, `https://auth.example.test/realms/example`. Its issuer is
 login service's `CB_AUTH_KEYCLOAK_ISSUER`, the person's `CB_LOGIN_ISSUER` and the
 console's `CB_CONSOLE_ISSUER`.
 
-**The realm.** A person's Keycloak username is their owner name on the bus, and it is
-matched to the Mattermost account of the same name. So the names must be
+**The realm.** A person's Keycloak username is their owner name on the bus, and, where the bridge
+is used, it is matched to the Mattermost account of the same name. So the names must be
 trustworthy: no self-registration, users cannot change their usernames, no identity
 brokering or federation that brings in names from outside, and realm admins trusted
 as far as the chat's owners. Why, and what a name alone proves:
@@ -264,12 +274,13 @@ the names with their old spellings in
 | `CB_AUTH_ACCOUNT` | the tenant account, `BUS` in the example |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | the realm, its keys (`…/protocol/openid-connect/certs`) and the bus's client |
 | `CB_AUTH_APPROVER_GROUP` | the approvers' group; a value that is `/`, ends in `/` or holds white space refuses the login service's start (it would match no one) |
-| `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_AGENT_LOBBY`. Unset, a session without a bot gets no lobby over NATS and falls back to a Mattermost bot |
+| `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_AGENT_LOBBY`. Unset, no session gets a lobby over NATS |
 | `CB_AUTH_ADMIN_LISTEN_ADDR`, `CB_AUTH_ADMIN_TLS_CERT_FILE`, `CB_AUTH_ADMIN_TLS_KEY_FILE` | the channel directory's admin listener and its certificate (without one, a loopback address only) |
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group; the same rule as the approvers' group: a top-level group with or without its `/`, a subgroup by its full path, and a malformed value refuses the start |
 | `CB_AUTH_MEMBER_GROUP` | **required since 0.118.0** (unset, the login service does not start): the Keycloak group of everyone who may use the bus, as the group mapper writes it (with or without a leading `/`; the group mapper's claim is `CB_AUTH_APPROVER_CLAIM`, default `groups`). A token without it gets no credential for an agent (`login: not a member of the bus's group`) and no console route; take someone out of the bus by taking them out of this group (or out of Keycloak) |
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the directory has its `meta.imported` mark (chapter 7): a missing bucket or mark then refuses every login |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
+| `CB_AUTH_CONSOLE_RP_ID`, `CB_AUTH_CONSOLE_ORIGIN` | from 0.125.0 the relying party id (`console.example.org`) and the web origin (`https://console.example.org`) of the console's passkeys, both or neither; without them `PUT /v1/me/keys` answers 503 (RT-6.55 step 4) |
 | `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; since 0.113.0 a username holds nobody unless it is the person's anchor (until 0.112.0 it held whoever logged in with it); write the anchor line too, since consumers older than 0.111.0 carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
 
 Leave the subject prefixes at their defaults unless you change them on every side.
@@ -501,7 +512,7 @@ directory, not from Mattermost
 [maintaining it (RT-6.40)](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)).
 Its command line is the login service's own binary, `authd dir`; it logs in with
 Keycloak's device flow on every run, as the person who runs it. Who may run what:
-the administration commands (channels, `offer`, `public`, the import, the
+the administration commands (channels, `offer`, `public`, the
 claims, the account index and `init`) need the directory administrators'
 group (`CB_AUTH_DIRECTORY_ADMIN_GROUP`); `members add` and `members rm` need the
 channel's owner, and only the owner, who needs no group. Do not put owners into the
@@ -531,7 +542,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    first, then take the right out of the NATS configuration (or both together): a
    login service before 0.122.0 on a server without the right logs a refused
    publish on its connection, once an hour per home, and refuses no login.
-3. **A person's own homes.** After the import every person may make homes of their own
+3. **A person's own homes.** Every person may make homes of their own
    ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
    on the console's Manage page (chapter 8) or over the admin API with their own token,
    and keep their members, halt, retire and hand them over; no administrator is needed.
@@ -581,8 +592,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    offered. A user that is disabled, or a lookup that fails, never counts as gone. In a
    realm with user federation (LDAP), some Keycloak versions answer "no such user" for a
    federated user while its provider is down: check the provider before an orphan offer. An administrator no longer sets a
-   home's owner: `authd dir owner` is gone. A home without an owner (the import leaves
-   some), and a new one made for a person, is offered instead, and becomes theirs when
+   home's owner: `authd dir owner` is gone. A home without an owner (a directory imported before 0.118.0 may have some), and a new one made for a person, is offered instead, and becomes theirs when
    they accept it:
 
    ```bash
@@ -590,7 +600,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    authd dir accept payments-dev          # alice, logged in as herself, or in the console
    ```
 
-4. **Password accounts.** A person whose Mattermost account logs in with a password
+4. **Password accounts** (where the bridge is used). A person whose Mattermost account logs in with a password
    proves nothing by their name alone: their first login leaves a claim, which a
    directory administrator confirms (`authd dir pending`, `authd dir confirm <name>`).
 
@@ -601,10 +611,14 @@ logs in and gets the Manage page for their own homes, with "Add agent" for the j
 URL (a drawer, also on the Agents page for an operator, since 0.117.0) ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)
 steps 10 and 11). The login service decides each of their acts and takes them only
 from a person under the bus's own login rule. **The operators group** keeps the views of
-the bus (Agents, Asks, Progress, Stats): every operator reads NATS with a credential
-of their own from the login service
-([the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator),
-[the console decision (ADR-015)](arc42/09-architecture-decisions.md#adr-015-operator-web-console)).
+the bus (Agents, Asks, Progress, Stats) over every agent: every operator reads NATS with a credential
+of their own from the login service. **A member who is no operator** (since 0.125.0, with a
+login service of 0.125.0) sees Agents, Asks and Progress of her own homes, read only: her
+console login gets a reading credential of its own, cut by the login service to the homes
+she owns or belongs to and their agents, without stats, answers or threads
+([a member's own view (ADR-035)](arc42/09-architecture-decisions.md#adr-035-a-members-own-view-in-the-console-asks-agents-and-progress-of-her-own-sphere)), with nothing to set. Both readers are described in
+[the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) and
+[the console decision (ADR-015)](arc42/09-architecture-decisions.md#adr-015-operator-web-console).
 The console's Keycloak client needs the `roles` client scope among its default scopes: the login service takes a person's Homes calls only with the realm role `offline_access` in their token, which the agents need too, and without the scope no token carries it. To keep some people of the realm out of the console entirely, close its Keycloak client
 to them (a client role or an authentication flow that requires one); the console itself
 no longer refuses a login outside the group.
@@ -614,7 +628,7 @@ no longer refuses a login outside the group.
 | `CB_CONSOLE_ADDR` | where it listens |
 | `CB_CONSOLE_PUBLIC_URL` | `https://console.example.test`, required; the client's redirect address follows from it |
 | `CB_CONSOLE_ISSUER`, `CB_CONSOLE_CLIENT_ID` | the realm and the console's client |
-| `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: only its members see the views of the bus |
+| `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: only its members see the views of the bus over every agent. Set it to the same group as the login service's `CB_AUTH_OPERATOR_GROUP`: where they differ, a person the console takes for a member gets the operator's reader from the login service and so reads the whole bus in a session the console runs as a member's |
 | `CB_CONSOLE_NATS_URL`, `CB_CONSOLE_NATS_CA_FILE` | the NATS server and your CA |
 | `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API (`CB_AUTH_ADMIN_LISTEN_ADDR`, as `authd dir`'s `CB_AUTHD_DIR_API`) and its CA: the Manage page's calls go there as the person; unset, the page is off |
 
@@ -636,19 +650,18 @@ The settings it serves to a person's host and the version pin are in chapter 10
 1. **A Keycloak account** in the realm, in the approvers' group if they approve, in
    the operators' group if they use the console's views of the bus (their own homes need
    no group).
-2. **A Mattermost account of exactly the same username**, active, neither a bot nor a
-   guest. Best, the account logs in to Mattermost through the same Keycloak (OpenID
+2. **Only where the bridge is used: a Mattermost account of exactly the same username**,
+   active, neither a bot nor a guest; the core needs none (ADR-032). Best, the account logs in to Mattermost through the same Keycloak (OpenID
    Connect), which proves it is theirs; a password account needs the confirmation of
    chapter 7, step 4.
 3. **Membership** of their home and of the lobby in the channel directory, for a
    private channel: a public one admits every identity of the realm (`authd dir
-   public <channel> on|off`; the import makes an open Mattermost channel public).
-   Before the import membership came from Mattermost; after it, only the channel's
-   owner adds members, by their chat username (next section) or by their Keycloak id
+   public <channel> on|off`).
+   Membership comes from the directory only (`authd dir import` is removed since
+   0.118.0, ADR-032): the channel's owner adds members, by their chat username (next section) or by their Keycloak id
    with `--sub` (`sub`, the user's *ID* in Keycloak's admin console; an administrator
    also finds it with `authd dir account show <name>` once they have logged in). Where
-   `authd dir show <channel>` names no owner (the import sets one only when the
-   channel's creator is still a member with an OpenID login), a directory
+   `authd dir show <channel>` names no owner (a directory imported before 0.118.0 may have channels without one), a directory
    administrator offers it to a person, who accepts it in the console or with
    `authd dir accept <channel>` (chapter 7, step 3):
 
@@ -658,12 +671,12 @@ The settings it serves to a person's host and the version pin are in chapter 10
    authd dir members add payments-dev --sub <sub>  # or by Keycloak id
    ```
 
-   A person who is no member gets refused at the login service only; on their side it
-   looks like a fallback to a Mattermost bot.
+   A person who is no member gets no credential for that home from the login service;
+   on their side the session stays off the bus and `bus_info` names the reason.
 
 ### Adding a person by username
 
-`authd dir members add <channel> <name>…` adds people by their Mattermost username;
+`authd dir members add <channel> <name>…` adds people by their chat username (a name is known once the person has logged in once, from their Keycloak name, so this works without Mattermost; by `--sub <sub>` or with an entry set by `authd dir account set` before that);
 `members rm` removes them the same way. The login service looks each name up in the
 account index it keeps and stores the person's Keycloak id, never the name
 ([RT-6.40 step 5](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)):
@@ -722,8 +735,8 @@ console's certificate comes from a private CA, the person's own
 the installation's default. `CB_HOST`, which 0.112.0 and 0.113.0 took in place of the
 addresses, refuses the start since 0.114.0: a person who set it removes it and joins
 ([RT-6.49](arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
-`CB_SETTINGS_URL` is read in 0.114.0 for the last time, with a notice at every start;
-0.115.0 removes it. Without a console, ten values, by hand, out of band (a host needs no Mattermost address or team since 0.118.0: it ignores `CB_MM_CHAT_URL` and `CB_MM_TEAM`, which the console keeps serving: the fingerprint covers `CB_MM_CHAT_URL`, and hosts before 0.118.0 read `CB_MM_TEAM`):
+`CB_SETTINGS_URL` is still read, with a notice at every start that names the join, and a join URL
+beside it wins; no release that removes it is named. Without a console, ten values, by hand, out of band (a host needs no Mattermost address or team since 0.118.0: it ignores `CB_MM_CHAT_URL` and `CB_MM_TEAM`, which the console keeps serving: the fingerprint covers `CB_MM_CHAT_URL`, and hosts before 0.118.0 read `CB_MM_TEAM`):
 
 | Setting | Value in this guide's example |
 |---|---|
@@ -901,6 +914,28 @@ else of the table above but what the console leaves out.
    `~/.config/choirbus` exists on the host and is granted read-only into the sandbox
    without the mark in it; elsewhere its person sets `tls-only` by hand or with `choirbus join`. Never set
    `tls-only` on an agent's word.
+
+### The owner's keys from the key list record (0.125.0, the host's side)
+
+From 0.125.0 a host reads its owner's passkeys from the login service's key list record
+([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)),
+so a person registers a key once in the console and no command runs at the host. What to know when upgrading:
+
+- **A host with a `trust.json` counts nothing until the record names its keys.** `trust.json` is read as a fixed
+  pin, intersected by credential id with the record: until the login service writes a record (0.125.0 on the
+  login service) and the person has registered their passkeys on the console's "Your keys" page, the host
+  follows nobody and approves nothing from a key. The start's line says so; the lasting fix is to copy the
+  console's pin line into `CB_OWNER_PIN` (or a file in `CB_OWNER_PIN_FILE`), then remove `trust.json` and
+  `trust.pinned`. Upgrade the login service first, ask the person to register their keys, then the hosts.
+- **A person with a record is pinned on every host without doing anything.** A host with no pin and no memory
+  stays on names until a record with a key arrives; from then on only the owner's keys count, and the names
+  of `CB_TRUSTED_HUMANS` do not (RT-6.52 step 8).
+- **The memory** is the file `owner_keys` in the host's login store (mode 0600). If the console's origin or
+  relying party id changes on purpose, the host counts nothing; delete `owner_keys` to start it anew (the
+  next record is a first use).
+- **A full memory stays full.** Once the memory holds 1024 young removal notes or 1024 retired keys, a new key counts for following only; `bus_info.trust.keys.warning` says so. It lasts until the file `owner_keys` is deleted, which trusts the current record as a first use: check the console's list first.
+- **A record that is not newer, or past its `exp` (seven days), counts nothing;** the login service writes
+  it every six hours, and `bus_info.trust.keys` warns when the newest is over two days old.
 
 ### Pinning your key at a host: `choirbus-trust init` (0.120.0)
 
@@ -1118,6 +1153,26 @@ steps in this order; each says how to check it.
 login service): the directory's `planb` list and `authd dir planb`, `authd dir import` and
 `stats-import`, the Mattermost address, team and token of the login service. `CB_HOST` has been refused
 since 0.114.0. The development stack's seed makes its homes with `authd dir create --bridge mattermost`.
+
+### Upgrading to 0.125.0: the person's key list record
+
+From 0.125.0 the login service publishes a person's registered passkeys as a record on
+`<presence>_keys.<anchor>.v1`, on a stream `KEYS` of its own ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)),
+the first part of the owner's key reaching a host without a command there. The update
+also makes the stream `KEYS` and one consumer per agent (`<agent>_keys`).
+
+1. **Add the rights before the update.** The subject right `presence_keys.*.v1` and the five rights
+   of the stream `KEYS` (`$JS.API.STREAM.CREATE.KEYS`, `$JS.API.STREAM.INFO.KEYS`,
+   `$JS.API.CONSUMER.*.KEYS`, `$JS.API.CONSUMER.*.KEYS.>`, `$JS.API.STREAM.MSG.GET.KEYS`) go into the publish list of the NATS
+   user the login service connects as, beside `presence.identity.*.v1` and `presence.anchor.*.v1`
+   ([`services/auth/nats-server.example.conf`](../services/auth/nats-server.example.conf); `presence`
+   is the example's prefix: use your own, the records' subject is that prefix with `_keys` after
+   it). No agent, console login or bridge user gets them.
+2. **Set the relying party** (`CB_AUTH_CONSOLE_RP_ID` and `CB_AUTH_CONSOLE_ORIGIN`, the Helm chart's `auth.consoleRpId` and `auth.consoleOrigin`): the host name the console is served from, and its origin. A first key is made for exactly this pair; a person cannot name another. Unset, registering a key answers 503 and everything else goes on. Set them to what the console's page asks the browser for, as a key is bound to them: after a change, people re-register their keys (a list with no live key takes the new pair; a host that remembers the old pair counts the new record as nothing).
+3. **Without the rights** the logins go on: the service logs that the key list records are off, writes
+   none and makes the stream once a reload grants the rights; a registered key is kept
+   in the directory all the same and its record follows once the stream is there.
+4. **Order:** the login service first, then the console and the hosts (the release's `Needs:` line).
 
 ### Hosts before a bridge that makes readable bots
 
@@ -1664,14 +1719,25 @@ shows up in a render; the same render of the release before and after was compar
 | `uid` | the pod's user, group and `fsGroup`, in place of `secretMounts.uid` |
 | `strategy` | the console's Deployment strategy (the cluster's default when empty). The login service and the bridge are one instance each and stay `Recreate`: a `strategy` there stops the render, since a second one beside the old would split the login service's locks or carry every post twice |
 | `extraContainers`, `extraVolumes`, `extraVolumeMounts` | a sidecar (a metrics scraper, say) with its own volumes, and mounts added to the service's own container. The image of each sidecar must be pinned by digest like the chart's own; the rest is Kubernetes objects as they are, which the chart does not check, and a name the chart uses (`seeds`, `seeds-in`, `tmp`, `release-signers`) is yours to avoid. **A sidecar runs as the service's user and group** (`uid`) and gets no securityContext from the chart: whatever pod volume it mounts it can read, and the seeds in `seeds` (mode 0400, same user) are one of them. Mount only what it needs and set its own securityContext |
+| `probes.liveness`, `probes.readiness` | the probes' timings (`initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `failureThreshold`, `successThreshold`), the same in `auth`, `bridge`, `console` and (readiness only) `nats`; empty: the cluster's defaults, so a render without them is the one before. Any other key stops the render. The login service and the console always have a liveness probe (`/healthz` and `/livez`); **the bridge has none unless `bridge.probes.liveness` is set** (any timing, or `path`; default `/healthz`): its `/healthz` answers 503 while one home is stuck, and a restart would not mend that, so opt in only knowing it: the bridge exits by itself when one of its parts stops, so a liveness probe only adds the detection of a hung process, and then set a large `failureThreshold`. `path` is accepted for that one probe only, a NATS liveness probe does not exist (setting `nats.probes.liveness` stops the render), and a value must be a number. Changing NATS's probe timings or `nats.runSizeLimit` also restarts the login service, whose `checksum/nats-config` annotation hashes the rendered NATS manifest |
+| `secretMounts.initResources`, `secretMounts.sizeLimit`, `console.tmpSizeLimit`, `nats.runSizeLimit` | the init containers' `resources`, and the `sizeLimit` of the in-memory seeds volume, of the console's `/tmp` and of NATS's `/var/run/nats` (all empty: none, as before) |
+| `bridge.deriveConsoleUrl` | `false` leaves `CB_BRIDGE_CONSOLE_URL` unset instead of taking `console.publicUrl` (`bridge.consoleUrl` still wins when set) |
 | `console.metrics.listenAddr` | where the console's metrics page listens (`CB_CONSOLE_METRICS_LISTEN_ADDR`): `127.0.0.1:8748` keeps it inside the pod for a sidecar. The port stays 8748, since the Service and the policy use it; another port stops the render. With `127.0.0.1` the console's metrics Service and the policy's `networkPolicy.console.metricsFrom` still render but reach nothing from outside the pod: the sidecar scrapes it locally |
+
+**No CA Secret for NATS.** With `console.natsCa` empty the console gets no `CB_CONSOLE_NATS_CA_FILE` and
+verifies NATS's certificate against the system roots, which is right for a certificate from a public CA
+(Let's Encrypt). `extraEnv` still refuses that variable: a path there would name a file the pod does not
+have, so a private CA goes in as a Secret (`console.natsCa`).
 
 [`values-lab.example.yaml`](../deploy/helm/values-lab.example.yaml) shows them together.
 
 **Your own network policies** (a cluster that denies by default and has its own rules, e.g.
 CiliumNetworkPolicies): set `networkPolicy.enabled: false` and bind them to the labels the chart's
 pods carry, `app.kubernetes.io/name: choirbus-<component>` and `app.kubernetes.io/instance:
-<release>`, or to a label of your own set with `podLabels`.
+<release>`, or to a label of your own set with `podLabels`. The login service's health listener,
+**port 8080** (`GET /healthz`, read by its probes), needs a rule of its own beside the admin API's 8443
+wherever your rules apply to the kubelet's probes (Cilium does by default); the bridge's probes use 8095
+and the console's 8747.
 
 **A Gateway API route instead of an Ingress:** leave `console.ingress.enabled` off and attach
 your own `HTTPRoute` to the Services the chart makes: `/register/v1/` to `<release>-bridge`
@@ -1794,6 +1860,9 @@ install` then makes the new ones, and each service is down for that short while.
 tool the old applications go in the same change that adds the chart's, as
 [the GitOps section below](#moving-an-existing-install-onto-the-chart-under-gitops) says.
 Policies of your own that select the old labels need the new ones (`podLabels`, above).
+Plan for the switch to the chart's `app.kubernetes.io/*` selectors as a deletion and recreation of the
+three Deployments: each of the login service, the bridge and the console is down for the short time
+between the delete and the new pod's readiness.
 
 ### Moving an existing install onto the chart under GitOps
 

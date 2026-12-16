@@ -165,6 +165,98 @@ func (m *Manager) EnsurePerson(ctx context.Context, person string, id Identity, 
 	return m.ensureNotices(ctx, person, ownerToken(id.Anchor), login, meta())
 }
 
+// MemberAgent is one agent of a member's sphere (ADR-035 point 2): its NATS name and its owner's
+// anchor, as the login service's trust index holds them.
+type MemberAgent struct {
+	Name  string
+	Owner string
+}
+
+// MemberSphere is what a member's presence consumer reads (ADR-035 point 3): the homes of the
+// sphere and its agents.
+type MemberSphere struct {
+	Homes  []string
+	Agents []MemberAgent
+}
+
+// memberFilters: the login's own record; for each agent its exact presence subject
+// <presence>.<owner token>.<agent> and its attestation <presence>.attest.<agent>.v1; for each home
+// its crown claims, memberships and ask records. Exact subjects for the agents, never
+// <presence>.*.* nor <presence>.<owner>.*: no two filters may overlap (NATS refuses such a
+// consumer), and every three-token filter here is a literal. An agent or owner that is no subject
+// token, and a home that is no channel token, is left out, never widened to a wildcard.
+func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
+	p := m.cfg.Presence
+	f := []string{PersonRecordSubject(p, login)}
+	seen := map[string]bool{f[0]: true}
+	add := func(subjects ...string) {
+		for _, s := range subjects {
+			if !seen[s] { // each once, in this order: an agent or home named twice adds nothing
+				seen[s] = true
+				f = append(f, s)
+			}
+		}
+	}
+	dropped := 0
+	for _, a := range sp.Agents {
+		tok := ownerToken(a.Owner)
+		if tok == "-" || !agentRE.MatchString(a.Name) || a.Name == PersonDeliverToken {
+			dropped++
+			continue
+		}
+		add(p+"."+tok+"."+a.Name, p+".attest."+a.Name+".v1")
+	}
+	for _, ch := range sp.Homes {
+		if !channelRE.MatchString(ch) {
+			dropped++
+			continue
+		}
+		add(p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*")
+	}
+	if dropped > 0 && m.log != nil {
+		// the count only: a value that is no subject token is not written to the log either
+		m.log.Warn("consumers", "event", "a member's sphere values that are no subject token left out", "dropped", dropped)
+	}
+	return f
+}
+
+// EnsureMember makes or keeps the consumers of one login of a member who is no operator (ADR-035
+// point 3): the presence consumer on the member's filters and the theft notices of their own
+// anchor, never a stats consumer (a stats consumer of this login from before is removed). The
+// person's login cap counts these logins with the operator's. Everything else is EnsurePerson's:
+// at a renewal with the same filters the consumer is kept, with changed ones it is made anew; a
+// consumer of that name that is someone else's is an error. The filter list always holds the
+// login's own record, so the consumer never reads a whole stream.
+func (m *Manager) EnsureMember(ctx context.Context, person string, id Identity, login string, sp MemberSphere, maxLogins int) error {
+	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
+		return fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
+	}
+	unlock := m.lock("person\x00" + person)
+	defer unlock()
+	presName, statsName := PersonConsumerNames(person, login)
+	if err := m.capLogins(ctx, person, login, maxLogins); err != nil {
+		return err
+	}
+	meta := func() map[string]string {
+		return id.into(map[string]string{metaPerson: person, metaPersonLogin: login})
+	}
+	homes := slices.Compact(slices.Sorted(slices.Values(sp.Homes)))
+	pres := &nats.ConsumerConfig{
+		Durable: presName, DeliverSubject: PersonDeliver(login, "presence"),
+		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
+		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents}),
+		InactiveThreshold: PersonInactiveThreshold, Metadata: meta(), MemoryStorage: true,
+	}
+	pres.Metadata[metaChannels] = strings.Join(homes, ",")
+	if err := m.ensurePersonConsumer(ctx, PresenceStream, pres, person); err != nil {
+		return err
+	}
+	if err := m.dropPersonConsumer(ctx, StatsStream, statsName, person); err != nil {
+		return err
+	}
+	return m.ensureNotices(ctx, person, ownerToken(id.Anchor), login, meta())
+}
+
 // PersonGoalsHistory is how far back the goals consumer starts: the whole GOALS stream, the
 // updates the console draws a goal's trend and pace from (RT-6.43 step 13).
 const PersonGoalsHistory = GoalsMaxAge

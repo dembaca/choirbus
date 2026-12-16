@@ -280,9 +280,13 @@ reason for the rule and its tests name each of them:
   file an update installed without a signature check; since 0.106.0 nothing
   reads it (the installer went), but its old name still refuses. Since nothing on
   a host reads `CB_RELEASE_SIGNERS` or `CB_RELEASE_URL` either (`config.UNREAD`,
-  `CB_ENV_UNREAD` in the shell lib, one set), the refusal for `MM_RELEASE_SIGNERS`
-  and `MM_RELEASE_URL` reads `<OLD> is no longer read since 0.106.0, and nothing
-  on a host replaces it: remove it` instead of naming the new name.
+  `CB_ENV_UNREAD` in the shell lib, one set, which since 0.125.0 also holds
+  `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD`, read by nothing since the bot went in
+  0.118.0, #828), the refusal for `MM_RELEASE_SIGNERS`, `MM_RELEASE_URL`,
+  `MM_TEAM_ID` and `MM_BOT_TOKEN_FD` reads `<OLD> is no longer read since 0.106.0, and nothing
+  on a host replaces it: remove it` instead of naming the new name. `MM_BOT_TOKEN_FD` was an
+  internal value read quietly until 0.124.0, so its line says since 0.125.0
+  (`config.REMOVED_SINCE`, `cb_env_removed_since`).
 - `MM_TRUSTED_HUMANS`, `MM_TRUSTED_HUMAN_USER_IDS`, `MM_OWNER`,
   `MM_OWNER_USER_ID`, `MM_RESPONSIBLE_HUMAN`: who may approve; without them
   other rules decide who is trusted.
@@ -412,7 +416,7 @@ directory in the first two tables are in `mcp/src/choirbus/`.
 A name read by several components appears in each component's table, since
 each component's pull request renames its own reads.
 
-### The MCP server and the plugin (63)
+### The MCP server and the plugin (65)
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
@@ -474,10 +478,12 @@ each component's pull request renames its own reads.
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | also in the hooks table |
 | `CB_RECORDS_URL` | `CB_RECORDS_URL` | no | `release.py` | new with plan B piece 14b (#244): no old spelling; the bridge's address for the signed records, where the release notice reads `GET …/register/v1/release` and checks the bridge's signature; unset: off, the host's release check as before. Since plan B gate 6 also where the ask mode, mandate and debug records are read (`…/register/v1/{modes,mandates,debug}/<channel id>`, RT-6.25 step 8, RT-6.26 step 8, RT-6.31 step 2; unset: the registrar's as before; set but refused: none read). The attestations stay the registrar's |
 | `CB_PLANB_TEST` | `CB_PLANB_TEST` | no | `config.py` (known, not read) | new with #244: no old spelling; plan B pieces switched on for tests. Since 0.118.0 every piece is on (ADR-032 point 1) and the MCP server reads it no more; the testrig still sets it, which does nothing |
-| `CB_SETTINGS_URL` | `CB_SETTINGS_URL` | no | `hostsettings.py`, `server.py`, `lease.py` (the header's console link, RT-6.6 step 7) | new with release 0.110.0 (RT-6.48 step 8): no old spelling; the operator console's address, `https://` only; the MCP server fetches `<address>/settings/v1` once at its start and fills the names not set by hand when the fingerprint matches. Unset: nothing is fetched, everything as before; 0.114.0 reads it for the last time, with a notice at every start that names the join (ADR-028 point 1), and a join URL beside it wins; 0.115.0 removes it |
+| `CB_SETTINGS_URL` | `CB_SETTINGS_URL` | no | `hostsettings.py`, `server.py`, `lease.py` (the header's console link, RT-6.6 step 7) | new with release 0.110.0 (RT-6.48 step 8): no old spelling; the operator console's address, `https://` only; the MCP server fetches `<address>/settings/v1` once at its start and fills the names not set by hand when the fingerprint matches. Unset: nothing is fetched, everything as before; since 0.114.0 a notice at every start names the join (ADR-028 point 1), and a join URL beside it wins; still read today (`hostsettings.py`), no release that removes it is named |
 | `CB_HOST` | `CB_HOST` | no | `config.py` (`REMOVED`) | new with release 0.112.0 (#653), removed in 0.114.0 (ADR-028, RT-6.49): set, also empty, it refuses the start in one line that names `CB_JOIN_URL` and `choirbus join`, never its value; still a known name, so it is never reported as unknown |
 | `CB_JOIN_URL` | `CB_JOIN_URL` | no | `hostjoin.py`, `joinfile.py` | new with release 0.114.0 (ADR-028, RT-6.51): no old spelling; the join URL `https://<console>/join[/<home>][?owner=<username>]`, read only where the person's join file (`~/.config/choirbus/join.json`, written by `choirbus join` at the host's terminal) is missing; its `?owner=` is the expected owner where the harness keeps the login's code from the model (since 0.116.0, ADR-028's amendment of 2026-12-11), else the responsible human is set by hand beside it (a cloud session, Cursor, Codex, Vibe). From the person's shell profile or corral's environment grant, never from a file the agent can write; no fragment |
 | `CB_SETTINGS_FINGERPRINT` | `CB_SETTINGS_FINGERPRINT` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 9): no old spelling; the fingerprint the operator handed out by another way than the console, 64 hex characters, or two comma-separated (the current and the next) during a rotation; from 0.114.0 also `tls-only` alone, the person's choice to follow the console without a fingerprint (RT-6.48 step 19); anything else refuses. Set, it comes before the operator's TXT record at `_choirbus.<host>` (RT-6.48 step 18, ADR-028); unset, the record gives the fingerprint. Never the computed value `bus_info` shows |
+| `CB_OWNER_PIN` | `CB_OWNER_PIN` | no | `ownerpin.py`, `ownerkeys.py` | new with release 0.125.0 (RT-6.55): no old spelling; the owner's fixed pin, the line `cbpin1-…` the console's "Your keys" page shows (anchor, relying party id, origin and the keys in their shortest form). Always the intersection with the login service's key list record. Never served by a console and never in a join file; a line that does not parse, or set together with `CB_OWNER_PIN_FILE`, refuses the start |
+| `CB_OWNER_PIN_FILE` | `CB_OWNER_PIN_FILE` | no | `ownerpin.py` | new with release 0.125.0 (RT-6.55): no old spelling; a path to a file holding the same pin line, at most 16 KiB; this user's own plain file, no link, not writable by group or others; under a sandbox neither it nor its folder may be writable by the process. A file that is refused leaves no key counting. Never served and never in a join file |
 | `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | `pins.py`, `release.py`, `hostsettings.py` | new with release 0.110.0 (RT-6.20 and RT-6.27 step 1): no old spelling; set by an OpenCode or pi package, never by a person: the commit it started the MCP server from, from the package's own `build-info.json`; a checkout's entry sets it empty. Only exactly 40 lower-case hex digits count, another form is ignored with a log line. `bus_info.settings.pin` then compares tag and commit (RT-6.48 step 13), and the start check (`pins.check`) refuses a server whose installed commit is another and treats a server without an install record as a package |
 
 #### Why the channel names get `CB_MM_` and `BRIDGE_HOMES` does not
@@ -507,7 +513,7 @@ piece 14d step 4a).
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `MM_AGENT_SESSION_FILE` | `CB_AGENT_SESSION_FILE` | no | `cli/choirbus-lib.sh` | |
-| `MM_BOT_TOKEN_FD` | `CB_MM_BOT_TOKEN_FD` | yes | `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | internal: hands the token to a helper on a file descriptor |
+| `MM_BOT_TOKEN_FD` | `CB_MM_BOT_TOKEN_FD` | yes | read by nothing since 0.118.0 (ADR-032); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | was internal: handed the token to a helper on a file descriptor |
 | `MM_BUS_DEADLINE` | `CB_BUS_DEADLINE` | no | `cli/choirbus-lib.sh`, `hooks/after-compact.sh`, `hooks/stop-inbox-check.sh`, `hooks/turn-status.sh` | internal; set by `hooks/stop-inbox-check.sh`, `hooks/after-compact.sh` |
 | `MM_BUS_HOOK_DISPATCH` | `CB_BUS_HOOK_DISPATCH` | no |  | |
 | `MM_BUS_HOST_DIR` | `CB_BUS_HOST_DIR` | no | `cli/choirbus-lib.sh` | |
@@ -516,7 +522,7 @@ piece 14d step 4a).
 | `MM_LISTEN_POLL_SEC` | `CB_LISTEN_POLL_SEC` | no | `cli/choirbus-listen.sh` | |
 | `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
-| `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | |
+| `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | read by nothing since 0.118.0 (ADR-032); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
 
 #### Keys in the session files (19)
 
@@ -579,7 +585,7 @@ name with `MM_` for `CB_`):
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
   (the registrar's release record).
 
-### The login service and authd (63)
+### The login service and authd (65)
 
 All in `services/auth/`. Its binary `authd` runs the service; its directory
 commands read the two `AUTHD_` names and two of the service's names (noted).
@@ -613,6 +619,8 @@ server's setting, listed with it above, which the login service no longer reads
 | `AUTH_KEYCLOAK_ISSUER` | `CB_AUTH_KEYCLOAK_ISSUER` | no | `internal/app/callout.go`, `internal/dircli/dircli.go` | also `authd` |
 | `AUTH_KEYCLOAK_JWKS_URL` | `CB_AUTH_KEYCLOAK_JWKS_URL` | no | `internal/app/callout.go` | |
 | `CB_AUTH_LDAP_ID_CLAIM` | `CB_AUTH_LDAP_ID_CLAIM` | no | `internal/app/callout.go`, `internal/token/config.go` | new with #266: no old spelling; the token claim with the LDAP entry's id, default `ldap_id`: a Mattermost LDAP account whose `auth_data` equals it is proven (RT-6.42 step 3) |
+| `CB_AUTH_CONSOLE_ORIGIN` | `CB_AUTH_CONSOLE_ORIGIN` | no | `internal/app/callout.go`, `internal/admin/keys.go`, `internal/passkeys/passkeys.go` | new with 0.125.0 (RT-6.55 step 4): no old spelling; the console's web origin (`https://console.example.org`, lower case, no path) a person's first passkey is made for; with `CB_AUTH_CONSOLE_RP_ID` or neither; unset: `PUT /v1/me/keys` answers 503 |
+| `CB_AUTH_CONSOLE_RP_ID` | `CB_AUTH_CONSOLE_RP_ID` | no | `internal/app/callout.go`, `internal/admin/keys.go`, `internal/passkeys/passkeys.go` | new with 0.125.0 (RT-6.55 step 4): no old spelling; the relying party id of the console's passkeys (the origin's host or a domain above it); with `CB_AUTH_CONSOLE_ORIGIN` or neither |
 | `CB_AUTH_MEMBER_GROUP` | `CB_AUTH_MEMBER_GROUP` | no | `internal/app/callout.go`, `internal/callout/service.go`, `internal/admin/admin.go` | new with 0.118.0 (ADR-032 point 3): no old spelling; **required**, unset the login service refuses to start naming it: the Keycloak group (as the group mapper writes it, with or without a leading `/`) whose members may use the bus; an agent's token without it gets no credential (`login: not a member of the bus's group`), a console person without it is outside the login rule (RT-6.50 step 1) |
 | `CB_AUTH_REALM_CLIENT_ID` | `CB_AUTH_REALM_CLIENT_ID` | no | `internal/app/callout.go`, `internal/realm/realm.go` | new with ADR-023: no old spelling; a confidential Keycloak client whose service account may only read the realm's users (`view-users`), for the orphan check (RT-6.50 step 7); with `CB_AUTH_REALM_SECRET_FILE`, both or neither; unset: the check answers 501 |
 | `CB_AUTH_REALM_SECRET_FILE` | `CB_AUTH_REALM_SECRET_FILE` | no | `internal/app/callout.go` | new with ADR-023: no old spelling; the file with that client's secret, read once at the start |

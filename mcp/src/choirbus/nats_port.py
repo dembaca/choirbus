@@ -146,7 +146,9 @@ from . import (
     natsfiles,
     owners,
     records,
+    approvals,
     session_file,
+    signedobj,
     startstage,
     trust,
 )
@@ -826,6 +828,9 @@ class NatsPort:
         # NATS, or any post from Mattermost), "" for a channel not over NATS; and per channel the
         # NATS senders of reactions on Mattermost posts, whose own bots' copies are the bridge's
         self._mm_where: OrderedDict[str, str] = OrderedDict()
+        # stream sequence -> the Mattermost root an agent's reply named but this session had not
+        # seen: the post stays top-level for waking and trust; `posts_after` hangs it back (RT-6.14)
+        self._mm_claims: OrderedDict[int, str] = OrderedDict()
         self._mm_reactors: dict[str, set[str]] = {}
         # RT-6.47: the bot ids a relayed DM named, so a bot-less session can show and answer it,
         # and the bot description the bridge stated, for the owner's rule
@@ -864,6 +869,7 @@ class NatsPort:
         # Events that came over NATS from a person without a fresh approver record, judged as
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
+        self._nonces = approvals.NonceStore()  # RT-6.56: one signed approval approves one ask once
         # ... and those judged with one: plan B piece 4 judges every other event of a bound
         # Mattermost account at the read, by that account's record then (`unapproved`)
         self._approved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -2808,6 +2814,7 @@ class NatsPort:
             if self._mm_seen_in(m.mm_root, ch) or self._own_sender(ev.sender):
                 root = m.mm_root
             else:
+                self._mm_claims[ev.stream_seq] = m.mm_root  # only a task read may use it (_rehung)
                 log.info("nats: the Mattermost root of post %d in ~%s was not seen there: a top-level post",
                          ev.stream_seq, ch)
         prefix = self._s.props_prefix
@@ -2846,6 +2853,7 @@ class NatsPort:
             old = min(mem)  # the lowest stream sequence goes, whatever the order of arrival
             gone = mem.pop(old)
             self._where.pop(old, None)
+            self._mm_claims.pop(old, None)
             self._reacts.pop(old, None)
             if gone.root_id:
                 kids = self._children.get(gone.root_id)
@@ -3504,20 +3512,19 @@ class NatsPort:
             return "the ask is not in this session's home"  # the record lists the home's asks alone
         try:
             shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
-            full = natsbus.ask_card_sha256_v2(ask)
+            full = natsbus.ask_card_sha256_v3(ask) if ask.cls else natsbus.ask_card_sha256_v2(ask)
         except (UnicodeError, ValueError) as exc:  # no card a console could hash
             return f"the card cannot be hashed ({type(exc).__name__})"
-        bus = self._live()
-        # #667 part 2: a v2 hash covers the ask's whole wording (its full card on ASKCARDS), so
-        # it counts also for an ask the record cut; v1 counts only for one it did not cut.
-        if not natsbus.card_whole(ask) or not hmac.compare_digest(got.card, full):
-            if shown.cut or (bus is not None and bus.card_cut(ask.mm)):
-                return "the card was cut"  # the console showed less than its wording: answer in the chat
-            if not hmac.compare_digest(got.card, card):
-                return "the card does not match the ask's"
+        if why := self._card_mismatch(ask, got.card, shown.cut, card, full):
+            return why
         emoji = console_emoji(got.choice, len(shown.answers))
         if emoji is None:
             return "the choice is none of the ask's answers"
+        # a proof is checked off the loop (a lock on the nonces may wait); an answer without one never yields here
+        why, signed = (await asyncio.to_thread(self._check_proof, ask, got, ev.anchor, full)
+                       if got.proof else ("", False))
+        if why:
+            return why
         if not self._new_answer(ask, ev.anchor, emoji, CONSOLE, self._person_approves(ev.anchor)):
             return REPEAT
         uid, ms, target = person_id(ev.anchor), int(ev.time * 1000), post_id(ch, got.ask)
@@ -3526,8 +3533,45 @@ class NatsPort:
         self._judge(("reaction", target, emoji, ev.anchor), ev.anchor)
         self._keep_reaction(ch, got.ask, emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=ms),
-                                        cid, via=CONSOLE, answer_seq=ev.stream_seq))
+                                        cid, via=CONSOLE, answer_seq=ev.stream_seq,
+                                        signed=signed))
         return ""
+
+    def _card_mismatch(self, ask: natsbus.OpenAsk, got: str, cut: bool, v1: str, full: str) -> str:
+        """Why the card hash of a console answer does not count for `ask`, "" when it does. #667 part 2:
+        the full card's hash (v2, v3 for a classed ask) covers the ask's whole wording, so it counts
+        also for an ask the record cut; v1 counts only for one it did not cut."""
+        if natsbus.card_whole(ask) and hmac.compare_digest(got, full):
+            return ""
+        bus = self._live()
+        if cut or (bus is not None and bus.card_cut(ask.mm)):
+            return "the card was cut"  # the console showed less than its wording: answer in the chat
+        return "" if hmac.compare_digest(got, v1) else "the card does not match the ask's"
+
+    def _check_proof(self, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer, anchor: str,
+                     card: str) -> tuple[str, bool]:
+        """RT-6.56: the signed approval a console answer carries, checked at this host against its
+        pinned keys (approvals.verify): (why not, False) or ("", whether it counts as signed). The
+        signer must be the answer's own subject, the approval's answer the answer's choice, and its
+        nonce unused; the nonce is spent only for an approval that passed. An answer without a proof
+        is ("", False); on a host that pins no key a proof is ignored and the answer goes on as
+        unsigned, as before 0.125.0 (a host that pins nothing wants no signature)."""
+        if not got.proof or not trust.load().pinned:
+            return "", False
+        if not ask.cls or ask.cls == "approach":
+            return "the ask takes no signed approval", False
+        try:
+            facts = approvals.AskFacts(
+                id=ask.mm, agent=self.own_name(), home=self._s.home.lstrip("~").lower(), card=card,
+                cls=ask.cls, action=ask.action, object=ask.object, scope=ask.scope, answers=(got.choice,))
+            verified = approvals.verify(got.proof, facts, trust.load(), int(time.time()))
+        except signedobj.SignedObjectError as exc:
+            return f"the signed approval was refused ({exc.rule})", False
+        if verified.signer.lower() != anchor.lower():
+            return "the signed approval is another person's", False
+        if not self._nonces.claim(verified.nonce, verified.exp, int(time.time())):
+            return "the signed approval was used before", False
+        return "", True
 
     def _judge(self, key: tuple[str, ...], anchor: str, approved: bool | None = None, *,
                lift: bool = True) -> None:
@@ -4392,7 +4436,27 @@ class NatsPort:
         mm = got if got is not None else await self._history_posts(
             name, since_ms=since_ms, per_page=None, pages=max(0, max_pages))
         mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
-        return self._merged(name, mm, lambda p: p.create_at >= since_ms)  # since, as Mattermost's
+        posts = self._merged(name, mm, lambda p: p.create_at >= since_ms)  # since, as Mattermost's
+        return self._rehung(posts, {p.id for p in mm})
+
+    def _rehung(self, posts: list[Post], mm_ids: set[str]) -> list[Post]:
+        """The work channel's read for tasks and the stall check (RT-6.14 step 3): an agent's
+        reply that named a Mattermost root this session had not seen live (`_on_post` kept it
+        top-level) goes back under that root when the bridge's history of this very channel
+        holds the root. Only this read does it: the post as an event, its waking and its trust
+        (`root_from_trusted_human`, a mandate) stay top-level, so a reply never inherits a
+        trusted human's root it did not earn."""
+        if not self._mm_claims or not mm_ids:
+            return posts
+        out = []
+        for p in posts:
+            got = parse_post_id(p.id)
+            root = self._mm_claims.get(got[1], "") if got and not p.root_id else ""
+            if root in mm_ids:
+                raw = {**p.raw, "root_id": root}
+                p = dataclasses.replace(p, root_id=root, raw=MappingProxyType(raw))
+            out.append(p)
+        return out
 
     async def reactions(self, post_id: str) -> list[Reaction]:
         got = parse_post_id(post_id)

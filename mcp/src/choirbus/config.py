@@ -104,6 +104,10 @@ RENAMED: dict[str, tuple[str, ...]] = {
     # 2026-12-03; RT-6.48 steps 8 onward): new, no old spelling. Unset: as before.
     "CB_SETTINGS_URL": (),
     "CB_SETTINGS_FINGERPRINT": (),
+    # Release 0.125.0, the owner's fixed pin (ADR-024, the amendment of 2026-12-15, RT-6.55): new,
+    # no old spelling; never served by a console and never in a join file.
+    "CB_OWNER_PIN": (),
+    "CB_OWNER_PIN_FILE": (),
     # Release 0.112.0, the host's addresses from one name (#653); removed in 0.114.0
     # (ADR-028): still known, so set it refuses the start (REMOVED), never a typo warning.
     "CB_HOST": (),
@@ -154,7 +158,8 @@ GRACE_UNTIL = "0.122.0"
 # a grace release; the `MM_` spellings of #815's two stay at REMOVED_IN). cb_env_removed_since
 # in cli/choirbus-lib.sh is the same map.
 REMOVED_SINCE: dict[str, str] = {"MM_REGISTRAR_KEYS": "0.114.0",
-                                 "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0"}
+                                 "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0",
+                                 "MM_BOT_TOKEN_FD": "0.125.0"}  # #828: read quietly as internal until then
 
 # Values the bus sets for itself (docs/env-names.md, "Values the bus writes for
 # itself"): an older writer of the bus may still hand them over under the old
@@ -162,7 +167,7 @@ REMOVED_SINCE: dict[str, str] = {"MM_REGISTRAR_KEYS": "0.114.0",
 # differ still refuse.
 INTERNAL = frozenset({
     "CB_BUS_ENDPOINT", "CB_BUS_KEPT_SID", "CB_BUS_KEY", "CB_BUS_MCP_ENDPOINT", "CB_BUS_UNAVAILABLE",
-    "CB_CHANNEL_PUSH", "CB_MM_BOT_TOKEN_FD", "CB_BUS_DEADLINE", "CB_BUS_UPLOAD",
+    "CB_CHANNEL_PUSH", "CB_BUS_DEADLINE", "CB_BUS_UPLOAD",
     "CB_BUS_CLIENT", "CB_BUS_HOST_PID", "CB_BUS_HOST_START", "CB_BUS_PID", "CB_CLAUDE_SID",
     "CB_KEPT_CLAUDE_SID", "CB_KEPT_WORKDIR", "CB_SERVER_ENDED", "CB_SESSION_PID", "CB_BUS_HOOK_DISPATCH",
 })
@@ -306,7 +311,9 @@ HOOK_WRITTEN = frozenset({
 # New names nothing on a host reads any more (the host installer went in 0.106.0): their old
 # names set alone still refuse, but the refusal says to remove them, not to set the new name.
 # CB_ENV_UNREAD in cli/choirbus-lib.sh is the same set; a test holds both to it.
-UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"})
+# CB_MM_TEAM_ID and CB_MM_BOT_TOKEN_FD joined them in 0.125.0 (#828): the bot, its team and its
+# token file descriptor went with ADR-032 (0.118.0), and nothing reads either name.
+UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD"})
 
 
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:
@@ -441,6 +448,12 @@ def check(environ: Mapping[str, str] | None = None) -> None:
             lookup(new, environ)
         except EnvConflict as exc:
             errors.append(exc)
+    try:
+        from . import ownerpin  # the fixed pin of the owner's keys (RT-6.55)
+
+        ownerpin.check_env(env)
+    except ValueError as exc:
+        errors.append(EnvRefused(str(exc)))
     if errors:
         kind = EnvRefused if all(isinstance(e, EnvRefused) for e in errors) else EnvConflict
         raise kind("; ".join(str(e) for e in errors))

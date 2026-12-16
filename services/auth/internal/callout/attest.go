@@ -95,6 +95,20 @@ func (s *Service) SetTrust(t Trust) {
 	s.trust = t
 }
 
+// SetKeysPublisher sets where the key list records are written (RT-6.55): a NATSAttester on the
+// KEYS stream. nil (the default) writes none.
+func (s *Service) SetKeysPublisher(a Attester) {
+	s.cmu.Lock()
+	defer s.cmu.Unlock()
+	s.keysPub = a
+}
+
+func (s *Service) keysPublisher() Attester {
+	s.cmu.RLock()
+	defer s.cmu.RUnlock()
+	return s.keysPub
+}
+
 func (s *Service) attestHooks() (Attester, Trust) {
 	s.cmu.RLock()
 	defer s.cmu.RUnlock()

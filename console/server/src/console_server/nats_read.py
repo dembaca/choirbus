@@ -79,9 +79,15 @@ BACKOFF_MAX_SEC = 60.0
 CONNECT_TIMEOUT_SEC = 5.0
 REACH_TIMEOUT_SEC = 3.0
 PERSON = "person"          # deliver.person.<login>.… (the login service's contract)
+# The kind a member's reader names in the NATS connect option `name` (ADR-035 point 1): with it
+# the login service issues a member who is no operator a reader cut to their sphere, without it
+# the send-only credential; an operator gets the operator's reader whatever it names
+# (callout.MemberReadKind).
+MEMBER_READ_KIND = "person-read"
 RECORD_MAX = 4096
 RECORD_WAIT_SEC = 30.0     # no own record this long after a connect: say so
 CREDENTIAL_SEC = 900.0     # a person's credential, when no record told its exp
+MEMBER_FIRST_SEC = 120.0   # a member's reader refused before its first record: retried this long
 RECORD_LEEWAY_SEC = 60.0   # an own record's iat may lie this far ahead
 RECORD_SPAN_MAX_SEC = 1200.0   # exp at most 20 minutes after iat
 SEEN_MAX = 512             # deliveries remembered to drop a renewal's repeats
@@ -259,8 +265,9 @@ class View:
         self.fleet.card_lookup = self.card_book.card
         self.wakes: set[asyncio.Event] = set()
         self.reader: PersonReader | None = None
-        # a person outside the operators group has no reader (the login service's send-only
-        # credential subscribes to nothing, RT-6.52 step 10a): one key per session to send with, and
+        # a person outside the operators group sends over no reader (the login service's send-only
+        # credential subscribes to nothing, RT-6.52 step 10a; a member's reader reads, ADR-035): one key
+        # per session to send with, and
         # the anchor the login service's `GET /v1/homes` answered (never a request's, never the login name)
         self.sender: SendOnly | None = None
         self.sender_anchor: str | None = None
@@ -295,6 +302,10 @@ class View:
         that record arrived."""
         if self.reader is None:
             return self.sender_anchor
+        if getattr(self.reader, "member", False):
+            # a member's anchor: her reader's own record, else the login service's `GET /v1/homes`
+            # answer (both the login service's word, never the browser's)
+            return self.reader.anchor or self.sender_anchor
         return self.reader.anchor
 
     def asks(self) -> list[dict[str, Any]]:
@@ -349,7 +360,10 @@ class View:
         stream's time), `cut` (the record does not carry the whole wording, and no full card of
         the ask was read, #667), `agent_gone`,
         `agent_release` (its release reads no console answer), `choice` (not one the ask
-        offers) or `card` (the wording changed since the browser showed it)."""
+        offers), `card` (the wording changed since the browser showed it) or `proof` (a proof
+        for an ask that takes none: not a classed ask, card v3, which only a server on 0.125.0
+        or later writes, RT-6.56; an older host would drop the whole answer, so the page sends
+        none)."""
         target = self.fleet.answer_target(self.anchor(), req.ask)
         if target is None:
             return "unknown", None
@@ -368,9 +382,12 @@ class View:
         shown = ask if whole is None else whole
         if req.choice not in answers.choices(shown.answers):
             return "choice", None
-        want = natsbus.ask_card_sha256(ask) if whole is None else natsbus.ask_card_sha256_v2(whole)
+        want = answers.card_sha256(ask, whole)
         if not hmac.compare_digest(want, req.card):
             return "card", None
+        if req.proof and not shown.cls:
+            # a card v3 comes from a server on 0.125.0 or later only, one that takes a proof
+            return "proof", None
         return "ok", (agent, shown)   # the wording the person saw: `chosen` is told by its answers
 
     def answer_right(self, now: float | None = None) -> bool:
@@ -431,8 +448,9 @@ class View:
         """Hand a signed object to this login's reader (`PersonReader.trust_send`) or, for a person
         outside the operators group, send it over one connection of its own (`SendOnly.send`, with the
         login's access token): `sent`, `refused` or `unavailable`; `unavailable` without either."""
-        if self.reader is not None:
+        if self.reader is not None and not getattr(self.reader, "member", False):
             return await self.reader.trust_send(req)
+        # a member's reader publishes her "Seen" alone (ADR-035): her objects go as before
         anchor = self.sender_anchor or ""
         if self.sender is None or not access or not notices.TOKEN_RE.fullmatch(anchor):
             return "unavailable"
@@ -533,6 +551,8 @@ class _Publisher:
 
     def __init__(self, settings: config.Settings) -> None:
         self.settings = settings
+        # the NATS connect option `name`: MEMBER_READ_KIND for a member's reader, else none
+        self.connect_name: str | None = None
         self._key: Any = nkeys.from_seed(
             nkeys.encode_seed(os.urandom(32), nkeys.PREFIX_BYTE_USER))
         self.public_key: str = self._key.public_key.decode()
@@ -559,9 +579,11 @@ class _Publisher:
             log.warning("console: NATS %s", connect_reason(exc))
 
         kw: dict[str, Any] = {}
+        if self.connect_name:
+            kw["name"] = self.connect_name
         tls = tls_context(self.settings)
         if tls is not None:
-            kw = {"tls": tls, "tls_handshake_first": True}
+            kw.update(tls=tls, tls_handshake_first=True)
         try:
             await asyncio.wait_for(
                 nc.connect([self.settings.nats_url], token=access,
@@ -618,8 +640,8 @@ class _Publisher:
 class SendOnly(_Publisher):
     """The console's send for a person outside the operators group (RT-6.52 step 10a, ADR-024
     amendment of 2026-12-13): the login service gives them a credential that publishes exactly their
-    own trust subject in the homes of their agents and subscribes to nothing, so there is no reader, no record and no
-    inbox. One key per console session; each send is its own connection: connect with the login's
+    own trust subject in the homes of their agents and subscribes to nothing, so this key has no record and no
+    inbox (a member's reading is a ``PersonReader`` of its own beside it, ADR-035). One key per console session; each send is its own connection: connect with the login's
     access token, publish, flush, close. A core publish has no ack, so as for ``PersonReader.trust_send``
     NATS's refusal is told by the -ERR it reports before the flush returns."""
 
@@ -665,13 +687,17 @@ class SendOnly(_Publisher):
 
 
 class PersonReader(_Publisher):
-    """One operator's login on the bus: its key, its tokens, its
-    connection, renewed every ``renew_sec`` until the session ends."""
+    """One person's login on the bus: its key, its tokens, its
+    connection, renewed every ``renew_sec`` until the session ends. An operator's
+    reads every agent; a member's (``member``, ADR-035) names MEMBER_READ_KIND at the
+    connect and reads what the login service cut to her sphere, with no stats."""
 
     def __init__(self, settings: config.Settings, tokens: Tokens, renew: Renew,
                  view: View, until: float, on_end: Callable[[], None],
-                 renew_sec: float = RENEW_SEC) -> None:
+                 renew_sec: float = RENEW_SEC, member: bool = False) -> None:
         super().__init__(settings)
+        self.member = member
+        self.connect_name = MEMBER_READ_KIND if member else None
         self.view = view
         self.until = until                      # the session's end, wall clock
         self.renew_sec = renew_sec
@@ -807,8 +833,8 @@ class PersonReader(_Publisher):
                     # reading ends and its secrets go
                     if time.time() >= self._retry_until():
                         raise Ended("refused: the bus refused this login (not an"
-                                    " operator, unknown to the directory, too"
-                                    " many logins, or the login service is"
+                                    " operator or member, unknown to the directory,"
+                                    " too many logins, or the login service is"
                                     " down); log out and in again") from None
                     self.state = "waiting: the bus refused the connect; retrying"
                 else:
@@ -858,6 +884,13 @@ class PersonReader(_Publisher):
                                    return_when=asyncio.FIRST_COMPLETED)
             finally:
                 issued.cancel()
+            if not self._record.is_set() and self.member and not closed.done() \
+                    and wait >= RECORD_WAIT_SEC:
+                # a login service before 0.125.0 issues a member the send-only credential: no
+                # record, and every subscribe refused. The reading ends here, before a renewal
+                # every minute would spend her send bucket (ADR-035, the console's part)
+                raise Ended("refused: the login service issued no member's reader"
+                            " (one before 0.125.0?); the Manage page works as before")
             if not self._record.is_set() and not closed.done():
                 self.state = ("waiting: no record from the login service"
                               f" after {RECORD_WAIT_SEC:.0f} s")
@@ -887,7 +920,8 @@ class PersonReader(_Publisher):
         the reader's start."""
         exp = self.credential_exp
         if exp is None:
-            return self._started + CREDENTIAL_SEC
+            # a member's first reader: a refusal (no member, the brake) is not retried for long
+            return self._started + (MEMBER_FIRST_SEC if self.member else CREDENTIAL_SEC)
         return exp + RENEW_BEFORE_SEC if self._capped() else float(exp)
 
     def _renew_after(self, dialed: float) -> float:
@@ -984,7 +1018,9 @@ class PersonReader(_Publisher):
                 view.fire()
 
         await nc.subscribe(self.deliver_presence, cb=presence)
-        await nc.subscribe(self.deliver_stats, cb=stats)
+        if not self.member:
+            # a member's reader has no stats consumer and its subscribe right denies the subject
+            await nc.subscribe(self.deliver_stats, cb=stats)
         await nc.subscribe(self.deliver_goals, cb=goal_records)
         try:
             await nc.subscribe(self.deliver_askcards, cb=ask_cards)

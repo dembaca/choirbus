@@ -1,0 +1,229 @@
+[
+ {
+  "why": "an effect ask: merge of one PR",
+  "accepted": true,
+  "rule": "ok",
+  "ask": {
+   "cls": "effect",
+   "action": "merge",
+   "object": "o/r#12",
+   "scope": "PR 12",
+   "mm": "n1:projekt-x:4711",
+   "kind": "approval",
+   "title": "Merge PR 12",
+   "asked": 1800000000,
+   "context": "CI is green.",
+   "recommendation": "Merge.",
+   "decision": "Merge PR 12 into main.",
+   "where": "o/r",
+   "answers": [
+    "go",
+    "no-go"
+   ]
+  },
+  "card": "{\"action\":\"merge\",\"answers\":[\"go\",\"no-go\"],\"asked\":1800000000,\"class\":\"effect\",\"context\":\"CI is green.\",\"decision\":\"Merge PR 12 into main.\",\"kind\":\"approval\",\"mm\":\"n1:projekt-x:4711\",\"object\":\"o/r#12\",\"recommendation\":\"Merge.\",\"scope\":\"PR 12\",\"title\":\"Merge PR 12\",\"v\":3,\"where\":\"o/r\"}",
+  "sha256": "b32a1edea4771b8c123c312596b5ecc36b72cca5e2fe201e288ee6f7588c0f06"
+ },
+ {
+  "why": "a host ask: install with a version pin",
+  "accepted": true,
+  "rule": "ok",
+  "ask": {
+   "cls": "host",
+   "action": "install",
+   "object": "choirbus 0.125.0",
+   "scope": "this host until the next update",
+   "kind": "approval",
+   "decision": "Install 0.125.0.",
+   "mm": "n1:projekt-x:4711",
+   "title": "Merge PR 12",
+   "asked": 1800000000,
+   "context": "CI is green.",
+   "recommendation": "Merge.",
+   "where": "o/r",
+   "answers": [
+    "go",
+    "no-go"
+   ]
+  },
+  "card": "{\"action\":\"install\",\"answers\":[\"go\",\"no-go\"],\"asked\":1800000000,\"class\":\"host\",\"context\":\"CI is green.\",\"decision\":\"Install 0.125.0.\",\"kind\":\"approval\",\"mm\":\"n1:projekt-x:4711\",\"object\":\"choirbus 0.125.0\",\"recommendation\":\"Merge.\",\"scope\":\"this host until the next update\",\"title\":\"Merge PR 12\",\"v\":3,\"where\":\"o/r\"}",
+  "sha256": "797fa9d16e719f660b7a588d9de09ac0b6a93c3bf4dbd008d93ca9560cb608f7"
+ },
+ {
+  "why": "an approach question names no action and no object",
+  "accepted": true,
+  "rule": "ok",
+  "ask": {
+   "cls": "approach",
+   "kind": "question",
+   "decision": "Which first?",
+   "answers": [
+    "A first",
+    "B first"
+   ],
+   "mm": "n1:projekt-x:4711",
+   "title": "Merge PR 12",
+   "asked": 1800000000,
+   "context": "CI is green.",
+   "recommendation": "Merge.",
+   "where": "o/r"
+  },
+  "card": "{\"action\":\"\",\"answers\":[\"A first\",\"B first\"],\"asked\":1800000000,\"class\":\"approach\",\"context\":\"CI is green.\",\"decision\":\"Which first?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4711\",\"object\":\"\",\"recommendation\":\"Merge.\",\"scope\":\"\",\"title\":\"Merge PR 12\",\"v\":3,\"where\":\"o/r\"}",
+  "sha256": "3ded886498f8ab2b6781d82dd909795a03449204bed3c98780ca5b15e6e7a037"
+ },
+ {
+  "why": "object and scope are normalised like `where`",
+  "accepted": true,
+  "rule": "ok",
+  "ask": {
+   "cls": "effect",
+   "action": "push",
+   "object": "  o/r   main ",
+   "scope": " until\tFriday ",
+   "mm": "n1:projekt-x:4711",
+   "kind": "approval",
+   "title": "Merge PR 12",
+   "asked": 1800000000,
+   "context": "CI is green.",
+   "recommendation": "Merge.",
+   "decision": "Merge PR 12 into main.",
+   "where": "o/r",
+   "answers": [
+    "go",
+    "no-go"
+   ]
+  },
+  "card": "{\"action\":\"push\",\"answers\":[\"go\",\"no-go\"],\"asked\":1800000000,\"class\":\"effect\",\"context\":\"CI is green.\",\"decision\":\"Merge PR 12 into main.\",\"kind\":\"approval\",\"mm\":\"n1:projekt-x:4711\",\"object\":\"o/r main\",\"recommendation\":\"Merge.\",\"scope\":\"until Friday\",\"title\":\"Merge PR 12\",\"v\":3,\"where\":\"o/r\"}",
+  "sha256": "629cd629d76c4601e5d356a785b38ce30ba38c95d3f146173401c8f663454b0d"
+ },
+ {
+  "why": "unicode is not escaped",
+  "accepted": true,
+  "rule": "ok",
+  "ask": {
+   "cls": "effect",
+   "action": "write",
+   "object": "Fehler: öffnen",
+   "scope": "ein Kommentar",
+   "mm": "n1:projekt-x:4711",
+   "kind": "approval",
+   "title": "Merge PR 12",
+   "asked": 1800000000,
+   "context": "CI is green.",
+   "recommendation": "Merge.",
+   "decision": "Merge PR 12 into main.",
+   "where": "o/r",
+   "answers": [
+    "go",
+    "no-go"
+   ]
+  },
+  "card": "{\"action\":\"write\",\"answers\":[\"go\",\"no-go\"],\"asked\":1800000000,\"class\":\"effect\",\"context\":\"CI is green.\",\"decision\":\"Merge PR 12 into main.\",\"kind\":\"approval\",\"mm\":\"n1:projekt-x:4711\",\"object\":\"Fehler: öffnen\",\"recommendation\":\"Merge.\",\"scope\":\"ein Kommentar\",\"title\":\"Merge PR 12\",\"v\":3,\"where\":\"o/r\"}",
+  "sha256": "31a0df570cbb20106d653d9fe14419cb9948fc0e02828bc99529a85eb540b409"
+ },
+ {
+  "why": "an unknown class",
+  "accepted": false,
+  "rule": "class",
+  "ask": {
+   "cls": "critical",
+   "action": "merge",
+   "mm": "n1:projekt-x:4711",
+   "kind": "approval",
+   "title": "Merge PR 12",
+   "asked": 1800000000,
+   "context": "CI is green.",
+   "recommendation": "Merge.",
+   "decision": "Merge PR 12 into main.",
+   "where": "o/r",
+   "answers": [
+    "go",
+    "no-go"
+   ]
+  }
+ },
+ {
+  "why": "an effect action on a host ask",
+  "accepted": false,
+  "rule": "action",
+  "ask": {
+   "cls": "host",
+   "action": "merge",
+   "mm": "n1:projekt-x:4711",
+   "kind": "approval",
+   "title": "Merge PR 12",
+   "asked": 1800000000,
+   "context": "CI is green.",
+   "recommendation": "Merge.",
+   "decision": "Merge PR 12 into main.",
+   "where": "o/r",
+   "answers": [
+    "go",
+    "no-go"
+   ]
+  }
+ },
+ {
+  "why": "an approach ask with an action",
+  "accepted": false,
+  "rule": "action",
+  "ask": {
+   "cls": "approach",
+   "action": "merge",
+   "mm": "n1:projekt-x:4711",
+   "kind": "approval",
+   "title": "Merge PR 12",
+   "asked": 1800000000,
+   "context": "CI is green.",
+   "recommendation": "Merge.",
+   "decision": "Merge PR 12 into main.",
+   "where": "o/r",
+   "answers": [
+    "go",
+    "no-go"
+   ]
+  }
+ },
+ {
+  "why": "an effect ask without an action",
+  "accepted": false,
+  "rule": "action",
+  "ask": {
+   "cls": "effect",
+   "action": "",
+   "mm": "n1:projekt-x:4711",
+   "kind": "approval",
+   "title": "Merge PR 12",
+   "asked": 1800000000,
+   "context": "CI is green.",
+   "recommendation": "Merge.",
+   "decision": "Merge PR 12 into main.",
+   "where": "o/r",
+   "answers": [
+    "go",
+    "no-go"
+   ]
+  }
+ },
+ {
+  "why": "a host ask without an action",
+  "accepted": false,
+  "rule": "action",
+  "ask": {
+   "cls": "host",
+   "action": "",
+   "mm": "n1:projekt-x:4711",
+   "kind": "approval",
+   "title": "Merge PR 12",
+   "asked": 1800000000,
+   "context": "CI is green.",
+   "recommendation": "Merge.",
+   "decision": "Merge PR 12 into main.",
+   "where": "o/r",
+   "answers": [
+    "go",
+    "no-go"
+   ]
+  }
+ }
+]

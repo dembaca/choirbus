@@ -25,7 +25,7 @@ CB_ENV_ERR="" CB_ENV_WARNED=" "
 # same set; a test compares them): no person sets them, so an old name there
 # (an older writer of the bus) is still read, without a word.
 CB_ENV_INTERNAL=" CB_BUS_ENDPOINT CB_BUS_KEPT_SID CB_BUS_KEY CB_BUS_MCP_ENDPOINT CB_BUS_UNAVAILABLE
- CB_CHANNEL_PUSH CB_MM_BOT_TOKEN_FD CB_BUS_DEADLINE CB_BUS_UPLOAD CB_BUS_CLIENT CB_BUS_HOST_PID CB_BUS_HOST_START CB_BUS_PID CB_CLAUDE_SID
+ CB_CHANNEL_PUSH CB_BUS_DEADLINE CB_BUS_UPLOAD CB_BUS_CLIENT CB_BUS_HOST_PID CB_BUS_HOST_START CB_BUS_PID CB_CLAUDE_SID
  CB_KEPT_CLAUDE_SID CB_KEPT_WORKDIR CB_SERVER_ENDED CB_SESSION_PID CB_BUS_HOOK_DISPATCH "
 CB_ENV_INTERNAL="${CB_ENV_INTERNAL//$'\n'/ }"
 # The old names an old corral host hook writes into a keyless sandbox (config.HOOK_WRITTEN,
@@ -37,7 +37,7 @@ CB_ENV_HOOK_WRITTEN=" MM_CHAT_URL MATTERMOST_URL MM_BOT_USERNAME MM_BOT_USER_ID 
 CB_ENV_HOOK_WRITTEN="${CB_ENV_HOOK_WRITTEN//$'\n'/ }"
 # New names nothing on a host reads any more (config.UNREAD, the same set; a test holds both
 # to it): an old name of one set alone refuses with "remove it", not "set <NEW> instead".
-CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL "
+CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL CB_MM_TEAM_ID CB_MM_BOT_TOKEN_FD "
 # Settings renamed after 0.106.0 whose old name is still read until CB_ENV_GRACE_UNTIL, with a
 # notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it). Empty since 0.122.0:
 # the grace of the home list and the lobby (#815) is over.
@@ -45,7 +45,7 @@ CB_ENV_GRACE=" "
 CB_ENV_GRACE_UNTIL=0.122.0
 # OLD=VERSION: the release from which OLD is refused, where that is not 0.106.0
 # (config.REMOVED_SINCE, the same; a test holds both to it).
-cb_env_removed_since=" MM_REGISTRAR_KEYS=0.114.0 CB_MM_CHANNEL=0.122.0 CB_MM_PROJECT_CHANNEL=0.122.0 "
+cb_env_removed_since=" MM_REGISTRAR_KEYS=0.114.0 CB_MM_CHANNEL=0.122.0 CB_MM_PROJECT_CHANNEL=0.122.0 MM_BOT_TOKEN_FD=0.125.0 "
 # cb_env_since OLD: the release that stopped reading OLD.
 cb_env_since() {
   local m
@@ -173,7 +173,7 @@ CB_ENV_NAMES=(
   "CB_WORKSPACE MM_WORKSPACE" "CB_RELEASE_SIGNERS MM_RELEASE_SIGNERS" "CB_RELEASE_URL MM_RELEASE_URL"
   "CB_AGENT_SESSION_FILE MM_AGENT_SESSION_FILE" "CB_BUS_DEADLINE MM_BUS_DEADLINE"
   "CB_BUS_HOST_DIR MM_BUS_HOST_DIR" "CB_BUS_MAX_TIME MM_BUS_MAX_TIME" "CB_BUS_UPLOAD MM_BUS_UPLOAD"
-  "CB_LISTEN_POLL_SEC MM_LISTEN_POLL_SEC" "CB_MM_TEAM_ID MM_TEAM_ID" "CB_BUS_HOOK_DISPATCH MM_BUS_HOOK_DISPATCH" "CB_NATS_HOMES MM_NATS_HOMES"
+  "CB_LISTEN_POLL_SEC MM_LISTEN_POLL_SEC" "CB_MM_TEAM_ID MM_TEAM_ID" "CB_MM_BOT_TOKEN_FD MM_BOT_TOKEN_FD" "CB_BUS_HOOK_DISPATCH MM_BUS_HOOK_DISPATCH" "CB_NATS_HOMES MM_NATS_HOMES"
   # Not read here, only checked: the MCP server's own settings. An old name of one
   # of them set alone refuses here too (since 0.106.0), so the session-start hook
   # says why instead of a host process that does not start.
