@@ -2020,7 +2020,8 @@ card is the agent's own statement: displayed, never trusted.
 3. What an operator reads (point 4): decided by the owner on 2026-11-23, only direct trust.
 4. Who may open it: an operators' group of its own, since looking is not approving (`CB_CONSOLE_OPERATOR_GROUP`);
    built as recommended; since 0.114.0 the group marks the operator and others get the member's view (point 4, ask
-   n1:ai-agent-bus-dev:12489; ADR-035).
+   n1:ai-agent-bus-dev:12489; ADR-035). Since 0.125.1 the group matches as the member group does, with or
+   without its leading `/` (a site's client roles mapped from LDAP groups carry none; RT-6.43 step 2, RISK-49).
 5. Answers from the start or reading only until a human's review: decided 2026-11-23 (ask
    `7b1h39r8u3yr7d38edigxa7x5c`), reading only first, in the end a Keycloak login counting as much as a chat
    identity (ADR-016 point 3); the answer was switched on with the go of 2026-11-29 and built in 0.111.0.

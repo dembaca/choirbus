@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## 0.125.1
 
+### Changed
+
+- **The operators' group matches without its leading `/`, as the member group does (RT-6.43 step 2, RISK-49):** `CB_AUTH_OPERATOR_GROUP` had to be a full path (`/ops`), and the login service and the console compared it exactly, so a site whose `groups` claim carries client roles mapped from LDAP groups (`DGI-app-choirbus-operator`, no `/`) had no operators. Both now use the member group's rule (`token.InGroup`, the console's `config.in_group`, shared cases in `tests/vectors/groups.json`): a top-level group with or without its leading `/` on either side, a subgroup only by its full path; `/` alone, a trailing `/` or white space refuses the start of either. Where the claim carries short names, any group of that name counts, a subgroup's too: keep the operators' group's name unique in the realm or turn the mapper's full path on.
+
 ### Fixed
 
 - **A change of a person's key list is published at once again (RT-6.55 step 4, #1146):** after `PUT /v1/me/keys` and `DELETE /v1/me/keys/<id>` the login service wrote the key list record with the request's context, which has no deadline, and the record's flush on NATS refused it (`nats: context requires a deadline`); the answer said `"published": false`, and hosts got the change only at the person's next login or the six-hourly refresh, a removed key included. The write now takes ten seconds of its own and outlives a browser that goes away.

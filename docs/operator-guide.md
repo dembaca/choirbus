@@ -232,12 +232,14 @@ and the directory's command line log in with it.
 |---|---|---|
 | Approvers | people whose yes may approve an agent's login and action; with the switch that takes all trust from the login service (plan B piece 4) on, as in every channel since 0.106.0, an agent's trusted humans approve without it | `CB_AUTH_APPROVER_GROUP` |
 | Directory administrators | people who import the channel directory, create channels and switch their functions to NATS (chapter 7) | `CB_AUTH_DIRECTORY_ADMIN_GROUP` |
-| Console operators | people who see the console's views of the bus; every person of the realm logs in for their own homes (chapter 8) | `CB_AUTH_OPERATOR_GROUP` and `CB_CONSOLE_OPERATOR_GROUP`, as a full path such as `/ops` |
+| Console operators | people who see the console's views of the bus; every person of the realm logs in for their own homes (chapter 8) | `CB_AUTH_OPERATOR_GROUP` and `CB_CONSOLE_OPERATOR_GROUP`, as the group mapper writes it, with or without a leading `/` (`/ops`, `ops`, or a client role such as `DGI-app-choirbus-operator`) |
 
 How a group's name has to be written, with or without the leading `/`, depends on the
 mapper's *full group path* switch; the rules are under `CB_AUTH_CONSOLE_CLIENT_ID` in
 [the login service's configuration](../services/auth/README.md#configuration). A
-mismatch fails closed: nobody is an approver or an operator.
+mismatch fails closed: nobody is an approver or an operator. The member and operators'
+groups match a top-level group with or without its leading `/`, a subgroup only by its
+full path. Where the `groups` claim carries short names (the group mapper's full path off, or client roles mapped from LDAP groups), any group or role of that name counts, a subgroup's too, however the setting is written: for the operators' group that means reading the whole bus, so keep its name unique in the realm, or turn the mapper's full path on, where a subgroup matches only by its full path (RISK-49).
 
 **The console's client** (for example `choirbus-console`; `CB_AUTH_CONSOLE_CLIENT_ID`
 and `CB_CONSOLE_CLIENT_ID`), only with the console. It must differ from the bus's

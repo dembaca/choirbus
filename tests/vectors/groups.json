@@ -1,0 +1,23 @@
+{
+  "about": "The group rule of the member and operator groups (CB_AUTH_MEMBER_GROUP, CB_AUTH_OPERATOR_GROUP, CB_CONSOLE_OPERATOR_GROUP): a top-level group matches with or without its leading /, a subgroup only by its full path. Read by services/auth/internal/token (InGroup, CheckGroup) and console/server (config.in_group, config.check_group): both must pass every row.",
+  "match": [
+    {"group": "ops", "claims": ["ops"], "in": true},
+    {"group": "ops", "claims": ["/ops"], "in": true},
+    {"group": "/ops", "claims": ["ops"], "in": true},
+    {"group": "/ops", "claims": ["/ops"], "in": true},
+    {"group": "DGI-app-choirbus-operator", "claims": ["staff", "DGI-app-choirbus-operator"], "in": true},
+    {"group": "/a/b", "claims": ["/a/b"], "in": true},
+    {"group": "/a/b", "claims": ["b"], "in": false},
+    {"group": "/a/b", "claims": ["/b"], "in": false},
+    {"group": "b", "claims": ["/a/b"], "in": false},
+    {"group": "ops", "claims": ["Ops"], "in": false},
+    {"group": "ops", "claims": ["ops/"], "in": false},
+    {"group": "ops", "claims": [" ops"], "in": false},
+    {"group": "ops", "claims": ["opsx", "xops"], "in": false},
+    {"group": "ops", "claims": [], "in": false},
+    {"group": "", "claims": [""], "in": false},
+    {"group": "", "claims": ["ops"], "in": false}
+  ],
+  "accepted": ["ops", "/ops", "/a/b", "DGI-app-choirbus-operator", "a\u001fb"],
+  "refused": ["/", "ops/", "/a/b/", "a b", " ops", "ops\t", "a\u3000b", "a\u00a0b"]
+}
