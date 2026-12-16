@@ -3,7 +3,7 @@ in the text exposition format, two kinds of numbers on one page.
 
 **Console metrics** are the process's own observations, aggregated over
 all sessions: HTTP requests by bucketed route and status, the open fleet
-streams, the operator sessions held, the session readers' NATS
+streams, the sessions held (operators' and members'), the session readers' NATS
 connections and their states, the operator credentials' renewals and
 failures (RT-6.43), and the records the strict decoders refused. **Agent
 metrics** are the numbers the Reports/Stats tab shows (``/v1/stats``:
@@ -53,7 +53,7 @@ MAX_VERSIONS = 8
 # else "other". Never a name, an id or a file of the app.
 _ROUTES = ("/", "/livez", "/login", "/callback", "/logout", "/metrics",
            "/v1/me", "/v1/fleet", "/v1/asks", "/v1/asks/answer", "/v1/notices",
-           "/v1/notices/confirm", "/v1/trust/send", "/v1/stats",
+           "/v1/notices/confirm", "/v1/trust/send", "/v1/keys", "/v1/keys/act", "/v1/stats",
            "/v1/agent-stats", "/v1/groups", "/v1/graph", "/v1/goals",
            "/v1/threads", "/settings/v1", "health", "static")
 
@@ -96,7 +96,7 @@ class Telemetry:
     ANSWER_REFUSALS = ("cross_site", "no_session", "media_type", "body", "login_stale",
                        "unknown", "ambiguous", "expired", "cut", "agent_gone", "agent_release",
                        "choice", "card", "rate", "unavailable", "not_operator",
-                       "no_right")
+                       "no_right", "proof")
 
     def note_answer_refused(self, reason: str) -> None:
         """One answer refused, by one of ANSWER_REFUSALS."""

@@ -22,6 +22,8 @@ from test_trust import _Tty as _BaseTty
 from choirbus import joinfile, pinning, signedobj, trust, trustcmd, trustops, trustwrite
 
 
+pytestmark = pytest.mark.usefixtures("file_pins_only")  # the file's own reading, no key list record (RT-6.55)
+
 @pytest.fixture()
 def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     d = tmp_path / "choirbus"

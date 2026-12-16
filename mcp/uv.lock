@@ -327,7 +327,7 @@ wheels = [
 
 [[package]]
 name = "choirbus"
-version = "0.124.0"
+version = "0.125.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },

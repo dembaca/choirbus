@@ -262,6 +262,7 @@ type Service struct {
 	xkey     nkeys.KeyPair // decrypts requests, encrypts responses; nil: plain
 	verifier Verifier
 	senders  *senders // the send-only credential's bucket per person (ADR-024 amendment, person.go)
+	readers  *senders // the member's reader's bucket per person (ADR-035, person.go)
 	channels Channels
 	brake    *Brake
 	log      *slog.Logger
@@ -280,6 +281,7 @@ type Service struct {
 	consumers  Consumers            // nil: none are made
 	anchors    Anchors              // nil: the anchor is the owner's name, as before ADR-016
 	attester   Attester             // nil: no attestation is published
+	keysPub    Attester             // the key list records' stream (RT-6.55); nil: none is written
 	trust      Trust                // nil: a trusted name is its own anchor
 	trustIndex TrustIndex           // nil: no trust index is written (RT-6.43 step 3)
 	watcher    Watcher              // nil: no theft detection (#154 step 3)
@@ -349,7 +351,7 @@ func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake 
 	}
 	return &Service{cfg: cfg, issuer: issuer, xkey: xkey, verifier: v, channels: ch, brake: brake,
 		log: log, now: time.Now, pending: make(chan struct{}, MaxPending),
-		limit: newSources(cfg.Limit, log), senders: newSenders(cfg.Limit), aliasMu: make(chan struct{}, 1)}, nil
+		limit: newSources(cfg.Limit, log), senders: newSenders(cfg.Limit), readers: newSenders(cfg.Limit), aliasMu: make(chan struct{}, 1)}, nil
 }
 
 // Subject is where the NATS server sends auth callout requests.
@@ -680,6 +682,8 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		if skipped != "" {
 			s.log.Info("auth callout", "event", "identity record kept", "sub", id.Subject, "reason", skipped)
 		}
+		// The person's key list record, with a new iat at each issue (RT-6.55 step 3).
+		s.keysRecordAtLogin(id.Subject, anchor)
 	}
 	return userJWT, who, nil
 }

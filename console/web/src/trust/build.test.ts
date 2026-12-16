@@ -7,7 +7,7 @@ vi.mock("./passkey", () => ({
 }))
 
 import * as build from "./build"
-import { envelope, followEnvelope, keyAddedEnvelope, keyRemovedEnvelope, ownerKeyEnvelope } from "./build"
+import { envelope, firstKeyEnvelope, followEnvelope, keyAddedEnvelope, keyRemovedEnvelope, ownerKeyEnvelope } from "./build"
 import { loads, parse, unb64u, verifyOwnerKeyMac, type Bytes, type Json } from "./signedobj"
 
 const KEY = { cred: "Y3JlZA", pub: "cHVi", alg: "ES256" as const, label: "laptop" }
@@ -15,7 +15,7 @@ const dec = (raw: Bytes) => loads(raw) as { object: string; proofs: Record<strin
 
 describe("RT-6.52 the page's objects", () => {
   it("builds objects for the person's own key and their follow record: nothing that invites, accepts, renews or removes another person", () => {
-    expect(Object.keys(build).sort()).toEqual(["envelope", "followEnvelope", "keyAddedEnvelope", "keyRemovedEnvelope", "ownerKeyEnvelope", "text"])
+    expect(Object.keys(build).sort()).toEqual(["envelope", "firstKeyEnvelope", "followEnvelope", "keyAddedEnvelope", "keyRemovedEnvelope", "ownerKeyEnvelope", "text"])
     expect(() => envelope({ a: "x".repeat(9000) }, {})).toThrow()
   })
 
@@ -27,6 +27,14 @@ describe("RT-6.52 the page's objects", () => {
     expect(parse(obj)[0]).toBe("owner-key")
     expect(Object.keys(env.proofs).sort()).toEqual(["assertion", "mac"])
     await verifyOwnerKeyMac("ABCDEFGH23456723", obj, unb64u(env.proofs.mac as string))
+  })
+
+  it("RT-6.55 a first-key holds the new key's own gesture only, bound to the anchor and the relying party", async () => {
+    const env = dec(await firstKeyEnvelope({ anchor: "ann", key: KEY, rp: "console.example", origin: "https://console.example", now: 1_800_000_000 }))
+    const o = loads(unb64u(env.object)) as Record<string, Json>
+    expect(o.kind).toBe("first-key")
+    expect(o).toMatchObject({ anchor: "ann", rp: "console.example", origin: "https://console.example", iat: 1_800_000_000, exp: 1_800_000_600 })
+    expect(Object.keys(env.proofs)).toEqual(["new_key_assertion"])
   })
 
   it("a key-added carries the pinned key's gesture and the new key's, over the same bytes; a key-removed one gesture", async () => {

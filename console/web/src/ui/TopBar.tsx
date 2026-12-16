@@ -2,6 +2,7 @@ import { LogOut } from "lucide-react"
 import { useEffect, useRef } from "react"
 import type { ConnState } from "../api/types"
 import { toggleLabel, type Theme } from "../theme"
+import { clearAll } from "../trust/sessionStore"
 import { Logo, MoonIcon, SunIcon } from "./icons"
 import "./TopBar.css"
 
@@ -22,6 +23,9 @@ export const NAV: readonly View[] = ["agents", "asks", "progress", "homes", "sta
 
 /** What a person outside the operators group sees: the Manage page alone. */
 const HOMES_ONLY: readonly View[] = ["homes"]
+
+/** What a member who is no operator sees (ADR-035 point 5): her own sphere, no Stats. */
+export const MEMBER_NAV: readonly View[] = NAV.filter((id) => id !== "stats")
 
 /** The top bar (the agreed design, 2026-11-25; #283): the Choirbus logo and
  * wordmark, which leads to the agents list, the four views Agents (the start page),
@@ -47,7 +51,7 @@ function useBarHeight() {
   return bar
 }
 
-export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, operator, theme, onToggleTheme, homesOnly = false }: {
+export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, operator, theme, onToggleTheme, homesOnly = false, member = false }: {
   view: View
   setView: (view: View) => void
   openAsks: number
@@ -60,6 +64,8 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
   onToggleTheme: () => void
   /** A person who is not an operator: only Manage, no Asks badge, no flock-stream state. */
   homesOnly?: boolean
+  /** A member's own view (ADR-035): every view but Stats. */
+  member?: boolean
 }) {
   const barHeight = useBarHeight()
   return (
@@ -71,7 +77,7 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
           <span>Choirbus</span>
         </button>
         <nav className="topbar__nav" aria-label="Views">
-          {(homesOnly ? HOMES_ONLY : NAV).map((id) => (
+          {(homesOnly ? HOMES_ONLY : member ? MEMBER_NAV : NAV).map((id) => (
             <button
               key={id}
               type="button"
@@ -106,7 +112,7 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
           </span>
           {/* RT-6.43 step 9: a POST (no link or <img> can log anyone out);
               the server ends its session, then Keycloak's */}
-          <form method="post" action="/logout" className="topbar__logout">
+          <form method="post" action="/logout" className="topbar__logout" onSubmit={endSessionKeys}>
             <button type="submit" title="log out of the console and of Keycloak">
               <LogOut size={13} aria-hidden="true" /> Log out
             </button>
@@ -115,6 +121,15 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
       </div>
     </header>
   )
+}
+
+/** The logout ends the session keys this browser keeps (RT-6.56 step 7) before the form goes: a
+ * shared browser keeps no key that signs in the person's name. At most a second's wait. */
+export function endSessionKeys(e: { preventDefault: () => void; currentTarget: HTMLFormElement }, clear = clearAll): void {
+  e.preventDefault()
+  const form = e.currentTarget
+  const wait = new Promise((r) => setTimeout(r, 1000))
+  void Promise.race([clear().catch(() => {}), wait]).finally(() => { form.submit() })
 }
 
 /** What the Asks number counts: the open asks, those for the operator, and the

@@ -69,7 +69,7 @@ def _when(ts: int) -> str:
 
 
 def _list(out: TextIO) -> int:
-    st = trust.load()
+    st = trust.load_file()
     if not st.pinned:
         out.write("This host pins no key: it trusts the people CB_TRUSTED_HUMANS and the login "
                   "service's attestation name (ADR-024 point 9).\n")
@@ -98,7 +98,7 @@ def _list(out: TextIO) -> int:
 
 
 def _reset(tty: TextIO, out: TextIO) -> int:
-    st = trust.load()
+    st = trust.load_file()
     if not st.pinned:
         out.write("choirbus-trust: this host pins nothing; nothing to reset\n")
         return 0
@@ -125,7 +125,7 @@ def _reset(tty: TextIO, out: TextIO) -> int:
 def _usable(out: TextIO) -> trust.State | None:
     """The pins to work on: the host's, or None (said) when it holds none to judge by or the file is
     broken: an object is judged by the pinned owner's key, so a host without pins takes none."""
-    st = trust.load()
+    st = trust.load_file()
     if not st.pinned or st.problem:
         out.write("choirbus-trust: " + (st.problem or "this host has no owner's key pinned yet (`init`)")
                   + "; nothing changed\n")
@@ -355,7 +355,7 @@ def _keys(good: list[tuple[trustinbox.Item, pinning.Checked, trust.State]]) -> s
 
 
 def _init(args: argparse.Namespace, tty: TextIO, out: TextIO) -> int:
-    state = trust.load()
+    state = trust.load_file()
     if state.problem:
         out.write(f"choirbus-trust: {state.problem}; `choirbus-trust reset` first; nothing changed\n")
         return 1

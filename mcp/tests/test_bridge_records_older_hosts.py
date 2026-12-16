@@ -76,11 +76,20 @@ PROVEN = {
         # the trust handler hands follow.py the anchor of the subject a record came on, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again; #1081 (0.124.0): the
         # follow module's log-once memory is bounded (follow.py, reached through natsbus's trust handler),
-        # no reader of a bridge record changed: the tags pass again
-        "caba3564cb1966730013767423057b9323f674fbc4e522ee439d231be6bfdb1d",
+        # no reader of a bridge record changed: the tags pass again; 0.125.0 (RT-6.55): natsbus reads the
+        # owner's key list record (`_on_keys_msg`) and the walk reaches trust.py's new overlay; no reader
+        # of a bridge record changed: the tags pass again
+        # 0.125.0 (RT-6.56, #1047, #1108): natsbus gained the card v3 and the console answer's `proof`, which
+        # the walk reaches; no reader of a bridge record changed: the tags pass again
+        # #828 (0.125.0): config's `UNREAD` gained two dead names (CB_MM_TEAM_ID, CB_MM_BOT_TOKEN_FD) and
+        # `INTERNAL` lost one, which this walk reaches; no reader's behaviour: the tags pass again
+        "217fcfb1625926df66cfb517fc7bfc39dc870c3dcff68e8ed50c34da270abc4c",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
-        # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again
-        "8eb2c1644c7e038f4e316c026687ac252dc785a140ca4c0b8861afc6b204e51e",
+        # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
+        # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
+        # a bridge record changed: the tags pass again; #828 (0.125.0): config's `UNREAD` and `INTERNAL`
+        # changed (two dead names), no reader of a bridge record: the tags pass again
+        "718571df16b4ce538ecad91aba3fb5c093659fa3ad72ca18ebb545c73a246fbc",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

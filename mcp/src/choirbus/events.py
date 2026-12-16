@@ -41,6 +41,9 @@ class ReactionEvent:
     # RT-6.11 step 8: a console answer's stream sequence, which keys its seen check, so a change
     # back to an earlier answer (no, go, no) is told; a true repeat NatsPort already dropped
     answer_seq: int = 0
+    # RT-6.56: a console answer whose signed approval this server checked against the pinned keys
+    # (approvals.verify). Set only by the port's own check, never read from a message.
+    signed: bool = False
 
 
 @dataclass(frozen=True)

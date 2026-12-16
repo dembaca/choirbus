@@ -13,7 +13,10 @@ import { Markdown } from "./markdown"
 import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
+import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./AskSign"
 import "./Asks.css"
+
+export type { Sign } from "./AskSign"
 
 /** An ask's group (#800), as the Progress page's (Home / Repo / Owner / None): (key, label). */
 export function askGroup(ask: Pick<Ask, "home" | "repo" | "owner">, by: GoalBy): [string, string] {
@@ -85,6 +88,16 @@ export function toggled(was: ReadonlySet<string>, key: string): ReadonlySet<stri
 /** What the console counts of an ask's thread: all its posts (the small button's
  * number) and the replies by others (the red number's base). */
 interface Counts { total: number; others: number }
+
+const NO_ASKS: Ask[] = []
+
+/** A member's own view reads asks without threads (ADR-035 point 5): no thread counted, no
+ * thread opened, and with that no answer box (``Unfolded``). */
+export function readOnlyOf(operator: Operator | null, asks: Ask[], onThread: (ask: Ask) => void): {
+  counted: Ask[]; thread: ((ask: Ask) => void) | null
+} {
+  return operator?.memberView === true ? { counted: NO_ASKS, thread: null } : { counted: asks, thread: onThread }
+}
 
 /** The posts of each ask's thread, read from the API (GET /v1/threads/<id>), again
  * whenever the asks are read again. An ask whose thread cannot be read has no entry:
@@ -205,8 +218,12 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
 }) {
   const all = [...asks].sort((a, b) =>
     Number(b.forMe) - Number(a.forMe) || a.at - b.at)
-  const counts = useCounts(api, asks, operator)
+  // a member reads her sphere's asks without threads and without answers (ADR-035 point 5):
+  // GET /v1/threads and the answer stay the operators'
+  const { counted, thread } = readOnlyOf(operator, asks, onThread)
+  const counts = useCounts(api, counted, operator)
   const offers = useFollowOffers(api, operator, onFollow)
+  const signer = useSigner(api, operator, asks)
   const [login, loginStale] = useLoginGate(operator)
   const focused = focusedAsk(all, focus)
   const focusKey = focused ? askKey(focused) : null
@@ -231,7 +248,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   }, [focusKey])
   const missing = focus !== null && loaded && focused === null
   return (
-    <FollowOffersContext.Provider value={offers}>
+    <FollowOffersContext.Provider value={offers}><SignerContext.Provider value={signer}>
       <AsksHead rows={all} prefs={prefs} onPrefs={onPrefs} />
       {notices}
       {missing && (
@@ -248,15 +265,16 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
           const count = counts[key]
           const fresh = freshOf(count, reads, ask.id)
           return (
-            <AskRow key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)} onThread={onThread}
+            <AskRow key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
+              onThread={thread}
               total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
               <Unfolded api={api} ask={ask} fresh={fresh}
-                onThread={onThread} onAnswered={onAnswered} who={operator?.username ?? null}
+                onThread={thread} onAnswered={onAnswered} who={operator?.username ?? null}
                 login={login} onLoginStale={loginStale} />
             </AskRow>
           )
         }} />
-    </FollowOffersContext.Provider>
+    </SignerContext.Provider></FollowOffersContext.Provider>
   )
 }
 
@@ -361,7 +379,8 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, state, row }: {
 /** One ask's row and, unfolded, its detail (the children). */
 function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children }: {
   ask: Ask
-  onThread: (ask: Ask) => void
+  /** null: no thread here (a member's read-only view, ADR-035). */
+  onThread: ((ask: Ask) => void) | null
   cards: readonly AgentCard[]
   open: boolean
   onToggle: () => void
@@ -402,13 +421,13 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
             : answeredText(ask)}
           {ask.agentGone && <span className="chip chip--expired" title="no fresh presence of the asking agent">agent gone</span>}
         </span>
-        <button type="button" className="asks__thread" title="Open the thread"
+        {onThread && <button type="button" className="asks__thread" title="Open the thread"
           aria-label={`Thread, ${total ?? "n/a"} posts, ${fresh} new`}
           onClick={(e) => { e.stopPropagation(); onThread(ask) }}>
           <SpeechBubbleIcon />
           <span className="num">{total ?? "–"}</span>
           <NewBadge n={fresh} />
-        </button>
+        </button>}
       </div>
       {open && children}
     </li>
@@ -450,7 +469,8 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who
   api: ConsoleApi
   ask: Ask
   fresh: number
-  onThread: (ask: Ask) => void
+  /** null: a member's read-only view (ADR-035): no answer box, no chat; the answers as text. */
+  onThread: ((ask: Ask) => void) | null
   onAnswered?: () => void
   /** The operator's username, which an answer goes out as (the server takes it from the login). */
   who?: string | null
@@ -459,7 +479,7 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who
   /** The server refused an answer as `login_stale`, with the path of a fresh login. */
   onLoginStale?: (href: string | null) => void
 }) {
-  const mine = ask.forMe === true || ask.mayAnswer === true
+  const mine = onThread !== null && (ask.forMe === true || ask.mayAnswer === true)
   const answered = ask.end === "answered"
   const list = answersOf(ask)
   return (
@@ -478,12 +498,26 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who
           login={login} onLoginStale={onLoginStale} />}
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
         {answered && <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>}
-        {!mine && <p className="muted">This ask is not meant for you; you read it.</p>}
+        <ReaderNote reads={onThread === null} mine={mine} />
       </div>
-      <button type="button" className="asks__chat" onClick={() => onThread(ask)}>
-        Chat with agent <NewBadge n={fresh} />
-      </button>
+      <ChatButton ask={ask} fresh={fresh} onThread={onThread} />
     </div>
+  )
+}
+
+/** Under an unfolded ask: whom it is for, or for a member's read-only view where to answer it. */
+function ReaderNote({ reads, mine }: { reads: boolean; mine: boolean }) {
+  if (reads) return <p className="muted">You read this ask here; answer it in the chat, where its agent posted it.</p>
+  return mine ? null : <p className="muted">This ask is not meant for you; you read it.</p>
+}
+
+/** "Chat with agent", none in a member's read-only view. */
+function ChatButton({ ask, fresh, onThread }: { ask: Ask; fresh: number; onThread: ((ask: Ask) => void) | null }) {
+  if (onThread === null) return null
+  return (
+    <button type="button" className="asks__chat" onClick={() => onThread(ask)}>
+      Chat with agent <NewBadge n={fresh} />
+    </button>
   )
 }
 
@@ -608,15 +642,31 @@ export function holdKeyRepeat(e: { repeat: boolean; preventDefault: () => void }
   if (e.repeat) e.preventDefault()
 }
 
+/** RT-6.56: a classed ask's yes is signed first; nothing is sent without its gesture. */
+async function signFirst(sign: Sign | null, choice: AnswerChoice, card: string): Promise<{ kind: "signed"; proof: string | null } | Outcome> {
+  try {
+    return { kind: "signed", proof: sign ? await sign(choice, card) : null }
+  } catch (err) {
+    return { kind: "refused", login: null,
+             text: `Not sent: the answer was not signed (${err instanceof Error ? err.message : String(err)}).` }
+  }
+}
+
 /** Send the answer at position `at` (the choice by position, and the card hash the pick was
  * made on, else the one the server gave), and say what came of it. A refusal names its reason; a stale login carries the
  * link to log in again; a 401 means the session ended (the page goes to the login); a
  * failure after the request left may or may not have reached the server, and a second
  * try within a minute is never sent twice. */
 export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly string[],
-                                 at: number, card: string | null = null): Promise<Outcome> {
+                                 at: number, card: string | null = null,
+                                 sign: Sign | null = null): Promise<Outcome> {
+  const choice = choiceOf(answers, at)
+  const shown = card ? { ...ask, cardSha256: card } : ask
+  const signed = await signFirst(sign, choice, shown.cardSha256 ?? "")
+  if (signed.kind !== "signed") return signed
+  const { proof } = signed
   try {
-    return { kind: await api.answerAsk(card ? { ...ask, cardSha256: card } : ask, choiceOf(answers, at)) }
+    return { kind: await api.answerAsk(shown, choice, proof) }
   } catch (err) {
     if (err instanceof AnswerRefused) {
       return err.state === "login_stale"
@@ -659,6 +709,7 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   const card = ask.cardSha256 ?? ""
   const offer = useFollowOffer(ask, answers)
   const [andFollow, setAndFollow] = useState(false)
+  const { sign, pick } = useAnswerSign(ask)
   useEffect(() => { dispatch({ type: "card", card }) }, [card])
   useEffect(() => {
     if (state.picked !== null) sendButton.current?.focus()
@@ -668,20 +719,21 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   }, [state])
   const send = async (at: number, pickedOn: string | null) => {
     dispatch({ type: "sending" })
-    const outcome = await sendAnswer(api, ask, answers, at, pickedOn)
+    const outcome = await sendAnswer(api, ask, answers, at, pickedOn, sign)
     dispatch({ type: "done", outcome })
     if (outcome.kind === "refused" && outcome.login) onLoginStale(outcome.login)
     if (outcome.kind !== "refused" || outcome.text === REFUSED.card) onAnswered()
     // RT-6.54 step 9: the yes is out (or taken); the follow is the form's own act, with the passkey
     if (andFollow && offer && (outcome.kind === "confirmed" || outcome.kind === "sent")) offer.go()
   }
-  return (
+  return (<>
+    <AskSigns ask={ask} pick={pick} />
     <AnswerView answers={answers} state={state} buttons={buttons} sendButton={sendButton} status={status} who={who}
       follow={offer ? { offer, picked: andFollow } : undefined}
       onPick={(at, follow = false) => { last.current = at; setAndFollow(follow); dispatch({ type: "pick", at, card }) }}
       onSend={(at) => { void send(at, state.card) }}
       onCancel={() => { setAndFollow(false); dispatch({ type: "cancel" }) }} />
-  )
+  </>)
 }
 
 /** What the answer buttons show for a state (AnswerHere keeps the state). */

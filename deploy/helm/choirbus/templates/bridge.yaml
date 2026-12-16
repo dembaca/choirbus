@@ -1,5 +1,6 @@
 {{- $c := dict "root" . "component" "bridge" -}}
 {{- $b := .Values.bridge -}}
+{{- $bp := default dict $b.probes -}}
 {{- $name := include "choirbus.name" $c -}}
 {{- $files := list
       (dict "file" "nats.seed" "ref" $b.secrets.natsSeed "env" "CB_BRIDGE_NATS_SEED_FILE")
@@ -21,7 +22,7 @@
 {{- range $f := $files }}
 {{- $_ := set $env $f.env (printf "/run/choirbus/%s" $f.file) }}
 {{- end }}
-{{- range $k, $v := dict "CB_BRIDGE_MM_BOT_PREFIX" $b.mattermost.botPrefix "CB_BRIDGE_MM_BOT_KEEP" $b.mattermost.botKeep "CB_BRIDGE_HOMES" $b.homes "CB_BRIDGE_CONSOLE_URL" (default (ternary .Values.console.publicUrl "" .Values.console.enabled) $b.consoleUrl) "CB_BRIDGE_TRUSTED_PROXIES" $b.trustedProxies "CB_BRIDGE_RELEASE_VERSION" $b.release.version "CB_BRIDGE_RELEASE_WITHDRAWN" $b.release.withdrawn }}
+{{- range $k, $v := dict "CB_BRIDGE_MM_BOT_PREFIX" $b.mattermost.botPrefix "CB_BRIDGE_MM_BOT_KEEP" $b.mattermost.botKeep "CB_BRIDGE_HOMES" $b.homes "CB_BRIDGE_CONSOLE_URL" (default (ternary .Values.console.publicUrl "" (and .Values.console.enabled $b.deriveConsoleUrl)) $b.consoleUrl) "CB_BRIDGE_TRUSTED_PROXIES" $b.trustedProxies "CB_BRIDGE_RELEASE_VERSION" $b.release.version "CB_BRIDGE_RELEASE_WITHDRAWN" $b.release.withdrawn }}
 {{- if $v }}{{ $_ := set $env $k $v }}{{ end }}
 {{- end }}
 {{- if $b.release.signers }}
@@ -89,6 +90,9 @@ spec:
             - |
               set -eu
               {{- include "choirbus.copyScript" $files | nindent 14 }}
+          {{- with .Values.secretMounts.initResources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -102,10 +106,20 @@ spec:
           env: {{- include "choirbus.env" $env | nindent 12 }}
           ports:
             - {name: http, containerPort: 8095}
-          # No liveness probe: the bridge's /healthz answers 503 while any one home is stuck,
-          # and a restart would not mend it. Readiness only.
+          # No liveness probe by default: the bridge's /healthz answers 503 while any one home is
+          # stuck, and a restart would not mend it. bridge.probes.liveness opts in (same path).
+          {{- if $bp.liveness }}
+          livenessProbe:
+            httpGet: {path: {{ default "/healthz" $bp.liveness.path }}, port: http}
+            {{- with (include "choirbus.probeTimings" (dict "set" $bp.liveness "path" "bridge.probes.liveness" "allowPath" true)) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+          {{- end }}
           readinessProbe:
             httpGet: {path: /healthz, port: http}
+            {{- with (include "choirbus.probeTimings" (dict "set" $bp.readiness "path" "bridge.probes.readiness")) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           resources: {{- toYaml $b.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -126,6 +140,9 @@ spec:
         - name: seeds
           emptyDir:
             medium: Memory
+            {{- with (include "choirbus.sizeLimit" .Values.secretMounts.sizeLimit) }}
+            {{ . }}
+            {{- end }}
         {{- if $b.release.signers }}
         - name: release-signers
           configMap: {name: {{ $name }}-release-signers}

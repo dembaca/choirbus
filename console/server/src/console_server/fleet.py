@@ -117,6 +117,11 @@ class Fleet:
     """The whole tenant as one read-only view over presence deliveries."""
 
     presence_subject: str = "presence"
+    # A member's view (ADR-035 point 5): her reader delivers the presence of her sphere's agents
+    # alone, but the memberships of her homes name every agent in them, a guest of another home
+    # too; only an agent whose presence came is listed, so one outside her sphere is never shown
+    # offline. An operator's reader delivers every presence, and every member is listed.
+    presence_only: bool = False
 
     # agent -> (server time, status) of its last presence message
     _presence: dict[str, tuple[float, str]] = field(default_factory=dict)
@@ -389,7 +394,10 @@ class Fleet:
         return [ch for ch in self.channels_of(agent) if ch != home]
 
     def agents(self) -> list[str]:
-        """Every agent of the tenant, sorted: one seen in presence."""
+        """Every agent of the tenant, sorted: one seen in presence or in a membership; in a
+        member's view (``presence_only``) one seen in presence alone."""
+        if self.presence_only:
+            return sorted(self._presence)
         return sorted(set(self._presence) | set(self._members_channels_agents()))
 
     def _members_channels_agents(self) -> list[str]:
@@ -793,9 +801,13 @@ class Fleet:
         hint for the page; the route checks it all again."""
         whole = self.full_card(agent, ask) if ask.mm.startswith(f"n1:{home}:") else None
         card = _card(ask) if whole is None else _card(whole, chosen=ask.chosen)
-        card["sha256"] = natsbus.ask_card_sha256(ask) if whole is None \
-            else natsbus.ask_card_sha256_v2(whole)
+        card["sha256"] = answers.card_sha256(ask, whole)
         card["cut"] = ask.cut
+        if whole is not None and whole.cls:
+            # a classed ask (card v3, ADR-021): what a signed approval binds (RT-6.56 step 1), the
+            # asking session's NATS name included; no keys otherwise
+            card.update({"class": whole.cls, "action": whole.action, "object": whole.object,
+                         "scope": whole.scope, "agent": agent})
         if whole is not None:
             card["full"] = True    # no key otherwise: the record's own wording, as before
             # the title too: the v2 hash covers the whole one, so the row shows the whole one
