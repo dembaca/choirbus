@@ -161,13 +161,20 @@ func (h *handler) storeChange(w http.ResponseWriter, ctx context.Context, sub, a
 	return next, true
 }
 
+// keysPublishWait is how long the record's write after a change may take. A request's context has
+// no deadline, and the record's flush and read-back on NATS refuse a context without one (#1146).
+const keysPublishWait = 10 * time.Second
+
 // publishKeys writes the key list record and says whether it was written; a failure only logs: the
-// change is stored, and the record follows at the next login or refresh.
+// change is stored, and the record follows at the next login or refresh. The write outlives a
+// browser that goes away: a removed key's record is the one that must not wait (#1146).
 func (h *handler) publishKeys(r *http.Request, sub, anchor string) bool {
 	if h.cfg.KeysChanged == nil {
 		return false
 	}
-	skipped, err := h.cfg.KeysChanged(r.Context(), sub, anchor)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), keysPublishWait)
+	defer cancel()
+	skipped, err := h.cfg.KeysChanged(ctx, sub, anchor)
 	if err != nil {
 		h.cfg.Log.Warn("key list record failed", "sub", sub, "reason", err.Error())
 	}

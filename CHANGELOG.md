@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Fixed
+
+- **A change of a person's key list is published at once again (RT-6.55 step 4, #1146):** after `PUT /v1/me/keys` and `DELETE /v1/me/keys/<id>` the login service wrote the key list record with the request's context, which has no deadline, and the record's flush on NATS refused it (`nats: context requires a deadline`); the answer said `"published": false`, and hosts got the change only at the person's next login or the six-hourly refresh, a removed key included. The write now takes ten seconds of its own and outlives a browser that goes away.
+
 ## 0.125.0
 
 Needs: the login service at 0.125.0 before the hosts.
