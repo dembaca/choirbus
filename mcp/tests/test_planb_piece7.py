@@ -258,6 +258,22 @@ async def test_on_a_mattermost_post_not_seen_in_the_channel_names_no_root(monkey
     assert OTHER not in port._mm_reactors.get("home", set())
 
 
+async def test_an_unseen_root_is_hung_back_only_for_the_task_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.14 step 3, #1104: a DONE under a Mattermost root this session had not seen live
+    (after a restart) stays top-level as an event, for waking and trust; the work channel's read
+    hangs it under the root only when the bridge's history of this channel holds that root."""
+    port, inner, fake = _world(monkeypatch)
+    got = await _events(port, Message("post", "`DONE` · merged", mm_root=PERSON_POST))
+    (event,) = [e for e in got if isinstance(e, PostEvent)]
+    assert event.post.root_id == ""  # no root_from_trusted_human, no thread for waking
+    (mine,) = port._channel_posts("home")
+    assert port._rehung([mine], {PERSON_POST})[0].root_id == PERSON_POST
+    assert port._rehung([mine], {PERSON_POST})[0].raw["root_id"] == PERSON_POST
+    assert port._rehung([mine], {"x" * 26})[0].root_id == ""  # a root the history lacks
+    assert port._rehung([mine], set())[0].root_id == ""
+    assert mine.root_id == ""  # the remembered post is unchanged
+
+
 async def test_a_reply_to_a_post_seen_in_a_channel_without_piece_7_is_refused(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """#481 (a low of #471's review): a reply to a person's post the session saw in a channel

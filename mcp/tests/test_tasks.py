@@ -114,6 +114,18 @@ def test_done_is_listed_once_and_cancel_never():
     assert tasks.build(posts[:3], NAMES, now_ms=NOW + 2 * 86_400_000) == []
 
 
+@pytest.mark.parametrize("root", ["j1adawieqf85dgm4a1r5r84rhc", "n1:ai-agent-bus-dev:22834"])
+def test_a_done_closes_the_task_whatever_the_form_of_its_root(root):
+    """RT-6.14 step 3, #1104: a Mattermost post id and a NATS post id both name a task's root;
+    the assignee's DONE and the starter's close it alike."""
+    for closer, who in ((A, "assignee"), (LEIT, "starter")):
+        posts = [P(root, LEIT, "\U0001F451 `TASK` · #1088 · @agent-a", at=0),
+                 P("1", A, "`ACK` · taking it", root=root, at=1),
+                 P("2", closer, "`DONE` · merged. Closing this task.", root=root, at=2)]
+        [row] = tasks.build(posts, NAMES, now_ms=NOW)
+        assert (row["task"], row["status"]) == (root, "done"), who
+
+
 def test_the_mention_follows_the_registrar_prefix(monkeypatch):
     """RT-6.14 step 3, arc42 §7.1: with prefix bot- a @bot-… mention names the
     assignee, so another agent's ACK does not take the task."""
