@@ -591,9 +591,7 @@ func TestOperatorsRefused(t *testing.T) {
 
 func TestTheConsolesConfigurationIsChecked(t *testing.T) {
 	base := Config{Account: "BUS"}.WithDefaults()
-	if base.Console.PersonPrefix != DefaultPersonPrefix || base.check() != nil {
-		t.Fatalf("defaults: %+v", base.Console)
-	}
+	checkConsoleDefaults(t, base)
 	for name, con := range map[string]Console{
 		"no operators' group":     {ClientID: "c", PersonPrefix: "person-"},
 		"only the root":           {ClientID: "c", OperatorGroup: "/", PersonPrefix: "person-"},
@@ -606,22 +604,17 @@ func TestTheConsolesConfigurationIsChecked(t *testing.T) {
 		"a dot":                   {ClientID: "c", OperatorGroup: "/g", PersonPrefix: "p.x-"},
 		"more than 64 logins":     {ClientID: "c", OperatorGroup: "/g", PersonPrefix: "person-", MaxLogins: 65},
 	} {
-		c := base
-		c.Console = con.withDefaults()
-		switch name {
-		case "prefix starts the other":
-			c.NamePrefix = "a-b-"
-		case "prefix = name prefix", "other starts the prefix":
-			c.NamePrefix = "agent-" // a configured one (#274: none by default)
-		}
-		if c.check() == nil {
+		if refusedConsoleConfig(base, name, con).check() == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
 	c := base
 	c.Console = Console{ClientID: "c", OperatorGroup: "/g", PersonPrefix: "person-"}.withDefaults()
-	if err := c.check(); err != nil || c.Console.MaxLogins != DefaultMaxLogins {
+	if err := c.check(); err != nil {
 		t.Fatal(err)
+	}
+	if c.Console.MaxLogins != DefaultMaxLogins {
+		t.Fatalf("MaxLogins = %d, want %d", c.Console.MaxLogins, DefaultMaxLogins)
 	}
 	// a short name, as a client role mapped from an LDAP group writes it, and a subgroup's path
 	for _, g := range []string{"ops", "DGI-app-choirbus-operator", "/a/b"} {
@@ -630,6 +623,29 @@ func TestTheConsolesConfigurationIsChecked(t *testing.T) {
 			t.Errorf("operators' group %q refused: %v", g, err)
 		}
 	}
+}
+
+func checkConsoleDefaults(t *testing.T, base Config) {
+	t.Helper()
+	if base.Console.PersonPrefix != DefaultPersonPrefix {
+		t.Fatalf("defaults: %+v", base.Console)
+	}
+	if err := base.check(); err != nil {
+		t.Fatalf("defaults: %+v: %v", base.Console, err)
+	}
+}
+
+// refusedConsoleConfig puts con into base, with the name prefix its case needs.
+func refusedConsoleConfig(base Config, name string, con Console) Config {
+	c := base
+	c.Console = con.withDefaults()
+	switch name {
+	case "prefix starts the other":
+		c.NamePrefix = "a-b-"
+	case "prefix = name prefix", "other starts the prefix":
+		c.NamePrefix = "agent-" // a configured one (#274: none by default)
+	}
+	return c
 }
 
 // The operator group compares as the member group does (token.InGroup): a top-level group
@@ -645,9 +661,21 @@ func TestTheOperatorGroupMatchesWithOrWithoutTheSlash(t *testing.T) {
 	} {
 		s := &Service{cfg: Config{MemberGroup: "bus", Console: Console{OperatorGroup: tc.group}}}
 		err := s.personAllowed(token.Identity{Groups: []string{"bus", tc.claim}})
-		if (err == nil) != tc.want || (!tc.want && !errors.Is(err, ErrNotOperator)) {
-			t.Errorf("operators' group %q, claim %q: %v", tc.group, tc.claim, err)
-		}
+		checkOperatorMatch(t, tc.group, tc.claim, tc.want, err)
+	}
+}
+
+func checkOperatorMatch(t *testing.T, group, claim string, want bool, err error) {
+	t.Helper()
+	if got := err == nil; got != want {
+		t.Errorf("operators' group %q, claim %q: %v", group, claim, err)
+		return
+	}
+	if want {
+		return
+	}
+	if !errors.Is(err, ErrNotOperator) {
+		t.Errorf("operators' group %q, claim %q: %v", group, claim, err)
 	}
 }
 

@@ -22,6 +22,14 @@ type groupVectors struct {
 }
 
 func TestTheSharedGroupVectors(t *testing.T) {
+	v := loadGroupVectors(t)
+	t.Run("match", func(t *testing.T) { checkGroupMatches(t, v) })
+	t.Run("accepted", func(t *testing.T) { checkGroupsAccepted(t, v.Accepted) })
+	t.Run("refused", func(t *testing.T) { checkGroupsRefused(t, v.Refused) })
+}
+
+func loadGroupVectors(t *testing.T) groupVectors {
+	t.Helper()
 	raw, err := os.ReadFile("../../../../tests/vectors/groups.json")
 	if err != nil {
 		t.Fatal(err)
@@ -30,20 +38,37 @@ func TestTheSharedGroupVectors(t *testing.T) {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Match) == 0 || len(v.Accepted) == 0 || len(v.Refused) == 0 {
-		t.Fatalf("empty vectors: %+v", v)
+	requireNonEmpty(t, "match", len(v.Match))
+	requireNonEmpty(t, "accepted", len(v.Accepted))
+	requireNonEmpty(t, "refused", len(v.Refused))
+	return v
+}
+
+func requireNonEmpty(t *testing.T, what string, n int) {
+	t.Helper()
+	if n == 0 {
+		t.Fatalf("empty vectors: no %s", what)
 	}
+}
+
+func checkGroupMatches(t *testing.T, v groupVectors) {
 	for _, m := range v.Match {
 		if got := InGroup(m.Claims, m.Group); got != m.In {
 			t.Errorf("InGroup(%q, %q) = %v, want %v", m.Claims, m.Group, got, m.In)
 		}
 	}
-	for _, g := range v.Accepted {
+}
+
+func checkGroupsAccepted(t *testing.T, groups []string) {
+	for _, g := range groups {
 		if err := CheckGroup(g); err != nil {
 			t.Errorf("CheckGroup(%q) refused: %v", g, err)
 		}
 	}
-	for _, g := range v.Refused {
+}
+
+func checkGroupsRefused(t *testing.T, groups []string) {
+	for _, g := range groups {
 		if CheckGroup(g) == nil {
 			t.Errorf("CheckGroup(%q) accepted", g)
 		}
