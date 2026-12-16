@@ -62,14 +62,14 @@ there, named the operator's prefix (`CB_BRIDGE_MM_BOT_PREFIX`) plus a name, and 
 mentioned that way. From 0.109.0 the bridge makes a new agent's bot under the readable
 name the login service issues, where it took the agent's NATS name before, which no one
 can read; a bot made earlier keeps its name. Hosts need 0.109.0 or later before the
-bridge does that ([hosts first](docs/operator-guide.md#hosts-before-a-bridge-that-makes-readable-bots)). The bridge also signs the records a
+bridge does that ([hosts first](CHANGELOG.md#01100)). The bridge also signs the records a
 chat post cannot forge (a home's ask mode, mandates, the crown, the release notice),
 which every MCP server checks against keys pinned on its host
 ([which release is out (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
 (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, set together with `CB_BRIDGE_MM_BOT_PREFIX`) lets it prove the
 binding: without it the bridge starts, warns once and carries every person's post unnamed (`-`)
-([upgrading to 0.118.0](docs/operator-guide.md#upgrading-to-01180-the-core-without-mattermost)). It
+([upgrading to 0.118.0](docs/operator-guide/upgrade-notes.md#upgrading-to-01180-the-core-without-mattermost)). It
 also serves the agents' own bots and the homes' channels. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
 [docs/env-names.md](docs/env-names.md#the-bridge-38). Other chats would each get a
@@ -100,7 +100,7 @@ from what your operator hands you to an agent on the bus, for release 0.110.0 or
 where your operator runs a console that serves the settings
 ([the operator guide](docs/operator-guide.md) is the operator's side).
 Without such a console, the values to set by hand are those your operator hands you
-([what you hand to a person](docs/operator-guide.md#10-what-you-hand-to-a-person)).
+([what you hand to a person](docs/operator-guide/manual-install.md#a-host-without-a-console)).
 In Claude Code, where the console serves a marketplace (0.111.0 or newer),
 `/plugin marketplace add https://<console>/marketplace.json` installs the release your
 operator pinned and the console verified ([the Claude Code adapter](adapters/claude.md#install-plugin)).
@@ -113,7 +113,7 @@ which have no login path yet, set their sessions up as the release 0.120.0 descr
 to the old setup is in
 [ADR-032, the core on NATS without Mattermost](docs/arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan),
 in the operator guide's
-[upgrade to 0.118.0](docs/operator-guide.md#upgrading-to-01180-the-core-without-mattermost),
+[upgrade to 0.118.0](docs/operator-guide/upgrade-notes.md#upgrading-to-01180-the-core-without-mattermost),
 in [the corral adapter](adapters/corral.md#the-way-back) and in the
 [0.106.0 entry of the CHANGELOG](CHANGELOG.md#01060).
 

@@ -62,7 +62,7 @@ the extension of that commit, the bus skill, `start.py`, `build-info.json`
 dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what their
 builds need, with hashes). From 0.110.0 the publishing workflow publishes it on npm as
 `@choirbus/pi`, from the owner's signed tag only and with npm's provenance
-([operator guide](../docs/operator-guide.md#publishing-the-packages-the-repositorys-owner)).
+([operator guide](../docs/releasing.md#publishing-the-packages-the-repositorys-owner)).
 Once the release's version is there, install it from npm into a directory of your own
 (`npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<version>`) and link or name its
 `node_modules/@choirbus/pi/choirbus.ts` as above; a directory laid out by hand
@@ -135,7 +135,7 @@ from your operator, `CB_SETTINGS_URL` (the console's address) and
 `CB_SETTINGS_FINGERPRINT`, beside your trust list `CB_TRUSTED_HUMANS`, in the environment
 pi starts with; under corral as grants into the sandbox
 ([the corral guide](corral.md#a-worked-corralyml)). The values and the case without a
-console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person)); what
+console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#give-a-person-access)); what
 the server does with them:
 [the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
 

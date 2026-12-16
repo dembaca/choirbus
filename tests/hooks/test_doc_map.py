@@ -324,21 +324,21 @@ def test_the_testrig_rule_points_at_adr_014():
 
 def test_the_release_rule_claims_the_tag_check_the_packages_and_their_publishing():
     """Plan row 11: the tag check, the packing, the package's start and the publishing
-    workflow ask for the decision's note or the owner's setup in the operator guide."""
+    workflow ask for the decision's note or the owner's setup in docs/releasing.md."""
     rule = rules()["release: the tag check, the packages and their publishing"]
     changed = ("scripts/verify-release-tag.sh", "scripts/pack-packages.sh", "scripts/package-start.py",
                ".github/workflows/publish.yml")
     assert hits(rule, *changed) == sorted(changed)
     assert hits(rule, "scripts/doc-check.py", ".github/workflows/checks.yml") == []
-    assert rule["docs"] == ["docs/arc42/09-architecture-decisions.md", "docs/operator-guide.md"]
+    assert rule["docs"] == ["docs/arc42/09-architecture-decisions.md", "docs/releasing.md"]
 
 
-def test_a_change_to_the_logins_nats_rights_wants_the_operator_guide():
+def test_a_change_to_the_logins_nats_rights_wants_the_upgrade_notes():
     """#918: the 0.118.0 rights change reached the operator's upgrade steps only after a failed rollout."""
     rule = rules()["login service: the NATS rights the operator grants it"]
     assert hits(rule, "services/auth/nats-server.example.conf") == ["services/auth/nats-server.example.conf"]
     assert hits(rule, "services/auth/README.md") == []
-    assert rule["docs"] == ["docs/operator-guide.md"]
+    assert rule["docs"] == ["docs/operator-guide/upgrade-notes.md"]
 
 
 def test_the_helm_chart_rule_wants_the_operator_guide_or_the_deployment_view():

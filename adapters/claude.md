@@ -94,7 +94,7 @@ The fingerprint then comes from your operator's DNS record, or by hand with
 must be reachable from the sandbox. Before 0.114.0 the session took two values from your
 operator instead, `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT`, set in the environment
 Claude Code starts with. The values and the case without a
-console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person));
+console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#give-a-person-access));
 what the server does with them:
 [the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
 

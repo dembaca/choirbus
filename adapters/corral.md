@@ -173,7 +173,7 @@ Grant by grant:
 - **The settings** come in by name from the environment `corral run` starts in
   (`passthrough`), only when set there. The sandbox gets a copy and cannot change the
   host's value. Without a console, pass the values your operator hands you through instead
-  ([what you hand to a person](../docs/operator-guide.md#10-what-you-hand-to-a-person)).
+  ([what you hand to a person](../docs/operator-guide.md#give-a-person-access)).
 - **The CA files** are read-only (`paths.ro`). Name the file your `CB_NATS_CA_FILE` names
   and the bundle your `SSL_CERT_FILE` names (the system's CAs plus the private one); leave
   out the lines you do not need.

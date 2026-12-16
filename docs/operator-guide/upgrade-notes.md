@@ -1,0 +1,123 @@
+# Upgrade notes
+
+Steps a release needs beyond [updating with the chart](../operator-guide.md#update-to-a-new-release),
+newest first. Each release's `Needs:` lines in the [CHANGELOG](../../CHANGELOG.md) are the short
+form; this page is the long one. Releases before 0.118.0 are not listed: their steps are in their
+CHANGELOG entries, and no host before 0.118.0 still runs since 0.122.0.
+
+The rights named here go into the NATS user the login service connects as. Where you run the
+bundled NATS, the chart's configuration already holds them; with a NATS of your own, compare it
+with [`services/auth/nats-server.example.conf`](../../services/auth/nats-server.example.conf).
+Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
+
+## Upgrading to 0.125.0: the person's key list record
+
+From 0.125.0 the login service publishes a person's registered passkeys as a record on
+`<presence>_keys.<anchor>.v1`, on a stream `KEYS` of its own
+([RT-6.55](../arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)),
+and makes one consumer per agent (`<agent>_keys`).
+
+1. **Add the rights before the update:** the subject `presence_keys.*.v1` and the stream's five,
+   `$JS.API.STREAM.CREATE.KEYS`, `$JS.API.STREAM.INFO.KEYS`, `$JS.API.CONSUMER.*.KEYS`,
+   `$JS.API.CONSUMER.*.KEYS.>` and `$JS.API.STREAM.MSG.GET.KEYS` (`presence` is the example's
+   prefix: use yours). Without them the logins go on, the service writes no record and makes the
+   stream once a reload grants them.
+2. **Set the relying party,** `auth.consoleRpId` and `auth.consoleOrigin` (`CB_AUTH_CONSOLE_RP_ID`,
+   `CB_AUTH_CONSOLE_ORIGIN`): the console's host name and origin. A key is bound to this pair; after
+   a change, people register their keys again. Unset, registering a key answers 503.
+3. **Order:** the login service first, then the console and the hosts.
+4. **The hosts' side.** A host with a `trust.json` counts no key until the record names its keys:
+   ask people to register their passkeys on the console's "Your keys" page before their hosts
+   update. A person with a record is pinned on every host at once, and the names in
+   `CB_TRUSTED_HUMANS` stop counting there. What a host remembers and how to reset it:
+   [joining the bus](../join.md#the-owners-keys-from-the-key-list-record).
+
+## Upgrading to 0.124.0: published images and chart
+
+From 0.124.0 every release tag has its chart at `oci://ghcr.io/dembaca/charts/choirbus` and its
+three images, named by digest in the chart. A retired home leaves its owner's Manage page after
+`CB_AUTH_HOMES_RETIRED_TERM` (default 30 days). The login service no longer needs the publish right
+`stats.import.*`; a configuration of your own can drop it.
+
+## Upgrading to 0.123.0: the bridge, then the login service, then the hosts
+
+The login service's attestation carries `home_owner`, and only the owner's agents can hold a home's
+crown ([ADR-030](../arc42/09-architecture-decisions.md)).
+
+1. **Give every home an owner first:** a home with none (`authd dir show`) has no crown from 0.123.0.
+2. **The bridge first:** a bridge before 0.123.0 drops an attestation with a key it does not know,
+   so its crown records would leave every agent out and permission prompts by direct message stop.
+3. **Then the login service:** before it, hosts on 0.123.0 see no crown in any home.
+4. **Then the hosts.** After an ownership change of a home the old owner's agents hold until they
+   log in again, at most about 15 minutes.
+
+## Upgrading to 0.122.0: the last of plan B's switches
+
+- The login service writes no plan B record any more: the publish right on `presence.planb.*.v1`
+  can go, after the login service is updated (a login service before 0.122.0 without the right logs
+  a refused publish once an hour per home and refuses no login).
+- The console's `CB_CONSOLE_SERVE_MM_CHANNEL` and `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` refuse its
+  start: rename them `CB_CONSOLE_SERVE_AGENT_LOBBY` and `CB_CONSOLE_SERVE_AGENT_HOMES`
+  (`console.serve.agentLobby`, `.agentHomes`). The fingerprint does not change.
+- A host before 0.118.0 no longer runs: update it.
+
+## Upgrading to 0.120.0: the bridge's buckets
+
+The login service makes the bridge's buckets (`KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN`) and its
+consumer `bridge_presence` at its start when they are missing. Its JetStream user needs
+`$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO` on both bucket streams; without them it logs
+`bridge resource not made` and the bridge refuses to start. Do not make those buckets yourself:
+the bridge refuses one of another shape.
+
+## Upgrading to 0.118.0: the core without Mattermost
+
+From 0.118.0 plan B is the only plan
+([ADR-032](../arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)):
+the login service asks Mattermost nothing, the directory's switches are gone, and **Keycloak and
+the directory decide who logs in**, so an offboarding happens in the realm. Do the steps in this
+order; each says how to check it.
+
+1. **Keycloak: a group for the bus's members, and its mapper.** Make a group, for example
+   `bus-members`, with everyone who may use the bus, console operators included. The group mapper
+   (claim `groups`) writes it into the access token of **both clients**, the bus's and the
+   console's; a client without it gives no group, and its logins are refused after step 3.
+   Check: a member's device-login token names the group in `groups`.
+2. **NATS: the login service's publish rights.** Add `presence.identity.*.v1` and
+   `presence.anchor.*.v1` (`presence` is the example's prefix). Keep the two subjects of 0.117.x,
+   `presence.account.mattermost.*.v1` and `presence.account.mattermost.*.auth.v1` (or
+   `presence.account.mattermost.>`), until the bridge and the hosts run 0.118.0, since a rollback
+   needs them. **Without the new rights every agent login is refused** (`identity record: not
+   stored: context deadline exceeded`, and NATS logs `Permissions Violation for Publish to
+   "presence.anchor.<anchor>.v1"`); the lab's first rollout failed on exactly this (#918).
+   Where the reloader cannot hot-reload the callout's rights, apply them by a restart; sessions
+   reconnect by themselves. Check: after step 3, no `not stored` and no `Permissions Violation`.
+3. **The login service.** Set `CB_AUTH_MEMBER_GROUP` (`auth.memberGroup`); without it the service
+   does not start. Remove `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM`, `CB_AUTH_MM_TOKEN_FILE`,
+   `CB_AUTH_NAME_BINDING` and `CB_AUTH_HOMES_PLANB`: each, set, refuses the start. Before the
+   update, check that every person whose agents log in has a home (`authd dir ls`): a login
+   granted no home is refused (`login: no home granted`). Update it before the bridge. Check: a
+   person outside the group is refused with `login: not a member of the bus's group`.
+4. **The bridge.** Set the admin token and the bots' prefix together (*Prepare Mattermost* in the
+   guide); without the token the bridge carries every person's post unnamed (`-`). Its consumer is
+   now `bridge_identity`, made by the bridge itself; `bridge_planb` and `bridge_accounts` can be
+   deleted. Check: a person's post reaches an agent with the person named.
+5. **The record key and the fingerprint.** If the console does not serve the bridge's current key
+   yet (a session's `bus_info.ask_mode.signed` stays `false`), serve it and change the fingerprint
+   as in [rotating the record key](../operator-guide.md#the-bridges-record-key-or-another-of-the-six-fingerprinted-values).
+6. **The console,** after the bridge. **It must serve `CB_RECORDS_URL`:** from 0.118.0 a host reads
+   a home's signed records from the bridge only. Check: `/settings/v1` holds `CB_RECORDS_URL`, and
+   `ask_mode.signed` is `true`.
+7. **The hosts,** with the login service. **Remove the host's bot settings first:** a host of
+   0.118.0 refuses to start with `CB_MM_BOT_TOKEN`, `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME`
+   (or their `MM_` spellings) set; under corral remove the grant too. Remove `MM_REG_SECRET` and
+   `MM_REGISTER_URL`. `CB_MM_CHAT_URL` and `CB_MM_TEAM` are ignored, not refused. Check:
+   `bus_info` says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty.
+8. **Retire the Mattermost-only homes** (`nats-pilot`, `agents-stats`, `agent-playground`) on the
+   Manage page or with `authd dir retire <home> --yes`; the bridge archives their channels.
+9. **Offboarding** now happens in Keycloak, the member group or the directory; disable the
+   Mattermost account too
+   ([RISK-46](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
+
+**Gone with this release** (a set value refuses the login service's start): the directory's
+`planb` list and `authd dir planb`, `authd dir import` and `stats-import`, the login service's
+Mattermost address, team and token.

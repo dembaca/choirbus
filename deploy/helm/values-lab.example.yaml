@@ -1,16 +1,16 @@
 # The lab's values, as an example for the move of its kustomize workloads onto the chart
-# (operator guide, chapter 13, "Moving an existing install onto the chart"). Copy to the lab's
+# (operator guide, "Move an existing install onto the chart"). Copy to the lab's
 # repository and fill the <placeholders>; this file holds no secret, no real digest and no key.
 # Every Secret named here exists in the namespace before `helm install`; the chart makes none.
 #
 # Step 1 of the move keeps the lab's own NATS (nats.bundled: false); the bundled one is a later,
-# separate step (chapter 13). The addresses below are the join URL's host and made-up names:
+# separate step (the same section, "Moving NATS onto the bundled server"). The addresses below are the join URL's host and made-up names:
 # check each against what the lab runs today.
 
 secretMounts:
   initImage: <registry>/<image with a shell>@sha256:<digest>
 
-# A pre-release or lab installation pulls the builds of `main` (chapter 13, "A lab or a
+# A pre-release or lab installation pulls the builds of `main` (deploy/helm/README.md, "A lab or a
 # pre-release installation"); a release's published chart carries its own digests.
 imagePullSecrets:
   - name: ghcr-pull
@@ -28,7 +28,7 @@ auth:
   directoryAdminGroup: <directory administrators group>
   bridgeNkey: <public key of the bridge's seed>
   # The lab's directory was imported long ago: the marker stays on, or every login is refused
-  # (chapter 7). A fresh installation leaves it false.
+  # (operator guide, "Set up the directory and the first home"). A fresh installation leaves it false.
   directoryImported: true
   secrets:
     natsSeed: {name: choirbus-auth-keys, key: nats.seed}
@@ -39,7 +39,7 @@ auth:
     enabled: true
     tlsCert: {name: choirbus-auth-admin-tls, key: tls.crt}
     tlsKey: {name: choirbus-auth-admin-tls, key: tls.key}
-  # What the lab's own network policies and certificates need of the pod (chapter 13, "What a pod can
+  # What the lab's own network policies and certificates need of the pod (operator guide, "What a pod can
   # take beyond the chart's own"): their labels (the policies select `app: choirbus-*`), the
   # NATS certificate's one name, the DNS resolver's ndots and the node the volume lives on.
   podLabels: {app: choirbus-auth}

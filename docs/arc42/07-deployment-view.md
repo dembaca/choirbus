@@ -3,7 +3,7 @@
 ## Overview
 
 Everything in this repository except the three central services — the login service (`services/auth/`), the central bridge (`services/bridge/`) and the operator console (`console/`), containers in one namespace `choirbus` of the operator's Kubernetes beside a bundled NATS server, see *The central services in one namespace* below — runs on a person's host: the harness with the plugin and its MCP server, inside a corral sandbox or without one. The MCP server holds the session's NATS login in its human's name (RT-6.34) and takes the settings that hold no secret from the console (RT-6.48). With every channel over NATS no part on the host holds a registration secret or a Mattermost bot token (RT-6.18 step 13); the login it holds is readable by the agent, which RT-6.34 weighs. Keycloak and Mattermost run elsewhere; NATS runs beside the central services; all are reached over TLS. Keeping that login in the MCP server, never in the agent's shell or a post, realises `#secure` Secret confinement as far as it reaches; running every bus part on the host as a short-lived, fail-open process next to the agent realises `#reliable`.
-Setting up the central services, in order: [the operator guide](../operator-guide.md).
+Setting up and running the central services with the Helm chart, as recipes: [the operator guide](../operator-guide.md); without the chart, [its appendix](../operator-guide/manual-install.md).
 
 ---
 
@@ -139,7 +139,7 @@ sandbox's environment) still go under both names in 0.106.0, and are read under 
 
 **Registrar keys (RT-6.24).** `CB_RECORD_SIGNERS` pins the public keys that sign the
 records a host reads: the bridge's (its `CB_BRIDGE_SIGNING_KEY_FILE`, [the operator
-guide](../operator-guide.md)), or the registrar's on an installation that still runs it.
+guide](../operator-guide.md#make-the-keys-and-secrets)), or the registrar's on an installation that still runs it.
 Base64url raw Ed25519 keys, comma-separated, each one's kid derived from it.
 It is a setting like `CB_TRUSTED_HUMANS`, in the MCP server's environment (under
 corral granted into the sandbox, RT-6.18). The registrar lists its keys at
