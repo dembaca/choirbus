@@ -887,14 +887,15 @@ def test_a_members_view_lists_only_the_agents_whose_presence_came() -> None:
         assert f.holder_of("home") == "b"
 
 
-def _own_agent_elsewhere(member: bool, att_exp: float | None) -> Fleet:
-    """Her own agent "mine" working in vtpm-mds, a home of someone else's: its presence and,
-    unless `att_exp` is None, its attestation naming that home; no membership, claim or ask."""
-    f = Fleet(presence_only=member)
-    s, d = presence("mine", "ann~k", "online")
+def _own_agent_elsewhere(member: bool, att_exp: float | None, owner: str = "ann") -> Fleet:
+    """Ann's view of agent "mine" working in vtpm-mds, a home of someone else's: its presence
+    and, unless `att_exp` is None, its attestation naming that home and `owner` (Ann: her own
+    agent); no membership, claim or ask."""
+    f = Fleet(presence_only=member, member_anchor=(lambda: "ann") if member else None)
+    s, d = presence("mine", f"{owner}~k", "online")
     rows = [(s, d, ack("PRESENCE", "console", 1, 1, 1000.0))]
     if att_exp is not None:
-        rows.append((*attestation_of("mine", "ann", "ann", exp=att_exp, home="vtpm-mds"),
+        rows.append((*attestation_of("mine", owner, owner, exp=att_exp, home="vtpm-mds"),
                      ack("PRESENCE", "console", 2, 2, 1001.0)))
     feed(f, *rows)
     return f
@@ -918,6 +919,19 @@ def test_a_members_view_takes_her_own_agents_home_from_its_attestation() -> None
 def test_a_members_view_without_a_fresh_attestation_shows_no_home(att_exp: float | None) -> None:
     """ADR-035 point 5, #1149: an absent or stale attestation names no home: "no home"."""
     assert _own_agent_elsewhere(member=True, att_exp=att_exp).home_of("mine") == ""
+
+
+def test_a_members_view_takes_no_home_from_another_persons_agent() -> None:
+    """ADR-035 point 5, #1149: an agent of her homes that is not hers and lost its membership
+    (moved to another home) names a home of someone else's in its attestation: not hers to see."""
+    assert _own_agent_elsewhere(member=True, att_exp=1e12, owner="bob").home_of("mine") == ""
+
+
+def test_a_members_view_before_her_anchor_is_known_shows_no_home() -> None:
+    """ADR-035 point 5, #1149: until the login service named her anchor, no agent is hers."""
+    f = _own_agent_elsewhere(member=True, att_exp=1e12)
+    f.member_anchor = lambda: None
+    assert f.home_of("mine") == ""
 
 
 def test_an_operators_view_takes_no_home_from_an_attestation() -> None:
