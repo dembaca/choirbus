@@ -117,15 +117,36 @@ def test_answer_check_takes_the_v3_hash_and_a_proof_for_a_classed_ask_on_0_125_0
     assert state == "ok" and target is not None and target[1].cls == "effect"
 
 
-@pytest.mark.parametrize("release", ["v0.124.0", "v0.113.0", ""])
-def test_a_proof_never_goes_to_an_agent_before_0_125_0(release: str) -> None:
-    """A host before 0.125.0 drops a body with `proof` (not format v1), so even a plain yes would
-    be lost: the console refuses the proof (`proof`), and the same answer without one goes."""
-    view, _ = view_of(setup_v3(release=release))
-    if release == "":
-        return   # no release: no console answer at all (agent_release), checked elsewhere
-    assert view.answer_check(req_of())[0] == "proof"
-    assert view.answer_check(req_of(proof=None))[0] == "ok"
+def test_a_proof_never_goes_to_an_agent_before_0_125_0() -> None:
+    """A host before 0.125.0 writes no card v3 and drops a body with `proof` (not format v1), so
+    even a plain yes would be lost: the console refuses the proof (`proof`), and the same answer
+    without one goes."""
+    fleet, _ = setup(release="v0.124.0", record=go_ask(), card=go_ask())
+    view, _ = view_of(fleet)
+    card = natsbus.ask_card_sha256_v2(go_ask())
+    assert view.answer_check(req_of(card=card))[0] == "proof"
+    assert view.answer_check(req_of(proof=None, card=card))[0] == "ok"
+
+
+async def test_a_signed_answer_is_no_repeat_of_an_earlier_try() -> None:
+    """The read of #1115: a yes without a proof, then the same yes with one, or a second proof after
+    the host dropped the first, is a new answer (its own publish), not the first try's result; the
+    same proof again is a repeat. The per-minute bound still holds."""
+    bounds = answers.Bounds()
+    plain, signed = req_of(proof=None), req_of()
+    other = req_of(proof=PROOF + "x")
+    first = bounds.take("dion", plain, now=0.0)
+    assert first is not None
+    first.set_result(answers.Result(202, {"state": "sent"}))
+    assert bounds.repeat("dion", plain, now=1.0) is first
+    assert bounds.repeat("dion", signed, now=1.0) is None
+    assert bounds.take("dion", signed, now=1.0) is not None
+    assert bounds.repeat("dion", signed, now=2.0) is not None          # the same proof: a repeat
+    assert bounds.take("dion", other, now=2.0) is not None              # a new proof: its own try
+    assert bounds.take("dion", plain, now=3.0) is None                  # one plain answer per 10 s
+    for i in range(3):
+        assert bounds.take("dion", req_of(proof=PROOF + "y" * (i + 1)), now=4.0) is not None
+    assert bounds.take("dion", req_of(proof=PROOF + "z"), now=5.0) is None   # six a minute
 
 
 def test_a_proof_for_an_unclassed_ask_is_refused_and_the_plain_answer_goes() -> None:

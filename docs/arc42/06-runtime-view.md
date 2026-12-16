@@ -2222,9 +2222,9 @@ The rule that an operator reads the guest channels of agents that trust them onl
     (RT-6.56 step 1); the request may then carry `proof` (base64url of a signed approval's
     envelope the page made, at most `answers.PROOF_CHARS_MAX` characters, the body then at
     most `answers.REQUEST_PROOF_MAX` bytes), which the server checks for its form only and
-    publishes in the body (RT-6.56 step 3), and only for a classed ask of an agent on 0.125.0
-    or later (409 `proof` otherwise: such a host drops a body with `proof` whole, so the page
-    sends a plain answer there and asks for no gesture); its
+    publishes in the body (RT-6.56 step 3), and only for a classed ask, whose card v3 only a
+    server on 0.125.0 or later writes (409 `proof` otherwise: an older host drops a body with
+    `proof` whole, so the page sends a plain answer there and asks for no gesture); its
     agent reachable and on a release that reads console answers (0.111.0 or later, as
     its presence states it); the choice one the ask offers (go and no for no answers
     or two, A to D by position for three or four); the card's SHA-256
@@ -2234,7 +2234,9 @@ The rule that an operator reads the guest channels of agents that trust them onl
     0.111.0 names none, and the publish tells, #628). Then the bounds, per person over all their logins (the
     token's `sub`): six answers a minute, one per ten seconds per ask; the same
     answer (person, ask, choice) again within a minute returns the first result and
-    publishes nothing. An ask already answered is not refused: a changed answer
+    publishes nothing; an answer with a proof is the same only with the same proof, so a new
+    signed approval (the first try unsigned, or the host dropped its proof) goes out as a new
+    answer, each proof also with its own one-per-ten-seconds bound. An ask already answered is not refused: a changed answer
     reaches the agent as a correction, a repeat is dropped there (RT-6.11 step 8).
     A publish NATS refuses (the credential has no right in that home: a stale login,
     or a trust newer than the credential) is never `sent` (#628): the server reports it
