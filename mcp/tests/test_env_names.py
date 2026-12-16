@@ -285,7 +285,8 @@ def test_record_signers_is_the_new_name_of_the_registrar_keys():
     assert config.NEW_NAME["MM_REGISTRAR_KEYS"] == "CB_RECORD_SIGNERS"
     # #815: the home list and the lobby had a grace release, from 0.118.0 to 0.121.x
     assert config.REMOVED_SINCE == {"MM_REGISTRAR_KEYS": "0.114.0",
-                                    "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0"}
+                                    "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0",
+                                    "MM_BOT_TOKEN_FD": "0.125.0"}
     assert config.GRACE == frozenset() and config.GRACE_UNTIL == "0.122.0"
 
 

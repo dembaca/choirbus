@@ -341,7 +341,8 @@ def test_the_grace_set_and_release_are_config_s(tmp_path):
     assert re.search(r'^CB_ENV_GRACE="([^"]*)"$', lib, re.M)[1].split() == []
     assert dict(p.split("=") for p in re.search(r'^cb_env_removed_since="([^"]*)"$', lib, re.M)[1].split()) \
         == ast.literal_eval(since.value) == {"MM_REGISTRAR_KEYS": "0.114.0",
-                                             "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0"}
+                                             "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0",
+                                             "MM_BOT_TOKEN_FD": "0.125.0"}
     assert re.search(r'^CB_ENV_GRACE_UNTIL=(\S+)$', lib, re.M)[1] == ast.literal_eval(until.value) == "0.122.0"
 
 

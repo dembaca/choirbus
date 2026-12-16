@@ -284,7 +284,9 @@ reason for the rule and its tests name each of them:
   `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD`, read by nothing since the bot went in
   0.118.0, #828), the refusal for `MM_RELEASE_SIGNERS`, `MM_RELEASE_URL`,
   `MM_TEAM_ID` and `MM_BOT_TOKEN_FD` reads `<OLD> is no longer read since 0.106.0, and nothing
-  on a host replaces it: remove it` instead of naming the new name.
+  on a host replaces it: remove it` instead of naming the new name. `MM_BOT_TOKEN_FD` was an
+  internal value read quietly until 0.124.0, so its line says since 0.125.0
+  (`config.REMOVED_SINCE`, `cb_env_removed_since`).
 - `MM_TRUSTED_HUMANS`, `MM_TRUSTED_HUMAN_USER_IDS`, `MM_OWNER`,
   `MM_OWNER_USER_ID`, `MM_RESPONSIBLE_HUMAN`: who may approve; without them
   other rules decide who is trusted.

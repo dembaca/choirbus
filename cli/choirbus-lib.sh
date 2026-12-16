@@ -45,7 +45,7 @@ CB_ENV_GRACE=" "
 CB_ENV_GRACE_UNTIL=0.122.0
 # OLD=VERSION: the release from which OLD is refused, where that is not 0.106.0
 # (config.REMOVED_SINCE, the same; a test holds both to it).
-cb_env_removed_since=" MM_REGISTRAR_KEYS=0.114.0 CB_MM_CHANNEL=0.122.0 CB_MM_PROJECT_CHANNEL=0.122.0 "
+cb_env_removed_since=" MM_REGISTRAR_KEYS=0.114.0 CB_MM_CHANNEL=0.122.0 CB_MM_PROJECT_CHANNEL=0.122.0 MM_BOT_TOKEN_FD=0.125.0 "
 # cb_env_since OLD: the release that stopped reading OLD.
 cb_env_since() {
   local m

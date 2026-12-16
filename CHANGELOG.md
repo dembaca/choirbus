@@ -11,7 +11,7 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
-- **Two dead names leave the live lists (#828):** `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD` have been read by nothing since the Mattermost bot went in 0.118.0 (ADR-032). They join `config.UNREAD` and `CB_ENV_UNREAD`: their old names `MM_TEAM_ID` and `MM_BOT_TOKEN_FD` still refuse the start, now with "remove it" (nothing replaces them), and `MM_BOT_TOKEN_FD` is no longer an internal value read quietly. The new names stay known, so no typo warning. Nothing else changes; the other `CB_MM_*` names follow in later issues.
+- **Two dead names leave the live lists (#828):** `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD` have been read by nothing since the Mattermost bot went in 0.118.0 (ADR-032). They join `config.UNREAD` and `CB_ENV_UNREAD`: their old names `MM_TEAM_ID` and `MM_BOT_TOKEN_FD` still refuse the start, now with "remove it" (nothing replaces them), and `MM_BOT_TOKEN_FD` is no longer an internal value read quietly: it refuses "since 0.125.0" (`config.REMOVED_SINCE`). The new names stay known, so no typo warning. Nothing else changes; the other `CB_MM_*` names follow in later issues.
 
 ### Added
 

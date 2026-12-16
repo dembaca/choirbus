@@ -158,7 +158,8 @@ GRACE_UNTIL = "0.122.0"
 # a grace release; the `MM_` spellings of #815's two stay at REMOVED_IN). cb_env_removed_since
 # in cli/choirbus-lib.sh is the same map.
 REMOVED_SINCE: dict[str, str] = {"MM_REGISTRAR_KEYS": "0.114.0",
-                                 "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0"}
+                                 "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0",
+                                 "MM_BOT_TOKEN_FD": "0.125.0"}  # #828: read quietly as internal until then
 
 # Values the bus sets for itself (docs/env-names.md, "Values the bus writes for
 # itself"): an older writer of the bus may still hand them over under the old
