@@ -122,8 +122,9 @@ Each of these must be refused, and the refusal must be visible:
       are refused at the next issue, and a connection already open lasts until
       its credential expires — at most 15 minutes (RT-6.35 step 5, RT-6.39
       step 4)
-- [ ] A home not named in `CB_NATS_HOMES` still runs over Mattermost — the
-      switch is per home, not global
+- [ ] A channel not named in `CB_NATS_HOMES` is not served: `session_start`
+      answers `refused` with the reason (no Mattermost bot registers since
+      0.118.0, ADR-032) and `bus_info` says why the session is off the bus
 
 If any of the negative checks passes instead of being refused, stop: the
 credential is wider than the decision (ADR-014 point 16), and that is worth a
