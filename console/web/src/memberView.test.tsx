@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "./api/mock"
 import type { Ask, Operator } from "./api/types"
-import { roleOf } from "./App"
+import { App, operatorReads, roleOf } from "./App"
 import { Asks, Unfolded } from "./ui/Asks"
 import { MEMBER_NAV, NAV, TopBar } from "./ui/TopBar"
 
@@ -41,7 +41,7 @@ describe("a member's own view (ADR-035)", () => {
     expect(html).not.toContain("Chat with agent")
     expect(html).not.toContain('aria-label="Answer"')
     expect(html).toContain("answer it in the chat")
-    expect(html).toContain("go")
+    expect(html).toContain(">go<")
     const list = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onThread={() => {}}
       operator={who({ operator: false, memberView: true })} />)
     expect(list).not.toContain("Open the thread")
@@ -50,3 +50,18 @@ describe("a member's own view (ADR-035)", () => {
     expect(op).toContain("Open the thread")
   })
 })
+
+describe("a member's shell (ADR-035)", () => {
+  it("draws no graph and polls no per-agent stats; an operator's shell keeps both", () => {
+    const member = who({ operator: false, memberView: true })
+    const html = renderToStaticMarkup(<App api={mockApi()} initialMe={member} />)
+    expect(html).not.toContain('aria-label="Graph, folded"')
+    expect(html).not.toContain(">Stats<")
+    expect(html).toContain(">Asks<")
+    expect(operatorReads(true, true)).toBe(false)
+    expect(operatorReads(true, false)).toBe(true)
+    const op = renderToStaticMarkup(<App api={mockApi()} initialMe={who({ operator: true })} />)
+    expect(op).toContain('aria-label="Graph, folded"')
+  })
+})
+
