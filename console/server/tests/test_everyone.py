@@ -62,7 +62,8 @@ async def person_login(c: Console, who: auth.Operator = PAT,
         cookie = next(v for v in headers["__set-cookie__"]  # type: ignore[attr-defined]
                       if v.startswith("choirbus_session=")).split(";")[0]
         view = c.sessions.view(cookie.split("=", 1)[1])
-        await until(lambda: view.reader.connects >= 1 or view.reader.state != "connecting")
+        if view.reader is not None:
+            await until(lambda: view.reader.connects >= 1 or view.reader.state != "connecting")
     return cookie
 
 
@@ -634,3 +635,32 @@ async def test_an_older_login_service_has_no_keys_route(secure: Console) -> None
         lambda request: httpx.Response(404, text="404 page not found\n")))
     status, _h, body = await get(secure, "/v1/keys", cookie=cookie)
     assert status == 404 and json.loads(body) == {"error": "not found"}
+
+
+async def test_a_person_outside_the_group_without_nats_reads_nothing() -> None:
+    """ADR-035 point 5: the fleet stream opens to a member's session through its reader alone;
+    a person outside the group without one (no NATS set) gets 403, as before."""
+    c = await started(dataclasses.replace(SETTINGS, nats_url=""))
+    try:
+        cookie = await person_login(c)
+        assert c.sessions.views()[0].reader is None
+        for path in ("/v1/fleet", "/v1/asks", "/v1/groups", "/v1/goals", "/v1/notices", "/v1/prompts"):
+            status, _h, body = await get(c, path, cookie=cookie)
+            assert status == 403, path
+    finally:
+        await c.stop()
+
+
+async def test_a_members_groups_carry_no_stats_rows(console: Console) -> None:
+    """A member's reader subscribes to no STATS delivery: her groups answer, without stats, and
+    the per-agent stats stay the operators'."""
+    dialer = Dialer()
+    cookie = await person_login(console, dialer=dialer)
+    view = console.sessions.views()[0]
+    await dialer.conns[0].subs[view.reader.deliver_presence](record(view.reader, 1))
+    assert not any(subject.endswith(".stats") for subject in dialer.conns[0].subs)
+    assert view.agent_stats() == []
+    status, _h, body = await get(console, "/v1/groups?by=none&scope=everyone", cookie=cookie)
+    assert status == 200 and json.loads(body)
+    status, _h, _b = await get(console, "/v1/agent-stats", cookie=cookie)
+    assert status == 403
