@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { keepAnchor, useAnchorWait } from "./anchorWait"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, PermissionPrompt, TheftNotice,
@@ -73,13 +73,27 @@ const SYNC_GIVE_UP_MS = 120_000
 export function isOperator(me: Operator): boolean { return me.operator !== false }
 
 /** Who the console is for once `/v1/me` answered (RT-6.43 step 1): an operator reads the
- * bus (`readsOn`); a person outside the group gets the Manage page alone (`homesOnly`). The
- * view shown: Manage for such a person whatever the address says, the Agents page until
- * `/v1/me` answered. */
-export function roleOf(me: Operator | null, asked: View): { readsOn: boolean; homesOnly: boolean; view: View } {
-  if (me === null) return { readsOn: false, homesOnly: false, view: "agents" }
-  const readsOn = isOperator(me)
-  return { readsOn, homesOnly: !readsOn, view: readsOn ? asked : "homes" }
+ * bus (`readsOn`); a member who is no operator reads her own sphere (`member`, ADR-035):
+ * Agents, Asks, Progress and Manage, never Stats; anyone else gets the Manage page alone
+ * (`homesOnly`). The view shown: Manage for such a person whatever the address says, the
+ * Agents page for a member who asked for Stats, the Agents page until `/v1/me` answered. */
+export function roleOf(me: Operator | null, asked: View): {
+  readsOn: boolean; homesOnly: boolean; member: boolean; view: View
+} {
+  if (me === null) return { readsOn: false, homesOnly: false, member: false, view: "agents" }
+  if (isOperator(me)) return { readsOn: true, homesOnly: false, member: false, view: asked }
+  if (me.memberView === true) {
+    return { readsOn: true, homesOnly: false, member: true, view: asked === "stats" ? "agents" : asked }
+  }
+  return { readsOn: false, homesOnly: true, member: false, view: "homes" }
+}
+
+/** The operators' own reads (the per-agent stats): on for an operator, never for a member. */
+export function operatorReads(readsOn: boolean, member: boolean): boolean { return readsOn && !member }
+
+/** Its children for an operator only (the graph, ADR-035 point 5). */
+function OperatorsOnly({ on, children }: { on: boolean; children: ReactNode }) {
+  return on ? <>{children}</> : null
 }
 
 /** `effect` only while `on`: the operators' reads start once `/v1/me` says so. */
@@ -113,7 +127,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const [place, setPlace] = useState<Place>(loadedPlace)
   // The operator reads (fleet, asks, notices, stats, groups) start only once `me` says so;
   // a person outside the operators group is on Manage whatever the address says.
-  const { readsOn, homesOnly, view } = roleOf(me, place.view)
+  const { readsOn, homesOnly, member, view } = roleOf(me, place.view)
   const [conn, setConn] = useState<ConnState>("connecting")
   const [notice, setNotice] = useState<string | null>(null)
   // bumped to reopen the stream and ask for the operator again after a 503
@@ -250,7 +264,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
       if (mine === statsRead.current) fail("agent stats", error)
     }
   }, [api, fail])
-  usePolled(readsOn, loadAgentStats, 30_000)
+  // the per-agent stats are the operators' (a member's reader reads no STATS, ADR-035)
+  usePolled(operatorReads(readsOn, member), loadAgentStats, 30_000)
   // An ask opens or closes between those reads: when an agent comes, goes or
   // states a different number of open asks, the asks are read again, 250 ms
   // later, so a burst of card changes costs one read.
@@ -427,7 +442,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
       <TopBar
         view={view} setView={setView}
         openAsks={open} forMe={forMe} warnings={warnings}
-        conn={conn} operator={me?.username ?? "…"} homesOnly={homesOnly}
+        conn={conn} operator={me?.username ?? "…"} homesOnly={homesOnly} member={member}
         theme={theme} onToggleTheme={toggle}
       />
       <main className="stage">
@@ -456,11 +471,12 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 </div>
                 {/* #353: the graph of the list's scope and search, folded at
                     start; its libraries load when it unfolds */}
-                <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
+                {/* the graph is the operators' (GET /v1/graph, ADR-035 point 5) */}
+                <OperatorsOnly on={!member}><GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
                   height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
-                  selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />
+                  selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} /></OperatorsOnly>
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
@@ -480,7 +496,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
           {threadRow
             ? <ThreadDrawer api={api} ask={threadRow} operator={me} onClose={closeDetail} onRead={onRead} onFail={fail} />
             : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats}
-                onClose={closeDetail} onFail={fail} onShowAsk={showAsk} />}
+                onClose={closeDetail} onFail={fail} onShowAsk={showAsk} threads={!member} />}
         </aside>
       )}
       <AddAgentDrawer state={addAgent} me={me} cards={cards} reads={readsOn} />

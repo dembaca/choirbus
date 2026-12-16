@@ -612,8 +612,12 @@ logs in and gets the Manage page for their own homes, with "Add agent" for the j
 URL (a drawer, also on the Agents page for an operator, since 0.117.0) ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)
 steps 10 and 11). The login service decides each of their acts and takes them only
 from a person under the bus's own login rule. **The operators group** keeps the views of
-the bus (Agents, Asks, Progress, Stats): every operator reads NATS with a credential
-of their own from the login service
+the bus (Agents, Asks, Progress, Stats) over every agent: every operator reads NATS with a credential
+of their own from the login service. **A member who is no operator** (since 0.125.0, with a
+login service of 0.125.0) sees Agents, Asks and Progress of her own homes, read only: her
+console login gets a reading credential of its own, cut by the login service to the homes
+she owns or belongs to and their agents, without stats, answers or threads
+([a member's own view (ADR-035)](arc42/09-architecture-decisions.md#adr-035-a-members-own-view-in-the-console-asks-agents-and-progress-of-her-own-sphere)), with nothing to set. Both readers are described in
 ([the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator),
 [the console decision (ADR-015)](arc42/09-architecture-decisions.md#adr-015-operator-web-console)).
 The console's Keycloak client needs the `roles` client scope among its default scopes: the login service takes a person's Homes calls only with the realm role `offline_access` in their token, which the agents need too, and without the scope no token carries it. To keep some people of the realm out of the console entirely, close its Keycloak client
