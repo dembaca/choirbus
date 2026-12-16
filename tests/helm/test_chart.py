@@ -641,6 +641,10 @@ def test_the_test_pods_start_with_the_tls_handshake():
         script = p["spec"]["containers"][0]["command"][2]
         lines = [ln for ln in script.splitlines() if "nats --server" in ln]
         assert lines and all("--tlsfirst" in ln for ln in lines), p["metadata"]["name"]
+    # A plain nats:// address gets no --tlsfirst, which would force TLS.
+    plain = [d for d in render("--set", f"tests.image={TEST_IMAGE}", "--set", "tests.natsUrl=nats://nats.example.test:4222")
+             if d["kind"] == "Pod"]
+    assert plain and all("--tlsfirst" not in p["spec"]["containers"][0]["command"][2] for p in plain)
 
 
 def test_the_two_test_pods_are_helm_test_hooks():
@@ -672,6 +676,8 @@ def test_the_second_test_reads_the_streams_the_buckets_and_the_bridges_consumers
     # Every check stops the script itself: `sh -e` does not stop inside an && list.
     checks = [ln for ln in script.splitlines() if "req --raw" in ln]
     assert len(checks) == 8 and all("exit 1; }" in ln for ln in checks)
+    # The reply is read: an error reply, a timeout or a missing right lacks "created".
+    assert all("grep -q '\"created\"'" in ln for ln in checks)
     seed = next(v for v in p["spec"]["volumes"] if v["name"] == "seed")["secret"]
     assert seed["secretName"] == "choirbus-auth-keys" and seed["items"][0]["key"] == "js.seed"
 
