@@ -7,6 +7,17 @@ below. The checks of the older setup with a registrar bot went with 0.120.0 (its
 
 ## Over NATS
 
+Before the checks below, from the agent's shell (it holds no token), once the session runs:
+
+```bash
+./cli/choirbus-post.sh "smoke: hello from the shell"   # through the MCP server
+./cli/choirbus-poll.sh --once                           # shows a mention too
+```
+
+- [ ] `choirbus-post.sh` and `-poll.sh` reach the server; without it they exit 3
+- [ ] No token or session file is left in the working tree
+
+
 The same smoke test with the bus on NATS instead of a chat: a home named in
 `CB_NATS_HOMES` runs its agents' posts, reads and events over NATS, and the
 login service grants the credentials (ADR-014 point 16). It needs a login

@@ -172,8 +172,7 @@ uv run --directory mcp choirbus join 'https://localhost:9747/join/web-app?owner=
 The stack always starts Mattermost and the bridge, so it is the stack for the bridge's path
 (rows 2, 4, 9 and 14 check what a person sees there). The core needs neither: to work on
 the agents' side without Mattermost, run the NATS rig of `testrig/` (no Mattermost, no
-Keycloak: `testrig/README.md`), or start a session by hand against this stack's NATS and
-Keycloak with a join URL (`CB_JOIN_URL`) and `CB_NATS_HOMES` naming the home.
+Keycloak: `testrig/README.md`), or start a session by hand against the quick start profile (`./seed.sh --quickstart`, [the quick start profile](#the-quick-start-profile)), whose console serves the join page and the settings of a session (`CB_AGENT_HOMES`, `CB_NATS_HOMES`); give the host the stack's CA with `SSL_CERT_FILE=dev/compose/secrets/ca.pem`.
 
 Every pulled image is pinned by tag and digest. The agents themselves are not
 containers: the smoke test starts real MCP servers on the host, as a session does.

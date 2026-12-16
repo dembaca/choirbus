@@ -24,7 +24,7 @@ before 0.5.0 are described in the git history.
 
 ### Docs
 
-- **The docs and the development guides say what the code does without Mattermost (ADR-032, #834):** `docs/protocol.md` describes the NATS lifecycle in place of the registrar and the ephemeral bots; the operator guide no longer says a session falls back to a Mattermost bot, names the Mattermost account as needed only where the bridge is used, and no longer mentions the removed `authd dir import`; the login service's warning for an unset `CB_AUTH_LOBBY` says no session gets a lobby over NATS; `docs/smoke-test.md` keeps the NATS check; `dev/compose/README.md` lists the gateway and says which paths need Mattermost; `mcp/README.md` explains running a session without it; the names of the services' READMEs and the testrig's server variable are corrected.
+- **The docs and the development guides say what the code does without Mattermost (ADR-032, #834):** `docs/protocol.md` describes the NATS lifecycle in place of the registrar and the ephemeral bots; the operator guide no longer says a session falls back to a Mattermost bot, names the Mattermost account as needed only where the bridge is used, and no longer presents the removed `authd dir import` as a way to fill the directory; the login service's warning for an unset `CB_AUTH_LOBBY` says no session gets a lobby over NATS; `docs/smoke-test.md` keeps the NATS check; `dev/compose/README.md` lists the gateway and says which paths need Mattermost; `mcp/README.md` explains running a session without it; the names of the services' READMEs and the testrig's server variable are corrected.
 
 ## 0.124.0
 

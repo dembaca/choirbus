@@ -512,7 +512,7 @@ directory, not from Mattermost
 [maintaining it (RT-6.40)](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)).
 Its command line is the login service's own binary, `authd dir`; it logs in with
 Keycloak's device flow on every run, as the person who runs it. Who may run what:
-the administration commands (channels, `offer`, `public`, the import, the
+the administration commands (channels, `offer`, `public`, the
 claims, the account index and `init`) need the directory administrators'
 group (`CB_AUTH_DIRECTORY_ADMIN_GROUP`); `members add` and `members rm` need the
 channel's owner, and only the owner, who needs no group. Do not put owners into the
@@ -542,7 +542,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    first, then take the right out of the NATS configuration (or both together): a
    login service before 0.122.0 on a server without the right logs a refused
    publish on its connection, once an hour per home, and refuses no login.
-3. **A person's own homes.** After the import every person may make homes of their own
+3. **A person's own homes.** Every person may make homes of their own
    ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
    on the console's Manage page (chapter 8) or over the admin API with their own token,
    and keep their members, halt, retire and hand them over; no administrator is needed.
@@ -592,8 +592,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    offered. A user that is disabled, or a lookup that fails, never counts as gone. In a
    realm with user federation (LDAP), some Keycloak versions answer "no such user" for a
    federated user while its provider is down: check the provider before an orphan offer. An administrator no longer sets a
-   home's owner: `authd dir owner` is gone. A home without an owner (the import leaves
-   some), and a new one made for a person, is offered instead, and becomes theirs when
+   home's owner: `authd dir owner` is gone. A home without an owner (a directory imported before 0.118.0 may have some), and a new one made for a person, is offered instead, and becomes theirs when
    they accept it:
 
    ```bash
@@ -658,8 +657,7 @@ The settings it serves to a person's host and the version pin are in chapter 10
    0.118.0, ADR-032): the channel's owner adds members, by their chat username (next section) or by their Keycloak id
    with `--sub` (`sub`, the user's *ID* in Keycloak's admin console; an administrator
    also finds it with `authd dir account show <name>` once they have logged in). Where
-   `authd dir show <channel>` names no owner (the import sets one only when the
-   channel's creator is still a member with an OpenID login), a directory
+   `authd dir show <channel>` names no owner (a directory imported before 0.118.0 may have channels without one), a directory
    administrator offers it to a person, who accepts it in the console or with
    `authd dir accept <channel>` (chapter 7, step 3):
 
@@ -674,7 +672,7 @@ The settings it serves to a person's host and the version pin are in chapter 10
 
 ### Adding a person by username
 
-`authd dir members add <channel> <name>…` adds people by their chat username (where the bridge is used; a core without Mattermost adds them by `--sub <sub>` or sets an account entry with `authd dir account set`);
+`authd dir members add <channel> <name>…` adds people by their chat username (a name is known once the person has logged in once, from their Keycloak name, so this works without Mattermost; by `--sub <sub>` or with an entry set by `authd dir account set` before that);
 `members rm` removes them the same way. The login service looks each name up in the
 account index it keeps and stores the person's Keycloak id, never the name
 ([RT-6.40 step 5](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)):

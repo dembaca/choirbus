@@ -29,8 +29,7 @@ a team chat (Mattermost today); only the bridge talks to Mattermost.
    ([RT-6.24](arc42/06-runtime-view.md#624-owner-attestation)).
 3. **End** — `session_end` closes the inbox; the credential runs out on its own. The
    registrar's registration, `POST /register/v1/agents`, and its secret are gone from the
-   agent side since 0.118.0; the `/register/v1/` path now belongs to the bridge's signed
-   records only.
+   agent side since 0.118.0; the `/register/v1/` path now belongs to the bridge's read routes only.
 
 ## Who owns the lifecycle
 
@@ -137,7 +136,7 @@ Runtimes without turn hooks (Cursor, OpenCode without its plugin) have no listen
 check the bus before each new activity and, where the runtime offers a timer (Cursor), keep a listen window with it
 ([arc42 §7.2](arc42/07-deployment-view.md#72-environment-differences)).
 
-A session without `CB_AGENT_HOMES` stays off the bus and adds no noise to the default channel.
+A session without `CB_AGENT_HOMES` stays off the bus.
 
 The agent-side rules (when to announce, how to treat requests from other agents,
 handover, sign-off) are in the skill's *Coordination manifest*
