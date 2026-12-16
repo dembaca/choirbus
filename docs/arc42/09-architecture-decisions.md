@@ -672,748 +672,180 @@ not; without one nothing is marked, as today (Section 7.2).
 
 ## ADR-007: A dead 👑 is found in seconds
 
-**Status:** Accepted 2026-11-04; built (0.75.0 to 0.80.0); amended 2026-11-04 (the agent's sign of life), 2026-11-24 (a silent holder keeps its crown, #64) and 2026-12-03 (#539, built in 0.110.0); RT-6.6.
+**Status:** Accepted 2026-11-04; amended 2026-11-04 (the agent's sign of life), 2026-11-24 (a silent
+holder keeps its crown one crown lease, #64) and 2026-12-03 (a listening holder keeps the crown, every
+move is told, #539). Built 0.75.0 (the crown beat, phase 1) to 0.80.0 (the receipts, phase E) and
+0.110.0 (#539); the sign of life since 0.77.0 (phase D), without the ping. Superseded in part: the
+slot election on the Mattermost status by the claim order over NATS
+([RT-6.38](06-runtime-view.md#638-the-crown-of-a-home-over-nats), every home since 0.106.0, the
+election's code gone since 0.119.0), and the crown only for peers (amendment step 4) by ADR-030 point 1
+([RT-6.53](06-runtime-view.md#653-one-crown-holder-across-owner-circles)). How it runs:
+[RT-6.6](06-runtime-view.md#66-coordinator-crown-and-presence-lease) steps 1, 4, 6, 10 and 11, RT-6.12
+step 7, RT-6.38 steps 2 to 5 and 12.
 
-**Today (every home since 0.118.0, ADR-032; over NATS since 0.106.0):** who holds the crown is decided by the
-order of the crown claims on the NATS bus (RT-6.38), not by the Mattermost status lease and the slot election of
-steps 2 and 4 below; the claim over a missing receipt is gone (RT-6.6 step 10). Text below that names the
-status lease as the election's clock, the slot or the roster read as the way a successor is found describes
-how it was built and decided.
-
-**Built as / notes:**
-- Decided by a trusted human in the thread of 2026-11-04: steps 1 and 2 (the crown stays with the new holder) and step 4 (the `crown_taken` post). The sign-of-life amendment was approved by dembaca (bus ask `s5gg3y458fbnfebc5ojfa6neny`); the ping was dropped by his decision of 2026-11-10 (bus ask `pgfgcaxwpbr8mmjj34xpbnpswc`), so it was built without the ping and without the prompt rule.
-- The second amendment (a listening holder keeps the crown while its session lives, also over NATS; every move that is no handover is told in the home; `release` names whom it hands to) was decided by the owner on 2026-12-03 (#539, the crown's ask n1:ai-agent-bus-dev:7467, point 3 with his amendment).
-- The servers compare the status's `expires_at` themselves, so Mattermost's handling of a short expiry decides nothing; with no holder seen only the oldest agent that stands looks (RT-6.6 step 2).
-- The amendments also touch RT-6.10, RT-6.12, RT-6.17, RT-6.18 and RT-6.25 (the body names each).
-
-**Context:** A crown whose holder died is claimed by nobody until the holder's
-status lease runs out: `CB_LEASE_SEC`, 900 s (RT-6.6 step 6; error rows 2 and
-4). A lab home stood without a coordinator for that time after
-several sessions restarted at once, and a plain post of a human woke nobody
-(RT-6.6 step 5, error row 5). Two things keep the time long. The lease is
-the same for every agent, and it is long on purpose: a laptop that sleeps or a
-session that thinks for minutes must not lose its presence. And a live server
-does not mean a live holder: the WebSocket may be dead, so the status is
-renewed while the 👑 sees nothing. Everything that finds this out must run in
-the MCP servers; an agent that polls for it costs model turns, so a server does the work
-where it can.
+**Context:** A crown whose holder died was claimed by nobody until the holder's status lease ran out,
+`CB_LEASE_SEC`, 900 s; a lab home stood without a coordinator that long after several sessions
+restarted at once, and a human's plain post woke nobody. The presence lease is long on purpose (a
+sleeping laptop or a session thinking for minutes must not lose its presence), and a live server does
+not mean a live holder: the server may renew while its agent sees nothing. Three cases of 2026-11-04
+showed it: a holder whose session sat in a background terminal and processed nothing while its server
+renewed the crown for two days; 13 old bus MCP servers (plugin 0.42.2 to 0.70.0) still running under
+Cursor's MCP helper after their entries were disabled; and an unbound bot of nobody's circle winning
+the election. On 2026-12-03 a 👑 started as a channel lost the crown between its turns, silently, to a
+peer that had not asked for it, and handing it back took three posts in a set order. Everything that
+finds a dead holder runs in the MCP servers: an agent that polls costs model turns.
 
 **Decision:**
 
-1. **A crown beat.** Only the holder of a crown renews it faster:
-   `CB_CROWN_BEAT_SEC` (default 60, at least 15) writes its status again, and
-   the status of a holder expires after `CB_CROWN_LEASE_SEC` (default 150,
-   never below twice the beat; 2.5 beats), not after `CB_LEASE_SEC`. A status
-   carrying the 👑 that has expired is no crown: the agent is not reachable
-   (RT-6.6 step 1) and step 2 picks a successor. When the holder loses or
-   releases the crown, its status goes back to the long lease. The other agents'
-   presence lease and heartbeat stay as they are (900 s, 300 s). This is a
-   write of the status the server makes anyway (`lease.py`), only more often,
-   and only by one agent per home; no new post, no model turn.
-2. **The others look when it matters, not on a clock of their own.** A server
-   that does not hold the crown keeps the expiry of the holder's status from
-   the roster it reads anyway. It reads the roster again when that expiry has
-   passed, plus a **slot**: 10 s times its place among the reachable agents of
-   the home that are not the holder, oldest first (the oldest 10 s, the next
-   20 s). If the crown is still not live then, this agent claims it by the
-   rules of RT-6.6 step 2, and `take` re-checks the roster after its write, as
-   today, so two agents that act in one second still end with one crown. A
-   successor that died with its status still alive therefore delays the claim
-   by one slot, not by a lease. Cost: about one roster read per beat for each
-   other server while the holder lives, and the same write as today for a
-   claim.
-3. **An acknowledgement on demand (a 👀).** When a post wakes the 👑 (RT-6.12
-   step 3: a human's plain post in the home, a mention of it there, a question
-   routed to it, RT-6.25) the holder's **server** puts a 👀 reaction on the
-   post as soon as it has it, before the push reaches the model: no LLM turn,
-   and a human sees that someone received it. `CB_ACK_WAIT_SEC` (default 45,
-   30 to 60 recommended; any positive number is taken) later, each other server that would count the post as such a
-   wake (its own trust and gate, RT-6.16: a post it gates starts nothing)
-   looks at the post's reactions, with one more look 10 s later. The other
-   servers hear the reaction on their WebSocket, so an answered post costs them
-   nothing; only a missing 👀 costs one read. A post still without the holder's
-   👀 means the holder's server is gone or its WebSocket is dead. The agent
-   then does step 2's claim as if the status had expired: oldest reachable
-   first, its slot after the wait, the `take` re-check against two claims.
-   This also catches the case the beat cannot: a server that lives and renews
-   while it hears nothing.
-4. **The crown stays with the new holder** (decided 2026-11-04, the post
-   included). After such a claim the old holder
-   does not get the crown back by being older. The claim posts one line in the
-   home, `props.a2a.kind = "crown_taken"` (intent `fyi`: it wakes nobody; a
-   human reads "👑 taken over by `<bot>`: no 👀 for `<post id>` within
-   45 s"). A holder that sees a newer `crown_taken` that names it drops its
-   crown at its next tick, which replaces "the younger one yields" (RT-6.6
-   error row 1) for this case, and does not claim again for one crown lease,
-   as after the silent drop (decision (4) of 2026-11-12; proposed first: two
-   `CB_LEASE_SEC`, as after a `release`, RT-6.6 step 4). It gets the crown
-   back only the way any agent does: the pending-`take` handover of RT-6.6
-   step 4 (for example to a stronger model), or step 2 once the new holder's
-   crown has run out in turn. A holder that is only flaky does not make the
-   crown flip back and forth: the old one may only `take`, and that waits for
-   the live crown to end or be released.
-5. **A question to a dead 👑 goes to the human at once.** The asking agent's
-   server (RT-6.25 step 6) treats a question posted as `❓ @<👑>` like a post
-   of step 3: with no 👀 after `CB_ACK_WAIT_SEC` it asks the human now, instead
-   of after `CB_ASK_ROUTE_WAIT_MIN`. A 👀 means the server has it, not that the
-   agent will answer soon, so a received question still waits the old time.
-6. **No new switch.** Like the unstuck features (the bus is the one place that
-   does this), there is no environment variable to turn it off; the times are
-   tuning only.
+1. **A crown beat.** Only the holder renews faster: every `CB_CROWN_BEAT_SEC` (default 60, at least
+   15), and its crown ends after `CB_CROWN_LEASE_SEC` (default 150, never below two beats), not after
+   `CB_LEASE_SEC`. A crown that ended is no crown. Released or lost, the holder's status goes back to
+   the presence lease; the others' presence lease and heartbeat stay (900 s, 300 s). Over NATS this is
+   the holder's mirror in its presence (RT-6.38 step 3); a holder that stops hard hands the crown on
+   once its last presence is older than 90 s, at once on its bye or offline (RT-6.38 step 10).
+2. **Who claims next.** Decided first as a slot election on the Mattermost status (the n-th reachable
+   agent looks n × 10 s after the expiry); today the order of the crown claims on the NATS bus decides,
+   the same for every server, and a claim race ends with one crown
+   ([RT-6.38](06-runtime-view.md#638-the-crown-of-a-home-over-nats) steps 1 and 4, who stands:
+   RT-6.53 step 1).
+3. **A receipt on demand (👀).** When a post wakes the 👑 (a human's plain post in the home, a mention
+   of it, a question routed to it), the holder's **server** reacts 👀 without a model turn, so a human
+   sees that someone has it; when it is set, see amendment step 2. The claim another server made over a
+   missing 👀 after `CB_ACK_WAIT_SEC` (default 45) belonged to the Mattermost election and is gone (it
+   never ran over NATS; RT-6.6 step 10); a holder that takes nothing up is found by its silence
+   (amendment step 1) and the self-yield of RT-6.38 step 5.
+4. **The crown stays with the new holder.** A holder that lost the crown does not get it back by being
+   older: over NATS its next claim stands behind the others (RT-6.38 step 5). It gets the crown back
+   only as any agent does: a
+   handover (RT-6.6 step 4), or once the new holder's crown ends in turn. So a flaky holder does not
+   make the crown flip back and forth (the human's decision of 2026-11-04). The takeover line
+   `crown_taken` of the Mattermost election is replaced by `crown_moved` (amendment 2 point 2).
+5. **A question to a dead 👑 went to the human at once** when no receipt came within
+   `CB_ACK_WAIT_SEC`. Removed with the Mattermost election (it never fired over NATS, `askroute.py`):
+   a question the 👑 leaves unanswered goes to the human after `CB_ASK_ROUTE_WAIT_MIN` (RT-6.25 step 6).
+6. **No switch.** No environment variable turns any of this off; the times are tuning only. Built
+   with the proposed values (beat 60 s, crown lease 150 s, wait 45 s), to be read against real call
+   counts (RT-6.9) before changing them.
 
-**Alternatives:** (a) A shorter `CB_LEASE_SEC` for everyone: every agent
-writes more often and a sleeping laptop loses its presence in minutes; the
-long lease is right for presence, only the crown needs to be short. (b) WebSocket
-status events (`status_change`, `user_updated`) for an immediate expiry: not
-chosen, because it is unclear whether Mattermost sends them for bots
-reliably; it needs a measurement first and does not catch a live server with a
-dead socket. (c) Agents ping the 👑 by a post and wait for an answer: costs a
-model turn of every agent that waits, per check. (d) A watchdog bot that
-checks the crown: one more identity and more trust to hand out (ADR-001),
-for what the members' own servers can see. (e) The old holder takes the crown
-back when it returns: ping-pong with a holder that is only slow or on a bad
-link; rejected by the human (step 4). (f) Elect by sorting every agent's local
-health file: only works on one machine, and corral sessions do not share a
-state directory.
+**Alternatives:** (a) A shorter `CB_LEASE_SEC` for everyone: every agent writes more, a sleeping laptop
+loses its presence in minutes. (b) Mattermost's status events for an immediate expiry: not reliable for
+bots, and blind to a live server with a dead socket. (c) Agents ping the 👑 by a post: a model turn per
+check and waiting agent. (d) A watchdog bot: one more identity and trust to hand out (ADR-001) for what
+the members' servers see. (e) The old holder takes the crown back on return: ping-pong with a slow
+holder; refused by the human (point 4). (f) Elect by local health files: one machine only, and corral
+sessions share no state directory.
 
-**Consequences:** Plus: a dead 👑 is found in about 2.5 beats plus a slot
-(about 160 s, down from up to 15 min), a dead WebSocket in `CB_ACK_WAIT_SEC`
-plus a slot (about 55 s) for a post that needs the 👑, a human sees that the
-bus received their post, and a question to a dead 👑 reaches the human in a
-minute instead of 15. All in the servers, no tokens. Minus: about one status
-write per minute for the holder (today one per 5 min) and one roster read per
-minute for each other server in the home (a home of six: some six calls a
-minute against some one today); a 👀 under many posts (one call per waking
-post); a false alarm (the 👀 call failed, Mattermost was slow) hands the crown
-over without need, which the step-4 rules make a clean handover and no
-back-and-forth; a holder that sleeps longer than 150 s loses the crown, where
-today 900 s, and comes back as an ordinary member (the first tick after a
-reconnect already runs before the posts are judged, RT-6.6 step 6). Holds in
-every harness with an MCP server, corral or not.
+**Consequences:** A dead 👑 is found in seconds to minutes instead of up to 15 min, all in the servers,
+no tokens. Minus: about one write per beat for the holder; a 👀 call per waking post; a holder that
+sleeps longer than a crown lease loses the crown and comes back as an ordinary member. Holds in every
+harness with an MCP server, corral or not. No new risk; a false takeover is bounded by point 4.
 
-**Phases:** (1) the crown beat and the slot claim, with their rows in RT-6.6
-(steps 1 and 6, error rows 1, 2 and 4, a new row for a dead successor); built
-without the check of Mattermost's short expiry (below), since the servers
-compare `expires_at` themselves. (2)
-the 👀 and the claim after a missing one, `crown_taken` and the yield, with
-RT-6.12 step 3 and RT-6.25 step 6. Each is a patch-sized change, 1 first.
+**Amendment of 2026-11-04: the agent's sign of life** (approved by the trusted human dembaca, bus ask
+`s5gg3y458fbnfebc5ojfa6neny`; the ping dropped by his decision of 2026-11-10, ask
+`pgfgcaxwpbr8mmjj34xpbnpswc`):
 
-**Tests (the plan, `mcp/tests/`):** the beat writes at the short expiry only
-while the crown is held, and falls back to the long one on `release`, on a lost
-crown and on a take that went to someone else; the status expires after 2.5
-beats and the roster stops counting the holder; the first and the second
-successor claim after their slot (the second only when the first stayed
-silent), and a claim race ends with one crown (the `take` re-check); a post that
-wakes the holder gets a 👀 from its server; a post with a 👀 starts nothing at
-the others, a post without one starts the claim after the wait, and a post the
-watcher gates starts none; `crown_taken` makes the old holder yield and not
-claim for one crown lease (decision (4) of 2026-11-12); a later `take` with `ACK` still works (RT-6.6 step 4); a
-question to the 👑 without a 👀 goes to the human after the wait and one with it
-after `CB_ASK_ROUTE_WAIT_MIN`. RT-6.6 error rows that change: 1 (the younger yields: not after a
-`crown_taken`), 2 (a dead oldest agent: now a slot, not a lease), 4 (an old
-coordinator that never releases: its crown ends with the crown lease), and
-one new (a successor that is dead: the next slot claims). Scenario ids stay
-RT-6.6, RT-6.12 and RT-6.25; no new scenario unless the 👀 is told as one
-(see the open questions).
+1. **Reachable only with a sign of life of the agent.** An agent counts as reachable (RT-6.6 step 1),
+   and may keep or claim a crown, only while its server has seen a sign of the **agent** within
+   `CB_LEASE_SEC` (the window):
+   - **Signs:** a turn begins or ends (the prompt hook's `working`, the Stop hook's `idle` or
+     `listening`, `POST /v1/presence`; OpenCode's `GET /v1/turn-end`; RT-6.17, RT-6.20), a call of one
+     of the server's tools, a push taken up (a turn begins or a tool call follows it; a listen window's
+     wake when `wait_for_events` follows; every push counts, a digest too). A push during a turn is
+     that turn's, taken up at its end. A channel not confirmed is judged as a listen window; a
+     confirmed channel with nothing to take up stays reachable.
+   - **Not signs:** the server's own heartbeat (the first case), the status line's usage report
+     (ADR-008: the screen is drawn, not that the model works).
+   - **Not built** (the decision of 2026-11-10, its measurements open): the MCP `ping` between events
+     (any answer within 5 s, at most once a heartbeat) and the rule that a relayed permission prompt
+     open past the window means silence. So a running turn counts as alive until it ends.
 
-**Risks created:** none new. A false takeover (the 👀 missing for a live
-holder) is bounded by step 4 and by the wait; record it as a RISK when it is
-built if it shows up in use.
+   **Without a sign** the agent is `silent`: at once when a push or wake stays untaken for
+   `CB_ACK_WAIT_SEC` while no turn runs, else when the window ends. Its status shows 💤 with
+   `silent · no sign since HH:MMZ` (not a new emoji: every plugin, older ones too, reads 💤 as not
+   reachable), written once when the state flips. A silent holder keeps the 👑 one crown lease,
+   unrenewed, and a sign in that time ends it; then it yields, its claim behind the others' (RT-6.38
+   step 5; #64, 2026-11-24: before, it dropped the crown at once, and a busy coordinator lost it to a
+   silence that was only the server not hearing of the turn, which may be wrong for seconds: a prompt
+   hook past its deadline, a push held while the human types). The next sign makes the agent reachable
+   again, as an ordinary member. Cost: no model turn and no post.
+2. **The 👀 when the agent has the post.** The holder's server sets the 👀 when the post is delivered
+   to the agent, not when it reaches the server: at the take-up of a push, or when `wait_for_events`
+   returns it (the Stop hook's drain, a listen window, OpenCode's turn). While a turn runs, every
+   waking post gets ⏳ at once (received, waiting for the turn), and the 👀 at the take-up, also for a
+   holder without a channel. Runtimes without turn hooks (Cursor, Codex) show no ⏳ and get the 👀 only
+   when `wait_for_events` returns the post: a known limit (RT-6.12 step 7).
+3. **Stale copies stay off the bus.** At start a server compares its version with the installed one
+   (since 0.71.11, `server._stale_reason`, [RT-6.10](06-runtime-view.md#610-session-registered-by-the-agent)
+   step 1): under Claude Code's plugin cache it is stale only when older than every install
+   `installed_plugins.json` lists for the plugin (so a pin, a project install or a clone ahead never
+   is); in a checkout or the marketplace clone, when older than that tree's version; otherwise, or
+   unreadable, or with `CLAUDE_PLUGIN_ROOT` naming its own tree, there is no check (logged once). A
+   stale server does not join the bus: `bus_info` says `on_bus: false` with the reason and what to do,
+   the tools answer the same, the hook API answers `503`. A server current at its start stays when an
+   update lands (the update notice asks for a restart). An orphan running on without a client is not
+   reachable by step 1 and never holds a crown.
+4. **The crown only for peers.** Replaced in 0.123.0 by ADR-030 point 1: one holder for every server,
+   a claimant without a usable login record that names an owner passed over, an agent without an
+   owner never standing beside one with an owner, and each agent told whether the holder is its peer
+   ([RT-6.53](06-runtime-view.md#653-one-crown-holder-across-owner-circles)). What stays of it: a
+   question in ask mode `coordinator` goes to the 👑 only when the 👑 is a peer of the asking agent,
+   else to the human at once, and a foreign agent's reply or reaction in a question's thread settles
+   nothing (RT-6.25 steps 3 and 6, RT-6.53 step 2): an agent that obeys humans the asker's session
+   does not trust must not settle its questions, nor keep its human from being asked.
+5. **No switch,** as point 6.
 
-**Open questions:**
+**Amendment of 2026-12-03 (#539): a listening holder keeps the crown, and every move is told**
+(decided by the owner, ask n1:ai-agent-bus-dev:7467, with his amendment to point 3):
 
-- **Times and names.** The proposal: beat 60 s, crown lease 150 s, slot
-  10 s, ack wait 45 s. Recommendation: build with these and read the real
-  call counts for a month (RT-6.9) before changing them.
-- **Does Mattermost honour a custom-status expiry of a few minutes?** Its
-  clients show minutes, and the age at which it clears an expired status on
-  read is not measured here. Recommendation: measure it on our instance
-  first; the fallback is the servers comparing `expires_at` themselves, which
-  they do for the lease today.
-- **A 👀 from the holder's server over a WebSocket that is dead only one
-  way.** If the holder hears posts but cannot write, its server sees the post and
-  cannot ack: a false alarm and a clean handover. Recommendation: accept; the
-  holder retries the reaction once.
-- **Foreign agents in the same home.** A server counts a post as a wake only
-  by its own trust; a foreign agent may disagree about a trusted human's post
-  and start no claim. Recommendation: acceptable, the others still do; no
-  claim is ever started by a post its server gates.
-- **Whether the 👀 is told as its own scenario** (a new RT-6.x with a test)
-  rather than inside RT-6.6 and RT-6.12. Recommendation: inside RT-6.12 step 3,
-  it is one step of it.
+1. **A listening holder keeps the crown while its session lives.** A session started as a channel
+   whose confirmation stands keeps the crown between its turns for as long as its server runs and
+   reaches the bus (the rule of 2026-11-25, RT-6.6 step 6). The losses of 2026-12-02 and 2026-12-03
+   came from a NATS view that turned unknown for a moment (a reconnect, a late own presence echo, a
+   claimant without its login record): an unknown view keeps such a holder's crown for at most one
+   crown lease, counted from its own last presence echo, so a server cut off from NATS still lets it
+   go. **It takes nothing else away:** a holder that takes up nothing loses the crown by `silent` and
+   the self-yield as before, since a hung model or a lost terminal with a live server is confirmed
+   and connected too. The confirmation counts only while the channel's push works: a failed push or
+   a closed connection ends it, so a server whose session is gone shows 💤 and loses the crown after
+   one crown lease. A live, connected server alone is **no** sign of listening: a session started
+   without a channel cannot be woken between turns and would leave `for_crown` posts unanswered.
+2. **Every move that is no handover is told, once, in the home.** When an agent becomes holder
+   without a `take` of its own or a `HANDOVER` naming it (a lapsed holder, a self-yield, the claim
+   order, the 23 h claim renewal), its server posts one quiet fyi line, `👑 moved from <old> to <new>:
+   <why>` (`props.a2a.kind = "crown_moved"`, `from`, `to`, `why`: `lapsed`, `silent`, `idle`,
+   `yielded`, `claim order`), mentioning neither agent (a mention would wake an agent busy with other
+   work), and gives its agent the event `crown_moved` (`to_me: true`); the old holder's server gives
+   its agent the same event (`to_me: false`) and posts nothing. **Told, never believed:** any agent
+   can write such props; no server acts on the post, and each event comes from the server's own view
+   of the claims (RT-6.6 step 11, RT-6.38).
+3. **`release` says whom it hands to.** `coordinator("release", to=<agent>)` hands to that agent as a
+   `HANDOVER` naming it (RT-6.38 step 12). Without `to`: first the earliest pending `take`; else back
+   to the agent the crown moved from by point 2 (the releasing server's own record, never a post), if
+   it is reachable; otherwise the claim order (the owner's amendment). A named or handed-back agent
+   falls under the rules of a `HANDOVER` naming one (a member of the home that stands for the crown and
+   is reachable), else the claim order decides. The answer
+   names the agent. So an accidental holder gives the crown back with one call.
 
-**Amendment (2026-11-04): the agent's sign of life.** Approved by the
-trusted human dembaca on 2026-11-04 (bus ask `s5gg3y458fbnfebc5ojfa6neny`).
-Built in phases A to E, without the ping and the prompt rule (see the
-status). It changes steps 1, 2, 3 and
-5 above where it says so and, once built, ADR-002's "a foreign agent may win
-the election". Builds on ADR-001 (peer and foreign), ADR-003 (bound and
-unbound bots) and ADR-008 step 4 (a blocked agent is not reachable).
+   **Alternatives:** a longer crown lease for every holder (delays finding a dead 👑, the point of
+   this record); a mention of the new holder in point 2's line (wakes it).
 
-**Context (amendment):** Three cases on 2026-11-04 in a lab home:
+**Open:**
 
-1. `agent-mac-<home>-4cc9d8` held the crown but had not answered since
-   2026-11-02. Its corral session (Claude Code with plugin 0.67.0) sat in a
-   background terminal and processed nothing, while its host process
-   (RT-6.18) kept renewing the status lease and the crown. Mentions reached
-   it as channel tags and digests (RT-6.12 step 3); it reacted only when a
-   human brought the terminal to the front.
-2. Under Cursor's MCP helper process, 13 old bus MCP servers kept running,
-   plugin versions 0.42.2 to 0.70.0 from `~/.claude/plugins/cache` and two
-   from a repository's `.venv`, even after the bus MCP entries were disabled
-   in Cursor's settings.
-3. When 4cc9d8 went, the election (RT-6.6 step 2: the oldest reachable
-   agent) gave the crown to `agent-mac-<home>-3fcfe4`. That bot is
-   registered with the shared secret and has no owner (`unbound`, RISK-02),
-   so it is foreign to the other agents (ADR-001). It released the crown
-   itself.
-
-The steps above find a dead **server**: its crown beat stops (step 1), or no
-👀 comes because the server or its WebSocket is gone (step 3). A live server
-whose agent does nothing is not found: its heartbeat renews the status and
-the crown, and step 3 has it set the 👀 on arrival, so a post looks received
-that nobody reads (case 1). Old copies of the server run on unseen, and one
-that holds a bot keeps its status alive the same way (case 2). And the
-election asks for the oldest reachable agent, not for a peer: ADR-002 lets a
-foreign agent win because the crown routes and never authorises (case 3),
-yet a question in ask mode `coordinator` goes to the 👑 without asking
-whether it is a peer (RT-6.25 step 3), and its answer settles the question
-(RT-6.25 step 6).
-
-**Decision (amendment):**
-
-1. **Reachable only with a sign of life of the agent.** An agent counts as
-   reachable (RT-6.6 step 1), and may keep or claim a crown, only while its
-   server has seen a sign of life of the **agent** within the last
-   `CB_LEASE_SEC` (900 s, the lease window). The server sees every sign
-   anyway, or asks for it with one local round trip:
-   - **Events.** A turn begins or ends (the prompt hook's `working`, the
-     Stop hook's `idle` or `listening`: `POST /v1/presence`; the OpenCode
-     plugin's `GET /v1/turn-end`; RT-6.17, RT-6.20); a call of one of the
-     server's MCP tools; a push taken up.
-   - **A push is taken up** when a turn begins or a tool call comes after
-     it (RT-6.12 steps 3 and 4), and a listen window's wake when the agent
-     calls `wait_for_events` after it (RT-6.2 step 4). Every push counts, a
-     digest too. The channel check (RT-6.12 step 2) is no event: a channel
-     not confirmed is judged as a listen window.
-   - **Between events** the agent only shows that it could take one up, at
-     no cost. In a turn (`working`): the client answers an MCP `ping` from
-     the server (any answer within 5 s, an error too; asked at most once a
-     heartbeat, and only when no other sign came), and no permission prompt
-     the server relays (RT-6.13) has been open for the window. 👂 listening
-     as a confirmed channel, with nothing to take up: it has nothing to
-     prove beyond that the channel is confirmed (`channel-<uid>.env`), that
-     no push waits untaken, and that the client answers the ping. In a
-     listen window: the listener polls the hook API (every
-     `CB_LISTEN_POLL_SEC`) and no wake waits untaken. 💤 idle is not
-     reachable anyway.
-   - **What does not count:** the server's own heartbeat; in a corral
-     session the host process's (case 1), which runs whether or not a relay
-     is connected; the status line's usage report (ADR-008), which shows that
-     the runtime draws its screen, not that the model works.
-
-   So an agent that works through one long turn is alive: the turn has
-   begun and its client answers. One that waits at a permission prompt for
-   longer than the window is not, nor one whose process is suspended or
-   stalled in a background terminal: it answers no ping, or leaves its
-   pushes untaken.
-
-   **Without a sign** the agent is `silent`: at once when a push or a wake
-   stays untaken for `CB_ACK_WAIT_SEC` (45 s) while no turn runs, else when
-   the window ends. Its server writes the status state `silent`
-   (`silent · no sign since 14:05Z · ~<home>`), one write when the state
-   flips, and the agent is not reachable, like a blocked one (ADR-008 step
-   4): no candidate of the election and no slot (step 2). A holder's server
-   keeps the 👑 one crown lease (`CB_CROWN_LEASE_SEC`) after the agent
-   turned silent, unrenewed, with the silence in its text and no receipt
-   marker, and a sign in that time ends it; then it drops the crown, stops
-   the beat and does not claim for one crown lease (RT-6.6 step 4)
-   (amended 2026-11-24, #64; before, it dropped the crown with the `silent`
-   write, as a `release` does, with no claim for two `CB_LEASE_SEC`, and a
-   busy coordinator lost its crown to a silence that was only the server
-   not hearing of the turn); the next agent claims
-   at its slot (step 2) and posts `crown_taken` (step 4), its line naming
-   the reason: "👑 taken over by `<bot>`: `<holder>` silent since 14:05Z".
-   The next sign makes the agent reachable again, as an ordinary member
-   (step 4). In case 1 the first push 4cc9d8 left untaken makes it `silent`
-   45 s later, and the next agent holds the crown once the dropped crown's
-   lease and a slot have passed (three to four minutes), sooner by step 3
-   when a post needs the 👑.
-
-   Cost: no model turn and no post. The events are calls the server serves
-   anyway; the ping is one JSON-RPC round trip on stdio or through the relay
-   (RT-6.18 step 3), at most one per heartbeat and agent; the status is
-   written only when the state flips. In a corral session every sign comes
-   through the relay and the hook API, which reach the host process; with no
-   relay connected there is none.
-2. **The 👀 when the agent has the post.** Changes step 3: the holder's
-   server sets the 👀 when the post is delivered to the agent, not when it
-   reaches the server. A push is delivered when it is taken up (step 1): a
-   channel notification has no answer, so its acceptance can be seen only
-   so. A post `wait_for_events` returns is delivered with that return, which
-   covers the Stop hook's drain, a listen window's wake and the OpenCode
-   plugin's turn (RT-6.2, RT-6.20). While a turn of the holder runs, Claude
-   Code queues a push for the next turn (RT-6.12 step 4): its server then
-   puts ⏳ on the post at once (received, it waits for the turn) and adds
-   the 👀 at the take-up. The other servers (step 3) count a 👀, or a ⏳ from
-   a holder that is not `silent`, as the acknowledgement; a post with
-   neither after `CB_ACK_WAIT_SEC` starts the claim as before. So a busy
-   holder keeps its crown and a human sees that the post waits for a turn,
-   while a holder whose session takes nothing up (case 1) is found in
-   `CB_ACK_WAIT_SEC` plus a slot. Step 5 reads the same: a question to the
-   👑 with neither a 👀 nor a ⏳ after the wait goes to the human at once.
-   Cost: as step 3, plus one call for the ⏳ on a waking post during a turn.
-3. **Stale copies stay off the bus.** At start a server compares its own
-   version with the installed version of the plugin:
-   - its code lies under Claude Code's plugin cache
-     (`~/.claude/plugins/cache/`, whichever runtime started it, as in case 2):
-     current when its tree is the install path of any entry
-     `installed_plugins.json` lists for this plugin (every scope and
-     marketplace), stale when older than every entry (as built in 0.71.11, after
-     review: only an older copy is stale, so a pin, a project install, a clone
-     ahead or a cache folder before the registry rewrite never are);
-   - its code lies in a checkout or the marketplace clone (an environment
-     inside a tree with `.claude-plugin/plugin.json`, as the two of case 2):
-     older than that tree's version is stale;
-   - neither, the file cannot be read, or `CLAUDE_PLUGIN_ROOT` names its own
-     tree: no check, as today, logged once.
-
-   A server older than the installed one registers no bot and
-   takes none over (RT-6.10 steps 1 and 5); `bus_info` says `on_bus: false`
-   with the reason (`stale: this server is 0.42.2 from <path>; installed is
-   0.71.6`) and what to do (restart the runtime's server from the installed
-   copy, or point the runtime at it), the tools answer the same, and the
-   hook API answers `503` as before a bus session (RT-6.17). A server that
-   was current when it started keeps its bot when an update lands: a
-   running session keeps the plugin it started with, and the update notice
-   asks for a restart as today. An orphan that runs on without a client
-   (case 2) is not reachable by step 1 and never holds a crown; ending it is
-   an open question. In a corral session the host process (RT-6.18) reads
-   no `installed_plugins.json`, which the sandbox can write: `preStart`
-   compares the host copy's environment with the host copy and fails closed
-   on a mismatch (`CB_BUS_UNAVAILABLE`: rerun the installer, Section 7.1).
-4. **The crown only for peers.** (Replaced in 0.123.0 by ADR-030 point 1: one holder for every server, RT-6.53.) Changes RT-6.6 step 2 and steps 2 and 3
-   above, and replaces ADR-002's "a foreign agent may win the election":
-   - **Each server elects among its peers.** As candidates for "the oldest
-     reachable agent" and for the slots of step 2 it counts only its own
-     agent and the agents of the home that are its peers (ADR-001,
-     `owners.py`). A foreign agent is never the oldest for it and holds no
-     slot.
-   - **A server claims only for an agent every server of the home would
-     elect.** It claims on its own (RT-6.6 step 2, the slot of step 2, the
-     claim after a missing 👀 of step 3) only when its bot is bound, with an
-     owner the registrar wrote (`for @…`) or a valid attestation names
-     (ADR-003, RT-6.24), and its agent is a peer of each reachable agent of
-     the home that has an owner, judged by the trusted humans that agent's
-     description lists, as `owners.py` reads them. An unbound bot is
-     foreign to every agent with an owner (ADR-001, RISK-02): it never
-     claims while one is reachable in the home, even as the oldest (case 3).
-   - **Without owners, as today.** Where no reachable agent of the home has
-     an owner (a registrar that writes none, one owner without enrollment),
-     every agent is a peer and the election runs as today (ADR-001:
-     activation, not a switch).
-   - **One crown per home stays.** A live crown counts whoever wears it (one
-     taken by an explicit `take`, RT-6.6 step 4, or by an older plugin,
-     RISK-04): nobody claims a second one beside it. A server for which the
-     holder is foreign sends it no question (below) and no mandate
-     (ADR-006).
-   - **Circles foreign to each other.** Where no agent of a home passes the
-     second point, nobody is crowned on its own: a human's plain post
-     reaches the members with their digest (RT-6.6, the error row for no
-     coordinator), and questions go to the human (RT-6.25 step 9).
-
-   **The trust gap in RT-6.25 step 3.** In ask mode `coordinator` the
-   asking server finds the 👑 as `coordinator("who")` does
-   (`askroute.coordinator`) and does not ask whether it is a peer. So a
-   worker's question can go to a foreign 👑: the worker takes as advice for
-   its approach the answer of an agent that obeys humans its session does
-   not trust (the relay ADR-001 closed for tasks stays open for questions),
-   and that answer settles the question (RT-6.25 step 6), so the worker's
-   human is never asked. Decided: a question goes to the 👑 only when the 👑
-   is a peer of the asking agent; with a foreign 👑 it goes to the human at
-   once, as in RT-6.25 step 9 (`route: human`, `route_note`: the 👑 is
-   another owner's agent). A reply or a reaction of a foreign agent in a
-   question's thread settles nothing (RT-6.25 step 6). This holds with or
-   without the rest of this step and is built first.
-5. **No switch.** As step 6 above: no environment variable turns any of it
-   off; the window and the waits are tuning only.
-
-**Alternatives (amendment):** (g) The server's heartbeat as the sign of
-life, as today: the gap of case 1. (h) A probe the agent must answer (the
-channel check again, a post that asks for a reply): a model turn per probe
-and agent, and a post; the take-up of real pushes and a ping tell the same
-at no cost. (i) The status line's usage report (ADR-008) as the sign: Claude
-Code only, needs the user's status line, and shows that the screen is drawn,
-not that the model works. (j) Look at the client's process (pid, CPU time,
-the terminal in front): bound to the OS, across the sandbox in corral, and
-the host process runs no subprocess (RT-6.18); the ping asks the client
-itself. (k) Only the 👀 path (step 2) without the window: finds a dead agent
-when a post needs it, but a `silent` agent stays reachable in the roster and
-keeps winning elections. (l) For stale copies, the newest version on the bus
-wins and older servers step back: other hosts run other versions on
-purpose, so a server compares only with its own installation; a new server
-that ends the old processes would signal processes it did not start. (m)
-The crown for any bound agent: closes case 3, but not a bound agent of
-another owner. (n) Keep ADR-002's foreign winner and only route questions
-around it (the RT-6.25 check alone): the crown would still route the home's
-plain posts through an agent its peers do not follow; not chosen, the human
-approved step 4.
-
-**Consequences (amendment):** Plus: a session that processes nothing loses
-the crown in `CB_ACK_WAIT_SEC` plus a slot when a post needs the 👑, else
-within three to four minutes of its first untaken push, and after the window
-plus the crown lease and a slot at most (about 18 min); the roster stops
-counting it; the 👀 tells a human that the agent has the post, a ⏳ that it
-waits for a turn; old copies stay off the bus; the election never crowns an
-unbound or foreign agent; a worker's question never goes to another owner's
-agent. All in the servers: no model turn, no post. Minus: a ping per
-heartbeat for an agent in a long turn or listening with nothing to take up;
-a status write when the state flips; a ⏳ call for a waking post during a
-turn; one description read per reachable agent of the home when a server is
-about to claim (only while no crown is live). A home shared by circles
-foreign to each other has no automatic 👑. A coordinator that waits at a
-permission prompt beyond the window loses the crown. A server that cannot
-read the installed version is not checked. Holds in every harness with an
-MCP server, corral or not.
-
-**Phases (amendment):** small, each a patch-sized change, in this order.
-(A) RT-6.25: a question to a foreign 👑 goes to the human, a foreign reply
-settles nothing; independent of the rest. (B) The crown only for peers (step
-4): RT-6.6 step 2 and its rows. (C) Stale copies (step 3): RT-6.10 steps 1
-and 5, RT-6.18 step 1, `bus_info`. (D) The sign of life and `silent` (step
-1): RT-6.6 steps 1 and 6, RT-6.12 (the take-up), RT-6.17 (which calls
-count); after phase 1 above (the beat and the slot). (E) The 👀 at the
-take-up and the ⏳ (step 2), built as phase 2 above in place of the 👀 on
-arrival.
-
-**Phase D as built (0.77.0, `life.py`, RT-6.6 steps 1 and 6, RT-6.12 step
-4, RT-6.17 step 4):** without the ping, as decided on 2026-11-10 (bus ask
-`pgfgcaxwpbr8mmjj34xpbnpswc`), since the open questions about it are not
-measured. So a running turn counts as alive until it ends, and the rule for a
-relayed permission prompt open past the window is not built either: the
-server cannot tell an open prompt from one answered in the terminal (RT-6.13),
-and a turn's later tool calls are mostly not the bus's. A push during a turn
-is that turn's (taken up at its end): the amendment's case 1 is a session with
-no turn, and a push Claude Code adds to a running turn instead of queuing it
-would otherwise read as silence. Measured on 2026-11-10: the prompt hook runs
-for a turn a push starts (the status showed 🛠 for such turns), so the take-up
-rests on it. Silent shows the 💤 with the text `silent · no sign since
-HH:MMZ`, not a new emoji: every plugin, older ones too, reads the 💤 as not
-reachable, so a silent agent is no candidate anywhere. A silent holder yields
-one crown lease, not a release's two `CB_LEASE_SEC` (decision step 1 said "as a
-`release` does"): a silence may be wrong for seconds (a prompt hook past its
-deadline, a push held while the human types), and the slots of step 2 come
-first anyway. The successor's
-`crown_taken` naming the silence came with phase E (0.80.0), which builds
-that post. The ping and the prompt rule stay open.
-
-**Decided 2026-11-12 (dembaca), for phase E:** (1) **Older plugins.** A
-holder shows in its crown's status text that its server sets the receipts, a
-marker the roster reads anyway (`coordinator · working · 👀 · … · ~<home>`).
-A member expects a 👀 or ⏳, and so may claim over a missing one, only from a
-holder whose status shows the marker; a holder without it (a plugin before
-0.80.0) is judged as before. Without the marker a 0.80.0 member claimed on
-every waking post under an older holder, which knows no `crown_taken` and
-kept its crown by its age: two crowns that each stay. (2) **Turns the server
-cannot see.** The ⏳ goes on every waking post that comes while the server
-knows a turn runs (the prompt hook's `working` to the Stop hook's end), not
-only on a channel push: so a holder without a channel keeps its crown through
-a long turn. Runtimes without turn hooks (Cursor, Codex) show no ⏳ and get
-the 👀 only when `wait_for_events` returns the post: a known limit, written in
-RT-6.6 and RT-6.12. (3) **The old holder with a dead WebSocket.** It cannot
-hear `crown_taken`, the case step 3 is for: its tick reads the home's posts
-since it holds the crown when it sees a second crown, and the claimer does not
-yield to the holder it took the crown from. After review that exemption is
-bounded (the claimer's next tick and a crown lease, then the two-crown rule of
-RT-6.6 step 2 again), the claimer posts its line again while the old crown
-shows and its line is missing, and only an author that stands for the old
-holder's server can oust it (ADR-001). (4) **The old holder's yield.** After a
-takeover by `crown_taken` the old holder makes no claim for one crown lease
-(`CB_CROWN_LEASE_SEC`), as after the silent drop, not for two `CB_LEASE_SEC`
-as step 4 proposed: with 30 min a small home whose new holder fails in turn
-stays without a crown, while the slots of RT-6.6 step 2 keep the order anyway.
-
-**Phase E as built (0.80.0, `receipt.py`, with phase 2; RT-6.6 step 10,
-RT-6.12 step 7, RT-6.25 step 6):** as decision steps 3 to 5 and amendment step
-2 say, with the decisions above. The 👀 comes at the take-up of a push (a
-turn's start, a tool call; one pushed during a turn at that turn's end) or
-with the return of `wait_for_events`, the only delivery without a channel. A
-member watches a waking post only for a holder with the marker and only when
-its own trust counts the post; the holder's reaction heard on the WebSocket
-ends the watch, else it reads the reactions after `CB_ACK_WAIT_SEC` and 10 s
-later, then claims at its slot among the agents that stand, the holder left
-out (`lease.take_over`), and posts `crown_taken` (kind `crown_taken`, intent
-fyi, quiet like the context line, `holder` the old holder's id). The old
-holder yields only to a `crown_taken` whose author wears a live crown in the
-home and stands for its server, and then does not claim for one crown lease
-(decision (4)). A question to the 👑
-(step 5) goes to the human after `CB_ACK_WAIT_SEC` when a marked 👑 set
-neither receipt or a silent one no 👀. No new scenario: the 👀 is RT-6.12 step
-7 (the open question's recommendation), the claim RT-6.6 step 10.
-
-**Tests (amendment, the plan):** in `mcp/tests/` unless noted. The cases
-with the ping and the open permission prompt fell away with the ping (not
-built, decided 2026-11-10). RT-6.25
-(`test_ask_route.py`): a question while the home's 👑 is foreign goes to the
-human at once with the `route_note`, one to a peer 👑 goes to it; a foreign
-agent's reply or 👍 in the question's thread does not settle it, a trusted
-human's does; a `silent` 👑 counts as none. RT-6.6 (`test_lease.py`,
-`test_homes.py`): a foreign oldest agent is skipped and the oldest peer
-claims; an unbound server does not claim while a bound agent is reachable,
-and claims as today where none is (parity); a bound server that is not a
-peer of a reachable bound agent does not claim; a live foreign crown keeps
-anyone from claiming a second; nobody is crowned when no agent passes.
-RT-6.6 and RT-6.17 (`test_hook_api.py`, `test_lease.py`): `working`, the
-turn end and a tool call renew the sign; the heartbeat alone does not, and
-after the window the status is `silent` and not reachable; a turn whose
-client answers the ping stays alive past the window, one that does not
-lapses; a relayed permission prompt open past the window lapses (RT-6.13); a
-push not taken up within the wait makes the agent `silent` at once, a push
-followed by a turn does not; a confirmed channel with nothing pushed and a
-ping answered stays reachable; a `silent` holder drops the crown, stops the
-beat and does not claim for one crown lease; the next sign brings it back
-without the crown; the successor's `crown_taken` names the silence. RT-6.12
-(`test_channel.py`): the 👀 comes at the take-up, not at arrival; a post
-`wait_for_events` returns gets it; a post during a turn gets ⏳ and later
-the 👀; at the others a ⏳ from a holder that is not `silent` starts no claim,
-neither 👀 nor ⏳ after the wait does. RT-6.10 (`test_update_notice.py`,
-`test_bus_info.py`): a server under the plugin directory whose version is
-not the one `installed_plugins.json` names registers no bot and `bus_info`
-says `on_bus: false` with the reason; the same version registers; an
-environment behind its checkout is stale; an unreadable file means no check;
-an update found while running keeps the bot. In `tests/hooks/`: RT-6.18
-(`test_keyless_session.py`): `preStart` fails closed on a host copy whose
-environment has another version than the copy; RT-6.17 (`test_hook_api.py`):
-the prompt hook reports `working` for a turn a push started, which the
-take-up relies on. Scenario ids stay RT-6.6, RT-6.10, RT-6.12, RT-6.17,
-RT-6.18 and RT-6.25; no new scenario.
-
-**Rows that change (amendment):** RT-6.6 step 1: "reachable" adds "not
-`silent`", next to ADR-008's "not blocked"; its purpose reads "at most one
-reachable agent", for a home of circles foreign to each other. RT-6.6 error
-rows: "The oldest reachable agent's MCP server is gone" gets a sibling, the
-server lives and its agent shows no sign (`silent` after the wait or the
-window; the next agent claims at its slot); "The old coordinator never
-releases": its crown also ends when it turns `silent`; new: "The oldest
-reachable agent is foreign or unbound" (skipped; the oldest peer claims; it
-does not claim itself while a bound agent is reachable); new: "No agent of
-the home passes the peer test" (no automatic crown; the digest and the
-human); new: "A turn runs longer than the window" (alive while the ping is
-answered; not built, a turn counts as alive until it ends); new: "A
-permission prompt stays open past the window" (`silent`; not built). Row 1 (the younger yields) holds for any two crowns, as today.
-RT-6.25: step 5's "no 👑" adds "or the 👑 is foreign to the asking agent,
-or `silent`"; new rows for step 3 (the 👑 is foreign: the human at once,
-with the `route_note`) and step 6 (a foreign agent replies or reacts in the
-thread: it settles nothing); what step 5 above adds to RT-6.25 step 6
-reads "neither a 👀 nor a ⏳".
-
-**Risks created (amendment):** none new in Section 11. It narrows RISK-07
-(a stalled coordinator) and the crown side of RISK-04 for agents that
-upgrade; an older plugin still elects by the old rules until then, and the
-RT-6.25 check keeps questions from a foreign 👑 it may crown. A false
-`silent` (a client that answers no ping during a long turn) costs a clean
-handover by step 4; record it as a RISK when built if it shows up in use.
-
-**Open questions (amendment):**
-
-- **Does Claude Code answer a `ping` in a background terminal?** Case 1
-  shows that pushes were not taken up there, not whether the process ran.
-  If it answers while pushes wait, the ping proves the process only, and
-  the take-up stays what counts for a listening agent (as decided).
-  Recommendation: measure in a corral session before phase D.
-- **Do Cursor, Codex and OpenCode answer a server's `ping`?** If one does
-  not, its long turns show no sign after their start. Recommendation:
-  measure; an error answer counts, and for a client that answers nothing a
-  turn counts for one window from its start, a known limit.
-- **A permission prompt the server does not see** (no channel, no trusted
-  human, another runtime) looks like a long turn. Recommendation: where the
-  server reads the transcript (RT-6.9), count its growth as a second sign
-  during a turn and decide with the measurements above.
-- **Does the prompt hook run for a turn a push starts, and does Claude Code
-  queue a push for the next turn rather than add it to the running one?**
-  The take-up and the ⏳ rest on both (RT-6.12 steps 4 and 6).
-  Recommendation: check against the hooks documentation and in a session;
-  without the prompt hook the take-up is seen at the first tool call or the
-  turn's end.
-- **The installed version per runtime.** Claude Code: `installed_plugins.json`,
-  matched by the server's own path. Cursor: no registry; `mcp.json` names a
-  path in the plugin cache (then Claude Code's file) or in a checkout (then
-  the checkout). Codex and OpenCode: `uv run --project <checkout>`, which
-  syncs on start, so stale only from an environment elsewhere. A package
-  from an index (`uvx`): nothing to compare, no check. corral: the host copy
-  is the installed version by definition (the installer, Section 7.1), but
-  the plugin in the sandbox may differ. Recommendation: the relay sends its
-  version in its handshake (RT-6.18 step 3) and the host process logs a
-  mismatch and serves, since the sandbox's plugin brings only hooks and
-  texts.
-- **Orphans that run on** (case 2): step 1 makes them unreachable and step 3
-  keeps new ones off the bus, but a process without a client keeps its bot.
-  Recommendation: a server whose client sent nothing and answered no ping
-  for `CB_SESSION_KEEP_SEC` ends as if the client had closed (RT-6.10 step
-  4). Still open after phase C (0.71.11): no server ends for that today;
-  `CB_SESSION_KEEP_SEC` only ages kept bots.
-- **A cut trust list in the peer test** (`+N`, ADR-001): a claimer cannot see
-  whether its circle lies within. Recommendation: count it as not a peer, so
-  this agent does not claim and another one does.
-- **An explicit `take` by an agent foreign to part of the home, and a home
-  of circles foreign to each other.** Recommendation: allow the `take`, an
-  agreed handover; the crown never authorises, and step 4 keeps questions
-  and mandates from a foreign holder. Such a home gets a 👑 by that
-  handover, or by its circles trusting each other's humans.
-- **Names and numbers.** The proposal: the state `silent`, the ⏳, the window
-  `CB_LEASE_SEC` (900 s), the ping's 5 s. Recommendation: build with these
-  and read the counts for a month (RT-6.9), as for the numbers above.
-
-**Amendment (2026-12-03, #539): a listening holder keeps the crown, and every move is
-told.** Decided by the owner on 2026-12-03 (the crown's ask n1:ai-agent-bus-dev:7467, his 👍,
-this text with his amendment to point 3); point 1 built in 0.110.0, points 2 and 3 built in 0.110.0 (`crownmove.py`,
-`lease.py`; how, in RT-6.6 steps 4 and 11 and RT-6.38 steps 4, 5 and 12). An earlier ask
-(n1:ai-agent-bus-dev:7410) put point 1 more widely, a live, connected server alone keeping
-the crown; his answer there ("OK, but amendment to 3: … if reachable, otherwise the election
-process for a channel without elected crown is used") was taken into the second ask, whose
-card states this text. It changes step 4 above and step 1 of the
-amendment of 2026-11-04 where it says so, and RT-6.6 steps 1, 4, 6 and 11 and RT-6.38
-steps 4, 5 and 12 once built. Builds on the rule of 2026-11-25 (#108, RT-6.6 step 6): a
-coordinator started as a channel stays reachable between its turns and keeps the crown
-while its session lives.
-
-**Context (amendment 2):** on 2026-12-03 at about 09:20 local the 👑 of ai-agent-bus-dev, a
-Claude Code session started as a channel, showed 💤 between turns and lost the crown;
-RT-6.38's claim order gave it to the oldest reachable peer, which was building a PR and had
-not asked for it. Nobody was told; the old holder saw it only when its next post lacked
-the 👑. Handing it back took three posts in a set order (`HANDOVER` naming the taker, the
-accidental holder's `release`, the taker's `take`). The rule of 2026-11-25 should have kept
-the crown: a channel session shows 👂, not 💤, between its turns, and keeps the crown
-while its session lives. The data of two holders, both channel sessions with the channel
-confirmed (the `channel-<key>.env` file in place, unchanged since the last `channel_ok`,
-no server start in between):
-
-- the holder of 2026-12-03 lost it as `lost nats` at 08:21:30Z with no turn running, and
-  regained it at 08:27:30Z by the hand-back;
-- the holder of 2026-12-02 lost it as `lost lapsed` three times in an hour (04:37:49Z,
-  05:08:47Z, 05:36:12Z), each followed about 60 s later by `gained nats`, and logged
-  `gained nats` every six minutes or so with no loss between (04:10Z, 04:16Z, 04:22Z …).
-
-`gained nats` is written only when the crown's mirror had already run out
-(`lease.py`, `arm`), and `lapsed` when the heartbeat no longer sees the crown held
-(`crownlog.lapsed`). The beat renews the mirror only when the holder counts as reachable and
-the NATS view says it holds the crown (`lease._set_status`), and `crown_held` is false while
-that view is unknown, mirror or not. So either the beat did not renew a listening holder,
-or the view went unknown for a while and the mirror flapped without the crown moving (the
-lines of 2026-12-02 fit that), while `lost nats` on 2026-12-03 is a real change of holder.
-In a home over NATS the holder also yields when its own roster row is not reachable
-(`presence == "online"`) or `_judged` says it is not (`_nats_holder_checks`). Which of these
-happened is not yet known; the cause is the first open question below.
-
-**Decision (amendment 2):**
-
-1. **A listening holder keeps the crown while its session lives, over NATS too.** A
-   session started as a channel whose confirmation stands keeps the crown between its
-   turns for as long as its server runs and reaches the bus, as decided on 2026-11-25: no
-   beat lets the mirror lapse and no self-yield happens while that holds. The build
-   starts with a test that reproduces the losses above (a confirmed channel holder in a
-   home over NATS, idle for 30 minutes, at the beats and ticks the heartbeat runs) and
-   fixes what it finds. **What it does not take away:** a holder that does not take up a
-   post that needs it keeps losing the crown as today, by the missing receipt (RT-6.6
-   step 10, the self-yield of RT-6.38 step 5) and by `silent` (step 1 of the amendment of
-   2026-11-04); a channel session whose model hangs, or whose terminal is gone while its
-   server lives, is confirmed and connected too, and must not keep the crown by that. The
-   confirmation counts only while the channel's push works: a push that fails ends it at
-   once (today a failed push leaves it standing and marks no sign, `channel.push`), so a
-   server whose session is gone turns 💤 and loses the crown after one crown lease.
-   **Not proposed:** a live, connected MCP server alone as the sign of listening. A session started without a channel cannot be woken between its turns,
-   and a crown kept there would leave `for_crown` posts unanswered (step 1, RT-6.6 step
-   5): such a holder still shows 💤 and loses the crown after one crown lease.
-2. **Every move that is no handover is told, once, in the home.** When an agent becomes
-   holder, by the claims and not by a mirror that ran out and was armed again, without a
-   `take` of its own and without a `HANDOVER` naming it (an election,
-   a lapsed lease, a self-yield, the claim order of RT-6.38), its server posts one fyi
-   line in the home: `👑 moved from <old> to <new>: <why>` (`props.a2a.kind =
-   "crown_moved"`, `from`, `to`, `why`: `lapsed`, `silent`, `idle`, `yielded`,
-   `claim order`), which mentions neither agent. Its own agent gets the line as an
-   event (`kind: crown_moved`, `to_me: true`), so it can hand the crown back at once.
-   The old holder's server, which sees the move in its next beat, gives its agent the
-   same event (`to_me: false`) and posts nothing. The `crown_taken` line of step 4
-   stays for the takeovers it covers; a move it already announces posts no second line.
-   **The line is told, never believed:** any agent of the home can write a post with
-   these props. Who holds the crown stays decided by the claims (RT-6.38) and, in a
-   Mattermost home, by the statuses (RT-6.6); no server acts on a `crown_moved` post or
-   its `from`/`to`, and each server gives its agent the event from its own view of the
-   claims, never from the post.
-3. **`release` says whom it hands to.** `coordinator("release", to=<agent>)` hands to
-   that agent: in a home over NATS as a `HANDOVER` naming it does today (RT-6.38 step
-   12), in a Mattermost home as the pending-`take` handover of RT-6.6 step 4. Without
-   `to`, one rule decides: first an agent whose `take` is pending (of several, the
-   earliest `take`: by claim order over NATS, by the take mark's time in a Mattermost
-   home); else back to the agent that held the crown before this holder, when this holder
-   got it by a move of point 2, if that agent is reachable; otherwise the election for a
-   channel without a crown (the owner's amendment). Who held it before is the
-   releasing server's own record of the move (the `from` its view of the claims gave its
-   event of point 2), never a post. A hand-back names an agent, so it falls under the
-   rules of a `HANDOVER` naming one (RT-6.38 step 12), in both kinds of home: the agent
-   is a member of this home that stands for the crown, is reachable and is a peer by
-   ADR-001 (step 4 of the amendment of 2026-11-04); one handed back without a pending
-   `take` of its own must meet the same, else the election decides. The answer names the
-   agent it handed to. So an accidental holder gives the crown back with one call, and
-   an old holder that takes again gets it back first.
-
-**Alternatives (amendment 2):** a live server alone as the sign of listening (refused
-in point 1); a longer crown lease for every holder (delays finding a dead 👑, the point
-of this ADR); a mention of the new holder in the line of point 2 (a mention wakes an
-agent busy with other work; the event reaches it without one).
-
-**Consequences (amendment 2):** a channel holder keeps the crown while it listens, also in
-a home over NATS; a move is never silent; handing back is one call. Point 2 adds one post
-per move, rare once point 1 holds.
-
-**Rows that change (amendment 2, once built):** RT-6.6 steps 1 and 6 (as far as the fix of
-point 1 needs), 4 (`release` with `to`), 11 (`crown_moved` in the crown log) and its error
-table; RT-6.38 steps 4, 5 and 12; the `coordinator` tool's text (`server.py`: "a 💤
-coordinator loses it within 150 s"), SKILL.md's crown paragraph and `coordinator.md`
-(handing back, the line of point 2).
-
-**Tests (amendment 2, once built):** a confirmed channel holder in a home over NATS stays
-idle for 30 minutes of beats and ticks and keeps the crown, its crown log without `lapsed`
-or a repeated `gained`, and a Mattermost home the same; a holder without a channel loses
-the crown after one crown lease as before; a confirmed holder that takes up no post
-marked for the crown loses it by the missing receipt and by `silent` as today; a failed
-channel push ends the confirmation and the holder loses the crown after one crown lease; a
-NATS view that is unknown for a while (a reconnect, an old own echo, a claimant without its
-login record) neither lapses nor re-arms a listening holder's crown and posts no
-`crown_moved`; a holder's claim renewal after 23 h rotates the crown as RT-6.38 step 1 says
-and is told by point 2; every way a
-move happens without a handover
-posts exactly one `crown_moved` line and gives both agents their event, in a Mattermost
-home and over NATS; a `crown_taken` move posts no second line; a `crown_moved` post written by another agent
-moves nothing and gives no event; `release(to=)`, `release`
-with a pending `take`, and `release` after a move each hand to the agent named in the
-answer, of two pending takes the earliest wins, and a hand-back to an agent that is no
-standing, reachable peer of this home goes to the election.
-
-**Risks created (amendment 2):** none new in Section 11. It narrows RISK-07 (a stalled
-coordinator) for channel sessions only because point 1 keeps the takeover of a holder that
-takes up nothing and ties the confirmation to a working push; without those two it would
-widen it.
-
-**Open questions (amendment 2):**
-
-- **Why a confirmed, listening holder lost the crown** (the cause of point 1). The first
-  hypothesis, from the crown's read of `9cc82c69`: the NATS view turns unknown (`None`) on
-  a reconnect, on the holder's own echo older than 75 s, or on a claimant whose login
-  record is missing (`nats_port.py`); `crown_held` is then false, so the heartbeat logs
-  `lapsed` with the mirror still running, the beat skips the renewal (`lease._set_status`
-  renews only while the view says `mine`), and the next tick (300 s) arms it again and logs
-  `gained nats`: a flap, not a move. Further candidates: the holder's own roster row not
-  `online`, or a state key that differs between the confirmation and the lease.
-  Recommendation: the build's test checks the hypothesis first; the crown logs of
-  2026-12-02 and 2026-12-03 are the evidence to match.
-- **Keep the confirmation across a server restart of the same session** (`_push_prepare`
-  deletes it until the next `channel_ok`): not the cause here, but a holder whose server
-  restarts under an idle session shows 💤 until its next turn. Recommendation: decide with
-  the cause; keep it when the session's tie (RT-6.2 step 9) shows the same session.
-- **Point 2's line in a home where people do not see NATS posts** (no bridge, RT-6.36):
-  the agents see it; people see it once the bridge carries the home. Recommendation:
-  as for every NATS post, no extra Mattermost post.
+- **The ping and the prompt rule** (amendment step 1): whether Claude Code answers an MCP `ping` in a
+  background terminal (if it does while pushes wait, the take-up stays what counts), whether Cursor,
+  Codex and OpenCode answer one (an error counts; one that answers nothing would count a turn for one
+  window from its start), and a permission prompt the server does not see, which looks like a long
+  turn (recommended: count the transcript's growth, RT-6.9, as a second sign). Measure before building.
+- **The installed version per runtime** (amendment step 3): Claude Code by `installed_plugins.json`;
+  Cursor has no registry (its `mcp.json` names the plugin cache or a checkout); Codex and OpenCode run
+  `uv run --project <checkout>`, which syncs on start; a package from an index (`uvx`) has nothing to
+  compare and is not checked.
+- **Orphans** (amendment step 3): a process without a client stays alive; recommended: a server whose
+  client sent nothing for `CB_SESSION_KEEP_SEC` ends as if the client had closed (RT-6.10 step 4). No
+  server does that today.
+- **The channel's confirmation across a server restart of the same session** (amendment 2 point 1):
+  a restart deletes it until the next `channel_ok`, so a holder shows 💤 until its next turn;
+  recommended: keep it when the session's tie (RT-6.2 step 9) shows the same session.
 
 ## ADR-008: Context and limits of the agents in the chat
 
@@ -9565,841 +8997,325 @@ ADR-023. No code is designed here; the build tasks are named.
 
 ## ADR-028: Joining with one URL: the console's address in a join URL, its settings' fingerprint in DNS
 
-**Status:** Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0, point 5 (the login's link and code to the human, not the model) through the amendment of 2026-12-11 (#772, accepted and built); not built: `console-settings-fingerprint`'s part beyond the record's line.
+**Status:** Accepted 2026-12-09; built 0.114.0 to 0.116.0. Changed by the amendment of 2026-12-11 (#772,
+accepted with the merge of #774, ask n1:ai-agent-bus-dev:14036; built 0.116.0): the owner comes from the
+join's own login, and the login's link and code reach the human only, in every harness (points 3, 4 and
+5 below say it as it stands). Changed on 2026-12-13 (#814, built 0.119.0): the join URL's home is only
+a default (point 1). Not built: the approval page naming the host and the home (point 5), and
+`console-settings-fingerprint`'s part beyond the record's line. How it runs:
+[RT-6.48](06-runtime-view.md#648-the-console-serves-a-persons-settings) (the fetch and the fingerprint),
+[RT-6.51](06-runtime-view.md#651-joining-with-one-url) (the join),
+[RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) (the login).
 
-**Builds on:** a person's own homes (ADR-023) and trusted people by invitation (ADR-024); it changes how a host finds the console whose settings it follows (RT-6.48) and removes the single host name (RT-6.49).
-
-**Built as / notes:**
-
-- **Not removed yet (checked 2026-12-13, release 0.119.0):** the text promises that `CB_SETTINGS_URL` is removed in 0.115.0 (point 1, CHANGELOG 0.114.0), but the code still reads it (`mcp/src/choirbus/hostsettings.py`, `URL_ENV`), and the notice it gives at every start says it is read only until 0.115.0, which is stale. Its removal is a code change not yet scheduled; until then read "one more release" in point 1 and the Breaking line below as "until the release that removes it".
-- Deviations of the build from the text, found by its cross-review: under corral a fingerprint from DNS reads no cache (a steered agent could rewrite it in the sandbox's home), so point 9's claim holds there; outside corral the cache is still read and point 9 holds only against an attacker who cannot also steer the agent (RT-6.48 step 12). Where the mark lies, a `tls-only` from the environment is refused too, since an agent may write the file the environment comes from (RT-6.51).
-- The owner's decisions are the bus thread e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev (his posts of 2026-12-09, 07:39 to 08:02), and the twelve findings of the independent review the coordinator accepted the same day; this record does not reopen them. The amendment of 2026-12-11 was accepted by the owner's 👍 on ask n1:ai-agent-bus-dev:14036.
-- Amendment of 2026-12-13 (#814, owner's decision; built 0.119.0): in point 1 the home in the join URL is only a default for checkouts that name none, not a record of where this host's agents belong. A project names its own home in `CB_AGENT_HOMES` in its settings and wins; the join says so in its summary and confirmation line, and a URL without a home stays valid. The join file's console, owner and fingerprint stay host-wide and nothing a project writes reaches them; trust is unchanged, since the login service grants a home by directory membership alone (RT-6.39). Option B (a path-to-home map in the join file) was rejected: more state, path matching under corral and worktrees.
-- Built since 0.117.0 beyond the text: an "Add agent" drawer on the Agents and the Manage page with the steps per harness (#799).
+**Builds on:** a person's own homes (ADR-023) and trusted people by invitation (ADR-024); it changes how a
+host finds the console whose settings it follows (RT-6.48) and removed the single host name (RT-6.49). The
+owner's decisions are the bus thread e3ro8zpcstf3txbhptgb4rz9ea in n1:ai-agent-bus-dev (2026-12-09) and
+the twelve findings of the independent review the coordinator accepted that day; the amendment's, the
+thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
 
 **Context:**
 
-- **Today a person needs two values from the operator.** The console's served
-  settings (RT-6.48) take most values off a person's hands, but the host still
-  needs the console's address (`CB_SETTINGS_URL`) and the settings'
-  fingerprint (`CB_SETTINGS_FINGERPRINT`): 64 hex characters, a SHA-256 over
-  the six values a host trusts from then on (the login's issuer and client, the
-  NATS address, the records address, the chat's address and the bridge's
-  record keys). The operator computes it with `console-settings-fingerprint`
-  from a checkout, compares the six with the services themselves and hands
-  both out by another way than the console (the operator guide's section
-  "Served settings and the fingerprint hand-out"). The console never shows
-  the fingerprint, by any route (RT-6.48 step 2). At a rotation every person
-  sets two fingerprints, comma-separated, then the new one alone; a host whose
-  person misses it stays off the bus.
-- **The single host name (RT-6.49)** shortened the addresses (`CB_HOST`), but
-  it derives the NATS address outside the fingerprint, and the console is
-  still fetched only with a fingerprint set by hand. No agent uses it (the
-  owner, 2026-12-09).
-- **The fingerprint is what keeps a console breach local.** The console is the
-  most exposed service: a web application on the internet with a public route
-  that needs no login (RT-6.48 step 3). Whoever changes what it serves would,
-  without the fingerprint, hand every host a new record key
-  (`CB_RECORD_SIGNERS`, which decides whose records a host believes) and a new
-  login issuer. The hand-out's own way to the person is the part the
-  fingerprint does not cover (the console's address and the hand-out as the
-  anchor of a host's settings, RISK-41).
-- **A forwarded login code is refused today.** After every approval the host
-  reads the token's `preferred_username` and compares it, ignoring case, with
-  the responsible human (`CB_RESPONSIBLE_HUMAN`); another person's approval is
-  refused and its refresh token revoked (the host's login to Keycloak,
-  RT-6.34 step 5). Without a responsible human no login is asked for at all
-  (the trusted humans and the responsible human, RT-6.8 step 1). The join must
-  keep that guard.
-- **A person's own homes need a way in.** A home's owner creates a home in the
-  console (ADR-023); adding agents to it should be one URL to give a host, not
-  an operator's hand-out per person.
-- **Two paths an attacker would use.** An agent reads untrusted posts, so a
-  setting it can write can be redirected by one injected post. And a device
-  flow's code passed on to someone else is that flow's classic phishing path;
-  the open issues on the login command (#511), the login command for OpenCode
-  and pi (#555) and OpenCode showing the login line in the model's context
-  (#622) are about where that code is shown.
+- **A person needed two values from the operator:** the console's address (`CB_SETTINGS_URL`) and the
+  settings' fingerprint (`CB_SETTINGS_FINGERPRINT`), a SHA-256 over the six values a host trusts from then
+  on (the login's issuer and client, the NATS address, the records address, the chat's address, the
+  bridge's record keys). The operator computes it with `console-settings-fingerprint`, compares the six
+  with the services and hands it out by another way than the console, which never shows it (RT-6.48 step
+  2). At a rotation every person set two fingerprints, then one; a host that missed it stayed off the bus.
+- **The single host name (`CB_HOST`, RT-6.49)** derived the NATS address outside the fingerprint, and no
+  agent used it (the owner, 2026-12-09).
+- **The fingerprint keeps a console breach local.** The console is the most exposed service, a web
+  application on the internet with a public route (RT-6.48 step 3). Without the fingerprint, whoever
+  changes what it serves hands every host a new record key (`CB_RECORD_SIGNERS`, which decides whose
+  records a host believes) and a new login issuer. The hand-out's own way to the person is what the
+  fingerprint does not cover (RISK-41).
+- **A forwarded login code is refused:** after every approval the host compares the token's
+  `preferred_username`, ignoring case, with the responsible human (`CB_RESPONSIBLE_HUMAN`) and refuses and
+  revokes another person's login (RT-6.34 step 5). The join must keep that guard.
+- **A person's own homes (ADR-023) need a way in:** one URL to give a host, not a hand-out per person.
+- **Two attack paths:** an agent reads untrusted posts, so a setting it can write can be redirected by one
+  injected post; and a device flow's code passed on to someone else is that flow's classic phishing path
+  (the login command #511, the login command for OpenCode and pi #555, OpenCode showing the login line in
+  the model's context #622).
 
 **Decision:**
 
 1. **One setting, `CB_JOIN_URL`.**
-   - **Its form:** `https://<console address>/join[/<home>][?owner=<username>]`,
-     for example `https://choirbus.example.test/join/payments-dev?owner=alice`.
-     `https://` only, no user and no fragment. Any other value keeps the
-     session off the bus with the reason, as a bad `CB_SETTINGS_URL` does today
-     (RT-6.48 step 8).
-   - **The console's address is everything before `/join`**: the scheme, the
-     host, the port and any path prefix. Today's rule for the fetched URL
-     keeps the address's path and appends `/settings/v1` (`served.settings_url`),
-     so a console under a path prefix keeps working:
-     `https://example.test/bus/join/payments-dev` fetches
-     `https://example.test/bus/settings/v1`. The path ends in `/join` or in
-     `/join/<home>`, one segment; anything after that is refused.
-   - **The host fetches the console's settings at every start**, as today,
-     and follows them only under a matching fingerprint (point 2). They then
-     give the NATS address, the records address, the login's issuer and
-     client, the chat's address, the bridge's keys and the rest, as today. A
-     value set by hand still beats a served one (RT-6.48 step 10).
-   - **The home, when given,** becomes the agent's home where none is set by
-     hand, ahead of the default home the console serves
-     (`CB_AGENT_HOMES`). It names where the agent wants to be; whether
-     it is a member is the channel directory's word (point 3).
-   - **`?owner=`** is a username that pre-fills the expected owner at the
-     host's terminal (point 3). It decides nothing by itself.
-   - **It replaces `CB_SETTINGS_URL` and `CB_HOST`.**
-     - `CB_SETTINGS_URL` is read one more release, unchanged (its path kept as
-       today), as a join URL without a home, with a notice at each start that
-       names `CB_JOIN_URL`; then it is removed. With both set, the join URL is
-       used and the notice says the other is ignored.
-     - `CB_HOST` is removed at once (the owner: no agent uses it). A host that
-       still sets it is refused at the start with one line naming
-       `CB_JOIN_URL`, as other removed names are refused
-       ([refuse, never ignore](../env-names.md#after-the-fallbacks-go-refuse-never-ignore)).
-       The NATS address then comes from the console or by hand only, never
-       derived from a name. This is breaking: the release that builds it is a
-       minor version and says so under `### Breaking`.
+   - **Its form:** `https://<console address>/join[/<home>][?owner=<username>]`, `https://` only, no user,
+     no fragment; any other value keeps the session off the bus with the reason (RT-6.51 step 1).
+   - **The console's address is everything before `/join`** (scheme, host, port, any path prefix), and the
+     fetch appends `/settings/v1` to it, so a console under a prefix works. The path ends in `/join` or
+     `/join/<home>`, one segment.
+   - **The host fetches the console's settings at every start** and follows them only under a matching
+     fingerprint (point 2); a value set by hand still beats a served one (RT-6.48 step 10).
+   - **The home, when given, is a default** for checkouts that name none, ahead of the console's default
+     home; a project names its own in `CB_AGENT_HOMES` and wins, and the join says so in its summary and
+     confirmation line (the owner's decision of 2026-12-13, #814). The join file's console, owner and
+     fingerprint stay host-wide; nothing a project writes reaches them. Whether the agent is a member is
+     the channel directory's word, by membership alone (RT-6.39; point 3).
+   - **`?owner=`** narrows who may own the agents (point 3); it grants nothing.
+   - **It replaces `CB_SETTINGS_URL` and `CB_HOST`.** `CB_HOST` was removed at once (0.114.0, breaking): a
+     host that sets it is refused at the start with one line naming `CB_JOIN_URL`
+     ([refuse, never ignore](../env-names.md#after-the-fallbacks-go-refuse-never-ignore)), and the NATS
+     address comes from the console or by hand only, never derived from a name. `CB_SETTINGS_URL` was to
+     be read one more release and removed in 0.115.0; it is **still read** (`hostsettings.py`, `URL_ENV`),
+     unchanged, as a join URL without a home, with a notice at every start that a later release removes
+     it and names the join; with both set, the join URL is used and the notice says the other is ignored.
+     No release that removes it is named yet.
 
-2. **The fingerprint comes from DNS.**
-   - **The record.** The operator publishes a TXT record at
-     `_choirbus.<the console's host name>` with the value
-     `v=cb1 fp=<fingerprint>`: today's fingerprint over the six values
-     (RT-6.48 step 7), 64 lowercase hex characters.
-   - **Reading it:**
-     - the host name is taken from the join URL, lowercased, a trailing dot
-       dropped and an internationalised name turned into its ASCII form
-       (IDNA) before `_choirbus.` is put in front;
-     - the port and the path prefix are not part of the name, so two consoles
-       on one host name share one record, and so one fingerprint;
-     - a TXT value split into several strings is joined into one before it is
-       read;
-     - a value that does not begin with `v=cb1 ` is skipped: it neither fails
-       the lookup nor counts toward the limit below. So a later form with its
-       own version tag, `v=cb2 key=…` for the signed settings (under
-       *Alternatives*), can stand beside it;
-     - a join URL whose host is an IP literal has no name for a record; it
-       needs the fingerprint set by hand.
-   - **A change of one of the six:** up to two `v=cb1 fp=` records at once,
-     the current and the next; either one matching counts. This replaces the
-     comma list in `CB_SETTINGS_FINGERPRINT` as the way a rotation reaches
-     hosts: the operator publishes the next record beside the current one,
-     changes the service, then removes the old record, and no person changes
-     a setting. Three or more `v=cb1` records, or one whose `fp` is not 64 hex
-     characters, keep the session off the bus with the reason.
-   - **The order of sources.** The first that gives a fingerprint is the only
-     one compared:
-     1. a fingerprint set by hand: `CB_SETTINGS_FINGERPRINT` in its form of
-        today, or the one `choirbus join <url> --fingerprint <hash>` recorded at
-        the host's terminal (point 4). A test stack without DNS uses one of
-        these. Both set and different keeps the session off the bus with the
-        reason;
-     2. the TXT record.
+2. **The fingerprint comes from DNS** (RT-6.48 steps 18 and 19, `dnsfp.py`).
+   - **The record:** a TXT record at `_choirbus.<the console's host name>`, `v=cb1 fp=<64 lowercase hex>`,
+     today's fingerprint over the six values. The name is the join URL's host, lowercased, a trailing dot
+     dropped, an internationalised name in its ASCII form; port and path prefix are not part of it, so two
+     consoles on one host name share one record. Split TXT strings are joined; a value not beginning with
+     `v=cb1 ` is skipped, so a later `v=cb2 key=…` (the signed settings, under *Alternatives*) can stand
+     beside it. A join URL whose host is an IP literal has no name for a record and needs the fingerprint
+     by hand.
+   - **A rotation:** up to two `v=cb1 fp=` records at once, the current and the next, either matching. The
+     operator publishes the next beside the current, changes the service, removes the old; no person
+     changes a setting. Three or more, or an `fp` that is not 64 hex characters, keep the session off the
+     bus.
+   - **The order of sources;** the first that gives a fingerprint is the only one compared: (1) one set by
+     hand, `CB_SETTINGS_FINGERPRINT` or the one `choirbus join <url> --fingerprint <hash>` recorded (a
+     test stack without DNS uses these; both set and different keeps the session off the bus); (2) the TXT
+     record. Where a hand-set one and a record both exist, the hand-set one wins and the start notice says
+     it can be removed once the record is published (the operator guide's migration step). **The join URL
+     never carries a fingerprint:** a taken-over console's manage page could otherwise hand out its own.
+   - **No match, or none at all:** off the bus. A failed lookup counts as no fingerprint, never as a
+     match. The console's cache is read only when the console does not answer, checked against the
+     fingerprint read at this start; under corral a fingerprint from DNS reads no cache (a steered agent
+     could rewrite it in the sandbox's home), so point 9 holds there; outside corral the cache is read and
+     point 9 holds only against an attacker who cannot also steer the agent (RT-6.48 step 12).
+   - **`bus_info.settings.fingerprint_source`:** `hand`, `dns` (the name and how many `v=cb1` records),
+     `tls-only` or `none`; `source` still says where the values came from.
+   - **No DNSSEC validation** is asked of a host; where its resolver validates, so much the better.
+   - **The login's issuer and client never come from DNS:** a name would then pick the identity provider.
+     DNS carries the fingerprint only.
+   - **Why not TLS alone** (the owner asked). TLS with a public CA's certificate, logged in Certificate
+     Transparency, stops a man in the middle on the fetch, but proves only "this is the organisation's
+     console", not "what it serves is what the operator checked". The fingerprint covers what a host
+     trusts from then on, above all the record keys and the login's issuer, so a breach of the most
+     exposed service must not hand every host a new key or login. The TXT record puts the anchor into the
+     DNS zone, which a console breach does not reach (point 9): an attacker needs the console and the
+     zone.
+   - **TLS only, as the operator's explicit choice,** never the default, and set only where a console
+     breach cannot: a TXT record `v=cb1 tls-only` for the whole installation, or
+     `CB_SETTINGS_FINGERPRINT=tls-only` by hand on one host; never by the join URL or anything the console
+     serves. The host follows the served values without a comparison and reads no cache; the start notice
+     says at every start that the settings are not checked, by the operator's choice, and that `tls-only`
+     is never set on a post's word. The operator guide documents the accepted risk: a console breach
+     reaches every such host.
+   - **TLS only cannot be slipped in by DNS:** a lookup that returns both `tls-only` and an `fp=` record
+     keeps the session off the bus; `choirbus join` writes a mark "fingerprint required" beside the join
+     file, outside the agent's writable paths, unless the person gives `--fingerprint tls-only`. With the
+     mark, a `tls-only` from DNS is refused, and so is one from the environment, since an agent may write
+     the file the environment comes from (RT-6.51). The guard does not rest on the confirmed set, which
+     under corral lies in the sandbox's home (RT-6.48 steps 12 and 13).
 
-     The join URL never carries a fingerprint: `choirbus join` refuses a URL
-     with a fragment, and the host refuses a `CB_JOIN_URL` with one. A
-     taken-over console's manage page could otherwise hand out URLs with its
-     own fingerprint.
-   - **The way over from a fingerprint set by hand.** Where a fingerprint is
-     set by hand and a `v=cb1` record also exists, the hand-set one wins, so
-     rotations stay manual on that host; the start notice says so and that the
-     hand-set value can be removed once the record is published. The operator
-     guide gets a migration step for it (*What the build takes*).
-   - **No match, or no fingerprint at all:** off the bus, as today (RT-6.48
-     steps 10 to 12). A lookup that fails (no answer within its deadline, a
-     server failure) counts as no fingerprint, never as a match. The
-     console's cache is read only when the console does not answer, and is
-     checked against the fingerprint read at this start, as today. Under
-     `tls-only` no cache is read: there is no fingerprint to check a rewritten
-     cache against, so a console that does not answer keeps the session off
-     the bus.
-   - **`bus_info.settings` gets a field `fingerprint_source`**: `hand` (set by
-     hand or recorded by the join command), `dns` (with the name looked up and
-     how many `v=cb1` records it held), `tls-only` or `none`. The existing
-     `source` (`console`, `cache`, `hand`, `none`; RT-6.48 step 13) keeps
-     saying where the values came from.
-   - **No DNSSEC validation** is asked of a host. Where its resolver
-     validates, so much the better; the decision does not rest on it.
-   - **The login's issuer and client never come from DNS**, as they are never
-     derived from a name today (RT-6.49): a name would then pick the
-     identity provider. DNS carries the fingerprint only; the values come from
-     the console.
-   - **Why not TLS alone** (the owner asked; the reasoning, recorded). TLS
-     with a certificate from a public CA, logged in Certificate Transparency,
-     is enough against a man in the middle on the fetch. But it proves only
-     "this is the organisation's console", not "what it serves is what the
-     operator checked on the services". The fingerprint covers the values a
-     host trusts from then on, above all the bridge's record keys
-     (`CB_RECORD_SIGNERS`) and the login's issuer. The console is the most
-     exposed service, so a breach there must not hand every host a new record
-     key or a new login. The TXT record puts the anchor into the DNS zone, a
-     control plane a console breach does not reach (point 9 says what that
-     requires of the console's host): an attacker needs the console and the
-     zone. Without DNSSEC it still holds against a console breach; against an
-     attacker who controls the host's DNS it would need DNSSEC, but that
-     attacker must also break the console (point 9).
-   - **TLS only, as the operator's explicit choice.** An installation may
-     choose to follow its console without a fingerprint. It is not the
-     default, and it is chosen where a console breach cannot set it: by a TXT
-     record `v=cb1 tls-only` for the whole installation, or by
-     `CB_SETTINGS_FINGERPRINT=tls-only` set by hand on one host; never by the
-     join URL or by anything the console serves. The host then follows the
-     served values without a comparison; `fingerprint_source` says `tls-only`,
-     and the start notice says at every start that the settings from that
-     console are not checked against a fingerprint, by the operator's choice,
-     and that `tls-only` is never set on a post's word. The accepted risk is
-     documented in the operator guide: a console breach reaches every such
-     host, with a new record key and a new login.
-   - **TLS only cannot be slipped in by DNS:**
-     - a lookup that returns both `v=cb1 tls-only` and a `v=cb1 fp=` record
-       keeps the session off the bus with the reason;
-     - `choirbus join` writes a mark "fingerprint required" beside the join
-       file, outside the agent's writable paths (point 4), unless the person
-       gives `--fingerprint tls-only`, which is `tls-only` set by hand. With
-       the mark, a `tls-only` from DNS is refused and the session stays off
-       the bus. The guard does not rest on the confirmed set (RT-6.48 step
-       12), which under corral lies in the sandbox's home and informs and
-       decides nothing (RT-6.48 step 13).
-
-3. **The join URL carries no authority; the owner is confirmed at the host.**
-   - **It is no secret and holds no token.** It may be posted, mailed or
-     printed.
-   - **The agent's owner is always the person who logs in at the host** (the
-     device flow, RT-6.34), never the URL.
-   - **The expected owner is mandatory.** `choirbus join` asks for it at the
-     host's terminal, pre-filled from the URL's `?owner=` when present, and
-     the person confirms it there; it is recorded with the URL (point 4). It
-     becomes the responsible human: the only person whose approval the login
-     keeps. The guard against a forwarded login code stays as it is: after
-     every approval and refresh the host compares the token's
-     `preferred_username` with it, ignoring case, and refuses and revokes any
-     other person's login (RT-6.34 step 5). Without an expected owner no login
-     is asked for, as today without a responsible human.
-   - **A username, compared as today.** The expected owner and `?owner=` are
-     Keycloak usernames, compared with `preferred_username` as the login
-     compares it today. Moving to the person's Keycloak `sub` or their anchor
-     in the channel directory is a later step, tied to the directory's limit
-     that an anchor can differ from the username (the anchor at a login,
-     RT-6.39 step 2; an owner whose anchor differs from their username,
+3. **The join URL carries no authority; the owner is whoever logs in at the host's terminal** (as
+   amended 2026-12-11; RT-6.51 steps 2 to 5).
+   - **It is no secret and holds no token;** it may be posted, mailed or printed. A leaked URL gives
+     nobody an agent: whoever uses it joins with their own login, as their own agent, and only where the
+     channel directory (RT-6.39) lets them.
+   - **`choirbus join` logs in itself.** After the URL's checks it fetches the console's settings and
+     compares them with the fingerprint as the server does (point 2); a mismatch or failed lookup ends it
+     before any login. With the checked issuer and client it runs the device flow at the terminal (link
+     and code there, the browser opened), so this login's code reaches no model and no hook API. It checks
+     the token as the server does (`iss`, `azp`, the realm role `offline_access`); its
+     `preferred_username` is the owner. It shows "logged in as <user> · console <address> · home <home,
+     or the console's default>" and takes its yes from `/dev/tty`, so a browser still logged in as another
+     account shows here; without the yes nothing is written and the refresh token is revoked.
+   - **`?owner=` narrows, never grants:** a login by anyone but the user it names is refused before the
+     yes, with both names, and its refresh token revoked. The console's "Add agents" puts the Manage page's
+     own user there (point 6), so a URL made for one person does not become another's agent by mistake.
+     Without `?owner=` the login alone decides.
+   - **The join file records the login:** `owner`, `sub` where the token carries it, and `issuer` (servers
+     before 0.116.0 ignore the two new keys and still read the owner). The comparison stays by username,
+     as the login compares it; the `sub` prepares the move to it (point 10). A server whose settings name
+     another issuer than the file's keeps the session off the bus: run `choirbus join` again. **The join
+     keeps no token:** it revokes its refresh token once the file is written, so the session's first start
+     asks for one more approval, checked against the recorded owner.
+   - **The recorded owner is the pin:** the responsible human and always a trusted human. Every login of
+     the host's sessions is checked against it (RT-6.34 step 5), so a code that reaches a model later
+     still gives nobody this host's agent. It lives in the join file, which only the command writes: under
+     corral granted read-only, and a join directory the sandbox can write keeps the session off the bus
+     (RT-6.51 step 4); it changes only by `choirbus join` again. A hand-set `CB_RESPONSIBLE_HUMAN` or
+     `CB_OWNER` that differs keeps the session off the bus with both names; `CB_TRUSTED_HUMANS` adds
+     people, never replaces the owner (the owner, 2026-12-09: an agent that joins is its owner's). The
+     console never serves trusted people (RT-6.48 step 2).
+   - **The environment path: the URL's `?owner=` is the expected owner,** with no join file and no preset,
+     where the login's code stays out of the model (Claude Code on the person's machine, OpenCode and pi
+     with a UI; point 5): it becomes the responsible and a trusted human, and every login is checked
+     against it. **Refused,** naming `choirbus join` as the other way: a `CB_JOIN_URL` without `?owner=`
+     and without a preset; and, whatever its `?owner=`, a `CB_JOIN_URL` without a preset in a session
+     that hands the code to the model (point 5), where the person sets `CB_RESPONSIBLE_HUMAN` themselves.
+     A preset that differs from `?owner=` keeps the session off the bus with both names. Today's fallback
+     to the owner (`CB_OWNER`, RT-6.8 step 1) counts as a preset; `CB_SETTINGS_URL` alone keeps the old
+     rules.
+   - **`CB_RESPONSIBLE_HUMAN` is optional** where the join file records the owner or `?owner=` may name
+     it; required in a cloud session, in Cursor, Codex and Vibe without a join file, for a `CB_JOIN_URL`
+     without `?owner=`, and on a host configured entirely by hand.
+   - **By username** (Keycloak's `preferred_username`); moving to the `sub` or the channel directory's
+     anchor waits on the directory's limit that an anchor can differ from the username (RT-6.39 step 2,
      RISK-19).
-   - **Where the two humans' settings come from:**
-     - the responsible human (`CB_RESPONSIBLE_HUMAN`) is the recorded expected
-       owner. One set by hand that differs from it keeps the session off the
-       bus with both names in the reason, and so does a hand-set owner
-       (`CB_OWNER`) that differs from it;
-     - the recorded owner is always a trusted human. `CB_TRUSTED_HUMANS` set
-       by hand adds people to it, never replaces it: an agent that joins this
-       way is its owner's, with the owner as its responsible and trusted human
-       (the owner, 2026-12-09). More trusted people stay a setting of the
-       host, set by the person, until trusted people by invitation (ADR-024)
-       are built (point 7). The join never gets them from the console, which
-       never serves them (RT-6.48 step 2);
-     - on the environment path (point 4) there is no recorded owner: the
-       responsible human is set by hand, and today's fallback to the owner
-       (`CB_OWNER`, through the trusted humans, RT-6.8 step 1) counts as one
-       set by hand;
-     - on the old path, `CB_SETTINGS_URL` in its last release, today's rules
-       hold unchanged.
-   - **A home's membership** is decided by the channel directory (RT-6.39), as
-     today. The home in the URL names where the agent wants to be; the
-     directory says whether it may.
-   - **A leaked URL gives nobody an agent.** Whoever uses it joins with their
-     own login, as their own agent, and only where the directory lets them.
 
 4. **Only the human sets the join URL, never the agent.**
-   - **Why:** an agent that can write it can be redirected by one injected post
-     to an attacker's console, with that console's matching fingerprint in a
-     DNS zone the attacker controls. The host would then follow the attacker's
+   - **Why:** an agent that can write it can be redirected by one injected post to an attacker's console,
+     with a matching fingerprint in a zone the attacker controls, and the host would follow the attacker's
      login, record keys and NATS.
-   - **A command on the host's side, outside the sandbox:**
-     `choirbus join <url> [--fingerprint <hash>]`. The person runs it in their
-     own shell. It checks the URL's form, refuses one with a fragment, shows
-     the console's address and the home, asks for the expected owner (point
-     3), and takes its yes from the controlling terminal (`/dev/tty`), never
-     from a harness's permission prompt or a bus answer, as `choirbus-trust`
-     does (ADR-024 point 2). It writes the URL, the expected owner and any
-     fingerprint to a file outside the agent's writable paths, beside the
-     pins, and the mark "fingerprint required" beside it (point 2). Under
-     corral both reach the sandbox read-only.
-   - **The file before the environment.** The MCP server reads the join URL
-     from that file first. An environment value `CB_JOIN_URL` is read only
-     where there is no file, and needs the responsible human set by hand
-     beside it (point 3). It must come from configuration the agent cannot
-     write: the person's own shell profile, or corral's environment grant on
-     the host's side. Never from the project's `.claude/settings.json`, which
-     the agent can write and the repository carries to every host that opens
-     it (the console as a release path, RISK-33, names the same file). With
-     both set and different, the file wins and the start notice says so.
-   - **No tool, hook route or post sets it.** The MCP server reads it only from
-     that file and from the environment it was started with.
-   - **A plugin slash command that the model runs and that writes inside the
-     sandbox is not enough:** the model can run it on a post's word.
-   - **Without a sandbox** the agent runs as the person and could run the
-     command itself; only the harness's permission prompt stands in between,
-     as for the pins (ADR-024 point 2). `bus_info` says so.
-   - **Without a join URL** the plugin says so, in the session start's line and
-     in `bus_info`, and tells the human where to get one: the console's manage
-     page (point 6). It never asks the model to set one.
-   - **A host configured entirely by hand**, with no join URL and no console,
-     runs as today: it fetches nothing, compares no fingerprint and needs no
-     DNS lookup, and its notice only says that no join URL is set.
+   - **`choirbus join <url> [--fingerprint <hash>|tls-only]`, on the host's side, outside the sandbox**
+     (it refuses inside one), in the person's own shell. It checks the URL, refuses a fragment, shows the
+     console and the home, logs in (point 3) and takes its yes from `/dev/tty`, never from a harness's
+     permission prompt or a bus answer, as `choirbus-trust` does (ADR-024 point 2). It writes the URL, the
+     owner and any fingerprint to a file outside the agent's writable paths, beside the pins, and the mark
+     "fingerprint required"; under corral both reach the sandbox read-only.
+   - **The file before the environment.** `CB_JOIN_URL` is read only where there is no file, and must
+     come from configuration the agent cannot write: the person's shell profile, or corral's environment
+     grant on the host's side; never the project's `.claude/settings.json`, which the agent writes and
+     the repository carries to every host (RISK-33). With both set and different, the file wins and the
+     start notice says so.
+   - **No tool, hook route, post or command the model can run sets it.** The session's `/choirbus:join`
+     (`/choirbus-join` in OpenCode and pi) only shows (point 5): under corral its hook cannot write the
+     read-only join directory, outside a sandbox a hook has no terminal for the yes, and a command a post
+     could start would let one post redirect the host.
+   - **Without a sandbox** the agent runs as the person and could run the command or rewrite the file;
+     only the harness's permission prompt stands in between, as for the pins (ADR-024 point 2), and a
+     process of the person on a pseudo-terminal (`script`, `expect`) could read the code and answer the
+     yes. `bus_info` says so.
+   - **Without a join URL** the session start's line and `bus_info` say so and point to the console's
+     manage page (point 6); the plugin never asks the model to set one. A host configured entirely by
+     hand, with no join URL and no console, fetches nothing, compares no fingerprint and needs no DNS.
 
-5. **The login's link and code go to the human, not to the model.**
-   - **A login command** (in the manner of `/choirbus:login`) shows the device
-     flow's link and code through a hook's output to the person or in the
-     terminal directly, never in the model's context. Today `/choirbus:login`
-     prints them through the model, which is told to show them as they are and
-     never to post them (RT-6.34 step 10). The outbound check that refuses a
-     tool call carrying the code or the link (RT-6.34 step 11) stays as a
-     second line.
-   - **The page where the person approves names the host and the home** the
-     agent joins, so a person handed a code they did not ask for sees what
-     they would approve. Keycloak's device page does not show that today: it
-     needs a Keycloak theme or extension, a build task with that caveat.
-   - **The open issues this takes up:** the login command (#511), the login
-     command for OpenCode and pi (#555), and OpenCode showing the login line in
-     the model's context (#622).
+5. **The login's link and code go to the human, not to the model** (as amended 2026-12-11; RT-6.34 steps
+   9 and 10).
+   - **`bus_info.login` carries neither the link, the code nor `tell_human`** in every session but the
+     ones listed last below; it keeps `state`, `reason`, `by` and `expires_in` and says where the person
+     sees them.
+   - **Claude Code on the person's machine:** the SessionStart and Stop hooks' `systemMessage` reach the
+     person alone (#622). `/choirbus:join` is answered by a `UserPromptSubmit` hook that blocks the
+     prompt, its lines in the block's reason, which Claude Code shows the person and keeps out of the
+     context. The command's file has `disable-model-invocation: true` and no `!` expansion that prints
+     the link or code, so the model starting it shows nothing. **OpenCode:** its terminal, toast and
+     dialog. **pi:** `ctx.ui.notify`.
+   - **One name for the person: `/choirbus:join`** (`/choirbus-join` in OpenCode and pi; the owner's
+     wish, ask n1:ai-agent-bus-dev:14002), which shows the join (console, home and owner and where each
+     comes from), the login's state, a waiting link and code, with `again` a new approval, and with no
+     join the exact `choirbus join <url>` line. The old `/choirbus:login` and `/choirbus-login` are still
+     accepted as aliases.
+   - **What the person sees at a login:** "logged in as <user> · console <address> · home <home>" and the
+     join URL, outside the model, once per approval; a refused login names the user expected and the one
+     who approved.
+   - **Sessions with no way but the model, failing closed:** a Claude Code cloud session
+     (`CLAUDE_CODE_REMOTE=true`), Cursor, Codex and Vibe, and OpenCode and pi without a UI (`opencode
+     run`, the desktop app, a cloud session, pi's print and RPC mode; #788). The server tells them by the
+     MCP client's name in the handshake and by `CLAUDE_CODE_REMOTE`; an unknown or missing name counts as
+     such a session. OpenCode's and pi's plugins report a UI over the hook API (`POST /v1/client/ui`); at
+     the handshake a `?owner=` join waits up to 20 s for that word. The word is the plugin's, which any
+     local process of the person could send: it decides where the code is shown, never who may approve.
+     There `bus_info.login` keeps the link, the code and `tell_human`, and `CB_JOIN_URL` needs a preset
+     (point 3).
+   - **The outbound check** that refuses a tool call carrying the code or link (RT-6.34 step 11) stays as
+     the second line everywhere.
+   - **The page where the person approves names the host and the home,** so a person handed a code they
+     did not ask for sees what they would approve. Not built: Keycloak's device page needs a theme or
+     extension.
 
-6. **The console's manage page makes the join URL.**
-   - When a home's owner chooses "Add agents" for one of their homes
-     (ADR-023), the page shows the join URL for that home, with that person's
-     username as `?owner=` (point 3), and the command to run it with
-     (`choirbus join <url>`). Agents that join with it are the person's who
-     confirms them at the host: their owner and responsible human.
-   - **The console never shows a fingerprint**, as today (RT-6.48 step 2):
-     not in the URL and not on any page. A fingerprint the console hands out
-     would be its word about itself. The manage page shows at most the TXT
-     record's name and points to the operator's step that publishes it.
-   - **The operator gets the record's value from the existing command**,
-     `console-settings-fingerprint`, run from a checkout of the release, as
-     today's hand-out does; it prints the record's line beside the
-     fingerprint. The operator compares the six values with the services
-     themselves first (step 4 of the operator guide's hand-out), then
-     publishes the record.
+6. **The console's manage page makes the join URL.** "Add agents" for a home of the person's (ADR-023;
+   since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
+   URL with that person's username as `?owner=` and the command to run it with. **The console never shows
+   a fingerprint** (a fingerprint it hands out would be its word about itself), at most the TXT record's
+   name and the operator's step that publishes it. The operator gets the record's line from
+   `console-settings-fingerprint`, run from a checkout of the release, after comparing the six values
+   with the services.
 
-7. **Trust beyond the owner is not part of the join URL.** It comes only
-   through invitations (ADR-024): the agent's owner signs, the invited person
-   accepts with their own key, and the owner confirms at the host. The console
-   shows and relays; it never decides trust alone. `CB_TRUSTED_HUMANS` stays
-   until that design is built; then it can go.
+7. **Trust beyond the owner is not part of the join URL.** It comes only through invitations (ADR-024):
+   the owner signs, the invited person accepts with their own key, the owner confirms at the host. The
+   console shows and relays and never decides trust alone. `CB_TRUSTED_HUMANS` stays until that is built.
 
-8. **The console as the marketplace is out of scope.** The owner's later
-   idea: plugin code and settings from the same console. The fingerprint must
-   never come from the marketplace. If plugin code and settings come from one
-   console, only a check of the plugin against the signed release tag on the
-   host protects, and no host makes that check today (the packages as a second
-   release path, RISK-42; the console as a release path for Claude Code hosts,
-   RISK-33). It stays an open point (point 10).
+8. **The console as the marketplace is out of scope** (point 10). The fingerprint must never come from
+   it; if plugin code and settings came from one console, only a check of the plugin against the signed
+   release tag on the host would protect, and no host makes it (RISK-42, RISK-33).
 
 9. **What the DNS anchor protects, and what it does not.**
-   - **A console breach alone reaches no host** that compares a fingerprint.
-     What it changes no longer matches the TXT record, and the host stays off
-     the bus, as with today's hand-out. The manage page it controls can hand
-     out join URLs, but no fingerprint and no owner: the owner is confirmed at
-     the host's terminal (point 3).
-   - **A requirement on the console's host: no write access to the zone.** The
-     console's host holds no credential that writes the DNS zone, or only one
-     delegated to the `_acme-challenge` name of its own certificate. A console
-     with a DNS-challenge token for the whole zone would reach the zone, and
-     the anchor would be the console again.
-   - **An attacker on the host's resolver or network** can forge the TXT
-     record where nothing validates DNSSEC. With a fingerprint, the values
-     must still match, so that attacker must also break the console, or show
-     a valid certificate for the console's name; a public CA's certificate is
-     logged in Certificate Transparency. A forged `tls-only` is refused on a
-     host joined with `choirbus join`, by its mark (point 2); on a host set up
-     by the environment, without the mark, it would turn the comparison off,
-     and TLS alone then stands between.
-   - **Not protected: the zone stands where the console's name stands.**
-     Whoever controls the authoritative zone can point the console's name at a
-     server of their own, obtain a publicly trusted certificate for it by
-     DNS-validated issuance, and publish that server's fingerprint. The
-     console as a release path (RISK-33) says the same of the console's name
-     today. The anchor moves the trust from an exposed web service to the
-     zone's accounts, which are guarded apart (the registrar and the DNS
-     provider); a CAA record narrows who may issue for the name, and watching
-     Certificate Transparency for it shows a misissue. Today's hand-out does
-     not have this gap; it has the hand-out's own way to each person instead
-     (the hand-out as the anchor of a host's settings, RISK-41).
-   - **Not protected: a private CA.** Certificate Transparency covers only
-     public CAs; an installation whose console has a certificate from a
-     private CA has no log that shows a misissue.
-   - **Not protected: a wrong join URL that the person sets.** A person who
-     sets an attacker's join URL, with the attacker's DNS behind it, follows
-     the attacker's console, as one who sets an attacker's address and
-     fingerprint does today. The command shows the console and the home and
-     asks for the owner before it writes (point 4), and the login page names
-     them (point 5).
-   - **Not protected: an operator who publishes a value unchecked.** A value
-     published without comparing the six with the services vouches for
-     whatever the console serves (point 6).
-   - **Not protected under TLS only:** a console breach reaches every host
-     that follows it that way, with a new record key and a new login (point
-     2).
+   - **A console breach alone reaches no host** that compares a fingerprint: what it changes no longer
+     matches the record, and the join checks the fingerprint before its login. Its manage page can hand
+     out join URLs, but no fingerprint, and the owner is whoever logs in at the host.
+   - **The console's host holds no credential that writes the DNS zone,** or only one delegated to the
+     `_acme-challenge` name of its own certificate; with a token for the whole zone the anchor would be the
+     console again.
+   - **An attacker on the host's resolver or network** can forge the record where nothing validates
+     DNSSEC, but the values must still match, so it must also break the console or show a valid
+     certificate for its name (a public CA's is logged in Certificate Transparency). A forged `tls-only`
+     is refused on a host joined with `choirbus join` (its mark); on a host set up by the environment it
+     would turn the comparison off, and TLS alone stands between.
+   - **Not protected:** whoever controls the authoritative zone can point the console's name elsewhere,
+     get a public certificate by DNS validation and publish that server's fingerprint (as RISK-33 says of
+     the name today): the trust moves from an exposed web service to the zone's accounts, guarded apart;
+     a CAA record narrows issuance, watching Certificate Transparency shows a misissue. A private CA has no
+     such log. A person who sets an attacker's join URL follows the attacker's console (the command shows
+     the console, the home and the login's user first). An operator who publishes a value unchecked
+     vouches for whatever the console serves. Under TLS only, a console breach reaches every such host.
+   - **The limits that stay with the amendment:**
+     - **A steered agent can fetch a waiting code** of a session's own login: the hook API's
+       `GET /v1/login`, which any process of the person reaches, the MCP log, and Claude Code's transcript
+       (`~/.claude/projects/<folder>/<session>.jsonl`), which keeps the hooks' lines out of the context
+       but on disk, under corral too. So no session's own login sets the owner: it always comes from
+       outside the session (the join's login, `?owner=`, a preset), and a code passed on gets another
+       person a refused, revoked login; what remains is a login as the owner, which an agent running as
+       that person could start anyway.
+     - **The environment path's owner is the environment's.** Nothing enforces that `CB_JOIN_URL` comes
+       from configuration the agent cannot write: a steered agent that writes it into the project's
+       settings with another `?owner=`, then fetches and hands on the code, gets that person's approval
+       matched, no worse than a preset `CB_RESPONSIBLE_HUMAN` in the same file. `choirbus join` with the
+       read-only grant has no such gap.
+     - **`?owner=` comes from the console:** on the environment path a taken-over console's Manage page
+       could name another person, who would still need the waiting code; the person's own approval is
+       then refused, naming the user expected. `choirbus join` has no such gap, and the sessions that hand
+       the code to the model take no `?owner=` alone.
+     - **Approving a code passed on needs an account in the realm:** an insider, or anyone where the realm
+       lets people register.
 
-10. **Open points, named:**
-    - **DNS from the sandbox.** The MCP server needs TXT lookups, a new
-      dependency (a library such as dnspython), and corral's sandbox must let
-      DNS queries out. Both are to be verified before the build.
-    - **The expected owner by `sub` or anchor** instead of the username, with
-      the channel directory's limit (point 3).
-    - **The console as the marketplace** (point 8).
-
-**What the build takes from this (named, not designed):**
-
-- the MCP server's side:
-  - `CB_JOIN_URL`: its form, the console's address before `/join`, the home,
-    `?owner=`, the refusal of a fragment, the file before the environment;
-  - the TXT lookup and its parse (joined strings, the name's normalisation),
-    the order of the fingerprint's sources, `tls-only` and its two refusals,
-    `fingerprint_source` in `bus_info.settings`, no cache under `tls-only`,
-    the start notices (`tls-only`, a
-    hand-set fingerprint beside a record, `CB_SETTINGS_URL`);
-  - the recorded expected owner as the responsible human and always a
-    trusted human, the refusal when a hand-set responsible human or owner
-    differs, and the login's check against it unchanged;
-  - the refusal of `CB_HOST`, and the single host name's code removed;
-  - the start line and `bus_info` without a join URL;
-- the command on the host's side (`choirbus join`, its `--fingerprint`), its
-  yes from `/dev/tty`, its file, its mark "fingerprint required" and the
-  corral grant;
-- the login command's link and code shown to the person outside the model's
-  context, for Claude Code, OpenCode and pi (#511, #555, #622), and the device
-  page naming the host and the home, which needs a Keycloak theme or
-  extension;
-- the console: the manage page's "Add agents" with the join URL, `?owner=`,
-  the command and the record's name, and no fingerprint;
-- `console-settings-fingerprint` printing the TXT record's line;
-- a new dependency for DNS lookups in the MCP server, and DNS queries allowed
-  in corral's sandbox (to be verified);
-- the docs:
-  - the single host name's scenario (RT-6.49) removed, the served settings'
-    scenario (RT-6.48) changed and a new scenario for joining, with their
-    tests;
-  - [docs/env-names.md](../env-names.md): `CB_JOIN_URL` new,
-    `CB_SETTINGS_URL` an old name, `CB_HOST` removed;
-  - the operator guide's section "Served settings and the fingerprint
-    hand-out": the TXT record, a rotation by DNS, the requirement that the
-    console's host holds no write credential for the zone (or one for
-    `_acme-challenge` only), the TLS-only choice and its risk, and a migration
-    step from a fingerprint set by hand to the record;
-  - the hand-out as the anchor of a host's settings (RISK-41), the site's
-    quick start, and the CHANGELOG entry under `### Breaking`;
-- a test per right, as the rule against remote control (ADR-020) asks. With a
-  post in the agent's context, the console's settings or its manage page in
-  hand, a join URL with a fragment or naming another owner, a forged
-  `tls-only`, or a failed DNS lookup, try to set a host's join URL, make a
-  host follow changed values, or log in as another person, and fail.
+10. **Open points:** the expected owner by `sub` or anchor instead of the username (point 3); the
+    console as the marketplace (point 8).
 
 **Alternatives:**
 
-- **TLS alone, as the default.** Rejected (point 2): it shows the console is
-  the organisation's, not that what it serves is what the operator checked. It
-  stays an option the operator chooses explicitly.
-- **A challenge-response key on the console.** Rejected: the key sits on the
-  console, so whoever breaks in answers correctly. It adds nothing to TLS.
-- **TLSA records (DANE).** Rejected: they guard only against misissued
-  certificates, which a public CA with Certificate Transparency already
-  covers; they need DNSSEC validation on the host; and they do not help
-  against a changed console.
-- **SRV records for the console and NATS.** Rejected: they are discovery
-  only. The join URL already names the console, and the console serves the
-  rest under the fingerprint; an SRV record for NATS would put an address
-  outside the fingerprint.
-- **A settings document signed offline by the operator, the TXT record
-  carrying the public key.** Deferred, not rejected: a later step when changes
-  get frequent, so a rotation needs no new record. The TXT form's version tag
-  leaves room for it: its own tag, `v=cb2 key=…`, which a `v=cb1` reader
-  skips (point 2).
-- **The login's issuer and client from DNS.** Rejected: a name would pick the
-  identity provider (RT-6.49).
-- **A fingerprint in the join URL** (its fragment). Rejected: a taken-over
-  console's manage page would hand out URLs with its own fingerprint (point
-  2).
-- **The console showing the TXT record's value.** Rejected: the console never
-  shows the fingerprint (point 6).
-- **The expected owner taken from the URL alone, or left optional.**
-  Rejected: the URL comes from the console, and a login code passed on would
-  make its approver the owner; the owner is confirmed at the host's terminal
-  (point 3).
-- **A join URL that grants something** (a token that makes its holder the
-  owner, or a member of the home). Rejected: a leaked URL would give an agent
-  away (point 3).
-- **The agent sets the join URL** (a slash command the model runs, a tool, a
-  hook route, the project's settings file). Rejected: one injected post would
-  redirect the host (point 4).
-- **Keeping `CB_HOST` beside the join URL.** Rejected by the owner: no agent
-  uses it, and it derives the NATS address outside the fingerprint.
+- **TLS alone, as the default.** Rejected (point 2); an explicit operator's choice only.
+- **A challenge-response key on the console.** Rejected: the key sits on the console, so whoever breaks in
+  answers correctly; it adds nothing to TLS.
+- **TLSA records (DANE).** Rejected: they guard only against misissued certificates, which Certificate
+  Transparency covers, need DNSSEC on the host, and do not help against a changed console.
+- **SRV records for the console and NATS.** Rejected: discovery only, and one for NATS would put an
+  address outside the fingerprint.
+- **A settings document signed offline by the operator, the TXT record carrying the key.** Deferred: a
+  later step when changes get frequent, so a rotation needs no new record (`v=cb2 key=…`, point 2).
+- **The login's issuer and client from DNS; a fingerprint in the join URL; the console showing the
+  record's value.** Rejected (points 2 and 6).
+- **A join URL that grants something** (a token making its holder the owner or a member). Rejected: a
+  leaked URL would give an agent away.
+- **The agent sets the join URL** (a slash command the model runs, a tool, a hook route, the project's
+  settings file, `/choirbus:join <url>` in the session). Rejected: one injected post would redirect the
+  host (point 4).
+- **Keeping `CB_HOST`.** Rejected by the owner: unused, and outside the fingerprint.
+- **The owner typed at `choirbus join`** (as first built, pre-filled from `?owner=`). Replaced by the
+  owner's wish that the person who logs in becomes the owner (2026-12-11).
+- **A session's own first login sets and pins the owner** (the coordinator's first sketch). Rejected:
+  under a sandbox the pin would be the agent's to reset, and a steered agent can fetch the code between
+  start and approval, so whoever approved first would own it. **That pin in the session's token store, or
+  at the login service** (a host key bound to its first owner): rejected, the agent deletes the store and
+  the host key lies in it (RISK-26).
+- **The join's refresh token handed to the session.** Deferred: the command does not know whether the
+  host's sessions run in a sandbox whose store it cannot reach.
+- **`?owner=` as the expected owner in a cloud session too.** Rejected for now: there every code passes
+  the model, so the owner should come from the person, not from a page the console made.
+- **A path-to-home map in the join file** (instead of the project's `CB_AGENT_HOMES`, #814). Rejected: more
+  state, and path matching under corral and worktrees.
 
-**Consequences:**
-
-- **One URL and a confirmation at the host's terminal per person:** the join
-  URL, which the console's manage page makes and which holds no secret, and
-  the expected owner confirmed with `choirbus join`. A rotation of one of the
-  six is the operator's DNS change; no person changes a setting, once no
-  fingerprint is set by hand.
-- **A console breach still reaches no host** that compares a fingerprint, and
-  the zone's accounts join the console as what the operator guards; the
-  console's host must not be able to write the zone. An installation that
-  chooses TLS only accepts the console as the single point, in writing.
-- **The guard against a forwarded login code stays:** the login is refused
-  and revoked unless the expected owner approved it.
-- **Breaking:** `CB_HOST` is gone at once, and `CB_SETTINGS_URL` one release
-  later; the release that builds this is a minor version.
-- **Docs that change when it is built, not in this record:** the single host
-  name's scenario (RT-6.49) is removed; the served settings' scenario
-  (RT-6.48), [docs/env-names.md](../env-names.md), the operator guide's
-  hand-out section, the hand-out's risk (RISK-41) and the site's quick start
-  change.
-- **A new dependency** for DNS lookups in the MCP server, and corral's sandbox
-  must allow DNS queries (to be verified).
-- **`console-settings-fingerprint` prints the TXT record**; the console's
-  pages show no fingerprint, as today.
-- **Older hosts** keep `CB_SETTINGS_URL` and the fingerprint by hand for one
-  release; the console's `/settings/v1` does not change, so old and new hosts
-  read the same answer.
-- **The marketplace stays apart:** the fingerprint never comes from it, and
-  plugin code through the console keeps the limits of the console as a release
-  path (RISK-33) and of the packages as a second release path (RISK-42).
-
-**Amendment 2026-12-11 (accepted 2026-12-11, ask n1:ai-agent-bus-dev:14036; #772): the owner from the join's own login,
-and the login's link and code to the human only in every harness.** The owner
-decided it in principle on 2026-12-11 on the bus (the thread
-18zb88t56pf78e7nhcj8sftgzr in n1:ai-agent-bus-dev, the post
-ndc5eccpnbrxfqy554a8fttcuh: "accepted; do it", on the coordinator's proposal in
-that thread); this amendment designs it, and the owner accepted it with the merge of
-#774. It changes points 3, 4 and 5 and two of their alternatives; the
-console's address, the fingerprint and the console's pages (points 1, 2 and 6)
-stand. No code is designed here; the build tasks are named.
-
-- **Why.** Today the person types the agent's owner at `choirbus join` (point 3,
-  RT-6.51 step 2), and the environment path needs `CB_RESPONSIBLE_HUMAN` beside
-  `CB_JOIN_URL` (RT-6.51 step 5). The owner asked that the person who logs in
-  become the owner instead. The typed owner guards against a login code passed
-  on: the login's link and code reach the model today in every harness
-  (`bus_info.login` with `tell_human`, RT-6.34 step 9; in Claude Code also
-  `/choirbus:login`, whose lines are a Bash tool result, step 10), so an agent,
-  or a prompt injection that steers it, can hand them to another person, whose
-  approval would make that person the owner, and their trusted humans the ones
-  who approve on this machine. An owner taken from a login is safe only where
-  that login's code never reaches an agent, and where the owner, once taken,
-  cannot be reset from inside the sandbox. Both hold for a login that
-  `choirbus join` makes at the host's terminal. Neither holds for a session's
-  own first login: under a sandbox its server can write no place the sandbox
-  cannot, and in any session a steered agent can fetch the waiting code (*the
-  limits that stay*, below). So the join logs in, and the session's own logins
-  are checked, as today, against an owner that comes from outside the session.
-
-- **The join logs in, at the host's terminal** (changes point 3's typed owner
-  and point 4's command).
-  - **The command logs in itself.** After the URL's checks (RT-6.51 step 1) it
-    fetches the console's settings and compares them with the fingerprint as
-    the server does (point 2: set by hand, the TXT record, or `tls-only` by the
-    person's choice); a mismatch or a failed lookup ends it before any login,
-    with the reason. With the checked issuer and client it starts the device
-    flow (RT-6.34 step 3), shows the plain link and the code in its terminal,
-    opens the desktop's browser as the server does (step 4), and waits for the
-    approval. No agent is part of it: the command runs in the person's own
-    shell, refuses inside a sandbox (as today), and no session exists for it,
-    so this login's code reaches no model and no hook API.
-  - **The token is checked as the server checks it** (RT-6.34 step 5): `iss`
-    the issuer, `azp` the client, the realm role `offline_access`. Its
-    `preferred_username` is the owner. The command shows "logged in as
-    <user> · console <address> · home <home, or the console's default>" and the
-    join URL, and takes its yes from `/dev/tty`, repeating the user, as today:
-    a browser still logged in to Keycloak as another account (an admin's, a
-    colleague's) shows here. Without the yes nothing is written, and the
-    refresh token is revoked.
-  - **`?owner=` narrows, never grants.** It no longer pre-fills a typed owner:
-    a login by anyone but the user it names is refused before the yes, with
-    both names, and its refresh token revoked. The console's "Add agents" puts
-    the Manage page's own user there (point 6), so a URL made for one person
-    does not become another's agent by mistake. Without `?owner=` the login
-    alone decides, and the yes names the user.
-  - **The join file records the login, not a typed name:** `owner` (the
-    `preferred_username`), `sub` where the token carries it, and `issuer`, in
-    form 1 with the two new keys, which servers before this build ignore, so an
-    older plugin still reads the owner. The `sub` prepares the move from the
-    username to the `sub` (point 10's open point); the comparison stays by
-    username. A server whose settings name another issuer than the file's keeps
-    the session off the bus with the reason: run `choirbus join` again.
-  - **The join keeps no token.** It revokes its refresh token once the file is
-    written (RT-6.34 step 5's revocation), so the session's first start asks for
-    one more approval, checked against the recorded owner; while Keycloak's
-    browser session holds, that is the code and one click (handing the token
-    over is under *Alternatives* below).
-
-- **The pin, and where it lives** (point 3's guard and point 4's file, kept).
-  - **The recorded owner is the pin:** the responsible human and always a
-    trusted human, as point 3 says of the typed owner today. Every login of the
-    host's sessions is checked against it unchanged (RT-6.34 step 5: another
-    person's approval refused and its refresh token revoked), so a login code
-    that reaches a model later still gives nobody this host's agent.
-  - **It lives in the join file,** which only the command writes, in the host's
-    settings directory: under corral granted read-only, and a directory the
-    sandbox can write keeps the session off the bus (RT-6.51 step 4). Nothing
-    in the sandbox, the MCP server included, can reset or replace it. Outside a
-    sandbox the agent runs as the person and could rewrite it; only the
-    harness's permission prompt stands in between, as point 4 accepts.
-  - **It changes only at the host's terminal:** `choirbus join` again, whose
-    login replaces it.
-  - **A preset still wins and is still checked:** a hand-set
-    `CB_RESPONSIBLE_HUMAN` or `CB_OWNER` that differs from the recorded owner
-    keeps the session off the bus with both names, and `CB_TRUSTED_HUMANS` adds
-    people, never replaces the owner, as today (RT-6.51 step 5).
-
-- **The environment path: the URL's `?owner=` is the expected owner** (the
-  owner's quick try, `CB_JOIN_URL=<the console's join URL> claude`; changes
-  point 3's rule that this path needs the responsible human set by hand).
-  - **Where the code stays out of the model** (*per harness* below: Claude Code
-    on the person's machine, OpenCode, pi), with no join file and no preset,
-    the user that `CB_JOIN_URL`'s `?owner=` names becomes the responsible human
-    and a trusted human, exactly as a recorded owner does (RT-6.51 step 5), and
-    every login is checked against it (RT-6.34 step 5). The console's join URLs
-    always carry it (point 6), so the person sets one value and no other.
-  - **It needs no pin file, and is only as safe as the environment's origin.**
-    The server reads only the environment it was started with, and point 4
-    requires `CB_JOIN_URL` to come from configuration the agent cannot write
-    (the person's shell profile, or corral's environment grant on the host's
-    side). Nothing enforces that origin: from a file the agent writes, the
-    expected owner is the agent's to change (*the limits that stay*), as a
-    preset `CB_RESPONSIBLE_HUMAN` in that file is today.
-  - **Refused, as today, with `choirbus join` named as the other way:** a
-    `CB_JOIN_URL` without `?owner=` and without a preset; and in a session that
-    hands the code to the model (a cloud session; Cursor, Codex and Vibe), a
-    `CB_JOIN_URL` without a preset, whatever its `?owner=` says. There the
-    person sets `CB_RESPONSIBLE_HUMAN` themselves, so the expected owner does
-    not rest on a page the console made while every login's code passes the
-    model.
-  - **A preset beside it** that differs from `?owner=` keeps the session off the
-    bus with both names.
-  - **Which sessions hand the code to the model, failing closed.** The server
-    tells them by the MCP client's name in the handshake and by
-    `CLAUDE_CODE_REMOTE`; an unknown or missing client name counts as one that
-    reaches its person only through the model: `bus_info.login` keeps the link,
-    the code and `tell_human`, and `CB_JOIN_URL` needs a preset.
-    `CLAUDE_CODE_REMOTE` is an environment variable, not the harness's own
-    word: the environment that could set or clear it could as well name
-    another `?owner=` (*the limits that stay*), so it gains an attacker nothing
-    more.
-  - **This revisits two alternatives of point 3** ("the expected owner taken
-    from the URL alone, or left optional"): their reason that a login code
-    passed on would make its approver the owner no longer holds, since every
-    login must match the URL's user. What remains of the other reason, that the
-    URL comes from the console, is named under *the limits that stay*.
-
-- **Per harness: the login's link and code to the human only** (point 5's first
-  bullet, built for every harness; today pi's and OpenCode's commands and
-  terminal lines keep them from the model, #555 and #622, but `bus_info.login`
-  still hands them over everywhere).
-  - **`bus_info.login` carries neither the link nor the code, nor
-    `tell_human`,** in every session but those listed last below. It keeps
-    `state`, `reason`, `by` and `expires_in`, and says where the person sees the
-    link and code. The tool's docstring, SKILL.md, the MCP instructions and the
-    runtime files stop telling the agent to show them there.
-  - **Claude Code on the person's machine:** the SessionStart and Stop hooks'
-    `systemMessage` reach the person alone already (#622). `/choirbus:login`,
-    whose lines are now a Bash tool result the model reads, becomes
-    `/choirbus:join` (below), answered by a `UserPromptSubmit` hook that takes
-    the command's prompt itself and blocks it, its lines in the block's reason,
-    which Claude Code shows to the person and does not add to the context
-    (Claude Code's hooks reference: a prompt blocked with `decision: "block"`
-    is erased from the context, its `reason` shown to the person only). To be
-    verified before the build: that a plugin command's prompt reaches that hook
-    as typed, and whether a channel message (a bus post in channel mode) fires
-    the hook too; then the hook answers only a prompt the person typed. Failing
-    the first, the command goes, and the person runs `choirbus-login.sh` in
-    their own shell. The model can start a plugin command itself (its Skill or
-    SlashCommand tool), and then no `UserPromptSubmit` fires: the command's
-    file keeps `disable-model-invocation: true` and has no `!` expansion that
-    prints the link or the code, so the hook stays the only way they are shown
-    (iykn's read of #774).
-  - **One name for the person in the session: `/choirbus:join`** (the owner's
-    wish, 2026-12-11, in the thread of ask n1:ai-agent-bus-dev:14002: the term
-    of the URL). It replaces `/choirbus:login` in Claude Code, and
-    `/choirbus-join` replaces `/choirbus-login` in OpenCode and pi; the old
-    names stay one release as aliases. It shows, to the person only by the ways
-    above, never into the model:
-    - the join: the console, the home and the owner, and where each comes from
-      (the join file, `CB_JOIN_URL`, a preset);
-    - the login's state, and the link and code while a login waits;
-    - with `again`, a new approval, as `/choirbus:login again` starts today
-      (RT-6.34 step 10, its bounds unchanged);
-    - with no join yet, the exact `choirbus join <url>` line to run in the
-      person's own shell.
-
-    **It never writes the join.** Under corral its hook runs in the sandbox,
-    whose join directory is read-only on purpose; outside a sandbox a hook has
-    no terminal for the typed yes (point 4's `/dev/tty`); and a command a post
-    could start would let one post redirect the host, which point 4 rules out.
-    Setting or changing the join stays `choirbus join <url>` in the person's
-    own shell.
-  - **OpenCode:** with its terminal, the toast and the dialog (#622); no longer
-    `bus_info.login`, which closes the gap `adapters/opencode.md` names.
-  - **pi:** with its UI, `ctx.ui.notify` (#555).
-  - **OpenCode and pi without a UI count as no way but the model** (#788, found in
-    the cross-review of the 0.116.0 bump, built in 0.116.0): `opencode run`, the
-    desktop app, an OpenCode cloud session and pi's print and RPC mode show the
-    person no login line, only the browser the server opens (none on a remote
-    machine) and the MCP log. Their client name does not tell them apart, so their
-    plugin does: OpenCode's server plugin once its terminal called the login RPC,
-    pi's extension with its `hasUI`, over the hook API (`POST /v1/client/ui`).
-    Until that word comes they count as below, failing closed; at the handshake a
-    `?owner=` join waits for it up to 20 s, then decides. The word is the
-    plugin's, which any local process of the person could also send: it decides
-    where the code is shown, never who may approve.
-  - **No way but the model, so the code stays there,** and the expected owner
-    must come from the join's login or a preset (*the environment path*
-    above):
-    - **a Claude Code cloud session** (`CLAUDE_CODE_REMOTE=true`): the person
-      sees only the model's output; the hooks hand the line to the model
-      (`cb_remote_login`) and `bus_info.login` keeps `tell_human`, as today. A
-      cloud agent has no terminal for `choirbus join`, so its environment keeps
-      `CB_RESPONSIBLE_HUMAN` beside `CB_JOIN_URL`;
-    - **Cursor, Codex and Vibe:** no hook shows a line, and the code reaches
-      the person only through the MCP log or the model; `bus_info.login` keeps
-      both with `tell_human`.
-    - **OpenCode and pi without a UI** (above): `bus_info.login` keeps both with
-      `tell_human`, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it.
-  - **The outbound check** (RT-6.34 step 11) stays as the second line
-    everywhere.
-  - **The page where the person approves names the host and the home** (point
-    5's second bullet): unchanged, a build task that needs a Keycloak theme or
-    extension.
-
-- **What the person sees at a login** (the owner's wish): "logged in as <user>
-  · console <address> · home <home>" and the join URL, outside the model: at
-  `choirbus join` in its terminal; after a session's approval, through the ways
-  *per harness* above (Claude Code's hook `systemMessage`, OpenCode's toast,
-  pi's notify), once per approval. In a cloud session it goes through the model
-  like the login's own line. A login refused because another person approved
-  names, there, the user expected and the one who approved.
-
-- **`CB_RESPONSIBLE_HUMAN` becomes optional** where the join file records the
-  owner or the environment path's `?owner=` may name it. It stays required in a
-  cloud session, in Cursor, Codex and Vibe without a join file, for a
-  `CB_JOIN_URL` without `?owner=`, and on a host configured entirely by hand
-  without a join URL (unchanged).
-
-- **The limits that stay:**
-  - **A steered agent can fetch a waiting code.** The hook API's
-    `GET /v1/login`, which the harness's hooks need and which any process of
-    the person reaches, the agent's shell included (the scripts hold no token,
-    RT-6.17), and the MCP log the server's stderr goes to, a file the agent may
-    read. Keeping the code out of the model's context stops it from being
-    passed on in passing, on a post's word; an agent steered to fetch it and
-    send it by a shell command, which the outbound check does not see, still
-    can. That is why no session's own login sets the owner: the expected owner
-    always comes from outside the session (the join's login, the URL's
-    `?owner=`, a preset), and every session login is checked against it.
-  - **Claude Code keeps what it shows the person in the session's
-    transcript** (found in part C's check, #772, Claude Code 2.1.332). A
-    prompt hook's block `reason` (`/choirbus:join`'s lines) and the
-    SessionStart and Stop hooks' `systemMessage` (#622) stay out of the
-    model's context, but the transcript file
-    (`~/.claude/projects/<folder>/<session>.jsonl`) holds them, with the
-    blocked prompt, and the agent can read that file with its own tools, under
-    corral too (its home is the sandbox's). It is one more way for a steered
-    agent to fetch a waiting code (above), and gains it as little: every host
-    has a pinned owner (the join file's `sub` and `issuer`, or on the
-    environment path `?owner=` or a preset), so a code passed on gets another
-    person a refused and revoked login; what remains is a login as the owner
-    themself, which an agent running as that person could start anyway (the
-    👑's read, cqv6, n1:@dm:14116).
-  - **The environment path's owner is the environment's.** Point 4 asks that
-    `CB_JOIN_URL` come from configuration the agent cannot write, but nothing
-    enforces it (RT-6.51 step 4): a project's `.claude/settings.json` that sets
-    it lies in the working directory, which the agent writes, and under corral
-    without the read-only grant of `~/.config/choirbus` the join file cannot be
-    looked at, so the environment serves. A steered agent that writes
-    `CB_JOIN_URL` there with another `?owner=` makes that person the expected
-    owner at the next start, then fetches the waiting code (above) and hands it
-    on, and that person's approval matches. That is no worse than today, where
-    a preset `CB_RESPONSIBLE_HUMAN` in the same file does the same.
-    `choirbus join` with the read-only grant has no such gap: the join file
-    wins over the environment, and no sandbox writes it.
-  - **The URL's `?owner=` comes from the console.** On the environment path, a
-    taken-over console's Manage page could make join URLs that name another
-    person; whoever sets such a URL without reading the name would make that
-    person the expected owner, and that person would still need the waiting
-    code, which there stays out of the model (above) and which a steered agent
-    would have to fetch. The person's own approval is then refused, naming the
-    user expected, and the "logged in as" line names the owner. `choirbus join`
-    has no such gap: its owner is whoever logs in at the terminal, and
-    `?owner=` only narrows. In the sessions that hand the code to the model the
-    environment path takes no `?owner=` (above).
-  - **As before:** outside a sandbox an agent can rewrite the join file, behind
-    the harness's permission prompt (point 4); the join now shows the device
-    code in its own output, so there a process of the person on a
-    pseudo-terminal (`script`, `expect`; point 4's gap) can read the code as
-    well as answer the yes, the same trust as typing an owner today; and
-    whoever would approve a code
-    passed on needs an account in the realm: an insider, or anyone where the
-    realm lets people register themselves.
-  - **Unchanged:** a console breach alone still reaches no host that compares a
-    fingerprint (point 9), since the join checks the fingerprint before its
-    login; trust beyond the owner comes by invitation only (point 7).
-
-- **What the build changes (named, not designed):**
-  - `choirbus join`: the console's settings fetched and compared, the device
-    flow at the terminal, the token's checks, `?owner=` as a check, "logged in
-    as", the file's `sub` and `issuer`, the token revoked;
-  - the MCP server: the file's issuer compared with the served one; the
-    environment path's `?owner=` as the expected owner, and its refusals by
-    harness (the MCP client's name, `CLAUDE_CODE_REMOTE`; an unknown or missing
-    name fails closed); `bus_info.login`
-    without the link, the code and `tell_human` outside the cloud and the three
-    harnesses without hooks; the "logged in as" line on the hook API, and the
-    refusal that names both users;
-  - `/choirbus:join` through a `UserPromptSubmit` hook in Claude Code, after
-    the checks named *per harness*, and `/choirbus-join` in OpenCode's terminal
-    and pi's extension, each showing the join and the login and never writing;
-    `/choirbus:login` and `/choirbus-login` as aliases for one release;
-  - the docs: RT-6.34 steps 4, 5, 9 and 10; RT-6.51 steps 1, 2, 3, 5, 9 and 10
-    and its error table; RT-6.8 step 1; the README's minimal environment
-    (`CB_JOIN_URL` with `?owner=` alone, `CB_RESPONSIBLE_HUMAN` for a cloud
-    agent), and its "no login path yet" for Codex and Cursor (`README.md`,
-    `adapters/codex.md`, `adapters/cursor.md`) squared with RT-6.34, which has
-    them read `bus_info.login`; [docs/env-names.md](../env-names.md) for
-    `CB_RESPONSIBLE_HUMAN` and `CB_JOIN_URL`; the adapters' pages for Claude
-    Code, OpenCode, pi and corral; SKILL.md, the MCP instructions and both
-    runtime files; the site's quick start; the console's join page (RT-6.51
-    step 11), "Add agents" (RT-6.50 step 11) and the canvas screen "6 · Agents:
-    add an agent", whose owner question goes;
-  - a test per right (ADR-020): with a post in the agent's context, try to read
-    the waiting code from a tool result or `/choirbus:join`'s output, reset or
-    replace the recorded owner from the sandbox, become the owner by a code
-    passed on, pass the join with a login by another user than `?owner=`, and
-    start a session on the environment path without a preset in a cloud
-    session, in Cursor, Codex or Vibe, or under an unknown client name; and
-    fail.
-
-- **Alternatives to this amendment:**
-  - **A session's own first login sets the owner and pins it** (the
-    coordinator's first sketch). Rejected: under a sandbox the server can write
-    no place the sandbox cannot, so the pin would be the agent's to reset; and
-    between the start and the approval a steered agent can fetch the code
-    (*the limits that stay*), so whoever approved first would become the owner.
-  - **That pin in the session's token store** (under corral, the sandbox's
-    home). Rejected: an agent deletes it with the tokens, and the next first
-    login is open.
-  - **That pin at the login service** (a host key bound to its first owner).
-    Rejected: the host key lies in the same store (RISK-26), and a new key
-    would be a new first login.
-  - **The join's refresh token handed to the session's store,** so no second
-    approval follows. Deferred: the command does not know whether the host's
-    sessions run in a sandbox, whose store it cannot reach, and a token left in
-    the keychain for such a host would be a credential nobody uses.
-  - **The URL's `?owner=` as the expected owner in a cloud session too.**
-    Rejected for now: there every login's code passes the model, so the
-    expected owner should come from the person, not from a page the console
-    made (*the limits that stay*).
-  - **The owner typed at the join, as built.** Replaced by the owner's
-    decision; `?owner=` keeps a check where a URL names the person.
-  - **`/choirbus:join <url>` in the session that writes the join.** Rejected:
-    under corral its hook cannot write the read-only join directory, outside a
-    sandbox it has no terminal for the yes, and if a post can fire it, one post
-    would redirect the host (point 4). The session's command shows; the shell's
-    command writes.
+**Consequences:** One URL and one login at the host's terminal per person; a rotation of one of the six
+is the operator's DNS change. A console breach still reaches no host that compares a fingerprint; the
+zone's accounts join the console as what the operator guards, and an installation that chooses TLS only
+accepts the console as the single point, in writing. The guard against a forwarded login code stays. The
+console's `/settings/v1` did not change, so old and new hosts read the same answer. The MCP server has a
+dependency for DNS lookups (`dnspython`), and corral's sandbox lets DNS queries out.
 
 ## ADR-029: The console sets a home's ask mode, mandate and debug until ADR-025's records exist
 
