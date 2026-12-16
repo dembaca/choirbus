@@ -280,8 +280,10 @@ reason for the rule and its tests name each of them:
   file an update installed without a signature check; since 0.106.0 nothing
   reads it (the installer went), but its old name still refuses. Since nothing on
   a host reads `CB_RELEASE_SIGNERS` or `CB_RELEASE_URL` either (`config.UNREAD`,
-  `CB_ENV_UNREAD` in the shell lib, one set), the refusal for `MM_RELEASE_SIGNERS`
-  and `MM_RELEASE_URL` reads `<OLD> is no longer read since 0.106.0, and nothing
+  `CB_ENV_UNREAD` in the shell lib, one set, which since 0.125.0 also holds
+  `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD`, read by nothing since the bot went in
+  0.118.0, #828), the refusal for `MM_RELEASE_SIGNERS`, `MM_RELEASE_URL`,
+  `MM_TEAM_ID` and `MM_BOT_TOKEN_FD` reads `<OLD> is no longer read since 0.106.0, and nothing
   on a host replaces it: remove it` instead of naming the new name.
 - `MM_TRUSTED_HUMANS`, `MM_TRUSTED_HUMAN_USER_IDS`, `MM_OWNER`,
   `MM_OWNER_USER_ID`, `MM_RESPONSIBLE_HUMAN`: who may approve; without them
@@ -509,7 +511,7 @@ piece 14d step 4a).
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `MM_AGENT_SESSION_FILE` | `CB_AGENT_SESSION_FILE` | no | `cli/choirbus-lib.sh` | |
-| `MM_BOT_TOKEN_FD` | `CB_MM_BOT_TOKEN_FD` | yes | `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | internal: hands the token to a helper on a file descriptor |
+| `MM_BOT_TOKEN_FD` | `CB_MM_BOT_TOKEN_FD` | yes | read by nothing since 0.118.0 (ADR-032); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | was internal: handed the token to a helper on a file descriptor |
 | `MM_BUS_DEADLINE` | `CB_BUS_DEADLINE` | no | `cli/choirbus-lib.sh`, `hooks/after-compact.sh`, `hooks/stop-inbox-check.sh`, `hooks/turn-status.sh` | internal; set by `hooks/stop-inbox-check.sh`, `hooks/after-compact.sh` |
 | `MM_BUS_HOOK_DISPATCH` | `CB_BUS_HOOK_DISPATCH` | no |  | |
 | `MM_BUS_HOST_DIR` | `CB_BUS_HOST_DIR` | no | `cli/choirbus-lib.sh` | |
@@ -518,7 +520,7 @@ piece 14d step 4a).
 | `MM_LISTEN_POLL_SEC` | `CB_LISTEN_POLL_SEC` | no | `cli/choirbus-listen.sh` | |
 | `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
-| `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | |
+| `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | read by nothing since 0.118.0 (ADR-032); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
 
 #### Keys in the session files (19)
 

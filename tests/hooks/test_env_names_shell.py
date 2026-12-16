@@ -55,7 +55,7 @@ PROTECTIVE = [("MM_RELEASE_SIGNERS", "CB_RELEASE_SIGNERS"), ("MM_TRUSTED_HUMANS"
               ("MM_OWNER_USER_ID", "CB_MM_OWNER_USER_ID"), ("MM_RESPONSIBLE_HUMAN", "CB_RESPONSIBLE_HUMAN"),
               ("MM_NATS_CA_FILE", "CB_NATS_CA_FILE")]
 # New names nothing on a host reads (CB_ENV_UNREAD, config.UNREAD): "remove it" instead.
-UNREAD = {"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"}
+UNREAD = {"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD"}
 
 
 @pytest.mark.parametrize("value", ["v-secret", ""])
@@ -242,10 +242,7 @@ def test_the_shell_names_are_the_servers():
 
 
 # Reads of an old name in the shell outside the reading rule (cb_env), each with why.
-_OLD_READ_ALLOWED = {
-    # cb_creds_from_fds runs before cb_env_all: an older caller's fd name.
-    ("cli/choirbus-lib.sh", "MM_BOT_TOKEN_FD"),
-}
+_OLD_READ_ALLOWED: set[tuple[str, str]] = set()  # none since the bot's fd helper went (0.118.0, #828)
 
 
 def test_no_script_reads_an_old_name_directly():

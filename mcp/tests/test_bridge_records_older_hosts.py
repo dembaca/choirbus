@@ -47,6 +47,8 @@ PROVEN = {
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal":
         "37755cda2920fb3e0ee1fb7651e12c087e4bb6290e9bc37cbfb8cf79ccdc6f2c",
     "requests.py _decode_answer":
+        # #828 (0.125.0): config's `UNREAD` gained two dead names (CB_MM_TEAM_ID, CB_MM_BOT_TOKEN_FD) and
+        # `INTERNAL` lost one, which this walk reaches; no reader's behaviour: the tags pass again
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
         # (reached the same way) has every piece on (ADR-032 point 1), and natsbus gained the reserved
@@ -81,12 +83,12 @@ PROVEN = {
         # of a bridge record changed: the tags pass again
         # 0.125.0 (RT-6.56, #1047, #1108): natsbus gained the card v3 and the console answer's `proof`, which
         # the walk reaches; no reader of a bridge record changed: the tags pass again
-        "0022d8391b884f32f009445c3391faa3d7afd67586265823c4038f9f0fedadc0",
+        "a9784f7b7c285fbfdc7721d94cf5a12cf2a5cdfa2c3d65ba3e4e75714f662991",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
         # a bridge record changed: the tags pass again
-        "56a5c283d283645e91b08bfd7d77db3ea076a6ae03be161caf799f0f02a609a1",
+        "ca04302833df5a2d51bee247e4d2c36c1072abeb97085d0ae7dc1be9383db4ed",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

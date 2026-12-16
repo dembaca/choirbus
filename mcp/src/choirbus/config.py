@@ -166,7 +166,7 @@ REMOVED_SINCE: dict[str, str] = {"MM_REGISTRAR_KEYS": "0.114.0",
 # differ still refuse.
 INTERNAL = frozenset({
     "CB_BUS_ENDPOINT", "CB_BUS_KEPT_SID", "CB_BUS_KEY", "CB_BUS_MCP_ENDPOINT", "CB_BUS_UNAVAILABLE",
-    "CB_CHANNEL_PUSH", "CB_MM_BOT_TOKEN_FD", "CB_BUS_DEADLINE", "CB_BUS_UPLOAD",
+    "CB_CHANNEL_PUSH", "CB_BUS_DEADLINE", "CB_BUS_UPLOAD",
     "CB_BUS_CLIENT", "CB_BUS_HOST_PID", "CB_BUS_HOST_START", "CB_BUS_PID", "CB_CLAUDE_SID",
     "CB_KEPT_CLAUDE_SID", "CB_KEPT_WORKDIR", "CB_SERVER_ENDED", "CB_SESSION_PID", "CB_BUS_HOOK_DISPATCH",
 })
@@ -310,7 +310,9 @@ HOOK_WRITTEN = frozenset({
 # New names nothing on a host reads any more (the host installer went in 0.106.0): their old
 # names set alone still refuse, but the refusal says to remove them, not to set the new name.
 # CB_ENV_UNREAD in cli/choirbus-lib.sh is the same set; a test holds both to it.
-UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"})
+# CB_MM_TEAM_ID and CB_MM_BOT_TOKEN_FD joined them in 0.125.0 (#828): the bot, its team and its
+# token file descriptor went with ADR-032 (0.118.0), and nothing reads either name.
+UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD"})
 
 
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:

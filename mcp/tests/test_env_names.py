@@ -135,7 +135,7 @@ PROTECTIVE = [("MM_RELEASE_SIGNERS", "CB_RELEASE_SIGNERS"), ("MM_TRUSTED_HUMANS"
               ("MM_NATS_CA_FILE", "CB_NATS_CA_FILE")]
 # New names nothing on a host reads (config.UNREAD): their old names' refusal says to remove
 # them, since setting the new name would do nothing.
-UNREAD = {"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"}
+UNREAD = {"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD"}
 
 
 def _refused(old: str, new: str) -> str:
