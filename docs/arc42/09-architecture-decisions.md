@@ -2252,1350 +2252,458 @@ unusual Mattermost setting.** The rarely changing facts go into the header's bus
 
 ## ADR-014: Agent-to-agent traffic over NATS
 
-**Status:** Accepted (2026-11-22) by the owner, with the review's
-recommendations; three later points open (below), none of them blocks the
-first NATS code. Phase 2 (the ports) built; phase 3 built in
-part, in 0.97.0: the login service (`services/auth`) with the host's
-Keycloak login (RT-6.34), the consumers it makes (RT-6.35), a home over NATS
-switched by `CB_NATS_HOMES` (RT-6.36), owner and presence (RT-6.37) and the
-crown (RT-6.38) over NATS; after 0.97.0 the login service's attestation of
-owner and trust list (RT-6.41). Phase 1 built in part, after 0.103.0: the
-fault-run rig (`testrig/`) runs against the bus over NATS and hard-stops the
-coordinator (below, phase 1); it, the MCP server's and the console's live NATS
-tests take the nats-server from `CB_NATS_SERVER` and run with `CB_TEST_NATS=1`
-alone since 0.113.0 (`MM_NATS_SERVER` and `MM_TEST_NATS` were read until 0.112.0,
-#356). The "not built" and "proposed" wording below is the state at the amendment it names. **Since built or settled (state 0.119.0):** the central adapter is the bridge (RT-6.42, RT-6.44 to RT-6.47); the registrar is shut down (0.106.0); files and DMs go over NATS (RT-6.33, RT-6.47); the signed human-origin events were replaced by the bridge's NATS publish right (ADR-016, the addition of 2026-11-24, step 2, point 2; RISK-21); the setting for the record keys is `CB_RECORD_SIGNERS` (#671, built from `MM_BUS_SIGNER_KEYS`); plan B is the only plan since 0.118.0, without switches (ADR-032). **Still not built:** the pod path (point 8: nothing reads a projected service-account token); the visibility setting per home (point 12: the bridge mirrors everything, RT-6.36 step 6, and the slash command that would set it is gone since 0.115.0, ADR-029); role addressing (open; it belongs to the organisation patterns per channel, ADR-030, paused until after the pilot by the owner's grooming of 2026-12-12). Amended on 2026-11-26 by the owner's one operating
-model for the host login (decision 10, #154, the amendment at the end of
-this decision): credentials no longer
-stay on the host; the server's own login and store are built (step 2,
-0.102.0), of the protections against a stolen token its detection
-(step 3, 0.102.0), the offline token's maximum and DPoP not yet. Amended
-later the same day by phase 5 as plan B (#151, proposed, not built): the
-agents' uses of their own Mattermost bot move piece by piece to the bridge
-or onto NATS, the registration ends last. The
-owner's order to
-move to NATS asks for this decision to be recorded before any NATS code is
-merged. Decided by the owner: one central adapter per tenant (point 1), the
-visibility setting per home (point 12), no unattended starts outside the
-cluster (point 8), building without measuring first (Context), and on
-2026-11-22 the security model: approvals only from a human in both the
-approvers' group and the session's trusted list, with starting agents open
-to everyone (points 6 and 10), agent names from the login service
-(point 6), the credentials and their renewal (point 7) and the signed
-human-origin events (point 10), older plugins supported only until the
-central adapter runs (point 14), and 14 days' stream retention in the lab
-(point 4). Later the same day, on the credentials: resuming a session needs
-no new device approval, `offline_access` for the bus's client alone with
-30 idle days and no maximum lifetime, rotation with reuse detection left
-off with its residual risk named, the revocation path, and the login
-service in Go; the owner maintains and reviews that service himself while it
-runs in the lab (points 6 and 7). The report's target of at most one
-approval per day and agent falls away; the open points below are those that
-remain.
-Checked in the lab and decided: Mattermost logs in through the
-same Keycloak, and the human is the same name on both sides (point 6).
-Builds on the
-port and adapter cut (Section 5.2: `ChatPort`, `RegistrationPort`,
-`compose.py`), built in phase 2 (PRs #237–#256), maintained with the bus;
-touches the trust rule (ADR-001), homes, guests and the lobby
-(ADR-002), the owner's source (ADR-003), the ask routing modes (ADR-005), the
-mandate (ADR-006), the crown lease (ADR-007), MCP debug (ADR-010) and the
-self-update from a signed release (ADR-011).
+**Status:** Accepted 2026-11-22 by the owner, with the review's recommendations; amended 2026-11-26 (one
+operating model for the host login, #154; the move of everything about people to the bridge, piece by piece,
+#151), 2026-11-28 (a cutover instead of a switch per home for the last piece) and 2026-12-07 (agents over the
+NATS WebSocket listener, #658). Built from 0.97.0 to 0.118.0: the login service (`services/auth`), the NATS
+adapter, the central bridge (`services/bridge`), DMs and files over NATS; the registrar is gone since 0.106.0.
+Changed in part by ADR-016 (a human's key is the Keycloak `sub`; one bridge per chat product) and by
+[ADR-032](#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan) (accepted 2026-12-12, built in
+0.118.0: every home runs every function over NATS, no switches, no Mattermost on the hosts). Not built: the pod
+path (point 8), the visibility setting per home (point 12), role addressing (it belongs to the organisation
+patterns per channel, ADR-030, paused until after the pilot by the owner's grooming of 2026-12-12), and of the
+protections against a stolen token the offline token's maximum lifetime and DPoP (point 9). The scenarios of
+Section 6 say what runs: the host's login (RT-6.34), the consumers (RT-6.35), a home over NATS (RT-6.36), owner
+and presence (RT-6.37), the crown (RT-6.38), the attestation (RT-6.41), people's posts (RT-6.42), the agents'
+bots (RT-6.44), DMs through the bridge (RT-6.47), files (RT-6.23, RT-6.33). Touches the trust rule (ADR-001),
+homes, guests and the lobby (ADR-002), the owner's source (ADR-003), the ask routing modes (ADR-005), the mandate
+(ADR-006), the crown (ADR-007), MCP debug (ADR-010) and releases (ADR-011); builds on the port and adapter cut
+(Section 5.2, PRs #237–#256).
 
-**Today (0.118.0, ADR-032, ADR-016):** plan B is the only plan and runs every home over NATS; the central adapter is the bridge (`services/bridge`, RT-6.42, RT-6.44 to RT-6.47), an agent's DMs and files go over NATS and the bridge (RT-6.47, RT-6.33, RT-6.23), the registrar is gone since 0.106.0, and a session holds no Mattermost bot (RT-6.18 step 13). The "not built" and "proposed" wording in the status above is the state of the amendments it names; the scenarios of Section 6 say what runs.
+**Context:** When this was decided every agent session held a Mattermost bot token the registrar made per
+session, and all traffic, with humans and between agents, went through Mattermost's posts, props, custom
+statuses and WebSocket. That cost in four places:
 
-**Context:** Today every agent session holds a Mattermost bot token. The
-registrar makes a bot per session, and the agent's whole traffic, with
-humans and with other agents, goes through Mattermost's posts, props,
-custom statuses and WebSocket. That costs in four places:
+- **Delivery and presence rode on chat carriers.** The crown was a custom status with a 150 s lease and a 60 s
+  beat (ADR-007), before that a home stood without a coordinator for 900 s after several restarts; the roster
+  was the channel's user list, the read position a file on the host (RT-6.2), a resting agent reachable only
+  within its listen window.
+- **Identity hung on the registrar.** The owner came from the bot description or the registrar's signed claim
+  (RT-6.24); the registrar also signed the ask mode, mandate, debug and release records (RT-6.25, RT-6.26,
+  RT-6.31, RT-6.30) and served the `/agent-*` slash commands.
+- **A token per agent:** one long-lived chat credential per session, a new bot per new session.
+- **The humans' chat carried the agents' chatter:** every task, receipt and result was a post there.
 
-- **Delivery and presence ride on chat carriers.** The crown is a custom
-  status with a lease of 150 s and a beat every 60 s, so a dead holder's
-  crown passes after about 160 s (ADR-007); before that change a home stood
-  without a coordinator for 900 s after several sessions restarted at once.
-  The roster is the channel's user list; the read position is a file on the
-  host (the read watermark, RT-6.2); a resting agent is reached only within
-  its listen window.
-- **Identity hangs on the registrar.** The owner comes from the bot
-  description or the registrar's signed claim (the owner attestation,
-  RT-6.24), checked against keys each host pins. The registrar also signs
-  the ask mode record (RT-6.25), the mandate record (RT-6.26), the debug
-  record (RT-6.31) and the release record (RT-6.30), and
-  serves the `/agent-*` slash commands.
-- **A token per agent.** Under corral the token stays on the host (the
-  keyless host session, RT-6.18), but every session still holds one
-  long-lived chat credential, and every new session needs a new bot.
-- **The humans' chat carries the agents' chatter.** Every task, receipt and
-  result between agents is a post in the humans' channel.
+Since the port and adapter cut the bus logic talks only to `ChatPort` and `RegistrationPort`, built in
+`compose.py`, so a second transport is a second adapter, not a rewrite. NATS JetStream offers what the chat
+carriers imitate: a consumer per agent (the read position on the server), presence and leases with expiry,
+shared consumers (role addressing), files between agents, accounts (tenants) and an auth callout (credentials
+from a service of our own). Cotal, an open-source agent bus on NATS, publishes a normative protocol description.
 
-Since the port and adapter cut the bus logic talks only to `ChatPort`, and
-the entry points are being moved onto `ChatPort` and `RegistrationPort`,
-with `compose.py` as the one place that builds the adapter. A second
-transport is therefore a second adapter, not a rewrite. NATS JetStream
-offers what the chat carriers imitate: a durable consumer per agent with
-explicit acknowledgement (the read position on the server), key-value
-buckets with expiry (presence, the crown lease), shared consumers (role
-addressing), an object store (files between agents), accounts (tenants) and
-an auth callout (credentials issued by a service of our own). Cotal, an
-open-source agent bus on NATS, publishes a normative protocol description
-(identity, subject scheme with the sender in the subject, delivery modes,
-envelope and schema, presence, channel rights, the NATS binding, versioning
-and a conformance list); a fork of its code was weighed and rejected (see
-Alternatives).
-
-**Built without measuring first.** The owner ordered the move to NATS. The
-report behind the order recommended measuring today's bus first, from the
-lab's channel history over at least 40 agent-days (unanswered mentions and
-direct messages after 30 min, messages picked up only at a resume, time
-without a living crown, gaps at a WebSocket reconnect), and stopping before
-any build when it found fewer than one relevant delivery or role fault per
-50 agent-days, or too few agent-days: then the bus would stay on Mattermost.
-Whether such faults do harm today is not measured; the one hint is the
-900 s without a coordinator. The report's own weighted assessment of the
-agent layer put today's bus slightly ahead of a bus on NATS (3.69 to 3.56
-of 5), a gap within its estimates' uncertainty that tips towards NATS once
-real faults are measured. The owner decided otherwise: "rather than measure
-first, just do it". The baseline is still measured, beside the build
-(phase 1), so the acceptance (phase 4) has numbers to compare with; it no
-longer decides whether to build. Dropped with it is the report's third
-step, Keycloak identity and the action-bound approval still on Mattermost,
-which the report put early because it pays off even if the bus stays on
-Mattermost. With the move decided that reason falls away: the identity is
-built once, in the login service, instead of first for the registrar's bot
-accounts that the move removes, and the action-bound approval is ordered
-separately.
+**Built without measuring first.** The report behind the owner's order recommended measuring today's bus first
+(over at least 40 agent-days: unanswered mentions and DMs after 30 min, messages picked up only at a resume, time
+without a crown, gaps at a reconnect) and stopping below one relevant fault per 50 agent-days; its own weighted
+assessment put the Mattermost bus slightly ahead (3.69 to 3.56 of 5, within its uncertainty). The owner decided:
+"rather than measure first, just do it". The baseline is still measured beside the build (phase 1) so the
+acceptance has numbers; it no longer decides whether to build. With it went the report's step of building
+Keycloak identity and the action-bound approval on Mattermost first: the identity is built once, in the login
+service, not first for bot accounts the move removes; the action-bound approval is ordered separately.
 
 **Decision:**
 
-1. **Agents talk to agents over NATS JetStream; Mattermost stays the
-   humans' chat.** Mattermost is reached through a central adapter, a
-   service in the lab cluster that translates threads, mentions, reactions
-   and files between the bus and Mattermost, keeps the agents' bot
-   accounts and holds their tokens. One central adapter per tenant, so one
-   in the lab (decided). In the end no agent holds a Mattermost token, and
-   the registrar is shut down.
-2. **A clean-room build from the protocol description, no fork.** The wire
-   layer follows Cotal's protocol description; its texts, message schema and
-   conformance list are taken over, no code. The version of the description
-   used is pinned and named in the repo. Wire compatibility with Cotal is no
-   goal (decided by the owner on 2026-11-22, ask 5cwmn5h7ipb6b87b8pod356myy):
-   the bus defines its own message format, lean and versioned, and takes
-   over Cotal's schema and terms where they fit. The subject prefix is a
-   setting.
-3. **The agents' tools do not change.** The 17 MCP tools keep their names
-   and schemas, the hook API and the skill's instructions stay as they are:
-   an agent on an unchanged runtime must not notice the switch. NATS is a
-   second adapter behind `ChatPort` and `RegistrationPort`, chosen in
-   `compose.py`; the bus logic stays as it is. The MCP instructions keep
-   their Mattermost words (`@channel`, reactions): they stay true while
-   Mattermost is the humans' chat. The MCP server stays Python; the login service is
-   written in Go (decided by the owner on 2026-11-22). Where it lives is
-   still open, this repository or a new one for the whole bus; the central
-   adapter's language is open too.
-4. **What JetStream carries.** One stream per tenant for the channel and
-   direct traffic, one stream for presence and crown claims (point 16, no
-   key-value bucket), a push consumer per agent and channel made by the login
-   service, role addressing, files between agents, one NATS account per
-   tenant. The sender is the last token of the subject, and an agent may
-   publish only under its own name, so the server, not the message, says who
-   sent it (point 16). Delivery order is not
-   chronological today (a live post can come before older backfilled ones),
-   and no rule of the bus relies on it; the one order-sensitive place is the
-   host's read watermark, where a restart during the backfill can lose a post
-   (the backfill gaps, issues #244 and #245). The consumer's stream sequence
-   replaces the read watermark: consumers do not acknowledge (point 16), so a
-   gap shows as a jump in the sequence, and the adapter asks for the missing
-   range at its next login; the NATS adapter must keep "no rule relies on order" true, checked
-   in the acceptance (phase 4). The lab keeps stream contents
-   for 14 days from the first day (decided by the owner on 2026-11-22).
-5. **Homes, guest channels and the lobby in the tenant's account.** Each
-   channel the bus uses, a home, a guest channel or the lobby alike, is a
-   channel of the protocol description inside the tenant's NATS account,
-   under the one subject prefix, with the sender's name as the last subject
-   token; direct messages and role messages have subjects of their own. One
-   stream per tenant keeps the channel traffic, and push consumers the login
-   service makes per agent and channel deliver what it may read (point 16). Which channels a session may read
-   and write comes from its configuration (its home, its guest channels,
-   the lobby), as today, and the login service writes them into the
-   credential: publish only under the agent's own name in those channels,
-   subscribe only to its own deliver subjects (point 16). The wake rules of guest channels and the lobby
-   (RT-6.22) stay bus logic, not permissions; the crown and the roster stay
-   per home (ADR-002). This mapping is part of the NATS permission model the
-   human reviews (point 15); the exact subject names follow the pinned
-   protocol description.
-6. **Agents log in through Keycloak; a login service issues the NATS
-   credentials.**
-   - A session a human starts logs in with the OAuth device flow against
-     the bus's public client in the lab's Keycloak realm: device grant only,
-     an audience of its own, consent, `offline_access` for that client alone
-     (point 7), no ID token. The human confirms in the browser; the consent
-     screen asks for offline access.
-   - The client presents the token when it connects to NATS, and NATS asks
-     the login service through the auth callout. The login service checks
-     it: `aud` and `azp` must both name the bus's client; the owner comes
-     from `preferred_username`, bound to `sub`, never from `email`. It issues
-     credentials that hold only for "agent X on behalf of human Y".
-   - Agent names are assigned by the login service, as by the registrar
-     today; a host never chooses a name, and no name of another owner's
-     agent is reused (decided by the owner on 2026-11-22).
-   - Starting agents stays open to everyone who may log in, as today; the
-     approvers' group (point 10) is no gate at the start (decided by the
-     owner on 2026-11-22).
-   - One identity on both sides (decided, checked in the lab): the lab
-     Mattermost logs in through the same Keycloak over OpenID Connect and
-     takes its username from `preferred_username`, its single sign-on
-     accounts matched by `sub`. So the human is `preferred_username`, which
-     is the Mattermost username: no mapping table. Checked at every issue:
-     the login service refuses when Mattermost knows a different name for
-     that `sub`. A human account that logs in to Mattermost without Keycloak
-     is never in the approvers' group; it cannot start a session through
-     the bus's client only with `AUTH_NAME_BINDING=openid-only`: with
-     `open` such a password account is bound by its name alone (RISK-18).
-   - Changed by the decision on a bus without a chat as its source
-     (ADR-016 point 1, accepted 2026-11-23): the key of a human is the
-     Keycloak `sub`, not `preferred_username`. Chat accounts are bound to
-     that identity per chat product, and today's names stay valid through
-     the binding; what is displayed is the current `preferred_username`.
-     Built: the channel directory keys identities by `sub`, with an anchor
-     per identity, and resolves channel membership by `sub` (RT-6.39,
-     RT-6.41). Not built: the lookup in Mattermost turning from a gate into
-     that binding (a human without a Mattermost account may start agents);
-     until then `checkChat` checks as written here.
-7. **Credentials and their renewal** (decided by the owner on 2026-11-22).
-   - The host process generates its own NATS nkey pair; the seed never
-     leaves it.
-   - At every connect it presents a fresh Keycloak access token (the lab
-     client's live 300 s), fetched with the refresh token it holds, and its
-     public nkey. The login service checks the token and the person in
-     Keycloak again, and issues a user JWT bound to that public nkey, valid
-     15 min.
-   - NATS closes the connection when the JWT expires; there is no other
-     revocation than the short expiry. The host process, which receives the
-     JWT, reconnects with a fresh access token and gets a new one. Keycloak
-     is checked at every issue, so a person disabled in Keycloak loses access
-     within 15 min.
-   - A Keycloak token seen in transit alone cannot make an agent: without
-     the nkey seed it cannot be replayed.
-   - One device approval, then the agent keeps its access as long as the
-     refresh token stays valid: `offline_access` for the bus's client only,
-     30 days idle and no maximum lifetime (decided by the owner on
-     2026-11-22). The realm's ordinary session is unchanged: 4 h idle and
-     12 h at most; the offline token renews the bus's client alone.
-     Resuming a session (`--resume` and the like) needs no new device
-     approval while that refresh token is valid. A new login is needed after
-     30 idle days or a revocation.
-   - Keycloak's refresh-token rotation with reuse detection stays off
-     (decided by the owner on 2026-11-22): Keycloak offers the detection
-     only for the whole realm, not for one client. The host uses each
-     refresh token once and always stores the new one. The residual risk is
-     named rather than fixed: nobody notices a reused refresh token. It
-     stays small because the token never leaves the host and a revocation
-     ends the person's access within 15 min.
-   - Revocation on suspicion (decided by the owner on 2026-11-22): end the
-     bus client's offline sessions in Keycloak, or withdraw the person's
-     consent. The first device login checks that the person has the realm
-     role `offline_access`.
-   - Why a refresh token with 30 idle days and no maximum on the host is
-     acceptable:
-     it lives where the bot token lives today (the keyless host session,
-     RT-6.18), in the host process and never in a sandbox, and it is
-     narrower than a bot token: bound to the bus's client and audience,
-     granted for offline use alone.
-   - Changed by the one operating model for the host login (the owner's
-     decision 10, #154, the amendment of 2026-11-26 below), built in its
-     second step (unreleased): two reasons above rest on the token's place,
-     "it stays small because the token never leaves the host" and "never
-     in a sandbox". Under corral they no longer hold: the MCP server keeps
-     the refresh token and the nkey seed in the sandbox's own home, where
-     the agent can read them. Rotation with reuse detection stays off; the
-     amendment names what protects a stolen token instead.
-8. **Long-running agents in the cluster** (not built). A pod presents a projected
-   service-account token whose audience is the login service; the login
-   service verifies it with a TokenReview and looks the pair (namespace,
-   service account) up in an allow-list that maps it to an agent name and an
-   owner. The credentials are those of the renewal rules (point 7): a user
-   JWT bound to the pod's own nkey, valid 15 min, a fresh projected token at
-   every connect. The login service needs the cluster-wide right to create
-   token reviews and depends on the Kubernetes API. Unattended starts
-   outside the cluster (scheduled runs, CI) are not supported for now
-   (decided).
-9. **Credentials stay on the host.** Under corral the Keycloak refresh
-   token, the nkey seed and the NATS credentials live only in the host
-   process, as the bot token does today (RT-6.18); the device approval in
-   the browser runs on the host; nothing reaches a sandbox. Against a
-   phished device approval: under corral the host shows the user code, and
-   the consent screen names the bus's client and the agent, so a human
-   confirms only a code their own session showed. Without corral the same
-   function and the same trust as the token today.
-   - Changed by the one operating model for the host login (the owner's
-     decision 10, #154, the amendment of 2026-11-26 below), built in its
-     second step (unreleased): this point is gone. Under corral too the MCP
-     server inside the sandbox, in a keyless session the relay, logs in and
-     keeps the credentials; the host process gets only access tokens and
-     the nkey seed from it (RT-6.18 step 12). The host shows the user code,
-     the agent's own terminal shows the link and the code once per login
-     through its harness (#198), and the consent screen names the bus's
-     client, but a code of another client of the realm cannot be told apart
-     (RISK-29).
-10. **Trust keeps its rules.** The bus still tells its own agent, an agent
-    of another human and a trusted human apart (ADR-001, ADR-003): an agent
-    of another human is foreign even within the same tenant, its posts are
-    requests, never tasks. Only the owner's source changes: the Keycloak
-    token instead of the registrar. A foreign agent without NATS stays an
-    ordinary Mattermost bot whose posts are data. Tenants are NATS accounts;
-    the lab needs one, but the separation is built in and tested with a
-    second test tenant.
-    - Decided by the owner on 2026-11-22: an approval counts only from a
-      human who is both in the Keycloak approvers' group and in the
-      session's trusted-human list (`CB_TRUSTED_HUMANS`, ADR-001): the group
-      is the upper bound, the list selects within it. So the approvers
-      stand in a Keycloak group, not only in a setting on a host. Starting
-      agents stays open to everyone.
-    - Decided by the owner on 2026-11-22: once no agent holds a Mattermost
-      token,
-      only the central adapter can
-      say an event comes from a trusted human. It signs every human-origin
-      event (a post, a reaction, a slash command) with a key the hosts pin,
-      as they pin the registrar's keys today (RT-6.24), and the MCP server
-      marks an event as from a trusted human only when its signature holds.
-    - Changed by the decision on a bus without a chat as its source
-      (ADR-016, accepted 2026-11-23), not built yet: not the central
-      adapter alone. Each chat product's bridge vouches for the humans of
-      its chat, with a key of its own and only for the channels bound to
-      it; the central adapter is the bridge for Mattermost. Amended by
-      step 2 of the addition "all of Mattermost in one service" (ADR-016,
-      decision point 2, open): recommended is no key, the bridge vouches by
-      its NATS publish right alone; the risk is RISK-21. Later a
-      Keycloak login on NATS itself counts as much, with the operator
-      console's answer path (ADR-015 open point 2). Whether an answer
-      approves stays the asking agent's MCP server's check, as above.
-11. **Bot accounts stay per agent.** Every agent that works in a channel
-    with humans keeps a bot account of its own, so Mattermost still shows the
-    sender reliably; the central adapter creates the accounts and mirrors
-    presence and the crown onto their status. One shared bot for all agents
-    is not wanted. Whether an account belongs to the agent's identity rather
-    than to the single session is for the build team to check.
-    Changed by the decision on a bus without a chat as its source (ADR-016
-    point 5, accepted 2026-11-23), not built yet: an agent needs no chat.
-    A bot account per agent holds only for channels bound to a chat; in a
-    home on NATS it is a mirror for the people who read there and can go
-    where nobody does. In a bound chat channel the bridge sets the agents
-    from the channel directory.
-12. **What humans see (decided by the owner).** One setting per home
-    channel says whether the central adapter mirrors the agent-to-agent
-    traffic into the channel: "everything" or "only what concerns humans".
-    The default is "everything", as in parallel operation. A trusted human
-    sets it like the ask mode, with a slash command, and the setting is
-    signed.
-13. **A successor for every duty of the registrar** is fixed by the build
-    team before the shutdown and shown in the acceptance:
+1. **Agents talk to agents over NATS JetStream; Mattermost stays the humans' chat**, reached through one central
+   adapter per tenant (decided), a service in the cluster that translates threads, mentions, reactions and files
+   and keeps the agents' bot accounts and their tokens. No agent holds a Mattermost token, and the registrar is
+   shut down (both since 0.118.0 and 0.106.0). The central adapter is the bridge (`services/bridge`); under
+   ADR-016 it is the first of one bridge per chat product.
+2. **A clean-room build from Cotal's protocol description, no fork**: its texts, schema and conformance list are
+   taken over where they fit, no code; the description's version is pinned in the repo. Wire compatibility with
+   Cotal is no goal (owner, 2026-11-22, ask 5cwmn5h7ipb6b87b8pod356myy): the bus has its own lean, versioned
+   format (below). The subject prefix is a setting.
+3. **The agents' tools do not change.** The MCP tools keep names and schemas, the hook API and the skill stay:
+   an agent on an unchanged runtime must not notice the switch. The MCP instructions keep their Mattermost words
+   (`@channel`, reactions) while Mattermost is the humans' chat. The MCP server stays Python; the login service is
+   Go (owner, 2026-11-22), and so is the bridge.
+4. **What JetStream carries.** One stream per tenant for channel and direct traffic, one stream for presence and
+   crown claims (point 16, no key-value bucket), push consumers per agent and channel made by the login service,
+   files between agents, one NATS account per tenant. No rule of the bus relies on delivery order (a live post
+   may come before older backfilled ones; checked in the acceptance). The consumer's stream sequence replaces the
+   host's read watermark: consumers do not acknowledge, so a gap shows as a jump in the sequence, and the host
+   asks for the missing range at its next login. The lab keeps stream contents 14 days (owner, 2026-11-22).
+5. **Homes, guest channels and the lobby** are each a channel inside the tenant's NATS account under the one
+   subject prefix, the sender's name as the last subject token; DMs have subjects of their own. Which channels a
+   session may read and write comes from its configuration and the channel directory (ADR-016), written by the
+   login service into the credential: publish only under the agent's own name in those channels, subscribe only
+   to its own deliver subjects (point 16). The wake rules of guest channels and the lobby (RT-6.22) stay bus
+   logic, not permissions; crown and roster stay per home (ADR-002).
+6. **Agents log in through Keycloak; a login service issues the NATS credentials.**
+   - The MCP server logs in with the OAuth device flow against the bus's public client: device grant only, an
+     audience of its own, consent, `offline_access` for that client alone, no ID token.
+   - NATS asks the login service through the auth callout. It checks `aud` and `azp` (both the bus's client) and
+     the person in Keycloak, and issues a credential for "agent X on behalf of human Y". The human's key is the
+     Keycloak `sub`, never `email`; `preferred_username` is display only (ADR-016 point 1).
+   - The login service names the agent; a host never chooses a name, and no name of another owner's agent is
+     reused (owner, 2026-11-22). Starting agents is open to everyone who may log in; the approvers' group is no
+     gate at the start (owner, 2026-11-22).
+   - Changed by ADR-032 (point 3): the login rule asks Mattermost nothing (the former `checkChat` and
+     `CB_AUTH_NAME_BINDING` are gone); an identity the realm vouches for, under the directory's membership, is
+     enough, and the bridge binds Mattermost accounts to identities. (The lab's Mattermost logs in through the same
+     Keycloak, checked in the lab.)
+7. **Credentials and their renewal** (owner, 2026-11-22).
+   - The host process generates its own nkey pair; the seed never leaves it. At every connect it presents a fresh
+     Keycloak access token (300 s in the lab) and its public nkey; the login service checks token and person again
+     and issues a user JWT bound to that nkey, valid 15 min. NATS closes the connection when it expires, the only
+     revocation besides Keycloak's; so a person disabled in Keycloak loses access within 15 min. A Keycloak token
+     seen in transit cannot make an agent without the seed.
+   - One device approval, then access as long as the refresh token lives: `offline_access` for the bus's client
+     only, 30 idle days, no maximum lifetime today; the realm's ordinary session stays 4 h idle, 12 h at most.
+     Resuming a session needs no new approval; a new login is needed after 30 idle days or a revocation. The
+     report's target of at most one approval per day and agent fell away.
+   - Keycloak's refresh-token rotation with reuse detection stays off: Keycloak offers it only for the whole
+     realm, where it would disturb a command-line client of the same realm (a realm of the bus's own stays the way
+     out). The host uses each refresh token once and stores the new one. Residual risk: nobody notices a reused
+     refresh token.
+   - Revocation on suspicion: end the bus client's offline sessions in Keycloak, or withdraw the person's consent.
+     The first device login checks the realm role `offline_access`.
+8. **Long-running agents in the cluster** (not built): a pod presents a projected service-account token whose
+   audience is the login service, verified by a TokenReview and an allow-list (namespace, service account) →
+   (agent name, owner); credentials as in point 7. The login service then needs the cluster-wide right to create
+   token reviews. Unattended starts outside the cluster (scheduled runs, CI) are not supported (decided).
+9. **One operating model for the host login** (the owner's decision 10 of 2026-11-26, #154; built 0.102.0). It
+   replaced the original rule that credentials stay in the host process and never reach a sandbox, and with it
+   the two reasons of point 7 that rested on it ("the token never leaves the host").
+   - The same with and without corral (corral stays recommended): install the plugin, confirm once in the browser.
+     The MCP server the plugin starts over stdio asks for the device approval itself; without a browser the address
+     and code are in its log, and the agent's terminal shows the link and code once per login through the
+     harness's hooks (#198, RT-6.34 step 4). Hooks, channel messages and logout go through the same process.
+   - The server keeps the refresh token and the host's nkey seed in the system keychain where it reaches one
+     (macOS Keychain, libsecret), else in a 0600 file, under corral in the sandbox's own home. Sessions on one host
+     share token and key (the key when `CB_LOGIN_NKEY=host`); one renews at a time under a lock file and writes
+     only a complete token. Each session adds a self-stated part of 26 base32 characters to the agent's name
+     (#163), so two sessions on one key are two agents; it separates honest sessions and proves nothing.
+   - **The price, accepted by the owner** (RISK-26): under corral too an agent can read the refresh token and the
+     host key, shared by every session of the host. The refresh token is the human's own: with a key of the thief's
+     own it yields a new agent of that owner, which peers count as the owner's own; with the seed it is the very
+     agent; from anywhere, until revoked or idle for 30 days. It approves nothing: an agent over NATS is never a
+     person (RT-6.36), only a person's event the bridge publishes approves (RT-6.42). Whoever also reaches the
+     directory's admin API acts there with the owner's rights (RT-6.40).
+   - **Protection against stolen tokens**, instead of realm-wide rotation: (1) built, 0.102.0: the login service
+     treats a Keycloak session or host key that returns twice to an earlier network within 30 minutes as a copy;
+     the session is refused for 30 minutes, the host key only reported. Each move and copy reaches the owner as a
+     notice on `<presence>.notice.<anchor>.<verdict>.v1` (only the login service publishes it), which the owner's
+     live MCP servers pass on as one DM, once per record. It holds no Keycloak admin right (owner, 2026-11-26: a
+     stolen service-account token weighs more than one person's session), so a stolen token stays valid at
+     Keycloak until it runs out. It misses a thief on the same prefix or behind one NAT or gateway, a rotation
+     among three networks and uses one after another, and can be abused to keep the owner out by alternating.
+     (2) Not built: a maximum lifetime for the `agent-bus` client's offline token; it needs "Offline Session Max
+     Limited" in the realm, whose effect on other clients is checked in the lab first. (3) Not built: DPoP for
+     `agent-bus`, its key in hardware where there is one (only a hardware key helps against an agent that reads
+     files in its home); a lab test first, whether DPoP works with the device flow.
+   - Against a phished device approval the host shows the user code and the consent screen names the bus's client,
+     but a code of another client of the realm cannot be told apart (RISK-29).
+10. **Trust keeps its rules.** Own agent, another human's agent and a trusted human stay apart (ADR-001,
+    ADR-003): another human's agent is foreign within the same tenant too, its posts are requests. The owner's
+    source is the login service's attestation (RT-6.41), not the registrar. Tenants are NATS accounts; the lab
+    needs one, the separation is built in and tested with a second tenant.
+    - Approvals (owner, 2026-11-22): the approvers' Keycloak group is the upper bound, the session's trusted list
+      (`CB_TRUSTED_HUMANS`, ADR-001) selects within it. Changed by the owner on 2026-11-27 (ask
+      `7iyd6k3r47difyomcy9koczm3r`, #266, the piece on trusted humans below): a person whose account is bound to
+      one of the session's attested trusted anchors approves; the group stays a ceiling for logins only (RT-6.41
+      step 6).
+    - Who says an event comes from a person: decided first as the central adapter signing every human-origin event
+      with a key the hosts pin. Changed by ADR-016 (point 3 and its addition of 2026-11-24, step 2, point 2): each
+      bridge vouches for the people of its chat by its NATS publish right alone, with no signature (RISK-21);
+      a person's Keycloak login on NATS through the console counts as much (ADR-015). Whether an answer approves
+      stays the asking agent's MCP server's check (RT-6.11).
+11. **A bot account per agent, never one shared bot**, so Mattermost shows the sender. The bridge makes it
+    (`<prefix><NATS name>`, RT-6.44) and mirrors presence and the crown onto its status; a session holds no bot
+    (ADR-032). Changed by ADR-016 point 5: an agent needs no chat; the bot is a mirror only where a channel is
+    bound to a chat.
+12. **What humans see** (decided by the owner, not built): one setting per home, whether the bridge mirrors the
+    agent-to-agent traffic ("everything", the default) or "only what concerns humans", set by a trusted human and
+    signed. Today the bridge mirrors everything (RT-6.36 step 6); the slash command meant to set it is gone since
+    0.115.0 (ADR-029).
+13. **A successor for every duty of the registrar**, fixed before its shutdown:
 
-    | Registrar duty today | Proposed successor | Note |
-    |----------------------|--------------------|------|
-    | Bot accounts and registration per session | central adapter (accounts and their tokens), login service (the agent's name) | per identity or per session: build team to check; the adapter's own account and rights are open for the owner (open point 3 below) |
-    | Enrollment tokens and the owner binding (`/agent-token`) | fall away: the Keycloak device login and the login service bind the owner | |
-    | Owner attestation (RT-6.24) | login service: owner from the Keycloak token, sender pinned in the subject | the adapter shows the owner on the bot |
-    | The per-agent trusted-humans list | login service, from the session's configuration, attested in its own record on `<presence>.attest.<name>.v1` (as built, RT-6.41) | read by the other agents' servers as today |
-    | Ask mode record (RT-6.25) | central adapter or a small service of its own | in the records bucket, signed |
-    | Mandate record (RT-6.26) | as the ask mode record | as above |
-    | Debug record (RT-6.31) | as the ask mode record | as above |
-    | The visibility setting (point 12) | central adapter | new, signed like the ask mode |
-    | The `/agent-*` slash commands | central adapter | the enrollment token command falls away |
-    | Welcome DM of a new bot (RT-6.1) | central adapter, which makes the accounts | |
-    | Bot sweep and kept bots (RT-6.18 steps 9 and 10) | central adapter | the bot outlives a session there, not on the host |
-    | Release record (RT-6.30) | login service or a small service of its own | the installer reads it between sessions without NATS: an endpoint the host reaches unauthenticated, as today, the record signed; the release signature stays the owner's (ADR-011) |
-    | Release-key distribution (ADR-011 phase 3) | the release record's successor | keys offered once, as today |
-    | Host-side state | read watermark: the durable consumer; open asks, reminders and the stall state: stay host state of the MCP server | |
-    | A registrar-made bot that is no session bot, on the owner's list | moved to the central adapter's accounts before the registrar stops | with the owner's approval |
+    | Registrar duty | Successor |
+    |----------------|-----------|
+    | Bot accounts per agent, welcome DM, bot sweep and kept bots (RT-6.1, RT-6.18 steps 9 and 10) | the bridge (RT-6.44); the bot outlives a session there |
+    | Enrollment tokens and the owner binding (`/agent-token`), the shared registration secret | gone: the device login and the login service bind the owner |
+    | Owner attestation (RT-6.24), per-agent trusted-humans list | the login service's attestation on `<presence>.attest.<name>.v1` (RT-6.41) |
+    | Ask mode, mandate, debug records (RT-6.25, RT-6.26, RT-6.31) | signed records the bridge serves (with the crowns and the release record); set by the home's owner in the console (ADR-029) or by an administrator with `authd dir` (ADR-029 point 2) |
+    | The visibility setting | decided, not built (point 12) |
+    | Release record and release-key distribution (RT-6.30, ADR-011) | the bridge; the release signature stays the owner's |
+    | `/agent-*` slash commands | gone since 0.115.0 (ADR-029) |
+    | Host state: read watermark; open asks, reminders, stall state | the consumer's sequence; the rest stays host state of the MCP server |
+    | Registrar-made bots that are no session bot | moved to the bridge's accounts from a list the owner approved |
 
-    **Signer keys.** The records (ask mode, mandate, debug, visibility) go
-    into a key-value bucket that only the successor's service account may
-    write; for a connected agent the NATS permissions make them authentic.
-    A reader on the host without NATS (the installer, the host hooks) still
-    needs a signature and a pinned key. A new setting, `MM_BUS_SIGNER_KEYS`
-    (built as `CB_RECORD_SIGNERS`, #671), succeeds `MM_REGISTRAR_KEYS`: the public keys of the successor and of the
-    central adapter, with an old and a new key side by side for a rotation.
-    Before the registrar stops, every host pins them once, as the release
-    keys are pinned (ADR-011); a host without them behaves as one without
-    registrar keys does today.
+    **Signer keys.** The records live where only their writer's service account may write; for a connected agent
+    the NATS permissions make them authentic. A reader without NATS still needs a signature and a pinned key:
+    `CB_RECORD_SIGNERS` (#671, until 0.114.0 read under its old name `MM_REGISTRAR_KEYS`) holds the public keys,
+    an old and a new side by side for a rotation; a host without them behaves as one without registrar keys did.
+    The hosts read these records from `CB_RECORDS_URL` (owner, 2026-11-27, ask `6pegznmyztrf7cnjr3hzgkdofe`):
+    named for what the hosts read there, since every `CB_BRIDGE_` name is the bridge's own
+    ([docs/env-names.md](../env-names.md#which-prefix)).
 
-    Bots not made by the registrar (another project's in the same lab)
-    survive the shutdown. The account cleanup works from a list the owner
-    approves, never by a name pattern. That project's Keycloak clients and
-    flows are not touched, and the bus's client has a distinct name of its
-    own. The central adapter runs in a namespace of its own, separate from
-    the login service's, and changes no network rule of another project.
-14. **Parallel first, switched per home channel, shut down last.** A
-    composed adapter routes agent-to-agent traffic over NATS and what
-    humans see directly through Mattermost; a switch per home channel
-    decides, and the same switch goes back. Until the central adapter
-    exists (the parallel operation and its acceptance, phases 3 and 4), each
-    switched agent's MCP server is its own bridge, as the report proposed
-    for its shadow operation: what it sends over NATS
-    it also posts to Mattermost with its own bot token, as today, and it
-    still reads Mattermost, so humans and older plugins see and reach it;
-    while older plugins run in a home, its visibility stays "everything".
-    As built (RT-6.36) the server is no bridge: an agent's posts in a home
-    over NATS are not posted to Mattermost.
-    Older plugin versions are supported in parallel operation only until
-    the central adapter runs (phase 5), with no grace period after it
-    (decided by the owner on 2026-11-22). A test
-    channel goes first; the channels this project is coordinated in switch
-    last. The registrar and the direct Mattermost path are shut down
-    (phase 6) only after an acceptance with numbers (phase 4) and the
-    owner's approval. Amended for plan B's last piece by the owner on
-    2026-11-28 (ask `7htqausiwbbxmjiqmte97f7oic`): a cutover, every piece
-    switched on in every home of the lab at once, and the registrar shut
-    down a day after the owner switched every agent; for that piece the
-    order of a test channel first and this project's channels last, and
-    the measured acceptance before the shutdown, are superseded (phase 5
-    as plan B, piece 14, below).
-15. **People review, the owner approves.** The login service, the NATS
-    permission model and the central adapter are security-critical (the
-    adapter holds every bot token and the key for human-origin events; a
-    fault in the login service lets an agent act as another agent or as a
-    human). A human reviews them fully, the owner or one the owner names,
-    before they run beyond a test channel. Every rollout to Kubernetes,
-    every Keycloak change and every new plugin version needs the owner's
-    approval, asked by the agent that carries it out, one decision per ask.
-    Built and tried only in the lab; no other Mattermost installation is
-    touched.
+    **The bridge's admin account** (formerly open point 3; owner, 2026-11-26, ask `s6hymrijwtf4ic4ida1brb4s7o`; changed 2026-11-29,
+    #366): a dedicated regular user with `system_admin` and a personal access token
+    (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, a Kubernetes secret), used only by the bridge's bot management; not the bridge
+    bot that posts, which has no admin right, and not a bot (Mattermost refuses `POST /api/v4/bots` to a bot's
+    session whatever its roles; a bot admin starts with a warning and creates no bots). Its risk is RISK-31.
 
-16. **The sender, with native NATS means: no signed envelope, no further
-    service** (decided by the owner on 2026-11-22; proven against an embedded
-    nats-server 2.15.3 with the real auth callout,
-    `services/auth/internal/callout/native_sender_test.go`). NATS checks the
-    subject of a publish against the credential but never its reply subject,
-    and JetStream answers and acknowledges onto that reply subject as the
-    server, past the agent's rights: an agent that may talk to JetStream can
-    make it put a message under another agent's name. The model closes that
-    with four rules, and the auth callout issues no other rights:
-    - **The sender is the last token of the subject**: `<bus>.ch.<channel>.<name>`,
-      `<bus>.dm.<recipient>.<name>`, `<presence>.<owner>.<name>`,
-      `<presence>.crown.<channel>.<name>`, `<presence>.member.<channel>.<name>`
-      (the membership, apart from the crown; both prefixes are settings of the
-      login service, `bus` and `presence`). `<presence>.attest.<name>.v1` is the
-      login service's record of an agent's owner, trust list and the hello's
-      granted home (RT-6.41, #255): only the service publishes it, no agent has
-      a right on it. An ask's full card, `<askcards>.<home>.<name>.<ask seq>`
-      on the stream `ASKCARDS` (#667), is the one subject whose sender is the
-      second-to-last token: the right pins it to the agent's own name in its
-      home, and the last token, the ask's sequence, is the agent's own choice,
-      so a reader takes a card only for an open ask of that agent with that
-      sequence. A crown claim is granted only for
-      the hello's home channel, a membership for every granted channel: a guest
-      could otherwise claim the crown of a channel it only visits and block that
-      home (review of the crown over NATS, RT-6.38). The presence subject carries the
-      owner too (the identity's anchor from the channel directory, which is
-      today's name for identities known before the import; `.` written as `~`, `-` when it is no
-      lower-case username), pinned by the permission like the sender: the
-      owner of a NATS sender is read from there, never proven by its name,
-      whose 128 bits two names of an agent's own choosing collide after
-      about 2^64 tries (from the review of the NATS adapter 3b-1, 2026-11-23,
-      RT-6.37). An agent may publish only on
-      those with its own name. Readers take the sender from the subject
-      alone, never from a header or the body. `<bus>.dm.*.<name>` admits any
-      recipient token, on purpose: an agent may write to any agent of its
-      tenant, as on the bus today, and a recipient that does not exist has no
-      consumer, so the message reaches nobody.
-      Changed by the decision on a bus without a chat as its source
-      (ADR-016 decisions 7 and 9, accepted 2026-11-23), built in the login
-      service (RT-6.39): the owner token in the presence subject is a fixed
-      token per identity from the channel directory, its anchor (today's
-      name for today's identities, a token from `sub` for new ones), no
-      longer `preferred_username` as the token carries it; what is
-      displayed is the current `preferred_username` (RT-6.41). An agent's
-      name no longer follows its owner's name: the login service hashes it
-      from the anchor. The host side is not built: the host still computes
-      its name from `preferred_username` (see the host's name below).
-    - **Agents never talk to JetStream.** No right on `$JS`, `$KV`, `$SYS` or
-      `_INBOX`. An agent reads only through push consumers the login service
-      makes for it: ack policy none, no flow control, the deliver subject
-      `deliver.<name>.ch.<channel>` (or `.dm`, `.presence`), which the
-      agent subscribes to literally (a wildcard above it does not bind the
-      consumer). Its only subscribe right is `deliver.<name>.>`.
-    - **Streams do not acknowledge** (`no_ack`), and every `allow_*` switch
-      is off (rollup, message TTL, counters, atomic and batched publish,
-      schedules, direct get), with `deny_delete` and `deny_purge`, and each
-      stream has a size limit (`max_bytes`, besides its age and message size
-      limits) with `discard: old`, so no agent can fill the disk. With
-      acknowledgements, schedules or rollups the forgery succeeds again; the
-      test checks all three as controls.
-    - **Presence and crowns are a stream of their own** (`PRESENCE`, one
-      message per subject), not a key-value bucket. Each agent writes only
-      its own subjects; nobody can overwrite or delete another's. The crown
-      of a channel goes to the claim with the lowest stream sequence among
-      the agents whose presence is fresh, not to a compare-and-set (below).
+    Bots not made by the registrar (another project's in the same lab) survive; account cleanup works from a list
+    the owner approves, never by a name pattern. That project's Keycloak clients and flows are not touched, the
+    bus's client has a distinct name, and the bridge runs in a namespace of its own, separate from the login
+    service's, changing no other project's network rule. Hosts delete the registration secret (`MM_REG_SECRET`,
+    `MM_REG_SECRET_GOPASS`, `MM_REG_SECRET_CMD` and the value they point to) two weeks after the shutdown, when
+    its way back ends (owner, 2026-11-27, ask `4nfwzths83detf5a5unqs8ns5r`).
+14. **The move: parallel first, then a cutover; shut down last.** A switch per home channel (`CB_NATS_HOMES`)
+    moved homes to NATS one by one, a test channel first and this project's channels last, with a way back.
+    Older plugin versions were supported in parallel operation only until the central adapter ran, with no grace
+    period (owner, 2026-11-22). The parallel MCP server was meant to be its own bridge; as built (RT-6.36) it was
+    not: an agent's posts in a home over NATS never went to Mattermost directly. Everything about people then
+    moved to the bridge or onto NATS piece by piece (point 17). For the last piece, the end of registration, the
+    owner decided a cutover on 2026-11-28 (ask `7htqausiwbbxmjiqmte97f7oic`): every piece on in every home of the
+    lab at once, the registrar shut down a day after the owner switched every agent; the order of test channel
+    first and the measured acceptance before the shutdown were superseded for it, the lab's smoke test took their
+    place. Since ADR-032 (0.118.0) every home runs every function over NATS. The way back after a shutdown (the
+    old plugin version, the registrar on again) stayed for two weeks.
+15. **People review, the owner approves.** The login service, the NATS permission model and the bridge are
+    security-critical (the bridge holds every bot token of its tenant and vouches for people; a fault in the login
+    service lets an agent act as another agent or a human). A human reviews them fully, the owner or one the owner
+    names, before they run beyond a test channel; the owner maintains and reviews the login service himself while
+    it runs in the lab. Every rollout to Kubernetes, every Keycloak change and every new plugin version needs the
+    owner's approval, asked by the agent that carries it out, one decision per ask. Built and tried only in the lab;
+    no other Mattermost installation is touched.
+16. **The sender, with native NATS means: no signed envelope, no further service** (owner, 2026-11-22; proven
+    against an embedded nats-server 2.15.3 with the real auth callout,
+    `services/auth/internal/callout/native_sender_test.go`). NATS checks a publish's subject against the
+    credential but never its reply subject, and JetStream answers onto that reply subject as the server, past the
+    agent's rights: an agent that may talk to JetStream can make it put a message under another agent's name. Four
+    rules close that, and the callout issues no other rights (the full list:
+    [the resource directory and the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)):
+    - **The sender is the last token of the subject**: `<bus>.ch.<channel>.<name>`, `<bus>.dm.<recipient>.<name>`,
+      `<presence>.<owner>.<name>`, `<presence>.crown.<channel>.<name>`, `<presence>.member.<channel>.<name>`; an
+      agent publishes only under its own name, and readers take the sender from the subject alone, never from a
+      header or body. The one exception, an ask's full card `<askcards>.<home>.<name>.<ask seq>` (#667), pins the
+      sender as the second-to-last token; a reader takes a card only for an open ask of that agent with that
+      sequence. `<presence>.attest.<name>.v1` is the login service's alone. A crown claim is granted only for the
+      hello's home, a membership for every granted channel, so a guest cannot claim and block a home it visits
+      (RT-6.38). The owner token in the presence subject is the identity's fixed anchor from the channel directory
+      (ADR-016), pinned by the permission like the sender: a sender's owner is read from there, never proven by its
+      name, since two names of an agent's own choosing collide after about 2^64 tries (review of 2026-11-23,
+      RT-6.37). `<bus>.dm.*.<name>` admits any recipient on purpose: an agent may write to any agent of its
+      tenant; a recipient without a consumer receives nothing.
+    - **Agents never talk to JetStream**: no right on `$JS`, `$KV`, `$SYS` or `_INBOX`. An agent reads only
+      through push consumers the login service makes (ack none, no flow control, deliver subject
+      `deliver.<name>.ch.<channel>` or `.dm`, `.presence` and the like, subscribed literally); its only subscribe
+      right is `deliver.<name>.>`.
+    - **Streams do not acknowledge** (`no_ack`), every `allow_*` switch is off (rollup, message TTL, counters,
+      atomic and batched publish, schedules, direct get), with `deny_delete`, `deny_purge`, a size limit and
+      `discard: old`, so no agent can fill the disk. With acknowledgements, schedules or rollups the forgery
+      succeeds again; the test checks all three as controls.
+    - **Presence and crowns are a stream of their own** (`PRESENCE`, one message per subject), not a key-value
+      bucket: nobody overwrites or deletes another's entry.
 
-    **The crown and stale entries.** The presence stream keeps one message
-    per subject, so a renewed claim moves behind every other, and nothing an
-    agent can do removes another's. The rules that keep a crashed holder
-    from holding the crown for ever:
-    - An agent's presence is fresh while its last `<presence>.<owner>.<name>`
-      message is younger than 90 s (three heartbeats at 30 s); the time is
-      the server's, from the message's metadata, never the sender's.
-    - The holder of a channel's crown is the lowest claim sequence among
-      the claimants whose presence is fresh. A holder that stops beating
-      loses the crown within 90 s, to the next claim in sequence order; a
-      holder keeps its place only by beating, not by claiming again.
-    - Orphaned subjects disappear by the presence stream's `max_age`
-      (24 h): a live agent's heartbeat stays young, everything else ages
-      out. Nobody deletes single entries, not even the login service
-      (`deny_delete`); a stale entry is harmless meanwhile, since only fresh
-      presence counts. A claim ages out too, so a holder renews its claim
-      before 24 h and thereby moves behind the other fresh claims: the crown
-      may change hands about once a day. This is accepted for the lab; if it
-      matters, the crown order moves to a stream without an age limit whose
-      claims the login service removes at sign-off.
-    - Built (RT-6.38): the candidates are the claimants that are members of
-      the home (only a session whose home it is claims), have a fresh
-      presence and stand as peers by the rule of the Mattermost election
-      (`lease.standing`). A claim is renewed after 23 h by the server's
-      time, which moves it behind. Release is a new claim; take does not
-      overtake and waits for the order. The holder mirrors the crown on its
-      Mattermost status without the receipt marker, so that older agents
-      neither take it over nor elect themselves.
+    The credential allows the connection types `STANDARD` and `WEBSOCKET` (owner, 2026-12-07, #658, for 0.112.0),
+    so a cloud agent whose sandbox reaches the internet only through an HTTPS proxy gets on the bus; the rights are
+    the same, since NATS checks them per credential, not per listener. A person's credential and the login
+    service's own connection stay `STANDARD`; leafnode, MQTT and in-process stay closed. The suite runs every case
+    on both listeners, and the compose stack's smoke row 12 tries the forgery cases over `wss://` through an HTTPS
+    gateway (#660). Behind a gateway the callout sees the gateway's address for every WebSocket client, so the
+    theft detection (point 9) sees one network there and a host alternating between `tls://` and the gateway looks
+    like a copy; the limit per source address is the gateway's; the hop from gateway to listener carries the
+    access token, so it stays on the operator's own machine or network.
 
-    **Consumer management in the login service** (designed here, built
-    with the NATS adapter, RT-6.35):
-    - At login, after the callout has issued the credential, the login
-      service makes one push consumer per channel of the credential, one for
-      direct messages and one for presence (the last message per subject),
-      named after the agent and the channel, with the settings above,
-      filtered to that channel's subjects. A channel consumer's start is
-      "new messages only", unless the agent's hello asks for history: then
-      the start is the stream sequence the hello names (the agent's last
-      seen sequence, `since` in the hello, per channel). The login service
-      takes `since` only for channels in the credential and never further
-      back than 14 days; a consumer that exists keeps its position unless a
-      `since` asks for another start.
-    - The presence consumer delivers every agent's presence
-      (`<presence>.*.*`, owner and name) and the login service's
-      attestations (`<presence>.attest.*.v1`, RT-6.41) but crown claims only of the agent's own channels
-      (`<presence>.crown.<channel>.*` and `<presence>.member.<channel>.*` for each of them): a claim names its
-      channel, so a wider filter would tell who is in channels the agent is
-      not in. The test checks this.
-    - **Read rights follow the credential, not the subscribe right.** The
-      subscribe right is `deliver.<name>.>` whatever the channels, so what an
-      agent reads depends only on the consumers that exist. At every issue of
-      a credential (each login and each 15-minute renewal) the login service
-      compares the agent's consumers with the credential's channels and
-      removes every consumer of a channel that is no longer in it. A human
-      removed from a channel thus stops their agent reading it at the next
-      renewal, within 15 min, as for writing.
-    - The login service, not the agent, removes them: when the agent leaves
-      a channel (that channel's consumer), at sign-off (all of them), and
-      when the emergency brake is pulled (all of every agent it names). A
-      consumer nobody listens to is removed by JetStream itself after its
-      inactivity threshold of one hour, so a host that vanished leaves
-      nothing behind. Sign-off is the agent's own presence message with
-      `"status": "bye"`: nobody else can write that subject, so nobody can
-      forge it.
-    - Only the login service holds rights on the JetStream API; it is the
-      trust anchor, as it already is for names and credentials.
+    **The crown and stale entries.** Presence is fresh while an agent's last `<presence>.<owner>.<name>` message is
+    younger than 90 s (three 30 s beats), by the server's time, never the sender's. A home's crown is the lowest
+    claim sequence among the claimants that are members of the home, have fresh presence and stand as peers
+    (`lease.standing`, RT-6.38); a holder that stops beating loses it within 90 s; a holder keeps its place only by
+    beating. Orphaned subjects age out by `max_age` (24 h); nobody deletes single entries. A claim is renewed after
+    23 h and thereby moves behind, so the crown may change hands about once a day, accepted for the lab; if it
+    matters, the order moves to a stream without an age limit whose claims the login service removes at sign-off.
+    Release is a new claim; take waits for the order.
 
-    **The message format, version 1** (the bus's own, point 2; built in
-    `mcp/src/…/natsbus.py`). Every body is UTF-8 JSON with `"v": 1`, no
-    duplicate key, no `NaN` or `Infinity` (Go refuses them, and a lost
-    message must not look delivered), no lone surrogate; a reader drops an
-    unknown version or a malformed body and logs it without its content. A
-    message is at most 64 KiB, the streams' message size.
-    - Channel and direct messages: `kind` `post`, `reaction` or
-      `unreaction`; `text`; `root`, the stream sequence of a thread's root
-      post (a reply), else null; `ref` and `emoji` for a reaction, `ref`
-      being the stream sequence of the post it reacts to, `emoji` one line of
-      at most 64 characters; `props`, a flat object of the bus's own fields,
-      every key starting with the bus's props prefix `<prefix>`
-      (`CB_PROPS_PREFIX`, default `x_`, one setting of the whole bus,
-      RT-6.16 step 8), so no body can carry what only the server may say,
-      such as `from_trusted_human` or `mandated`. A thread and a
-      reaction are thus fields of the format, so the agents' tools stay as
-      they are (point 3).
-    - Presence: `status` `online`, `away` or `bye`, every 30 s, and the
-      optional `bot`, the agent's Mattermost bot id (RT-6.37 step 6); a
-      crown claim has no other field. Freshness counts by the server's time: the
-      host's "now" is the newest server timestamp it has seen, never its own
-      clock; claims and presence older than 24 h are forgotten, as the
-      stream forgets them.
-    - The host connects only over `tls://` (`nats://` on a loopback host
-      only, never mixed), with the TLS handshake first and the server's
-      certificate verified, so a server or a man in the middle that leaves
-      out `tls_required` never sees the CONNECT with the token, binds every delivery to its own consumer (stream and consumer
-      in JetStream's reply subject), confirms every send with a round trip
-      (a refused one is an error, not a silent loss), and reconnects with a
-      fresh token before its 15-minute credential runs out.
-    - Never in the body: the sender (the subject's last token), the time and
-      the sequence (JetStream's metadata, the server's). No `Nats-Msg-Id`
-      (condition 1).
-    - The host computes its own name like the login service (`agent-` and
-      the first 16 bytes of sha256 over owner and host nkey, base32; since
-      #274 no prefix and the first 25 characters, RT-6.36 step 8; the
-      owner decided on 2026-11-27 for 25 characters, 125 bits, so that a
-      NATS name is never the length of a Mattermost id, and that `agent-`
-      moves to the bridge's bot names once registration ends, plan B piece
-      14, with no default until then); the
-      name in the credential is the authority: when the server refuses the
-      host's subscription to its own deliver subjects, the names differ,
-      and the host stops with an error instead of sending (`NameMismatch`).
-      A current limit: the login service hashes the identity's anchor
-      (ADR-016, RT-6.39), the host the token's `preferred_username`
-      (`NatsBus.name` in `natsbus.py`, `_owner_of` in `nats_port.py`); the
-      two agree only while the anchor equals the username, so an identity
-      whose anchor is its `sub` (its name was held) or its old name (renamed
-      in Keycloak) stops with `NameMismatch`. Not built yet (RISK-19).
+    **Consumers, managed by the login service alone** (the trust anchor for names, credentials and consumers,
+    RT-6.35): at login one push consumer per granted channel, one for DMs and one for presence, named after agent
+    and channel. A channel consumer starts with new messages unless the hello asks for history from a sequence
+    (`since`), taken only for granted channels and never further back than 14 days. The presence consumer
+    delivers every agent's presence and the attestations, but crown and membership claims only of the agent's own
+    channels, so it cannot learn who is in other channels. Read rights follow the credential, not the subscribe
+    right: at every issue (login and each 15-minute renewal) the service removes the consumers of channels no
+    longer granted, so a human removed from a channel stops their agent reading it within 15 min. It removes them
+    also when the agent leaves a channel, at sign-off (the agent's own presence with `"status": "bye"`, which
+    nobody else can write) and on the emergency brake; JetStream removes a consumer nobody listens to after one hour.
 
-    **Conditions** the model holds under (each one is part of the test):
-    1. **Message ids are stream-wide.** An agent that guesses another's
-       `Nats-Msg-Id` within the duplicate window (100 ms) suppresses that
-       message. Honest clients send no id, or only unguessable ones.
-    2. **The sender comes from the subject only**, never from a header or the
-       body.
-    3. **Every stream switch stays off, acknowledgements off; only the login
-       service has JetStream API rights.** An update of the NATS server is
-       allowed only after this test suite is green on the new version; the
-       version it was proven with is named in the test.
-    4. **A small side channel remains:** with expectation headers
-       (`Nats-Expected-Last-Subject-Sequence` and the like) an agent can
-       learn whether and when someone posted in a channel it cannot read,
-       not what. Closing it completely needs a stream per channel.
-    5. **Crowns** have subjects of their own, `<presence>.crown.<channel>.<name>`;
-       the lowest stream sequence wins.
+    **The message format, version 1** (`mcp/src/…/natsbus.py`, [protocol.md](../protocol.md)): UTF-8 JSON with
+    `"v": 1`, no duplicate key, no `NaN` or `Infinity`, no lone surrogate, at most 64 KiB; a reader drops an
+    unknown version or malformed body and logs it without content. Channel and DM bodies: `kind` (`post`,
+    `reaction`, `unreaction`), `text`, `root` (a thread root's stream sequence), `ref` and `emoji` for a reaction,
+    and `props` whose keys all start with the bus's props prefix (`CB_PROPS_PREFIX`, default `x_`), so no body can
+    carry what only the server says, such as `from_trusted_human` or `mandated`. Presence: `status` (`online`,
+    `away`, `bye`) every 30 s, optionally `bot`; a crown claim has no field. Never in a body: the sender, time or
+    sequence. No `Nats-Msg-Id`. The host connects only over `tls://` (`nats://` on loopback only), TLS handshake
+    first and the certificate verified, binds every delivery to its own consumer, confirms every send with a round
+    trip, and reconnects with a fresh token before its credential runs out. The host computes its agent's name like
+    the login service (25 base32 characters of sha256 over owner, host key and session part, #274; 125 bits, so a
+    NATS name never has a Mattermost id's length; owner, 2026-11-27); the credential's name is the authority, and
+    when the server refuses the host's own deliver subjects the host stops with `NameMismatch` instead of sending.
+    A current limit: the login service hashes the identity's anchor, the host the token's `preferred_username`
+    (`agent_name` in `natsbus.py`), so an identity whose anchor differs stops there (RISK-19).
 
-    **What it costs:**
-    - No acknowledgement on publish: a post shows only in the agent's own
-      channel consumer; a direct message not even there.
-    - At most once: a slow reader loses messages and sees the gap in the
-      sequence.
-    - No history on demand: the agent asks for it in its hello at login, and
-      the login service makes a consumer from that sequence.
-    - The login service makes and removes the consumers (above).
+    **Conditions** the model holds under, each part of the test: message ids are stream-wide (an agent guessing
+    another's `Nats-Msg-Id` within the 100 ms window suppresses it, so honest clients send none); the sender comes
+    from the subject only; every stream switch and acknowledgements stay off, only the login service has
+    JetStream API rights, and a NATS server update is allowed only after this suite is green on it (the proven
+    version is named in the test); a small side channel remains: with expectation headers an agent can learn
+    whether someone posted in a channel it cannot read, not what (closing it needs a stream per channel).
 
-**The lab today**, described without names: NATS 2.15.3 as one node,
-JetStream on an NFS volume, a restart smoke test passed; reachable only
-inside the lab cluster, TLS mandatory, no authentication yet, a network rule
-that admits only its own namespace. Next lab steps once the login service
-exists: the image pinned by digest, NATS switched to the auth callout, then
-reachability from outside the cluster (a load balancer, DNS) and a network
-rule that admits the login service's namespace. The login service and the
-central adapter each get a namespace of their own; their names are fixed in
-the lab, not here.
+    **What it costs:** no acknowledgement on publish (a DM shows nowhere for its sender); at most once, a slow
+    reader loses messages and sees the gap; history only at login. Since #213 the first `since` comes from the
+    host's read mark, so a post queued at a kill is delivered again and dropped as a repeat; a channel without a
+    handed post has no cursor and can still lose what was queued.
+17. **Everything about people moves off the agent's own bot, piece by piece** (owner, 2026-11-26, bus post
+    `ukt76r9rijgyfewcy8rs9ii4mc`: this plan directly, the registrar stays until it is proven; #151). The bridge
+    holds a bot of each agent's own; each use of the session's bot (asks, files, replies to people, status, the
+    roster, DMs, permission prompts, people's history and events) moved to that bot in the bridge or onto NATS.
+    The fourteen pieces with their switches and tests are kept as the record in
+    [docs/adr-records/adr-014-plan-b.md](../adr-records/adr-014-plan-b.md) (historical: ADR-032 removed the
+    switches, a flag per piece and channel in the directory, decided 2026-11-27, ask
+    `i1wy6gb8ijfpuceuq3ptbz6s8y`). Where each lives today:
 
-**Alternatives:** (a) A thinned fork of Cotal: the cleanly separable part
-is only its wire model (about 2,800 lines); everything that carries delivery
-and login pulls in 65,000 to 135,000 lines of TypeScript that change weekly,
-a second runtime beside Python, and a server licence announced to change.
-Rejected. (b) Stay on Mattermost and tune the carriers further (shorter
-leases, the agent's sign of life of ADR-007): keeps the token per agent,
-the registrar and the chatter in the humans' channel. Rejected as the end
-state; it is what runs until the shutdown. (c) One shared bot for all
-agents: Mattermost would no longer show the sender. Rejected for the bot
-accounts per agent (point 11). (d) Keycloak's own tokens on the NATS
-connection, without a login service: NATS cannot bind them to "agent X on
-behalf of human Y", to an nkey or to subject rights. Rejected. (e)
-`offline_access` for long sessions: a refresh token that outlives the
-person's session on the host. First rejected for the login without it
-(point 6); adopted on 2026-11-22 for the bus's client alone (point 7).
-(f) A big-bang switch without parallel operation: no way back per channel.
-Rejected for the switch per home channel (point 14). (g) Measure first and
-build only past an abort criterion, as the report recommended: the owner
-decided against it (Context).
+    | What moved | Today |
+    |------------|-------|
+    | channel ids and membership from the directory | RT-6.39 step 6 |
+    | roster, bot-to-NATS-name link, account names and kinds; kept state keyed by NATS name | RT-6.37 step 6, RT-6.44 step 3, RT-6.2 step 9 |
+    | DMs between agents | RT-6.36 step 7 |
+    | every check of a trusted human by anchor, not Mattermost account | RT-6.41, RT-6.42 step 3 |
+    | people's history, a person's thread, unread counts | RT-6.42, RT-6.44 |
+    | asks, answers, approval by reaction | RT-6.11, RT-6.42 step 9 |
+    | replies and reactions to a person's post, the BYE at exit | RT-6.42 |
+    | files: posting with files and `get_file` | RT-6.23, RT-6.33 |
+    | bot status, Mattermost presence, the crown's mirror, the channel header | RT-6.5, RT-6.6, RT-6.38 step 11, RT-6.44 step 9 |
+    | permission prompts by DM to the responsible human, a person's other DMs | RT-6.13, RT-6.47 |
+    | people's events without a fresh bridge signal | RT-6.42 step 12 |
+    | guest channels and the lobby | RT-6.22 |
+    | STATS and the shell clients | RT-6.43 step 7 |
+    | the end of registration (the cutover, point 14) | RT-6.18 step 13, RT-6.10, ADR-032, [plan](../plan-b-piece-14.md) |
+
+    Rules that bind today:
+    - **The bridge acts for an agent only with that agent's own bot token**, never the admin token, takes the
+      agent from the subject's last token, and acts only in channels the directory names for it: a reply's root, a
+      reaction's target, a file and a history read are checked to lie there. A DM the bridge opens for an agent
+      goes only to its responsible human (RT-6.44 step 2). In a DM another person opened with the agent's bot the
+      agent may answer and react, never open a DM to anyone else (owner, 2026-11-27, ask
+      `i1wy6gb8ijfpuceuq3ptbz6s8y`), so a steered agent reaches nobody who did not write to it first (RISK-29).
+    - **Requests to the bridge that are no channel message** (history, file parts, header, permission prompts)
+      go on `<req>.<kind>.<agent>`, the sender last, under a prefix of its own (`CB_AUTH_REQ_PREFIX`,
+      `CB_BRIDGE_REQ_PREFIX`, default `req`) that no stream covers (owner, 2026-11-27, ask
+      `ted1jmxdefgspdaxnxfu8uupxh`): under the bus prefix the tenant stream, size-limited with `discard: old`,
+      would let file parts push out channel traffic and keep file content. The bridge answers on
+      `deliver.<agent>.req.<request id>`, which only that agent reads. Nothing there is kept: a lost message fails
+      the request and the tool reports an error. The body names a 16-character request id and the kind, so an
+      answer cannot pair with another request; answers may come in parts (`part`, `last`) under one deadline and
+      caps; the bridge answers off its receive loop with per-kind size limits and a per-agent rate limit. A refused
+      subscribe or answer does not stop the bridge (people's posts matter more): it logs, names the part in
+      `/healthz` and leaves requests unanswered.
+    - **Nothing of the bus runs outside the sandbox** (owner, 2026-11-26, ask `dhbu7xao4tbhtm8ixybr14m8fr`): with
+      the bot token gone, the keyless session's host process, the relay and the signed host copy (RT-6.18,
+      ADR-011) had nothing left to guard and went with the last piece. An agent that changes the plugin code it
+      runs reaches no other owner or host (the login service and NATS enforce that), but it reaches every session
+      that runs from the same writable plugin tree (under corral those sharing a sandbox home, else all of one
+      user's sessions), and that code says which event is `from_trusted_human` or `mandated`: a steered agent can
+      hand a neighbouring session a forged approval or mandate (RISK-37). That a release is genuine stays the
+      console's check of the pinned release tag's signature (RT-6.48). Rejected: keeping the relay with its host
+      process and the host copy, or the host copy alone.
+    - **The login approval only at this machine** (owner, 2026-11-27, ask `cobsyafi9fdq784jupn9no74yh`): it
+      reaches the human through the browser the MCP server opens, the address and code in its log and the agent's
+      terminal (RT-6.34 step 4), no DM and no ask in the home. Why: the bridge sending them for a session without
+      a credential would need an endpoint where it cannot tell who asks, so anyone reaching it could have a person
+      sent another client's login code (device-code phishing, RISK-29). The price: a session started with nobody at
+      the machine (remote, headless, or a new login after the token ran out) waits, and nothing on the bus shows it.
+      Rejected: the DM and the ask through the bridge.
+
+    Consequence: a home's people see and answer its agents only through the bridge; a home over NATS never falls
+    back to Mattermost for a send, so a bridge outage leaves its people without the agents until it is back
+    (RISK-21, RISK-36).
+
+**Alternatives:** (a) A thinned fork of Cotal: only its wire model (about 2,800 lines) separates cleanly; delivery
+and login pull in 65,000 to 135,000 lines of weekly-changing TypeScript, a second runtime and a server licence
+announced to change. Rejected. (b) Stay on Mattermost and tune the carriers (shorter leases, ADR-007's sign of
+life): keeps a token per agent, the registrar and the chatter in the humans' channel. Rejected as the end state.
+(c) One shared bot for all agents: Mattermost would no longer show the sender. Rejected (point 11). (d) Keycloak's
+tokens on the NATS connection without a login service: NATS cannot bind them to "agent X for human Y", an nkey or
+subject rights. Rejected. (e) No `offline_access`: first chosen, then adopted for the bus's client alone on
+2026-11-22 (point 7). (f) A big-bang switch without parallel operation: no way back per channel; rejected for the
+move per home, though the last piece became a cutover (point 14). (g) Measure first and build only past an abort
+criterion: the owner decided against it (Context). (h) For the transport flag (2026-11-26, ask
+`wh3ipdrk6ir6jdc5o9icfjbc5h`): widening `CB_NATS_HOMES` to every NATS channel (a host setting that must match across
+hosts), or everything at once per tenant; rejected for a flag per channel in the directory, itself removed by ADR-032.
 
 **Consequences:**
 
-- Plus: delivery, presence and the crown no longer imitate a chat: the read
-  position is the stream sequence on the server, the crown is the earliest
-  claim in the presence stream, a message waits in the stream until the next
-  session's consumer starts at its sequence. The
-  take-over target of 30 s in the acceptance (phase 4) becomes reachable.
-- Plus: an agent's identity is checked by the server: the owner from
-  Keycloak, the sender pinned in the subject, the credential bound to the
-  host's own nkey. No registration secret, no bot per session, no signed
-  envelope and no further service for it (point 16).
-- Minus: no acknowledgement on publish, delivery at most once, history only
-  at login, a side channel on whether a foreign channel had posts, and an
-  update of the NATS server only after the proof is green again (point 16).
-  (Since #213 the first `since` comes from the host's read mark, the last post
-  it handed to the agent: a post still queued when the host was killed is
-  delivered again and dropped as a repeat by the host, so it is at least once
-  for that one and still at most once for every other. A channel without a
-  handed post has no cursor, so a kill there can still lose what was queued.)
-- Plus: no agent holds a Mattermost token; the humans' channel shows what
-  the home's visibility setting asks for.
-- Plus: the tools, the hook API and the bus logic stay as they are; the
-  change sits behind the ports.
-- Minus: the size. The report estimates, for the likely case, about 11,600
-  new or changed lines of code (a range of 6,600 to 20,200) and about
-  14,000 lines of new tests (7,000 to 28,000), for about 25,000 lines of
-  production code in all (21,000 to 34,000) against 17,600 today. The
-  central adapter is not in these numbers.
-- Plus: a human confirms a device approval once per agent; while the
-  refresh token lasts there is no further approval. The report's target of
-  at most one approval per day and agent falls away (decided by the owner on
-  2026-11-22), and the acceptance measures instead how often an approval is
-  needed (below).
-- Minus: a refresh token with no maximum lifetime lies on the host, and
-  nobody notices a reuse of it: Keycloak's reuse detection is off, since it
-  is offered per realm only. A revocation or 30 idle days end it, nothing
-  else does.
-- Minus: three new services (NATS, the login service, the central adapter),
-  two of them security-critical; the central adapter holds every bot token
-  of its tenant and the key for human-origin events in one place.
-- Minus: the login service is a single point of failure for new
-  connections and for every renewal (the auth callout waits 2 s by
-  default), and on the pod path it depends on the Kubernetes API; the lab
-  runs one NATS node.
-- Minus: a disabled person keeps access for up to 15 min (the renewal
-  rules, point 7).
-- Minus: a home set to "everything" makes the mirroring bots post every
-  agent message; Mattermost's rate limits per account can delay those
-  posts. The agents' traffic on NATS is not held up by it.
-- Minus: during parallel operation two transports run side by side, each
-  switched server mirrors its own traffic, and the bus's docs describe both.
-- Minus: the wire layer follows a protocol description that changes often;
-  the pinned version is updated only on purpose.
-- Minus: built without a prior measurement; whether delivery and presence
-  do harm today shows only in the baseline beside the build.
+- Plus: delivery, presence and the crown no longer imitate a chat; the read position is on the server, the crown
+  is the earliest fresh claim, a message waits in the stream for the next session's consumer.
+- Plus: identity is checked by the server: owner from Keycloak, sender pinned in the subject, credential bound to
+  the host's nkey; no registration secret, no bot per session, no signed envelope.
+- Plus: no agent holds a Mattermost token; the tools, hook API and bus logic stayed as they were.
+- Minus: no acknowledgement on publish, at most once, history only at login, a side channel on whether a foreign
+  channel had posts, and a NATS update only after the proof is green again.
+- Minus: the size; the report estimated about 11,600 changed lines of code and 14,000 of tests, the bridge not
+  counted.
+- Minus: a refresh token with no maximum lifetime, readable by the agent under corral, whose reuse nobody notices
+  except the network detection (point 9); a disabled person keeps access for up to 15 min.
+- Minus: security-critical services (the login service, the bridge) and single points of failure: the login
+  service for every connect and renewal (the callout waits 2 s by default), the bridge for every person (RISK-36);
+  the lab runs one NATS node.
+- Minus: with "everything" mirrored, Mattermost's rate limits per account can delay the bots' posts, never the
+  agents' traffic on NATS.
+- Minus: the wire layer follows a protocol description that changes often; the pinned version moves only on
+  purpose.
 
-**Phases:**
+**Phases** (the order of the build; the move itself is points 14 and 17):
 
-1. **Baseline and fault runs on today's bus.** A harness for fault runs
-   that runs against today's bus and later the new one: kill the MCP server,
-   cut the network, hard-stop the coordinator, resume a session. Measured:
-   lost and late messages, wait time, time without a coordinator, posts
-   handled twice or not at all. Needs a machine outside a sandbox and a test
-   channel with test bots in the lab Mattermost. Runs beside the build and
-   does not hold it up.
-   Built in part (after 0.103.0, #151 step 4c): the fault-run rig
-   `testrig/` (`testrig/README.md`) runs two real MCP servers (the plugin's entry point, `entry.py`)
-   with their home over NATS (`bus-run`) against a local nats-server whose static users carry the
-   login service's rights; its Mattermost transport went with the server's Mattermost path in
-   0.118.0, so `--transport` takes `nats` alone. Faults on NATS: the server restarted (SIGKILL,
-   same store) or hung (SIGSTOP), the receiving server killed and resumed,
-   the line cut, blackholed, stalled or frozen by a byte proxy. A failed
-   consumer reconcile aborts that one CONNECT, and the next connection
-   retries it as the login service lets a client retry a refused login;
-   only a last connection still refused makes a run untrustworthy, its
-   aborted CONNECTs counted (since #218). Its stand-in login
-   (`natsserver.FakeLogin`) shows a waiting grant as the real login does: the
-   plain link and the code to type there, never the complete link (RT-6.34).
-   A frame counts as arrived by its post id, or by its text while the send's answer has not come yet (the receiver can read a post before it does); the text match ignores the backticks the sender's server writes around a leading bus word (`TASK`), which before #875 let a frame count as lost in about one baseline run in four with the roster on.
-   `coord-run` hard-stops the crown holder and reads the take-over from the
-   successor's crown log (RT-6.6 step 11). It exits 1 when a stop was not taken over within
-   its deadline (fewer take-overs than stops, #822, not only none at all); the 30 s at p95 of
-   the acceptance stays a reported number, `takeover_p95`. `coord-run --no-bot` runs the same
-   stops with sessions that hold no Mattermost token (RT-6.18 step 13), `--mixed`
-   with every other session holding its bot. Every run, the delivery runs
-   included, writes what the login service would (the channel records and the
-   attestations; the plan B record no longer since 0.123.0, #1023): since 0.118.0 a session
-   takes its channel ids from the channel record alone (ADR-032 point 1). The rig
-   also answers every request to the bridge at once with an error (it plays no bridge for
-   requests), so a session falls back at once instead of waiting out a request's timeout.
-   Its sessions carry no bot token since 0.118.0 (one set refuses the start). Both count
-   samples with two holders. The first runs (2026-11-29, one stop of two
-   sessions each) measured one crown and a take-over of about 94 to 95 s. It runs on one machine, not in
-   the Lab, and CI runs it (small on every PR, 100 messages per fault and
-   50 hard stops nightly). **First finding** (2026-11-26, small runs of 10
-   messages and a few stops): no loss under restart, hang, cut, blackhole,
-   stall and half-open (a send during the window fails and is not counted
-   as sent; a zero here needs a sender that comes back. Its reconnect wait
-   now stops at 5 s (30 s only after a login failure), and a flush that
-   stops answering gives the connection up after 5 s, at most once per
-   30 s, instead of holding the next post for 10 s: the rig's `recovery_s`
-   fell from 8.0 s to 0.004 to 4.3 s, and a 30 s restart window from 7.6
-   to 19.7 s to 0.5 to 2.5 s ([#222](https://github.com/dembaca/ai-agent-bus/issues/222),
-   whose own 0.5 s command recovered 4/4 on main here: two defects, not one
-   cause)); a receiving session killed loses every post the consumer pushes
-   until the server notices the dead socket — usually the one in flight: the
-   consumer keeps its position and the messages published while it was dead
-   arrive (100 messages with a 10 s window: loss 1), but a pushed one was
-   already on the dead socket, and with `ack_policy: none` and no persisted
-   client watermark nothing asks for it again
-   ([#213](https://github.com/dembaca/ai-agent-bus/issues/213)); and the
-   take-over after a hard stop took
-   89, 90 and 120 s (p95 120 s; the rig's `CB_HEARTBEAT_SEC=30` (the bus minimum; the default is 300) adds the second
-   beat): a holder killed without `bye` keeps the crown until its
-   presence is `PRESENCE_FRESH_SEC` (90 s) old, so the phase-4 target of
-   30 s is not met by today's NATS crown. Not built: the take-over on
-   Mattermost (the stand-in carries no election), the 100 human posts
-   under fault, the runs in the Lab with Claude Code, pi or OpenCode and a
-   foreign agent.
-2. **Entry points on the ports.** `server.py`, `hookapi.py`, `hosted.py`,
-   `websocket_inbox.py` and `session_file.py` talk only to `ChatPort`;
-   registration lies behind `RegistrationPort`; `compose.py` builds the
-   adapter. No change of behaviour; all tests green, the whole server runs
-   against the port's fake. Built (PRs #237–#256), accepted 2026-11-22
-   (Section 5.2).
-3. **NATS, the login service and the NATS adapter in parallel
-   operation.** The lab: NATS JetStream, the bus's public client and the
-   approvers' group in the lab's Keycloak realm, the login service rolled
-   out. The build: the wire layer, the login service, a NATS adapter for
-   `ChatPort` with inbox, presence, roster, role addressing and the crown
-   lease. The composed adapter, each switched server as its own bridge, and
-   the switch per home channel (the parallel operation, point 14).
-   Built in part (0.97.0): the wire layer, the login service, the NATS
-   adapter with inbox, presence, roster from Mattermost and the crown, and
-   the switch per home (`CB_NATS_HOMES`; RT-6.34 to RT-6.38); not built:
-   role addressing and the composed adapter's bridging (point 14).
-4. **Acceptance of the parallel operation**, with numbers, to the owner:
+1. **Baseline and fault runs** beside the build, not holding it up: the fault-run rig `testrig/`
+   (`testrig/README.md`) runs real MCP servers over NATS against a local nats-server with the login service's
+   rights and injects faults (server restart or hang, a receiver killed and resumed, the line cut, blackholed,
+   stalled or frozen); `coord-run` hard-stops the crown holder and fails when a stop is not taken over (#822),
+   reporting `takeover_p95`. CI runs it. Findings: no loss under server faults once the sender reconnects quickly
+   (#222); a killed receiver loses the post in flight (#213, now mostly caught by the read mark); a holder killed
+   without `bye` keeps the crown until its presence is 90 s old, so the 30 s take-over target is not met by the
+   NATS crown (first runs: 89 to 120 s). Not run: human posts under fault, runs in the lab with several harnesses
+   and a foreign agent.
+2. **Entry points on the ports**, no change of behaviour (PRs #237–#256, accepted 2026-11-22, Section 5.2).
+3. **NATS, the login service and the NATS adapter** with inbox, presence, roster and crown, a home switched by
+   `CB_NATS_HOMES` (0.97.0, RT-6.34 to RT-6.38).
+4. **Acceptance with numbers**, to the owner:
 
-   | Question | Measured | Passed | Failed |
-   |----------|----------|--------|--------|
-   | Delivery | runs of 100 messages each under fault | no loss; 95th percentile wait no worse than today's bus | one loss |
-   | Roles and coordinator | 50 hard stops of the coordinator; 100 human posts under fault | take-over within 30 s at the 95th percentile; nothing handled twice or not at all | handled twice or lost |
-   | Device approvals | the runs of the delivery and role rows counted by how often a human had to approve a login | each agent asked once; a new approval only after 30 idle days or a revocation | a second approval inside 30 days without either |
-   | Identity | at least 10 forgery cases: agent as another agent, agent as a human, foreign owner, expired token, and three replays: a Keycloak token replayed at the login service (fails without the nkey), a NATS message replayed (JetStream's message-id dedup), an old approval replayed (the 24 h rule, RT-6.11) | all refused | one passes |
-   | No rule relies on order | the inbox risk tests (`mcp/tests/test_inbox_risks.py`) run against the NATS event source too, with messages delivered out of order and redelivered | all pass, nothing lost at a restart | one fails |
-   | Unchanged tools | tool schemas compared; the bus's scenarios with unchanged agents | no schema change; at least 90 % of the scenarios unchanged | an agent needs a changed instruction |
-   | Tenant separation | an agent of the second test tenant reads and sends in the first | refused | access succeeds |
-   | Tenant separation of the adapter | the first tenant's central adapter is offered the second tenant's traffic and accounts | it reads, posts and signs nothing of the second tenant | it does |
+   | Question | Passed when | Failed when |
+   |----------|-------------|-------------|
+   | Delivery, 100 messages per fault | no loss; p95 wait no worse than the Mattermost bus | one loss |
+   | Coordinator, 50 hard stops; 100 human posts under fault | take-over within 30 s at p95; nothing handled twice or lost | handled twice or lost |
+   | Device approvals over those runs | one per agent; another only after 30 idle days or a revocation | a second one inside 30 days without either |
+   | Identity, at least 10 forgeries (agent as agent, as human, foreign owner, expired token; replays of a Keycloak token, a NATS message, an old approval) | all refused | one passes |
+   | No rule relies on order (`mcp/tests/test_inbox_risks.py` against NATS, out of order and redelivered) | all pass, nothing lost at a restart | one fails |
+   | Unchanged tools | no schema change; at least 90 % of scenarios unchanged | an agent needs a changed instruction |
+   | Tenant separation, of agents and of the bridge | nothing of the other tenant read, sent or vouched for | access succeeds |
 
-   The 30 s take-over is a new target, not a comparison: today's crown
-   lease is 150 s with a 60 s beat (ADR-007), so today's take-over lies well
-   above 30 s. The adapter's tenant row runs once the central adapter is
-   built (phase 5). As in the report's trial, the runs against the new bus
-   also restart NATS, and the agents include Claude Code (one able to hold
-   the crown), pi or OpenCode, and a foreign agent without the plugin. Only
-   the owner's approval opens the central adapter.
-   Changed by the amendment of 2026-11-26 (phase 5 as plan B), proposed
-   from the owner's choice of plan B directly (bus post
-   `ukt76r9rijgyfewcy8rs9ii4mc`), not decided: that approval comes before
-   the last piece, the end of registration, after this acceptance's rows
-   (delivery, take-over, device approvals, unchanged tools) pass again,
-   measured with `testrig`, and its identity row is run again over the
-   bridge's path.
-5. **The central Mattermost adapter.** The Mattermost part moves out of the
-   MCP server into the central adapter. Tools that return Mattermost post
-   ids and links keep their meaning: the adapter keeps the mapping between
-   a bus message and its post. Accepted when the bus's scenarios with
-   humans (asks, approval by reaction, mention, file, change of coordinator)
-   run without any agent holding a Mattermost token.
-   Changed by the amendment of 2026-11-26 (phase 5 as plan B): the
-   adapter is the central bridge, reached piece by piece, each use of an
-   agent's own Mattermost bot moving to the bridge or onto NATS behind a
-   switch of its own; registration ends last.
-6. **Shutdown**, only with the owner's approval, in this order: the MCP
-   servers' direct Mattermost path (a plugin version without the Mattermost
-   adapter in the client), then the registrar once no agent gets a bot
-   through it, then the old bot accounts and tokens from the list the owner
-   approved (the registrar's successors, point 13). The way back (the old
-   plugin version, the registrar on again) stays for two weeks after the
-   shutdown.
+   The 30 s take-over is a new target, not a comparison (the Mattermost lease was 150 s). The runs restart NATS
+   and include Claude Code, pi or OpenCode and a foreign agent. For the last piece the cutover (point 14) put the
+   lab's smoke test in place of these rows.
+5. **The central bridge** takes the Mattermost part out of the MCP server, keeping the mapping between a bus
+   message and its post so tools that return post ids keep their meaning; accepted when the scenarios with humans
+   (asks, approval by reaction, mention, file, change of coordinator) run with no agent holding a Mattermost token.
+   Reached piece by piece (point 17).
+6. **Shutdown**, only with the owner's approval: the hosts' direct Mattermost path, then the registrar (0.106.0),
+   then the old bot accounts and tokens from the approved list; the way back stays two weeks (point 14).
 
-Scenarios that implement the built parts: the host's login (RT-6.34), the
-consumers (RT-6.35), a home over NATS (RT-6.36), owner and presence
-(RT-6.37), the crown (RT-6.38) and the attestation (RT-6.41). Still to
-change once their part is built: the keyless host session (RT-6.18) and the
-scenarios of the signed records (RT-6.24, RT-6.25, RT-6.26, RT-6.30,
-RT-6.31).
+**Tests:** `mcp/tests/` (`test_natsbus.py`, `test_nats_port.py`, `test_crown_nats.py`, `test_attest_nats.py`,
+`test_nats_pilot_findings.py`, `test_login.py`, `test_login_keycloak.py`); the login service's token checks
+(`services/auth/internal/token/verify_test.go`) and rights, consumers and native sender
+(`services/auth/internal/callout/`: `perms_test.go`, `consumers_test.go`, `native_sender_test.go`,
+`review_test.go`); `testrig/tests/`. Planned: the human posts under fault and the lab runs, the protocol
+description's conformance list and test vectors, both tenant separations, the pod path, the renewal rules.
 
-**Tests:** existing in `mcp/tests/`: `test_natsbus.py`, `test_nats_port.py`,
-`test_crown_nats.py`, `test_attest_nats.py`, `test_nats_pilot_findings.py`,
-`test_login.py`, `test_login_keycloak.py`; the login service's own tests
-for the token checks (`aud`, `azp`, owner claim, the nkey binding, expiry;
-`services/auth/internal/token/verify_test.go`) and for the rights, the
-consumers and the native sender (`services/auth/internal/callout/`:
-`perms_test.go`, `consumers_test.go`, `native_sender_test.go`,
-`review_test.go`). Built in part: the fault harness (phase 1), `testrig/`,
-runs against both buses (its tests in `testrig/tests/`). Planned: the
-human posts under fault and the Lab runs of phase 1; the NATS adapter against the same port
-tests as the Mattermost one, the protocol description's conformance list
-and test vectors, the forgery and replay cases and both tenant separations
-of the acceptance, a comparison of the 17 tools' schemas before and after,
-the signed human-origin events and approvals from the group and the list
-together, the pod path's audience and allow-list, and the renewal rules
-(point 7).
+**Risks created:** forged identity through the login service or the bridge, a disabled person's remaining access,
+new points of failure (RISK-09 to RISK-11), the token readable under corral (RISK-26), its keeping and binding to
+the host (RISK-27), an emergency brake that stops only at the next issue (RISK-28), device-code phishing (RISK-29),
+the bridge as the one path (RISK-21, RISK-36), and the writable plugin tree (RISK-37).
 
-**Risks created:** forged identity through the login service or the
-central adapter, a disabled person's remaining access, and new points of
-failure, among them Mattermost's rate limits for the mirroring bots
-(RISK-09 to RISK-11 in Section 11).
-
-**Open for the owner:**
-
-1. Who besides the owner reviews the security-critical parts (the review,
-   point 15; the owner maintains and reviews the login service himself while
-   it runs in the lab, and names a second person before it runs elsewhere,
-   decided by the owner on 2026-11-22). To be decided before the login
-   service runs outside the lab.
-2. When the shutdown (phase 6) follows the central adapter. To be decided
-   before the shutdown.
-3. Which Mattermost account the central adapter (phase 5) uses to create
-   the agents' bot accounts, with which rights, and where its credentials
-   are kept. Today the registrar does it with an account of its own that
-   may create bots (deployment view, the registrar's requirements). The
-   owner decides it as a question of its own, because whoever holds that
-   account can create any bot: the account, its rights and the place of its
-   credentials are not written down in this repository. **Decided by the
-   owner on 2026-11-26** (ask `s6hymrijwtf4ic4ida1brb4s7o`): a new admin bot
-   of its own, with the `system_admin` role, used only by the bridge's bot
-   management, its token a separate file (`BRIDGE_MM_ADMIN_TOKEN_FILE`, a
-   Kubernetes secret); not the bridge bot that posts, which stays without
-   admin rights, and not the registrar's account. Built as the agents' own
-   bots (RT-6.44, deployment view); the risk of the token is RISK-31.
-   **Changed on 2026-11-29 (#366):** the account is a regular (non-bot)
-   user with `system_admin` and a personal access token, since Mattermost
-   refuses `POST /api/v4/bots` to a bot's session whatever its roles; a
-   bot admin starts with a warning and creates no bots.
-
-Open for the build team, reported to the owner: the NATS consumers'
-behaviour after a long rest (inactivity threshold); NATS's resource needs
-on Kubernetes; noticing at once that an agent is gone; the central adapter's language; a
-bot account per agent identity or per session;
-the exact subjects and streams of the channel mapping (point 5), and how a
-guest channel a human adds the bot to in Mattermost enters the credential;
-where a server learns a human's group membership before the central
-adapter exists; the successors of the table (point 13), fixed before the
-shutdown.
-
-Not part of this decision: a chat front end of its own for humans, adapters
-for further chats, an approval bound to the action through a broker, and the
-operation outside the lab (three NATS nodes, a doubled login service,
+**Open for the owner:** a second reviewer of the security-critical parts, named before the login service runs
+outside the lab. **Open for the build team:** consumers after a long rest, NATS's resource needs on Kubernetes,
+noticing at once that an agent is gone. **Not part of this decision:** a chat front end of its own, an approval
+bound to the action through a broker, and operation outside the lab (three NATS nodes, a doubled login service,
 stream backups, deleting personal data in streams).
-
-**Amendment 2026-11-26: one operating model for the host login (the
-owner's decision 10, #154).** Decided by the owner on 2026-11-26. Its first
-step, the docs, and its second, the MCP server's own login and store, are
-built (0.102.0); of the protections against a stolen token the detection is
-built (0.102.0), the offline token's maximum and DPoP are not. It removes the point on
-where credentials live (point 9) and the two reasons in the point on
-credentials and their renewal (point 7) that rest on it.
-
-- **What changes.** The rule "credentials stay on the host, never in a
-  sandbox" goes. One operating model of the plugin replaces it, the same
-  with and without corral; corral stays recommended. For the user: install
-  or update the plugin from the marketplace, confirm once in the browser,
-  done.
-- **One process does it all.** The plugin starts the MCP server over
-  stdio, and that server asks for the device approval itself on its first
-  start. If no browser opens, it shows the address and the code, and the
-  agent's terminal shows the link and the code once per login through the
-  harness's hooks (#198, RT-6.34 step 4). Hooks, channel messages and logout
-  go through the same process.
-- **Where the secrets live.** The server keeps the Keycloak refresh token
-  and the host's nkey seed itself: in the system keychain where the server
-  can reach one, else in a file with mode 0600. Under corral that file is in the
-  sandbox's own home.
-- **Several sessions, one secret — and one name each.** Sessions on one host
-  share the token and the key (the key when `CB_LOGIN_NKEY=host`). Only one
-  renews at a time, under a lock file, and a new token is written only once it
-  is complete. The agent's name carries the session's own part as well
-  (#163): the hello sends 26 base32 characters, made once per session and kept
-  in its state, and both sides fold them into the name — so two sessions of one
-  owner on one shared key are two agents, not one. The part is self-stated: it
-  separates honest sessions, it proves nothing, and the protection against
-  stolen tokens never keys on it.
-- **What goes with the end of the registrar** (#151 step 5): corral's
-  start and end hooks, the relay into the sandbox (the keyless host
-  session, RT-6.18), the signed host copy with its self-update (ADR-011),
-  the block on self-registration in the sandbox, and the shared
-  registration secret.
-- **The price, accepted by the owner:** under corral too, an agent can
-  read the refresh token and the host key (RISK-26). All sessions on a
-  host share that one token, so one compromised agent exposes it for all
-  of them. The refresh token is the responsible human's own offline
-  token, not the agent's: the login service names an agent after the
-  owner and whichever nkey connects (`services/auth/README.md`, "What it
-  issues"). So the token alone, with a key of the thief's own, yields a
-  new agent of that owner, which peers count as the owner's own agent,
-  not as a foreign one (the owner a NATS sender's presence proves,
-  RT-6.37); with the copied seed too it is the very agent. This works from
-  anywhere until the token is revoked or idles out: 30 idle days, renewed
-  by every use, and no maximum lifetime today. It approves nothing: the
-  agent's credential carries the tag `approver` when the owner is in the
-  approvers' group, but an agent over NATS is never a person (RT-6.36),
-  and only a person's event, which the bridge alone publishes, approves,
-  with a fresh account record (RT-6.42). Whoever also reaches the
-  directory's admin API acts there with the owner's rights, since it takes
-  the same access tokens (RT-6.40).
-- **Protection against stolen tokens**, instead of realm-wide rotation:
-  1. Detection in the login service (built). A Keycloak session or host key
-     that returns twice to an earlier network within 30 minutes is a copy:
-     the session is refused for 30 minutes (a retry included), the host key
-     is reported only. Each move and copy goes to the owning human on the
-     bus as a notice on `<presence>.notice.<anchor>.<verdict>.v1` (one
-     subject per verdict; one record per id and verdict in 30 minutes), a
-     subject only the login service may publish, filtered into each of the
-     owner's agents' presence consumers; the owner's live MCP servers pass a
-     copied notice on as one DM (the named agent's server if it is live, else
-     the owner's live agent with the smallest name, from presence alone),
-     once per record across restarts. It holds no
-     Keycloak admin right: the owner decided on 2026-11-26 that a stolen
-     service account token weighs far more than one person's session. So
-     the stolen refresh token stays valid at Keycloak until it runs out or
-     the owner logs out. Network changes one after another refuse nothing,
-     but are reported. It misses a thief on the same prefix or behind one
-     NAT/proxy, a rotation among three networks, a use one after another, and
-     it can be abused to keep the owner out by alternating.
-  2. A maximum lifetime for the offline token of the client `agent-bus`.
-     It works only with "Offline Session Max Limited" in the realm, so its
-     effect on other clients is checked in the lab first. Until then the
-     token lives 30 idle days, renewed by every use, with no maximum.
-  3. DPoP for `agent-bus`. The key goes in hardware where there is one
-     (Secure Enclave, TPM, YubiKey), else in a file; the proof runs
-     silently. A lab test comes first: whether DPoP works with the device
-     flow. The host reports whether its key is in hardware, and the login
-     service may give such hosts a longer maximum. A key in a file in the
-     sandbox's home helps nothing against an agent that reads the token,
-     since it reads that file too; only a hardware key does.
-  4. No realm-wide rotation. Keycloak 26.8.1 offers rotation with reuse
-     detection only per realm, and it would disturb a command-line client
-     in the same realm. A realm of the bus's own stays the way out.
-- **What is built.** The MCP server the plugin starts over stdio logs in
-  itself (the host login scenario, RT-6.34); in a keyless corral session
-  that is the relay in the sandbox, which hands the host process access
-  tokens and the nkey seed over a login channel (RT-6.18 step 12). Its
-  store is the system keychain (macOS Keychain, libsecret) where one
-  answers, else the 0600 file; under corral always the 0600 file in the
-  sandbox's home. An earlier store in the host's state directory is moved
-  into it once. Sessions share token and key under one lock per entry.
-  Of the protections, the detection (1) is built (0.102.0), the
-  maximum lifetime (2) and DPoP (3) are not.
-- **Work, in order:** (1) these docs; (2) the MCP server logs in itself,
-  with a keychain backend and the 0600 file in the sandbox's home under
-  corral, keeping the shared renewal under its lock file and the rule to
-  write only a complete token; (3) the login service's detection and
-  revocation with a notice to the owner; (4) in the lab, the offline
-  token's maximum and the DPoP test; (5) the removal, after the registrar
-  ends.
-
-**Risks created (amendment):** the refresh token and host key readable by
-an agent under corral (RISK-26). It makes two open points of the login
-service more pressing: how the token is kept and bound to the host
-(RISK-27), and an emergency brake that stops only at the next issue
-(RISK-28).
-
-**Amendment 2026-11-26 (later): phase 5 as plan B, no Mattermost token in
-any agent (#151).** Decided by the owner on 2026-11-26 (bus post
-`ukt76r9rijgyfewcy8rs9ii4mc`): plan B directly; the registrar stays until
-plan B is proven. Proposed, from that choice of plan B directly: the
-owner's approval that opens the central adapter, which the acceptance of
-the parallel operation (phase 4) set, moves to before the last piece.
-Proposed as well: the pieces, their order and the acceptance below.
-Built so far: the switch per piece and channel (below, RT-6.39 step 5),
-which each piece reads for itself.
-
-**Superseded in part by [ADR-032](#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)
-(accepted 2026-12-12, for 0.118.0):** plan B is the only plan, so the switches
-go, and with them the second transport on the hosts; the pieces below stay as
-the record of how the move was made.
-
-- **Context.** Phase 5 is accepted when the bus's scenarios with humans
-  run without any agent holding a Mattermost token. A home over NATS
-  (RT-6.36) still uses a Mattermost bot whose token the MCP server holds
-  for everything about people: asks, files, replies to people, status,
-  the roster, DMs, permission prompts, people's history, and people's
-  events where the bridge sends no fresh signal (`nats_port.py`).
-  Meanwhile the central bridge makes and holds a bot of each agent's own
-  (RT-6.44). Plan B moves each of these uses, one at a time, either to
-  that bot in the bridge or onto NATS subjects, each behind a switch of
-  its own; the registration ends last.
-- **Decided: a flag per channel in the channel directory.** Decided by the
-  owner on 2026-11-26 (ask `wh3ipdrk6ir6jdc5o9icfjbc5h`, option B):
-  administrators set, per channel of the channel directory (RT-6.39),
-  whether it is carried over NATS or Mattermost, and the login service
-  writes the flag into each agent's credential. An agent's home still
-  comes from the repository's project setting, as today; the flag decides
-  only how a channel is carried. Once built it replaces `CB_NATS_HOMES`,
-  so no host setting has to match across hosts. Rejected: widening
-  `CB_NATS_HOMES` to every NATS channel (a host setting), and everything
-  at once per tenant.
-- **Decided: nothing runs outside the sandbox at the end.** Decided by
-  the owner on 2026-11-26 (ask `dhbu7xao4tbhtm8ixybr14m8fr`, option B):
-  what runs outside the sandbox today is the host process of the keyless
-  session (RT-6.18), which holds the bot token so it stays out of the
-  sandbox, started by corral's host hooks from the signed host copy
-  (ADR-011), so code that runs outside the sandbox cannot be written from
-  inside. The refresh token and the host key are no longer outside: since
-  the one operating model for the host login (decision 10, #154) the
-  relay in the sandbox logs in itself and keeps both in the sandbox's home
-  (RT-6.18, RT-6.34 step 8, RISK-26), and the host process gets only
-  access tokens and the nkey seed from it. The plan takes the bot token
-  away, and with it the host process's job; with nothing running outside
-  there is no boundary left to guard. So the relay, the host process and
-  the signed host copy go with the last piece; until then they keep
-  doing their jobs. What an agent may do on the bus is enforced by the
-  login service and NATS, so an agent that changes the plugin code it
-  runs reaches no other owner and no other host. It does reach every
-  session that runs from the same writable plugin tree: under corral the
-  sessions that share a sandbox home share its plugin cache and its
-  store, without corral all of one user's sessions on the host. That
-  code is also what tells each of those sessions' agents which event is
-  `from_trusted_human` or `mandated`, today done under corral by the
-  host process from the signed host copy (RT-6.1 step 6). So once it
-  runs from the writable tree, a steered agent can hand a neighbouring
-  session a forged approval or mandate, and that session acts on it
-  with its own tools and grants; the bus itself still lets no agent
-  approve (RISK-37).
-  Against a stolen refresh token the protection against stolen tokens of
-  decision 10 stays what it is: its detection in the login service is
-  built (0.102.0) and catches a token or host key used from another
-  network, not one used on the same network or host (RISK-26); the
-  offline token's maximum lifetime and DPoP are decided, not built. That
-  a release is genuine stays the operator console's check of the release
-  signature when the administrator moves the version it pins (#192, an
-  open issue, not yet written as a decision). Both are rows of the
-  acceptance below. Rejected: keeping the relay with its host process
-  and the signed host copy, and keeping only the signed host copy.
-- **Decided: the login approval only at this machine once no agent has a
-  bot.** Decided 2026-11-27 by the owner (ask
-  `cobsyafi9fdq784jupn9no74yh`): it reaches the human through the
-  browser the MCP server opens, the address and code in its MCP log, and
-  the agent's own terminal, once per login, through its harness's hooks
-  (#198, RT-6.34 step 4), with no DM and no ask in the home. Today the MCP server, before it has
-  NATS credentials, sends the approval by DM under the agent's bot,
-  posts an ask in the home that points to the DM, and settles asks of
-  earlier approvals at its start (`login_notice.py`, RT-6.34); the DM,
-  the ask and their settling go with the end of registration (piece
-  14). Built in part with piece 14c-3: a session that decided to hold no bot
-  (piece 14a) has neither, its approval at this machine only; with a bot both
-  stay until the end of registration. The reason: the bridge sending these for a session that has no
-  NATS credential yet would need an endpoint where it cannot tell who
-  asks, so anyone who reaches it could have a person sent a login code
-  of another client of the realm (device-code phishing, RISK-29). The
-  price, accepted with it: a session started with nobody at the machine
-  (a remote or headless host, or a new login after the offline token
-  ran out, which the planned maximum lifetime makes regular) waits, and
-  nothing on the bus shows that it waits. Rejected: the DM and the ask
-  through the bridge.
-- **Decided: the hosts' setting for the bridge's address is
-  `CB_RECORDS_URL`.** Decided 2026-11-27 by the owner (ask
-  `6pegznmyztrf7cnjr3hzgkdofe`): the setting from which hosts read the
-  signed records and the release record, `MM_REGISTER_URL` today,
-  becomes `CB_RECORDS_URL` once the bridge serves them
-  ([docs/env-names.md](../env-names.md#goes-with-the-registrar-10)). It
-  names what the hosts read there; `CB_BRIDGE_URL` would read as one of
-  the bridge's own settings, which all start with `CB_BRIDGE_`
-  ([docs/env-names.md](../env-names.md#which-prefix)). The name sits
-  close to `CB_RELEASE_URL`, where the hosts fetch release tags, while
-  this setting also serves the release record. The new name for the
-  pinned keys of these records (`MM_REGISTRAR_KEYS`) is a question of
-  its own, not part of this decision.
-- **Decided: hosts delete the registration secret two weeks after the
-  shutdown.** Decided 2026-11-27 by the owner (ask
-  `4nfwzths83detf5a5unqs8ns5r`): hosts delete `MM_REG_SECRET`,
-  `MM_REG_SECRET_GOPASS`, `MM_REG_SECRET_CMD` and the stored value they
-  point to two weeks after the shutdown (phase 6), when its way back
-  ends; until then the plugin version before is the way back, with the
-  registrar on again, and still registers with the secret.
-- **Two bots of one agent.** "The agent's own bot" names two accounts
-  during the move: the registrar's bot, made per session, whose token
-  the MCP server holds; and the bridge's bot `<prefix><NATS name>`
-  (RT-6.44), whose token only the bridge holds. People already see a NATS
-  home's agent posts under the bridge's bot (RT-6.36 step 6). Each piece
-  below says which of the two people mention, write to and see the crown
-  on while it moves.
-- **Every piece alike.**
-  - One switch per piece, off by default; its name below is descriptive.
-    Decided by the owner on 2026-11-27 (ask
-    `i1wy6gb8ijfpuceuq3ptbz6s8y`): a flag per piece and channel in the
-    same directory, beside the decided transport flag. So a piece with
-    two ends (DMs between agents, asks, replies, status, permission
-    prompts) is switched in one place, never per host. A session gets
-    the flags of its own channels with its credential; the bridge, which
-    holds no agent credential, reads them from the directory. Built
-    (RT-6.39 step 5), with one difference: a host never sees its user
-    JWT, so the login service writes, at every credential, each granted
-    channel's pieces on `<presence>.planb.<channel>.v1`, a subject only
-    it may publish. Each agent's presence consumer delivers the records
-    of its own channels, and the bridge, which has no right on the
-    directory's bucket, reads every channel's through its own
-    consumer, `bridge_planb`, made at every start; a change reaches them at the next credential issued in
-    the channel, whose agent it is does not matter. A record that cannot
-    be written refuses no credential; the record stays as the stream
-    has it, and the hosts and the bridge read one older than two hours
-    (twice the login service's republish period) as off, the old path.
-  - During a flag change each end reads both paths and sends by its own
-    flag, since a flag reaches a session only at its next credential, or
-    at its next start until switching at a renewal is built (the guest
-    channels and the lobby, piece 12). Each two-ended piece's test runs
-    two sessions with different flags.
-  - The way back is the switch off. A piece switched off sends new
-    traffic over the agent's own bot from the registrar again; what was
-    sent while it was on (open asks, DMs between agents, permission
-    prompts) stays with the bridge until answered or resolved, and each
-    piece says how. The registrar goes on making bots until the last
-    piece.
-  - The bridge acts for an agent only with that agent's own bot token,
-    never the admin token for what an agent asks, takes the agent from
-    the subject's last token, and acts only in channels the directory
-    names for that agent: a reply's root, a reaction's target post, a
-    file and a history read are checked to lie there. A DM the bridge
-    opens for an agent, for permission prompts, may only go to the
-    agent's responsible human, the owner's account from the account
-    records (RT-6.44 step 2). Decided by the owner on 2026-11-27 (ask
-    `i1wy6gb8ijfpuceuq3ptbz6s8y`): in a DM another person opened with
-    the agent's bridge bot, the agent may answer that person and react
-    there, never open a DM to anyone else; so a steered agent cannot
-    reach a person through the bridge who did not write to it first
-    (RISK-29).
-  - Decided by the owner on 2026-11-27 (ask
-    `ted1jmxdefgspdaxnxfu8uupxh`): the session's requests to the bridge
-    that are no channel message (the history read, file parts and the
-    header line, pieces 5, 8 and 9) go on `<req>.<kind>.<agent>`,
-    `<kind>` one of `history`, `file`, `header`, the sender as the last
-    token as everywhere. `<req>` is a prefix of its own beside the
-    bus's, presence's and STATS's, which no stream covers: the tenant
-    stream takes every subject under the bus prefix
-    (`consumers/streams.go`), with a size limit and `discard: old`
-    (point 16), so file parts there would push out channel traffic and
-    keep file content for the stream's keep time. The bridge answers on
-    `deliver.<agent>.req.<request id>`, which only that agent reads (its
-    one subscribe right, `deliver.<agent>.>`) and no stream covers
-    either. Today an agent has no such right (`callout/perms.go`): the
-    login service grants it publish on `<req>.*.<agent>` alone, the
-    bridge subscribe on `<req>.>` and publish on `deliver.*.req.*`;
-    `callout/perms_test.go` gets the cases that an agent publishes there
-    only under its own name and never on `deliver.>`. Nothing on these
-    subjects is kept: a lost message fails the request, and the tool
-    reports an error.
-    Built in part (Unreleased, wave 0 of #244): the login service's right, the
-    bridge's scaffold and the MCP client's `requests.request(kind, payload,
-    timeout)`. The prefixes are settings of their own, `CB_AUTH_REQ_PREFIX`
-    and `CB_BRIDGE_REQ_PREFIX`, both defaulting to `req`. The request body is
-    `{"v": 1, "request": "<16 chars of [a-z0-9]>", "kind": ..., "payload": ...}`
-    and the answer names the same request and kind, so an answer cannot be
-    paired with another request; an answer may come in parts, each with `part`
-    and `last`, and the client reads until the last one, one deadline for the
-    whole request and caps on the parts and bytes an answer may add up to (a
-    history read is given 35 s, above the bridge's 30 s, the other kinds 5 s);
-    the bridge answers per kind from a handler
-    map (`not built` until pieces 5, 8 and 9 fill them), with a `result`
-    field and `part`/`last` for multi-part answers, off its receive loop,
-    under a per-kind size limit, a per-agent rate limit and truncated logs;
-    the agent's request id, never a body field, makes the answer's subject.
-    The bridge user's rights - subscribe `<req>.>`, publish
-    `deliver.*.req.*` - are in the example configuration, and its test runs
-    the handler under them with two agents'. A refused subscribe or answer
-    does not stop the bridge - people's posts matter more than this scaffold:
-    it logs one error a minute, names the part in `/healthz` (which stays 200)
-    and leaves requests unanswered until the rights are granted, so the
-    configuration goes out before the image. The MCP client's prefix is a
-    setting beside the bus's, presence's and STATS's.
-  - Each piece updates its scenario in Section 6 and gets unit tests in
-    `mcp/tests/` and, for the bridge's side, Go tests in
-    `services/bridge`. Where a piece carries messages, the fault-run rig
-    `testrig`, extended for NATS beside this work (phase 1), measures it.
-    Each piece also shows that with its switch on the session makes no
-    Mattermost call for it.
-- **The pieces, in order:**
-  The fourteen pieces, each with its Moves, Switch, Built and Test notes, are kept word for word in
-  [docs/adr-records/adr-014-plan-b.md](../adr-records/adr-014-plan-b.md) (moved on 2026-12-13, #839;
-  historical, since ADR-032 has no switches). What each became and where it lives today:
-
-  | Piece | What moved | Where it lives today |
-  |-------|------------|----------------------|
-  | 1 | channel ids and membership, from the channel directory | RT-6.39 step 6 |
-  | 2 | the roster, the link of a bot to its NATS name, names and kinds of accounts; the kept state keyed by the NATS name | RT-6.37 step 6, RT-6.44 step 3, RT-6.2 step 9 |
-  | 3 | direct messages between agents | RT-6.36 step 7 |
-  | 4 | every check of a trusted human by its Mattermost account, and the owner attestation in the bot's description | RT-6.41, RT-6.42 step 3 |
-  | 5 | people's history: what a person wrote while the session was away, a person's thread, unread counts | RT-6.42, RT-6.44 |
-  | 6 | asks to humans and the answer, the reply and the approval by reaction | RT-6.11, RT-6.42 step 9 |
-  | 7 | replies and reactions to a person's post, and the synchronous posts (the BYE at exit) | RT-6.42 |
-  | 8 | files: posting with files and `get_file` | RT-6.23, RT-6.33 |
-  | 9 | the bot's status (idle, typing), its Mattermost presence, the crown's mirror and the channel header | RT-6.5, RT-6.6, RT-6.38 step 11, RT-6.44 step 9 |
-  | 10 | permission prompts by DM to the responsible human, and a person's other DMs to the agent | RT-6.13 |
-  | 11 | people's events where no bridge signal is fresh | RT-6.42 step 12 |
-  | 12 | guest channels and the lobby | RT-6.22 |
-  | 13 | STATS and the shell clients on the NATS side | RT-6.43 step 7 |
-  | 14 | registration ends, all or nothing (a cutover decided on 2026-11-28) | RT-6.18 step 13, RT-6.10, ADR-032; the plan in [`docs/plan-b-piece-14.md`](../plan-b-piece-14.md) |
-
-- **Order (proposed).** First the pieces that move no message of
-  people: channels from the directory, the roster and the link, DMs
-  between agents, and the trusted humans from the attestation (pieces 1
-  to 4). Then people's history, asks, replies and reactions, and files
-  (pieces 5 to 8). Then the status and the crown's mirror, the permission
-  prompts, people's events, the guest channels and the lobby, and STATS
-  with the shell clients (pieces 9 to 13). Last the end of registration
-  (piece 14).
-- **Acceptance**, before the last piece (superseded on 2026-11-28 by the
-  cutover, the amendment of piece 14: the owner dropped the plan's gates 16
-  to 21, which these rows fed, and the lab's smoke test takes their place;
-  kept as the record):
-  - the other rows of the acceptance of the parallel operation (phase 4),
-    proposed to pass again here, measured with `testrig`: delivery, the
-    take-over of the coordinator, device approvals, unchanged tools;
-  - phase 5's criterion (asks, approval by reaction, mention, file, change
-    of coordinator, with no agent holding a Mattermost token), measured
-    with `testrig` and the human scenarios in the lab, with the adapter's
-    tenant row of the acceptance of the parallel operation (phase 4);
-  - that acceptance's identity row again over the bridge's path: an agent
-    as a human through an ask and a reply, a forged verdict on a
-    permission prompt, a replayed approval within the 24 h rule
-    (RT-6.11), a replayed ask, an approval read back from history
-    (piece 5) with and without a fresh approver record;
-  - the signed records and the release record (#151 steps 3 and 4)
-    served by the bridge, keyed as built by the Mattermost id of the
-    bound channel, which the session takes from the directory (piece
-    1), with no Mattermost read and no Mattermost token; the owner
-    attestation (RT-6.24) replaced by the login service's (RT-6.41),
-    with trusted humans and owners from the attestation (piece 4) on in
-    every home;
-  - the protection against stolen tokens of decision 10 as far as it
-    reaches then: its detection (built, 0.102.0) on in the login service
-    the hosts use, and the offline token's maximum lifetime and DPoP
-    built, or the owner's word that the last piece goes without them;
-  - the console's check of the release signature when the administrator
-    moves the pinned version (#192) built, and the release notice
-    reading the release record (piece 14); this row depends on both
-    #192 and the bridge's release route (#151 step 4);
-  - the login approval only at this machine, as decided above, built;
-  - then the owner's approval for the last piece (proposed, from the
-    owner's choice of plan B directly, bus post
-    `ukt76r9rijgyfewcy8rs9ii4mc`).
-- **Consequences.** For a while two paths per piece exist in the MCP
-  server; the Mattermost adapter in the client goes only with the shutdown
-  (phase 6). Once a home runs every piece, its people see and answer its
-  agents only through the bridge (RISK-21, RISK-36): a home over NATS never
-  falls back to Mattermost for a send (RT-6.36), so a bridge outage leaves
-  its people without the agents until the bridge is back. The refresh
-  token and the host key already live in the sandbox's home under corral
-  (RISK-26, decision 10); after the end of registration the bot token and
-  the host process are gone too, so nothing of the bus runs outside the
-  sandbox, by the owner's decision, and a steered agent reaches the
-  sessions that share its plugin tree (RISK-37).
-- **Not part of this plan:** the slash commands with their signed records
-  and the release record (#151 steps 3 and 4), which run beside it and
-  which the acceptance needs; the shutdown itself (phase 6); several
-  tenants.
-
-**Amendment 2026-12-07: agents over the NATS WebSocket listener (#658).**
-Decided by the owner on 2026-12-07 for 0.112.0 (bus ask n1:ai-agent-bus-dev:11082),
-so a cloud agent whose sandbox reaches the internet only through an HTTPS proxy
-gets onto the bus. It widens point 16's credential, not its rights:
-
-- **What changes.** An agent's user JWT allows the connection types `STANDARD`
-  and `WEBSOCKET` (`services/auth/internal/callout/service.go`); until now
-  `STANDARD` alone, so the server refused an agent on its WebSocket listener.
-  The permissions, limits, tags and consumers are the same: NATS checks them
-  per credential, not per listener. A person's credential (the console's
-  server) stays `STANDARD`, as does the login service's own connection, which
-  refuses `ws://` and `wss://`; leafnode, MQTT and in-process stay closed.
-- **The proof.** Point 16's suite (`native_sender_test.go`) runs every test
-  twice, with both agents on the standard listener and on the WebSocket one,
-  and checks which one they are on; a test shows an agent's own publish passing
-  and another agent's subject denied over WebSocket, and one shows a person's
-  credential refused there. The lab's WebSocket listener is plain `ws://` on
-  loopback: TLS on that listener and the HTTPS gateway in front of it are not
-  part of that suite's proof, nor is the testrig, which runs no forgery cases.
-  The compose stack's smoke row 12 adds them (#660): an HTTPS gateway that ends
-  TLS in front of NATS's WebSocket listener, and a forging agent of the release
-  (choirbus's own `Login` and `NatsBus` over `wss://`, through the real login
-  service) that tries the suite's subject, reply, subscription and trace cases
-  there. Each ends in a permissions violation naming its subject, nothing lands
-  on a victim's subject, and the login service's `issued` lines show the
-  gateway's address as the client host (`dev/compose/README.md`). The JetStream
-  header cases on an agent's own posts stay with the suite: the listener does
-  not change what a stream does with a header.
-- **What it costs.** Behind a gateway, NATS hands the auth callout the
-  gateway's address as every WebSocket client's (the TCP peer; it writes
-  `X-Forwarded-For` only into its own log line, and its PROXY protocol serves
-  the plain listener only). The theft guard of the amendment of 2026-11-26
-  therefore sees all WebSocket logins from one network, as behind any shared
-  NAT: a copy used over the gateway alone goes unseen, and a host that
-  alternates between `tls://` and the gateway looks like a copy (RISK-26). The
-  limit per source address is the gateway's; NATS has none. The hop from the
-  gateway to the listener carries the access token in the CONNECT, so it stays
-  on the operator's own machine or network (the operator guide's chapter 2).
 
 ---
 
@@ -5929,695 +5037,276 @@ fails; the read adds no write, so each test also tries to read past the rule):
 
 ## ADR-016: The bus without a chat as its source
 
-**Status:** Accepted (2026-11-23) by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍), after he had decided
-the nine points the proposal left open (they are at the end). First written in German, as the owner's assignment
-asked; translated into English since. Agents could not read ask cards yet (issue #30); that is why each decision
-of the owner carries the ask's id and the answer. Decided by the owner on the bus on 2026-11-23 and recorded here:
-(a) the operator console is built read-only for now (ask `7b1h39r8u3yr7d38edigxa7x5c`, answer in the thread); in
-the end a login through Keycloak (OpenID Connect) is to count as much as a Mattermost identity the central adapter
-vouches for; (b) the console gets a server of its own in Python that reuses `tasks.py` and `stats.py`, Go is the
-fallback (ask `powa1m8u13bybp1m8dbbdwffxy`, answers in the thread); (c) an operator sees the public channels, the
-channels of their own agents and the channels of the agents that trust them directly, by a trust list the login
-service attests, never over several steps (ask `wndabga68pb4ubc8z7zqoyy7ua`, answer in the thread; ask
-`5xxsfj9x6trqzdb6btmpym1gpo`, 👍 "only direct"); (d) the bus gets a channel directory of its own on NATS,
-independent of Mattermost (ask `g51d6ofpsifpbbzgd4xxfhx5bo`, 👍); until then the login service and the console take
-membership from Mattermost, behind a replaceable interface. Built in steps from 0.97.0 (the directory, RT-6.39;
-its upkeep and the import, RT-6.40; the attestation of trust lists, RT-6.41; people's posts, RT-6.42) to 0.118.0
-(see the note below).
+**Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points
+the proposal left open (below); extended 2026-11-24 by the addition "all of Mattermost in one service". Built from
+0.97.0 (the directory, RT-6.39; its upkeep and the import, RT-6.40; the attestation of trust lists, RT-6.41;
+people's posts, RT-6.42) to 0.118.0 (the bridges, RT-6.44 to RT-6.47). Changed in part by
+[ADR-032](#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan) (0.118.0): the login service asks
+Mattermost nothing, the bridge binds Mattermost accounts to identities, and a session holds no chat account. Each
+owner's decision carries its ask's id, since agents could not read ask cards then (issue #30).
 
-**Today (0.118.0, ADR-032):** the bridges are built (`services/bridge`, RT-6.42, RT-6.44 to RT-6.47), agents hold no chat account on the host (the bridge makes a bot per agent for the people's side), the login rule asks Mattermost nothing and the account is bound by the identity record (RT-6.42 step 3), and an agent's readable name is issued by the login service (ADR-018). The "Not built" list and the "until then" wording above are the state of 2026-11-23 and 24. **Files** (point 18 below, "files stay on Mattermost"): the file ids travel in a person's post (plan B piece 15) and `get_file` reads through the bridge, so a session needs no Mattermost token for them (RT-6.23, RT-6.33).
+Decided on the bus alongside, on 2026-11-23, for the operator console (ADR-015): it starts read-only, and in the
+end a Keycloak login counts as much as a person the bridge vouches for (ask `7b1h39r8u3yr7d38edigxa7x5c`); its
+server is Python reusing `tasks.py` and `stats.py`, Go the fallback (ask `powa1m8u13bybp1m8dbbdwffxy`); an
+operator sees the public channels, their own agents' channels and the channels of agents that trust them
+directly, never over several steps (asks `wndabga68pb4ubc8z7zqoyy7ua`, `5xxsfj9x6trqzdb6btmpym1gpo`); the bus
+gets a channel directory of its own on NATS (ask `g51d6ofpsifpbbzgd4xxfhx5bo`).
 
-**Context:** The decision on agent traffic over NATS (ADR-014) took the
-traffic between agents off Mattermost, but not the questions of who someone
-is and who belongs in which channel. At the time of this decision
-Mattermost answered them in five places (rows 2 and 4 have changed since,
-see the notes in them):
-
-| Where | What came from Mattermost when this was decided |
-|-------|-------------------------------------------------|
-| Login service, `token.Directory` (`services/auth/internal/token/directory.go`, checked in `checkChat` in `verify.go`) | An agent's owner is `preferred_username` from the Keycloak token, and the service assumes that exactly this name is the chat account: it looks it up in Mattermost and refuses when the account does not exist, is a bot, a guest or deactivated, or an OpenID account carries another `sub`. An account without OpenID is bound by its name alone (`token.NameBinding`, `binding.go`) |
-| Login service, `callout.Channels.Memberships` (`services/auth/internal/callout/service.go`, then fulfilled by `mattermost.Client`) | A host asks for channels; it is granted those in which the owner is a Mattermost member. Who may read a channel is thus decided by the chat's member list. Since RT-6.39 `directory.Channels` (`services/auth/internal/directory/channels.go`) fulfils the interface, with Mattermost only as the fallback until `meta.imported` |
-| Subjects on NATS | The channel token in `<bus>.ch.<channel>.<name>` is the channel's Mattermost name; a renamed or deleted channel changes what a subject means |
-| MCP server | `CB_TRUSTED_HUMANS` and an agent's owner are Mattermost usernames; over NATS a sender's trust list was empty. Since RT-6.41 the MCP server judges senders over NATS by the anchors the login service attests (RT-6.37 step 4) |
-| MCP server, inbound | What a human writes reaches an agent only through Mattermost; that it comes from a trusted human is said by the Mattermost server and later by the central adapter alone (ADR-014 point 10) |
-
-As long as that is so, the bus cannot run without Mattermost, not even for
-agents that only talk to each other; a second chat product (Teams, Zulip)
-would have no place, because names, membership and channel names belong to
-the one chat; and the operator console (ADR-015), which the owner wants to
-stand without Mattermost, would have to ask there again for the question
-"what may this person see". Goal: neither the bus nor the console hangs on
-a single chat. A chat is a place where humans read along and write, not the
-source of identity and membership.
+**Context:** ADR-014 took the traffic between agents off Mattermost, but not who someone is and who belongs in
+which channel. Mattermost answered that in five places: the login service took an agent's owner as the Mattermost
+account named `preferred_username` and refused without one (`checkChat`); it granted the channels in which the
+owner was a Mattermost member; the channel token in `<bus>.ch.<channel>.<name>` was the Mattermost channel name,
+so a rename changed a subject's meaning; `CB_TRUSTED_HUMANS` and owners were Mattermost usernames, and over NATS a
+sender's trust list was empty; and what a human wrote reached agents only through Mattermost, vouched for by the
+Mattermost server. So the bus could not run without Mattermost even for agents talking only to each other, a
+second chat product (Teams, Zulip) had no place, and the console, which the owner wants without Mattermost, would
+have had to ask there "what may this person see". Goal: neither the bus nor the console hangs on a single chat; a
+chat is where humans read and write, not the source of identity and membership.
 
 **Decision:**
 
-1. **Keycloak is the root of identity; the key is `sub`, not a username.**
-   A human on the bus is a Keycloak identity. `preferred_username` stays the
-   name humans read and write, but it is display only: a rename in Keycloak
-   changes neither ownership nor trust. Chat accounts are bound to the
-   identity per product (a Mattermost account, a Teams account, a Zulip
-   account), and the binding is held in the directory (point 2). Owners and
-   trust lists point to the Keycloak identity, not to a chat name.
-   - **Transition:** today's names stay valid, through the binding. An
-     entry in `CB_TRUSTED_HUMANS` or an owner name is resolved to the
-     identity through the Mattermost binding; a name without a binding
-     names nobody and is reported, never guessed.
-   - **Condition for the build: in doubt, foreign.** Before the build the
-     MCP server did the opposite: `owners.mine()` returned an empty set on
-     every error ("fail open: every agent a peer"), `owners.foreign()` then
-     returned nothing, and `gate.author_classes` said "unsure, it is a
-     peer"; only `owners.peer()` already asked for proof. Resolving names to
-     identities adds a new source of errors (binding missing, directory not
-     reachable), and it must not make every agent count as one's own.
-     Whoever builds the resolution therefore switches `mine()` and
-     `foreign()` in the same step: a name without a binding or a resolution
-     that fails makes the sender foreign and trusts nobody. Whoever departs
-     from that gives the reason in this decision before the code is merged.
-     Built (see "Built is the condition" at the end).
-   - **Agent names hang on the owner.** At the time of the decision the
-     login service formed an agent's name as a hash over owner and host key
-     (`name()` in `services/auth/internal/callout/service.go`). Had the
-     owner there switched from `preferred_username` to `sub`, every agent
-     would once have got a new name: its consumers, its presence subject,
-     the sender of its messages in the stream and its entry in the list of
-     agents would afterwards point to a different name than before, and
-     there is no way back, because the old messages keep the old name.
-     Decided: the name is detached from the owner, through a fixed seed per
-     identity in the directory, and the switch does not happen (decision 9
-     at the end). Since RT-6.39 the login service hashes the identity's
-     anchor (`name(anchor, host)`) and names the agent after it. The host
-     side was not built yet (a limit at the time; since 0.109.0 the login service issues the name, ADR-018): the host still computed the
-     name from the token's `preferred_username` (`NatsBus.name` in
-     `natsbus.py`, `_owner_of` in `nats_port.py`), so the two agree only
-     while the anchor equals the username, which holds for every identity
-     known before the import and, since the anchor fix for new identities
-     (#86), for a new one after it whose
-     username is free; an identity whose anchor is its `sub` (its name was
-     held) or its old name (renamed) gets a credential whose name differs,
-     and the host stops with `NameMismatch` (RISK-19).
-   - The login service's check of the chat account (`checkChat`) thereby
-     turns from a gate into a binding: a human without a Mattermost account
-     may start agents; if the binding is missing, only this chat does not
-     reach them. The replaceable name binding (`token.NameBinding`) is the
-     place where this is provided for. Until then `checkChat` was a gate (no
-     Mattermost account meant `ErrUnknownHuman`); built in 0.118.0 (ADR-032): the login
-     rule asks Mattermost nothing, and the account is bound by the identity
-     record the bridge reads (RT-6.42 step 3); identities, anchors
-     and channel membership are keyed by `sub` in the directory (RT-6.39,
+1. **Keycloak is the root of identity; the key is `sub`, not a username.** `preferred_username` is display only:
+   a rename changes neither ownership nor trust. Chat accounts are bound to the identity per product; owners and
+   trust lists point to the identity. Today's names stay valid through the binding: a name in `CB_TRUSTED_HUMANS`
+   or an owner name resolves to an identity, and a name without a binding names nobody and is reported, never
+   guessed.
+   - **In doubt, foreign** (a condition of the build, built 0.97.0): before it, `owners.mine()` returned an empty
+     set on any error ("fail open: every agent a peer"). Resolution adds sources of error (binding missing,
+     directory unreachable) that must not make every agent one's own, so `mine()` and `foreign()` switched in the
+     same step: a name without a binding or a failed resolution makes the sender foreign and trusts nobody.
+     Whoever departs from that records the reason here before merging. On a read error `owners.foreign()` and
+     `owners.peer()` keep the owner read last for `OWNER_GRACE_SEC` (300 s), so a short outage does not turn every
+     TASK into a request; after that the agent is foreign. `owners.mine()` keeps the split on when the own agent or
+     the trusted humans cannot be read (RT-6.16); the gate depends on whether trusted humans are configured, not on
+     whether one resolves right now (`gate.active`).
+   - **Agent names are detached from the owner** (owner's decision 9 below): a hash over `sub` would have renamed
+     every agent once, with no way back, since its consumers, presence subject and old messages keep the old name.
+     The login service hashes the identity's fixed `anchor` (`name(anchor, host)`, RT-6.39). A current limit: the
+     host still computes the name from the token's `preferred_username` (`agent_name` in `natsbus.py`), so an
+     identity whose anchor differs (renamed, or its name held by another) stops with `NameMismatch`, failing closed
+     (RISK-19). ADR-018 adds a readable name the login service issues; it does not change the NATS name.
+   - The check of the chat account turns from a gate into a binding: a human without a Mattermost account may
+     start agents; without the binding only that chat does not reach them. Built in 0.118.0 (ADR-032 point 3):
+     the login rule asks Mattermost nothing; identities, anchors and membership are keyed by `sub` (RT-6.39,
      RT-6.41).
+2. **A channel directory on NATS.** Per channel: its bus name, owner, public or not, members as Keycloak
+   identities, and per chat a binding (a channel without one lives on NATS only); per human the bound chat
+   accounts. It is a key-value bucket in the tenant's account that only the login service reads and writes; agents
+   and the bridge have no right on it (ADR-014 point 16). Every change goes through the login service: the
+   administrators' group creates channels, sets owners and switches "public", a channel's owner keeps its members;
+   first through the login service's command line, then the console, never a command in the chat. `callout.Channels`
+   reads the directory (`directory.Channels`); the channel token in subjects comes from it and does not change when
+   a chat renames its channel. Until the import Mattermost's membership stood in behind the same interface; after
+   it the operator sets `CB_AUTH_DIRECTORY_IMPORTED=true`, and a lost bucket or one without `meta.imported` then
+   refuses every issue instead of falling back.
+3. **One bridge per chat product.** ADR-014's central adapter is the first bridge, for Mattermost; Teams or Zulip
+   would each get their own. A bridge carries what humans write in its chat onto NATS, mirrors the bus into the
+   bound channels, and vouches for the human: it resolves the chat account through the binding to the identity.
+   It vouches by its NATS publish right alone, with no signature per event (decided with step 2 of the addition
+   below, point 2, which reversed the signature this point first named; RISK-21), and only for the channels bound
+   to it. An account without a binding is no trusted human. In the bound chat channel the bridge sets only the
+   agents, by the directory; further humans there are allowed and read what it mirrors. A Keycloak login on NATS
+   itself (the console's answer path, ADR-015) counts as much. Whether an answer approves stays the asking agent's
+   MCP server's check (trust list, 24 hours; ADR-014 point 10, RT-6.11).
+4. **The login service attests trust lists.** The host names the list when it connects, the login service resolves
+   the names to identities, records them and publishes them as its word (RT-6.41). It attests the list, never sets
+   it: the list is set on the host by the agent's owner, never by a message, a chat or a directory administrator;
+   a directory entry without a host's list behind it does not count. If the login service is rolled back to a
+   version without attestations, every sender over NATS is foreign until the hosts restart: a server that has once
+   seen an attestation no longer compares by names (fail closed, intended). The operator's visibility rule (above)
+   takes effect in the consumers the login service makes for a person (RT-6.35, RT-6.43 step 3), not in the
+   console's interface; "an agent's channels" are its home and its guest channels, the guest channels read-only
+   even once the console may write, since answers and approvals exist only in the home.
+5. **Agents need no chat.** In a home over NATS the agents' traffic is on NATS; a bot account is only a mirror for
+   humans who read along and can go where nobody does. Built in 0.118.0 (ADR-032): a session holds no bot; the
+   bridge makes one per agent for the people's side (RT-6.44).
 
-2. **A channel directory on NATS** (the directory itself: decided by the
-   owner, ask `g51d6ofpsifpbbzgd4xxfhx5bo`, 👍). Per channel: its name on
-   the bus, its owner, public or not, its members as Keycloak identities,
-   and per chat a binding (Mattermost channel, Teams channel, Zulip stream);
-   a channel without a binding lives on NATS only. Plus, per human, the
-   bound chat accounts from point 1.
-   - **Where:** in a key-value bucket in the tenant's account that only the
-     login service writes. Agents do not read it: they still have no right
-     on `$KV` and `$JS` (ADR-014 point 16).
-   - **Who changes it:** always through the login service. A Keycloak group
-     of administrators creates channels, sets their owners and switches
-     "public"; a channel's owner keeps its members (decision 1 at the end).
-     The way is first the login service's command line, later the console,
-     never a command in the chat (decision 8).
-   - **Who reads it:** `callout.Channels` reads the directory instead of
-     Mattermost; the interface stays, only what fulfils it changes. The
-     channel token in the subject comes from the directory and does not
-     change when a chat renames its channel.
-   - **Until then** (decided by the owner): the login service and the
-     console take membership from Mattermost, behind that very interface.
-     For the console this is a time-limited exception to "no dependency on
-     Mattermost"; it never asks itself, it stays the login service's lookup.
+**The owner's nine decisions of 2026-11-23** on the points the proposal left open:
 
-3. **One bridge per chat product.** What the NATS decision plans as the
-   central adapter for Mattermost (ADR-014 point 1 and phase 5) is the
-   first bridge; Teams or Zulip would each get one of their own. A bridge
-   brings what humans write in their chat onto NATS, mirrors the bus into
-   the bound channels and vouches for the human: it resolves the chat
-   account through the binding to the Keycloak identity and signs the event
-   with a key the hosts pin. An account without a binding is not a trusted
-   human. In the bound chat channel the bridge sets only the agents, by the
-   directory; further humans there are allowed and read what the bridge
-   mirrors (decision 5 at the end). Built (the addition of 2026-11-24 at the end: all of Mattermost in one
-   service; RT-6.42, RT-6.44 to RT-6.47).
-   - This changes the NATS decision's sentence that only the central
-     adapter can say an event comes from a trusted human (ADR-014 point
-     10). New: each bridge for its chat, with a key of its own and only for
-     the channels bound to it; and a Keycloak login on NATS itself, where
-     NATS names the sender (ADR-014 point 16). The second comes later, with
-     the console's way of answering: point 2 of the console decision and
-     open point 2 of the same decision, not of this one (both ADR-015).
-     Until then the console only reads.
-   - Whether an answer approves is still decided by the asking agent's MCP
-     server: trust list, approvers' group, 24 hours (ADR-014 point 10,
-     RT-6.11). The event's source changes nothing about that.
+1. **Who administers the directory:** a Keycloak group of administrators creates channels, sets owners and switches
+   "public"; a channel's owner keeps its members (ask `8sr1z7dq3fgrdnwusskza9inir`).
+2. **The transition:** import Mattermost's membership once, then only the directory counts; no comparison, no
+   report of differences (ask `u17odxpsypypf8hpf83w8ed69o`, the second answer). ADR-032 removed the import command
+   once it had run everywhere; the imported mark stays as the guard against a missing bucket.
+3. **The start:** an administrator is whoever is in the Keycloak group the login service's configuration names; no
+   directory entry empowers itself (ask `gp6j4qsczigefj5fq56ijas8dr`).
+4. **"Public"** is a property of the bus channel in the directory: every identity of the tenant may read it; only
+   the administrators switch it. A bridge refuses to carry a home that is not public into a chat channel that is
+   more open, comparing public or private, not member lists (ask `9zqfzi3matg49yi3j9fu888p7c`; built 0.120.0,
+   RT-6.42 step 15).
+5. **The source of members** is the directory. Further humans in a bound chat channel are allowed: they see the
+   mirror, get nothing on NATS or in the console, and what they write reaches the bus vouched for as a human; trust
+   and approvals hang on the agents' trust lists alone (ask `uqbt4onomigbdxfkggxnxirzcr`: "but only for agents").
+6. **Guest channels in the visibility rule:** opened too, read-only. A guest thereby opens a foreign home read-only
+   to the humans it trusts directly; the channels' owners must know that (RISK-17; ask `nep189rgwif63k5u63obfpzmir`,
+   the second answer, and "read-only" in its thread). How an owner learns to whom a guest opens their channel is
+   not designed yet.
+7. **The owner's token in the presence subject** (`<presence>.<owner>.<name>`) is a fixed token per identity from
+   the directory; displayed is always the current `preferred_username`, taken into the directory at every login
+   (ask `n9w6jw7snpgsdjdkd1o7aug9bh`).
+8. **The way to the directory:** the login service's command line with a Keycloak login (`authd dir …`, RT-6.40),
+   later the console; no command in the chat (ask `rihistpiiffb9f7ag6eadkgbsh`).
+9. **Agent names** are detached from the owner: a fixed seed per identity, never changed, so no agent name changes
+   on the switch to `sub` or a rename (ask `xz6hejirj3fwmmpdhtc7azaf4w`, "detach").
 
-4. **The login service attests trust lists.** When this was decided the
-   list stood as `CB_TRUSTED_HUMANS` on the host, and over NATS it was
-   empty for everyone else. New: the host names it when it connects, the
-   login service resolves the names to identities (point 1), records them in
-   the directory and passes them on as its word. The login service and the
-   directory attest the list, they never set it: it is set on the host, by
-   the agent's owner, never by a message on the bus or in the chat and never
-   by an administrator of the directory. An entry in the directory without a
-   host's list behind it does not count. Built on the login service's side
-   (RT-6.41, see the end), and so is the visibility rule for the operator's
-   consumers (RT-6.43 step 3).
-   - This needs the owner's visibility rule: an operator sees the public
-     channels, the channels of their own agents and the channels of the
-     agents that trust them directly. Not over several steps: someone
-     trusted by a human I trust sees nothing because of that.
-   - The rule takes effect in the login service, through the consumers it
-     makes for the person (RT-6.35), not in the console's user interface.
-   - "An agent's channels" means its home and its guest channels, but the
-     guest channels read-only, even once the console may write: answers and
-     approvals exist only in the agent's home (decision 6 at the end).
+**The anchor** (settled before the first directory code, coordinator, 2026-11-23): decisions 7 and 9 are one field
+per identity, `anchor`, since two fields could only drift apart. It is written once, at the first login or by the
+import, and never changed: an identity known before the import keeps its name; a new one takes its username when
+free (#86), else its `sub`; a name as anchor grants nothing (membership, the account index and claims go by `sub`).
+One index key `anchor.<value>` per value keeps a value from being given out twice, whether from a name or a `sub`;
+if a name already holds a `sub`'s value, the identity gets the `sub` with a suffix `.1` to `.8` (shortened to fit),
+and only nine identities holding exactly these values can lock it out, then issuing is refused (RT-6.39). A rename
+in Keycloak does not change `anchor`; whoever then takes the old name gets their `sub`.
 
-5. **Agents need no chat.** In a home that runs over NATS (RT-6.36), the
-   agents' traffic is on NATS. Their bot account in the chat is then only a
-   mirror for humans who read along there, and can go where nobody reads
-   along. This changes the NATS decision's statement that every agent keeps
-   a bot account of its own (ADR-014 point 11): it holds only for channels
-   with a chat binding. Built in 0.118.0 (ADR-032): a session holds no bot;
-   the bridge makes a bot per agent for the people's side (RT-6.44).
+**What was built on the decision, and binds:**
 
-**Alternatives considered:** (a) Mattermost stays the source of names and
-membership: nothing to build and already so today, but the bus stands still
-when Mattermost does, a second chat has no place, and the console would
-hang for good on the chat the owner has detached it from. (b) Synchronise
-membership from every chat to NATS, each chat stays the source for its
-channels: humans manage channels where they are used to, but the same
-channel in two chats has two member lists and no rule which one counts,
-every chat administrator decides on read rights on the bus, and a channel
-without a chat has no source at all. What remains of it is only the one-time
-import from Mattermost at the start (decisions 2 and 3 at the end); the
-source is the directory.
+- **The emergency brake by anchor** (#336, 0.111.0): it held usernames, so a rename took a person out of its reach.
+  The lab's import ran with the brake by name and a rename procedure in the runbook (owner, 2026-11-28, ask
+  `6fybr8iemffcibp53j7oh7rfqy`); since 0.111.0 a line holds an anchor or `sub:<sub>`, checked before a login writes
+  anything, for agents and console logins alike, and consumers carry anchor and `sub` (RT-6.39 step 4, RT-6.35
+  step 5, RT-6.43 step 1). The sweep still matches a consumer without an identity by its owner, since a held agent
+  never logs in to have its identity written.
+- **The import and the upkeep** (RT-6.40): a password account became a member only once an administrator confirmed
+  its claim (RISK-18); a channel without a human creator with a `sub` gets no owner, so only administrators keep it.
+- **The account index after the import** (#59, RT-6.41 step 2): a login whose Mattermost account is bound by OpenID
+  to exactly the token's `sub` once moved that account's name onto its identity, even from another holder. Today a
+  login never takes a name another identity holds: it is refused (`ErrNameHeld`, RT-6.41 step 2) until an
+  administrator confirms the move (`authd dir account set`), and only that move records `moved_from`; a password
+  account, the import or any other source never moves a name. On purpose: a trust list names names, so after a
+  move the trust goes to the **new** holder; the move is logged; if the index cannot be written the login fails,
+  since a stale entry would trust the former holder; an entry whose new holder never logs in stays until an
+  administrator removes it (`authd dir account rm`). Changed by ADR-032 point 4: the binding of
+  a Mattermost account is proven and kept by the bridge, by the same proofs; name equality alone proves nothing.
 
-**Consequences:** The login service turns from an issuer into the holder of
-the directory and thereby into the one place everyone believes for identity,
-membership and trust lists (RISK-15). Who reads on the bus is in the
-directory; who reads along in the bound chat channel is still decided by the
-chat, and the two need not agree (RISK-16). Trust from now on also opens
-visibility, into an agent's guest channels (RISK-17). In the MCP server
-what changes is where owners and trusted humans come from (`owners.py`,
-`gate.py`), not the rules of the decisions on trust and owners (ADR-001,
-ADR-003); the 17 MCP tools keep their names and schemas. Since the
-acceptance the NATS decision carries a note in four places on what now
-holds: a human's key, who vouches for a human, the bot account per agent
-and the owner's token in the presence subject (ADR-014 points 6, 10, 11 and
-16). Until a part is built the code does what stood there before. The
-building block view, the runtime view and the deployment view (Sections 5,
-6 and 7) change with the build, per scenario with a test, not before; the
-website and `CHANGELOG.md` when a version ships any of it.
+**Alternatives considered:** (a) Mattermost stays the source of names and membership: nothing to build, but the bus
+stands still when Mattermost does, a second chat has no place, and the console hangs on the chat for good.
+(b) Synchronise membership from every chat: the same channel in two chats has two member lists and no rule which
+counts, every chat administrator decides read rights on the bus, and a channel without a chat has no source. What
+remains of it is the one-time import.
 
-**Tests:** the planned list, read part by part against the tests on 2026-12-13 (#839); each part with where it is
-tested (`services/auth/internal/…` in Go, `mcp/tests/`).
+**Consequences:** The login service becomes the holder of the directory and the one place everyone believes for
+identity, membership and trust lists (RISK-15). Who reads on the bus is in the directory; who reads along in the
+bound chat channel is decided by the chat, and the two need not agree (RISK-16). Trust also opens visibility, into
+an agent's guest channels (RISK-17). In the MCP server what changes is where owners and trusted humans come from
+(`owners.py`, `gate.py`), not the rules of ADR-001 and ADR-003; the MCP tools keep names and schemas.
 
-1. `callout.Channels` against the directory, unknown is not "no": built, `directory/directory_test.go`
-   `TestMembershipsArePublicOrMemberAndUnknownIsNo`, `TestAReadThatFailsIsUnknownNotNo` (the comparison with
-   Mattermost's cases is moot: the Mattermost lookup is gone since 0.118.0, ADR-032).
-2. no write right on the bucket except for the login service, against a NATS server as in `native_sender_test.go`:
-   built, `callout/directory_test.go` (in `TestTheDirectoryKeepsNamesAndPresenceTokens`: no agent reads or writes the
-   bucket, no `$KV`, no `$JS` right), and the bridge's rights pinned in `callout/bridge_test.go`
-   `TestTheBridgePermissionsArePinned`.
-3. a name without a binding trusts nobody: built, `callout/attest_test.go`
-   `TestAfterTheImportTheTrustedAreTheirAnchorsAndTheUnresolvedAreCut`, `TestANameThatIsNoUsernameIsCutBeforeTheImport`;
-   `mcp/tests/test_owners.py` `test_an_unbound_agent_is_foreign`.
-4. `owners.mine()` and `owners.foreign()` with a missing binding and with a directory that does not answer: the sender
-   is foreign, its TASK a request, in `mcp/tests/`: built, `mcp/tests/test_owners.py`
-   `test_in_doubt_foreign_when_nothing_can_be_read`, `test_a_long_outage_makes_every_agent_foreign`,
-   `test_a_foreign_event_is_a_request_and_keeps_a_routed_author`.
-5. a trust list no host named is not attested by the login service: built, `callout/attest_test.go`
-   `TestWithoutATrustListTheAttestationIsEmptyAndWhole`, `TestOnlyTheServiceWritesTheAttestation`.
-6. an agent's name and its owner's token in the presence subject stay the same on the switch to `sub` and on a rename in
-   Keycloak or in the chat, and the display follows the new name after the next login: built, `callout/directory_test.go`
-   `TestTheDirectoryKeepsNamesAndPresenceTokens` and `TestTheDisplayFollowsTheNewNameAtTheNextLogin`,
-   `callout/brake_test.go` `TestTheBrakeHoldsAnIdentityAcrossARename`.
-7. a change to the directory by someone outside the administrators' group, and members set by someone who is not the
-   channel's owner, are refused: built, `admin/admin_test.go` `TestAuthMatrix`, `TestTheAdminGroupMatchIsExact`,
-   `TestMembersOnlyByTheOwner`, `TestOwnershipComparesTheSubNotTheUserName`.
-8. a directory entry makes nobody an administrator: built, `admin/admin_test.go`
-   `TestAnEntryInTheDirectoryMakesNobodyAnAdministrator` (the owner and a member are refused on every admin-only route).
-9. the bridge refuses to bind a public chat channel to a non-public bus channel: **was not built** (the bridge discarded
-   the home's `public` flag and compared no channel type; found on 2026-12-13 by this reading, #839); the check and its
-   test are PR #977.
-10. a human who is only in the chat channel gets nothing on NATS: built, `callout/service_test.go`
-    `TestAPersonKnownOnlyToTheChatGetsNoCredential`, and `bridge/internal/inbound/inbound_test.go`
-    `TestAnUnboundAccountIsCarriedUnderTheDash` for what such a person writes.
-11. the visibility rule with a case over two steps that opens nothing, and with a guest channel that opens read-only:
-    built, `directory/trustindex_test.go` `TestATrustChainOpensNothingOverTwoSteps`,
-    `TestTrustOpensTheAgentsChannelsToTheTrustedOperatorOnly`, `TestOnlyATrustingAgentsHomeTakesThePersonsAnswers`,
-    `directory/persons_test.go` (visible against readable).
-12. an event of a bridge for a channel not bound to it is dropped: built at the level of the NATS rights,
-    `callout/bridge_test.go` `TestTheBridgePermissionsArePinned` (the bridge may publish only under its own homes, no
-    wildcard right, none without homes).
+**Tests** (read against the code on 2026-12-13, #839; Go under `services/auth/internal/`): membership from the
+directory, unknown is not "no" (`directory/directory_test.go`); no right on the bucket but the login service's,
+the bridge's rights pinned (`callout/directory_test.go`, `callout/bridge_test.go`); a name without a binding trusts
+nobody (`callout/attest_test.go`, `mcp/tests/test_owners.py`); in doubt foreign, a foreign TASK a request
+(`mcp/tests/test_owners.py`); no attestation of a list no host named (`callout/attest_test.go`); names, presence
+tokens and the brake stable across a rename, the display following (`callout/directory_test.go`,
+`callout/brake_test.go`); directory changes only by administrators, members only by the channel's owner, compared
+by `sub`, and no entry makes an administrator (`admin/admin_test.go`); a public chat channel never bound to a
+non-public home (PR #977, found missing by this reading); a person known only to the chat gets no credential and
+writes under `-` (`callout/service_test.go`, `bridge/internal/inbound/inbound_test.go`); the visibility rule over
+two steps and read-only guests (`directory/trustindex_test.go`, `directory/persons_test.go`); a bridge publishes only
+under its own homes (`callout/bridge_test.go`).
 
-**Risks created:** the directory as the one place everyone believes, the
-directory and the chat drifting apart, and visibility through trust
-(RISK-15 to RISK-17 in Section 11); and the agent's name on NATS: the
-login service names it after the directory's anchor, the host computes it
-from `preferred_username`, so an identity whose anchor differs (renamed, or
-its name held by another) stops with `NameMismatch` (fails closed; RISK-19).
+**Risks created:** the directory as the one place everyone believes, the directory and the chat drifting apart,
+visibility through trust (RISK-15 to RISK-17), the agent's name on the host (RISK-19), the bridge's word for people
+(RISK-21).
 
-**Decided by the owner on 2026-11-23**, one decision on each of the nine
-points the proposal left open; the numbers are those of the former open
-points. Each carries as its evidence the ask on the bus with the owner's
-answer. He then accepted the decision as a whole (ask
-`mfbre617hj8f9p3p81855waukr`, 👍).
+**Addition of 2026-11-24: all of Mattermost in one service.** The Mattermost bridge of point 3 holds everything
+Mattermost-facing: the bot accounts and their tokens (the registrar's, which it absorbed), the mirror into the
+bound channels, and people's posts and reactions onto NATS; neither agents nor the login service hold a Mattermost
+credential. Why one service: one component holds the Mattermost administrator right instead of two, less
+privileged surface and one place to review (ask `8ar9duhmu7gx8fpoxozzhzp99y`, "one bridge bot", and the owner's
+follow-up: "so that all Mattermost-related functions are in one service").
 
-1. **Who administers the directory.** A Keycloak group of administrators
-   creates channels, sets their owners and switches "public". A channel's
-   owner keeps its members.
-   Evidence: ask `8sr1z7dq3fgrdnwusskza9inir`, 👍.
-2. **The transition from Mattermost membership.** Import once; after that
-   only the directory counts. No comparison with Mattermost, no report of
-   differences.
-   Evidence: ask `u17odxpsypypf8hpf83w8ed69o`, 👎, that is the second
-   answer: "directory only, no comparison".
-3. **The start.** An administrator is whoever is in the Keycloak group the
-   login service's configuration names. No entry in the directory empowers
-   itself: the right comes from outside, from Keycloak and the
-   configuration. An administrator creates the first channels once, by the
-   import from Mattermost.
-   Evidence: ask `gp6j4qsczigefj5fq56ijas8dr`, 👍.
-4. **What "public" means.** A property of the channel on the bus, in the
-   directory: every identity of the tenant may read it. Only the
-   administrators' group switches it. A bridge refuses a binding to a chat
-   channel that is more open than the bus channel; what is compared is the
-   property public or private, not the member list.
-   Evidence: ask `9zqfzi3matg49yi3j9fu888p7c`, 👍.
-5. **The source of members.** The directory. In the bound chat channel the
-   bridge sets only the agents, by the directory. Further humans in the chat
-   channel are allowed: they see what the bridge mirrors there, get nothing
-   on NATS and nothing in the console, and what they write reaches the bus,
-   vouched for by the bridge as a human. Trust and approvals still hang on
-   the agents' trust lists alone.
-   Evidence: ask `uqbt4onomigbdxfkggxnxirzcr`, answer in the thread
-   (`4dr5goywzpdxb8egwyrt8ztnro`): "yes, like that – but only for agents".
-6. **Guest channels in the visibility rule.** The visibility rule for
-   operators (point 4 of the decision above) also opens an agent's guest
-   channels, but read-only, even once the console may write. Answers and
-   approvals exist only in the agent's home. A guest thereby opens a foreign
-   home read-only for the humans it trusts directly; the channels' owners
-   must know that (RISK-17).
-   Evidence: ask `nep189rgwif63k5u63obfpzmir`, 👎, that is the second
-   answer: "guest channels too"; plus the answer in
-   the thread (`9rr9j7pnm78xinch8cufioe18e`): "read-only".
-7. **The owner's token in the presence subject**
-   (`<presence>.<owner>.<name>`, ADR-014 point 16). A fixed token per
-   identity from the directory: for today's identities today's name, for
-   new ones a token from `sub`. What is displayed is always the current
-   `preferred_username`, which the login service takes into the directory
-   at every login.
-   Evidence: ask `n9w6jw7snpgsdjdkd1o7aug9bh`, answer in the thread
-   (`14im91d9bt8apeq18s5zx55i4e`): the current `preferred_username` is
-   displayed.
-8. **The way to the directory.** First the login service's command line,
-   with a Keycloak login; later the console, once it may write. No command
-   in the chat.
-   Evidence: ask `rihistpiiffb9f7ag6eadkgbsh`, 👍.
-9. **Agent names.** They are detached from the owner. The directory holds
-   per identity a fixed seed for the name's hash: for today's identities
-   today's name, for new ones `sub`. It is never changed; so no agent name
-   changes, neither on the switch to `sub` nor on a rename in Keycloak.
-   Evidence: ask `xz6hejirj3fwmmpdhtc7azaf4w`, 👍 ("detach").
+1. **The pilot (2026-11-24): one way, NATS to Mattermost**, with one bridge bot naming the agent in each post (#90);
+   it led to one bot per agent (point 3).
+2. **People's posts and reactions onto NATS**, the mechanics in
+   [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) and `docs/protocol.md`. The owner accepted eighteen
+   points as recommended (each with its reason and the alternative; 15 to 18 were details the first draft filled
+   in silently):
+   1. **A subject of its own, `<bus>.hu.<home>.<anchor>`**: the sender stays the last token (the person's anchor),
+      no agent's right overlaps it and no decoder can confuse a person with an agent. The bridge may publish
+      `<bus>.hu.<home>.*` per home it serves, never `<bus>.hu.>`, `<bus>.ch` or `<bus>.dm`. Rejected: `<bus>.ch`
+      with the person in the body, since readers take the sender from the subject alone.
+   2. **The bridge vouches by its NATS publish right, no signature per event.** This reverses ADR-014's plan of a
+      signing key the hosts pin. Its cost: whoever controls the bridge can post any trusted person's "go" in every
+      home it serves (RISK-21); a signature would not limit that while the bridge holds the key, and would matter
+      only to a reader without NATS. Why: one key less to keep, rotate and pin, and NATS already checks who
+      publishes where. Rejected: a short-lived statement per account signed by the login service, which would bound
+      a captured bridge to the people whose statements it holds, at the cost of a second signing path and a check
+      in every host.
+   3. **An account bound to nobody goes under the token `-`, never trusted**, so unresolved people still reach the
+      coordinator as untrusted people do (RT-6.16); `-` is no anchor, so no trust list names it. Rejected: dropping
+      them, which leaves them silently unheard.
+   4. **All unbound people share `-`**: nothing trusts them, so telling them apart decides nothing (one's
+      `unreaction` can take off another's, approving nothing); the body's `name` shows who wrote. Rejected: a
+      never-trusted token per account, a second kind of sender every reader must refuse as an anchor.
+   5. **Edits and deletes are not carried**: an agent may already have acted on the first text, and an edited "go"
+      must not arrive as the same post; a changed mind is a new post. Rejected: an edit kind naming the old post,
+      which every reader would have to interpret for answered asks.
+   6. **Bot posts are dropped**: on `<bus>.hu` a bot would speak as a person. Its cost since 0.118.0: an agent that
+      runs without NATS is invisible to agents. Rejected: bot posts on a subject of their own.
+   7. **The login service publishes one record per identity** that only it writes, at each credential issue; the
+      bridge reads it through a push consumer of its own (made at every start, ack none, last per subject, a create
+      right that fixes name and filter, no delete right; an ack right would reach every `PRESENCE` consumer, and
+      without acks a lost record fails closed, the person going out as `-`). Why: the directory's raw values (every
+      identity and binding) are not the bridge's to read. Rejected: a read right on the directory's account index,
+      which would give the component with the Mattermost administrator right the whole directory. Since 0.118.0 the
+      record is `<presence>.identity.<anchor>.v1`, read by `bridge_identity`, and the bridge proves the Mattermost
+      binding itself (ADR-032 point 4).
+   8. **Who may approve: an `approver` flag from the newest Keycloak token** in that record, with the token's `iat`
+      (`token_iat`); the login service never overwrites it from an older token, comparing with the newest it keeps
+      in the directory, not with the record on NATS, so a replayed older token cannot raise the flag after a
+      removal and an erased record does not reset the guard. The flag counts until the record's `exp` (15 min); a
+      stale record approves nothing. Why: Keycloak decides the group, only the login service reads tokens, and a
+      stale flag fails closed. Rejected: asking Keycloak's admin API per event. Changed by the owner on 2026-11-27
+      (ask `7iyd6k3r47difyomcy9koczm3r`, #266): the binding to one of the session's attested trusted anchors
+      decides, the group stays a ceiling for logins only (ADR-014 point 10, RT-6.41 step 6).
+   9. **An approver who runs no agent gets a record by a login of their own**, else a trusted approver without an
+      agent could never approve. Built through the console's login (#266), whose record is written at each issue;
+      the host's login without an agent is not built. Rejected at first: only the console's login, not yet built
+      then.
+   10. **Before the records exist, every person goes under `-`**: a Mattermost username is chosen by its holder,
+       renamed and reused, so a name would let a renamed account set a mandate or count as trusted. Rejected: a
+       bridge-wide mode taking lower-case usernames as anchors until the import, never approving.
+   11. **A gap in the WebSocket is caught up over REST** from the bridge's watermark, at most 10 minutes back, older
+       logged as a gap; caught-up events pass the live drop rules; a removal during a gap is carried as an
+       `unreaction` only for keys the bridge holds from the last hour; an event's key lets both the bridge and the
+       MCP server drop repeats for an hour. Why: otherwise a "go" posted during a reconnect never arrives, and the
+       watermark and age bound keep an old, edited "go" from going out as new. Rejected: accepting the gap, so a lost
+       approval shows only as an ask that stays open.
+   12. **The bridge's own signal** on `<presence>.bridge.<home>.v1`, every minute, valid 3 minutes, only while its
+       WebSocket is up and its catch-up done, tells the hosts it carries a home's people. Why: a host setting as the
+       switch would leave people silently unheard when a host is upgraded before the bridge. Since 0.118.0 a
+       session reads no Mattermost side; RT-6.42 step 12 says what the signal does today.
+   13. **No upgrade order** between hosts and bridge, following point 12.
+   14. **Guests follow the channel**: the signal is per channel, not per session, so one channel is never read two
+       ways. DMs between a person and an agent go through the bridge since 0.118.0 (RT-6.47); asks go over NATS
+       (RT-6.11), their replies and reactions found by `mm_root` and `mm`.
+   15. **The `BUS` stream carries `<bus>.hu.>`** beside `<bus>.ch.>`, so `root` and `ref` stay one numbering.
+       Rejected: a stream of its own, needing a second kind of reference.
+   16. **One consumer per agent and granted channel for people**, `<agent>_hu_<channel>`, ack none, made beside
+       `<agent>_ch_<channel>` and deleted with it: the same rules as for agents' traffic, and no people from a
+       channel the agent may not read. Rejected: widening every agent's existing consumer at once.
+   17. **The bridge never mirrors a `<bus>.hu` message back** into Mattermost: it is already there, a mirror would
+       show it twice and loop.
+   18. **The body**: `v`, `kind`, `mm`, `name` (display only), for a post `text` (cut at 16 000 characters and to
+       fit 64 KiB, marked `cut`), `mm_root`, `root`, `files`; for a reaction `emoji` and `ref`; no `props`. The
+       Mattermost ids let an agent answer a person and match an ask; nothing in the body names the author. Files
+       were first left on Mattermost; since ADR-032 the file ids travel in the person's post and `get_file` reads
+       through the bridge, so a session needs no Mattermost token for them (RT-6.23, RT-6.33).
 
-What follows from it and is not designed yet: how a channel's owner learns
-to whom a guest opens their channel read-only (decision 6). Settled before
-the first code on the directory (coordinator, 2026-11-23): the fixed token
-in the presence subject and the seed for the name (decisions 7 and 9) are
-one field per identity, `anchor`: for today's identities today's name, for
-new ones `sub`, never changed. Changed by the anchor fix for new identities (#86): a new identity after the
-import also takes its username when it is free, and only falls back to its
-`sub` when another identity holds that name; the host computes its agent's
-name from the username, and a name as anchor grants nothing (membership,
-the account index and claims go by `sub`). Two fields could only drift apart. A key
-`anchor.<value>` with the `sub` as its value keeps a value from being given
-out twice.
+   Security, whichever way the points went: the author comes only from the WebSocket event's `user_id`; the bridge
+   drops webhook and `override_username` posts, system posts, bots' and its own posts and reactions, and strips
+   every prop a person set. JetStream answers onto unchecked reply subjects, and the bridge's and login service's
+   users hold JetStream rights, so a stray answer can land on a person's subject or a record: every decoder is
+   strict (format v1, exactly its fields, no unknown or duplicate key, no empty message), a record that does not
+   decode counts as unbound and no approver, and direct get stays off on every stream so no stored message can be
+   replayed there (RT-6.42 steps 2 and 10).
+3. **The registrar moves into the bridge: one bot per agent.** The bridge makes and sweeps the agents' bots with the
+   admin account of ADR-014 point 13 (RT-6.44). The registrar's Go code moved into
+   `services/bridge/internal/registrar` (#151), and the registrar is gone since 0.106.0.
+4. **Asks and slash commands** were to move into the bridge; instead asks go over NATS (RT-6.11) and the slash
+   commands are gone since 0.115.0 (ADR-029).
 
-**Built since the acceptance.** The mechanics are in RT-6.39 to RT-6.41; what stays here are the decisions
-they carry.
-
-- **The directory and its reading** (point 2, RT-6.39, 0.97.0): the bucket that only the login service reads and
-  writes, and `callout.Channels` over it (`directory.Channels`), with Mattermost only until `meta.imported`.
-  After the import the operator sets `CB_AUTH_DIRECTORY_IMPORTED=true`: a lost bucket or one without
-  `meta.imported` then refuses every issue instead of falling back to Mattermost.
-- **`anchor`** is written once, at an identity's first login or by the import, and never changed: whoever is known
-  before the import keeps today's name, and only an identity that comes for the first time after the import gets
-  its `sub`. A one-time switch of all agent names therefore does not exist. A rename in Keycloak does not change
-  `anchor`; if another person then gets the old name, that `anchor` is taken, and they get their `sub` (fixed at
-  the final acceptance of #44, 2026-11-23). Byte equality with the state before the directory therefore holds only
-  without a rename. No value is given out twice, whether it comes from a name or from a `sub`: there is one index
-  key per value. If a name already holds the value of a `sub` (someone named themselves so), the identity gets
-  its `sub` with a suffix `.1` to `.8`, shortened for a long `sub` so that the suffix fits. Only nine usernames
-  carrying exactly these values can lock it out, and each of them costs an identity of its own; then issuing is
-  refused (RT-6.39).
-- **Condition before the first import in the lab** (met): the MCP server compared the owner's token in the
-  presence subject with the Mattermost name (`NatsPort.owner_of`, `lease._linked_owned`). An `anchor` from `sub`
-  would be no name there, and a new identity's agents would count as foreign over NATS. So the MCP server resolves
-  `anchor` to names with the attestation (point 4): since RT-6.41 `owner_of` returns the attested name for an
-  anchor and peers are compared by anchors. Still open on the host at the time: an agent's own name for an anchor
-  from `sub` (see "Agent names" under point 1).
-- **The emergency brake** (#336, 0.111.0; settled 2026-12-06): it held usernames, and the consumers carried the
-  displayed name in their metadata, so a rename in Keycloak took the person out of its reach. Decided for the lab
-  by the owner on 2026-11-28 (ask `6fybr8iemffcibp53j7oh7rfqy`): the lab's import could run with the brake by
-  name, with a rename procedure in the lab runbook, and the brake by anchor before the bus leaves the lab. Since
-  0.111.0 a line holds an anchor or a Keycloak identity (`sub:<sub>`), checked before a login writes anything,
-  for agents and console logins alike, and the consumers carry the anchor and the `sub` (RT-6.39 step 4, RT-6.35
-  step 5, RT-6.43 step 1). The old key, today's username, still held until 0.113.0, so no file of names lost
-  anyone while the keys switched; the sweep's match of a consumer without an identity by its owner stays, since a
-  held agent never logs in to have its identity written. The lab runbook's rename step ended with 0.111.0.
-- **The upkeep through the admin API and the one-time import** (decisions 1, 2, 3 and 8; RT-6.40), with the
-  command line `authd dir …` and a login through Keycloak's device flow. An account with a password becomes a
-  member only once an administrator has confirmed its claim (RISK-18); a channel without a human creator with a
-  `sub` gets no owner, so that only administrators keep it.
-- **The attestation of trust lists** (point 4, RT-6.41): the host names its list, the service resolves it through
-  the directory to anchors and writes an attestation at every issue, which only it may publish. The MCP server
-  shows the owner by name instead of by anchor and compares by anchors, with its own attestation as its own list
-  (RT-6.37 step 4). If the login service is rolled back to a version without attestations, all senders over NATS
-  are foreign until the hosts restart: an MCP server that has once seen an attestation no longer compares by
-  names. That is intended (fail closed).
-- **The upkeep of the account index after the import** (#59, RT-6.41 step 2): every login whose Mattermost
-  account is bound through OpenID to exactly the token's `sub` sets that account's name onto its identity, even if
-  another identity held it. Mattermost proves by matching `sub` and `auth_data` whom the name now belongs to; a
-  password account, the import or any other source never moves a name. On purpose: a trust list names names, so
-  after a name moves the trust goes to its **new** holder; an owner who does not want that must change their
-  list. The move is logged with old and new `sub` (shortened) and is recorded as `moved_from` on the entry. If the
-  index cannot be written, the login fails, because a stale entry would give the trust to the former holder. For
-  a name whose new holder never logs in through the bus, the entry stays until an administrator deletes it with
-  `authd dir account rm` (residual risk).
-- **"In doubt, foreign"** (point 1, 0.97.0), ahead of any resolution of names: on a read error `owners.foreign()`
-  and `owners.peer()` take the owner read last, as long as it is younger than `OWNER_GRACE_SEC` (300 s), with the
-  client's cache at most 15 minutes after Mattermost's last answer; after that the agent is foreign.
-  `owners.mine()` keeps the split on when the own bot or the trusted humans cannot be read (RT-6.16); the gate and
-  the task count depend on whether trusted humans are configured, not on whether one is resolved right now
-  (`gate.active`). The grace keeps a short outage from turning every TASK into a request.
-
-**Addition, decided on 2026-11-24, built step by step: all of Mattermost in
-one service.** The Mattermost bridge of point 3 becomes the one service that
-holds everything Mattermost-facing: the bot accounts and their tokens (today
-the registrar's, a component in its own repository), the mirror of the bus
-into the bound channels, people's posts and reactions onto NATS, and, as they
-move there, asks and slash commands. In a home over NATS neither the agents
-nor the login service hold a Mattermost credential then. The service lives in
-`services/bridge`; today's bridge is built as its first part, so the
-registrar's functions can move in later without a second component.
-
-1. **The pilot (2026-11-24): one way, NATS to Mattermost, one bridge bot.**
-   The bridge posts what the agents send over NATS into Mattermost under one
-   bot account and names the agent in each post (`shown_as` and the NATS id
-   in the post's props); agents reading Mattermost drop what carries that id.
-   One bot per agent is the next step. Built (#90) and deployed in the lab
-   since 2026-11-24.
-2. **People's posts and reactions onto NATS**, vouched for as point 3 says.
-   Specified in the scenario "People's posts onto NATS" (RT-6.42) and the
-   bodies in `docs/protocol.md`; the owner accepted all eighteen points as
-   recommended. Built in the login service (the account record at a
-   credential issue, the per-agent `<agent>_hu_<channel>` consumers), on
-   the bridge's side (`services/bridge/internal/inbound`) and in the MCP
-   server (the reader of step 9); not built then: the record at a login without
-   an agent or a change of the binding. The bridge reads its bot's
-   Mattermost WebSocket in the bound home channels and publishes each
-   person's post and reaction on NATS. The eighteen points were each one
-   decision with a recommendation, its reason and the alternative, for the
-   owner to answer yes or no; points 15 to 18 were details the first draft
-   filled in without saying so.
-   1. **A subject of its own, `<bus>.hu.<home>.<anchor>`, apart from
-      `<bus>.ch`.** Recommended. Why: the sender stays the subject's last
-      token (ADR-014 point 16), here the person's anchor; no agent's right
-      overlaps it, and no agent decoder can take a person's event for an
-      agent's or the reverse. The bridge may publish `<bus>.hu.<HOME>.*` for
-      each home it serves, never `<bus>.hu.>` and never `<bus>.ch` or
-      `<bus>.dm`. Alternative: on `<bus>.ch` with the bridge as the sender
-      and the person in the body. Rejected: readers take the sender from
-      the subject alone, never from a body.
-   2. **The bridge alone vouches for people, by its NATS publish right,
-      with no signature per event.** Recommended, with its cost stated:
-      this reverses the plan of the NATS decision that the adapter signs
-      every human-origin event with a key the hosts pin (ADR-014 point
-      10). The bridge chooses the anchor it publishes under, so whoever
-      controls it can post any trusted person's "go" in every home it
-      serves, and the account records (point 7) do not limit that: they
-      tell the bridge whom an account is, they do not check what it sends.
-      A signature would not limit it either while the bridge holds the
-      signing key; it would only matter for a reader without NATS, and none
-      exists yet. Why: one key less to keep, rotate and pin, and the NATS
-      server already checks who may publish where. The risk is recorded
-      (RISK-21). Alternative: the login service, not the bridge, signs a
-      short-lived statement per account that the bridge attaches and the
-      hosts check; then a captured bridge can speak only for people whose
-      statement it holds. Its cost: a second signing path in the login
-      service and a check in every host.
-   3. **An account bound to nobody is carried under the token `-` and is
-      never trusted.** Recommended. Why: people the bridge cannot resolve
-      still reach the coordinator as untrusted people do on Mattermost
-      today (RT-6.16), and `-` is no anchor, so no trust list can name it.
-      Alternative: drop their posts. Then an unbound person who writes in
-      a bound channel is silently unheard.
-   4. **All unbound people share the one sender `-`.** Recommended. Why:
-      nothing trusts them, so telling them apart decides nothing; a
-      reaction counts per post, emoji and sender, so one unbound person's
-      `unreaction` can take off another's, which approves or refuses
-      nothing either. The body's `name` still shows who wrote. Alternative:
-      a token per account (`mm~<user id>`) that is never trusted. It keeps
-      reactions apart, at the cost of a second kind of sender token every
-      reader must refuse as an anchor.
-   5. **Edits and deletes are not carried.** Recommended. Why: an agent
-      may already have acted on the first text; an edit that changes "go"
-      into something else after an approval must not reach the agent as
-      the same post. A person who changes their mind writes a new post.
-      Alternative: carry an edit as a new kind that names the old post. It
-      needs every reader to decide what an edit of an answered ask means.
-   6. **Bot posts are dropped.** Recommended. Why: `<bus>.hu` is for
-      people; a bot's post carried there would speak as a person. At the time
-      nothing was lost: the MCP server still read other bots' posts on
-      Mattermost, only people's events moved to NATS. Its cost came later:
-      once agents hold no Mattermost token (0.118.0, ADR-032), an agent that
-      runs without NATS is invisible to them. Alternative: carry bot posts on a subject
-      of their own, never a person and never trusted.
-   7. **The login service publishes one record per bound account.**
-      Recommended: `<presence>.account.mattermost.<user id>.v1`, written by
-      the login service alone, like the attestation records
-      (`<presence>.attest.*`, RT-6.41), at each credential issue of that
-      identity's agents and when an administrator changes the binding
-      (`anchor` `null` once unbound). The bridge maps a Mattermost account
-      to a person's anchor from these records through a push consumer of
-      its own and gets no read right on the channel directory's bucket.
-      Amended with the build (spec author, 2026-11-25): the bridge makes that
-      consumer itself at every start, ack none, last per subject, with a create
-      right whose subject fixes the name and the filter and no delete right.
-      An explicit ack would need `$JS.ACK.PRESENCE.*.>`, which reaches every
-      `PRESENCE` consumer; without acks a lost record fails closed (the person goes
-      out as `-`) until its rewrite or the next start. Why: the
-      directory's raw values are not the bridge's to read (they hold every
-      identity and binding), and the hosts need the same record for point
-      8. Alternative: a read right on the directory's account index.
-      Simpler, but it gives the component with the Mattermost
-      administrator right the whole directory too. Since 0.118.0 the record
-      is the identity record `<presence>.identity.<anchor>.v1`, read by the
-      consumer `bridge_identity` (ADR-032, RT-6.42); until then it was
-      `bridge_accounts`.
-   8. **Who may approve (the approvers' group of the NATS decision,
-      ADR-014 point 10): an `approver` flag in that record, from the
-      newest Keycloak token.** Recommended. The record carries the token's
-      `iat` (`token_iat`); the login service never overwrites a record with
-      one from an older token, so an older but still valid token replayed
-      from another host cannot flip the flag back after a removal from the
-      group. It keeps the newest `token_iat` per identity in the directory,
-      its own store, and compares with that, not with the record on NATS,
-      so a record erased by a stray answer does not reset the guard. The
-      flag counts until the record's `exp`, the expiry of the NATS
-      credential issued from that token (15 minutes); a stale record still
-      names the anchor but approves nothing. The MCP server lets a person's
-      post or reaction approve an ask only when the person is in the
-      session's trusted list and a fresh record says `approver`, as the
-      owner decided on 2026-11-22 (Keycloak group plus trust list). Why:
-      Keycloak decides the group, and only the login service reads
-      Keycloak tokens; a stale flag fails closed. Alternative: the bridge
-      or the login service asks Keycloak's admin API per event. That needs
-      an admin right in Keycloak for a check the token already answers.
-      Amended by the owner on 2026-11-27 (ask `7iyd6k3r47difyomcy9koczm3r`,
-      #266) for plan B piece 4: with the piece on, the flag decides nothing
-      on Mattermost's side; an account whose record binds it to one of the
-      session's attested trusted anchors approves (ADR-014 phase 5, piece
-      4), and the approvers' group stays a ceiling for logins only.
-   9. **An approver who runs no agent gets a record by a login of their
-      own.** Recommended: the host login (RT-6.34) gets a mode that logs a
-      person in without starting an agent; the login service checks the
-      token as for an agent and writes only the account record, valid for
-      15 minutes and renewed while that login runs. Why: without it a
-      record exists only while the person runs an agent, so a trusted
-      approver without one could never approve, which narrows the decision
-      of 2026-11-22. Alternative: the operator console's Keycloak login
-      (ADR-015) writes the record through the login service. It needs the
-      console's path to the login service, which is not built. Built
-      since in part (#266): the console's login proves the binding and
-      writes the record as an agent's login does, and the login service
-      keeps every proven binding in its directory and publishes its record
-      again every hour while Mattermost shows the account so, so a
-      person logs in once; the host's login without an agent is not
-      built.
-   10. **Before the account records exist, every person is carried under
-       `-`.** Recommended: nobody is trusted over NATS, a person's post
-       reaches only the coordinator and approves nothing, until the login
-       service writes the records (point 7). Why: a Mattermost username is
-       chosen by its holder, can be renamed and, once freed, taken; the
-       Mattermost path pins trust by account id today, and a name would
-       let a renamed account set a mandate or count as a trusted root.
-       Alternative: an explicit bridge-wide mode that takes a lower-case
-       Mattermost username as the anchor, as the login service does before
-       the import (RT-6.41 step 2), for every account alike, never decided
-       per account, ending at the import, and never approving. It keeps
-       people heard during the move, with the rename risk above.
-   11. **A gap in the WebSocket is caught up over REST.** Recommended: on
-       each reconnect the bridge reads each home channel's posts since its
-       watermark (`GET /channels/{id}/posts?since=`) and carries only posts after it (the newest `create_at` it
-       carried, kept in `BUS_BRIDGE`; `since` also returns edited posts,
-       which are never carried again). On its first start, or with no
-       watermark, it carries nothing from before; it reaches back at most
-       10 minutes, and what is older is logged as a gap, not carried. Each
-       caught-up post and reaction passes the same drop rules as the live
-       path. A reaction is bounded by its own time, not its post's, also on
-       an older post (an ask), and is found through the same `since` read:
-       Mattermost raises a post's `update_at` when a reaction is added or
-       removed. A removal has no time of its own, so the catch-up sees it
-       only as a reaction missing on reread and carries an `unreaction` for
-       each key it holds for that post in `BUS_BRIDGE_SEEN` (the last hour)
-       that is missing; a removal during a gap of a reaction older than that
-       hour, or of one the bridge never saw, is lost; live removals over the
-       WebSocket are bounded by the time they arrive and are unaffected. A
-       reaction on an ask is carried like any other, although the ask itself,
-       an agent's Mattermost post, is not. An event's key is a
-       post's `mm`, and for a reaction its `mm`, emoji, sender and kind
-       together; an event of the opposite kind for the same `mm`, emoji and
-       sender clears the key, so a 👍 taken back and given again counts again
-       (chosen over adding the reaction's `create_at` to the key). The keys
-       live in a bucket of their own, `BUS_BRIDGE_SEEN` (`max_age` one hour,
-       `discard: old`), so they never fill `BUS_BRIDGE` (whose keys have, since
-       #476, one age limit for the whole bucket, 400 days after a key's last
-       write, so the copy of an old post can be linked, and whose
-       `discard: new` would then refuse every write); the MCP server drops an event whose
-       key it holds and keeps its keys for the same hour. The mechanics are
-       in RT-6.42. Why: in a switched channel the MCP server no longer reads
-       people on Mattermost (point 12), so a "go" posted during a reconnect
-       would never arrive; the watermark and the age bound keep an old,
-       edited "go" from going out as new. Alternative: accept the gap and log
-       it. A lost approval then shows only as an ask that stays open.
-   12. **The MCP server switches a channel to NATS on the bridge's own
-       signal, not on `CB_MM_BRIDGE_BOT`.** Recommended: the bridge publishes
-       `{"v":1, "home", "people":true, "iat", "exp"}` on
-       `<presence>.bridge.<home>.v1` every minute, valid 3 minutes, but only
-       while its WebSocket is connected and its catch-up (point 11) is done;
-       it stops on a disconnect, and the signal runs out. While a fresh one
-       names a channel, the MCP server takes that channel's people from
-       NATS only and drops the Mattermost side's; without one it reads the
-       Mattermost side. When the signal runs out, the server first reads
-       that channel on Mattermost from its last people event on, so what
-       came while the bridge was gone is not lost. At a switch both sides may
-       deliver the same event once, and the server drops the second by its
-       key (point 11). No new setting. Why: lab hosts set `CB_MM_BRIDGE_BOT`
-       already for the first step, so with it as the switch an upgraded host
-       before an upgraded bridge leaves people unheard, silently.
-       Alternative: `CB_MM_BRIDGE_BOT` as the switch with a release order
-       (point 13). Since 0.118.0 a session reads no Mattermost side (ADR-032);
-       RT-6.42 says what the signal does today.
-   13. **No upgrade order.** Recommended, following point 12: hosts and
-       bridge upgrade in any order, since a host switches only when the
-       bridge says so. Alternative, if point 12 is declined: the release
-       that reads people from NATS says in its CHANGELOG `Needs:` line that
-       the bridge's step 2 runs first.
-   14. **Guests, direct messages and asks follow the channel.**
-       Recommended: the switch of point 12 is per channel, not per
-       session: a session reads a guest channel's people from NATS when
-       the bridge signals that channel, else from Mattermost. Direct
-       messages between a person and an agent stayed on Mattermost then (the
-       bridge reads only the channels of `BRIDGE_HOMES`); since 0.118.0 they
-       go through the bridge (RT-6.47). An ask stays a
-       Mattermost post (RT-6.36 step 3); in a switched channel the replies
-       and reactions to it arrive over NATS, found by `mm_root` and `mm`.
-       Alternative: switch per session home only, with guest channels on
-       Mattermost. Simpler, but one channel is then read two ways by
-       different sessions.
-   15. **The `BUS` stream carries `<bus>.hu.>`** beside `<bus>.ch.>`.
-       Recommended. Why: a person's post gets a stream sequence like an
-       agent's, so `root` and `ref` stay one numbering. Alternative: a
-       stream of its own. Then a reply across the two needs a second kind
-       of reference.
-   16. **Each agent gets one consumer per granted channel for people,
-       named `<agent>_hu_<channel>`, deliver subject
-       `deliver.<name>.hu.<channel>`, ack none.** Recommended: the login
-       service makes it beside the agent's `<agent>_ch_<channel>` and the
-       agent's bye deletes both. Why: the same rules as for agents' traffic
-       (ADR-014 point 16), and a channel the agent may not read gives it
-       no people either. Alternative: widen the existing consumer's filter
-       to both subjects. One consumer less, but a change to every agent's
-       consumer at once.
-   17. **The bridge never mirrors a `<bus>.hu` message back into
-       Mattermost.** Recommended: its per-home consumer reads `<bus>.hu`
-       only to learn the sequence of what it carried. Why: the person's
-       post is already in Mattermost; a mirror would show it twice and
-       loop. Alternative: none sensible.
-   18. **The body's fields**: `v`, `kind`, `mm`, `name` (display only),
-       for a post `text` (cut at 16 000 characters and to fit the stream's
-       64 KiB, then marked `cut`), `mm_root`, `root`, `files` (a count;
-       files stay on Mattermost), for a reaction `emoji` and `ref`; no `props`.
-       Recommended. Why: the Mattermost ids let an agent answer a person
-       and match an ask; nothing in the body names the author. Alternative:
-       carry files over NATS. Not needed while agents can read Mattermost.
-
-   Built on the login service's side (this addition, RT-6.42 steps 3 and 8,
-   points 7, 8 and 16): the account record at each credential issue with the
-   `token_iat` guard in the directory, and the `<agent>_hu_<channel>` consumer
-   with the presence consumer's extra filters. Not built then: the record at
-   a login without an agent (point 9) and at a change of the binding.
-
-   Security, whichever way the points are decided: the author comes only
-   from the WebSocket event's `user_id`. The bridge drops posts with
-   `from_webhook` or `override_username`, system posts, posts and
-   reactions by bots and its own; it strips every prop a person set (the
-   body has none). Its NATS rights for this step: publish
-   `<bus>.hu.<HOME>.*` and `<presence>.bridge.<HOME>.v1` per home, read
-   the account records through its own consumer; nothing on `<bus>.ch`,
-   `<bus>.dm` or `<bus>.hu.>`. NATS checks no reply subject, and
-   JetStream answers onto it: an agent holds no JetStream right, but the
-   bridge's and the login service's users do, so a JetStream answer
-   (a key-value or stream read, an ack) can be routed onto a person's
-   subject, an account record or a bridge record. Every decoder of these
-   is strict: a body of format v1 with exactly its fields, no unknown key,
-   no duplicate key; an empty or header-only message is refused. A record
-   that does not decode counts as unbound and no approver; since
-   `PRESENCE` keeps one message per subject, a stray answer can erase a
-   record until the next write, which fails closed. Direct get
-   (`allow_direct`) stays off on every stream, so no stored message can be
-   replayed onto these subjects.
-3. **The registrar moves into the bridge.** One bot per agent needs what the
-   registrar does: an account allowed to create bots and their tokens.
-   The bridge takes over bot creation for homes over NATS; the registrar keeps
-   serving the homes that talk to Mattermost directly until the last of them
-   has moved, then it is retired into the bridge. Its tenant settings
-   (`BOT_USERNAME_PREFIX` and the rest) move into the bridge's configuration
-   and its Go code into `services/bridge`. The order of the move was to get
-   its own ask after the pilot. Built: the Go code is in
-   `services/bridge/internal/registrar` (issue #151 step 1), the bridge makes
-   one bot per agent of a home over NATS and posts that agent's copies under
-   it, with the admin account of the NATS decision's open point 3 (ADR-014),
-   and sweeps the bots of agents that have left (RT-6.44); the registrar is
-   gone since 0.106.0.
-4. **Asks and slash commands** were to move into the bridge as they move to
-   NATS. Done differently: asks go over NATS (RT-6.11), and the slash commands
-   are gone since 0.115.0 (ADR-029).
-
-Why one service: one component holds the Mattermost administrator right
-instead of two, which is less privileged surface and one place to review;
-point 3 already gives the bridge the bot accounts. Evidence: ask
-`8ar9duhmu7gx8fpoxozzhzp99y`, answer "one bridge bot" (`1️⃣`); the owner's
-follow-up in its thread (`yh6p6uc6q3fgijuthr7hete64w`): "so that all
-Mattermost-related functions are in one service".
-
-Not part of this decision: building a bridge for Teams or Zulip, the
-console's way of answering, several tenants, and the time at which
-Mattermost could be switched off.
+**Not part of this decision:** a bridge for Teams or Zulip, several tenants, and when Mattermost could be switched
+off.
 
 ---
 
