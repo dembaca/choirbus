@@ -18,6 +18,8 @@ import json
 import time
 from typing import Any
 
+from choirbus.model import Post
+
 import pytest
 from fakes import WORK, FakeRegistrar
 from test_nats_port import ME, _settings
@@ -272,6 +274,25 @@ async def test_an_unseen_root_is_hung_back_only_for_the_task_read(monkeypatch: p
     assert port._rehung([mine], {"x" * 26})[0].root_id == ""  # a root the history lacks
     assert port._rehung([mine], set())[0].root_id == ""
     assert mine.root_id == ""  # the remembered post is unchanged
+
+
+async def test_only_posts_after_hangs_the_unseen_root_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.14 step 3, #1104: with the root in the bridge's history, `posts_after` (task and
+    stall reads) hangs the reply under it; `channel_posts` and `list_recent` leave it top-level."""
+    port, inner, fake = _world(monkeypatch)
+    await _events(port, Message("post", "`DONE` · merged", mm_root=PERSON_POST))
+    root = Post(id=PERSON_POST, channel_id=WORK, user_id=HUMAN, create_at=1, message="`TASK` · x")
+
+    async def history(*_a: Any, **_k: Any) -> list[Post]:
+        return [root]
+
+    monkeypatch.setattr(port, "_history_back", history)
+    monkeypatch.setattr(port, "_history_posts", history)
+    monkeypatch.setattr(port, "_history_recent", lambda *_a, **_k: history())
+    done = lambda ps: next(p for p in ps if p.message.startswith("`DONE`"))  # noqa: E731
+    assert done(await port.posts_after(0)).root_id == PERSON_POST
+    assert done(await port.channel_posts(WORK)).root_id == ""
+    assert done(await port.list_recent(channel_id=WORK)).root_id == ""
 
 
 async def test_a_reply_to_a_post_seen_in_a_channel_without_piece_7_is_refused(

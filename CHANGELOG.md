@@ -11,7 +11,7 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
-- **A `DONE` in a task's thread closes the task also when its Mattermost root was not seen live (#1104):** an agent's reply naming a Mattermost root that the session had not seen since its start (after a restart, an older root) read as a top-level post, so `coordinator("tasks")` and the stall check kept the task open. The task read now hangs such a reply back under its root when the bridge's history of the channel holds it; as an event it stays top-level, so waking and trust (`root_from_trusted_human`, mandates) are unchanged.
+- **A `DONE` in a task's thread closes the task also when its Mattermost root was not seen live (#1104):** an agent's reply naming a Mattermost root that the session had not seen since its start (after a restart, an older root) read as a top-level post, so `coordinator("tasks")` and the stall check kept the task open. The task read now hangs such a reply back under its root when the bridge's history of the channel holds it; as an event it stays top-level, so waking and trust (`root_from_trusted_human`, mandates) are unchanged. A `TASK` or ask of an agent under such a root reads as a reply in that list, as one under a root seen live does; it gains no right.
 
 ### Added
 
