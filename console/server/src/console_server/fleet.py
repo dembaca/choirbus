@@ -117,6 +117,11 @@ class Fleet:
     """The whole tenant as one read-only view over presence deliveries."""
 
     presence_subject: str = "presence"
+    # A member's view (ADR-035 point 5): her reader delivers the presence of her sphere's agents
+    # alone, but the memberships of her homes name every agent in them, a guest of another home
+    # too; only an agent whose presence came is listed, so one outside her sphere is never shown
+    # offline. An operator's reader delivers every presence, and every member is listed.
+    presence_only: bool = False
 
     # agent -> (server time, status) of its last presence message
     _presence: dict[str, tuple[float, str]] = field(default_factory=dict)
@@ -389,7 +394,10 @@ class Fleet:
         return [ch for ch in self.channels_of(agent) if ch != home]
 
     def agents(self) -> list[str]:
-        """Every agent of the tenant, sorted: one seen in presence."""
+        """Every agent of the tenant, sorted: one seen in presence or in a membership; in a
+        member's view (``presence_only``) one seen in presence alone."""
+        if self.presence_only:
+            return sorted(self._presence)
         return sorted(set(self._presence) | set(self._members_channels_agents()))
 
     def _members_channels_agents(self) -> list[str]:

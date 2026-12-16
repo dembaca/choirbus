@@ -204,8 +204,8 @@ One realm for the bus, `https://auth.example.test/realms/example`. Its issuer is
 login service's `CB_AUTH_KEYCLOAK_ISSUER`, the person's `CB_LOGIN_ISSUER` and the
 console's `CB_CONSOLE_ISSUER`.
 
-**The realm.** A person's Keycloak username is their owner name on the bus, and it is
-matched to the Mattermost account of the same name. So the names must be
+**The realm.** A person's Keycloak username is their owner name on the bus, and, where the bridge
+is used, it is matched to the Mattermost account of the same name. So the names must be
 trustworthy: no self-registration, users cannot change their usernames, no identity
 brokering or federation that brings in names from outside, and realm admins trusted
 as far as the chat's owners. Why, and what a name alone proves:
@@ -274,7 +274,7 @@ the names with their old spellings in
 | `CB_AUTH_ACCOUNT` | the tenant account, `BUS` in the example |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | the realm, its keys (`…/protocol/openid-connect/certs`) and the bus's client |
 | `CB_AUTH_APPROVER_GROUP` | the approvers' group; a value that is `/`, ends in `/` or holds white space refuses the login service's start (it would match no one) |
-| `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_AGENT_LOBBY`. Unset, a session without a bot gets no lobby over NATS and falls back to a Mattermost bot |
+| `CB_AUTH_LOBBY` | the lobby's channel name, the same as every person's `CB_AGENT_LOBBY`. Unset, no session gets a lobby over NATS |
 | `CB_AUTH_ADMIN_LISTEN_ADDR`, `CB_AUTH_ADMIN_TLS_CERT_FILE`, `CB_AUTH_ADMIN_TLS_KEY_FILE` | the channel directory's admin listener and its certificate (without one, a loopback address only) |
 | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | the directory administrators' group; the same rule as the approvers' group: a top-level group with or without its `/`, a subgroup by its full path, and a malformed value refuses the start |
 | `CB_AUTH_MEMBER_GROUP` | **required since 0.118.0** (unset, the login service does not start): the Keycloak group of everyone who may use the bus, as the group mapper writes it (with or without a leading `/`; the group mapper's claim is `CB_AUTH_APPROVER_CLAIM`, default `groups`). A token without it gets no credential for an agent (`login: not a member of the bus's group`) and no console route; take someone out of the bus by taking them out of this group (or out of Keycloak) |
@@ -512,7 +512,7 @@ directory, not from Mattermost
 [maintaining it (RT-6.40)](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)).
 Its command line is the login service's own binary, `authd dir`; it logs in with
 Keycloak's device flow on every run, as the person who runs it. Who may run what:
-the administration commands (channels, `offer`, `public`, the import, the
+the administration commands (channels, `offer`, `public`, the
 claims, the account index and `init`) need the directory administrators'
 group (`CB_AUTH_DIRECTORY_ADMIN_GROUP`); `members add` and `members rm` need the
 channel's owner, and only the owner, who needs no group. Do not put owners into the
@@ -542,7 +542,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    first, then take the right out of the NATS configuration (or both together): a
    login service before 0.122.0 on a server without the right logs a refused
    publish on its connection, once an hour per home, and refuses no login.
-3. **A person's own homes.** After the import every person may make homes of their own
+3. **A person's own homes.** Every person may make homes of their own
    ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)),
    on the console's Manage page (chapter 8) or over the admin API with their own token,
    and keep their members, halt, retire and hand them over; no administrator is needed.
@@ -592,8 +592,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    offered. A user that is disabled, or a lookup that fails, never counts as gone. In a
    realm with user federation (LDAP), some Keycloak versions answer "no such user" for a
    federated user while its provider is down: check the provider before an orphan offer. An administrator no longer sets a
-   home's owner: `authd dir owner` is gone. A home without an owner (the import leaves
-   some), and a new one made for a person, is offered instead, and becomes theirs when
+   home's owner: `authd dir owner` is gone. A home without an owner (a directory imported before 0.118.0 may have some), and a new one made for a person, is offered instead, and becomes theirs when
    they accept it:
 
    ```bash
@@ -601,7 +600,7 @@ administrators' group to let them keep members. Point it at the admin listener w
    authd dir accept payments-dev          # alice, logged in as herself, or in the console
    ```
 
-4. **Password accounts.** A person whose Mattermost account logs in with a password
+4. **Password accounts** (where the bridge is used). A person whose Mattermost account logs in with a password
    proves nothing by their name alone: their first login leaves a claim, which a
    directory administrator confirms (`authd dir pending`, `authd dir confirm <name>`).
 
@@ -612,10 +611,14 @@ logs in and gets the Manage page for their own homes, with "Add agent" for the j
 URL (a drawer, also on the Agents page for an operator, since 0.117.0) ([a person's own homes (RT-6.50)](arc42/06-runtime-view.md#650-a-persons-own-homes)
 steps 10 and 11). The login service decides each of their acts and takes them only
 from a person under the bus's own login rule. **The operators group** keeps the views of
-the bus (Agents, Asks, Progress, Stats): every operator reads NATS with a credential
-of their own from the login service
-([the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator),
-[the console decision (ADR-015)](arc42/09-architecture-decisions.md#adr-015-operator-web-console)).
+the bus (Agents, Asks, Progress, Stats) over every agent: every operator reads NATS with a credential
+of their own from the login service. **A member who is no operator** (since 0.125.0, with a
+login service of 0.125.0) sees Agents, Asks and Progress of her own homes, read only: her
+console login gets a reading credential of its own, cut by the login service to the homes
+she owns or belongs to and their agents, without stats, answers or threads
+([a member's own view (ADR-035)](arc42/09-architecture-decisions.md#adr-035-a-members-own-view-in-the-console-asks-agents-and-progress-of-her-own-sphere)), with nothing to set. Both readers are described in
+[the console on the bus (RT-6.43)](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) and
+[the console decision (ADR-015)](arc42/09-architecture-decisions.md#adr-015-operator-web-console).
 The console's Keycloak client needs the `roles` client scope among its default scopes: the login service takes a person's Homes calls only with the realm role `offline_access` in their token, which the agents need too, and without the scope no token carries it. To keep some people of the realm out of the console entirely, close its Keycloak client
 to them (a client role or an authentication flow that requires one); the console itself
 no longer refuses a login outside the group.
@@ -625,7 +628,7 @@ no longer refuses a login outside the group.
 | `CB_CONSOLE_ADDR` | where it listens |
 | `CB_CONSOLE_PUBLIC_URL` | `https://console.example.test`, required; the client's redirect address follows from it |
 | `CB_CONSOLE_ISSUER`, `CB_CONSOLE_CLIENT_ID` | the realm and the console's client |
-| `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: only its members see the views of the bus |
+| `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required: only its members see the views of the bus over every agent. Set it to the same group as the login service's `CB_AUTH_OPERATOR_GROUP`: where they differ, a person the console takes for a member gets the operator's reader from the login service and so reads the whole bus in a session the console runs as a member's |
 | `CB_CONSOLE_NATS_URL`, `CB_CONSOLE_NATS_CA_FILE` | the NATS server and your CA |
 | `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API (`CB_AUTH_ADMIN_LISTEN_ADDR`, as `authd dir`'s `CB_AUTHD_DIR_API`) and its CA: the Manage page's calls go there as the person; unset, the page is off |
 
@@ -647,19 +650,18 @@ The settings it serves to a person's host and the version pin are in chapter 10
 1. **A Keycloak account** in the realm, in the approvers' group if they approve, in
    the operators' group if they use the console's views of the bus (their own homes need
    no group).
-2. **A Mattermost account of exactly the same username**, active, neither a bot nor a
-   guest. Best, the account logs in to Mattermost through the same Keycloak (OpenID
+2. **Only where the bridge is used: a Mattermost account of exactly the same username**,
+   active, neither a bot nor a guest; the core needs none (ADR-032). Best, the account logs in to Mattermost through the same Keycloak (OpenID
    Connect), which proves it is theirs; a password account needs the confirmation of
    chapter 7, step 4.
 3. **Membership** of their home and of the lobby in the channel directory, for a
    private channel: a public one admits every identity of the realm (`authd dir
-   public <channel> on|off`; the import makes an open Mattermost channel public).
-   Before the import membership came from Mattermost; after it, only the channel's
-   owner adds members, by their chat username (next section) or by their Keycloak id
+   public <channel> on|off`).
+   Membership comes from the directory only (`authd dir import` is removed since
+   0.118.0, ADR-032): the channel's owner adds members, by their chat username (next section) or by their Keycloak id
    with `--sub` (`sub`, the user's *ID* in Keycloak's admin console; an administrator
    also finds it with `authd dir account show <name>` once they have logged in). Where
-   `authd dir show <channel>` names no owner (the import sets one only when the
-   channel's creator is still a member with an OpenID login), a directory
+   `authd dir show <channel>` names no owner (a directory imported before 0.118.0 may have channels without one), a directory
    administrator offers it to a person, who accepts it in the console or with
    `authd dir accept <channel>` (chapter 7, step 3):
 
@@ -669,12 +671,12 @@ The settings it serves to a person's host and the version pin are in chapter 10
    authd dir members add payments-dev --sub <sub>  # or by Keycloak id
    ```
 
-   A person who is no member gets refused at the login service only; on their side it
-   looks like a fallback to a Mattermost bot.
+   A person who is no member gets no credential for that home from the login service;
+   on their side the session stays off the bus and `bus_info` names the reason.
 
 ### Adding a person by username
 
-`authd dir members add <channel> <name>…` adds people by their Mattermost username;
+`authd dir members add <channel> <name>…` adds people by their chat username (a name is known once the person has logged in once, from their Keycloak name, so this works without Mattermost; by `--sub <sub>` or with an entry set by `authd dir account set` before that);
 `members rm` removes them the same way. The login service looks each name up in the
 account index it keeps and stores the person's Keycloak id, never the name
 ([RT-6.40 step 5](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)):

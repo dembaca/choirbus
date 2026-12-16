@@ -94,6 +94,8 @@ export interface WireMe {
   anchor?: string
   /** In the operators group; absent from an older server (then true). */
   operator?: boolean
+  /** A member who is no operator, reading her own sphere (ADR-035); absent from an older server. */
+  member_view?: boolean
   homes?: boolean
   join?: JoinInfo | null
 }
@@ -285,6 +287,7 @@ export function httpApi(base: string): ConsoleApi {
           ? { freshLogin: me.fresh_login } : {}),
         ...(typeof me.anchor === "string" && me.anchor !== "" ? { anchor: me.anchor } : {}),
         ...(typeof me.operator === "boolean" ? { operator: me.operator } : {}),
+        ...(me.member_view === true ? { memberView: true } : {}),
         ...(typeof me.homes === "boolean" ? { homes: me.homes } : {}),
         ...(me.join === undefined ? {} : { join: me.join }),
       }

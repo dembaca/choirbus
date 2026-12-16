@@ -198,7 +198,7 @@ No CI job runs it: it is part of "Before you push" and of the reviewer's read.
 ```bash
 python3 scripts/arc42-lint/arc42-lint.py docs/arc42 --strict
 python3 scripts/doc-check.py --base origin/main
-uv run --no-project --with lizard==1.26.1 scripts/complexity.py --base origin/release/0.108.0   # the complexity ratchet: origin/<the branch the PR targets>
+uv run --no-project --with lizard==1.26.1 scripts/complexity.py --base origin/release/<version>   # the complexity ratchet: origin/<the branch the PR targets>
 uv run --directory mcp pytest -q
 uv run --directory mcp pytest -q ../tests/hooks
 git ls-files -z '*.sh' '*.sh.example' | xargs -0 shellcheck -S warning

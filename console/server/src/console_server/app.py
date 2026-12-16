@@ -370,6 +370,30 @@ class Console:
             return _not_in_group()
         return None
 
+    def _not_reader(self, headers: dict[str, str]) -> httpd.Response | None:
+        """None for an operator's session or a member's session with a reader of her own
+        (ADR-035 point 5); else the refusal as ``_not_operator``. The routes it opens read only
+        what the session's own reader delivers, so a member's shows her sphere alone: what
+        NATS lets her reader read is the first line, this gate the second. The scope is the
+        session's own (its reader was made a member's at the login), never the browser's."""
+        person = self._operator(headers)
+        if person is None:
+            return _unauthorized()
+        if person.operator or self._member_view(headers):
+            return None
+        return _not_in_group()
+
+    def _list_gate(self, path: str, headers: dict[str, str]) -> httpd.Response | None:
+        """The read-only lists: the stats the operators' alone, the rest a reader's too."""
+        if path in ("/v1/stats", "/v1/agent-stats"):
+            return self._not_operator(headers)
+        return self._not_reader(headers)
+
+    def _member_view(self, headers: dict[str, str]) -> bool:
+        """The session reads as a member (ADR-035): its reader is a member's."""
+        token = self._session_token(headers)
+        return token is not None and _member_reader(self._view(token))
+
     def _session_token(self, headers: dict[str, str]) -> str | None:
         return self._cookie_value(headers, COOKIE)
 
@@ -387,7 +411,8 @@ class Console:
         if headers.get("origin", "") != f"{own.scheme}://{own.netloc}" or \
                 headers.get("sec-fetch-site", "same-origin") != "same-origin":
             return httpd.Response.text("cross-site confirmation", 403)
-        if refused := self._not_operator(headers):
+        # a member's "Seen" too (ADR-035 point 5): her reader publishes her own confirmation alone
+        if refused := self._not_reader(headers):
             return refused
         key = query.get("id", "")
         if not notices.KEY_RE.fullmatch(key):
@@ -495,7 +520,8 @@ class Console:
 
     async def _outsider_access(self, headers: dict[str, str], view: View,
                                req: trustsend.Request) -> str | httpd.Response:
-        """A person outside the operators group has no reader: their send is one connection of its own
+        """A person outside the operators group sends never over a reader (a member's reads only,
+        ADR-035): their send is one connection of its own
         with the login's access token (RT-6.52 step 10a: how such a person pins their own key), and
         only for a home the login service lists for them. The access token, or the refusal: 403 `refused` for a home not listed (no connection
         is made, so the login service is not asked to refuse, and charge, the console's address), 503
@@ -524,7 +550,7 @@ class Console:
         word (`choirbus-trust`). A publish NATS refuses is 403 `login_stale` once the login's window is
         over (the carrier right ended with it: a fresh login settles that), within it 403
         `refused` (no right in that home: a login would not help); no connection or a refusal that
-        cannot be told apart 503. A person outside the operators group has no reader: their send
+        cannot be told apart 503. A person outside the operators group never sends over a reader: their send
         is one connection of its own with the login's access token (the login service's send-only
         credential, `SendOnly.send`), under the anchor the login service's `GET /v1/homes` answered;
         none known is 503. One INFO line names home and anchor; never the envelope."""
@@ -647,11 +673,11 @@ class Console:
                                        API_HEADERS)
 
     async def _read_directory(self, view: View, access: str) -> None:
-        """Ask the login service's `GET /v1/homes` for a person outside the operators group (no
-        login record, no reader): their anchor and their owned and member homes, kept in the session's
+        """Ask the login service's `GET /v1/homes` for a person outside the operators group (their
+        send-only key has no login record; a member's reader may bring one, ADR-035): their anchor and their owned and member homes, kept in the session's
         view (RT-6.52 step 10a). At most once in DIRECTORY_EVERY_SEC, an unanswered or empty try
         included, so neither `/v1/me` nor a send hammers it."""
-        if self.directory is None or view.reader is not None:
+        if self.directory is None or _operator_reader(view):
             return
         now = time.monotonic()
         if view.directory_read_at is not None and now - view.directory_read_at < DIRECTORY_EVERY_SEC:
@@ -681,7 +707,7 @@ class Console:
         """The anchor (a subject token, never `-`) and the owned and member home names of the login
         service's answer; nothing of a reader's session; an answer that is not a 200 clears the homes."""
         doc = answer.doc
-        if view.reader is not None:
+        if _operator_reader(view):
             return
         view.directory_read_at = time.monotonic()
         if answer.status != 200 or not isinstance(doc, dict):
@@ -945,7 +971,8 @@ class Console:
             person = self.sessions.get(token)
             if person is None:
                 return _unauthorized()
-            if not person.operator:
+            if not person.operator and not _member_reader(self._view(token)):
+                # a member's session streams its own fleet (ADR-035 point 5)
                 return _not_in_group()
         open_now = self._streams.get(token or "-", 0)
         if token and open_now >= STREAMS_PER_OPERATOR:
@@ -1075,6 +1102,9 @@ class Console:
                  # tab is designed, ask n1:ai-agent-bus-dev:12489); else the Manage page
                  # alone. A hint for the page; every route checks again
                  "operator": operator.operator,
+                 # a member who is no operator reads her own sphere (ADR-035 point 5): the
+                 # Agents, Asks and Progress views without answers, no Stats, no Administration
+                 "member_view": self._member_view(headers),
                  # the person's anchor from the login's own record (never the login name): what
                  # the Manage page's signed objects name; absent until that record arrived
                  **_anchor_field(view),
@@ -1088,7 +1118,9 @@ class Console:
         if path == "/v1/fleet":
             return self._stream(self._session_token(headers))
         if path in ("/v1/asks", "/v1/prompts", "/v1/notices", "/v1/stats", "/v1/agent-stats"):
-            if refused := self._not_operator(headers):
+            # a member's session reads its asks, prompts and notices (ADR-035 point 5); the
+            # stats stay the operators' (her reader reads no STATS either)
+            if refused := self._list_gate(path, headers):
                 return refused
             # RT-6.43 steps 6 and 8, #201: read-only, from the agents' own records
             # as this session's own consumers deliver them; "for me" by the
@@ -1103,7 +1135,7 @@ class Console:
             payload = await self._read_payload(view, path, span)
             return httpd.Response.json(payload, headers=API_HEADERS)
         if path in ("/v1/groups", "/v1/goals"):
-            if refused := self._not_operator(headers):
+            if refused := self._not_reader(headers):
                 return refused
             # #283: the agents list's groups and "At a glance", counted here; #326, RT-6.43
             # step 13: the goal records of the homes this login may see, as its own goals
@@ -1493,10 +1525,16 @@ class Console:
         (``auth.Keys``: the reader's renewals and the calls to the login service
         as the person, RT-6.50); for an operator, with NATS set, a reader that
         connects as this person with a key pair made for this login. A person
-        outside the operators group gets no reader (the login service issues the
-        reading credential of the console's path only with the group, RT-6.43) but
-        a `SendOnly` key: the objects of their own key go over the send-only credential, one
-        connection a send (RT-6.52 step 10a)."""
+        outside the operators group gets a member's reader (``member``, ADR-035): it names
+        MEMBER_READ_KIND and reads what the login service cut to their sphere, the fleet
+        listing only the agents whose presence came; and a `SendOnly` key: the objects of
+        their own key go over the send-only credential, one connection a send (RT-6.52
+        step 10a), with the anchor and homes from the login service's `GET /v1/homes` as
+        before. A login service before 0.125.0 issues the member's reader the send-only
+        credential, with no own record: the reader ends its reading when no record came
+        within RECORD_WAIT_SEC (``PersonReader._hold``), so it renews no credential every
+        minute; a refused member's reader is retried MEMBER_FIRST_SEC. Sends go over the
+        send-only key either way (``View.trust_send``)."""
         s = self.settings
         view = View(s.presence_subject, s.stats_subject,
                     count=self.telemetry.note_event)
@@ -1508,10 +1546,12 @@ class Console:
         view.keys = auth.Keys(tokens, renew)
         if s.nats_url and not in_group:
             view.sender = SendOnly(s)       # the send-only credential: one key, one connection a send
-        if s.nats_url and in_group:
+        if s.nats_url:
+            view.fleet.presence_only = not in_group
             view.reader = PersonReader(s, tokens, view.keys.refresh, view,
                                        until=time.time() + s.session_sec,
-                                       on_end=lambda: self.sessions.end(view))
+                                       on_end=lambda: self.sessions.end(view),
+                                       member=not in_group)
         token = self.sessions.issue(operator, s.session_sec, view,
                                     per_person=SESSIONS_PER_OPERATOR,
                                     id_token=tokens.id_token)
@@ -1523,7 +1563,10 @@ class Console:
         """Fresh tokens for a login's renewal, verified as at the login: the
         realm's refusal, a token of another ``sub`` or, for a session that
         logged in as an operator, a token no longer in the operators' group is
-        ``auth.Refused`` and ends the session (RT-6.43 step 4)."""
+        ``auth.Refused`` and ends the session (RT-6.43 step 4); so is, for a member's
+        session, a token now in the operators group (ADR-035 point 6): the next login
+        gets the operator's reader and views. The member group is the login service's
+        check at each issue, so a renewal of a member's reader never yields more."""
         if self.endpoints is None:
             raise auth.AuthError("the issuer's endpoints are not in")
         tokens = await auth.refresh(self.endpoints, self.settings.client_id, refresh)
@@ -1533,6 +1576,8 @@ class Console:
             raise auth.Refused("the refreshed token names another person")
         if in_group and not operator.operator:
             raise auth.Refused("the refreshed token is no longer in the operators group")
+        if not in_group and operator.operator:
+            raise auth.Refused("the refreshed token is in the operators group now; log in again")
         return tokens
 
     async def _nats_reachable(self) -> bool:
@@ -1560,6 +1605,19 @@ _ERROR_WORD = re.compile(r"[a-z_]{1,40}")     # Keycloak's error=, else not logg
 def _b64u_cookie() -> str:
     import base64
     return base64.urlsafe_b64encode(secrets.token_bytes(24)).rstrip(b"=").decode()
+
+
+def _member_reader(view: Any) -> bool:
+    """The view's reader is a member's (ADR-035)."""
+    reader = getattr(view, "reader", None)
+    return reader is not None and bool(getattr(reader, "member", False))
+
+
+def _operator_reader(view: Any) -> bool:
+    """The view's reader is an operator's: a member's session asks the directory for its
+    anchor and homes as a session without a reader did (RT-6.52 step 10a)."""
+    reader = getattr(view, "reader", None)
+    return reader is not None and not getattr(reader, "member", False)
 
 
 def _unauthorized() -> httpd.Response:

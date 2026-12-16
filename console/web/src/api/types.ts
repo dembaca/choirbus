@@ -70,6 +70,10 @@ export interface Operator {
   /** In the operators group: only they may use the four operator views. Absent (an
    * older server, an old test's shape) is true: today's behaviour. */
   operator?: boolean
+  /** A member who is no operator, reading her own sphere with a reader of her own (ADR-035
+   * point 5): the Agents, Asks and Progress views, read only (no answers, no threads), no
+   * Stats and no graph. Absent: the Manage page alone, as before. */
+  memberView?: boolean
   /** Whether the Manage page is on (`GET /v1/homes` answers 501 when not). */
   homes?: boolean
   /** "Add agents" for the console's default home, or null/absent. */

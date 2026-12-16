@@ -455,3 +455,20 @@ async def test_me_learns_the_anchor_of_a_person_outside_the_operators_once(conso
     other.keys = Keys()
     await console._learn_anchor_of(auth.Operator(operator=True, username="a", display="A", groups=(), sub="s-2"), other)
     assert other.anchor() is None and asked == ["access-1"]
+
+
+async def test_a_members_objects_go_over_the_send_only_key_not_her_reader(console, monkeypatch) -> None:
+    """ADR-035: a member's session holds a reader too, which publishes her "Seen" alone; her trust
+    objects still go over the send-only key, with the directory's homes checked first."""
+    view, sender = outsider(console, monkeypatch)
+
+    class MemberReader:
+        member = True
+        anchor = None
+
+        async def trust_send(self, req: Any) -> str:
+            raise AssertionError("a member's reader sends no trust object")
+    view.reader = MemberReader()  # type: ignore[assignment]
+    assert await post(console, body()) == (200, {"sent": True})
+    assert len(sender.calls) == 1 and sender.calls[0][2] == "hu-dion"
+    assert view.anchor() == "hu-dion"          # her record not there yet: the directory's word
