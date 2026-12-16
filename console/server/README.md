@@ -49,10 +49,11 @@ before 0.111.0, is read too) and which arrives with the presence lines; its
 `exp` is that credential's end, and the renewal comes five minutes before it
 at the latest, never sooner than a minute after the connect. A credential
 cut short of its 15 minutes with its answer right ending with it (the login
-service caps a credential with the trust right at the end of the login's 10
+service caps a credential with the remark or trust right at the end of the login's 10
 minutes, #628; before 0.127.0 one with the answer right too) is renewed at its
 `exp` instead: inside the window every renewal would get the same end; the one
-at its end gets a credential without the trust right, after a short reconnect.
+at its end gets a credential without those rights, after a short reconnect; an answer
+before that renewal is 503, try again.
 Since 0.127.0 the answer right needs no fresh login and ends with an uncut
 credential, which renews as usual (#1167). Until
 the record arrives the reading says `waiting: …`, and after 30 s without

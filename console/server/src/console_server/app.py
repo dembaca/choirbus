@@ -495,6 +495,9 @@ class Console:
         if target is None:
             return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
         if not view.answer_right():
+            if view.answer_renewing():
+                # a credential cut by the fresh-login window, renewed at its end (#1167)
+                return self._answer_refused("unavailable", 503)
             # the credential's own record: its answer right ended, or it has none (#628)
             return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
         slot = self.answer_bounds.take(who, req)
@@ -616,8 +619,12 @@ class Console:
         halted or retired home, an ask outside the agent's attested home: answer in the
         chat), or the agent trusted the person only after this credential was issued, which
         a fresh login settles, so the path of one comes along, but no stale gate. No
-        connection, or a refusal that cannot be told apart, 503. The next try is no repeat."""
+        connection, a refusal that cannot be told apart, or one while a credential the
+        fresh-login window cut is being renewed (#1167, `View.answer_renewing`), 503. The next
+        try is no repeat."""
         self.answer_bounds.forget(who, req)
+        if sent == "refused" and view is not None and view.answer_renewing():
+            sent = "unavailable"
         stale = view is None or not view.answer_right()
         if sent == "refused" and not stale:
             log.warning("console answer: NATS refused the answer in home %s while the credential"

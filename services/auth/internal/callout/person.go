@@ -272,22 +272,30 @@ const (
 // approval that needs more is signed with a passkey (RT-6.56). The right is
 // read at every issue, so it lasts as long as the console renews the
 // credential, that is as long as the Keycloak session gives it tokens.
-func answerRight(homes []string, now time.Time) (granted []string, exp, until int64) {
+//
+// The remark right (#770, ADR-031 point 1) keeps the fresh-login window: remarks
+// are the same homes, granted only within loginWindow, and a credential that
+// carries them ends with that window, as one with the trust right does. Once it
+// has passed, the renewal carries the answer right alone, for a full Lifetime.
+func (s *Service) answerRight(id token.Identity, homes []string, now time.Time) (granted, remarks []string, exp, until int64) {
 	exp = now.Add(Lifetime).Unix()
 	granted = slices.DeleteFunc(slices.Clone(homes), func(h string) bool { return checkToken(h) != nil })
 	if len(granted) == 0 {
-		return nil, exp, 0
+		return nil, nil, exp, 0
 	}
-	return granted, exp, exp
+	if end, ok := s.loginWindow(id, now); ok {
+		remarks, exp = granted, min(exp, end.Unix())
+	}
+	return granted, remarks, exp, exp
 }
 
-// loginWindow is the end of the trust right's fresh-login window (RT-6.52 step 10a; the answer
-// right's too until 0.127.0): ok only for a token with `auth_time` less than AnswerLoginWindow old and at
+// loginWindow is the end of the fresh-login window of the trust right (RT-6.52 step 10a) and
+// the remark right (ADR-031 point 1); the answer right's too until 0.127.0: ok only for a token with `auth_time` less than AnswerLoginWindow old and at
 // most AnswerLoginSkew ahead of now. A token without `auth_time` never has one (fail closed) and
 // says so in the log.
 func (s *Service) loginWindow(id token.Identity, now time.Time) (end time.Time, ok bool) {
 	if id.AuthTime.IsZero() {
-		s.log.Warn("auth callout", "event", "console token without auth_time: no trust right", "sub", id.Subject)
+		s.log.Warn("auth callout", "event", "console token without auth_time: no trust or remark right", "sub", id.Subject)
 		return time.Time{}, false
 	}
 	end = id.AuthTime.Add(AnswerLoginWindow)
@@ -356,16 +364,22 @@ func (s *Service) trustRightOf(ctx context.Context, dir Persons, id token.Identi
 }
 
 // personPermissions: publish only the login's own confirmation subject
-// (RT-6.34) and an answer under the person's own anchor in each of homes
-// (issue 285; channel tokens, no wildcard); an allow list, so every other
+// (RT-6.34), an answer under the person's own anchor in each of homes
+// (issue 285; channel tokens, no wildcard) and a remark in each of remarks
+// (#770, a fresh login's, ADR-031 point 1); an allow list, so every other
 // subject is refused, and no deny, which would win over it. Subscribe only on
 // the login's deliver subjects.
-func personPermissions(bus, tok, login string, homes []string, tr trustRight) jwt.Permissions {
+func personPermissions(bus, tok, login string, homes, remarks []string, tr trustRight) jwt.Permissions {
 	var p jwt.Permissions
 	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
 	for _, h := range homes {
 		if checkToken(h) == nil {
-			p.Pub.Allow.Add(AnswerSubject(bus, h, tok), RemarkSubject(bus, h, tok))
+			p.Pub.Allow.Add(AnswerSubject(bus, h, tok))
+		}
+	}
+	for _, h := range remarks {
+		if checkToken(h) == nil {
+			p.Pub.Allow.Add(RemarkSubject(bus, h, tok))
 		}
 	}
 	for _, h := range tr.owned {
@@ -630,8 +644,9 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
 	}
-	// No fresh login since 0.127.0 (#1167): the right lasts the credential's life.
-	homes, exp, answerUntil := answerRight(homes, now)
+	// No fresh login for an answer since 0.127.0 (#1167): the right lasts the credential's
+	// life; a remark keeps the window (ADR-031 point 1) and cuts the credential to it.
+	homes, remarks, exp, answerUntil := s.answerRight(id, homes, now)
 	// The right to publish trust objects (ADR-024, RT-6.52): a fresh login, the homes of the
 	// person's own agents; it may end the credential sooner, and the answer right with it.
 	trust, exp, err := s.trustRightOf(ctx, h.dir, id, now, exp, s.trustOn())
@@ -639,7 +654,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		return "", who, err
 	}
 	answerUntil = min(answerUntil, exp) // 0 stays 0; else the credential's end, which the trust right may cut
-	who = append(who, "answer_homes", homes, "answer_until", answerUntil)
+	who = append(who, "answer_homes", homes, "remark_homes", remarks, "answer_until", answerUntil)
 	who = append(who, "trust_owned", trust.owned)
 
 	uc := jwt.NewUserClaims(req.UserNkey)
@@ -647,7 +662,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = exp
-	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, homes, trust)
+	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, homes, remarks, trust)
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes, an
 	// answer of at most MaxAnswer or a remark of at most MaxPersonPayload

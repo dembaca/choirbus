@@ -2122,13 +2122,13 @@ from the login's own record, never from the browser.
   `yij7o31yuibeppodmeqkmunuha`, built 0.127.0). The 10-minute window made people log in with the password again for
   most console answers, while a 👍 in the chat asks for none, and since 0.125.0 an answer that needs more is signed
   with the person's passkey (RT-6.56), which a captured console does not hold. So the login service grants
-  `<bus>.ans` and `<bus>.remark` from any console login (`callout.answerRight`), for the credential's life of 15
+  `<bus>.ans` from any console login (`callout.answerRight`), for the credential's life of 15
   minutes (`callout.Lifetime`), `answer_until` its `exp`; the console renews it every 10 minutes while the Keycloak
   session hands out tokens, so that session's lifetime is the bound now (RISK-12): a stolen console session answers
   unsigned, as a stolen Mattermost session reacts, and approves nothing with effect on a host that pins keys. The
   console no longer checks `auth_time` before an answer, and its page no longer counts down to "Log in again". The
-  window stays for the trust right (RT-6.52 step 10a), which still ends a credential that carries it at
-  `auth_time` + 600 s. Rollout: the login service before the console, or the console's answers after 10 minutes
+  window stays for the remark right (ADR-031 point 1, accepted; the decision was about answers) and the trust right
+  (RT-6.52 step 10a), each of which still ends a credential that carries it at `auth_time` + 600 s. Rollout: the login service before the console, or the console's answers after 10 minutes
   end as `login_stale` from the old service's `answer_until`; an older console against a new login service keeps
   its own 10-minute check.
 - **The risk it makes real:** a captured console server can approve as every logged-in trusted human inside that
@@ -6247,7 +6247,10 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      agent's server holds the same line itself (point 3).
    - Only within the window the answer has: 10 minutes after a Keycloak login with the
      password (`answer_until`, #628). The remark rides the same credential as the answer,
-     so a captured console can write no more often than it can answer.
+     so a captured console can write no more often than it can answer. (Since 0.127.0 the
+     answer has no window, #1167, ADR-015's addition of 2026-12-16; the remark keeps it:
+     the login service grants the remark subject only from a login of the last 10 minutes,
+     and such a credential ends with that window.)
 2. **The wire: a subject of its own.**
    - `<bus>.remark.<home>.<anchor>`, beside `<bus>.ans`, on the same credential and for
      the same homes; each subject exact, in an allow list without a deny. Never the

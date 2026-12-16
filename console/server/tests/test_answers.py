@@ -111,7 +111,11 @@ class Reader:
         self.ok = True
         self.refused = False         # NATS refuses the publish (#628)
         self.answer_until: int | None = None
+        self.capped = False          # a credential the fresh-login window cut (#1167)
         self.on_send: Any = None
+
+    def _capped(self) -> bool:
+        return self.capped
 
     async def answer(self, r: Request, name: str) -> str:
         if not self.ok:
@@ -513,6 +517,31 @@ async def test_a_credential_without_the_right_is_refused_before_the_publish(cons
     assert (await post(console, body_of()))[0] == 202 and len(reader.sent) == 1
     reader.answer_until = None
     assert (await post(console, body_of(choice="no")))[0] == 202 and len(reader.sent) == 2
+
+
+async def test_a_cut_credential_awaiting_its_renewal_is_try_again(console, monkeypatch) -> None:
+    """#1167: a credential the fresh-login window cut (it carried the trust or remark right)
+    ends with its answer right and is renewed at its exp; until the renewal comes, an answer
+    is 503 `unavailable`, try again, never `login_stale` and its "Log in again" gate: the
+    renewal from a login service on 0.127.0 answers again. NATS refusing a publish then is the
+    same 503. Not cut: `login_stale` as before."""
+    f, _feed = fleet_of()
+    view, reader = view_of(f)
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(answers, "CONFIRM_WAIT_SEC", 0.05)
+    monkeypatch.setattr(answers, "PER_ASK_SEC", 0.0)
+    reader.answer_until, reader.capped = int(time.time()) - 1, True
+    assert view.answer_renewing()
+    assert await post(console, body_of()) == (503, {"state": "unavailable"})
+    reader.capped = False
+    assert (await post(console, body_of()))[0] == 403
+    assert reader.sent == []
+    # the right ends between the route's check and NATS's refusal, on a cut credential
+    reader.answer_until, reader.capped, reader.refused = int(time.time()) + 60, True, True
+    right = iter((True, False, False))
+    monkeypatch.setattr(view, "answer_right", lambda *_a, **_k: next(right))
+    status, _doc = await post(console, body_of(choice="no"))
+    assert status == 503
 
 
 async def test_a_publish_nats_refuses_is_never_sent(console, monkeypatch) -> None:

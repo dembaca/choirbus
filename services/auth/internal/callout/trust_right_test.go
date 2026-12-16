@@ -175,6 +175,13 @@ func TestTheTrustRightComesOnlyFromAFreshLogin(t *testing.T) {
 			if has != x.right || x.right && uc.Expires != at+window {
 				t.Fatalf("trust right %v, exp %d (login %d)", has, uc.Expires, at)
 			}
+			// #1167: the answer right holds either way and ends with the credential, also
+			// when the window cuts it (both rights in one credential)
+			rec := c.ownRecord(t, key)
+			if !slices.ContainsFunc(uc.Permissions.Pub.Allow, func(s string) bool { return strings.HasPrefix(s, "bus.ans.") }) ||
+				rec.AnswerUntil != rec.Exp {
+				t.Fatalf("answer right: record %+v, publish %v", rec, uc.Permissions.Pub.Allow)
+			}
 		})
 	}
 }
