@@ -91,7 +91,8 @@ func (e *keysEnv) put(t *testing.T, tok, envelope string, code int) string {
 func TestAPersonRegistersAndRemovesKeysAndTheRecordFollows(t *testing.T) {
 	e := setupKeys(t)
 	tok := e.login("alice", time.Minute)
-	if out := e.send(t, "GET", "/v1/me/keys", tok, "", 200); !strings.Contains(out, `"keys":[]`) || !strings.Contains(out, `"removed":[]`) {
+	if out := e.send(t, "GET", "/v1/me/keys", tok, "", 200); !strings.Contains(out, `"keys":[]`) || !strings.Contains(out, `"removed":[]`) ||
+		!strings.Contains(out, `"rp_id":"`+keysRP+`"`) || !strings.Contains(out, `"origin":"`+keysOrigin+`"`) { // the operator's pair before a first key
 		t.Fatalf("a person with no list: %s", out)
 	}
 	one, two := sigtest.New(t, "ES256"), sigtest.New(t, "EdDSA")

@@ -25,6 +25,7 @@ htmlcov/
 
 # Node (the plugins' type packages): never in a host copy
 node_modules/
+node_modules
 
 # OS / editor
 .DS_Store
