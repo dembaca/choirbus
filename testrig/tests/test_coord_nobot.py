@@ -1,5 +1,5 @@
 """`coord-run --no-bot` and `--mixed` (plan B piece 14c-2c, the flip's third part; gate 16 of
-docs/plan-b-piece-14.md, the coordinator row of phase 4 again): whole MCP server processes
+the cutover plan (removed; ADR-032), the coordinator row of phase 4 again): whole MCP server processes
 without a Mattermost bot, against a real nats-server. RT-6.18 step 13 (no bot when every
 channel and piece runs over NATS: the stand-in's records decide it), RT-6.38 (the crown over
 NATS: one holder, and the hand-over at a hard stop).

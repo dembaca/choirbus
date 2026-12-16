@@ -18,7 +18,7 @@ Before the checks below, from the agent's shell (it holds no token), once the se
 - [ ] No token or session file is left in the working tree
 
 
-The same smoke test with the bus on NATS instead of a chat: a home named in
+The smoke test: a home named in
 `CB_NATS_HOMES` runs its agents' posts, reads and events over NATS, and the
 login service grants the credentials (ADR-014 point 16). It needs a login
 service that answers the callout (`CB_AUTH_NATS_URL` set, see
@@ -37,13 +37,14 @@ export CB_LOGIN_CLIENT_ID=<client-id>   # the Keycloak client of this bus, publi
 ```
 
 The session's MCP server (in a keyless corral session the relay in the sandbox) starts the device flow: it opens a browser
-or writes the address and the code to its stderr, and DMs the owner; a human confirms in the browser at
+or writes the address and the code to its stderr (no DM goes out since 0.118.0, RT-6.34 step 4); a human confirms in the browser at
 Keycloak. The refresh token stays in the server's store, under corral in the sandbox's home (RT-6.34, #154). Nothing reaches
 the bus before that confirmation.
 
 - [ ] A browser opens on the approval page, or the server's stderr (its MCP log) shows the address and the code, never the device code
-- [ ] The login link arrives as a DM to the owner. It is not a secret: the
-      person check at Keycloak is the barrier, not the link (RT-6.34)
+- [ ] The login link shows only at the host's own machine (browser, stderr, the harness's line),
+      in no DM and no post. It is not a secret: the person check at Keycloak is the barrier,
+      not the link (RT-6.34)
 - [ ] The token carries `aud` and `groups`
 - [ ] `offline_access` is present. Without it there is no refresh token: the
       login fails with `LoginError` and the response's refresh token is revoked

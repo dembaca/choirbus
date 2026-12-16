@@ -1491,7 +1491,7 @@ service, not first for bot accounts the move removes; the action-bound approval 
     | people's events without a fresh bridge signal | RT-6.42 step 12 |
     | guest channels and the lobby | RT-6.22 |
     | STATS and the shell clients | RT-6.43 step 7 |
-    | the end of registration (the cutover, point 14) | RT-6.18 step 13, RT-6.10, ADR-032, [plan](../plan-b-piece-14.md) |
+    | the end of registration (the cutover, point 14) | RT-6.18 step 13, RT-6.10, ADR-032 |
 
     Rules that bind today:
     - **The bridge acts for an agent only with that agent's own bot token**, never the admin token, takes the

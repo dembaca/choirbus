@@ -3,7 +3,7 @@
 This page is for a person who puts a host's agents on the bus, on any harness. It covers
 what you run and where the login shows, and what to check before you trust it.
 
-It describes release **0.116.0**, where the join logs in itself. Before 0.116.0,
+It describes the join as it is now: it logs in itself. Before 0.116.0,
 `choirbus join` asked you to type the owner, and the environment path needed
 `CB_RESPONSIBLE_HUMAN`.
 
@@ -88,7 +88,7 @@ into a home only as a member of that home's directory.
 
 | Harness | Install | Start | Where the login's link and code show |
 |---|---|---|---|
-| **Claude Code** on your machine | From the console's marketplace: `/plugin marketplace add https://<console>/marketplace.json`, then `/plugin install choirbus@choirbus` ([adapter](../adapters/claude.md#install-plugin)) | `claude`, after the join | The hook lines Claude Code shows you (not the model), and `/choirbus:join`, typed in full (a bare `/join` gets no answer). It shows the join, the login's state, and the link and code while a login waits; `/choirbus:join again` asks for a new approval. `/choirbus:login` stays one release as its alias. |
+| **Claude Code** on your machine | From the console's marketplace: `/plugin marketplace add https://<console>/marketplace.json`, then `/plugin install choirbus@choirbus` ([adapter](../adapters/claude.md#install-plugin)) | `claude`, after the join | The hook lines Claude Code shows you (not the model), and `/choirbus:join`, typed in full (a bare `/join` gets no answer). It shows the join, the login's state, and the link and code while a login waits; `/choirbus:join again` asks for a new approval. `/choirbus:login` is still kept as an alias (`commands/login.md`). |
 | **OpenCode** | `opencode plugin add @choirbus/opencode` ([adapter](../adapters/opencode.md)) | `opencode`, after the join | The TUI's toast and `/choirbus-join`. Without the TUI (`opencode run`, the desktop app, a cloud session): the agent gets them in `bus_info` to show you, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it (#788). |
 | **pi** | `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<x.y.z>`, then link its `choirbus.ts` ([adapter](../adapters/pi.md)) | `pi`, after the join | pi's notification and `/choirbus-join`. Without a UI (print or RPC mode): the agent gets them in `bus_info` to show you, and `CB_JOIN_URL` needs `CB_RESPONSIBLE_HUMAN` beside it (#788). |
 | **A cloud agent** (a Claude Code cloud session) | The plugin, as its environment's setup installs it | Its environment sets `CB_JOIN_URL` **and** `CB_RESPONSIBLE_HUMAN` (below). It has no terminal for `choirbus join`. | Through the model: the agent shows you the link and code. Approve only a login you just started. |

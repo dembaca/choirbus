@@ -69,10 +69,10 @@ which every MCP server checks against keys pinned on its host
 It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
 (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, set together with `CB_BRIDGE_MM_BOT_PREFIX`) lets it prove the
 binding: without it the bridge starts, warns once and carries every person's post unnamed (`-`)
-([upgrading to 0.118.0](docs/operator-guide.md#upgrading-to-0118-the-core-without-mattermost)). It
+([upgrading to 0.118.0](docs/operator-guide.md#upgrading-to-01180-the-core-without-mattermost)). It
 also serves the agents' own bots and the homes' channels. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
-[docs/env-names.md](docs/env-names.md#the-bridge-37). Other chats would each get a
+[docs/env-names.md](docs/env-names.md#the-bridge-38). Other chats would each get a
 bridge of their own; none is built.
 
 ## Harnesses
@@ -110,8 +110,10 @@ before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-run
 **Older setups.** An installation that still runs the registrar, and Cursor and Codex,
 which have no login path yet, set their sessions up as the release 0.120.0 described it
 (`docs/legacy-bot-setup.md` there). The way from or back
-to the old setup is in the cutover plan's
-[section 4, "What the hosts do"](docs/plan-b-piece-14.md#4-releases-needs-lines-and-migration),
+to the old setup is in
+[ADR-032, the core on NATS without Mattermost](docs/arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan),
+in the operator guide's
+[upgrade to 0.118.0](docs/operator-guide.md#upgrading-to-01180-the-core-without-mattermost),
 in [the corral adapter](adapters/corral.md#the-way-back) and in the
 [0.106.0 entry of the CHANGELOG](CHANGELOG.md#01060).
 

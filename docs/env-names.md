@@ -25,13 +25,13 @@ The renames, in 0.103.0:
 
 - the login service and `authd` ([#175](https://github.com/dembaca/choirbus/pull/175)),
   in `services/auth`, package `internal/envname`; the names of
-  [their table](#the-login-service-and-authd-49);
+  [their table](#the-login-service-and-authd-65);
 - the MCP server (`mcp/src/choirbus/config.py`), the hooks,
   the shell scripts (`cli/choirbus-lib.sh`), the host installer and the `Needs:`
   grammar ([#180](https://github.com/dembaca/choirbus/pull/180));
 - the central bridge ([#176](https://github.com/dembaca/choirbus/pull/176)),
   in `services/bridge`, `internal/config/env.go`; the names of
-  [its table](#the-bridge-37);
+  [its table](#the-bridge-38);
 - the OpenCode and pi plugins ([#181](https://github.com/dembaca/choirbus/pull/181)),
   `envFirst`/`fileFirst` in both files;
 - the console ([#188](https://github.com/dembaca/choirbus/pull/188)),
@@ -435,13 +435,13 @@ each component's pull request renames its own reads.
 | `MM_BUS_KEY` | `CB_BUS_KEY` | no | `hookapi.py`; `cli/choirbus-lib.sh` | internal |
 | `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | `sandbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-statusline.sh` | internal |
 | `MM_BUS_UNAVAILABLE` | `CB_BUS_UNAVAILABLE` | no | `sandbox.py` (the guard, RT-6.18 step 15); | internal |
-| `MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name; renamed in 0.118.0 (#815): `CB_MM_CHANNEL` is read until 0.120.0 with a notice ([Renamed with a grace release](#renamed-with-a-grace-release)), `MM_CHANNEL` stays refused since 0.106.0; a console serves it under both labels until then |
+| `MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name; renamed in 0.118.0 (#815): `CB_MM_CHANNEL` was read with a notice from 0.118.0 to 0.121.x and is refused since 0.122.0 ([Renamed with a grace release](#renamed-with-a-grace-release)), `MM_CHANNEL` stays refused since 0.106.0; a console served it under both labels until 0.121.x |
 | `CB_MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the lobby: read with a notice from 0.118.0 to 0.121.x, refused since 0.122.0; the same setting as the row above |
 | `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | `homes.py`; `cli/choirbus-lib.sh` | |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `cli/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
 | `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `compose.py`, `release.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
-| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-37), #597) |
+| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-38), #597) |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |
 | `MM_HEARTBEAT_SEC` | `CB_HEARTBEAT_SEC` | no | `lease.py` | |
 | `CB_IDLE_ASK_SEC` | `CB_IDLE_ASK_SEC` | no | `ownpost.py`; `hooks/hooks.json` | new with 0.119.0 (#869): no old spelling; at most one IDLE request per session in this many seconds, default 1800, `0` = at every turn end with news |
@@ -458,7 +458,7 @@ each component's pull request renames its own reads.
 | `MM_NATS_URL` | `CB_NATS_URL` | no | `compose.py` | |
 | `MM_OWNER` | `CB_OWNER` | no | `attest.py`, `compose.py`, `owners.py`, `permission.py`; `cli/choirbus-lib.sh` | human names; the NATS side reads them too |
 | `MM_OWNER_USER_ID` | `CB_MM_OWNER_USER_ID` | yes | `owners.py`, `permission.py` | a Mattermost user id |
-| `MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `config.py`, `port.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh` | the session's homes, a list: the first entry is the home, the others are guest homes; renamed in 0.118.0 (#815): `CB_MM_PROJECT_CHANNEL` is read until 0.120.0 with a notice, `MM_PROJECT_CHANNEL` stays refused since 0.106.0; a console serves it under both labels until then |
+| `MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `config.py`, `port.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh` | the session's homes, a list: the first entry is the home, the others are guest homes; renamed in 0.118.0 (#815): `CB_MM_PROJECT_CHANNEL` was read with a notice from 0.118.0 to 0.121.x and is refused since 0.122.0, `MM_PROJECT_CHANNEL` stays refused since 0.106.0; a console served it under both labels until 0.121.x |
 | `CB_MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the homes: read with a notice from 0.118.0 to 0.121.x, refused since 0.122.0; the same setting as the row above |
 | `MM_PROJECT_CHANNEL_ID` | `CB_MM_PROJECT_CHANNEL_ID` | yes | `homes.py`, `hookapi.py`; `cli/choirbus-lib.sh` | |
 | `MM_PROPS_PREFIX` | `CB_PROPS_PREFIX` | no | `a2a.py`, `compose.py`, `nats_port.py`, `natsbus.py`, `server.py`; `services/bridge/internal/config/config.go`, `services/bridge/internal/message/message.go`, `services/bridge/internal/mirror/mirror.go`, `services/bridge/internal/reader/reader.go` | one setting of the whole bus: the NATS messages carry the same keys |
@@ -476,7 +476,7 @@ each component's pull request renames its own reads.
 | `CB_AGENT_PROJECT` | `CB_AGENT_PROJECT` | no | `natsbus.py` | #413 (ADR-018): the hello's project word of the readable name — another word than the workspace's directory name, or empty for none; host-stated, unverified (the agent may write its own session's settings where the sandbox allows), and readable by every reader of the records |
 | `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | also in the hooks table |
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | also in the hooks table |
-| `CB_RECORDS_URL` | `CB_RECORDS_URL` | no | `release.py` | new with plan B piece 14b (#244): no old spelling; the bridge's address for the signed records, where the release notice reads `GET …/register/v1/release` and checks the bridge's signature; unset: off, the host's release check as before. Since plan B gate 6 also where the ask mode, mandate and debug records are read (`…/register/v1/{modes,mandates,debug}/<channel id>`, RT-6.25 step 8, RT-6.26 step 8, RT-6.31 step 2; unset: the registrar's as before; set but refused: none read). The attestations stay the registrar's |
+| `CB_RECORDS_URL` | `CB_RECORDS_URL` | no | `release.py` | new with plan B piece 14b (#244): no old spelling; the bridge's address for the signed records, where the release notice reads `GET …/register/v1/release` and checks the bridge's signature; unset: no release notice, since the host's own release check went in 0.106.0 (`release.py` module text). Since plan B gate 6 also where the ask mode, mandate and debug records are read (`…/register/v1/{modes,mandates,debug}/<channel id>`, RT-6.25 step 8, RT-6.26 step 8, RT-6.31 step 2; unset: none read and no request goes out (`records.root`); set but refused: none read). The attestations are the login service's since 0.106.0 (RT-6.41), not read from this address |
 | `CB_PLANB_TEST` | `CB_PLANB_TEST` | no | `config.py` (known, not read) | new with #244: no old spelling; plan B pieces switched on for tests. Since 0.118.0 every piece is on (ADR-032 point 1) and the MCP server reads it no more; the testrig still sets it, which does nothing |
 | `CB_SETTINGS_URL` | `CB_SETTINGS_URL` | no | `hostsettings.py`, `server.py`, `lease.py` (the header's console link, RT-6.6 step 7) | new with release 0.110.0 (RT-6.48 step 8): no old spelling; the operator console's address, `https://` only; the MCP server fetches `<address>/settings/v1` once at its start and fills the names not set by hand when the fingerprint matches. Unset: nothing is fetched, everything as before; since 0.114.0 a notice at every start names the join (ADR-028 point 1), and a join URL beside it wins; still read today (`hostsettings.py`), no release that removes it is named |
 | `CB_HOST` | `CB_HOST` | no | `config.py` (`REMOVED`) | new with release 0.112.0 (#653), removed in 0.114.0 (ADR-028, RT-6.49): set, also empty, it refuses the start in one line that names `CB_JOIN_URL` and `choirbus join`, never its value; still a known name, so it is never reported as unknown |
@@ -610,7 +610,7 @@ server's setting, listed with it above, which the login service no longer reads
 | `AUTH_CONSOLE_METRICS` | `CB_AUTH_CONSOLE_METRICS` | no | `internal/app/callout.go`, `internal/callout/person.go`; the console's docs | the unattended metrics page's consumers (#158, RT-6.43 step 10): `true` or `false` |
 | `AUTH_DIRECTORY_ADMIN_GROUP` | `CB_AUTH_DIRECTORY_ADMIN_GROUP` | no | `internal/app/callout.go` | |
 | `AUTH_DIRECTORY_BUCKET` | `CB_AUTH_DIRECTORY_BUCKET` | no | `internal/app/callout.go` | |
-| `AUTH_DIRECTORY_IMPORTED` | `CB_AUTH_DIRECTORY_IMPORTED` | no | `internal/app/callout.go`, `internal/admin/import.go`, `internal/directory/directory.go` | guards the directory on NATS after the import |
+| `AUTH_DIRECTORY_IMPORTED` | `CB_AUTH_DIRECTORY_IMPORTED` | no | `internal/app/callout.go`, `internal/admin/admin.go` (the mark, `initDirectory`), `internal/dircli/dircli.go` (`authd dir init` marks the directory; the `import` command is gone since 0.118.0), `internal/directory/directory.go` | guards the directory on NATS once it is marked as imported (`MarkImported`, `directory.go`) |
 | `AUTH_ISSUER_SEED_FILE` | `CB_AUTH_ISSUER_SEED_FILE` | no | `internal/app/callout.go` | |
 | `AUTH_JS_SEED_FILE` | `CB_AUTH_JS_SEED_FILE` | no | `internal/app/callout.go` | |
 | `AUTH_JS_URL` | `CB_AUTH_JS_URL` | no | `internal/app/callout.go` | |
@@ -817,23 +817,26 @@ the tests read the `CB_` names alone, `CB_NATS_SERVER` too.
 
 ### Goes with the registrar (9)
 
-The owner decided on 2026-11-26 that the registrar goes soon
-([#151](https://github.com/dembaca/choirbus/issues/151), steps 3 to 5),
-so its settings are **not renamed**: they keep their old names until they go
-with it. They need no fallback, no refusal and no new spelling in the
-[lists of names](#lists-of-names); their entries there stay as they are.
+The registrar is gone since 0.106.0 (see the
+[0.106.0 entry of the CHANGELOG](../CHANGELOG.md#01060)); the owner had decided on
+2026-11-26 that its settings are **not renamed**
+([#151](https://github.com/dembaca/choirbus/issues/151), steps 3 to 5): they keep their old
+names and need no fallback, no refusal and no new spelling in the
+[lists of names](#lists-of-names); their entries there stay as they are. Most are read by
+no code today. The column says where each name still appears in the code (checked with
+`git grep` on 0.125.0).
 
 | Old name | Where it appears | Why it goes with the registrar |
 |---|---|---|
-| `MM_REG_SECRET` | `attest.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the enrollment secret a bot is registered with |
+| `MM_REG_SECRET` | read nowhere; named in `profile.py` (a warning text), `buserror.py` and `server.py` (docstrings), `.env.example` | the enrollment secret a bot was registered with |
 | `MM_REG_SECRET_GOPASS` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | where the secret was read from |
 | `MM_REG_SECRET_CMD` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | the same, as a command (pi only) |
-| `MM_REG_SECRET_FD` | `cli/choirbus-lib.sh` | hands the secret to a helper on a file descriptor |
-| `MM_REGISTER` | `cli/choirbus-lib.sh` | `always` registers a bot in every session |
-| `MM_REGISTER_URL` | `compose.py`, `release.py`, `server.py`; `cli/choirbus-lib.sh` | the registrar's URL; it also serves the release record |
-| `MM_REG_BOT_NAME` | `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the registrar's short name of the bot; names the session file and unregisters the bot |
+| `MM_REG_SECRET_FD` | read nowhere | handed the secret to a helper on a file descriptor |
+| `MM_REGISTER` | read nowhere | `always` registered a bot in every session |
+| `MM_REGISTER_URL` | read nowhere; named in `config.py`'s docstring and `.env.example` | the registrar's URL; it also served the release record |
+| `MM_REG_BOT_NAME` | `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the registrar's short name of the bot; names the old session files the sweep still reads |
 | `MM_AGENT_PREFIX` | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the username prefix of the registrar's bots, set from its answer (the host half is gone since 0.118.0); the bridge's bots have their own, `BRIDGE_BOT_PREFIX` |
-| `MM_BOT_ATTESTATION` | `attest.py`, `session_file.py`; `cli/choirbus-lib.sh` | the registrar's signed record of the bot |
+| `MM_BOT_ATTESTATION` | `attest.py`, `server.py`; `cli/choirbus-lib.sh` | the registrar's signed record of the bot |
 
 `MM_REGISTRAR_KEYS`, the pinned keys, used to be here. It pins more than the
 registrar's bots: it checks every signed record the bridge serves (the release
@@ -841,15 +844,14 @@ record, ask mode, mandate, debug, the crown record). So it did not go with the
 registrar but became `CB_RECORD_SIGNERS` in 0.113.0 (#671), its old name refused
 since 0.114.0 (see [Renamed with a grace release](#renamed-with-a-grace-release)).
 
-`MM_REGISTER_URL` likewise names more than the registrar: it is also where
+`MM_REGISTER_URL` likewise named more than the registrar: it was also where
 hosts read the signed records and the release record. The hosts' setting for
 that address is `CB_RECORDS_URL` (decided 2026-11-27 by the owner, in phase 5
 of the NATS decision as plan B,
-[ADR-014](arc42/09-architecture-decisions.md)); it is built for the release
-record with plan B piece 14b (unset: off, the host's release check as before),
-and for the ask mode, mandate and debug records with plan B gate 6 (unset: the
-registrar's, as before). Until then `MM_REGISTER_URL` keeps
-working under its name. `MM_REG_SECRET`, `MM_REG_SECRET_GOPASS` and
+[ADR-014](arc42/09-architecture-decisions.md)): it is where the release record
+(plan B piece 14b) and the ask mode, mandate, debug and crown records (plan B
+gate 6) are read; unset, none is read. `MM_REGISTER_URL` itself is read by
+no code any more. `MM_REG_SECRET`, `MM_REG_SECRET_GOPASS` and
 `MM_REG_SECRET_CMD` get no new name: hosts delete them, and the stored value
 they point to, two weeks after the registrar's shutdown (the same decision).
 

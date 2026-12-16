@@ -1,4 +1,4 @@
-"""Gate 9 of the cutover checklist (docs/plan-b-piece-14.md section 3, ADR-014 "every piece
+"""Gate 9 of the cutover checklist (the cutover plan (removed; ADR-032) section 3, ADR-014 "every piece
 alike"): in a fully switched session - every plan B piece on in every channel, no Mattermost
 bot - every MCP tool, every hook API route and every shell client makes zero Mattermost calls.
 

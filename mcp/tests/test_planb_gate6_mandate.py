@@ -1,4 +1,4 @@
-"""Plan B gate 6 PR 2b (#244, docs/plan-b-piece-14.md section 3; RT-6.26 step 10): in a home
+"""Plan B gate 6 PR 2b (#244, the cutover plan (removed; ADR-032) section 3; RT-6.26 step 10): in a home
 where records only hold - plan B pieces 4 and 5 on - only the signed mandate record counts,
 no pinned post is read (no `pinned_posts` call), without pinned keys there is no mandate,
 and the holder is the NATS name that holds the home's own crown: its posts over NATS are

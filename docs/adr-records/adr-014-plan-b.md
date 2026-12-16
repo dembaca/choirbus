@@ -765,7 +765,7 @@
         the issues behind them (the console's signature check #192, the
         offline token's lifetime RISK-26) stay open; they no longer hold
         back the cutover. The plan's cutover checklist
-        ([plan-b-piece-14.md](../plan-b-piece-14.md), section 3) takes their
+        (the cutover plan, docs/plan-b-piece-14.md, removed; see ADR-032) takes their
         place. Superseded, kept below as the record: the host side kept
         until every home runs every piece, the homes switched one by one,
         and the way back through the two weeks of the shutdown.
