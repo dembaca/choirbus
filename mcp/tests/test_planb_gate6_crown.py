@@ -1,4 +1,4 @@
-"""Plan B gate 6 PR 2c (#244, docs/plan-b-piece-14.md section 3; RT-6.26 step 10, RT-6.38):
+"""Plan B gate 6 PR 2c (#244, the cutover plan (removed; ADR-032) section 3; RT-6.26 step 10, RT-6.38):
 where records only hold, a mandate for another home's crown finds its holder through the
 crown record the bridge signs for that home (`GET <records base>/crowns/<channel id>`, typ
 mm-agent-crown2+jwt, the same key as the mandate record). A sound record lists the candidates

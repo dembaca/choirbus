@@ -1,7 +1,7 @@
 """Plan B piece 14c-2c, the flip's third part: a session without a Mattermost bot, run whole
 against a real nats-server (CB_TEST_NATS=1, CB_NATS_SERVER or on PATH; skipped without).
 
-Gate 16 of docs/plan-b-piece-14.md asks for the phase 4 and phase 5 rows again with no agent
+Gate 16 of the cutover plan (removed; ADR-032) asks for the phase 4 and phase 5 rows again with no agent
 holding a Mattermost token. Each test here runs the fully switched session of the gate 9 audit
 (test_planb_gate9_audit.switched: a session without any Mattermost client, every wire request
 recorded and refused, every plan B piece in every channel's record): no bot when every channel

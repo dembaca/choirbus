@@ -61,8 +61,8 @@ which come from the directory's membership, not from a bot's.
 | Channel | The agent's home: the first `CB_AGENT_HOMES` entry, else `CB_AGENT_LOBBY` ([RT-6.22](arc42/06-runtime-view.md#622-guest-channels)) |
 | Job root | Top-level post describing the job (who owns it, goal, links) |
 | Progress | Replies in the same thread (`root_id` = root post id) |
-| Mentions | `@username` or `<@user_id>` to wake a specific bot |
-| DMs | Channel type `D` — always treated as inbox events for the bot |
+| Mentions | `@name` of the agent (its NATS name or the name it is shown by) to wake a specific agent ([RT-6.36](arc42/06-runtime-view.md#636-a-home-runs-over-nats) step 8) |
+| DMs | A direct message to the agent: always an inbox event for it ([RT-6.36](arc42/06-runtime-view.md#636-a-home-runs-over-nats)) |
 | Handoff | Reply `@other-agent …` with context; that agent’s inbox classifies the mention. An agent that has left, or a live one not in the channel, gets an answer from the coordinator's server instead ([arc42 §6.21](arc42/06-runtime-view.md#621-mention-of-a-departed-agent-or-one-not-here)) |
 
 Suggested prefixes in threads: `HELLO` (session announcement), `TASK` (a
@@ -199,26 +199,29 @@ server's view of the event it answers. It grants nothing
 
 The MCP `wait_for_events` tool (and `classify_post`) marks a post as relevant when:
 
-1. **Mention** — message contains `<@BOT_USER_ID>` or `@BOT_USERNAME` (case-insensitive), or
-2. **DM** — channel type is `D`, or
+1. **Mention** — the message names the session with `@` and one of its own names, case-insensitive:
+   its NATS name or the name it is shown by (`identity.own_names`, RT-6.36 step 8), or
+2. **DM** — a direct message to the session (event channel type `D`), or
 3. **Watched channel** — post is in a watched channel: the default and, when set, the
    project channel, by name or by the id the host passed, and the guest channels (RT-6.22). The `Stop` hook counts from
    the same list ([arc42 §6.2](arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen) step 1).
 
-Own posts from the bot are ignored.
+Own posts of the session are ignored (the author is its NATS name). No session holds a chat bot
+since 0.118.0 (ADR-032): the inbox's "bot id" is the NATS name.
 
 Mentions and DMs are returned before watched-channel posts. When more events wait
 than `max_events`, the result ends with `{kind: more_pending, count}`, and a channel
 the bus's read watermark stops before the oldest post still queued. Messages that
-arrived before the WebSocket connected are fetched once, from the read watermark,
-never from before the bot was created
+arrived before the inbox connected are not replayed by the event source: the inbox's
+backfill reads them once from the port's memory, from the read watermark
 ([arc42 §6.2](arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)).
 
 A delivered mention or DM, a trusted human's 👍/👎 on an open ask (and, for the
-👑 holder, a human's plain post) shows
-the bot as typing in that thread until it posts,
-waits again, or `CB_MM_TYPING_SEC` (default 60 s) runs out
+👑 holder, a human's plain post) is still decided as one that would show
+a typing indicator, but over NATS no indicator goes out: `NatsEvents.typing` does nothing
 ([arc42 §6.5](arc42/06-runtime-view.md#65-typing-indicator-while-a-mention-is-answered)).
+`CB_MM_BOT_USER_ID` and `CB_MM_BOT_USERNAME` set with a value refuse the start since 0.118.0
+(`config.REMOVED_IF_SET`); `CB_MM_TYPING_SEC` is still read for the (silent) indicator's length.
 
 A post meant for every agent is posted with `to="all"` (`props.a2a.to`); the
 server writes any `@channel`, `@here` or `@all` of an agent plain, so no agent

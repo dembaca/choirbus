@@ -263,7 +263,7 @@ job summary, not by a tag ([running it](../services/auth/README.md#running-it)).
 reads only its environment; every secret is a file whose path is the setting. The
 full table with defaults is in [its README](../services/auth/README.md#configuration),
 the names with their old spellings in
-[env-names](env-names.md#the-login-service-and-authd-49). What an installation sets:
+[env-names](env-names.md#the-login-service-and-authd-65). What an installation sets:
 
 | Setting | What it is |
 |---|---|
@@ -281,7 +281,7 @@ the names with their old spellings in
 | `CB_AUTH_DIRECTORY_IMPORTED` | `true` once the directory has its `meta.imported` mark (chapter 7): a missing bucket or mark then refuses every login |
 | `CB_AUTH_CONSOLE_CLIENT_ID`, `CB_AUTH_OPERATOR_GROUP` | the console's client and the operators' group, only with the console |
 | `CB_AUTH_CONSOLE_RP_ID`, `CB_AUTH_CONSOLE_ORIGIN` | from 0.125.0 the relying party id (`console.example.org`) and the web origin (`https://console.example.org`) of the console's passkeys, both or neither; without them `PUT /v1/me/keys` answers 503 (RT-6.55 step 4) |
-| `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; since 0.113.0 a username holds nobody unless it is the person's anchor (until 0.112.0 it held whoever logged in with it); write the anchor line too, since consumers older than 0.111.0 carry no `sub` ([the emergency brake](../services/auth/README.md#auth-callout-internalcallout)) |
+| `CB_AUTH_BRAKE_FILE` | the emergency brake: people whose agents and console logins are locked out, one anchor or `sub:<sub>` per line, which a rename in Keycloak does not change; since 0.113.0 a username holds nobody unless it is the person's anchor (until 0.112.0 it held whoever logged in with it); write the anchor line too, since consumers older than 0.111.0 carry no `sub` ([the emergency brake](../services/auth/README.md#token-check-internaltoken)) |
 
 Leave the subject prefixes at their defaults unless you change them on every side.
 
@@ -636,7 +636,7 @@ The login service needs `CB_AUTH_CONSOLE_CLIENT_ID` and `CB_AUTH_OPERATOR_GROUP`
 it. The console has no static NATS user: a leftover `CB_CONSOLE_NATS_SEED_FILE`
 refuses its start. The unattended metrics page is extra: the metrics user of chapter 2
 and `CB_CONSOLE_METRICS_LISTEN_ADDR`, `CB_CONSOLE_METRICS_NKEY_SEED_FILE`,
-`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-42)).
+`CB_CONSOLE_METRICS_TOKEN_FILE` ([env-names](env-names.md#the-console-43)).
 A home's channel header links to the console's Agents page,
 `<console>/?group=home&open=<home>`: the list grouped by home with that home unfolded.
 The bridge builds the link from `CB_BRIDGE_CONSOLE_URL` (chapter 6, step 6), a session
@@ -1144,7 +1144,7 @@ steps in this order; each says how to check it.
 9. **Offboarding changes.** A person deactivated, made a guest or unbound only in Mattermost is
    no longer refused at the next login. Disable them in Keycloak, or take them out of the member
    group (step 1) or out of the directory's homes; the [emergency
-   brake](../services/auth/README.md#auth-callout-internalcallout) holds a person by identity. The
+   brake](../services/auth/README.md#token-check-internaltoken) holds a person by identity. The
    bridge still refuses to carry the posts of an account it cannot prove, but for up to 24 hours
    after an offboarding in Keycloak alone it still carries a person's posts under their anchor
    (RISK-46): disable the Mattermost account too ([the risks](arc42/11-risks-and-technical-debt.md#111-risk-register)).

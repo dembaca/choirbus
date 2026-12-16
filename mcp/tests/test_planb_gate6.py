@@ -1,4 +1,4 @@
-"""Plan B gate 6, PR 1 (#244, docs/plan-b-piece-14.md section 3): with CB_RECORDS_URL
+"""Plan B gate 6, PR 1 (#244, the cutover plan (removed; ADR-032) section 3): with CB_RECORDS_URL
 set, a home's signed records are read from the bridge's address, not the
 registrar's: the ask mode (RT-6.25 step 8), the mandate (RT-6.26 step 8) and the
 debug setting (RT-6.31 step 2). The address is parsed as the release notice

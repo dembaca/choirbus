@@ -2,9 +2,13 @@
 
 A proposed amendment to
 [ADR-024](../../arc42/09-architecture-decisions.md#adr-024-trusted-people-by-invitation-pinned-at-the-agents-host),
-written 2026-12-15. **Nothing here is built, and the ADR itself is not changed yet.** The owner's
-decisions below are taken, the first draft's open questions included; the design around them
-is proposed.
+written 2026-12-15. **Status: amended into ADR-024 on 2026-12-15 and built for 0.125.0
+([RT-6.55](../../arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).**
+This file stays as the design's record and its threats table (the code's docstring in
+`mcp/src/choirbus/ownerkeys.py` and
+[RISK-48](../../arc42/11-risks-and-technical-debt.md#111-risk-register) point here). Where the text
+below says "proposed", it is the wording of the day; the behaviour is in RT-6.55 and ADR-024. The
+owner's decisions below were taken, the first draft's open questions included.
 
 ## The goal
 
