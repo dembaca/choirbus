@@ -797,6 +797,19 @@ NATS reloads a renewed certificate while the reloader runs; the login service re
 certificate at its start only: `kubectl rollout restart deployment/<release>-auth` after a
 renewal.
 
+For a publicly trusted NATS certificate (a public ACME issuer such as Let's Encrypt; hosts then
+need no `CB_NATS_CA_FILE`), set `nats.tls.certManager.internalNames: false`: the issuer refuses
+the Service's own names `<release>-nats` and `<release>-nats.<namespace>.svc`, and the
+certificate then holds only your `dnsNames`. The services inside the cluster must then reach
+NATS by that public name: set `auth.natsUrl`, `bridge.natsUrl`, `console.natsUrl` and
+`tests.natsUrl` to it (the chart no longer fills in the in-cluster address), and where the
+cluster's DNS does not resolve it, point it with each component's `hostAliases` at the
+ClusterIP of the `<release>-nats` Service (`kubectl get svc <release>-nats`): that way always
+stays inside the cluster. The load balancer's address works only where the cluster sends that
+traffic straight to the NATS pod; where it leaves for an outside load balancer and comes back,
+the chart's network policies drop it. The pods of `helm test` take no `hostAliases`: there the name must
+resolve in the cluster's DNS, or leave `tests.image` empty.
+
 ### A NATS of your own
 
 `nats.bundled: false` renders no NATS. The server must be **dedicated to the bus**, set up as

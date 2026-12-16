@@ -134,6 +134,15 @@ nats:
       enabled: false
       issuerRef: {name: "", kind: Issuer, group: cert-manager.io}
       dnsNames: []
+      # false leaves the Service's own names (<release>-nats, <release>-nats.<namespace>.svc) out
+      # of the certificate, for a public ACME issuer such as Let's Encrypt, which refuses them
+      # (#1159). The services then reach NATS by a public name: set auth.natsUrl, bridge.natsUrl,
+      # console.natsUrl and tests.natsUrl to it (the default address is gone), and point that
+      # name at the ClusterIP of the <release>-nats Service with each component's hostAliases
+      # where cluster DNS does not (an outside load balancer's address is dropped by the
+      # network policies when the traffic leaves the cluster and comes back). The helm test
+      # pods have no hostAliases: there the name must resolve in cluster DNS.
+      internalNames: true
   storage:
     size: 10Gi
     storageClassName: ""

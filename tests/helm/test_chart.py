@@ -689,6 +689,34 @@ def test_nats_certificate_is_the_secret_the_pod_mounts():
     assert {v["name"]: v for v in vols}["tls"]["secret"]["secretName"] == "t-nats-tls"
 
 
+def test_the_certificate_may_leave_the_in_cluster_names_out():
+    """#1159: a public ACME issuer refuses <release>-nats and <release>-nats.<ns>.svc."""
+    cert = certificates(render(*CM_NATS, "--set", "nats.tls.certManager.internalNames=false",
+                               "--set", "nats.tls.certManager.dnsNames={nats.example.org}"))["t-nats-tls"]
+    assert cert["spec"]["dnsNames"] == ["nats.example.org"]
+    keep = certificates(render(*CM_NATS, "--set", "nats.tls.certManager.dnsNames={nats.example.org}"))["t-nats-tls"]
+    assert keep["spec"]["dnsNames"] == ["t-nats", "t-nats.default.svc", "nats.example.org"]
+
+
+def test_without_the_in_cluster_names_the_certificate_needs_a_name():
+    err = fails(*CM_NATS, "--set", "nats.tls.certManager.internalNames=false")
+    assert "nats.tls.certManager.dnsNames" in err
+
+
+def test_without_the_in_cluster_names_no_service_defaults_to_the_in_cluster_address():
+    """The default tls://<release>-nats:4222 would not match the certificate: each natsUrl is required."""
+    off = [*CM_NATS, "--set", "nats.tls.certManager.internalNames=false",
+           "--set", "nats.tls.certManager.dnsNames={nats.example.org}"]
+    assert "auth.natsUrl" in fails(*off, "--set", "auth.natsUrl=")
+    assert "bridge.natsUrl" in fails(*off, "--set", "bridge.natsUrl=")
+    docs = render(*off, "--set", "auth.natsUrl=tls://nats.example.org:4222",
+                  "--set", "bridge.natsUrl=tls://nats.example.org:4222")
+    assert auth_env(docs)["CB_AUTH_NATS_URL"] == "tls://nats.example.org:4222"
+    # With the names in, the in-cluster address stays the default.
+    on = render(*CM_NATS, "--set", "auth.natsUrl=")
+    assert auth_env(on)["CB_AUTH_NATS_URL"] == "tls://t-nats:4222"
+
+
 def test_cert_manager_needs_an_issuer():
     err = fails("--set", "nats.tls.certManager.enabled=true", "--set", "nats.tls.secretName=")
     assert "issuerRef.name" in err
