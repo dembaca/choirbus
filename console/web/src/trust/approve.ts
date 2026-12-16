@@ -44,7 +44,10 @@ export function signedFields(ask: Pick<Ask, "typed">): [string, string][] {
 
 const seconds = (s: Signing): number => (s.now ?? (() => Math.floor(Date.now() / 1000)))()
 
-function approvalIn(ask: Ask, choice: AnswerChoice, card: string, s: Signing, key: string, now: number): ApprovalIn {
+/** What an approval is for: the ask, the choice on it and the card hash the pick was made on. */
+export interface ApprovalFor { ask: Ask; choice: AnswerChoice; card: string }
+
+function approvalIn({ ask, choice, card }: ApprovalFor, s: Signing, key: string, now: number): ApprovalIn {
   const t = ask.typed
   if (t === undefined) throw new Error("an ask without a class takes no signed approval")
   return { ask: ask.id, agent: t.agent, card, class: t.class, action: t.action, object: t.object, scope: t.scope,
@@ -74,15 +77,15 @@ async function sessionFor(s: Signing, home: string, now: number) {
 /** The `proof` for `choice` on `ask` (base64url of the approval's envelope), or null when it needs
  * none. `card` is the card hash the pick was made on; `hostKey` the credential id that signs a
  * `host` approval (the approval names it, so the browser must hold that one). */
-export async function proofFor(ask: Ask, choice: AnswerChoice, card: string, s: Signing,
-                               hostKey: string | null = null): Promise<string | null> {
+export async function proofFor(what: ApprovalFor, s: Signing, hostKey: string | null = null): Promise<string | null> {
+  const { ask, choice } = what
   if (!needsProof(ask, choice)) return null
   if (s.keys.length === 0) throw new Error("no passkey is listed for you: add one on the page \"Your keys\"")
   const now = seconds(s)
   if (ask.typed?.class === "host") {
     const key = hostKey ?? s.keys[0] ?? ""
-    return b64u(await hostApprovalEnvelope({ ...approvalIn(ask, choice, card, s, key, now), rp: s.rp }))
+    return b64u(await hostApprovalEnvelope({ ...approvalIn(what, s, key, now), rp: s.rp }))
   }
   const rec = await sessionFor(s, ask.home, now)
-  return b64u(await effectApprovalEnvelope(approvalIn(ask, choice, card, s, rec.id, now), rec.pair.privateKey, rec.certificate))
+  return b64u(await effectApprovalEnvelope(approvalIn(what, s, rec.id, now), rec.pair.privateKey, rec.certificate))
 }

@@ -15,23 +15,33 @@ const ED25519_HEAD = unb64u("MCowBQYDK2VwAyEA")
 
 const startsWith = (data: Bytes, head: Bytes): boolean => data.length > head.length && head.every((b, i) => data[i] === b)
 
-/** A key's pin form from its SPKI, or null for one that has none (an RS256 exponent not 65537). */
-export async function shortest(alg: string, spki: Bytes): Promise<Bytes | null> {
-  if (alg === "ES256") {
-    if (spki.length !== P256_HEAD.length + 64 || !startsWith(spki, P256_HEAD)) return null
-    const x = spki.slice(P256_HEAD.length, P256_HEAD.length + 32)
-    const y = spki[spki.length - 1] ?? 0
-    return new Uint8Array([(y & 1) === 1 ? 3 : 2, ...x])
-  }
-  if (alg === "EdDSA") {
-    return spki.length === ED25519_HEAD.length + 32 && startsWith(spki, ED25519_HEAD) ? spki.slice(ED25519_HEAD.length) : null
-  }
-  if (alg !== "RS256") return null
+/** ES256: the 33-byte compressed point of the P-256 SPKI. */
+function compressedP256(spki: Bytes): Bytes | null {
+  if (spki.length !== P256_HEAD.length + 64 || !startsWith(spki, P256_HEAD)) return null
+  const x = spki.slice(P256_HEAD.length, P256_HEAD.length + 32)
+  const y = spki[spki.length - 1] ?? 0
+  return new Uint8Array([(y & 1) === 1 ? 3 : 2, ...x])
+}
+
+/** EdDSA: the 32 key bytes after the Ed25519 SPKI head. */
+function rawEd25519(spki: Bytes): Bytes | null {
+  return spki.length === ED25519_HEAD.length + 32 && startsWith(spki, ED25519_HEAD) ? spki.slice(ED25519_HEAD.length) : null
+}
+
+/** RS256: the modulus, for exponent 65537 only. */
+async function rsaModulus(spki: Bytes): Promise<Bytes | null> {
   try {
     const key = await crypto.subtle.importKey("spki", spki, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, true, ["verify"])
     const jwk = await crypto.subtle.exportKey("jwk", key)
     return jwk.e === "AQAB" && jwk.n ? unb64u(jwk.n) : null
   } catch { return null }
+}
+
+/** A key's pin form from its SPKI, or null for one that has none (an RS256 exponent not 65537). */
+export async function shortest(alg: string, spki: Bytes): Promise<Bytes | null> {
+  if (alg === "ES256") return compressedP256(spki)
+  if (alg === "EdDSA") return rawEd25519(spki)
+  return alg === "RS256" ? await rsaModulus(spki) : null
 }
 
 /** The pin line of a person's key list, or null when it lists no key or a key has no pin form. */
