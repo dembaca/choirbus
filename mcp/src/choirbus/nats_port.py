@@ -752,6 +752,13 @@ def _kept_step(s: Any) -> Any:
     return {k: v for k, v in s.items() if not (k in _STEP_OPTIONAL and not v)} if isinstance(s, dict) else s
 
 
+def _repeats(last: tuple[str, str, bool], answer: str, via: str, signed: bool) -> bool:
+    """Whether an answer repeats the person's `last` one (RT-6.11 step 8): the same answer, the
+    console on one side of it, and not a signed one after an unsigned (#1168)."""
+    same = last[0] == answer and CONSOLE in (last[1], via)
+    return same and (last[2] or not signed)
+
+
 class NatsPort:
     """The chat port of a session with a home over NATS (module docstring). No member is
     handed on to a Mattermost adapter: none stands behind it (ADR-032)."""
@@ -804,10 +811,10 @@ class NatsPort:
         self._dm_reacts: OrderedDict[int, dict[tuple[str, str], int]] = OrderedDict()
         # The last `list_recent` ended out of time with what it had (RT-6.2 step 1): the tool says so.
         self.partial_read = False
-        # RT-6.11 step 8: each person's last answer to an open ask and how it came (CONSOLE or
-        # CHAT), by (ask id, its time) -> anchor; at most MAX_ANSWERED_ASKS asks, held in memory
-        # for the session's life. The ask's time keeps a new ask under a reused number apart.
-        self._answered: OrderedDict[tuple[str, int], dict[str, tuple[str, str]]] = OrderedDict()
+        # RT-6.11 step 8: each person's last answer to an open ask, how it came (CONSOLE or
+        # CHAT) and whether it was signed (#1168), by (ask id, its time) -> anchor; at most
+        # MAX_ANSWERED_ASKS asks, held in memory for the session's life. The ask's time keeps a new ask under a reused number apart.
+        self._answered: OrderedDict[tuple[str, int], dict[str, tuple[str, str, bool]]] = OrderedDict()
         self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._children: dict[str, set[int]] = {}  # root post id -> seqs of its replies (the count of _shown)
         self._echoes: dict[str, tuple[str, asyncio.Future[Post]]] = {}  # nonce -> (channel, future)
@@ -3434,7 +3441,7 @@ class NatsPort:
         return ask if self._own_at(ch, seq, ask) else None
 
     def _new_answer(self, ask: natsbus.OpenAsk, anchor: str, emoji: str, via: str,
-                    approves: bool = True) -> bool:
+                    approves: bool = True, signed: bool = False) -> bool:
         """RT-6.11 step 8: whether a person's answer to an open ask is told. A repeat of that
         person's last answer to it (the same yes, no or alternative, asks.answer_of and
         choice_of), when it or the last one came from the console, is not (False): the console's
@@ -3443,7 +3450,9 @@ class NatsPort:
         console. Remembered per ask id and the ask's time, so a new ask under a reused number
         starts afresh. An answer of a person who does not approve now (`approves` False: it is
         told and judged `not_approver`) is not remembered, so the same answer once their approver
-        record is fresh again is told, not dropped as a repeat."""
+        record is fresh again is told, not dropped as a repeat. A signed console answer is never
+        the repeat of an unsigned one (#1168, RT-6.56): on a host that pins keys the unsigned 👍
+        approved nothing, the signed go is the only answer that approves."""
         if not approves:
             return True
         answer = _answer_key(emoji)
@@ -3454,11 +3463,27 @@ class NatsPort:
             while len(self._answered) > MAX_ANSWERED_ASKS:
                 self._answered.popitem(last=False)
         last = held.get(anchor)
-        if last is not None and last[0] == answer and CONSOLE in (last[1], via):
+        if last is not None and _repeats(last, answer, via, signed):
             return False
         if last is not None or len(held) < MAX_REACTIONS:
-            held[anchor] = (answer, via)
+            held[anchor] = (answer, via, signed)
         return True
+
+    def _held_answer(self, ask: natsbus.OpenAsk, anchor: str) -> tuple[str, str, bool] | None:
+        """The answer of `anchor` to `ask` _new_answer remembers, None for none (#1168)."""
+        held = self._answered.get((ask.mm, int(ask.asked)))
+        return held.get(anchor) if held is not None else None
+
+    def _forget_answer(self, ask: natsbus.OpenAsk, anchor: str, before: tuple[str, str, bool] | None) -> None:
+        """Takes back what _new_answer just remembered for `anchor`, restoring `before` (#1168): a
+        signed answer whose nonce could not be spent was never told."""
+        held = self._answered.get((ask.mm, int(ask.asked)))
+        if held is None:
+            return
+        if before is None:
+            held.pop(anchor, None)
+        else:
+            held[anchor] = before
 
     def _chat_answer_new(self, ch: str, seq: int, emoji: str, anchor: str) -> bool:
         """Whether a person's chat reaction on the NATS post `seq` is told: always, but for the
@@ -3521,12 +3546,13 @@ class NatsPort:
         if emoji is None:
             return "the choice is none of the ask's answers"
         # a proof is checked off the loop (a lock on the nonces may wait); an answer without one never yields here
-        why, signed = (await asyncio.to_thread(self._check_proof, ask, got, ev.anchor, full)
-                       if got.proof else ("", False))
+        why, nonce = (await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full)
+                      if got.proof else ("", None))
         if why:
             return why
-        if not self._new_answer(ask, ev.anchor, emoji, CONSOLE, self._person_approves(ev.anchor)):
-            return REPEAT
+        if why := await self._take_answer(ask, ev.anchor, emoji, nonce):
+            return why
+        signed = nonce is not None
         uid, ms, target = person_id(ev.anchor), int(ev.time * 1000), post_id(ch, got.ask)
         self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
         # Judged and kept for the reads as a person's reaction on the NATS ask (_on_person).
@@ -3548,30 +3574,46 @@ class NatsPort:
             return "the card was cut"  # the console showed less than its wording: answer in the chat
         return "" if hmac.compare_digest(got, v1) else "the card does not match the ask's"
 
-    def _check_proof(self, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer, anchor: str,
-                     card: str) -> tuple[str, bool]:
+    async def _take_answer(self, ask: natsbus.OpenAsk, anchor: str, emoji: str,
+                           nonce: tuple[str, int] | None) -> str:
+        """Whether a console answer is told: "" when it is, else why not (#1168). A repeat
+        (_new_answer, a signed answer never one of an unsigned) is dropped before its nonce is
+        spent; a signed one spends its nonce (off the loop: the lock may wait), and one whose nonce
+        was used before is taken back from what _new_answer remembered, so the person's earlier
+        answer stands. While the claim runs, the same answer again is a repeat of this one."""
+        before = self._held_answer(ask, anchor)
+        if not self._new_answer(ask, anchor, emoji, CONSOLE, self._person_approves(anchor), nonce is not None):
+            return REPEAT
+        if nonce is None:
+            return ""
+        if await asyncio.to_thread(self._nonces.claim, nonce[0], nonce[1], int(time.time())):
+            return ""
+        self._forget_answer(ask, anchor, before)
+        return "the signed approval was used before"
+
+    def _verify_proof(self, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer, anchor: str,
+                      card: str) -> tuple[str, tuple[str, int] | None]:
         """RT-6.56: the signed approval a console answer carries, checked at this host against its
-        pinned keys (approvals.verify): (why not, False) or ("", whether it counts as signed). The
-        signer must be the answer's own subject, the approval's answer the answer's choice, and its
-        nonce unused; the nonce is spent only for an approval that passed. An answer without a proof
-        is ("", False); on a host that pins no key a proof is ignored and the answer goes on as
+        pinned keys (approvals.verify): (why not, None) or ("", its nonce and end when it counts as
+        signed, else None). The signer must be the answer's own subject and the approval's answer
+        the answer's choice. The nonce is not spent here: _take_answer spends it once the answer is
+        told, so one dropped as a repeat keeps its nonce (#1168). An answer without a proof is
+        ("", None); on a host that pins no key a proof is ignored and the answer goes on as
         unsigned, as before 0.125.0 (a host that pins nothing wants no signature)."""
         if not got.proof or not trust.load().pinned:
-            return "", False
+            return "", None
         if not ask.cls or ask.cls == "approach":
-            return "the ask takes no signed approval", False
+            return "the ask takes no signed approval", None
         try:
             facts = approvals.AskFacts(
                 id=ask.mm, agent=self.own_name(), home=self._s.home.lstrip("~").lower(), card=card,
                 cls=ask.cls, action=ask.action, object=ask.object, scope=ask.scope, answers=(got.choice,))
             verified = approvals.verify(got.proof, facts, trust.load(), int(time.time()))
         except signedobj.SignedObjectError as exc:
-            return f"the signed approval was refused ({exc.rule})", False
+            return f"the signed approval was refused ({exc.rule})", None
         if verified.signer.lower() != anchor.lower():
-            return "the signed approval is another person's", False
-        if not self._nonces.claim(verified.nonce, verified.exp, int(time.time())):
-            return "the signed approval was used before", False
-        return "", True
+            return "the signed approval is another person's", None
+        return "", (verified.nonce, verified.exp)
 
     def _judge(self, key: tuple[str, ...], anchor: str, approved: bool | None = None, *,
                lift: bool = True) -> None:

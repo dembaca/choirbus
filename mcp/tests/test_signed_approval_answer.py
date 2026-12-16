@@ -5,6 +5,7 @@ ask takes the human's word as before, and a used approval approves no second tim
 from __future__ import annotations
 
 import base64
+import logging
 import time
 from pathlib import Path
 from types import MappingProxyType
@@ -16,6 +17,7 @@ from test_console_answer import ASK_ID, CARD, SEQ, World
 from test_nats_port import ME
 
 from choirbus import approvals, asks, keystore, natsbus, server, signedobj, trust
+from choirbus.nats_port import REPEAT
 from choirbus.natsbus import AnswerEvent, ConsoleAnswer, MessageError, decode_console_answer
 from choirbus.signedobj import b64u
 
@@ -183,5 +185,84 @@ async def test_an_ask_made_before_the_host_pinned_keeps_free_answers_and_its_no_
         await _send(w, "no", natsbus.ask_card_sha256_v3(ask))
         ((e, item),) = await w.items()
         assert item["unsigned"] is True and item["not_approver"] is True and not server._ask_answer(e, item)
+    finally:
+        await w.inbox.close()
+
+
+class _Nonces:
+    """The host's used nonces (approvals.NonceStore.claim), in memory: each nonce once."""
+
+    def __init__(self) -> None:
+        self.spent: list[str] = []
+
+    def claim(self, nonce: str, exp: int, now: int) -> bool:
+        if nonce in self.spent:
+            return False
+        self.spent.append(nonce)
+        return True
+
+
+async def _take(w: World, n: int) -> list[tuple[Any, dict[str, Any]]]:
+    """At least `n` items, or what came within a few reads: a signed answer spends its nonce off
+    the loop, so its event may come after the inbox's first read returned."""
+    got: list[tuple[Any, dict[str, Any]]] = []
+    for _ in range(5):
+        got += await w.items()
+        if len(got) >= n:
+            break
+    return got
+
+
+def _signing(w: World, monkeypatch: pytest.MonkeyPatch) -> _Nonces:
+    """A pinned host's proof check (RT-6.56) without a passkey: a proof whose bytes name its nonce
+    passes approvals.verify; the nonces are kept in memory."""
+    nonces = _Nonces()
+    monkeypatch.setattr(w.port, "_verify_proof",
+                        lambda ask, got, anchor, card: ("", (got.proof.decode(), 2_000_000_000)))
+    monkeypatch.setattr(w.port, "_nonces", nonces)
+    return nonces
+
+
+async def test_a_signed_console_go_after_an_unsigned_thumbs_up_is_told(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """#1168 (RT-6.11 step 8, RT-6.56): on a host that pins keys the chat's 👍 approved nothing
+    (unsigned, RT-6.52); the person's signed go from the console is no repeat of it: told,
+    `signed`, its nonce spent. A 👍 after it, and the same signed go sent again, are repeats,
+    and the dropped one keeps its nonce."""
+    caplog.set_level(logging.INFO)
+    w = World(monkeypatch)
+    nonces = _signing(w, monkeypatch)
+    try:
+        await w.inbox.ensure_connected()
+        await w.chat("+1")
+        await w.answer("go", proof=b"n-1")
+        await w.chat("+1")
+        await w.answer("go", proof=b"n-2")
+        got = await _take(w, 2)
+        assert [(i.get("via"), bool(i.get("signed"))) for _e, i in got] == [(None, False), ("console", True)]
+        assert await w.items(timeout=0.3) == []
+        assert nonces.spent == ["n-1"]
+        assert caplog.text.count(f"dropped a console answer in ~home: {REPEAT}") == 1
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_signed_go_whose_nonce_was_used_is_dropped_and_leaves_the_earlier_answer(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """#1168 (RT-6.56): a signed go whose nonce the host spent before is dropped and taken back
+    from the remembered answers, so the next signed go with a fresh nonce is told, not a repeat."""
+    caplog.set_level(logging.INFO)
+    w = World(monkeypatch)
+    nonces = _signing(w, monkeypatch)
+    nonces.spent.append("used")
+    try:
+        await w.inbox.ensure_connected()
+        await w.chat("+1")
+        await w.answer("go", proof=b"used")
+        await w.answer("go", proof=b"fresh")
+        got = await _take(w, 2)
+        assert [(i.get("via"), bool(i.get("signed"))) for _e, i in got] == [(None, False), ("console", True)]
+        assert "the signed approval was used before" in caplog.text
+        assert nonces.spent == ["used", "fresh"]
     finally:
         await w.inbox.close()
