@@ -213,7 +213,7 @@ running from a release you checked.
    | `nats.keys.serviceUser`, `.jsUser`, `.issuer`, `.xkey` (`.metricsUser`) | the public keys |
    | `nats.tls.secretName` | NATS's certificate; it names `<release>-nats` (the services' address) and the name agents use |
    | `nats.reloader.image` | an image with `nats-server-config-reloader`, pinned by digest; or `nats.reloader.enabled: false` |
-   | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222, never an HTTP Ingress |
+   | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222, never an HTTP Ingress. The chart sets `externalTrafficPolicy: Local`, so the login service sees each agent's own address: it limits logins per source (a burst of 30), and agents behind one address share that limit. Name every address that carries many agents (a shared NAT, a gateway, a load balancer that source-NATs) in `CB_AUTH_CALLOUT_GATEWAYS` through `auth.extraEnv` ([why](operator-guide/manual-install.md#nats-jetstream-tls-the-auth-callout-and-the-static-keys), *Before NATS faces the internet*) |
    | `auth.natsUrl` | defaults to the bundled server; the account is `BUS` |
    | `auth.keycloak.issuer`, `.jwksUrl` (`…/protocol/openid-connect/certs`), `.clientId` | the realm and the bus's client |
    | `auth.memberGroup` and the other groups | *Prepare Keycloak*, step 4 |
