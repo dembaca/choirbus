@@ -7166,7 +7166,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-022: Approvals and invitations signed by a key the person holds
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's signing page is the console's part; the invitations (point 6) are not built. Design 3 of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), the signing page is the console's remaining part; the invitations (point 6) are not built. Design 3 of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
 
 **Built as / notes:**
 - It starts from the input record's section 7.4, rank 3, and its "middle way", which the owner called acceptable on 2026-12-06, and from the experiment beside it ([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).

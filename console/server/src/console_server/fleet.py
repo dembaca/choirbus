@@ -793,9 +793,13 @@ class Fleet:
         hint for the page; the route checks it all again."""
         whole = self.full_card(agent, ask) if ask.mm.startswith(f"n1:{home}:") else None
         card = _card(ask) if whole is None else _card(whole, chosen=ask.chosen)
-        card["sha256"] = natsbus.ask_card_sha256(ask) if whole is None \
-            else natsbus.ask_card_sha256_v2(whole)
+        card["sha256"] = answers.card_sha256(ask, whole)
         card["cut"] = ask.cut
+        if whole is not None and whole.cls:
+            # a classed ask (card v3, ADR-021): what a signed approval binds (RT-6.56 step 1), the
+            # asking session's NATS name included; no keys otherwise
+            card.update({"class": whole.cls, "action": whole.action, "object": whole.object,
+                         "scope": whole.scope, "agent": agent})
         if whole is not None:
             card["full"] = True    # no key otherwise: the record's own wording, as before
             # the title too: the v2 hash covers the whole one, so the row shows the whole one

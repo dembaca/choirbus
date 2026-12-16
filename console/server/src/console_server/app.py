@@ -227,7 +227,9 @@ class Console:
             self._discovery = asyncio.create_task(self._discover_loop(finder),
                                                  name="console-discovery")
         self._http = httpd.Httpd(handler=self.handle,
-                                 post_limits={trustsend.PATH: trustsend.REQUEST_MAX},
+                                 post_limits={trustsend.PATH: trustsend.REQUEST_MAX,
+                                              # an answer with a signed approval (RT-6.56)
+                                              ANSWER_PATH: answers.REQUEST_PROOF_MAX},
                                  host=self.settings.listen_host,
                                  port=self.settings.listen_port)
         await self._http.start()
@@ -414,6 +416,18 @@ class Console:
         return httpd.Response.json({"state": reason, **(extra or {})}, status=status,
                                    headers=API_HEADERS)
 
+    def _answer_request(self, raw: bytes) -> answers.Request | httpd.Response:
+        """The browser's answer request, or its refusal: 413 over its bound (512 bytes, or
+        answers.REQUEST_PROOF_MAX with a `proof`, RT-6.56), 400 off the rules."""
+        if len(raw) > answers.REQUEST_PROOF_MAX:
+            return self._answer_refused("body", 413)
+        try:
+            return answers.decode_request(raw)
+        except answers.TooBig:
+            return self._answer_refused("body", 413)
+        except answers.BadRequest as exc:
+            return self._answer_refused("body", 400, {"why": str(exc)})
+
     async def _answer(self, query: dict[str, str],
                       headers: dict[str, str]) -> httpd.Response:
         """`POST /v1/asks/answer` (RT-6.43 step 14, #285): the operator's answer to an agent's
@@ -442,13 +456,9 @@ class Console:
             return operator
         if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             return self._answer_refused("media_type", 415)
-        raw = headers.get(":body", "").encode("latin-1")
-        if len(raw) > answers.REQUEST_MAX:
-            return self._answer_refused("body", 413)
-        try:
-            req = answers.decode_request(raw)
-        except answers.BadRequest as exc:
-            return self._answer_refused("body", 400, {"why": str(exc)})
+        req = self._answer_request(headers.get(":body", "").encode("latin-1"))
+        if isinstance(req, httpd.Response):
+            return req
         if not answers.login_fresh(operator.auth_time):
             return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
         who = operator.sub or operator.username

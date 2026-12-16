@@ -4,7 +4,10 @@
 The browser posts ``{"ask":"n1:<home>:<n>","choice":"go|no|A|B|C|D","card":"<sha256>"}`` to
 ``POST /v1/asks/answer``; the server publishes ``{"v":1,"kind":"answer","ask":<n>,
 "choice":…,"card":…,"name":…}`` on ``<bus>.ans.<home>.<anchor>`` with the person's own NATS
-credential. The anchor comes from the login's own record, never from the browser; the body's
+credential. For a classed ask (card v3) of an agent on 0.125.0 or later the page may add
+``proof``, the base64url of a signed approval's envelope that the page made (RT-6.56, ADR-022
+point 4); the server checks its form and bound only and passes it on: whether it approves is the
+asking host's check, never the console's. The anchor comes from the login's own record, never from the browser; the body's
 ``name`` is display only (the asking MCP server checks its form and drops it).
 
 Pure here: the request's decoder, which choices an ask offers, the body (checked with the MCP
@@ -26,7 +29,11 @@ from typing import Any
 from choirbus import ids, natsbus
 from choirbus.natsbus import ANSWER_CHOICES, card_text
 
-REQUEST_MAX = 512             # bytes of the browser's body
+REQUEST_MAX = 512             # bytes of the browser's body without a proof
+# A proof's characters: what fits the published body's raised bound (natsbus.ANSWER_PROOF_MAX) with
+# the other keys at their largest (an 18-digit ask, the hash, a name of 64 four-byte characters).
+PROOF_CHARS_MAX = natsbus.ANSWER_PROOF_MAX - 512
+REQUEST_PROOF_MAX = REQUEST_MAX + PROOF_CHARS_MAX   # bytes of the browser's body with one
 LOGIN_FRESH_SEC = 600.0       # the person's login (Keycloak's auth_time) at most 10 min old
 LOGIN_SKEW_SEC = 60.0         # an auth_time may lie this far ahead of the server's clock
 PER_MINUTE = 6                # answers a person publishes within RATE_WINDOW_SEC
@@ -41,14 +48,23 @@ CONFIRM_WAIT_SEC = 5.0        # how long the route waits for the ask record to s
 ANSWER_RELEASE = (0, 111, 0)
 # The first release whose MCP server takes a console answer over the v2 hash of a full card (#667).
 FULL_CARD_RELEASE = (0, 113, 0)
+# The first release whose MCP server takes a console answer with a `proof` (RT-6.56): an older one
+# drops such a body as not format v1, so even a plain yes would be lost; a classed ask (card v3)
+# comes from it or a later one only.
+PROOF_RELEASE = (0, 125, 0)
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _CARD_HASH = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"ask", "choice", "card"}
+_B64U = re.compile(r"[A-Za-z0-9_-]+")
 _LETTERS = ("A", "B", "C", "D")
 
 
 class BadRequest(ValueError):
     """The browser's body is not an answer request; the text names the rule, never the body."""
+
+
+class TooBig(BadRequest):
+    """The browser's body is over its bound (512 bytes without a proof): a 413."""
 
 
 @dataclass(frozen=True)
@@ -58,20 +74,26 @@ class Request:
     seq: int
     choice: str    # one of ANSWER_CHOICES
     card: str      # the SHA-256 the browser showed
+    proof: str = ""   # base64url of a signed approval's envelope (RT-6.56), "" for none
 
 
 def decode_request(raw: bytes) -> Request:
     """Strict: a JSON object of exactly ``ask``, ``choice`` and ``card``, at most REQUEST_MAX
     bytes, the ask an ask over NATS (``n1:<home>:<n>``: a Mattermost ask is answered in the
-    chat), the choice one of ANSWER_CHOICES, the card 64 lower-case hex characters."""
-    if len(raw) > REQUEST_MAX:
-        raise BadRequest("the answer's body is larger than 512 bytes")
+    chat), the choice one of ANSWER_CHOICES, the card 64 lower-case hex characters; or those
+    three and ``proof``, base64url of 1 to PROOF_CHARS_MAX characters, in at most
+    REQUEST_PROOF_MAX bytes."""
+    if len(raw) > REQUEST_PROOF_MAX:
+        raise TooBig("the answer's body is larger than its bound")
     try:
         doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates)
     except (UnicodeDecodeError, ValueError):
         raise BadRequest("the body is no JSON object") from None
-    if not isinstance(doc, dict) or set(doc) != _KEYS:
-        raise BadRequest("the body takes exactly ask, choice and card")
+    if len(raw) > REQUEST_MAX and not (isinstance(doc, dict) and "proof" in doc):
+        raise TooBig("the answer's body is larger than 512 bytes")
+    if not isinstance(doc, dict) or set(doc) not in (_KEYS, _KEYS | {"proof"}):
+        raise BadRequest("the body takes exactly ask, choice and card, and maybe proof")
+    proof = _proof(doc)
     ask, choice, card = doc["ask"], doc["choice"], doc["card"]
     m = ids.NATS_POST.fullmatch(ask) if isinstance(ask, str) else None
     if m is None:
@@ -80,7 +102,18 @@ def decode_request(raw: bytes) -> Request:
         raise BadRequest("choice: one of go, no, A, B, C, D")
     if not isinstance(card, str) or not _CARD_HASH.fullmatch(card):
         raise BadRequest("card: the SHA-256 of the ask's card, 64 lower-case hex")
-    return Request(ask=ask, home=m["channel"], seq=int(m["seq"]), choice=choice, card=card)
+    return Request(ask=ask, home=m["channel"], seq=int(m["seq"]), choice=choice, card=card,
+                   proof=proof)
+
+
+def _proof(doc: dict[str, Any]) -> str:
+    """The request's ``proof``, "" for none."""
+    proof = doc.get("proof")
+    if proof is None:
+        return ""   # a body without one was held to REQUEST_MAX already
+    if not isinstance(proof, str) or len(proof) > PROOF_CHARS_MAX or not _B64U.fullmatch(proof):
+        raise BadRequest("proof: base64url of a signed approval's envelope, within its bound")
+    return proof
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -124,6 +157,22 @@ def release_full_cards(version: str) -> bool:
     return m is not None and tuple(int(x) for x in m.groups()) >= FULL_CARD_RELEASE
 
 
+def card_sha256(ask: natsbus.OpenAsk, whole: natsbus.OpenAsk | None) -> str:
+    """The card hash a console answer carries (RT-6.11 step 8): the record's v1 hash without a
+    full card, the v2 hash of a full card, the v3 hash of a classed ask's card (RT-6.56 step 3:
+    the hash a signed approval binds as well)."""
+    if whole is None:
+        return natsbus.ask_card_sha256(ask)
+    return natsbus.ask_card_sha256_v3(whole) if whole.cls else natsbus.ask_card_sha256_v2(whole)
+
+
+def release_proofs(version: str) -> bool:
+    """Whether an agent's stated release takes a console answer with a `proof` (PROOF_RELEASE or
+    later); False for none or an unreadable one."""
+    m = _VERSION.fullmatch(version or "")
+    return m is not None and tuple(int(x) for x in m.groups()) >= PROOF_RELEASE
+
+
 def display_name(display: str, username: str) -> str:
     """The body's ``name``: the person's display name as one line the MCP server's decoder
     takes, else the username, else "operator". Display only: no agent trusts it."""
@@ -145,9 +194,11 @@ def _encodes(text: str) -> bool:
 def body(req: Request, name: str) -> bytes:
     """The published body, decoded with the MCP server's own strict decoder before it goes out
     (``natsbus.decode_console_answer``): what an agent would drop is never sent."""
-    out = json.dumps({"v": 1, "kind": "answer", "ask": req.seq, "choice": req.choice,
-                      "card": req.card, "name": name},
-                     ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    doc: dict[str, Any] = {"v": 1, "kind": "answer", "ask": req.seq, "choice": req.choice,
+                           "card": req.card, "name": name}
+    if req.proof:
+        doc["proof"] = req.proof   # only for a target answer_check let take one (RT-6.56)
+    out = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     natsbus.decode_console_answer(out)
     return out
 
