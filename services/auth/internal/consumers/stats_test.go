@@ -327,11 +327,27 @@ func TestTheStatsRoom(t *testing.T) {
 	if err := admin.Publish("stats.agent-a", bytes.Repeat([]byte("x"), 1000)); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.Flush(); err != nil {
-		t.Fatal(err)
-	}
+	waitForLines(t, s, 1)
 	if after, err := s.Room(tctx(t)); err != nil || after > before-1000 {
 		t.Fatalf("after a line: %d, %v", after, err)
+	}
+}
+
+// waitForLines waits up to 5 s until STATS holds n lines. STATS takes no ack
+// (no_ack), and a Flush waits only for the server, not for the stream to
+// store a line: TestTheStatsRoom flaked on CI reading the empty stream.
+func waitForLines(t *testing.T, s *Stats, n uint64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		info, err := s.info(tctx(t))
+		if err == nil && info.State.Msgs == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("STATS holds no %d lines: %v", n, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
