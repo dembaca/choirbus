@@ -29,7 +29,7 @@ from typing import Any
 
 import httpx
 
-from . import config
+from . import config, keys
 
 REQUEST_MAX = 4096         # an act's JSON from the browser
 ANSWER_MAX = 1 << 20       # the login service's answer: a person's homes and their people
@@ -238,7 +238,8 @@ class Directory:
 
     async def _call(self, client: httpx.AsyncClient, method: str, path: str, token: str,
                     body: dict[str, Any] | None = None,
-                    if_match: str = "") -> tuple[Answer, str]:
+                    if_match: str = "", passthrough: frozenset[int] = frozenset()
+                    ) -> tuple[Answer, str]:
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         if if_match:
             headers["If-Match"] = if_match
@@ -256,7 +257,7 @@ class Directory:
                         raise Unreachable("the login service's answer is too big")
         except httpx.HTTPError as exc:
             raise Unreachable(type(exc).__name__) from None
-        if res.status_code >= 500 or res.status_code == 401:
+        if (res.status_code >= 500 or res.status_code == 401) and res.status_code not in passthrough:
             # a 401 from the login service is its refusal of the console's own token
             # (its client not configured there, another issuer, a clock skew): never
             # the browser's 401, which sends it to log in again and in a loop through
@@ -282,6 +283,25 @@ class Directory:
         """``GET /v1/my-agents`` (#927): the person's own agents that hold a credential now."""
         async with self._client() as client:
             answer, _etag = await self._call(client, "GET", "/v1/my-agents", token)
+            return answer
+
+    async def keys_list(self, token: str) -> Answer:
+        """``GET /v1/me/keys`` (RT-6.55 step 4): the person's own key list."""
+        async with self._client() as client:
+            answer, _etag = await self._call(client, "GET", "/v1/me/keys", token)
+            return answer
+
+    async def keys_act(self, token: str, req: "keys.Request") -> Answer:
+        """One act of ``keys.ACTS`` as the person; a 503 (no relying party set at the login
+        service) comes through, so the page can say so."""
+        async with self._client() as client:
+            if req.act == "put":
+                answer, _etag = await self._call(client, "PUT", "/v1/me/keys", token,
+                                                 {"envelope": req.envelope},
+                                                 passthrough=frozenset({503}))
+            else:
+                answer, _etag = await self._call(client, "DELETE",
+                                                 f"/v1/me/keys/{req.credential_id}", token)
             return answer
 
     async def act(self, token: str, req: Request) -> Answer:
