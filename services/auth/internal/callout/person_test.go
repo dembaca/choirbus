@@ -651,31 +651,34 @@ func refusedConsoleConfig(base Config, name string, con Console) Config {
 // The operator group compares as the member group does (token.InGroup): a top-level group
 // with or without its "/" on either side, a subgroup only by its full path.
 func TestTheOperatorGroupMatchesWithOrWithoutTheSlash(t *testing.T) {
-	for _, tc := range []struct {
-		group, claim string
-		want         bool
-	}{
+	for _, tc := range []operatorMatch{
 		{"ops", "ops", true}, {"ops", "/ops", true}, {"/ops", "ops", true}, {"/ops", "/ops", true},
 		{"/a/b", "/a/b", true}, {"/a/b", "b", false}, {"/a/b", "/b", false},
 		{"ops", "/x/ops", false}, {"ops", "Ops", false},
 	} {
 		s := &Service{cfg: Config{MemberGroup: "bus", Console: Console{OperatorGroup: tc.group}}}
 		err := s.personAllowed(token.Identity{Groups: []string{"bus", tc.claim}})
-		checkOperatorMatch(t, tc.group, tc.claim, tc.want, err)
+		checkOperatorMatch(t, tc, err)
 	}
 }
 
-func checkOperatorMatch(t *testing.T, group, claim string, want bool, err error) {
+// operatorMatch is one row of TestTheOperatorGroupMatchesWithOrWithoutTheSlash.
+type operatorMatch struct {
+	group, claim string
+	want         bool
+}
+
+func checkOperatorMatch(t *testing.T, tc operatorMatch, err error) {
 	t.Helper()
-	if got := err == nil; got != want {
-		t.Errorf("operators' group %q, claim %q: %v", group, claim, err)
+	if got := err == nil; got != tc.want {
+		t.Errorf("operators' group %q, claim %q: %v", tc.group, tc.claim, err)
 		return
 	}
-	if want {
+	if tc.want {
 		return
 	}
 	if !errors.Is(err, ErrNotOperator) {
-		t.Errorf("operators' group %q, claim %q: %v", group, claim, err)
+		t.Errorf("operators' group %q, claim %q: %v", tc.group, tc.claim, err)
 	}
 }
 
