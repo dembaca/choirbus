@@ -635,6 +635,18 @@ def test_the_test_pods_connect_to_the_bundled_nats_by_default():
     assert own and all("tls://other.example.test:4222" in yaml.safe_dump(p) for p in own)
 
 
+def test_the_test_pods_start_with_the_tls_handshake():
+    """The server has handshake_first: a client that waits for INFO first times out (#1158)."""
+    for p in _test_pods():
+        script = p["spec"]["containers"][0]["command"][2]
+        lines = [ln for ln in script.splitlines() if "nats --server" in ln]
+        assert lines and all("--tlsfirst" in ln for ln in lines), p["metadata"]["name"]
+    # A plain nats:// address gets no --tlsfirst, which would force TLS.
+    plain = [d for d in render("--set", f"tests.image={TEST_IMAGE}", "--set", "tests.natsUrl=nats://nats.example.test:4222")
+             if d["kind"] == "Pod"]
+    assert plain and all("--tlsfirst" not in p["spec"]["containers"][0]["command"][2] for p in plain)
+
+
 def test_the_two_test_pods_are_helm_test_hooks():
     pods = {p["metadata"]["name"]: p for p in _test_pods()}
     assert sorted(pods) == ["t-test-jetstream-objects", "t-test-refuses-no-credential"]
@@ -655,10 +667,17 @@ def test_the_first_test_expects_the_refusal_and_reads_no_secret():
 def test_the_second_test_reads_the_streams_the_buckets_and_the_bridges_consumers():
     p = {p["metadata"]["name"]: p for p in _test_pods()}["t-test-jetstream-objects"]
     script = p["spec"]["containers"][0]["command"][2]
-    for want in ("stream info BUS ", "stream info PRESENCE ", "stream info STATS ", "stream info KV_BUS_BRIDGE ",
-                 "stream info KV_BUS_BRIDGE_SEEN ", "consumer info PRESENCE bridge_presence",
-                 "consumer info BUS bridge_alpha", "consumer info BUS bridge_beta"):
+    # The INFO subjects the JetStream user holds; the CLI's `stream info` would need STREAM.NAMES (#1158).
+    for want in ("STREAM.INFO.BUS'", "STREAM.INFO.PRESENCE'", "STREAM.INFO.STATS'", "STREAM.INFO.KV_BUS_BRIDGE'",
+                 "STREAM.INFO.KV_BUS_BRIDGE_SEEN'", "CONSUMER.INFO.PRESENCE.bridge_presence'",
+                 "CONSUMER.INFO.BUS.bridge_alpha'", "CONSUMER.INFO.BUS.bridge_beta'"):
         assert want in script, want
+    assert "stream info" not in script and "consumer info" not in script
+    # Every check stops the script itself: `sh -e` does not stop inside an && list.
+    checks = [ln for ln in script.splitlines() if "req --raw" in ln]
+    assert len(checks) == 8 and all("exit 1; }" in ln for ln in checks)
+    # The reply is read: an error reply, a timeout or a missing right lacks "created".
+    assert all("grep -q '\"created\"'" in ln for ln in checks)
     seed = next(v for v in p["spec"]["volumes"] if v["name"] == "seed")["secret"]
     assert seed["secretName"] == "choirbus-auth-keys" and seed["items"][0]["key"] == "js.seed"
 
@@ -687,6 +706,34 @@ def test_nats_certificate_is_the_secret_the_pod_mounts():
     assert "t-nats.default.svc" in cert["spec"]["dnsNames"]
     vols = of_kind(docs, "StatefulSet", "nats")["spec"]["template"]["spec"]["volumes"]
     assert {v["name"]: v for v in vols}["tls"]["secret"]["secretName"] == "t-nats-tls"
+
+
+def test_the_certificate_may_leave_the_in_cluster_names_out():
+    """#1159: a public ACME issuer refuses <release>-nats and <release>-nats.<ns>.svc."""
+    cert = certificates(render(*CM_NATS, "--set", "nats.tls.certManager.internalNames=false",
+                               "--set", "nats.tls.certManager.dnsNames={nats.example.org}"))["t-nats-tls"]
+    assert cert["spec"]["dnsNames"] == ["nats.example.org"]
+    keep = certificates(render(*CM_NATS, "--set", "nats.tls.certManager.dnsNames={nats.example.org}"))["t-nats-tls"]
+    assert keep["spec"]["dnsNames"] == ["t-nats", "t-nats.default.svc", "nats.example.org"]
+
+
+def test_without_the_in_cluster_names_the_certificate_needs_a_name():
+    err = fails(*CM_NATS, "--set", "nats.tls.certManager.internalNames=false")
+    assert "nats.tls.certManager.dnsNames" in err
+
+
+def test_without_the_in_cluster_names_no_service_defaults_to_the_in_cluster_address():
+    """The default tls://<release>-nats:4222 would not match the certificate: each natsUrl is required."""
+    off = [*CM_NATS, "--set", "nats.tls.certManager.internalNames=false",
+           "--set", "nats.tls.certManager.dnsNames={nats.example.org}"]
+    assert "auth.natsUrl" in fails(*off, "--set", "auth.natsUrl=")
+    assert "bridge.natsUrl" in fails(*off, "--set", "bridge.natsUrl=")
+    docs = render(*off, "--set", "auth.natsUrl=tls://nats.example.org:4222",
+                  "--set", "bridge.natsUrl=tls://nats.example.org:4222")
+    assert auth_env(docs)["CB_AUTH_NATS_URL"] == "tls://nats.example.org:4222"
+    # With the names in, the in-cluster address stays the default.
+    on = render(*CM_NATS, "--set", "auth.natsUrl=")
+    assert auth_env(on)["CB_AUTH_NATS_URL"] == "tls://t-nats:4222"
 
 
 def test_cert_manager_needs_an_issuer():

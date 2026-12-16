@@ -24,7 +24,7 @@
 {{- $env := dict
       "CB_AUTH_LISTEN_ADDR" ":8080"
       "CB_AUTH_LOG_LEVEL" $a.logLevel
-      "CB_AUTH_NATS_URL" (default (ternary (printf "tls://%s-nats:4222" .Release.Name) "" .Values.nats.bundled) $a.natsUrl | required "auth.natsUrl: the NATS server (tls://...); the bundled NATS's service is the default")
+      "CB_AUTH_NATS_URL" (default (include "choirbus.natsDefaultUrl" .) $a.natsUrl | required "auth.natsUrl: the NATS server (tls://...); the bundled NATS's service is the default (not with nats.tls.certManager.internalNames: false)")
       "CB_AUTH_ACCOUNT" (required "auth.account: the tenant account" $a.account)
       "CB_AUTH_KEYCLOAK_ISSUER" (required "auth.keycloak.issuer" $a.keycloak.issuer)
       "CB_AUTH_KEYCLOAK_JWKS_URL" (required "auth.keycloak.jwksUrl" $a.keycloak.jwksUrl)

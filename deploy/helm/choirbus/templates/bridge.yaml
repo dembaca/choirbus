@@ -16,7 +16,7 @@
 {{- end }}
 {{- $env := dict
       "CB_BRIDGE_LISTEN_ADDR" "0.0.0.0:8095"
-      "CB_BRIDGE_NATS_URL" (default (ternary (printf "tls://%s-nats:4222" .Release.Name) "" .Values.nats.bundled) $b.natsUrl | required "bridge.natsUrl: the NATS server (tls://...); the bundled NATS's service is the default")
+      "CB_BRIDGE_NATS_URL" (default (include "choirbus.natsDefaultUrl" .) $b.natsUrl | required "bridge.natsUrl: the NATS server (tls://...); the bundled NATS's service is the default (not with nats.tls.certManager.internalNames: false)")
       "CB_BRIDGE_MM_URL" (required "bridge.mattermost.url" $b.mattermost.url)
       "CB_BRIDGE_MM_TEAM" (required "bridge.mattermost.team" $b.mattermost.team) -}}
 {{- range $f := $files }}

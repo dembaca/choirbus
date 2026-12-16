@@ -12,6 +12,11 @@ login service at its start (from 0.120.0); nothing to do by hand for the bridge.
 
 The bundled NATS keeps the bus's whole state in the claim "data-{{ include "choirbus.name" (dict "root" . "component" "nats") }}-0".
 `helm uninstall` leaves it; back it up (operator guide, "Back up and restore").
+{{- if and .Values.nats.tls.certManager.enabled (not .Values.nats.tls.certManager.internalNames) }}
+Its certificate names only {{ join ", " .Values.nats.tls.certManager.dnsNames }} (nats.tls.certManager.internalNames: false):
+the services reach NATS by that name, as their natsUrl values say, not by the in-cluster address.
+{{- else }}
 Inside the namespace the services reach it as tls://{{ include "choirbus.name" (dict "root" . "component" "nats") }}:4222 by default: the server's certificate
 must name that host (and the host name agents use from outside).
+{{- end }}
 {{- end }}
