@@ -47,6 +47,7 @@ common repository (#473)), and a resumed session's model, task, branch and proje
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13 (publishing: owner, ask n1:ai-agent-bus-dev:17383); built in part: the chart since 0.120.0, images and OCI chart from the signed tag built from 0.124.0 (#811; first proven by a tag), brake file not mountable, kind smoke test not in CI | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
 | ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 with the console's server, its pages not yet | #927 |
+| ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; who may ask, the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment | Proposed 2026-12-16; not built; five questions open for the owner | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -11915,7 +11916,7 @@ experiment in the owner's lab
 
 3. **Where the start service attaches.** Everything about who may have how many sessions
    started, for how long and at what cost hangs on the ACP host's `start`, not on the tunnel.
-   It is the later decision named above.
+   It is decided in [ADR-036](#adr-036-the-start-service-a-start-rule-the-owners-quota-and-a-start-on-a-coordinators-request).
 
 4. **The login.** Logging in with the person's subscription runs once as a terminal stream
    through NATS: a pseudo-terminal in which only the adapter's own login commands start, from
@@ -12359,3 +12360,225 @@ who are no operators see more in the console (#927).
   showing members the Manage page alone; an older login service gives a member's `person-read`
   login the send-only credential, which reads nothing, and the console then shows the Manage
   page alone.
+
+## ADR-036: The start service: a start rule, the owner's quota and a start on a coordinator's request
+
+**Status:** Proposed 2026-12-16; not built. The owner saw the draft ("Startdienst, so OK") and
+asked for it as a decision of its own on 2026-12-16 at 08:03 (bus post n1:masterplan:23006,
+"Beide ADRs dann gerne erstellen"); written on the 👑's task (bus post
+n1:ai-agent-bus-dev:23895, after n1:ai-agent-bus-dev:23709). The five questions at the end are
+not answered: the recommendations are proposals, which the owner may still change at the merge.
+It is the later decision ADR-034 point 3 names.
+
+**Built as / notes:**
+- **Input:** the draft of the docs agent of 2026-12-15 (not checked against the code), the
+  concept "further topics" (sections 1 and 2, proposals, not decided), ADR-020 to ADR-025,
+  ADR-034 and [the experiment's record](../proposals/acp-over-nats/acp-poc-ergebnis.md).
+- **Checked against the code of the 0.125.0 release branch:** there is no ACP host in the
+  repository and no start service; the experiment's code is not in it (the draft's
+  `agent/verteiler/dispatcher.py` is not a path of this repository). The classes and their
+  actions are `mcp/src/choirbus/askclass.py` (`ACTIONS`): `run` is an action of both `host`
+  and `effect`. The signed approval, the session key's certificate and a host's list of spent
+  nonces are built for 0.125.0 (`mcp/src/choirbus/approvals.py`: `verify`, `NonceStore`, kept
+  on disk until `exp`, at most 4096, fail closed; RT-6.56); the console's signing page is
+  #1116, not merged. A tool list at the host that makes a permission prompt `effect`
+  (ADR-021 point 2) is not built: every permission prompt is `host` today.
+- **Where the input and the accepted decisions do not agree** (reported, not smoothed; each
+  is an open point for the owner):
+  1. **"Not built" for ADR-022 is out of date.** The draft names the session key and the
+     signed approvals as not built (its consequence 2); the host's check and the console's
+     answer with a proof are built for 0.125.0 (above). What is still missing for this
+     decision is a signed object for a start and for a start rule.
+  2. **A start rule for 90 days is longer than every record of the same weight.** The draft
+     proposes at most 90 days, like the follow records. ADR-025 point 3 caps a standing rule
+     (`effect` only) at 30 days and a mandate at 30; 90 days are ADR-025's term for the ask
+     mode and ADR-024's for a key's pin after the owner's last look. A start rule carries
+     `host` weight (point 4), so 90 days would be the longest grant a gesture gives. Point 4
+     below keeps 30 days as its proposal and names the draft's 90 as the alternative.
+  3. **ADR-021 already has "start a costly run" in `effect`.** The table of ADR-021 point 1
+     names "spend money or start a costly run" as `effect`, and `askclass.py` lists `run`
+     under both classes. ADR-034 point 6 makes a start on a host `host`, action `run`. The
+     draft's lowering of a listed start to `effect` (point 3) leans on ADR-021's tool list
+     (point 2) and not on that row; which of the two `run`s a start is when it is listed is
+     the owner's question 1.
+  4. **ADR-025 says a standing rule is "never held by the 👑".** A start rule names the
+     crown of a home as who may ask (point 4). That is not the same thing (the rule stays the
+     owner's, signed by the owner, and the 👑 holds only the right to ask under it), but it is
+     the first signed record whose use a 👑 sets off; question 3 decides whether only the
+     crown may ask.
+  5. **The login at the bus.** ADR-034 point 13 keeps the owner's confirmation of a started
+     session's login (ADR-001, RT-6.34) and leaves open whether a signed `start` stands in
+     for it; the draft's way A lets a start rule stand in for a whole term. Question 2.
+- **What changes in ADR-034:** only the sentence of its point 3 that names this decision.
+
+**Context:**
+
+- **ADR-034 covers a start by the owner.** The ACP host starts fixed templates only; each
+  `start` is `host`, action `run`, and needs a fresh passkey gesture of the person over the
+  template, the session id, the working directory and the machine.
+- **It does not cover the cases the experiment opened** and the concept names (section 2): a
+  coordinator asks for a reviewer with a fresh context for exactly one pull request; a session
+  whose context is full is started again; an alarm starts an agent on call. A fresh gesture per
+  start would bring back the constant tending the owner rules out (ADR-020: the safeguards may
+  not make running agents depend on constant approvals).
+- **ADR-025's standing rule** answers `effect` asks it covers, signed for a term by the owner.
+  It never covers `host` (ADR-021, ADR-025 point 3), and a start is `host` by ADR-034. So
+  without a change no start can be covered by a record that exists.
+- **ADR-021 has a pattern for lowering `host` to `effect`:** a tool the owner listed at the
+  host as a write outside is `effect` (point 2). This decision takes that pattern.
+- **The concept's two steps** (section 2.4): a start by the owner (ADR-034), then a start on a
+  coordinator's request within the owner's quota. Its rules: the session belongs to the owner,
+  never to who asked; no template gives more rights than the owner gave there; an agent cannot
+  make or change a template; the quota bounds number, lifetime, tokens or cost, depth and
+  restarts per period, per owner across all channels; the service takes from an agent only a
+  template's name and a reference of a fixed form; commands are safe against replay; a start
+  on request keeps a human's confirmation of the login.
+
+**Decision:**
+
+1. **The start service is no further program: it is the ACP host's `start` plus a start
+   rule.** The host stays small and readable (ADR-034 point 2). New are a signed object, the
+   **start rule**, and a command `request` on the host's control subject.
+2. **Templates belong to the owner, at the host.** A file at the host, outside what an agent
+   can write, lists the templates: name, program and fixed arguments (`corral run claude` with a
+   profile), working directory, channel and role. Only the owner changes it; no agent makes or
+   changes a template. A host without the file starts nothing on request.
+3. **The class of a listed start.** Starting a template **listed at the host** within a start
+   rule is `effect`, not `host`: the owner listed the code at their own host, as they list a
+   tool as a write outside (ADR-021 point 2). Starting a template **not listed** stays `host`
+   and needs the fresh gesture (ADR-034). This is the one change to the class rule, and it needs
+   the owner's consent (question 1).
+4. **The start rule** is an object like ADR-025's standing rule, signed with the owner's
+   passkey in a **fresh gesture** (it allows a series of starts, so it carries the weight of
+   `host`) and checked by the host against the pinned key (ADR-024):
+   - **Who may ask:** by name, the crown of a home or agents of the owner (not "anyone on the
+     bus").
+   - **What:** names of listed templates, and per template the allowed **form of the
+     reference** (for example "the number of a pull request in this repository"; no free text).
+   - **Quota:** concurrent sessions, starts per period, lifetime per session, restarts per
+     period. The host counts and enforces it itself, not a central service.
+   - **Depth:** a session the host started may ask for no start; the host refuses requests from
+     sessions it started itself.
+   - **Term:** proposed at most 30 days, as ADR-025's standing rule (the draft's 90 days, as
+     the follow records, is the alternative; notes, point 2), a nonce and the machine.
+5. **`request`.** A request carries only the template's name, a reference in the allowed form,
+   a session id (given by the host or of a fixed form) and a nonce. The host checks rule, term,
+   quota, template and form; it starts, or answers `denied` with a reason from a fixed list.
+   **Who asks is named only to say who they are (the rule's entry); their authority comes from
+   the owner's rule, not from their name.**
+6. **The session belongs to the owner** who set the rule, never to who asked. It is an agent of
+   its own on the bus with the owner as its owner (a bus identity of its own per started agent,
+   ADR-034's consequences).
+7. **The session's first task** is a fixed text of the template plus the reference, which the
+   host puts in. The agent reads the rest from the bus itself (the thread, a state record). The
+   request has no free text. A restart at a full context works alike: the reference is the state
+   record (concept 1.3), not a text of the old agent.
+8. **Stopping** stays as in ADR-034 point 9. In addition the host ends each session it started
+   at the rule's lifetime, and all of them on the owner's **emergency stop** (a `stop` without a
+   session id; no signature needed, it only takes away).
+9. **A reviewer's independence:** the template fixes model and profile, not who asks. Who is
+   reviewed may not choose the reviewer or the scope (concept 2.5). Whether a reviewer's template
+   must use another kind of model is the owner's choice when they list the template.
+10. **The rights** as in ADR-034 point 5: the right to publish on the control subject only
+    delivers. Who may send `request` is in the start rule; the subjects belong to the person's
+    machine.
+11. **One program for the laptop and the cluster** (the owner's suggestion of 2026-12-16). The
+    ACP host on the laptop and the dispatcher in the cluster are **the same component**,
+    different only in the part that starts and ends a session. That saves a component and keeps
+    together the parts that matter for security and should be built and checked once.
+    - **Shared (one code):** the control subject with `start`, `request`, `stop`, `ping`; the
+      signature's check against the owner's pinned key (ADR-024); the template list; start rule,
+      quota, terms, depth; replay protection (the nonce); the fixed reasons for a refusal; the
+      log lines.
+    - **One starter per environment** behind a small interface (start, end, list): on the laptop
+      a tmux window with `corral run claude` (the experiment's result); in the cluster a pod from
+      a fixed template through the Kubernetes API. The template list lies on the laptop in a file
+      outside what an agent can write, in the cluster in a ConfigMap only the operator changes.
+    - **What the cluster adds:** the starter needs a Kubernetes account there that may create
+      pods from the listed templates and nothing else (a namespace, fixed templates, no rights
+      beyond the namespace). That account is the component's most powerful point and gets a row
+      of its own in [Section 8.2](08-crosscutting-concepts.md#82-central-rights). The
+      signature's check stays in the component, never in the starter.
+    - **Not the same case:** the dispatcher of the headless agent in the control-room experiment
+      (outside this repository) takes tasks of trusted humans over the bus and starts no session
+      on a coordinator's request. Whether it later becomes part of this component is open and is
+      settled with that experiment.
+
+**Relation to ADR-020:**
+
+- **Gained:** the host starts only templates the owner listed at their host, and only within a
+  rule the owner signed with a fresh gesture. No central service chooses the code (ADR-020
+  point 1, second dash).
+- **A deviation that stays, named:** every role that can publish on the control subject (the
+  operators of NATS and of the login service, the console) or bind a name to an allowed asker
+  (ADR-020's table) can **set off a start of a listed template within the owner's quota**. It
+  decides **when and how often**, not **what** and not **how much**. That is smaller than a free
+  start command, but it is a deviation: it belongs in
+  [Section 8.2](08-crosscutting-concepts.md#82-central-rights) as a known one, with its plan (the
+  asker signs its requests with a key the host knows; that hangs on agents' keys and is outside
+  this decision).
+- **Still not allowed:** `request` with free text, a template an agent makes, a request without
+  a rule, a rule without a fresh gesture, a start of an unlisted template without a gesture, a
+  request from a session the host started.
+
+**The login of a started session at the bus (open):** in the experiment each `corral run
+claude` window with the plugin became an agent on the bus at once, with the owner's existing
+login. The concept keeps a human's confirmation of the login for a start on a coordinator's
+request. Two ways (question 2):
+- **A: the start rule counts as the confirmation** within its quota. The owner allowed the start
+  of these templates for these askers with a fresh gesture; a second confirmation per session
+  would be the tending the bus is to avoid.
+- **B: the owner still confirms each such login** (a click with the session key, class
+  `effect`). More attention, closer to today's rule (ADR-034 point 13).
+- Recommended: A while template and quota are narrow; B for each template the owner did not mark
+  as narrow.
+
+**Alternatives:**
+
+- **A fresh gesture for every start** (ADR-034 alone). Rejected for a start on request: it is
+  the constant tending the owner rules out; it stays the way for an unlisted template.
+- **ADR-025's standing rule widened to `host`.** Rejected: ADR-025 keeps `host` out of every
+  rule on purpose, and a rule over all `host` asks would be far wider than a list of templates.
+- **A central start service in the cluster that holds the quota.** Rejected by ADR-020 point 1:
+  a central role would choose when code runs on an owner's host and hold its count.
+- **Two programs, one for the laptop and one for the cluster.** Rejected by point 11: the parts
+  that matter for security would be built and checked twice.
+
+**Consequences and open points:**
+
+1. **To build:** the start rule with its signature and the host's check (like ADR-025, another
+   class), the template file at the host, the command `request`, counters and terms at the host,
+   the emergency stop.
+2. **What it depends on:** the ACP host itself (ADR-034, not built); a signed object for a start
+   and for the start rule (a kind, exactly its keys, canonical bytes, as ADR-022's approval has);
+   the list of spent nonces at the host, which is built for approvals (`NonceStore`, 0.125.0) and
+   would be shared or copied for starts.
+3. **Cost and tokens:** the host can enforce number and lifetime, but cannot count tokens. A cost
+   limit needs a measure (the status line and the bus's numbers, ADR-008 and ADR-017) and stays a
+   hint, not a limit, at first.
+4. **A reviewer's independence** is a property of the template; there is no proof of it yet
+   (concept 2.5; ADR-027's review record is the related design).
+5. **Machines and environments:** laptop host and cluster dispatcher are one program with two
+   starters (point 11). Open: the starter's exact interface and the cluster starter's Kubernetes
+   account (rights, namespace).
+6. **Co-determination:** a log of starts per person is monitoring of behaviour (concept 7.4).
+7. **Section 8.2 and the risk register change with the build,** not with this note (ADR-020
+   point 6): the cluster starter's account and the deviation above.
+
+**Open questions** (for the owner, each with its consequences):
+
+1. **May the start of a template listed at the host, within a start rule, count as `effect`**
+   (instead of `host`)? *Yes:* starts on request with no gesture per start, the rule carries the
+   gesture once; ADR-021 and ADR-025 get an exception with the pattern "listed is `effect`" (and
+   the notes' point 3 is settled with it). *No:* each start needs the fresh gesture; a start on a
+   coordinator's request then works only with an ask to the owner per start, so not without
+   tending.
+2. **Does the start rule count as the confirmation of the login (A), or does the confirmation per
+   session stay (B)?** See above.
+3. **Who may ask:** only the crown of the owner's own homes, or any agent of the owner?
+   Recommended: only the crown, narrower.
+4. **First limits of the quota:** proposed at most 2 concurrent sessions, 10 starts a day, a
+   lifetime of 2 hours, 2 restarts an hour per session, depth 1, and a rule's term of at most
+   30 days (the draft: 90). The values are placeholders.
+5. **Order:** ADR-022's session key is built for 0.125.0 (the notes); first the ACP host of
+   ADR-034, then this decision? Both hang on a signed object for a start.
