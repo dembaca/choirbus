@@ -12,6 +12,7 @@ before 0.5.0 are described in the git history.
 ### Fixed
 
 - **A `DONE` in a task's thread closes the task also when its Mattermost root was not seen live (#1104):** an agent's reply naming a Mattermost root that the session had not seen since its start (after a restart, an older root) read as a top-level post, so `coordinator("tasks")` and the stall check kept the task open. The task read now hangs such a reply back under its root when the bridge's history of the channel holds it; as an event it stays top-level, so waking and trust (`root_from_trusted_human`, mandates) are unchanged. A `TASK` or ask of an agent under such a root reads as a reply in that list, as one under a root seen live does; it gains no right.
+- **Two dead names leave the live lists (#828):** `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD` have been read by nothing since the Mattermost bot went in 0.118.0 (ADR-032). They join `config.UNREAD` and `CB_ENV_UNREAD`: their old names `MM_TEAM_ID` and `MM_BOT_TOKEN_FD` still refuse the start, now with "remove it" (nothing replaces them), and `MM_BOT_TOKEN_FD` is no longer an internal value read quietly: it refuses "since 0.125.0" (`config.REMOVED_SINCE`). The new names stay known, so no typo warning. Nothing else changes; the other `CB_MM_*` names follow in later issues.
 
 ### Added
 

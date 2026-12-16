@@ -135,7 +135,7 @@ PROTECTIVE = [("MM_RELEASE_SIGNERS", "CB_RELEASE_SIGNERS"), ("MM_TRUSTED_HUMANS"
               ("MM_NATS_CA_FILE", "CB_NATS_CA_FILE")]
 # New names nothing on a host reads (config.UNREAD): their old names' refusal says to remove
 # them, since setting the new name would do nothing.
-UNREAD = {"CB_RELEASE_SIGNERS", "CB_RELEASE_URL"}
+UNREAD = {"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD"}
 
 
 def _refused(old: str, new: str) -> str:
@@ -285,7 +285,8 @@ def test_record_signers_is_the_new_name_of_the_registrar_keys():
     assert config.NEW_NAME["MM_REGISTRAR_KEYS"] == "CB_RECORD_SIGNERS"
     # #815: the home list and the lobby had a grace release, from 0.118.0 to 0.121.x
     assert config.REMOVED_SINCE == {"MM_REGISTRAR_KEYS": "0.114.0",
-                                    "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0"}
+                                    "CB_MM_CHANNEL": "0.122.0", "CB_MM_PROJECT_CHANNEL": "0.122.0",
+                                    "MM_BOT_TOKEN_FD": "0.125.0"}
     assert config.GRACE == frozenset() and config.GRACE_UNTIL == "0.122.0"
 
 
