@@ -828,6 +828,9 @@ class NatsPort:
         # NATS, or any post from Mattermost), "" for a channel not over NATS; and per channel the
         # NATS senders of reactions on Mattermost posts, whose own bots' copies are the bridge's
         self._mm_where: OrderedDict[str, str] = OrderedDict()
+        # stream sequence -> the Mattermost root an agent's reply named but this session had not
+        # seen: the post stays top-level for waking and trust; `posts_after` hangs it back (RT-6.14)
+        self._mm_claims: OrderedDict[int, str] = OrderedDict()
         self._mm_reactors: dict[str, set[str]] = {}
         # RT-6.47: the bot ids a relayed DM named, so a bot-less session can show and answer it,
         # and the bot description the bridge stated, for the owner's rule
@@ -2811,6 +2814,7 @@ class NatsPort:
             if self._mm_seen_in(m.mm_root, ch) or self._own_sender(ev.sender):
                 root = m.mm_root
             else:
+                self._mm_claims[ev.stream_seq] = m.mm_root  # only a task read may use it (_rehung)
                 log.info("nats: the Mattermost root of post %d in ~%s was not seen there: a top-level post",
                          ev.stream_seq, ch)
         prefix = self._s.props_prefix
@@ -2849,6 +2853,7 @@ class NatsPort:
             old = min(mem)  # the lowest stream sequence goes, whatever the order of arrival
             gone = mem.pop(old)
             self._where.pop(old, None)
+            self._mm_claims.pop(old, None)
             self._reacts.pop(old, None)
             if gone.root_id:
                 kids = self._children.get(gone.root_id)
@@ -4431,7 +4436,27 @@ class NatsPort:
         mm = got if got is not None else await self._history_posts(
             name, since_ms=since_ms, per_page=None, pages=max(0, max_pages))
         mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
-        return self._merged(name, mm, lambda p: p.create_at >= since_ms)  # since, as Mattermost's
+        posts = self._merged(name, mm, lambda p: p.create_at >= since_ms)  # since, as Mattermost's
+        return self._rehung(posts, {p.id for p in mm})
+
+    def _rehung(self, posts: list[Post], mm_ids: set[str]) -> list[Post]:
+        """The work channel's read for tasks and the stall check (RT-6.14 step 3): an agent's
+        reply that named a Mattermost root this session had not seen live (`_on_post` kept it
+        top-level) goes back under that root when the bridge's history of this very channel
+        holds the root. Only this read does it: the post as an event, its waking and its trust
+        (`root_from_trusted_human`, a mandate) stay top-level, so a reply never inherits a
+        trusted human's root it did not earn."""
+        if not self._mm_claims or not mm_ids:
+            return posts
+        out = []
+        for p in posts:
+            got = parse_post_id(p.id)
+            root = self._mm_claims.get(got[1], "") if got and not p.root_id else ""
+            if root in mm_ids:
+                raw = {**p.raw, "root_id": root}
+                p = dataclasses.replace(p, root_id=root, raw=MappingProxyType(raw))
+            out.append(p)
+        return out
 
     async def reactions(self, post_id: str) -> list[Reaction]:
         got = parse_post_id(post_id)

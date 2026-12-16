@@ -24,7 +24,7 @@ from console_server import auth, homes, join, served
 from console_server.app import Console
 from console_server.nats_read import PersonReader
 from test_http import get
-from test_person import SETTINGS, Dialer, logged_in
+from test_person import SETTINGS, Dialer, logged_in, record, until
 
 SITE = "http://127.0.0.1:8747"
 HTTPS = dataclasses.replace(SETTINGS, public_url="https://console.example/bus",
@@ -41,8 +41,10 @@ PAT = auth.Operator(username="pat", display="Pat", groups=("staff",), sub="sub-p
 
 
 async def person_login(c: Console, who: auth.Operator = PAT,
-                       first: str | None = None) -> str:
-    """A login of a person outside the operators group; returns the session cookie."""
+                       first: str | None = None, dialer: Dialer | None = None) -> str:
+    """A login of a person outside the operators group; returns the session cookie. Its
+    member's reader (ADR-035) connects through `dialer` (a fresh one by default)."""
+    dialer = dialer or Dialer()
     async def fake_exchange(*a: Any, **k: Any) -> auth.Tokens:
         return auth.Tokens(first or access(), "pat-refresh")
 
@@ -52,15 +54,17 @@ async def person_login(c: Console, who: auth.Operator = PAT,
     state = parse_qs(urlsplit(headers["location"]).query)["state"][0]  # type: ignore[arg-type]
     flow = next(v for v in headers["__set-cookie__"]  # type: ignore[attr-defined]
                 if v.startswith("choirbus_flow_")).split(";")[0]
-    dialed: list[Any] = []
     with mock.patch.object(auth, "exchange", fake_exchange), \
             mock.patch.object(auth, "verify", fake_verify), \
-            mock.patch.object(PersonReader, "dial", lambda self, *a: dialed.append(a)):
+            mock.patch.object(PersonReader, "dial", lambda self, *a: dialer(self, *a)):
         status, headers, _b = await get(c, f"/callback?code=x&state={state}", cookie=flow)
-    assert status == 303
-    assert dialed == []                 # no NATS reader is even tried
-    return next(v for v in headers["__set-cookie__"]  # type: ignore[attr-defined]
-                if v.startswith("choirbus_session=")).split(";")[0]
+        assert status == 303
+        cookie = next(v for v in headers["__set-cookie__"]  # type: ignore[attr-defined]
+                      if v.startswith("choirbus_session=")).split(";")[0]
+        view = c.sessions.view(cookie.split("=", 1)[1])
+        if view.reader is not None:
+            await until(lambda: view.reader.connects >= 1 or view.reader.state != "connecting")
+    return cookie
 
 
 async def started(settings: Any) -> Console:
@@ -111,23 +115,42 @@ async def post(c: Console, path: str, body: Any, cookie: str = "",
 
 # --- the login: everyone in, the operators group for today's views ------------------------
 
-async def test_a_person_outside_the_group_logs_in_without_a_reader(console: Console) -> None:
-    cookie = await person_login(console)
+async def test_a_person_outside_the_group_logs_in_with_a_members_reader(console: Console) -> None:
+    """ADR-035 points 1 and 5: a member's session reads with a reader of her own, which names
+    the kind person-read at the connect and subscribes to no stats; it opens the fleet, asks,
+    prompts, notices with their "Seen", goals and groups, and nothing else of today's views."""
+    dialer = Dialer()
+    cookie = await person_login(console, dialer=dialer)
     view = console.sessions.views()[0]
-    assert view.reader is None and view.keys is not None
+    reader = view.reader
+    assert reader is not None and reader.member and view.keys is not None
+    assert reader.connect_name == "person-read" and view.fleet.presence_only
+    assert view.sender is not None       # the send-only credential's key stays, one connection a send
+    conn = dialer.conns[0]
+    assert reader.deliver_stats not in conn.subs
+    assert set(conn.subs) == {reader.deliver_presence, reader.deliver_goals, reader.deliver_askcards,
+                              reader.deliver_prompts, reader.deliver_notices}
+    await conn.subs[reader.deliver_presence](record(reader, 1))
     status, _h, body = await get(console, "/v1/me", cookie=cookie)
     me = json.loads(body)
     assert status == 200 and me["operator"] is False and me["username"] == "pat"
+    assert me["member_view"] is True
     assert me["homes"] is False        # no CB_CONSOLE_DIRECTORY_API in these settings
-    # today's views and every read or write of the bus stay the operators'
-    for path in ("/v1/fleet", "/v1/asks", "/v1/notices", "/v1/stats", "/v1/agent-stats",
-                 "/v1/groups", "/v1/goals", "/v1/graph", "/metrics", "/v1/threads/x"):
+    for path in ("/v1/asks", "/v1/prompts", "/v1/notices", "/v1/groups?by=none&scope=everyone",
+                 "/v1/goals"):
+        status, _h, _b = await get(console, path, cookie=cookie)
+        assert status == 200, path
+    # the stats, the graph, the metrics, the threads stay the operators'
+    for path in ("/v1/stats", "/v1/agent-stats", "/v1/graph", "/metrics", "/v1/threads/x"):
         status, _h, body = await get(console, path, cookie=cookie)
         assert status == 403, path
         assert json.loads(body) == {"error": "the operators group's view"}, path
-    for path in ("/v1/asks/answer", "/v1/notices/confirm?id=x"):
-        status, _doc = await post(console, path, {}, cookie)
-        assert status == 403, path
+    # the answer stays the operators'; the "Seen" is hers (an unknown key: 404, nothing sent)
+    status, doc = await post(console, "/v1/asks/answer", {}, cookie)
+    assert status == 403 and "not_operator" in json.dumps(doc)
+    status, _doc = await post(console, "/v1/notices/confirm?id=" + "k" * 16, {}, cookie)
+    assert status in (400, 404)
+    assert conn.published == []
     # the logout drops the session's tokens
     await get(console, "/logout", cookie=cookie, method="POST", origin=SITE)
     assert view.keys is None
@@ -612,3 +635,32 @@ async def test_an_older_login_service_has_no_keys_route(secure: Console) -> None
         lambda request: httpx.Response(404, text="404 page not found\n")))
     status, _h, body = await get(secure, "/v1/keys", cookie=cookie)
     assert status == 404 and json.loads(body) == {"error": "not found"}
+
+
+async def test_a_person_outside_the_group_without_nats_reads_nothing() -> None:
+    """ADR-035 point 5: the fleet stream opens to a member's session through its reader alone;
+    a person outside the group without one (no NATS set) gets 403, as before."""
+    c = await started(dataclasses.replace(SETTINGS, nats_url=""))
+    try:
+        cookie = await person_login(c)
+        assert c.sessions.views()[0].reader is None
+        for path in ("/v1/fleet", "/v1/asks", "/v1/groups", "/v1/goals", "/v1/notices", "/v1/prompts"):
+            status, _h, body = await get(c, path, cookie=cookie)
+            assert status == 403, path
+    finally:
+        await c.stop()
+
+
+async def test_a_members_groups_carry_no_stats_rows(console: Console) -> None:
+    """A member's reader subscribes to no STATS delivery: her groups answer, without stats, and
+    the per-agent stats stay the operators'."""
+    dialer = Dialer()
+    cookie = await person_login(console, dialer=dialer)
+    view = console.sessions.views()[0]
+    await dialer.conns[0].subs[view.reader.deliver_presence](record(view.reader, 1))
+    assert not any(subject.endswith(".stats") for subject in dialer.conns[0].subs)
+    assert view.agent_stats() == []
+    status, _h, body = await get(console, "/v1/groups?by=none&scope=everyone", cookie=cookie)
+    assert status == 200 and json.loads(body)
+    status, _h, _b = await get(console, "/v1/agent-stats", cookie=cookie)
+    assert status == 403

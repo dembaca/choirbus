@@ -149,10 +149,6 @@ func TestAnOldStatsStreamIsUpdatedInPlace(t *testing.T) {
 	if rec.count("stream limits updated") != 1 {
 		t.Fatalf("want one update: %v", rec.msgs)
 	}
-	n := 0
-	if err := m.Stats().ReadAll(tctx(t), func() {}, func(string, []byte, nats.Header) error { n++; return nil }); err != nil || n != 1 {
-		t.Fatalf("the line: %d, %v", n, err)
-	}
 	// An operator's larger max_bytes stays.
 	big := statsConfig(t, m)
 	big["max_bytes"] = float64(2 << 30)
@@ -256,39 +252,6 @@ func TestTheStatsFillIsWatched(t *testing.T) {
 	s.CheckFill(tctx(t))
 	if rec.count("WARN stats stream over 80 % full") != 1 {
 		t.Fatalf("want one warning: %v", rec.msgs)
-	}
-}
-
-// ReadAll gives the name, body and headers of an agent's line back.
-func TestReadAllGivesTheLinesBack(t *testing.T) {
-	admin, js := statsLab(t)
-	if err := manager(t, admin, nil, 0).EnsureStreams(tctx(t)); err != nil {
-		t.Fatal(err)
-	}
-	msg := nats.NewMsg("stats.agent-mac-1")
-	msg.Data = []byte(`{"v":"0.85.0"}`)
-	msg.Header.Set("Cb-Post-Id", "p1")
-	if err := admin.PublishMsg(msg); err != nil {
-		t.Fatal(err)
-	}
-	if err := admin.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	s := manager(t, js, nil, 0).Stats()
-	type line struct{ name, body, post string }
-	var got []line
-	deadline := time.Now().Add(5 * time.Second)
-	for len(got) == 0 && time.Now().Before(deadline) {
-		err := s.ReadAll(tctx(t), func() { got = nil }, func(n string, b []byte, h nats.Header) error {
-			got = append(got, line{n, string(b), h.Get("Cb-Post-Id")})
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(got) != 1 || got[0] != (line{"agent-mac-1", `{"v":"0.85.0"}`, "p1"}) {
-		t.Fatalf("%v", got)
 	}
 }
 

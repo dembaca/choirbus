@@ -608,7 +608,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	who = append(who, "sub", id.Subject, "jti", id.ID)
 	if err := s.personAllowed(id); err != nil {
-		return s.otherThanOperator(ctx, req, id, now, who, h.dir, err)
+		return s.otherThanOperator(ctx, req, key, id, now, who, h.dir, err)
 	}
 	anchor, tok, err := s.enrolPerson(ctx, h.dir, id)
 	if err != nil {
@@ -712,11 +712,17 @@ func (s *Service) writePersonRecords(ctx context.Context, id token.Identity, per
 }
 
 // otherThanOperator is the answer for a login personAllowed refused: a login outside the
-// operators' group may still get the send-only credential; every other refusal stands.
-func (s *Service) otherThanOperator(ctx context.Context, req *jwt.AuthorizationRequestClaims, id token.Identity,
-	now time.Time, who []any, dir Persons, refused error) (string, []any, error) {
+// operators' group may still get the member's reader, when its connect request names the kind
+// MemberReadKind, or else the send-only credential; every other refusal stands. Both are the
+// member's own rights, so the kind the console's server names only chooses between them (ADR-035
+// point 1); an older console names none and gets the send-only credential as before.
+func (s *Service) otherThanOperator(ctx context.Context, req *jwt.AuthorizationRequestClaims, key string,
+	id token.Identity, now time.Time, who []any, dir Persons, refused error) (string, []any, error) {
 	if !errors.Is(refused, ErrNotOperator) {
 		return "", who, refused
+	}
+	if req.ConnectOptions.Name == MemberReadKind {
+		return s.authorizeMember(ctx, req, key, id, now, who, dir)
 	}
 	return s.authorizeSender(ctx, req, id, now, who, dir)
 }
@@ -798,6 +804,137 @@ var errSenderRefused = errors.New("charged to the person, not the source")
 // errNoSendRight is what a verified login without the send-only right is refused with: ErrNotOperator
 // as before (the log says so).
 var errNoSendRight error = chargedToPerson{ErrNotOperator}
+
+// MemberReadKind is the kind a console login names (the connect option `name`, set by the
+// console's server) to get the member's reader instead of the send-only credential (ADR-035
+// point 1).
+const MemberReadKind = "person-read"
+
+// PersonSphere reads a member's sphere (directory.Persons.Sphere, ADR-035 point 2). A Persons that
+// offers no such method gives no member a reader.
+type PersonSphere interface {
+	Sphere(ctx context.Context, sub string) (directory.Sphere, error)
+}
+
+// MemberConsumers makes a member's presence and notices consumers (consumers.Manager.EnsureMember,
+// ADR-035 point 3). A Consumers that offers no such method gives no member a reader.
+type MemberConsumers interface {
+	EnsureMember(ctx context.Context, person string, id consumers.Identity, login string, sp consumers.MemberSphere, maxLogins int) error
+}
+
+// authorizeMember is the member's reader (ADR-035): a member of the bus (CB_AUTH_MEMBER_GROUP) who
+// is no operator reads, through consumers the login service makes for this login, their own
+// sphere: the homes they own or belong to, their own agents and the agents of those homes, the ask
+// cards and goal records of those homes, and their own prompts and theft notices; never STATS. It publishes only the "Seen" on its own
+// theft notices (notice.confirm.<anchor>.<login>): no answer, remark or trust subject. 15 minutes,
+// as an operator's credential, and the login's own record as an operator's (AnswerUntil 0). key is
+// the login's public key as hostKey verified it. Every refusal after the verified token is the
+// person's to bear, never the console gateway's address's (chargedToPerson): a bucket of the
+// person's own (s.readers, ErrTooManyReads) counts every attempt first, as on the send-only path,
+// so one member cannot spend the gateway's bucket on the directory and JetStream work of an issue.
+func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationRequestClaims, key string,
+	id token.Identity, now time.Time, who []any, dir Persons) (string, []any, error) {
+	who = append(who, "kind", MemberReadKind)
+	if ok, logIt := s.readers.admit(id.Subject, now); !ok {
+		if logIt {
+			s.log.Info("auth callout", "event", "refused", "reason", "member's readers per person", "sub", id.Subject)
+		}
+		return "", append(who, "limit", "member's readers per person"), chargedToPerson{ErrTooManyReads}
+	}
+	if !token.InGroup(id.Groups, s.cfg.MemberGroup) {
+		return "", who, chargedToPerson{ErrNotMember}
+	}
+	sd, ok := dir.(PersonSphere)
+	mc, mok := s.consumerHook().(MemberConsumers)
+	if !ok || !mok {
+		return "", who, chargedToPerson{ErrPersonPath}
+	}
+	anchor, tok, err := s.enrolPerson(ctx, dir, id)
+	if err != nil {
+		return "", append(who, "anchor", anchor), chargedToPerson{err}
+	}
+	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
+	sp, err := sd.Sphere(ctx, id.Subject)
+	if err != nil {
+		return "", who, chargedToPerson{fmt.Errorf("%w: sphere: %v", token.ErrDirectory, err)}
+	}
+	who = append(who, "path", "person-member", "person", person, "login", login, "homes", sp.Homes,
+		"agents", len(sp.Agents), "cut", sp.Cut)
+	uc := jwt.NewUserClaims(req.UserNkey)
+	uc.Name = person
+	uc.Audience = s.cfg.Account
+	uc.IssuedAt = now.Unix()
+	uc.Expires = now.Add(Lifetime).Unix()
+	uc.Permissions = memberPermissions(tok, login)
+	uc.Limits.Subs = maxPersonSubs
+	uc.Limits.Payload = MaxPersonPayload
+	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
+	uc.Tags.Add("person-member")
+	if err := s.memberConsumers(ctx, mc, uc, person, consumers.Identity{Anchor: anchor, Sub: id.Subject}, login, sp); err != nil {
+		return "", who, chargedToPerson{err}
+	}
+	vr := jwt.CreateValidationResults()
+	uc.Validate(vr)
+	if errs := vr.Errors(); len(errs) > 0 {
+		return "", who, chargedToPerson{fmt.Errorf("user JWT invalid: %w", errs[0])}
+	}
+	userJWT, err := uc.Encode(s.issuer)
+	if err != nil {
+		return "", who, chargedToPerson{err}
+	}
+	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, 0); err != nil {
+		return "", who, chargedToPerson{err}
+	}
+	return userJWT, who, nil
+}
+
+// memberConsumers makes the member's consumers (ADR-035 point 3) and denies the credential each
+// deliver subject this login did not make or check: stats always, goals, askcards and prompts as
+// personConsumers does. Goal records and ask cards come from the sphere's homes, the homes the
+// person owns or belongs to.
+func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *jwt.UserClaims, person string,
+	id consumers.Identity, login string, sp directory.Sphere) error {
+	agents := make([]consumers.MemberAgent, 0, len(sp.Agents))
+	for _, a := range sp.Agents {
+		agents = append(agents, consumers.MemberAgent{Name: a.Name, Owner: a.Owner})
+	}
+	if err := mc.EnsureMember(ctx, person, id, login, consumers.MemberSphere{Homes: sp.Homes, Agents: agents},
+		s.cfg.Console.MaxLogins); err != nil {
+		return fmt.Errorf("consumers could not be made: %w", err)
+	}
+	c := s.consumerHook()
+	goals, err := personGoals(ctx, c, person, id, login, sp.Homes)
+	if err != nil {
+		return fmt.Errorf("consumers could not be made: %w", err)
+	}
+	cards, err := personAskCards(ctx, c, person, id, login, sp.Homes)
+	if err != nil {
+		return fmt.Errorf("consumers could not be made: %w", err)
+	}
+	prompts, err := personPrompts(ctx, c, person, id, login)
+	if err != nil {
+		return fmt.Errorf("consumers could not be made: %w", err)
+	}
+	uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "stats"))
+	for _, d := range []struct {
+		what string
+		made bool
+	}{{"prompts", prompts}, {"goals", goals}, {"askcards", cards}} {
+		if !d.made {
+			uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, d.what))
+		}
+	}
+	return nil
+}
+
+// memberPermissions: publish only the login's own confirmation subject (RT-6.34); subscribe only on
+// the login's deliver subjects (the denies come with memberConsumers).
+func memberPermissions(tok, login string) jwt.Permissions {
+	var p jwt.Permissions
+	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
+	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
+	return p
+}
 
 // senderPermissions: publish exactly the person's own trust subjects, subscribe to nothing.
 func senderPermissions(tr trustRight, tok string) jwt.Permissions {
