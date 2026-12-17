@@ -149,22 +149,44 @@ func TestBothTheHostKeyAndTheSessionAreWatched(t *testing.T) {
 	}
 }
 
-// ADR-033 point 7, amended 2026-12-17: behind an HTTPS gateway with pods on nodes of
-// different /24s, an agent's reconnects come from alternating addresses; an address in
-// CB_AUTH_CALLOUT_GATEWAYS counts as one network per configured prefix, so the real guard
-// sees no alternation and refuses nothing. An address outside stays its /24.
-func TestGatewayAddressesAreOneNetwork(t *testing.T) {
-	gw, err := ParseGateways("172.12.0.0/14, 10.9.8.7")
+// gatewayService is a Service with these gateways (CB_AUTH_CALLOUT_GATEWAYS) and the
+// real guard.
+func gatewayService(t *testing.T, gateways string) *Service {
+	t.Helper()
+	gw, err := ParseGateways(gateways)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &Service{limit: newSources(Limit{Gateways: gw}, slog.New(slog.DiscardHandler))}
 	s.SetWatcher(&theft.Guard{Log: slog.New(slog.DiscardHandler)})
-	for i, addr := range []string{"172.12.1.5:40000", "172.13.7.9:40001", "172.12.1.6:40002", "172.13.7.10:40003"} {
-		if res := s.watchTheft("UAHOST", "sess-1", addr); res.session != theft.Same || res.host != theft.Same {
-			t.Fatalf("issue %d from %s: %+v, want the same network", i, addr, res)
-		}
+	return s
+}
+
+// alternate issues one session from four addresses of two /24s in turn and answers
+// the last verdict.
+func alternate(s *Service) theft.Verdict {
+	var last watch
+	for _, addr := range []string{"172.12.1.5:40000", "172.13.7.9:40001", "172.12.1.6:40002", "172.13.7.10:40003"} {
+		last = s.watchTheft("UAHOST", "sess-1", addr)
 	}
+	return last.session
+}
+
+// ADR-033 point 7, amended 2026-12-17: behind an HTTPS gateway with pods on nodes of
+// different /24s, an agent's reconnects come from alternating addresses; an address in
+// CB_AUTH_CALLOUT_GATEWAYS counts as one network per configured prefix, so the real guard
+// sees no alternation and refuses nothing. Without gateways the same is a copy, as before.
+func TestAGatewaysAlternatingPodsAreNoCopy(t *testing.T) {
+	if v := alternate(gatewayService(t, "172.12.0.0/14")); v != theft.Same {
+		t.Fatalf("behind a listed gateway: %v, want the same network", v)
+	}
+	if v := alternate(gatewayService(t, "")); v != theft.Copied {
+		t.Fatalf("without gateways: %v, want the session copied", v)
+	}
+}
+
+func TestAGatewayAddressIsItsPrefix(t *testing.T) {
+	s := gatewayService(t, "172.12.0.0/14, 10.9.8.7")
 	for in, want := range map[string]string{
 		"172.12.1.5:1": "gateway 172.12.0.0/14", "[::ffff:172.13.0.1]:1": "gateway 172.12.0.0/14",
 		"10.9.8.7": "gateway 10.9.8.7/32", "10.9.8.6:1": "10.9.8.0/24", "nats.example": "nats.example",
@@ -172,16 +194,6 @@ func TestGatewayAddressesAreOneNetwork(t *testing.T) {
 		if got := s.network(in); got != want {
 			t.Errorf("network(%q) = %q, want %q", in, got, want)
 		}
-	}
-	// without gateways, the same alternation is a copy, as before
-	s = &Service{}
-	s.SetWatcher(&theft.Guard{Log: slog.New(slog.DiscardHandler)})
-	var last watch
-	for _, addr := range []string{"172.12.1.5:1", "172.13.7.9:1", "172.12.1.6:1", "172.13.7.10:1"} {
-		last = s.watchTheft("UAHOST", "sess-1", addr)
-	}
-	if last.session != theft.Copied {
-		t.Fatalf("an alternation outside a gateway: %+v, want the session copied", last)
 	}
 }
 

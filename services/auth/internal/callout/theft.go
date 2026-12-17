@@ -279,28 +279,16 @@ func (s *Service) releaseNotice(key string, at time.Time) {
 // reconnects would alternate between them and its session be refused as copied, while
 // the guard learns nothing there anyway (ADR-033 point 7, amended 2026-12-17).
 func (s *Service) network(addr string) string {
-	if a, ok := hostAddr(addr); ok && s.limit != nil {
-		for _, p := range s.limit.cfg.Gateways {
-			if p.Contains(a) {
-				return "gateway " + p.String()
-			}
-		}
-	}
-	return source(addr)
-}
-
-// hostAddr is the IP address in a client host as NATS hands it (with or without a
-// port, IPv6 in brackets); false for anything else.
-func hostAddr(host string) (netip.Addr, bool) {
-	host = strings.TrimSpace(host)
+	host := strings.TrimSpace(addr)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	a, err := netip.ParseAddr(strings.Trim(host, "[]"))
-	if err != nil {
-		return netip.Addr{}, false
+	if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil && s.limit != nil {
+		if p, ok := s.limit.gatewayPrefix(a.Unmap().WithZone("")); ok {
+			return "gateway " + p.String()
+		}
 	}
-	return a.Unmap().WithZone(""), true
+	return source(addr)
 }
 
 func source(host string) string {
