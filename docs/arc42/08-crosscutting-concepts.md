@@ -196,7 +196,10 @@ Fixed names, no setting: `deliver`, `notice.confirm`, `bridge.members.mattermost
 stream `streams.go` defines is made by the login service alone, with `no_ack`, retention by limits,
 the oldest discarded, `deny_delete` and `deny_purge`, every `allow_*` off, on
 file except `PROMPTS` (memory); it refuses to run against one that differs
-(`streams.go`, ADR-014). The bridge's two buckets have their own configuration
+(`streams.go`, ADR-014). `GOALS`, `ASKCARDS`, `TRUST`, `KEYS` and `PROMPTS`, which the logins go on
+without, are made again when gone (a NATS restart drops `PROMPTS`, an operator may delete any): the next
+consumer that finds its stream missing makes it, then itself (#1180); a missing core stream stays a
+login's error. The bridge's two buckets have their own configuration
 (`bridge_bucket.json`, `bridge_seen_bucket.json`): roll-up headers allowed, and
 `KV_BUS_BRIDGE` discards new messages when full.
 

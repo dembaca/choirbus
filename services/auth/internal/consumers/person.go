@@ -488,6 +488,10 @@ func (m *Manager) ensureNotices(ctx context.Context, person, anchor, login strin
 // ensurePersonConsumer keeps an existing consumer that is the same, else
 // makes it (anew).
 func (m *Manager) ensurePersonConsumer(ctx context.Context, stream string, want *nats.ConsumerConfig, person string) error {
+	return m.remade(ctx, stream, func(ctx context.Context) error { return m.ensurePersonConsumerOnce(ctx, stream, want, person) })
+}
+
+func (m *Manager) ensurePersonConsumerOnce(ctx context.Context, stream string, want *nats.ConsumerConfig, person string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
