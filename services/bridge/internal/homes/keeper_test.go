@@ -46,7 +46,6 @@ type fakes struct {
 
 	adminOpen  bool  // the type the admin token reads: open to the team
 	adminOpErr error // the admin token's read of the type fails
-	typeReads  int   // the admin token's reads of a channel's type
 }
 
 func newFakes() *fakes {
@@ -65,12 +64,6 @@ func (f *fakes) own(anchor, uid string) {
 
 func (f *fakes) ev(format string, a ...any) {
 	f.events = append(f.events, fmt.Sprintf(format, a...))
-}
-
-// before: event a happened, and before event b.
-func (f *fakes) before(a, b string) bool {
-	i := f.index(a)
-	return i >= 0 && i < f.index(b)
 }
 
 var errRead = errors.New("500")
@@ -114,7 +107,6 @@ func (a fAdmin) AddMember(_ context.Context, ch, user string) error {
 func (a fAdmin) ChannelOpen(_ context.Context, ch string) (bool, error) {
 	a.f.mu.Lock()
 	defer a.f.mu.Unlock()
-	a.f.typeReads++
 	a.f.ev("type %s", ch)
 	return a.f.adminOpen, a.f.adminOpErr
 }
@@ -978,8 +970,14 @@ func TestKeeperReadsANewPrivateChannelsTypeWithTheAdminToken(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("added and reported %v, events %v", got, f.events)
 	}
-	if f.typeReads != 1 || !f.before("type "+f.createdID, "add botid") {
-		t.Fatalf("the type is not read with the admin token before the bot joins: %v", f.events)
+	var order []string // the admin token's type reads and the bot's join, in order
+	for _, e := range f.events {
+		if strings.HasPrefix(e, "type ") || e == "add botid" {
+			order = append(order, e)
+		}
+	}
+	if !reflect.DeepEqual(order, []string{"type " + f.createdID, "add botid"}) {
+		t.Fatalf("the type is not read once with the admin token before the bot joins: %v", f.events)
 	}
 }
 
