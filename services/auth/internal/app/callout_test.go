@@ -400,6 +400,25 @@ func TestTheNATSCAFileSetting(t *testing.T) {
 	}
 }
 
+// CB_AUTH_NATS_TLS_NAME: read when set, empty by default (each URL's own
+// host), and refused beside a URL that is not tls://, where no certificate
+// is checked.
+func TestTheNATSTLSNameSetting(t *testing.T) {
+	s, _, err := LoadSettings(env(nil))
+	if err != nil || s.NATSTLSName != "" {
+		t.Fatalf("default: %q %v", s.NATSTLSName, err)
+	}
+	s, _, err = LoadSettings(env(map[string]string{"CB_AUTH_NATS_TLS_NAME": "nats.example.org"}))
+	if err != nil || s.NATSTLSName != "nats.example.org" {
+		t.Fatalf("set: %q %v", s.NATSTLSName, err)
+	}
+	_, _, err = LoadSettings(env(map[string]string{"CB_AUTH_NATS_TLS_NAME": "nats.example.org",
+		"CB_AUTH_NATS_URL": "nats://127.0.0.1:4222"}))
+	if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "CB_AUTH_NATS_TLS_NAME") {
+		t.Fatalf("beside nats://: %v", err)
+	}
+}
+
 // The old AUTH_ names no longer configure the callout since 0.106.0: alone,
 // each one refuses, naming both; two names of one setting that differ refuse
 // (docs/env-names.md, "After the fallbacks go").

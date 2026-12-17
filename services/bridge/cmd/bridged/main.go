@@ -436,25 +436,40 @@ func connect(cfg config.Config) (*nats.Conn, error) {
 		return nil, fmt.Errorf("CB_BRIDGE_NATS_SEED_FILE: %w", err)
 	}
 	opts = append(opts, seed)
+	if cfg.NATSTLSName != "" && !tlsFirst(cfg.NATSURL) {
+		return nil, fmt.Errorf("CB_BRIDGE_NATS_TLS_NAME needs a tls:// CB_BRIDGE_NATS_URL")
+	}
 	if tlsFirst(cfg.NATSURL) {
-		// Over tls:// the handshake comes first, as the login service and the
-		// hosts do (RT-6.36): the lab server needs handshake_first in its tls
-		// block, and a CA file is only needed when the system does not know it.
-		tcfg := &tls.Config{MinVersion: tls.VersionTLS12}
-		if cfg.CAFile != "" {
-			pool := x509.NewCertPool()
-			pem, err := os.ReadFile(cfg.CAFile)
-			if err != nil {
-				return nil, fmt.Errorf("CB_BRIDGE_CA_FILE: %w", err)
-			}
-			if !pool.AppendCertsFromPEM(pem) {
-				return nil, fmt.Errorf("CB_BRIDGE_CA_FILE %s holds no certificate", cfg.CAFile)
-			}
-			tcfg.RootCAs = pool
+		tcfg, err := tlsConfig(cfg)
+		if err != nil {
+			return nil, err
 		}
 		opts = append(opts, nats.Secure(tcfg), nats.TLSHandshakeFirst())
 	}
 	return nats.Connect(cfg.NATSURL, opts...)
+}
+
+// tlsConfig: over tls:// the handshake comes first, as the login service and
+// the hosts do (RT-6.36): the lab server needs handshake_first in its tls
+// block, and a CA file is only needed when the system does not know it. With
+// CB_BRIDGE_NATS_TLS_NAME the server's certificate is checked against that
+// name, not the URL's host, which then may be the cluster's internal address
+// of a server whose certificate names only its public one.
+func tlsConfig(cfg config.Config) (*tls.Config, error) {
+	tcfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: cfg.NATSTLSName}
+	if cfg.CAFile == "" {
+		return tcfg, nil
+	}
+	pool := x509.NewCertPool()
+	pem, err := os.ReadFile(cfg.CAFile)
+	if err != nil {
+		return nil, fmt.Errorf("CB_BRIDGE_CA_FILE: %w", err)
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("CB_BRIDGE_CA_FILE %s holds no certificate", cfg.CAFile)
+	}
+	tcfg.RootCAs = pool
+	return tcfg, nil
 }
 
 // tlsFirst is true when every URL of the list is tls:// (one pool, one scheme).

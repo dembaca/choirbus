@@ -60,7 +60,7 @@ rules instead:
   console (HTTPS) and NATS (TLS) are reachable; the login service's admin API only from
   the VPN. The reverse proxy on 443 also reaches the bridge's main listener for the
   `/register/v1/` paths (see the endpoints below): the policy allows proxy to bridge main
-  listener (the command listener is gone since 0.115.0, ADR-029). Inside, the login service, the bridge and the console reach NATS, the bridge
+  listener (the command listener is gone since 0.115.0, ADR-029). Inside, the login service, the bridge and the console reach NATS (by the in-cluster Service; where its certificate names only the public host name, each checks it against that name, `CB_*_NATS_TLS_NAME`, from 0.127.0), the bridge
   reaches Mattermost, and the login service and the console reach Keycloak.
 
 **Endpoints** (the owner's decision on the endpoints, #355): one host name for both, the

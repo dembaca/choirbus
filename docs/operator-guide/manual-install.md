@@ -90,6 +90,7 @@ The image `ghcr.io/dembaca/choirbus-auth`. The full table with defaults is in
 | `CB_AUTH_LISTEN_ADDR` | the health listener, `:8080` by default |
 | `CB_AUTH_NATS_URL`, `CB_AUTH_JS_URL` | `tls://nats.example.test:4222`; the second defaults to the first |
 | `CB_AUTH_NATS_CA_FILE` | your CA, if the server's certificate needs one |
+| `CB_AUTH_NATS_TLS_NAME` | the name to check the server's certificate against, where the URL's host is not on it (an in-cluster address) |
 | `CB_AUTH_NATS_SEED_FILE`, `CB_AUTH_ISSUER_SEED_FILE`, `CB_AUTH_XKEY_SEED_FILE`, `CB_AUTH_JS_SEED_FILE` | the four seeds |
 | `CB_AUTH_ACCOUNT` | the tenant account, `BUS` |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | the realm, its keys and the bus's client |
@@ -175,7 +176,7 @@ The image `ghcr.io/dembaca/choirbus-console`
 | `CB_CONSOLE_PUBLIC_URL` | `https://console.example.test`, required |
 | `CB_CONSOLE_ISSUER`, `CB_CONSOLE_CLIENT_ID` | the realm and the console's client |
 | `CB_CONSOLE_OPERATOR_GROUP` | the operators' group, required, the same as `CB_AUTH_OPERATOR_GROUP` |
-| `CB_CONSOLE_NATS_URL`, `CB_CONSOLE_NATS_CA_FILE` | NATS and your CA |
+| `CB_CONSOLE_NATS_URL`, `CB_CONSOLE_NATS_CA_FILE`, `CB_CONSOLE_NATS_TLS_NAME` | NATS, your CA, and the name to check its certificate against where the URL's host is not on it |
 | `CB_CONSOLE_DIRECTORY_API`, `CB_CONSOLE_DIRECTORY_CA_FILE` | the login service's admin API and its CA; unset, the Manage page is off |
 | `CB_CONSOLE_SERVE_*` | what it serves to a person's host ([served settings](../operator-guide.md#served-settings-and-the-fingerprint-hand-out)) |
 | `CB_CONSOLE_PIN_*`, `CB_CONSOLE_RELEASE_SIGNERS_FILE` | [the version pin](../operator-guide.md#the-version-pin-and-its-signature-check) |
@@ -184,7 +185,7 @@ The image `ghcr.io/dembaca/choirbus-console`
 The console has no static NATS user: a leftover `CB_CONSOLE_NATS_SEED_FILE` refuses its start.
 The unattended metrics page is extra: the metrics user, `CB_CONSOLE_METRICS_LISTEN_ADDR`,
 `CB_CONSOLE_METRICS_NKEY_SEED_FILE` and `CB_CONSOLE_METRICS_TOKEN_FILE`
-([env-names](../env-names.md#the-console-43)).
+([env-names](../env-names.md#the-console-44)).
 
 ## A host without a console
 

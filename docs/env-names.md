@@ -25,18 +25,18 @@ The renames, in 0.103.0:
 
 - the login service and `authd` ([#175](https://github.com/dembaca/choirbus/pull/175)),
   in `services/auth`, package `internal/envname`; the names of
-  [their table](#the-login-service-and-authd-65);
+  [their table](#the-login-service-and-authd-66);
 - the MCP server (`mcp/src/choirbus/config.py`), the hooks,
   the shell scripts (`cli/choirbus-lib.sh`), the host installer and the `Needs:`
   grammar ([#180](https://github.com/dembaca/choirbus/pull/180));
 - the central bridge ([#176](https://github.com/dembaca/choirbus/pull/176)),
   in `services/bridge`, `internal/config/env.go`; the names of
-  [its table](#the-bridge-38);
+  [its table](#the-bridge-39);
 - the OpenCode and pi plugins ([#181](https://github.com/dembaca/choirbus/pull/181)),
   `envFirst`/`fileFirst` in both files;
 - the console ([#188](https://github.com/dembaca/choirbus/pull/188)),
   `console/server/src/console_server/config.py`; the names of
-  [its table](#the-console-43).
+  [its table](#the-console-44).
 
 The removal, in 0.106.0, by component (what each one shows:
 [After the fallbacks go](#after-the-fallbacks-go-refuse-never-ignore)):
@@ -441,7 +441,7 @@ each component's pull request renames its own reads.
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `cli/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
 | `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `compose.py`, `release.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
-| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-38), #597) |
+| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-39), #597) |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |
 | `MM_HEARTBEAT_SEC` | `CB_HEARTBEAT_SEC` | no | `lease.py` | |
 | `CB_IDLE_ASK_SEC` | `CB_IDLE_ASK_SEC` | no | `ownpost.py`; `hooks/hooks.json` | new with 0.119.0 (#869): no old spelling; at most one IDLE request per session in this many seconds, default 1800, `0` = at every turn end with news |
@@ -585,14 +585,14 @@ name with `MM_` for `CB_`):
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
   (the registrar's release record).
 
-### The login service and authd (65)
+### The login service and authd (66)
 
 All in `services/auth/`. Its binary `authd` runs the service; its directory
 commands read the two `AUTHD_` names and two of the service's names (noted).
 Besides the files a row lists, every name here appears in the service's
 rename table `internal/envname/envname.go`, which maps each new name to its
 old one; `CB_AUTH_LDAP_ID_CLAIM` (#266), the three `CB_AUTH_CALLOUT_` names
-(#652) the four `CB_AUTH_HOMES_` names and the two `CB_AUTH_REALM_` names (ADR-023) are new since the rename and give their own name as the old one, as the bridge's `CB_BRIDGE_MM_BOT_KEEP` does. One row
+(#652) the four `CB_AUTH_HOMES_` names, the two `CB_AUTH_REALM_` names (ADR-023) and `CB_AUTH_NATS_TLS_NAME` (0.127.0) are new since the rename and give their own name as the old one, as the bridge's `CB_BRIDGE_MM_BOT_KEEP` does. One row
 is not the service's own: `CB_MM_STATS_CHANNEL` is the MCP
 server's setting, listed with it above, which the login service no longer reads
 (its STATS import is gone, 0.118.0; the name stays known, so a set value is ignored).
@@ -624,6 +624,7 @@ server's setting, listed with it above, which the login service no longer reads
 | `CB_AUTH_MEMBER_GROUP` | `CB_AUTH_MEMBER_GROUP` | no | `internal/app/callout.go`, `internal/callout/service.go`, `internal/admin/admin.go` | new with 0.118.0 (ADR-032 point 3): no old spelling; **required**, unset the login service refuses to start naming it: the Keycloak group (as the group mapper writes it, with or without a leading `/`) whose members may use the bus; an agent's token without it gets no credential (`login: not a member of the bus's group`), a console person without it is outside the login rule (RT-6.50 step 1) |
 | `CB_AUTH_REALM_CLIENT_ID` | `CB_AUTH_REALM_CLIENT_ID` | no | `internal/app/callout.go`, `internal/realm/realm.go` | new with ADR-023: no old spelling; a confidential Keycloak client whose service account may only read the realm's users (`view-users`), for the orphan check (RT-6.50 step 7); with `CB_AUTH_REALM_SECRET_FILE`, both or neither; unset: the check answers 501 |
 | `CB_AUTH_REALM_SECRET_FILE` | `CB_AUTH_REALM_SECRET_FILE` | no | `internal/app/callout.go` | new with ADR-023: no old spelling; the file with that client's secret, read once at the start |
+| `CB_AUTH_NATS_TLS_NAME` | `CB_AUTH_NATS_TLS_NAME` | no | `internal/app/callout.go` | new with 0.127.0: no old spelling; the name the NATS server's certificate is checked against and sent as SNI, for `CB_AUTH_NATS_URL` and `CB_AUTH_JS_URL` alike, so the service can dial the cluster's internal address of a server whose certificate names only its public name; empty: each URL's own host; needs `tls://` URLs, else the start is refused |
 | `CB_AUTH_HOMES_BRIDGES` | `CB_AUTH_HOMES_BRIDGES` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; the chat products a person may bind their own home to (RT-6.50 step 2), comma-separated, only `mattermost` today; unset: none, a person's home lives on NATS |
 | `CB_AUTH_HOMES_PER_PERSON` | `CB_AUTH_HOMES_PER_PERSON` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; how many homes one person holds (RT-6.50 step 3), default 3; `0` turns making homes off, accepting an offer stays |
 | `CB_AUTH_HOMES_PLANB` | `CB_AUTH_HOMES_PLANB` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; removed in 0.118.0 (ADR-032 point 1): set, also with a value that was valid, it refuses the login service's start in one line naming the setting; still a known name |
@@ -668,13 +669,13 @@ server's setting, listed with it above, which the login service no longer reads
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (38)
+### The bridge (39)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
 ([#166](https://github.com/dembaca/choirbus/pull/166), not merged when
 this was written); the sweep's keep time (#151 step 2), the slash commands'
-ten (#151 step 3, eight of them removed again in 0.115.0) and the release record's two (#151 step 4) are new after the
+ten (#151 step 3, eight of them removed again in 0.115.0), the release record's two (#151 step 4) and the TLS name (0.127.0) are new after the
 rename and have no old spelling. The bridge as a whole exists for
 Mattermost; the column says whether the setting itself is about Mattermost.
 
@@ -682,6 +683,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 |---|---|---|---|---|
 | `BRIDGE_BUS_PREFIX` | `CB_BRIDGE_BUS_PREFIX` | no | `internal/config/config.go` | |
 | `BRIDGE_CA_FILE` | `CB_BRIDGE_CA_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | |
+| `CB_BRIDGE_NATS_TLS_NAME` | `CB_BRIDGE_NATS_TLS_NAME` | no | `internal/config/config.go`, `cmd/bridged/main.go` | new with 0.127.0: no old spelling; the name the NATS server's certificate is checked against and sent as SNI, so the bridge can dial the cluster's internal address of a server whose certificate names only its public name; empty: the URL's host; needs a `tls://` `CB_BRIDGE_NATS_URL`, else the bridge does not start |
 | `BRIDGE_DELIVER` | `CB_BRIDGE_DELIVER` | no | `internal/config/config.go` | only `deliver.bridge` since 0.115.0: the callout grants no other (#318) |
 | `BRIDGE_REQ_PREFIX` | `CB_BRIDGE_REQ_PREFIX` | no | `internal/config/config.go` | the request subjects' prefix (ADR-014 phase 5), default `req` |
 | `BRIDGE_GOALS_PREFIX` | `CB_BRIDGE_GOALS_PREFIX` | no | `internal/config/config.go` | the goal records' subject prefix (RT-6.46), default `goals`; the login service's `CB_AUTH_GOALS_PREFIX` names the same |
@@ -723,7 +725,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 have no `MM` in their names; the rename gives them one, as the rule says:
 `CB_BRIDGE_MM_BOT_PREFIX` and `CB_BRIDGE_MM_HIDE_BOT_DM`.
 
-### The console (43)
+### The console (44)
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CONSOLE_ADDR` | `CB_CONSOLE_ADDR` | no | `console/server/src/console_server/config.py` | |
@@ -767,6 +769,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_MARKETPLACE_NAME` | `CB_CONSOLE_MARKETPLACE_NAME` | no | same, `config.py` | new with 0.111.0: the marketplace's name, default `choirbus`; Claude Code's rule for a marketplace's name, none of its own names; another value stops the start |
 | `CB_CONSOLE_DIRECTORY_API` | `CB_CONSOLE_DIRECTORY_API` | no | same, `config.py`, `homes.py` | new with 0.114.0 (RT-6.50 step 10): the login service's admin API, `https://` or `http://` on loopback, no path; the Manage page's calls go there as the person; unset: the page is off (501) |
 | `CB_CONSOLE_DIRECTORY_CA_FILE` | `CB_CONSOLE_DIRECTORY_CA_FILE` | no | same | new with 0.114.0: the admin listener's CA; only beside `CB_CONSOLE_DIRECTORY_API` |
+| `CB_CONSOLE_NATS_TLS_NAME` | `CB_CONSOLE_NATS_TLS_NAME` | no | same; `nats_read.py`, `metrics_service.py` | new with 0.127.0: the name the NATS server's certificate is checked against and sent as SNI, in the readers, the metrics reading and the readiness check, so the console can dial the cluster's internal address of a server whose certificate names only its public name; empty: the URL's host; only beside a `tls://` `CB_CONSOLE_NATS_URL` |
 | `CONSOLE_WEB_DIR` | `CB_CONSOLE_WEB_DIR` | no | same, `app.py`; `console/server/Dockerfile` | |
 | `VITE_CONSOLE_API` | `VITE_CB_CONSOLE_API` | no | `console/web/src/main.tsx`, `console/web/src/api/http.ts`, `console/web/vite.config.ts`; `console/server/Dockerfile` | build time only; Vite passes only `VITE_` names to the page, so `VITE_` stays in front; since 0.106.0 the app reads the new name only, and `vite.config.ts` refuses the build when the old name is set alone or to a different value, and warns when both are equal (0.103.0 to 0.105.0: the new name first, else the old one) |
 ### The OpenCode plugin (7)

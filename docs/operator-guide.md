@@ -801,15 +801,27 @@ renewal.
 For a publicly trusted NATS certificate (a public ACME issuer such as Let's Encrypt; hosts then
 need no `CB_NATS_CA_FILE`), set `nats.tls.certManager.internalNames: false`: the issuer refuses
 the Service's own names `<release>-nats` and `<release>-nats.<namespace>.svc`, and the
-certificate then holds only your `dnsNames`. The services inside the cluster must then reach
-NATS by that public name: set `auth.natsUrl`, `bridge.natsUrl`, `console.natsUrl` and
-`tests.natsUrl` to it (the chart no longer fills in the in-cluster address), and where the
-cluster's DNS does not resolve it, point it with each component's `hostAliases` at the
-ClusterIP of the `<release>-nats` Service (`kubectl get svc <release>-nats`): that way always
-stays inside the cluster. The load balancer's address works only where the cluster sends that
-traffic straight to the NATS pod; where it leaves for an outside load balancer and comes back,
-the chart's network policies drop it. The pods of `helm test` take no `hostAliases`: there the name must
-resolve in the cluster's DNS, or leave `tests.image` empty.
+certificate then holds only your `dnsNames`. The login service, the bridge and the console
+still reach NATS inside the cluster, at `tls://<release>-nats.<namespace>.svc:4222`, and check
+its certificate against the first of your `dnsNames` (their `CB_AUTH_NATS_TLS_NAME`,
+`CB_BRIDGE_NATS_TLS_NAME` and `CB_CONSOLE_NATS_TLS_NAME`, from 0.127.0): leave their `natsUrl`
+empty, and no `hostAliases` or fixed ClusterIP is needed. `nats.tls.serverName` names another
+of the certificate's names, and goes to every service, also to one with a `natsUrl` of its own;
+without it, a service with its own `natsUrl` checks that URL's host.
+
+The pods of `helm test` cannot do that: the `nats` CLI has no TLS server name and checks the
+certificate against the address it dials. Set `tests.natsUrl` to an address the certificate
+names, which the test pods reach (the public one, e.g. `tls://nats.example.org:443`; their
+network policy lets them out only to the NATS pods and `networkPolicy.egress.nats.to`), or leave
+`tests.image` empty. A load balancer's address works only where the cluster sends that traffic
+straight to the NATS pod; where it leaves for an outside load balancer and comes back, the
+chart's network policies drop it.
+
+Before 0.127.0 the services dialled the public name, pointed with each component's
+`hostAliases` at the ClusterIP of `<release>-nats`. That still works; to move, empty the three
+`natsUrl` values and drop the `hostAliases` (and any pinned ClusterIP) in one upgrade, with the
+images at 0.127.0: an older image ignores the TLS name and fails the certificate check on the
+in-cluster address.
 
 ### A NATS of your own
 

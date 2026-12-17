@@ -6786,7 +6786,12 @@ far more than one instance of each service needs.
    - **The console (443):** one host name, whose route also sends `GET /register/v1/` to the bridge's main
      listener and sets `CB_BRIDGE_TRUSTED_PROXIES` (Section 7.1), by the decision on the endpoints (#355).
    - **Certificates** for NATS and the admin API come from an existing Secret or a cert-manager
-     `Certificate` when a value names an issuer; hosts pin the CA with `CB_NATS_CA_FILE`.
+     `Certificate` when a value names an issuer; hosts pin the CA with `CB_NATS_CA_FILE`. A
+     certificate without the in-cluster names (a public ACME issuer, `internalNames: false`, #1159)
+     leaves the services on the in-cluster Service: from 0.127.0 they check its certificate against
+     the public name (`CB_AUTH_NATS_TLS_NAME`, `CB_BRIDGE_NATS_TLS_NAME`, `CB_CONSOLE_NATS_TLS_NAME`),
+     so neither `hostAliases` nor a fixed ClusterIP is needed. `helm test`'s `nats` CLI has no such
+     name and connects by an address the certificate names.
    - **Hardening:** `max_connections`, `max_control_line` and the example's limits as values. The static
      users (the login service's and the optional metrics user's; the bridge has none since 0.115.0)
      share 4222 with everyone, and a network rule cannot tell NATS users apart, so their long random

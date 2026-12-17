@@ -28,6 +28,13 @@ import (
 // certificate file a client trusts.
 func tlsServer(t *testing.T, first bool, fallback time.Duration, user nkeys.KeyPair) (string, string) {
 	t.Helper()
+	return tlsServerNamed(t, first, fallback, user, "")
+}
+
+// tlsServerNamed: as tlsServer; with a dnsName, the certificate names only
+// that name, not the address the client dials.
+func tlsServerNamed(t *testing.T, first bool, fallback time.Duration, user nkeys.KeyPair, dnsName string) (string, string) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -38,6 +45,9 @@ func tlsServer(t *testing.T, first bool, fallback time.Duration, user nkeys.KeyP
 		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, IsCA: true, BasicConstraintsValid: true,
+	}
+	if dnsName != "" {
+		tmpl.IPAddresses, tmpl.DNSNames = nil, []string{dnsName}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -115,5 +125,34 @@ func TestTLSFirstOnlyForAnAllTLSList(t *testing.T) {
 		if got := tlsFirst(urls); got != want {
 			t.Errorf("tlsFirst(%q) = %v, want %v", urls, got, want)
 		}
+	}
+}
+
+// CB_AUTH_NATS_TLS_NAME: the login service dials the internal address of a
+// server whose certificate names only its public name, and checks the
+// certificate against that name, with the TLS handshake first. Without the
+// name the same dial fails the check.
+func TestTheLoginServiceChecksTheCertificateAgainstTheTLSName(t *testing.T) {
+	user, _ := nkeys.CreateUser()
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	url, ca := tlsServerNamed(t, true, 0, user, "nats.example")
+
+	s := Settings{NATSCAFile: ca, NATSTLSName: "nats.example"}
+	nc, err := nats.Connect(url, connectOptions(s, url, "authd", user, quiet)...)
+	if err != nil {
+		t.Fatalf("with the TLS name: %v", err)
+	}
+	nc.Close()
+
+	opts := append(connectOptions(Settings{NATSCAFile: ca}, url, "authd", user, quiet), nats.MaxReconnects(0))
+	if nc, err := nats.Connect(url, opts...); err == nil {
+		nc.Close()
+		t.Fatal("without the TLS name the certificate for nats.example passed for 127.0.0.1")
+	}
+	s.NATSTLSName = "other.example"
+	opts = append(connectOptions(s, url, "authd", user, quiet), nats.MaxReconnects(0))
+	if nc, err := nats.Connect(url, opts...); err == nil {
+		nc.Close()
+		t.Fatal("a TLS name the certificate does not hold passed")
 	}
 }
