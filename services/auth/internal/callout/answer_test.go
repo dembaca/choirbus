@@ -375,23 +375,20 @@ func (c *cl) ownRecord(t *testing.T, key nkeys.KeyPair) PersonRecord {
 	return r
 }
 
-// #1167 (RT-6.43 step 2, the owner's decision of 2026-12-16): the answer right
-// needs no fresh login any more. A login of any age, a token without auth_time
-// and one ahead of the clock answer in the trusting agent's home, and the right
-// ends with the credential, which the login's own record names as answer_until.
-// The remark right keeps the window (ADR-031 point 1): only a fresh login gets
-// the remark subject, and its credential ends with the window (auth_time + 600),
-// the answer right with it; every other one lives Lifetime (15 minutes).
+// #1167 (RT-6.43 step 2, the owner's decisions of 2026-12-16 and 2026-12-17): the
+// answer and remark rights need no fresh login any more. A login of any age, a
+// token without auth_time and one ahead of the clock answer and remark in the
+// trusting agent's home, and the rights end with the credential, which lives
+// Lifetime (15 minutes) and which the login's own record names as answer_until.
 func TestTheAnswerRightNeedsNoFreshLogin(t *testing.T) {
 	c, _ := answerLab(t)
 	for _, x := range []struct {
 		name   string
 		ago    time.Duration // the login's age; ignored without auth_time
 		noAuth bool
-		remark bool
 	}{
-		{name: "fresh", ago: 5 * time.Minute, remark: true},
-		{name: "a minute ahead", ago: -50 * time.Second, remark: true},
+		{name: "fresh", ago: 5 * time.Minute},
+		{name: "a minute ahead", ago: -50 * time.Second},
 		{name: "eleven minutes old", ago: 11 * time.Minute},
 		{name: "a day old", ago: 24 * time.Hour},
 		{name: "no auth_time", noAuth: true},
@@ -413,25 +410,20 @@ func TestTheAnswerRightNeedsNoFreshLogin(t *testing.T) {
 			if !c.published(t, a, "bus.ans.bobhome.ann~k", answerBody(0)) {
 				t.Fatal("the answer was refused")
 			}
-			rec := c.ownRecord(t, key)
-			now := time.Now()
-			uc := c.personClaimsAt(t, key, tok, now)
-			hasAns := slices.ContainsFunc(uc.Permissions.Pub.Allow, func(s string) bool { return strings.HasPrefix(s, "bus.ans.") })
-			hasRemark := slices.ContainsFunc(uc.Permissions.Pub.Allow, func(s string) bool { return strings.HasPrefix(s, "bus.remark.") })
-			want := now.Add(Lifetime).Unix()
-			if x.remark {
-				want = at + int64(AnswerLoginWindow.Seconds())
+			if !c.published(t, a, "bus.remark.bobhome.ann~k", answerBody(0)) {
+				t.Fatal("the remark was refused")
 			}
-			if !hasAns || hasRemark != x.remark || uc.Expires != want || rec.AnswerUntil != rec.Exp {
-				t.Fatalf("exp %d (want %d), record %+v, publish %v", uc.Expires, want, rec, uc.Permissions.Pub.Allow)
+			rec := c.ownRecord(t, key)
+			if rec.AnswerUntil != rec.Exp || rec.Exp-rec.IAT != int64(Lifetime.Seconds()) {
+				t.Fatalf("record %+v", rec)
 			}
 		})
 	}
 }
 
 // #1167: a renewal of the same login long after the old window (a refresh keeps
-// auth_time) keeps the answer right, for a full Lifetime, without the remark
-// right; only the trust and remark rights wait for a fresh login.
+// auth_time) keeps the answer and remark rights, for a full Lifetime; only the
+// trust right waits for a fresh login (RT-6.52 step 10a).
 func TestARenewalOfAnOldLoginKeepsTheAnswerRight(t *testing.T) {
 	c, _ := answerLab(t)
 	key := newHost()
@@ -444,8 +436,8 @@ func TestARenewalOfAnOldLoginKeepsTheAnswerRight(t *testing.T) {
 	if !c.published(t, renewed, "bus.ans.bobhome.ann~k", answerBody(0)) {
 		t.Fatal("the renewal of an old login does not answer")
 	}
-	if slices.ContainsFunc(c.personClaimsAt(t, key, tok, time.Now()).Permissions.Pub.Allow, func(s string) bool { return strings.HasPrefix(s, "bus.remark.") }) {
-		t.Fatal("the renewal of an old login may remark")
+	if !c.published(t, renewed, "bus.remark.bobhome.ann~k", answerBody(0)) {
+		t.Fatal("the renewal of an old login does not remark")
 	}
 	if r := c.ownRecord(t, key); r.AnswerUntil != r.Exp || r.Exp-r.IAT != int64(Lifetime.Seconds()) {
 		t.Fatalf("the renewal's record %+v", r)

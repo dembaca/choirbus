@@ -520,7 +520,7 @@ async def test_a_credential_without_the_right_is_refused_before_the_publish(cons
 
 
 async def test_a_cut_credential_awaiting_its_renewal_is_try_again(console, monkeypatch) -> None:
-    """#1167: a credential the fresh-login window cut (it carried the trust or remark right)
+    """#1167: a credential the fresh-login window cut (it carried the trust right)
     ends with its answer right and is renewed at its exp; until the renewal comes, an answer
     is 503 `unavailable`, try again, never `login_stale` and its "Log in again" gate: the
     renewal from a login service on 0.127.0 answers again. NATS refusing a publish then is the
