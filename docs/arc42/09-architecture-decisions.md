@@ -6779,7 +6779,7 @@ far more than one instance of each service needs.
    example configuration is ours to keep in step.
 7. **Exposure and certificates.**
    - **NATS (4222):** a `LoadBalancer` Service or a Gateway route with TLS passthrough, never an HTTP
-     Ingress, with `externalTrafficPolicy: Local` so the login service sees the agent's address (else all
+     Ingress; the load balancer's port is a value (`nats.expose.port`, e.g. 443, from 0.128.0), the pod stays on 4222, with `externalTrafficPolicy: Local` so the login service sees the agent's address (else all
      agents share one limit unless `CB_AUTH_CALLOUT_GATEWAYS` names the gateway). The WebSocket listener
      for cloud agents (#658) is not in the chart: routing by WebSocket is ruled out by the decision on
      the endpoints (#355) until that changes.

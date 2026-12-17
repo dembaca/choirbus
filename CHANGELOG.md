@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.128.0
+
+### Added
+
+- **The external NATS port is a value (#1166):** `nats.expose.port` (default 4222) sets the port of the `<release>-nats-external` LoadBalancer Service, e.g. 443 for agents behind a firewall that lets only 443 out; before, it was fixed at 4222 and DG-i patched the rendered Service. The pod keeps listening on 4222 (`targetPort: nats`), so the network policies and the services inside the cluster are unchanged; `console.serve.natsUrl` (the hosts' `CB_NATS_URL`) names the new port ([the operator guide](docs/operator-guide.md#install-with-the-chart)).
+
 ## 0.127.0
 
 Needs: the login service at 0.127.0 before the console.
