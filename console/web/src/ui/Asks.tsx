@@ -118,31 +118,22 @@ function useCounts(api: ConsoleApi, asks: Ask[], operator: Operator | null): Rec
   return counts
 }
 
-/** Whether the operator's login is too old to answer an ask from here (RT-6.43 step 14:
- * a Keycloak login of at most 10 minutes), and the way to a fresh one. */
+/** Whether the operator's credential can no longer answer an ask from here, and the way to a
+ * fresh login. No fresh-login window since 0.127.0 (#1167, RT-6.43 step 14): only the
+ * server's refusal `login_stale` (the credential's answer right ended) closes the gate. */
 export interface LoginGate { stale: boolean; href: string }
 
 /** The server's path of a fresh login, where the realm asks for the password again. */
 const FRESH_LOGIN = "/login?fresh=1"
 const FRESH_GATE: LoginGate = { stale: false, href: FRESH_LOGIN }
 
-/** The gate for this page: stale once the login's fresh window (`/v1/me`'s hint) has
- * passed, checked again by a timer at its end, or once the server refused an answer as
- * `login_stale` (then the refusal's own path). A server that names no window leaves it
- * open until such a refusal. A fresh login loads the page again, which reads `/v1/me`. */
+/** The gate for this page: open until the server refused an answer as `login_stale` (then
+ * the refusal's own path). `/v1/me`'s fresh-login window is the Your keys page's alone. A
+ * fresh login loads the page again, which reads `/v1/me`. */
 function useLoginGate(operator: Operator | null): [LoginGate, (href: string | null) => void] {
-  const until = operator?.loginFreshUntil
-  const [now, setNow] = useState(() => Date.now())
   const [refused, setRefused] = useState<string | null>(null)
-  useEffect(() => {
-    if (until === undefined) return
-    const left = until - Date.now()
-    if (left <= 0) { setNow(Date.now()); return }
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(left + 50, 2 ** 31 - 1))
-    return () => clearTimeout(timer)
-  }, [until])
   const href = operator?.freshLogin ?? FRESH_LOGIN
-  const gate = { stale: refused !== null || (until !== undefined && now >= until), href: refused ?? href }
+  const gate = { stale: refused !== null, href: refused ?? href }
   return [gate, (login) => setRefused(login ?? href)]
 }
 
@@ -462,7 +453,8 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * markdown.tsx); the decision's wording, which an approval counts for, is plain
  * text exactly as written, white space and line breaks kept. Long texts wrap,
  * never cut. The box's buttons send where the console may answer (AnswerHere); while
- * the login is too old for an answer, "Log in again" stands in their place (LoginAgain).
+ * the server refused an answer as `login_stale`, "Log in again" stands in their place
+ * (LoginAgain).
  * "Chat with agent" comes last, below the card, at its left edge. */
 export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who = null,
   login = FRESH_GATE, onLoginStale = () => {} }: {
@@ -524,7 +516,8 @@ function ChatButton({ ask, fresh, onThread }: { ask: Ask; fresh: number; onThrea
 /** The answer box of an ask the operator may answer: the decision's wording an approval
  * counts for, plain text exactly as written; for whom it is meant; the answers as buttons
  * that send (AnswerHere) where the console may answer, else disabled with the reason. Where
- * they would send but the login is too old, "Log in again" stands in their place. */
+ * they would send but the server refused an answer as `login_stale`, "Log in again" stands
+ * in their place. */
 function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale }: {
   api: ConsoleApi
   ask: Ask
@@ -671,7 +664,7 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
     if (err instanceof AnswerRefused) {
       return err.state === "login_stale"
         ? { kind: "refused", login: err.login,
-            text: "Your login is older than 10 minutes: log in again to answer." }
+            text: "Your login no longer carries the right to answer: log in again to answer." }
         // #1088: no stale gate, but the way to a fresh login, for a trust that came only just now
         : err.state === "no_right" && err.login
           ? { kind: "refused", login: null, again: err.login, text: REFUSED.no_right }
@@ -688,8 +681,8 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
 
 /** The answer buttons that send (RT-6.43 step 14): a click picks an answer, a second
  * step sends it, so a stray click approves nothing. What went out, and what the server
- * refused, is said below the buttons; a login older than 10 minutes gets the link to log
- * in again first. Who answers is never sent: the server takes it from the login. Focus
+ * refused, is said below the buttons; a login whose answer right ended gets the link to
+ * log in again first. Who answers is never sent: the server takes it from the login. Focus
  * goes to Send once an answer is picked, and back to that answer after Send or Cancel.
  * A `login_stale` refusal turns the page's login gate (onLoginStale): "Log in again"
  * then stands in place of the buttons in every answer box. */
@@ -809,15 +802,17 @@ function RefusedLine({ text, login }: { text: string; login: string | null }) {
   )
 }
 
-/** In place of the answer buttons while the login is too old to answer (RT-6.43 step 14):
+/** In place of the answer buttons once the server refused an answer as `login_stale` (RT-6.43
+ * step 14; no fresh-login window since 0.127.0, #1167, but a login service before 0.127.0 ends
+ * the right 10 minutes after the login):
  * what is missing, why, and the way to a fresh login, as the box's one action. */
 export function LoginAgain({ href }: { href: string }) {
   return (
     <div className="asks__login" role="status">
       <p className="asks__login-title">Log in again to answer</p>
       <p className="small">
-        An answer from the console needs a Keycloak login of the last 10 minutes, and yours
-        is older. Keycloak asks for your password again; then open this ask and answer.
+        The bus no longer lets this login answer: its right to answer has ended. Keycloak
+        asks for your password again; then open this ask and answer.
       </p>
       <a className="asks__login-go" href={loginHref(href)}>Log in again</a>
     </div>

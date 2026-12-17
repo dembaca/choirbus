@@ -361,11 +361,12 @@ class World:
         return ask_card_sha256(shown)
 
     async def answer(self, choice: str = "go", *, anchor: str = "dembaca", ask: int = SEQ,
-                     card: str | None = None, at: float | None = None, where: str = "home") -> None:
+                     card: str | None = None, at: float | None = None, where: str = "home",
+                     proof: bytes = b"") -> None:
         self._seq += 1
         await self.port._on_console_answer(AnswerEvent(
             where, anchor, self._seq, time.time() if at is None else at,
-            ConsoleAnswer(ask, choice, self.card(f"n1:{where}:{ask}") if card is None else card)))
+            ConsoleAnswer(ask, choice, self.card(f"n1:{where}:{ask}") if card is None else card, proof)))
 
     async def chat(self, emoji: str, *, anchor: str = "dembaca") -> None:
         """The bridge's event of a person's reaction on the ask's Mattermost copy (RT-6.42)."""

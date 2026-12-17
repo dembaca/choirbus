@@ -101,6 +101,10 @@ class Settings:
     # static account, no seed
     nats_url: str = ""
     nats_ca_file: str = ""
+    # the name the server's certificate is checked against and sent as SNI;
+    # empty: the URL's host. Lets the console dial the cluster's internal
+    # address of a server whose certificate names only its public one.
+    nats_tls_name: str = ""
     presence_subject: str = "presence"
     presence_stream: str = "PRESENCE"
     # the STATS lines (RT-6.43 step 7): the login service's STATS stream, which the
@@ -216,6 +220,7 @@ def find() -> Settings:
         listen_port=port,
         nats_url=given("CB_CONSOLE_NATS_URL"),
         nats_ca_file=given("CB_CONSOLE_NATS_CA_FILE"),
+        nats_tls_name=given("CB_CONSOLE_NATS_TLS_NAME"),
         presence_subject=given_or("CB_CONSOLE_PRESENCE_SUBJECT", "presence"),
         presence_stream=given_or("CB_CONSOLE_PRESENCE_STREAM", "PRESENCE"),
         stats_subject=given_or("CB_CONSOLE_STATS_SUBJECT", "stats"),
@@ -480,15 +485,28 @@ def _check(s: Settings) -> None:
     if not s.login_off:
         _url(s.issuer, "CB_CONSOLE_ISSUER")
     _url(s.public_url, "CB_CONSOLE_PUBLIC_URL")
+    _check_nats(s)
+    _check_subjects(s)
+
+
+def _check_nats(s: Settings) -> None:
+    """CB_CONSOLE_NATS_URL: tls://, or nats:// to a loopback host only; a TLS name
+    only beside tls://, where a certificate is checked."""
     if not s.nats_url:
         raise ConfigError("CB_CONSOLE_NATS_URL is required")
-    parts = urlsplit(s.nats_url)
+    if _nats_scheme(s.nats_url) != "tls" and s.nats_tls_name:
+        raise ConfigError("CB_CONSOLE_NATS_TLS_NAME needs a tls:// CB_CONSOLE_NATS_URL")
+
+
+def _nats_scheme(url: str) -> str:
+    """The URL's scheme, tls or nats; nats:// only to a loopback host."""
+    parts = urlsplit(url)
     if parts.scheme not in ("tls", "nats"):
         raise ConfigError("CB_CONSOLE_NATS_URL: tls:// or nats:// URL")
     if parts.scheme == "nats" and parts.hostname not in ("127.0.0.1", "::1", "localhost"):
         raise ConfigError("CB_CONSOLE_NATS_URL: nats:// only to a loopback host"
                           " (a token to anywhere else would go in the clear); use tls://")
-    _check_subjects(s)
+    return parts.scheme
 
 
 def _check_directory(s: Settings) -> None:

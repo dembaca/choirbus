@@ -6,6 +6,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -51,6 +52,7 @@ type Settings struct {
 	XKeySeedFile   string // decrypts requests; required unless PlainRequests
 	PlainRequests  bool   // CB_AUTH_PLAIN_REQUESTS=allow: the server sends requests unencrypted
 	NATSCAFile     string // CA for the server's TLS certificate; empty: the system's
+	NATSTLSName    string // checked against the server's certificate and sent as SNI, for NATSURL and JSURL; empty: each URL's host
 	NATSCertFile   string // client certificate, with NATSKeyFile, if the server asks for one
 	NATSKeyFile    string
 	BrakeFile      string
@@ -142,6 +144,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	s.IssuerSeedFile = get("CB_AUTH_ISSUER_SEED_FILE")
 	s.XKeySeedFile = get("CB_AUTH_XKEY_SEED_FILE")
 	s.NATSCAFile = get("CB_AUTH_NATS_CA_FILE")
+	s.NATSTLSName = get("CB_AUTH_NATS_TLS_NAME")
 	s.NATSCertFile = get("CB_AUTH_NATS_CERT_FILE")
 	s.NATSKeyFile = get("CB_AUTH_NATS_KEY_FILE")
 	switch v := get("CB_AUTH_PLAIN_REQUESTS"); v {
@@ -169,8 +172,8 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	if s.JSURL == "" {
 		s.JSURL = s.NATSURL
 	}
-	if err := natsURLSecure(s.JSURL); err != nil {
-		return Settings{}, true, fmt.Errorf("%w: CB_AUTH_JS_URL: %v", ErrConfig, err)
+	if err := checkJSURLAndTLSName(s); err != nil {
+		return Settings{}, true, err
 	}
 	s.Callout = callout.Config{
 		Account:    get("CB_AUTH_ACCOUNT"),
@@ -769,8 +772,40 @@ func connectOptions(s Settings, urls, name string, kp nkeys.KeyPair, log *slog.L
 	}
 	if tlsFirst(urls) {
 		opts = append(opts, nats.TLSHandshakeFirst())
+		if s.NATSTLSName != "" {
+			opts = append(opts, tlsName(s.NATSTLSName))
+		}
 	}
 	return opts
+}
+
+// checkJSURLAndTLSName: the JetStream connection's URL is as safe as the
+// callout's, and a TLS name comes only with tls:// URLs, the only ones whose
+// certificate is checked.
+func checkJSURLAndTLSName(s Settings) error {
+	if err := natsURLSecure(s.JSURL); err != nil {
+		return fmt.Errorf("%w: CB_AUTH_JS_URL: %v", ErrConfig, err)
+	}
+	if s.NATSTLSName == "" {
+		return nil
+	}
+	if !tlsFirst(s.NATSURL + "," + s.JSURL) {
+		return fmt.Errorf("%w: CB_AUTH_NATS_TLS_NAME needs tls:// in CB_AUTH_NATS_URL and CB_AUTH_JS_URL", ErrConfig)
+	}
+	return nil
+}
+
+// tlsName: the server's certificate is checked against name, not the URL's
+// host, and name goes out as SNI (nats.go keeps a ServerName it is given).
+func tlsName(name string) nats.Option {
+	return func(o *nats.Options) error {
+		if o.TLSConfig == nil {
+			o.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		}
+		o.TLSConfig.ServerName = name
+		o.Secure = true
+		return nil
+	}
 }
 
 // tlsFirst: every URL of the list is tls://. natsURLSecure refuses a list that

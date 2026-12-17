@@ -112,10 +112,25 @@ def tls_context(settings: config.Settings) -> ssl.SSLContext | None:
     return ssl.create_default_context(cafile=settings.nats_ca_file or None)
 
 
+def tls_options(settings: config.Settings) -> dict[str, Any]:
+    """nats-py's TLS arguments for the console's connections: none for loopback
+    ``nats://``; for ``tls://`` the verifying context with the handshake first,
+    and with ``CB_CONSOLE_NATS_TLS_NAME`` the name the certificate is checked
+    against (and sent as SNI) in place of the URL's host."""
+    tls = tls_context(settings)
+    if tls is None:
+        return {}
+    kw: dict[str, Any] = {"tls": tls, "tls_handshake_first": True}
+    if settings.nats_tls_name:
+        kw["tls_hostname"] = settings.nats_tls_name
+    return kw
+
+
 async def reachable(settings: config.Settings,
                     timeout: float = REACH_TIMEOUT_SEC) -> bool:
     """Readiness: the NATS server answers on its port — for ``tls://`` a
-    finished, verified TLS handshake (the server speaks TLS first), for
+    finished, verified TLS handshake (the server speaks TLS first; against
+    CB_CONSOLE_NATS_TLS_NAME where set, else the URL's host), for
     loopback ``nats://`` a TCP connect. No credential is needed or sent."""
     parts = urlsplit(settings.nats_url)
     host, port = parts.hostname, parts.port or 4222
@@ -124,8 +139,9 @@ async def reachable(settings: config.Settings,
     ctx = tls_context(settings)
     try:
         _reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port, ssl=ctx,
-                                    server_hostname=host if ctx else None),
+            asyncio.open_connection(
+                host, port, ssl=ctx,
+                server_hostname=(settings.nats_tls_name or host) if ctx else None),
             timeout)
     except (OSError, asyncio.TimeoutError, ssl.SSLError):
         return False
@@ -161,6 +177,7 @@ class OwnRecord(NamedTuple):
     anchor: str            # its subject form
     exp: int               # the credential's end (Unix seconds)
     answer_until: int | None   # the answer right's end; 0 none; None: the record names none
+    iat: int               # the credential's issue (Unix seconds)
 
 
 _RECORD_KEYS = frozenset({"v", "name", "anchor", "iat", "exp"})
@@ -205,7 +222,7 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
             and iat <= at + RECORD_LEEWAY_SEC and exp > at
             and iat < exp <= iat + RECORD_SPAN_MAX_SEC and _until_ok(doc, iat, exp)):
         return None
-    return OwnRecord(name, anchor, exp, until)
+    return OwnRecord(name, anchor, exp, until, iat)
 
 
 class Dedupe:
@@ -399,6 +416,15 @@ class View:
         until = None if r is None else r.answer_until
         return until is None or (time.time() if now is None else now) < until
 
+    def answer_renewing(self, now: float | None = None) -> bool:
+        """The answer right ended with a credential the fresh-login window cut short (it
+        carried the trust right, #1167), whose renewal at its ``exp`` is still
+        to come: from a login service on 0.127.0 or later the renewed one answers again, so
+        an answer meanwhile is "try again" (503), not a fresh login. One from an older login
+        service carries no answer right, and the next try says so."""
+        r = self.reader
+        return r is not None and r._capped() and not self.answer_right(now)
+
     async def answer_ask(self, req: answers.Request, target: tuple[str, natsbus.OpenAsk],
                          name: str, wait: float | None = None) -> str:
         """Publish the operator's answer to the asking agent's ask `target` (checked by
@@ -581,9 +607,7 @@ class _Publisher:
         kw: dict[str, Any] = {}
         if self.connect_name:
             kw["name"] = self.connect_name
-        tls = tls_context(self.settings)
-        if tls is not None:
-            kw.update(tls=tls, tls_handshake_first=True)
+        kw.update(tls_options(self.settings))
         try:
             await asyncio.wait_for(
                 nc.connect([self.settings.nats_url], token=access,
@@ -722,6 +746,7 @@ class PersonReader(_Publisher):
         self.credential_exp: int | None = None  # the record's exp (Unix seconds)
         # the record's answer_until (#628): 0 no answer right, None the record names none
         self.answer_until: int | None = None
+        self.credential_iat: int | None = None   # the record's iat: a credential shorter than a full life is capped
         self._record = asyncio.Event()
         self._issued = asyncio.Event()          # the current connection's own record came
         self.state = "connecting"
@@ -906,10 +931,14 @@ class PersonReader(_Publisher):
             pass   # the renewal: a fresh token, the same key
 
     def _capped(self) -> bool:
-        """The last record's credential ends with its answer right (#628): capped at the
-        end of the login's window."""
-        exp, until = self.credential_exp, self.answer_until
-        return exp is not None and bool(until) and exp <= (until or 0)
+        """The last record's credential ends with its answer right and was cut short of a
+        full life (CREDENTIAL_SEC after its ``iat``): capped at the end of the login's window
+        (#628; since 0.127.0 only a credential with the trust right is, #1167, while an
+        answer right alone ends with an uncut credential, which renews as usual). A record
+        whose ``iat`` is not known counts as capped when the right ends with it."""
+        exp, until, iat = self.credential_exp, self.answer_until, self.credential_iat
+        cut = iat is None or exp is None or exp - iat < CREDENTIAL_SEC
+        return exp is not None and bool(until) and exp <= (until or 0) and cut
 
     def _retry_until(self) -> float:
         """Until when a connect NATS refuses is retried: the current credential's ``exp``,
@@ -971,7 +1000,7 @@ class PersonReader(_Publisher):
                 if record is None:
                     log.warning("console: login %.10s…: an unreadable own record", login)
                 else:
-                    self.name, self.anchor, self.credential_exp, self.answer_until = record
+                    self.name, self.anchor, self.credential_exp, self.answer_until, self.credential_iat = record
                     self._record.set()
                     self._issued.set()
                     if self.state.startswith("waiting: no record") or \

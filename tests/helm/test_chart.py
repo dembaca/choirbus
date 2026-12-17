@@ -722,18 +722,43 @@ def test_without_the_in_cluster_names_the_certificate_needs_a_name():
     assert "nats.tls.certManager.dnsNames" in err
 
 
-def test_without_the_in_cluster_names_no_service_defaults_to_the_in_cluster_address():
-    """The default tls://<release>-nats:4222 would not match the certificate: each natsUrl is required."""
-    off = [*CM_NATS, "--set", "nats.tls.certManager.internalNames=false",
-           "--set", "nats.tls.certManager.dnsNames={nats.example.org}"]
-    assert "auth.natsUrl" in fails(*off, "--set", "auth.natsUrl=")
-    assert "bridge.natsUrl" in fails(*off, "--set", "bridge.natsUrl=")
-    docs = render(*off, "--set", "auth.natsUrl=tls://nats.example.org:4222",
-                  "--set", "bridge.natsUrl=tls://nats.example.org:4222")
-    assert auth_env(docs)["CB_AUTH_NATS_URL"] == "tls://nats.example.org:4222"
-    # With the names in, the in-cluster address stays the default.
-    on = render(*CM_NATS, "--set", "auth.natsUrl=")
-    assert auth_env(on)["CB_AUTH_NATS_URL"] == "tls://t-nats:4222"
+OFF = [*CM_NATS, "--set", "nats.tls.certManager.internalNames=false",
+       "--set", "nats.tls.certManager.dnsNames={nats.example.org,nats2.example.org}"]
+
+
+def test_without_the_in_cluster_names_the_services_dial_the_service_and_check_the_public_name():
+    """Each service on the default address dials <release>-nats.<ns>.svc and checks the
+    certificate against its first name: no hostAliases, no fixed ClusterIP."""
+    docs = render(*OFF, *CONSOLE, "--set", "auth.natsUrl=", "--set", "bridge.natsUrl=",
+                  "--set", "console.natsUrl=")
+    for component, var in (("auth", "CB_AUTH"), ("bridge", "CB_BRIDGE"), ("console", "CB_CONSOLE")):
+        env = env_of(docs, component)
+        assert env[f"{var}_NATS_URL"] == "tls://t-nats.default.svc:4222", component
+        assert env[f"{var}_NATS_TLS_NAME"] == "nats.example.org", component
+        assert "hostAliases" not in of_kind(docs, "Deployment", component)["spec"]["template"]["spec"]
+
+
+def test_a_service_with_its_own_nats_url_gets_no_tls_name_unless_one_is_set():
+    docs = render(*OFF, "--set", "auth.natsUrl=")
+    assert "CB_BRIDGE_NATS_TLS_NAME" not in env_of(docs, "bridge")   # its own natsUrl (lint values)
+    assert auth_env(docs)["CB_AUTH_NATS_TLS_NAME"] == "nats.example.org"
+    named = render(*OFF, "--set", "nats.tls.serverName=bus.example.org")
+    assert auth_env(named)["CB_AUTH_NATS_TLS_NAME"] == "bus.example.org"
+    assert env_of(named, "bridge")["CB_BRIDGE_NATS_TLS_NAME"] == "bus.example.org"
+    # With the names in, the in-cluster address stays the default and no name is set.
+    on = auth_env(render(*CM_NATS, "--set", "auth.natsUrl="))
+    assert on["CB_AUTH_NATS_URL"] == "tls://t-nats:4222" and "CB_AUTH_NATS_TLS_NAME" not in on
+    assert "CB_AUTH_NATS_TLS_NAME" in fails("--set", "auth.extraEnv.CB_AUTH_NATS_TLS_NAME=x")
+
+
+def test_without_the_in_cluster_names_the_test_pods_need_a_name_the_certificate_holds():
+    """The nats CLI has no TLS server name: the test pods never default to the Service."""
+    image = ["--set", f"tests.image={TEST_IMAGE}"]
+    assert "tests.natsUrl" in fails(*OFF, *image, "--set", "auth.natsUrl=")
+    pods = [d for d in render(*OFF, *image, "--set", "auth.natsUrl=",
+                              "--set", "tests.natsUrl=tls://nats.example.org:443") if d["kind"] == "Pod"]
+    assert pods and all("tls://nats.example.org:443" in yaml.safe_dump(p) for p in pods)
+    assert all("svc:4222" not in yaml.safe_dump(p) for p in pods)
 
 
 def test_cert_manager_needs_an_issuer():

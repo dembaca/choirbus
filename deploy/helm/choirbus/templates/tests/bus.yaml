@@ -59,7 +59,7 @@ spec:
 */ -}}
 {{- if .Values.tests.image }}
 {{- $t := .Values.tests -}}
-{{- $url := default (default (include "choirbus.natsDefaultUrl" .) .Values.auth.natsUrl) $t.natsUrl | required "tests.natsUrl: the NATS address the tests connect to (the bundled NATS, not with nats.tls.certManager.internalNames: false, and auth.natsUrl are the defaults)" -}}
+{{- $url := default (default (include "choirbus.natsTestUrl" .) .Values.auth.natsUrl) $t.natsUrl | required "tests.natsUrl: the NATS address the tests connect to, by a name its certificate holds (auth.natsUrl and the bundled NATS, not with nats.tls.certManager.internalNames: false, are the defaults; the nats CLI checks no other name)" -}}
 {{- $c := dict "root" . "component" "test" }}
 
 {{- /* --tlsfirst: the server wants the TLS handshake before its INFO (handshake_first, as the

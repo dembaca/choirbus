@@ -3,6 +3,23 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.127.0
+
+Needs: the login service at 0.127.0 before the console.
+
+### Changed
+
+- **Answering an ask and remarking in its thread from the console need no fresh login (#1167, the owner's decisions of 2026-12-16 and 2026-12-17):** the login service grants the answer right from any console login, for the person's credential's whole life of 15 minutes, and the console renews it while the Keycloak session lasts; before, a person had to have logged in with the password in the last 10 minutes. The console no longer refuses an answer as `login_stale` by the login's age, and the Asks page no longer counts down to "Log in again". A 👍 in the chat asks for no fresh login either, and where only a signed answer approves, the person's passkey signs it (RT-6.56). The remark right in an ask's thread (`<bus>.remark`, ADR-031 point 1) needs none either (the owner's decision of 2026-12-17): it comes in the same homes as the answer right, for the credential's life; a stolen console session can therefore write remarks for as long as the Keycloak session lives, and a remark still approves nothing. Only sending keys from the Your keys page keeps the 10-minute window (RT-6.52 step 10a); a credential that carries that right still ends with it, and an answer while its renewal is due is 503, try again. RT-6.43 steps 2 and 14, [the additions to ADR-015 and ADR-031](docs/arc42/09-architecture-decisions.md). A console on 0.127.0 against an older login service gets `login_stale` from that service's `answer_until` after 10 minutes, hence the order above.
+- **The services reach a NATS whose certificate names only its public name inside the cluster, without `hostAliases`:** with `nats.tls.certManager.internalNames: false` (#1159) the login service, the bridge and the console now dial the bundled NATS's Service (`tls://<release>-nats.<namespace>.svc:4222`) and check its certificate against the first of `nats.tls.certManager.dnsNames`, or `nats.tls.serverName`, through three new settings, `CB_AUTH_NATS_TLS_NAME`, `CB_BRIDGE_NATS_TLS_NAME` and `CB_CONSOLE_NATS_TLS_NAME` (the name the certificate is checked against and sent as SNI, with the TLS handshake first too; empty: the URL's host, as before; only beside `tls://`). Before, each `natsUrl` had to be the public name, pointed with `hostAliases` at a ClusterIP the values had to know. `helm test` keeps an address the certificate names: its `nats` CLI has no TLS server name, so `tests.natsUrl` (or `auth.natsUrl`) stays required there ([the operator guide](docs/operator-guide.md#certificates-by-cert-manager)). The old way with `hostAliases` still works.
+
+### Fixed
+
+- **A signed go from the console after an unsigned 👍 in the chat reaches the agent (RT-6.11 step 8, RT-6.56, #1168):** on a host that pins keys the 👍 approves nothing (`unsigned`, RT-6.52), but the host remembered it as the person's answer and dropped every later go from the console, signed ones included, as `the same answer again`: the ask stayed open and the console showed it so. A signed console answer is no repeat of an unsigned one any more; a 👍 after a signed go and a signed go sent again still are. The approval's nonce is spent only once the answer is told, so a go dropped as a repeat no longer uses it up.
+
+### Docs
+
+- **Two installations on one Mattermost server:** the operator guide's *Prepare Mattermost* says what keeps them apart: their own bot prefix each, neither the start of the other (`cb-` and `cbt-`), their own posting bot and team, and a shared admin account each with its own token. The bridge's code needed no change: it takes only bots under its own prefix and mark (RT-6.44 steps 3 and 8).
+
 ## 0.126.0
 
 ### Added

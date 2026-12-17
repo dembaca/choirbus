@@ -136,13 +136,17 @@ nats:
       dnsNames: []
       # false leaves the Service's own names (<release>-nats, <release>-nats.<namespace>.svc) out
       # of the certificate, for a public ACME issuer such as Let's Encrypt, which refuses them
-      # (#1159). The services then reach NATS by a public name: set auth.natsUrl, bridge.natsUrl,
-      # console.natsUrl and tests.natsUrl to it (the default address is gone), and point that
-      # name at the ClusterIP of the <release>-nats Service with each component's hostAliases
-      # where cluster DNS does not (an outside load balancer's address is dropped by the
-      # network policies when the traffic leaves the cluster and comes back). The helm test
-      # pods have no hostAliases: there the name must resolve in cluster DNS.
+      # (#1159). The services still dial the Service (tls://<release>-nats.<namespace>.svc:4222)
+      # and check the certificate against dnsNames[0], or nats.tls.serverName (their
+      # CB_*_NATS_TLS_NAME): no hostAliases, no fixed ClusterIP. The helm test pods cannot do
+      # that (the nats CLI has no TLS server name): set tests.natsUrl to an address the
+      # certificate names and the test pods reach (its network policy: networkPolicy.egress.nats),
+      # or leave tests.image empty.
       internalNames: true
+    # The name the services check the bundled NATS's certificate against when they dial it;
+    # empty: dnsNames[0] with certManager.internalNames: false (for a service on the default
+    # address), else the URL's host. Set, it goes to every service, also one with its own natsUrl.
+    serverName: ""
   storage:
     size: 10Gi
     storageClassName: ""
@@ -368,7 +372,9 @@ networkPolicy:
 # nats CLI (e.g. natsio/nats-box), pinned by digest: name@sha256:... . The second reads the
 # JetStream user's seed (auth.secrets.jsSeed) like the login service does. ca: an existing Secret
 # with the CA the server's certificate needs, {name, key}. natsUrl: the address the tests connect to;
-# empty: auth.natsUrl, else the bundled NATS's service (tls://<release>-nats:4222).
+# empty: auth.natsUrl, else the bundled NATS's service (tls://<release>-nats:4222), but not with
+# nats.tls.certManager.internalNames: false: the nats CLI checks the certificate against the URL's
+# host and has no TLS server name, so the address must be one the certificate names.
 tests:
   image: ""
   natsUrl: ""

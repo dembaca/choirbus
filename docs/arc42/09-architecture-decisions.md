@@ -39,13 +39,13 @@ code does today and point here where a decision will change them.
 | ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_HOST` (at once) and `CB_SETTINGS_URL` (still read, a join URL beside it wins); since 0.119.0 (#814) the URL's home is only a default; the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built | manage-page |
 | ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Accepted 2026-12-10, point 4 amended the same day; built 0.115.0 | #745 |
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended twice the same day; built 0.123.0: one holder per home among the home owner's agents and the wake of a person's plain post (RT-6.53), the signed follow record and its console page (RT-6.54); the crown's view of all circles not built | orchestration-modes |
-| ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
+| ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); point 5 (no Mattermost setting served to hosts) not met | #828 |
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
 | ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 | #927 |
-| ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; six questions open for the owner | — |
-| ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; four questions open for the owner | — |
+| ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
+| ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -2118,6 +2118,22 @@ from the login's own record, never from the browser.
   window gets the same end. Rollout: the console server before the login service (an older console drops a login's
   own record with `answer_until`), and the gate holds only once every login service replica runs 0.111.0; the realm's
   access token must carry `auth_time` (Keycloak's default since version 25), else nobody can answer.
+- **No fresh login for an answer any more** (#1167, the owner's decision of 2026-12-16 in the bus thread
+  `yij7o31yuibeppodmeqkmunuha`, built 0.127.0). The 10-minute window made people log in with the password again for
+  most console answers, while a 👍 in the chat asks for none, and since 0.125.0 an answer that needs more is signed
+  with the person's passkey (RT-6.56), which a captured console does not hold. So the login service grants
+  `<bus>.ans` from any console login (`callout.answerRight`), for the credential's life of 15
+  minutes (`callout.Lifetime`), `answer_until` its `exp`; the console renews it every 10 minutes while the Keycloak
+  session hands out tokens, so that session's lifetime is the bound now (RISK-12): a stolen console session answers
+  unsigned, as a stolen Mattermost session reacts, and approves nothing with effect on a host that pins keys. The
+  console no longer checks `auth_time` before an answer, and its page no longer counts down to "Log in again". The
+  window stays for the trust right (RT-6.52 step 10a), which still ends a credential that carries it at
+  `auth_time` + 600 s. The remark right kept it at first (ADR-031 point 1, accepted; the decision of 2026-12-16 was
+  about answers); the owner took it out for remarks too on 2026-12-17 (bus thread `n1:ai-agent-bus-dev:24800`,
+  "Für remarks 10 min Fenster auch rausnehmen. Keys bleibt."), in the same release: the login service grants
+  `<bus>.remark` in the same homes as `<bus>.ans`, for the credential's life. Rollout: the login service before the console, or the console's answers after 10 minutes
+  end as `login_stale` from the old service's `answer_until`; an older console against a new login service keeps
+  its own 10-minute check.
 - **The risk it makes real:** a captured console server can approve as every logged-in trusted human inside that
   window (RISK-12); then only the asking agent's checks (trusted list, approver's record, 24 h, its own open ask, the
   card hash) and the person's publish right remain. So the bridge's note "answered in the console by <name>" under
@@ -3043,6 +3059,9 @@ anchors stay and have to be named, not denied.
 - The owner confirmed the cut into three classes on 2026-12-08 (bus ask n1:ai-agent-bus-dev:12141); the order of the designs was confirmed in bus ask n1:ai-agent-bus-dev:12105. The cut was first the input record's own proposal.
 - The classes follow the owner's measure of 2026-12-06 ([section 7.4 of the input record](../proposals/no-remote-control/zentrale-rechte.md)) and are measured on the asks of nine days ([the count](../proposals/no-remote-control/ask-count.md)).
 - It is an ADR, not a proposal: it decides a rule that RT-6.11, RT-6.13, RT-6.25 and RT-6.26 will follow and that two later designs build on; the count beside it is data and stays in the input record's folder.
+- **An exception decided with ADR-036 (the owner, 2026-12-16, ask n1:masterplan:24060, ADR-036 question 1):**
+  "listed is `effect`": the start of a template listed at the host, within a start rule, counts
+  as `effect`, not `host`. ADR-036 is still proposed and not built.
 
 **Context:**
 
@@ -4118,6 +4137,9 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 - It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
 - It keeps apart two things the owner asked to keep apart on the bus on 2026-12-08: the mandate (who may give an agent work) and the standing rule (what an agent may do without asking).
 - It designs how both, the ask mode and the debug switch are set; the bridge's state per home in the console; and the log and four eyes the earlier designs hand to it. No code is designed here; the build tasks are named.
+- **An exception decided with ADR-036 (the owner, 2026-12-16, ask n1:masterplan:24060, ADR-036 question 1):**
+  "listed is `effect`": the start of a template listed at the host, within a start rule, counts
+  as `effect`, not `host`. ADR-036 is still proposed and not built.
 
 **Context:**
 
@@ -6228,7 +6250,20 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      agent's server holds the same line itself (point 3).
    - Only within the window the answer has: 10 minutes after a Keycloak login with the
      password (`answer_until`, #628). The remark rides the same credential as the answer,
-     so a captured console can write no more often than it can answer.
+     so a captured console can write no more often than it can answer. (Since 0.127.0 the
+     answer has no window, #1167, ADR-015's addition of 2026-12-16.)
+   - **Addition of 2026-12-17: no window for a remark either** (the owner's decision in
+     the bus thread `n1:ai-agent-bus-dev:24800`: "Für remarks 10 min Fenster auch
+     rausnehmen. Keys bleibt.", built 0.127.0). The login service grants the remark
+     subject in the same homes as the answer, from any console login, for the
+     credential's life of 15 minutes, which the console renews while the Keycloak session
+     hands out tokens. The remark still rides the answer's credential, so a captured
+     console can still write no more often than it can answer; only the trust right
+     ("keys", RT-6.52 step 10a) keeps the window. What it costs: a stolen console session
+     remarks for as long as the Keycloak session lives, no longer only for 10 minutes
+     after a password login (the threat model below). A remark approves nothing and gives
+     no task beyond its ask (points 4 and 5), so what such a session gains is words in
+     the threads of open asks, as with a stolen Mattermost session's chat replies.
 2. **The wire: a subject of its own.**
    - `<bus>.remark.<home>.<anchor>`, beside `<bus>.ans`, on the same credential and for
      the same homes; each subject exact, in an allow list without a deny. Never the
@@ -6371,13 +6406,12 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
    - Until then the remark is part of the console's known deviation (RISK-12).
 10. **The box in the console.**
     - Enabled only where every check of point 7 but the text holds, by `/v1/asks` (a
-      `console_remark` flag beside `console_answer`) and `/v1/me`'s `login_fresh_sec`: a
-      field "Write to the agent", labelled "Write in this thread: a question back or a
+      `console_remark` flag beside `console_answer`; no fresh login since 0.127.0, the
+      addition to point 1): a field "Write to the agent", labelled "Write in this thread: a question back or a
       remark. It approves nothing.", the bytes left as characters, and Send. The result
       says "Sent as <username>".
     - Everywhere else there is no input at all, but a line of text in its place saying why
-      and where to write instead: "Log in again to write here" with the fresh login's
-      link; "answer in Mattermost, where the bridge copies the ask" for an agent on an
+      and where to write instead: "answer in Mattermost, where the bridge copies the ask" for an agent on an
       older release, an ask no longer listed, or a person who may not answer. No field
       looks like an input and takes nothing.
     - The interim fix the issue asks for (#770: the disabled box shown as a line of
@@ -6388,9 +6422,9 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
 
 | Threat | What bounds it | What is left |
 |--------|----------------|--------------|
-| A stolen console session (the cookie in another browser) | The fresh-login window: the remark subject only within 10 minutes of the person's password login; the rate bounds; the bridge's copy mentions the person on their first remark per ask | Remarks as that person, in the threads of open asks they may answer, within that window; no approval, no task beyond the ask |
-| Script injected into the console's page | The page's Content Security Policy (`default-src 'self'`, `console_server/app.py`); every agent text and every remark rendered inert, never as HTML; the same window and bounds | As for a stolen session: a script in the page can send what the person can |
-| A captured console server (RISK-12) | The person's publish right (homes of agents that trust them, 8 KiB, within the window); the asking server's checks; points 4 and 5; the bridge's copy and its own bound | Remarks as every person logged in within their windows, as its answers today; a known deviation until a person's key signs them (point 9) |
+| A stolen console session (the cookie in another browser) | The Keycloak session's lifetime (since 0.127.0 no fresh-login window, the addition to point 1 of 2026-12-17): the console renews the credential only while that session hands out tokens, and a logout or the session's end at Keycloak stops it within 15 minutes; the rate bounds; the bridge's copy mentions the person on their first remark per ask | Remarks as that person, in the threads of open asks they may answer, for as long as the Keycloak session lives (until 0.127.0: 10 minutes after a password login); no approval, no task beyond the ask |
+| Script injected into the console's page | The page's Content Security Policy (`default-src 'self'`, `console_server/app.py`); every agent text and every remark rendered inert, never as HTML; the same bounds | As for a stolen session: a script in the page can send what the person can |
+| A captured console server (RISK-12) | The person's publish right (homes of agents that trust them, 8 KiB, while the Keycloak session lasts); the asking server's checks; points 4 and 5; the bridge's copy and its own bound | Remarks as every person with a live Keycloak session at the console, as its answers today (since 0.127.0 no longer only those logged in within the last 10 minutes); a known deviation until a person's key signs them (point 9) |
 | Free text steering a question's answer (RISK-12) | Only on an open ask the agent asked, by an agent that trusts the person; a remark answers within the question and approves no action: an action of class `effect` or `host` still needs the card-bound go (ADR-021, ADR-022) | More than a button: where a button picks among the agent's own options, a captured console can dictate an approach in its own words. That is class `approach`, which ADR-022 point 2 leaves unsigned for a chat reply too; it widens the console's row in Section 8.2's table in kind, and is named there |
 | A malicious member of the home who is not trusted | No remark subject: the right needs an agent that is theirs or trusts them directly; membership makes no one trusted (Section 8.2) | Their chat posts, gated as today (RT-6.16) |
 | A trusted person who misleads | Points 4 and 5: no approval, no task beyond the ask | What their chat reply can do already, less the approval |
@@ -6752,7 +6786,12 @@ far more than one instance of each service needs.
    - **The console (443):** one host name, whose route also sends `GET /register/v1/` to the bridge's main
      listener and sets `CB_BRIDGE_TRUSTED_PROXIES` (Section 7.1), by the decision on the endpoints (#355).
    - **Certificates** for NATS and the admin API come from an existing Secret or a cert-manager
-     `Certificate` when a value names an issuer; hosts pin the CA with `CB_NATS_CA_FILE`.
+     `Certificate` when a value names an issuer; hosts pin the CA with `CB_NATS_CA_FILE`. A
+     certificate without the in-cluster names (a public ACME issuer, `internalNames: false`, #1159)
+     leaves the services on the in-cluster Service: from 0.127.0 they check its certificate against
+     the public name (`CB_AUTH_NATS_TLS_NAME`, `CB_BRIDGE_NATS_TLS_NAME`, `CB_CONSOLE_NATS_TLS_NAME`),
+     so neither `hostAliases` nor a fixed ClusterIP is needed. `helm test`'s `nats` CLI has no such
+     name and connects by an address the certificate names.
    - **Hardening:** `max_connections`, `max_control_line` and the example's limits as values. The static
      users (the login service's and the optional metrics user's; the bridge has none since 0.115.0)
      share 4222 with everyone, and a network rule cannot tell NATS users apart, so their long random
@@ -7361,9 +7400,10 @@ who are no operators see more in the console (#927).
 **Status:** Proposed 2026-12-16; not built. The owner saw the draft ("Startdienst, so OK") and
 asked for it as a decision of its own on 2026-12-16 at 08:03 (bus post n1:masterplan:23006,
 "Beide ADRs dann gerne erstellen"); written on the 👑's task (bus post
-n1:ai-agent-bus-dev:23895, after n1:ai-agent-bus-dev:23709). The questions at the end are
-not answered: the recommendations are proposals, which the owner may still change at the merge.
-It is the later decision ADR-034 point 3 names.
+n1:ai-agent-bus-dev:23895, after n1:ai-agent-bus-dev:23709). The owner decided the six
+questions at the end on 2026-12-16 at 20:25 (ask n1:masterplan:24060, "ja, alle zehn"); the status stays proposed,
+since the owner decided the answers, not the decision as a whole (bus post
+n1:ai-agent-bus-dev:24704). It is the later decision ADR-034 point 3 names.
 
 **Built as / notes:**
 - **Input:** the draft of the docs agent of 2026-12-15 (not checked against the code), the
@@ -7396,7 +7436,7 @@ It is the later decision ADR-034 point 3 names.
      under both classes. ADR-034 point 6 makes a start on a host `host`, action `run`. The
      draft's lowering of a listed start to `effect` (point 3) leans on ADR-021's tool list
      (point 2) and not on that row; which of the two `run`s a start is when it is listed is
-     the owner's question 1.
+     the owner's question 1 (decided: listed is `effect`).
   4. **The crown is a central role, and the draft let it ask.** The draft names "the crown of
      a home or agents of the owner" as who may ask. ADR-025 says a standing rule is "never held
      by the 👑", and ADR-020 point 2 counts the crown among the central roles: under ADR-030 it
@@ -7446,7 +7486,7 @@ It is the later decision ADR-034 point 3 names.
    rule is `effect`, not `host`: the owner listed the code at their own host, as they list a
    tool as a write outside (ADR-021 point 2). Starting a template **not listed** stays `host`
    and needs the fresh gesture (ADR-034). This is the one change to the class rule, and it needs
-   the owner's consent (question 1). **A listed start without a valid start rule stays `host`;
+   the owner's consent (question 1, given on 2026-12-16). **A listed start without a valid start rule stays `host`;
    a standing rule or a mandate (ADR-025) never covers a start.** So a click with the session
    key alone never starts anything.
 4. **The start rule** is an object like ADR-025's standing rule, signed with the owner's
@@ -7535,7 +7575,7 @@ It is the later decision ADR-034 point 3 names.
 **The login of a started session at the bus (open):** in the experiment each `corral run
 claude` window with the plugin became an agent on the bus at once, with the owner's existing
 login. The concept "further topics" keeps a human's confirmation of the login for a start on a coordinator's
-request. Two ways (question 2):
+request. Two ways (question 2; the owner decided for A on 2026-12-16):
 - **A: the start rule counts as the confirmation** within its quota. The owner allowed the start
   of these templates for these askers with a fresh gesture; a second confirmation per session
   would be the tending the bus is to avoid.
@@ -7577,7 +7617,8 @@ request. Two ways (question 2):
 7. **Section 8.2 and the risk register change with the build,** not with this note (ADR-020
    point 6): the cluster starter's account and the deviation above.
 
-**Open questions** (for the owner, each with its consequences):
+**Decided by the owner** (2026-12-16 at 20:25, ask n1:masterplan:24060, "ja, alle zehn"; the wording of the
+decisions in bus post n1:ai-agent-bus-dev:24703; each question as it stood, its decision below it):
 
 1. **May the start of a template listed at the host, within a start rule, count as `effect`**
    (instead of `host`)? *Yes:* starts on request with no gesture per start, the rule carries the
@@ -7585,21 +7626,33 @@ request. Two ways (question 2):
    the notes' point 3 is settled with it). *No:* each start needs the fresh gesture; a start on a
    coordinator's request then works only with an ask to the owner per start, so not without
    tending.
+   **Decided:** yes. The start of a template listed at the host, within a start rule, counts as
+   `effect`, not `host`. ADR-021 and ADR-025 get the exception "listed is `effect`".
 2. **Does the start rule count as the confirmation of the login (A), or does the confirmation per
    session stay (B)?** See above.
+   **Decided:** yes (way A): the start rule counts as the confirmation of the login of the
+   started session, as long as the template and the quota are narrow.
 3. **Who may ask:** any agent of the owner, as the login service attests it, or only those the
    rule names by agent? The draft's "only the crown" is out (the notes, point 4): the crown is a
    role another person's agent can hold. Recommended: the agents the rule names, narrower.
+   **Decided:** only the owner's agents that the rule names by name may ask; never the crown as
+   a role.
 4. **First limits of the quota:** proposed at most 2 concurrent sessions, 10 starts a day, a
    lifetime of 2 hours, 2 restarts an hour per session, depth 1, and a rule's term of at most
    30 days (the draft: 90). The values are placeholders.
+   **Decided:** the quota as placeholders: 2 concurrent sessions, 10 starts a day, a lifetime of
+   2 hours, 2 restarts an hour per session, depth 1. A start rule's term is 30 days (as
+   ADR-025), not 90.
 5. **Order:** ADR-022's session key is built for 0.125.0 (the notes); first the ACP host of
    ADR-034, then this decision? Both hang on a signed object for a start.
+   **Decided:** settled: ADR-022 (the session key) is built in 0.125.0, so the question is done.
 6. **The cluster:** one instance per owner in a namespace of their own, with a template list the
    owner signs (point 11, proposed), or one dispatcher for many owners with a list the operator
    writes, as a named deviation from ADR-020 point 1? *One per owner:* more instances, no central
    choice of code. *One for many:* simpler to run, but the operator chooses what starts in an
    owner's name, and the quota is counted centrally.
+   **Decided:** no dispatcher for many owners with an operator's list; it is not allowed. It
+   stays one instance per owner in her own namespace, with a list she signs.
 
 ## ADR-037: The evidence log: a NATS client that writes what the bus carried as JSON lines
 
@@ -7611,7 +7664,9 @@ keeping the records out of scope), narrowed on 2026-12-16 at 08:03 ("das Rad nic
 einem parse-baren JSON Format an STDOUT oder in ein File ausgibt … Das reicht hier erstmal."),
 and asked for as a decision of its own the same minute (bus post n1:masterplan:23006, "Beide
 ADRs dann gerne erstellen"); written on the 👑's task (bus post n1:ai-agent-bus-dev:23895, after
-n1:ai-agent-bus-dev:23709). The questions at the end are not answered.
+n1:ai-agent-bus-dev:23709). The owner decided the four questions at the end on 2026-12-16 at
+20:25 (ask n1:masterplan:24060, "ja, alle zehn"); the status stays proposed, since the owner decided the answers,
+not the decision as a whole (bus post n1:ai-agent-bus-dev:24704).
 
 **Built as / notes:**
 - **Input:** the draft of the docs agent of 2026-12-16 (not checked against the code), ADR-014,
@@ -7642,10 +7697,11 @@ n1:ai-agent-bus-dev:23709). The questions at the end are not answered.
      record of open asks, attestations), `ASKCARDS` (24 hours), `TRUST`, `KEYS`, `GOALS` and
      `PROMPTS` (in memory, 35 minutes), and `STATS` (an agent's numbers, 365 days); a permission
      prompt and its verdict, and an ask's full card, are not in `BUS`. The scope of point 3 names streams and subjects, not `BUS` alone;
-     which of them the default reads is question 1.
+     which of them the default reads is question 1 (decided: metadata only, no DMs).
   4. **ADR-034's class of rights is not built.** The draft gives the reader the class "a
      service identity with named subjects" of ADR-034; that class is proposed there and not
-     built. Whether the reader is its first user or gets a class of its own is question 4.
+     built. Whether the reader is its first user or gets a class of its own is question 4 (decided:
+     one shared class).
   5. **"No right to publish" is not possible as the draft says it** (found in the review of
      #1137): a durable consumer needs its acknowledgements, so the reader publishes on
      `$JS.ACK…` of its own consumers. Point 2 names the rights exactly.
@@ -7671,7 +7727,7 @@ n1:ai-agent-bus-dev:23709). The questions at the end are not answered.
 2. **An identity of its own, reading only.** The reader is a service of its own (not the
    console, the bridge or the login service). The login service gives it a class of rights "a
    reader on named subjects" (ADR-034's "service identity with named subjects" reading only, or
-   a class of its own: question 4) and records each change with a revision and a log line. Its
+   a class of its own: question 4, decided for the shared class) and records each change with a revision and a log line. Its
    rights, exactly:
    - **receive** only on the delivery subjects of its own consumers, which the login service
      makes for the configured subject sets, as it makes every consumer (notes, point 2);
@@ -7759,14 +7815,19 @@ n1:ai-agent-bus-dev:23709). The questions at the end are not answered.
    makes a gap line, and a dropped message after an outage too.
 3. **No sink in scope.** For tests `kubectl logs` or a file is enough.
 
-**Open questions** (for the owner, each with its consequences):
+**Decided by the owner** (2026-12-16 at 20:25, ask n1:masterplan:24060, "ja, alle zehn"; the wording of the
+decisions in bus post n1:ai-agent-bus-dev:24703; each question as it stood, its decision below it):
 
 1. **The default:** metadata only and no DMs (proposed). The alternative: content for asks and
    approvals from the start; more value as evidence, more weight of data protection.
+   **Decided:** the default is metadata only, no DMs.
 2. **DMs:** present in the configuration and off until co-determination agrees (proposed)?
+   **Decided:** DMs are present in the configuration but off, until co-determination has agreed.
 3. **What never reaches NATS:** named as a gap (proposed), or a second reader on the Mattermost
    side planned?
+   **Decided:** Mattermost's direct messages are named as a gap; no second reader is planned.
 4. **The class of rights:** the reader as the first user of ADR-034's "service identity with
    named subjects", reading only (proposed: one class for both, built once), or a class of its
    own now, before ADR-034 is built? *One class:* ADR-034's build must fit what the reader
    needs. *Its own:* simpler now, two classes to keep apart later.
+   **Decided:** one shared class for the reader and ADR-034's service identity (reading only).
