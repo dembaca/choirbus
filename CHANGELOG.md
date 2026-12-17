@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.128.0
+
+### Fixed
+
+- **The permission prompts come back after a NATS restart (#1180):** `PROMPTS` is a memory stream, so a NATS restart drops it, and the login service, which made it once at its start, never made it again: every console login's prompts consumer failed with `stream not found` until the login service restarted. Now the next consumer that finds a stream missing makes it again, then itself: `PROMPTS`, and alike `GOALS`, `ASKCARDS`, `TRUST` and `KEYS` when an operator deleted one. A missing core stream (`BUS`, `PRESENCE`, `STATS`) stays the login's error, as before. [The streams' list](docs/arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights), RT-6.43 step 15.
+
 ## 0.127.0
 
 Needs: the login service at 0.127.0 before the console.

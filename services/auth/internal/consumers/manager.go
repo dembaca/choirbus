@@ -149,6 +149,12 @@ type Manager struct {
 	// off while a PromptsStarter has not made the PROMPTS stream.
 	noPrompts  atomic.Bool
 	promptsLog softLog
+
+	// remakes holds, per stream a streamStarter made (GOALS, ASKCARDS, TRUST, KEYS,
+	// PROMPTS), its ensure: a stream gone since (a NATS restart drops the memory
+	// stream PROMPTS, an operator may delete any) is made again when a consumer on
+	// it finds it missing (remade, #1180).
+	remakes sync.Map // stream name -> func(context.Context) error
 }
 
 type agentLock struct {
@@ -661,7 +667,7 @@ func (m *Manager) ReconcileGoals(ctx context.Context, agent, owner string, id Id
 	// per subject. Captured here, since the presence consumer's start is used up
 	// before the others are made (RT-6.35, RT-6.46 step 4).
 	r.fresh = r.starts[SincePresence] > 0
-	if err := m.ensureConsumer(ctx, r.presence, agent, r.owner, r.both, r.starts, r.stamp, r.fresh); err != nil {
+	if err := m.ensureAgentConsumer(ctx, r.presence, agent, r.owner, r.both, r.starts, r.stamp, r.fresh); err != nil {
 		return false, err
 	}
 	delete(r.starts, SincePresence) // read afresh once per login, not again at the final update
@@ -677,7 +683,7 @@ func (m *Manager) ReconcileGoals(ctx context.Context, agent, owner string, id Id
 			return false, err
 		}
 	}
-	if err := m.ensureConsumer(ctx, r.presence, agent, r.owner, r.chans, r.starts, r.stamp, r.fresh); err != nil {
+	if err := m.ensureAgentConsumer(ctx, r.presence, agent, r.owner, r.chans, r.starts, r.stamp, r.fresh); err != nil {
 		return false, err
 	}
 	return verified, nil
@@ -836,14 +842,14 @@ func (r *reconcile) ensureOthers(ctx context.Context) (bool, error) {
 		jobs = append(jobs, func() error {
 			if w.goals { // a missing right on GOALS does not fail the login (RT-6.46)
 				return m.goalsSoft(ctx, r.agent, func(ctx context.Context) error {
-					err := m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
+					err := m.ensureAgentConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
 					verified = err == nil
 					return err
 				})
 			}
 			if w.trust { // a missing right on TRUST does not fail the login (ADR-024)
 				return m.trustSoft(ctx, r.agent, func(ctx context.Context) error {
-					err := m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
+					err := m.ensureAgentConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
 					if v := verifiedOf(ctx); v != nil {
 						v.Trust = err == nil
 					}
@@ -855,10 +861,10 @@ func (r *reconcile) ensureOthers(ctx context.Context) (bool, error) {
 			}
 			if w.keys { // a missing right on KEYS does not fail the login (RT-6.55)
 				return m.keysSoft(ctx, r.agent, func(ctx context.Context) error {
-					return m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
+					return m.ensureAgentConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
 				})
 			}
-			return m.ensureConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
+			return m.ensureAgentConsumer(ctx, w, r.agent, r.owner, r.chans, r.starts, r.stamp, r.fresh)
 		})
 	}
 	err := parallel(jobs)
@@ -1007,6 +1013,36 @@ func (m *Manager) updateFilters(ctx context.Context, w spec, agent string, ci *c
 // objects).
 func (w spec) startsOver(freshSession bool) bool {
 	return (w.presence || w.goals || w.trust || w.keys) && freshSession
+}
+
+// ensureAgentConsumer is ensureConsumer through remade (#1180).
+func (m *Manager) ensureAgentConsumer(ctx context.Context, w spec, agent string, owner owned, chans []string, starts map[string]uint64,
+	stamp string, freshSession bool) error {
+	return m.remade(ctx, w.stream, func(ctx context.Context) error {
+		return m.ensureConsumer(ctx, w, agent, owner, chans, starts, stamp, freshSession)
+	})
+}
+
+// remade runs step, a consumer's making on stream. When it finds the stream
+// missing (10059) and a streamStarter made that stream (remakes), the stream is
+// made again with the starter's own ensure and step runs once more (#1180): a NATS
+// restart drops the memory stream PROMPTS, and an operator may delete any of them,
+// while the starter, done once, tries no more. Any other stream's missing one is
+// step's error as before.
+func (m *Manager) remade(ctx context.Context, stream string, step func(context.Context) error) error {
+	err := step(ctx)
+	if !isAPI(err, errStreamNotFound) {
+		return err
+	}
+	ensure, ok := m.remakes.Load(stream)
+	if !ok {
+		return err
+	}
+	if e := ensure.(func(context.Context) error)(ctx); e != nil {
+		return fmt.Errorf("%w; the stream not made again: %w", err, e)
+	}
+	m.log.Warn("consumers", "event", "stream gone, made again", "stream", stream)
+	return step(ctx)
 }
 
 func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owner owned, chans []string, starts map[string]uint64,

@@ -2273,7 +2273,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     side). `GET /v1/prompts` lists the tool permission prompts the bridge relayed as DMs to this operator, for
     the operator's own agents, from the login's own prompts consumer on `deliver.person.<login>.prompts`. The
     record is the bridge's, one message per agent on `<prompt>.<owner token>.<agent>` in the memory stream
-    `PROMPTS` (35 minutes): format v1 `{"v","prompts","more"?,"iat","exp"}`, at most 8 prompts newest first
+    `PROMPTS` (35 minutes; a NATS restart drops it, and the next console login makes it again, #1180): format v1 `{"v","prompts","more"?,"iat","exp"}`, at most 8 prompts newest first
     (open ones first), each `id` (Claude Code's request id), `text` (the DM's text, cut to 500 characters, with
     `cut`), `asked`, `state` (`open`, `answered`, `expired`) and, once closed, `closed`. The login service
     makes each console login one consumer on `PROMPTS`, filtered on that login's own anchor token
