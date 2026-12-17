@@ -761,6 +761,21 @@ def test_without_the_in_cluster_names_the_test_pods_need_a_name_the_certificate_
     assert all("svc:4222" not in yaml.safe_dump(p) for p in pods)
 
 
+def test_the_external_nats_port_is_a_value():
+    """#1166: agents behind a firewall that lets only 443 out reach NATS on 443; the pod
+    keeps 4222, so the network policy (on the pod's port) and the in-cluster Service stay."""
+    def ports(docs: list[dict], name: str) -> list[dict]:
+        return next(d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == name)["spec"]["ports"]
+    default = render("--set", "nats.expose.type=LoadBalancer")
+    assert ports(default, "t-nats-external") == [{"name": "nats", "port": 4222, "targetPort": "nats"}]
+    docs = render("--set", "nats.expose.type=LoadBalancer", "--set", "nats.expose.port=443")
+    assert ports(docs, "t-nats-external") == [{"name": "nats", "port": 443, "targetPort": "nats"}]
+    assert ports(docs, "t-nats") == [{"name": "nats", "port": 4222, "targetPort": "nats"}]
+    policy = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "t-nats")
+    assert {"port": 4222, "protocol": "TCP"} in policy["spec"]["ingress"][0]["ports"]
+    assert "nats.expose.port" in fails("--set", "nats.expose.type=LoadBalancer", "--set", "nats.expose.port=0")
+
+
 def test_cert_manager_needs_an_issuer():
     err = fails("--set", "nats.tls.certManager.enabled=true", "--set", "nats.tls.secretName=")
     assert "issuerRef.name" in err

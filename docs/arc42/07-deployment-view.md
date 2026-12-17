@@ -65,7 +65,9 @@ rules instead:
 
 **Endpoints** (the owner's decision on the endpoints, #355): one host name for both, the
 console on port 443 and NATS on port 4222, never one shared port (no routing by SNI, ALPN
-or WebSocket). The hosts' `CB_NATS_URL` is then `tls://<host name>:4222` and
+or WebSocket). The chart's `nats.expose.port` (0.128.0) may put NATS on another port, e.g. 443
+for agents behind a firewall that lets only 443 out; NATS then needs a host name of its own,
+since 443 is the console's, and the pod stays on 4222. The hosts' `CB_NATS_URL` is then `tls://<host name>:4222` (or that port) and
 the console's address `https://<host name>`, which a host takes from its join URL
 `https://<host name>/join[/<home>]` from 0.114.0
 ([joining with one URL (RT-6.51)](06-runtime-view.md#651-joining-with-one-url)); the console
