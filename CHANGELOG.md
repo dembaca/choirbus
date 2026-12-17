@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.128.0
+
+### Fixed
+
+- **A new private home's Mattermost channel gets its bot and people again (#1179, RT-6.50 step 2):** the bridge made the channel, then checked that it is not open (ADR-016 decision 4) by reading its type with the bridge bot's token; the bot is not in the fresh private channel yet, Mattermost answered 403, and the bridge stopped there: no bot, no people, no chat id reported. It now reads the type with its admin token, still before anyone is added. Until then, adding the bridge bot to the channel by hand was the workaround.
+
 ## 0.127.0
 
 Needs: the login service at 0.127.0 before the console.

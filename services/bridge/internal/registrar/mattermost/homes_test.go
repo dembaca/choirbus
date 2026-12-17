@@ -201,3 +201,31 @@ func TestArchiveChannel(t *testing.T) {
 		t.Fatal("500: no error")
 	}
 }
+
+// #1179: the keeper reads a home channel's type with the admin token, which reads a private
+// channel the bridge bot is not in yet; anything but P is open, so a surprise fails closed.
+func TestChannelOpen(t *testing.T) {
+	typ, status := "P", http.StatusOK
+	m, rig := homesServer(t, func(w http.ResponseWriter, _ *http.Request, _ map[string]string) {
+		w.WriteHeader(status)
+		if status == http.StatusOK {
+			_, _ = w.Write([]byte(`{"id":"chan1","type":"` + typ + `"}`))
+		}
+	})
+	open, err := m.ChannelOpen(context.Background(), "chan1")
+	if err != nil || open {
+		t.Fatalf("private: %v %v", open, err)
+	}
+	if r := rig.all()[0]; r.method != "GET" || r.path != "/api/v4/channels/chan1" {
+		t.Fatalf("request %+v", r)
+	}
+	for _, typ = range []string{"O", "D", ""} {
+		if open, err := m.ChannelOpen(context.Background(), "chan1"); err != nil || !open {
+			t.Fatalf("type %q: %v %v", typ, open, err)
+		}
+	}
+	status = http.StatusNotFound
+	if _, err := m.ChannelOpen(context.Background(), "chan1"); err == nil {
+		t.Fatal("404: no error")
+	}
+}

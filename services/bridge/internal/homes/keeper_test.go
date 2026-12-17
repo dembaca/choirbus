@@ -43,6 +43,10 @@ type fakes struct {
 
 	notes    map[string]Note
 	failMade bool // the next write of a note that sets Made fails
+
+	adminOpen  bool  // the type the admin token reads: open to the team
+	adminOpErr error // the admin token's read of the type fails
+	typeReads  int   // the admin token's reads of a channel's type
 }
 
 func newFakes() *fakes {
@@ -98,6 +102,13 @@ func (a fAdmin) AddMember(_ context.Context, ch, user string) error {
 	}
 	a.f.added = append(a.f.added, ch+"|"+user)
 	return nil
+}
+func (a fAdmin) ChannelOpen(_ context.Context, ch string) (bool, error) {
+	a.f.mu.Lock()
+	defer a.f.mu.Unlock()
+	a.f.typeReads++
+	a.f.ev("type %s", ch)
+	return a.f.adminOpen, a.f.adminOpErr
 }
 func (a fAdmin) ArchiveChannel(_ context.Context, ch string) error {
 	a.f.mu.Lock()
@@ -918,6 +929,7 @@ func TestKeeperPostsNothingIntoAnOpenChannelOfAHomeThatIsNotPublic(t *testing.T)
 	f.people = []string{"anchor1"}
 	f.own("anchor1", "u1")
 	open := true
+	f.adminOpen = true // the admin token reads the same channel (#1179): one cache for both
 	s := caught(bound("a", Active, mmID))
 	s.WithOpen(func(context.Context, string) (bool, error) { return open, nil })
 	k := f.keeper(s, nil)
@@ -937,5 +949,56 @@ func TestKeeperPostsNothingIntoAnOpenChannelOfAHomeThatIsNotPublic(t *testing.T)
 	k.line(ctx, "a", mmID, "x")
 	if len(f.lines) != 1 {
 		t.Fatalf("no line after the channel became private: %v", f.lines)
+	}
+}
+
+// #1179: the bridge bot cannot read a private channel it is not in yet (Mattermost answers 403),
+// so the keeper reads a new home's channel type with the admin token before it joins the bot:
+// the channel gets its bot and people, and the check that it is not open (ADR-016 decision 4)
+// still runs before anyone is added.
+func TestKeeperReadsANewPrivateChannelsTypeWithTheAdminToken(t *testing.T) {
+	f := newFakes()
+	f.own("a1", "u1")
+	s := caught(bound("web-app", Active, ""))
+	s.WithOpen(func(context.Context, string) (bool, error) {
+		return false, errors.New("GET /api/v4/channels/x: 403 Forbidden") // the bot, not in the channel
+	})
+	k := f.keeper(s, nil)
+	k.Once(context.Background())
+	want := []string{f.createdID + "|botid", f.createdID + "|u1"}
+	if !reflect.DeepEqual(f.added, want) || !reflect.DeepEqual(f.reported, []string{"web-app|" + f.createdID}) {
+		t.Fatalf("added %v, reported %v, events %v", f.added, f.reported, f.events)
+	}
+	typeAt, botAt := f.index("type "+f.createdID), f.index("add botid")
+	if f.typeReads != 1 || typeAt < 0 || typeAt > botAt {
+		t.Fatalf("the type is not read with the admin token before the bot joins: %v", f.events)
+	}
+}
+
+// The admin token's read keeps ADR-016 decision 4: a channel it reads as open, or a read that
+// fails, gets neither the bot nor people, and no chat id is reported.
+func TestKeeperJoinsNobodyWhenTheAdminTokenReadsAnOpenChannel(t *testing.T) {
+	for _, x := range []struct {
+		name string
+		open bool
+		err  error
+	}{
+		{name: "open", open: true},
+		{name: "unread", err: errors.New("500")},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			f := newFakes()
+			f.own("a1", "u1")
+			f.adminOpen, f.adminOpErr = x.open, x.err
+			k := f.keeper(caught(bound("web-app", Active, "")), nil)
+			k.Once(context.Background())
+			if len(f.added) != 0 || len(f.reported) != 0 {
+				t.Fatalf("added %v, reported %v", f.added, f.reported)
+			}
+			_, err := k.join(context.Background(), "web-app", f.createdID)
+			if x.open && !errors.Is(err, ErrOpenChannel) || !x.open && err == nil {
+				t.Fatalf("join: %v", err)
+			}
+		})
 	}
 }
