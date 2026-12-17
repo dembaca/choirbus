@@ -776,6 +776,69 @@ def test_the_external_nats_port_is_a_value():
     assert "nats.expose.port" in fails("--set", "nats.expose.type=LoadBalancer", "--set", "nats.expose.port=0")
 
 
+WS = ("--set", "nats.websocket.enabled=true",
+      "--set", "nats.websocket.from[0].namespaceSelector.matchLabels.kubernetes\\.io/metadata\\.name=gw")
+WS_ROUTE = (*WS, "--set", "nats.websocket.route.enabled=true",
+            "--set", "nats.websocket.route.parentRefs[0].name=apps",
+            "--set", "nats.websocket.route.parentRefs[0].namespace=gw",
+            "--set", "nats.websocket.route.parentRefs[0].sectionName=https-0",
+            "--set", "nats.websocket.route.hostnames[0]=nats.apps.example.org")
+
+
+def _nats_conf(docs: list[dict]) -> str:
+    return of_kind(docs, "ConfigMap", "nats")["data"]["nats-server.conf"]
+
+
+def _nats_policy(docs: list[dict]) -> dict:
+    return next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "t-nats")
+
+
+def test_without_websocket_nothing_changes():
+    """nats.websocket off (the default): no listener, no port, no rule, no route."""
+    docs = render()
+    assert "websocket" not in _nats_conf(docs)
+    assert [p["name"] for p in of_kind(docs, "Service", "nats")["spec"]["ports"]] == ["nats"]
+    ports = of_kind(docs, "StatefulSet", "nats")["spec"]["template"]["spec"]["containers"][0]["ports"]
+    assert ports == [{"name": "nats", "containerPort": 4222}]
+    assert all(r["ports"] == [{"port": 4222, "protocol": "TCP"}] for r in _nats_policy(docs)["spec"]["ingress"])
+    assert not [d for d in docs if d["kind"] == "HTTPRoute"]
+
+
+def test_the_websocket_listener_sits_behind_the_gateway():
+    """ADR-033 point 7, amended 2026-12-17: a WebSocket listener without TLS on 8080, reached only
+    by the gateway's peers; 4222 keeps TLS; it works without the external LoadBalancer."""
+    docs = render(*WS_ROUTE)
+    conf = _nats_conf(docs)
+    assert "websocket {\n  port: 8080\n  no_tls: true\n}" in conf
+    assert "handshake_first: true" in conf          # 4222 stays TLS
+    assert {"name": "websocket", "port": 8080, "targetPort": "websocket"} in of_kind(docs, "Service", "nats")["spec"]["ports"]
+    c = of_kind(docs, "StatefulSet", "nats")["spec"]["template"]["spec"]["containers"][0]
+    assert {"name": "websocket", "containerPort": 8080} in c["ports"]
+    assert not [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "t-nats-external"]
+    (rule,) = [r for r in _nats_policy(docs)["spec"]["ingress"] if {"port": 8080, "protocol": "TCP"} in r["ports"]]
+    assert rule["from"] == [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "gw"}}}]
+    assert rule["ports"] == [{"port": 8080, "protocol": "TCP"}]
+    (route,) = [d for d in docs if d["kind"] == "HTTPRoute"]
+    assert route["apiVersion"] == "gateway.networking.k8s.io/v1"
+    assert route["metadata"]["name"] == "t-nats-websocket"
+    assert route["spec"]["parentRefs"] == [{"name": "apps", "namespace": "gw", "sectionName": "https-0"}]
+    assert route["spec"]["hostnames"] == ["nats.apps.example.org"]
+    assert route["spec"]["rules"] == [{"backendRefs": [{"name": "t-nats", "port": 8080}]}]
+    # the route is optional: the listener without one (another gateway's own route)
+    assert not [d for d in render(*WS) if d["kind"] == "HTTPRoute"]
+
+
+def test_the_websocket_listener_needs_its_peers_and_the_route_its_gateway():
+    """No TLS on 8080, so no rule that lets anyone in; a route needs its gateway and names."""
+    assert "nats.websocket.from" in fails("--set", "nats.websocket.enabled=true")
+    assert render("--set", "nats.websocket.enabled=true", "--set", "networkPolicy.enabled=false")
+    assert "parentRefs" in fails(*WS, "--set", "nats.websocket.route.enabled=true",
+                                 "--set", "nats.websocket.route.hostnames[0]=n.example.org")
+    assert "hostnames" in fails(*WS, "--set", "nats.websocket.route.enabled=true",
+                                "--set", "nats.websocket.route.parentRefs[0].name=apps")
+    assert "needs nats.websocket.enabled" in fails("--set", "nats.websocket.route.enabled=true")
+
+
 def test_cert_manager_needs_an_issuer():
     err = fails("--set", "nats.tls.certManager.enabled=true", "--set", "nats.tls.secretName=")
     assert "issuerRef.name" in err

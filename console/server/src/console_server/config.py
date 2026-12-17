@@ -311,11 +311,16 @@ def check_served(host_name: str, name: str, value: str) -> None:
         _plain_url(value, name, ("https",))
     elif host_name == "CB_NATS_URL":
         # a list, comma-separated (the hosts also read blanks; the console
-        # serves none), every item a URL: an empty item is refused
-        for url in value.split(","):
+        # serves none), every item a URL: an empty item is refused. tls://, or wss://
+        # behind an HTTPS gateway (ADR-033 point 7, amended 2026-12-17); all of one
+        # scheme, as the hosts require (natsbus._tls_mode)
+        urls = value.split(",")
+        for url in urls:
             if not url:
                 raise ConfigError(f"{name}: an empty item in the list")
-            _plain_url(url, name, ("tls",))
+            _plain_url(url, name, ("tls", "wss"))
+        if len({urlsplit(url).scheme for url in urls}) > 1:
+            raise ConfigError(f"{name}: all tls:// or all wss://, not mixed")
     elif host_name == "MM_REGISTRAR_KEYS":
         # parsed as the hosts parse it (attest.pinned): every entry a key
         if not attest.pinned(value) or attest.keys_warning(value):

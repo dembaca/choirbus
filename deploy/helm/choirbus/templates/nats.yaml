@@ -23,6 +23,15 @@
 {{- end -}}
 {{- $conf = $conf | replace "store_dir: \"<JETSTREAM_STORE_DIR>\"" (printf "store_dir: \"/data/jetstream\"\n  max_file_store: %s" $n.storage.maxFileStore) | replace "timeout: 3s" (printf "timeout: %s" $n.limits.authorizationTimeout) -}}
 {{- $conf = printf "%s\nmax_connections: %d\nmax_control_line: %d\npid_file: \"/var/run/nats/nats.pid\"\n" $conf (int $n.limits.maxConnections) (int $n.limits.maxControlLine) -}}
+{{- $ws := default dict $n.websocket -}}
+{{- if $ws.enabled -}}
+{{- if and .Values.networkPolicy.enabled (not $ws.from) -}}
+{{- fail "nats.websocket.from: the peers (the gateway's pods or namespace) that may reach the WebSocket listener on 8080, which has no TLS" -}}
+{{- end -}}
+{{- /* Behind an HTTPS gateway that ends TLS (ADR-033 point 7, amended 2026-12-17): the same
+  authentication as 4222 (the auth callout), no TLS of its own. */ -}}
+{{- $conf = printf "%s\n# The WebSocket listener behind the HTTPS gateway (nats.websocket): TLS ends at the gateway.\nwebsocket {\n  port: 8080\n  no_tls: true\n}\n" $conf -}}
+{{- end -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -77,6 +86,9 @@ spec:
           args: ["-c", "/etc/nats-config/nats-server.conf"]
           ports:
             - {name: nats, containerPort: 4222}
+            {{- if $ws.enabled }}
+            - {name: websocket, containerPort: 8080}
+            {{- end }}
           readinessProbe:
             tcpSocket: {port: nats}
             {{- with (include "choirbus.probeTimings" (dict "set" $np.readiness "path" "nats.probes.readiness")) }}
@@ -155,6 +167,10 @@ spec:
   selector: {{- include "choirbus.selector" $c | nindent 4 }}
   ports:
     - {name: nats, port: 4222, targetPort: nats}
+    {{- if $ws.enabled }}
+    # The gateway's backend (nats.websocket): no TLS, reached only by nats.websocket.from.
+    - {name: websocket, port: 8080, targetPort: websocket}
+    {{- end }}
 {{- if eq $n.expose.type "LoadBalancer" }}
 ---
 apiVersion: v1
@@ -178,5 +194,30 @@ spec:
     {{- if or (lt $port 1) (gt $port 65535) }}{{ fail "nats.expose.port: a port from 1 to 65535 (e.g. 443 or 4222)" }}{{ end }}
     # The port agents dial; the pod listens on 4222 (targetPort), where the network policy acts.
     - {name: nats, port: {{ $port }}, targetPort: nats}
+{{- end }}
+{{- $route := default dict $ws.route }}
+{{- if and $ws.enabled $route.enabled }}
+---
+# The route from the cluster's HTTPS gateway to the WebSocket listener (nats.websocket.route).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}-websocket
+  labels: {{- include "choirbus.labels" $c | nindent 4 }}
+  {{- with $route.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  parentRefs:
+    {{- if not $route.parentRefs }}{{ fail "nats.websocket.route.parentRefs: the gateway's HTTPS listener, [{name, namespace, sectionName}]" }}{{ end }}
+    {{- toYaml $route.parentRefs | nindent 4 }}
+  hostnames:
+    {{- if not $route.hostnames }}{{ fail "nats.websocket.route.hostnames: the host names agents dial (wss://<name>), which the gateway's certificate covers" }}{{ end }}
+    {{- toYaml $route.hostnames | nindent 4 }}
+  rules:
+    - backendRefs:
+        - {name: {{ $name }}, port: 8080}
+{{- else if $route.enabled }}
+{{- fail "nats.websocket.route.enabled needs nats.websocket.enabled" }}
 {{- end }}
 {{- end }}
