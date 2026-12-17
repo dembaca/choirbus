@@ -56,6 +56,9 @@ type Admin interface {
 	HomeChannel(ctx context.Context, name string) (ChannelFacts, bool, error)
 	CreatePrivateChannel(ctx context.Context, name, display, purpose string) (string, error)
 	AddMember(ctx context.Context, channelID, userID string) error
+	// ChannelOpen: whether the channel is open to the team (anything but type P), read with the
+	// admin token, which reads a private channel the bridge bot is not in yet (#1179).
+	ChannelOpen(ctx context.Context, channelID string) (bool, error)
 	ArchiveChannel(ctx context.Context, channelID string) error
 	Person(ctx context.Context, userID string) (PersonFacts, error)
 }
@@ -428,9 +431,12 @@ func intent() string {
 
 // join adds the bridge bot and the home's people; it only adds, never
 // removes (ADR-016 decision 5). A person who cannot be added is logged and
-// skipped: one account must not keep the home from its channel.
+// skipped: one account must not keep the home from its channel. The check
+// that the channel is not open comes first and reads the type with the admin
+// token: the bridge bot cannot read a private channel before it is in it, so
+// a new home's channel would never get its bot (#1179).
 func (k *Keeper) join(ctx context.Context, home, channelID string) (int, error) {
-	if err := k.Set.guardOpen(ctx, home, channelID); err != nil {
+	if err := k.Set.guardOpenBy(ctx, home, channelID, k.Admin.ChannelOpen); err != nil {
 		return 0, err // a home that is not public gets no people into an open channel
 	}
 	if err := k.Admin.AddMember(ctx, channelID, k.BotID); err != nil {
