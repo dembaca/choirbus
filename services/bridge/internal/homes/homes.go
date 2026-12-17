@@ -361,7 +361,18 @@ func (s *Set) Allowed(ctx context.Context, name, id string) error { return s.gua
 // error, never a pass, so the caller tries again. A pinned home without a record has no privacy to
 // compare: unchanged.
 func (s *Set) guardOpen(ctx context.Context, name, id string) error {
-	if s == nil || s.open == nil || id == "" {
+	if s == nil {
+		return nil
+	}
+	return s.guardOpenBy(ctx, name, id, s.open)
+}
+
+// guardOpenBy is guardOpen with the channel's type read by open: the keeper
+// reads it with the admin token before it joins the bridge bot (#1179), since
+// the bot cannot read a private channel it is not in yet. One cache for both
+// readers: the type is the channel's, not the reader's.
+func (s *Set) guardOpenBy(ctx context.Context, name, id string, open func(ctx context.Context, id string) (bool, error)) error {
+	if s == nil || open == nil || id == "" {
 		return nil
 	}
 	s.mu.RLock()
@@ -376,7 +387,7 @@ func (s *Set) guardOpen(ctx context.Context, name, id string) error {
 		now = s.now
 	}
 	if !read || seen.iat != rec.IAT || seen.id != id || now().Sub(seen.at) >= openTTL {
-		open, err := s.open(ctx, id)
+		open, err := open(ctx, id)
 		if err != nil {
 			return fmt.Errorf("the type of the channel %s of the home %q is not read to check it is not open: %w", id, name, err)
 		}
