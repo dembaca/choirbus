@@ -67,6 +67,14 @@ func (f *fakes) ev(format string, a ...any) {
 	f.events = append(f.events, fmt.Sprintf(format, a...))
 }
 
+// before: event a happened, and before event b.
+func (f *fakes) before(a, b string) bool {
+	i := f.index(a)
+	return i >= 0 && i < f.index(b)
+}
+
+var errRead = errors.New("500")
+
 func (f *fakes) index(event string) int {
 	for i, e := range f.events {
 		if e == event {
@@ -965,12 +973,12 @@ func TestKeeperReadsANewPrivateChannelsTypeWithTheAdminToken(t *testing.T) {
 	})
 	k := f.keeper(s, nil)
 	k.Once(context.Background())
-	want := []string{f.createdID + "|botid", f.createdID + "|u1"}
-	if !reflect.DeepEqual(f.added, want) || !reflect.DeepEqual(f.reported, []string{"web-app|" + f.createdID}) {
-		t.Fatalf("added %v, reported %v, events %v", f.added, f.reported, f.events)
+	got := [][]string{f.added, f.reported}
+	want := [][]string{{f.createdID + "|botid", f.createdID + "|u1"}, {"web-app|" + f.createdID}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("added and reported %v, events %v", got, f.events)
 	}
-	typeAt, botAt := f.index("type "+f.createdID), f.index("add botid")
-	if f.typeReads != 1 || typeAt < 0 || typeAt > botAt {
+	if f.typeReads != 1 || !f.before("type "+f.createdID, "add botid") {
 		t.Fatalf("the type is not read with the admin token before the bot joins: %v", f.events)
 	}
 }
@@ -982,9 +990,10 @@ func TestKeeperJoinsNobodyWhenTheAdminTokenReadsAnOpenChannel(t *testing.T) {
 		name string
 		open bool
 		err  error
+		want error // what join answers
 	}{
-		{name: "open", open: true},
-		{name: "unread", err: errors.New("500")},
+		{name: "open", open: true, want: ErrOpenChannel},
+		{name: "unread", err: errRead, want: errRead},
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			f := newFakes()
@@ -996,7 +1005,7 @@ func TestKeeperJoinsNobodyWhenTheAdminTokenReadsAnOpenChannel(t *testing.T) {
 				t.Fatalf("added %v, reported %v", f.added, f.reported)
 			}
 			_, err := k.join(context.Background(), "web-app", f.createdID)
-			if x.open && !errors.Is(err, ErrOpenChannel) || !x.open && err == nil {
+			if !errors.Is(err, x.want) {
 				t.Fatalf("join: %v", err)
 			}
 		})
