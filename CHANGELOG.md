@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## 0.128.0
 
+### Added
+
+- **The external NATS port is a value (#1166):** `nats.expose.port` (default 4222) sets the port of the `<release>-nats-external` LoadBalancer Service, e.g. 443 for agents behind a firewall that lets only 443 out; before, it was fixed at 4222 and DG-i patched the rendered Service. The pod keeps listening on 4222 (`targetPort: nats`), so the network policies and the services inside the cluster are unchanged; `console.serve.natsUrl` (the hosts' `CB_NATS_URL`) names the new port ([the operator guide](docs/operator-guide.md#install-with-the-chart)).
+
 ### Fixed
 
 - **The permission prompts come back after a NATS restart (#1180):** `PROMPTS` is a memory stream, so a NATS restart drops it, and the login service, which made it once at its start, never made it again: every console login's prompts consumer failed with `stream not found` until the login service restarted. Now the next consumer that finds a stream missing makes it again, then itself: `PROMPTS`, and alike `GOALS`, `ASKCARDS`, `TRUST` and `KEYS` when an operator deleted one. A missing core stream (`BUS`, `PRESENCE`, `STATS`) stays the login's error, as before. [The streams' list](docs/arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights), RT-6.43 step 15.

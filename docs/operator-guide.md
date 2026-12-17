@@ -25,7 +25,8 @@ Helm release `choirbus` in the namespace `choirbus`.
   without it, but the chart always runs the bridge, which also signs the records hosts check,
   and the bridge needs Mattermost's address and a bot. The chart does not install it.
 - **One host name** for the console and the bridge's records (HTTPS, 443), and a reachable
-  address for NATS (raw TLS, 4222). Both can be the same name.
+  address for NATS (raw TLS, 4222, or another port with `nats.expose.port`). Both can be the
+  same name, except with NATS on 443: then NATS needs an address of its own.
 - **Certificates** for NATS and the login service's admin API: your own Secrets, or
   cert-manager.
 
@@ -227,7 +228,7 @@ running from a release you checked.
    | `nats.keys.serviceUser`, `.jsUser`, `.issuer`, `.xkey` (`.metricsUser`) | the public keys |
    | `nats.tls.secretName` | NATS's certificate; it names `<release>-nats` (the services' address) and the name agents use |
    | `nats.reloader.image` | an image with `nats-server-config-reloader`, pinned by digest; or `nats.reloader.enabled: false` |
-   | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222, never an HTTP Ingress. The chart sets `externalTrafficPolicy: Local`, so the login service sees each agent's own address: it limits logins per source (a burst of 30), and agents behind one address share that limit. Name every address that carries many agents (a shared NAT, a gateway, a load balancer that source-NATs) in `CB_AUTH_CALLOUT_GATEWAYS` through `auth.extraEnv` ([why](operator-guide/manual-install.md#nats-jetstream-tls-the-auth-callout-and-the-static-keys), *Before NATS faces the internet*) |
+   | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222 (`nats.expose.port` sets another, e.g. 443 for agents behind a firewall that lets only 443 out; the pod and the network policies stay on 4222, and `console.serve.natsUrl` names that port), never an HTTP Ingress. The chart sets `externalTrafficPolicy: Local`, so the login service sees each agent's own address: it limits logins per source (a burst of 30), and agents behind one address share that limit. Name every address that carries many agents (a shared NAT, a gateway, a load balancer that source-NATs) in `CB_AUTH_CALLOUT_GATEWAYS` through `auth.extraEnv` ([why](operator-guide/manual-install.md#nats-jetstream-tls-the-auth-callout-and-the-static-keys), *Before NATS faces the internet*) |
    | `auth.natsUrl` | defaults to the bundled server; the account is `BUS` |
    | `auth.keycloak.issuer`, `.jwksUrl` (`…/protocol/openid-connect/certs`), `.clientId` | the realm and the bus's client |
    | `auth.memberGroup` and the other groups | *Prepare Keycloak*, step 4 |
@@ -376,7 +377,7 @@ from your TXT record or the one its person set by hand
    |---|---|---|
    | `loginIssuer` | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
    | `loginClientId` | `CB_LOGIN_CLIENT_ID` | `agent-bus` |
-   | `natsUrl` | `CB_NATS_URL` | `tls://nats.example.test:4222` |
+   | `natsUrl` | `CB_NATS_URL` | `tls://nats.example.test:4222`, with `nats.expose.port`'s port (`…:443`) |
    | `recordsUrl` | `CB_RECORDS_URL` | `https://console.example.test` (required: without it hosts read no signed record) |
    | `recordSigners` | `CB_RECORD_SIGNERS` | the entry `bridge-keygen` printed |
    | `mmChatUrl` | `CB_MM_CHAT_URL` | `https://chat.example.test` (hosts ignore it; the fingerprint covers it) |
