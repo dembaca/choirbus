@@ -36,7 +36,7 @@ The mirror writes out every link that is not what it shows (another host than it
 
 Read from the environment, in `internal/config/config.go`; every secret is a file. An
 invalid or missing required setting stops the start with a message naming it. The
-names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-38).
+names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-39).
 
 **Required**
 
@@ -54,6 +54,7 @@ names with their old spellings: [env-names](../../docs/env-names.md#the-bridge-3
 | Setting | What it is |
 |---|---|
 | `CB_BRIDGE_CA_FILE` | the CA of the NATS server's certificate |
+| `CB_BRIDGE_NATS_TLS_NAME` | the name the NATS server's certificate is checked against (and sent as SNI) in place of the URL's host; only with `tls://` |
 | `CB_BRIDGE_MM_ALLOW_HTTP` | `true`: plain http to a Mattermost that is not loopback, the token in clear text; default false |
 | `CB_BRIDGE_LISTEN_ADDR` | the main listener: `/healthz` and the signed records; default `127.0.0.1:8095` |
 | `CB_BRIDGE_PROPS_PREFIX` | must equal the hosts' `CB_PROPS_PREFIX`; default `x_` |

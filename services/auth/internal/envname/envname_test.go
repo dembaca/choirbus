@@ -247,9 +247,9 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(doc), "\n### The login service and authd (65)\n")
+	_, section, ok := strings.Cut(string(doc), "\n### The login service and authd (66)\n")
 	if !ok {
-		t.Fatal("docs/env-names.md has no section \"The login service and authd (65)\"")
+		t.Fatal("docs/env-names.md has no section \"The login service and authd (66)\"")
 	}
 	section, _, _ = strings.Cut(section, "\n### ")
 	row := regexp.MustCompile("(?m)^\\| `([A-Z0-9_]+)` \\| `(CB_[A-Z0-9_]+)` \\|")
@@ -261,11 +261,11 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 		}
 		want[m[2]] = []string{m[1]}
 	}
-	if len(want) != 65 {
-		t.Fatalf("the doc's login table has %d rows, want 65 (+ CB_AUTH_CONSOLE_RP_ID and CB_AUTH_CONSOLE_ORIGIN, RT-6.55;  + CB_AUTH_BRIDGE_NKEY, #318; + CB_AUTH_TRUST_PREFIX, ADR-024; + CB_AUTH_PROMPTS_PREFIX): %v", len(want), want)
+	if len(want) != 66 {
+		t.Fatalf("the doc's login table has %d rows, want 66 (+ CB_AUTH_CONSOLE_RP_ID and CB_AUTH_CONSOLE_ORIGIN, RT-6.55;  + CB_AUTH_BRIDGE_NKEY, #318; + CB_AUTH_TRUST_PREFIX, ADR-024; + CB_AUTH_PROMPTS_PREFIX; + CB_AUTH_NATS_TLS_NAME): %v", len(want), want)
 	}
-	if n := len(Service()) + len(Authd()); n != 65 {
-		t.Fatalf("Service and Authd list %d names, want 65", n)
+	if n := len(Service()) + len(Authd()); n != 66 {
+		t.Fatalf("Service and Authd list %d names, want 66", n)
 	}
 	if !reflect.DeepEqual(renamed, want) {
 		t.Fatalf("the rename table is %v\nthe doc says %v", renamed, want)

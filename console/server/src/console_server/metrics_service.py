@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 from nats.aio.client import Client as NatsClient
 
 from .nats_read import View
-from .nats_read import tls_context  # noqa: PLC0415  the same TLS as every reading
+from .nats_read import tls_options  # noqa: PLC0415  the same TLS as every reading
 from . import config  # noqa: F401  the type of the settings (a seam for tests)
 
 if TYPE_CHECKING:  # the seam the tests replace: one call per subscribe
@@ -96,9 +96,7 @@ class MetricsService:
         if lost is not None:
             kw["disconnected_cb"] = on_lost
             kw["closed_cb"] = on_lost
-        tls = tls_context(self.settings)
-        if tls is not None:
-            kw = {"tls": tls, "tls_handshake_first": True, **kw}
+        kw = {**tls_options(self.settings), **kw}
         nc = NatsClient()
         await nc.connect([self.settings.nats_url], **kw)
         return nc

@@ -72,7 +72,7 @@ binding: without it the bridge starts, warns once and carries every person's pos
 ([upgrading to 0.118.0](docs/operator-guide/upgrade-notes.md#upgrading-to-01180-the-core-without-mattermost)). It
 also serves the agents' own bots and the homes' channels. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
-[docs/env-names.md](docs/env-names.md#the-bridge-38). Other chats would each get a
+[docs/env-names.md](docs/env-names.md#the-bridge-39). Other chats would each get a
 bridge of their own; none is built.
 
 ## Harnesses

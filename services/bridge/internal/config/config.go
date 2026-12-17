@@ -21,6 +21,7 @@ type Config struct {
 	NATSURL       string   // CB_BRIDGE_NATS_URL, tls:// in the lab
 	SeedFile      string   // CB_BRIDGE_NATS_SEED_FILE, the read-only user's nkey seed
 	CAFile        string   // CB_BRIDGE_CA_FILE, optional: the server's CA
+	NATSTLSName   string   // CB_BRIDGE_NATS_TLS_NAME, optional: the name the server's certificate is checked against; empty: the URL's host
 	MMURL         string   // CB_BRIDGE_MM_URL, https; http only to a loopback host or with MMAllowHTTP
 	MMAllowHTTP   bool     // CB_BRIDGE_MM_ALLOW_HTTP, default false: http to any host, the token in clear text
 	MMPlainHTTP   bool     // derived: http to a host that is not loopback, allowed by MMAllowHTTP; the token goes in clear text
@@ -132,6 +133,7 @@ func Load(env *Env) (Config, error) {
 		NATSURL:       strings.TrimSpace(get("CB_BRIDGE_NATS_URL", "BRIDGE_NATS_URL")),
 		SeedFile:      strings.TrimSpace(get("CB_BRIDGE_NATS_SEED_FILE", "BRIDGE_NATS_SEED_FILE")),
 		CAFile:        strings.TrimSpace(get("CB_BRIDGE_CA_FILE", "BRIDGE_CA_FILE")),
+		NATSTLSName:   strings.TrimSpace(get("CB_BRIDGE_NATS_TLS_NAME", "")), // new in 0.127.0: no old spelling
 		MMURL:         strings.TrimRight(strings.TrimSpace(get("CB_BRIDGE_MM_URL", "BRIDGE_MM_URL")), "/"),
 		MMToken:       strings.TrimSpace(get("CB_BRIDGE_MM_TOKEN_FILE", "BRIDGE_MM_TOKEN_FILE")),
 		MMTeam:        strings.TrimSpace(get("CB_BRIDGE_MM_TEAM", "BRIDGE_MM_TEAM")),

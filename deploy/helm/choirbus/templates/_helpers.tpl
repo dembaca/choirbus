@@ -4,14 +4,46 @@
 {{- end -}}
 
 {{/*
-The bundled NATS's in-cluster address, the default of every natsUrl: empty without the bundled
-NATS, and empty when its cert-manager certificate leaves the in-cluster names out
-(nats.tls.certManager.internalNames: false, #1159), since the certificate would not match it.
+The bundled NATS's in-cluster address, the default of the services' natsUrl: empty without the
+bundled NATS. When its cert-manager certificate leaves the in-cluster names out
+(nats.tls.certManager.internalNames: false, #1159), the services still dial the Service, by its
+full name, and check the certificate against choirbus.natsTlsName.
 */}}
 {{- define "choirbus.natsDefaultUrl" -}}
 {{- $n := .Values.nats -}}
+{{- if $n.bundled -}}
+{{- if or (not $n.tls.certManager.enabled) $n.tls.certManager.internalNames -}}
+{{- printf "tls://%s-nats:4222" .Release.Name -}}
+{{- else -}}
+{{- printf "tls://%s-nats.%s.svc:4222" .Release.Name .Release.Namespace -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The default of tests.natsUrl: the bundled NATS's in-cluster address only where its certificate
+names it. The nats CLI of the helm test pods has no TLS server name, so with
+nats.tls.certManager.internalNames: false they need an address the certificate names.
+*/}}
+{{- define "choirbus.natsTestUrl" -}}
+{{- $n := .Values.nats -}}
 {{- if and $n.bundled (or (not $n.tls.certManager.enabled) $n.tls.certManager.internalNames) -}}
 {{- printf "tls://%s-nats:4222" .Release.Name -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The name a service checks the NATS server's certificate against (its CB_*_NATS_TLS_NAME); empty:
+the URL's host. nats.tls.serverName where set; else, for a service on the default address, the
+certificate's first dnsName when it leaves the in-cluster names out. Takes {root, url}, url
+being the service's own natsUrl value.
+*/}}
+{{- define "choirbus.natsTlsName" -}}
+{{- $n := .root.Values.nats -}}
+{{- if $n.tls.serverName -}}
+{{- $n.tls.serverName -}}
+{{- else if and (not .url) $n.bundled $n.tls.certManager.enabled (not $n.tls.certManager.internalNames) -}}
+{{- first $n.tls.certManager.dnsNames -}}
 {{- end -}}
 {{- end -}}
 

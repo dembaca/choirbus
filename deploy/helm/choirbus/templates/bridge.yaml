@@ -16,19 +16,19 @@
 {{- end }}
 {{- $env := dict
       "CB_BRIDGE_LISTEN_ADDR" "0.0.0.0:8095"
-      "CB_BRIDGE_NATS_URL" (default (include "choirbus.natsDefaultUrl" .) $b.natsUrl | required "bridge.natsUrl: the NATS server (tls://...); the bundled NATS's service is the default (not with nats.tls.certManager.internalNames: false)")
+      "CB_BRIDGE_NATS_URL" (default (include "choirbus.natsDefaultUrl" .) $b.natsUrl | required "bridge.natsUrl: the NATS server (tls://...); the bundled NATS's service is the default")
       "CB_BRIDGE_MM_URL" (required "bridge.mattermost.url" $b.mattermost.url)
       "CB_BRIDGE_MM_TEAM" (required "bridge.mattermost.team" $b.mattermost.team) -}}
 {{- range $f := $files }}
 {{- $_ := set $env $f.env (printf "/run/choirbus/%s" $f.file) }}
 {{- end }}
-{{- range $k, $v := dict "CB_BRIDGE_MM_BOT_PREFIX" $b.mattermost.botPrefix "CB_BRIDGE_MM_BOT_KEEP" $b.mattermost.botKeep "CB_BRIDGE_HOMES" $b.homes "CB_BRIDGE_CONSOLE_URL" (default (ternary .Values.console.publicUrl "" (and .Values.console.enabled $b.deriveConsoleUrl)) $b.consoleUrl) "CB_BRIDGE_TRUSTED_PROXIES" $b.trustedProxies "CB_BRIDGE_RELEASE_VERSION" $b.release.version "CB_BRIDGE_RELEASE_WITHDRAWN" $b.release.withdrawn }}
+{{- range $k, $v := dict "CB_BRIDGE_NATS_TLS_NAME" (include "choirbus.natsTlsName" (dict "root" . "url" $b.natsUrl)) "CB_BRIDGE_MM_BOT_PREFIX" $b.mattermost.botPrefix "CB_BRIDGE_MM_BOT_KEEP" $b.mattermost.botKeep "CB_BRIDGE_HOMES" $b.homes "CB_BRIDGE_CONSOLE_URL" (default (ternary .Values.console.publicUrl "" (and .Values.console.enabled $b.deriveConsoleUrl)) $b.consoleUrl) "CB_BRIDGE_TRUSTED_PROXIES" $b.trustedProxies "CB_BRIDGE_RELEASE_VERSION" $b.release.version "CB_BRIDGE_RELEASE_WITHDRAWN" $b.release.withdrawn }}
 {{- if $v }}{{ $_ := set $env $k $v }}{{ end }}
 {{- end }}
 {{- if $b.release.signers }}
 {{- $_ := set $env "CB_BRIDGE_RELEASE_SIGNERS_FILE" "/etc/choirbus/release-signers" }}
 {{- end }}
-{{- $owned := list "CB_BRIDGE_LISTEN_ADDR" "CB_BRIDGE_NATS_URL" "CB_BRIDGE_MM_URL" "CB_BRIDGE_MM_TEAM" "CB_BRIDGE_NATS_SEED_FILE" "CB_BRIDGE_MM_TOKEN_FILE" "CB_BRIDGE_MM_ADMIN_TOKEN_FILE" "CB_BRIDGE_SIGNING_KEY_FILE" "CB_BRIDGE_CA_FILE" "CB_BRIDGE_MM_BOT_PREFIX" "CB_BRIDGE_MM_BOT_KEEP" "CB_BRIDGE_HOMES" "CB_BRIDGE_CONSOLE_URL" "CB_BRIDGE_TRUSTED_PROXIES" "CB_BRIDGE_RELEASE_VERSION" "CB_BRIDGE_RELEASE_WITHDRAWN" "CB_BRIDGE_RELEASE_SIGNERS_FILE" }}
+{{- $owned := list "CB_BRIDGE_LISTEN_ADDR" "CB_BRIDGE_NATS_URL" "CB_BRIDGE_NATS_TLS_NAME" "CB_BRIDGE_MM_URL" "CB_BRIDGE_MM_TEAM" "CB_BRIDGE_NATS_SEED_FILE" "CB_BRIDGE_MM_TOKEN_FILE" "CB_BRIDGE_MM_ADMIN_TOKEN_FILE" "CB_BRIDGE_SIGNING_KEY_FILE" "CB_BRIDGE_CA_FILE" "CB_BRIDGE_MM_BOT_PREFIX" "CB_BRIDGE_MM_BOT_KEEP" "CB_BRIDGE_HOMES" "CB_BRIDGE_CONSOLE_URL" "CB_BRIDGE_TRUSTED_PROXIES" "CB_BRIDGE_RELEASE_VERSION" "CB_BRIDGE_RELEASE_WITHDRAWN" "CB_BRIDGE_RELEASE_SIGNERS_FILE" }}
 {{- include "choirbus.guardExtra" (dict "extra" $b.extraEnv "owned" $owned "path" "bridge") }}
 {{- range $k, $v := $b.extraEnv }}
 {{- $_ := set $env $k $v }}

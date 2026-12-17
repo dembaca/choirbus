@@ -112,10 +112,25 @@ def tls_context(settings: config.Settings) -> ssl.SSLContext | None:
     return ssl.create_default_context(cafile=settings.nats_ca_file or None)
 
 
+def tls_options(settings: config.Settings) -> dict[str, Any]:
+    """nats-py's TLS arguments for the console's connections: none for loopback
+    ``nats://``; for ``tls://`` the verifying context with the handshake first,
+    and with ``CB_CONSOLE_NATS_TLS_NAME`` the name the certificate is checked
+    against (and sent as SNI) in place of the URL's host."""
+    tls = tls_context(settings)
+    if tls is None:
+        return {}
+    kw: dict[str, Any] = {"tls": tls, "tls_handshake_first": True}
+    if settings.nats_tls_name:
+        kw["tls_hostname"] = settings.nats_tls_name
+    return kw
+
+
 async def reachable(settings: config.Settings,
                     timeout: float = REACH_TIMEOUT_SEC) -> bool:
     """Readiness: the NATS server answers on its port — for ``tls://`` a
-    finished, verified TLS handshake (the server speaks TLS first), for
+    finished, verified TLS handshake (the server speaks TLS first; against
+    CB_CONSOLE_NATS_TLS_NAME where set, else the URL's host), for
     loopback ``nats://`` a TCP connect. No credential is needed or sent."""
     parts = urlsplit(settings.nats_url)
     host, port = parts.hostname, parts.port or 4222
@@ -124,8 +139,9 @@ async def reachable(settings: config.Settings,
     ctx = tls_context(settings)
     try:
         _reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port, ssl=ctx,
-                                    server_hostname=host if ctx else None),
+            asyncio.open_connection(
+                host, port, ssl=ctx,
+                server_hostname=(settings.nats_tls_name or host) if ctx else None),
             timeout)
     except (OSError, asyncio.TimeoutError, ssl.SSLError):
         return False
@@ -591,9 +607,7 @@ class _Publisher:
         kw: dict[str, Any] = {}
         if self.connect_name:
             kw["name"] = self.connect_name
-        tls = tls_context(self.settings)
-        if tls is not None:
-            kw.update(tls=tls, tls_handshake_first=True)
+        kw.update(tls_options(self.settings))
         try:
             await asyncio.wait_for(
                 nc.connect([self.settings.nats_url], token=access,

@@ -259,6 +259,7 @@ never reads the file.
 | `CB_CONSOLE_TOKEN_ALGS` | the access token's allowed algs, default `RS256` (asymmetric only, never `HS*`/`none`) |
 | `CB_CONSOLE_NATS_URL` | `tls://` anywhere, `nats://` loopback only (as `natsbus`) |
 | `CB_CONSOLE_NATS_CA_FILE` | the CA for `tls://` |
+| `CB_CONSOLE_NATS_TLS_NAME` | the name the server's certificate is checked against (and sent as SNI) in place of the URL's host, for an in-cluster address beside a certificate that names only the public one; only with `tls://` |
 | `CB_CONSOLE_PRESENCE_SUBJECT`, `CB_CONSOLE_PRESENCE_STREAM` | defaults `presence`, `PRESENCE` |
 | `CB_CONSOLE_STATS_SUBJECT`, `CB_CONSOLE_STATS_STREAM` | the STATS lines' prefix (the login service's `CB_AUTH_STATS_PREFIX`) and stream, defaults `stats`, `STATS` |
 | (the realm) | the console client's access token must carry `auth_time` (Keycloak 25 and later: the `basic` client scope, a default scope), else nobody can send keys from the console (403 `login_stale`, fail closed; RT-6.52 step 10a; answers need it no longer since 0.127.0, #1167); a login whose token lacks it is logged as a warning that names the person and the scope |
