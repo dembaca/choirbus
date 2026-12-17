@@ -9,6 +9,10 @@ before 0.5.0 are described in the git history.
 
 - **NATS behind an HTTPS gateway, by WebSocket:** `nats.websocket` puts the bundled NATS behind the cluster's Gateway API gateway, which ends TLS with its own certificate: a WebSocket listener without TLS on the pod's 8080, a Service port, a network rule that lets only `nats.websocket.from` (the gateway) reach it, and an optional `HTTPRoute` (`nats.websocket.route`: `parentRefs`, `hostnames`). Agents dial `wss://<host name>`; 4222 stays TLS for the services, and `nats.expose.type: None` needs no load balancer. The console's `CB_CONSOLE_SERVE_NATS_URL` (`console.serve.natsUrl`) now takes `wss://` URLs, all of one scheme; it serves no CA, so hosts check the gateway's certificate against their own trust. The cost, accepted for DG-i's first test by the owner's decision of 2026-12-17: the login service sees only the gateway, so its per-source limit (unless `CB_AUTH_CALLOUT_GATEWAYS` names the gateway) and its watch against a stolen token see the gateway, not the agent, and the gateway's hop to the pod is in the clear inside the cluster. [The amendment to the chart's decision](docs/arc42/09-architecture-decisions.md#adr-033-a-helm-chart-for-the-central-components), [the recipe](docs/operator-guide.md#nats-behind-an-https-gateway-websocket).
 
+### Fixed
+
+- **Behind an HTTPS gateway with several pods, a session is no longer refused as copied (RT-6.34):** the login service's watch against a stolen token counts each issue's network as the client address's /24; behind the gateway that is the gateway pod a connection passed, so with pods on nodes of different /24s an agent's reconnects alternated between them and its Keycloak session was refused for 30 minutes. An address in `CB_AUTH_CALLOUT_GATEWAYS` now counts as one network per configured prefix; there the watch learned nothing anyway. Name the gateway's addresses there ([the recipe](docs/operator-guide.md#nats-behind-an-https-gateway-websocket), ADR-033 point 7's amendment).
+
 ## 0.128.0
 
 ### Added

@@ -6887,10 +6887,14 @@ point 7's NATS item; everything else of the decision stands.
 - **What it costs,** accepted for a first test, not as the default:
   - **One login limit per gateway:** the login service sees the gateway's addresses, not the agent's, so
     all agents share its per-source limit unless `CB_AUTH_CALLOUT_GATEWAYS` names the gateway's addresses
-    (then 20 times the rate and burst, for all of them together).
+    (then each address in it gets 20 times the rate and burst, a bucket of its own).
   - **The watch against a stolen token sees only the gateway:** it reports a session or host key that
     changes network ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak)); behind the gateway
     every agent comes from the gateway's network, so a thief's connection through it looks the same.
+    The opposite error is prevented: with the gateway's pods on nodes of different /24s, an agent's
+    reconnects would alternate between them and its Keycloak session be refused as copied for 30 minutes;
+    so an address in `CB_AUTH_CALLOUT_GATEWAYS` counts as one network per configured prefix for this
+    watch (from 0.129.0), which makes naming the gateway's addresses there necessary, not only advised.
   - **The gateway's hop to the pod is in the clear inside the cluster,** the access token in the NATS
     CONNECT included; the network policy lets only `nats.websocket.from` (the gateway's pods) reach 8080.
 - **Unchanged:** the decision on the endpoints (#355) for an installation without this value; the raw TLS

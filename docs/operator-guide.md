@@ -880,7 +880,13 @@ console:
    than two minutes (NATS pings every two minutes). `nats.websocket.from` is required while the
    network policies are on: 8080 has no TLS.
 2. **Name the gateway's addresses** in `CB_AUTH_CALLOUT_GATEWAYS`: the NATS pod sees the gateway's
-   pods as the source, and without the entry all agents share one login limit (a burst of 30).
+   pods as the source, and without the entry all agents share one login limit (a burst of 30), and
+   with the gateway's pods on nodes of different /24s an agent's reconnects alternate between them
+   and the login service refuses its session as copied for 30 minutes (RT-6.34). Each address in a
+   listed prefix gets 20 times the limit and the whole prefix counts as one network for the watch
+   against a stolen token: name the narrowest range your network plugin gives the gateway's pods.
+   Naming the whole pod network works while the network policies stay on (only the gateway reaches
+   8080, only the release's pods 4222); without them every pod would get the raised limit.
 3. **Serve the URL.** `console.serve.natsUrl` takes `wss://` URLs from 0.129.0, all of one scheme;
    the console serves no CA, so hosts check the gateway's public certificate against their own
    trust and need no `CB_NATS_CA_FILE`. A host sets `CB_NATS_URL` by hand the same way.
