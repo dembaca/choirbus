@@ -55,11 +55,8 @@ func TestAGonePromptsStreamIsMadeAgainByTheNextLogin(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("the login after the stream went got no prompts consumer: %v %v; log %s", ok, err, logs)
 	}
-	if _, err := m.js.StreamInfo(PromptsStream); err != nil {
-		t.Fatalf("PROMPTS not made again: %v", err)
-	}
 	if _, err := m.js.ConsumerInfo(PromptsStream, PersonPromptsName("person-ann", login)); err != nil {
-		t.Fatalf("the prompts consumer: %v", err)
+		t.Fatalf("PROMPTS or its consumer not made again: %v", err)
 	}
 	if !strings.Contains(logs.String(), "stream gone, made again") {
 		t.Fatalf("no line that the stream was made again: %s", logs)
