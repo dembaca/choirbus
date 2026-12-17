@@ -19,7 +19,9 @@ import (
 // notices' store (RT-6.35 step 6): off until the stream is there, tried again
 // in the background while JetStream gives no answer (the sign of a missing
 // right) or has no room for it (noRoom, #1017), the stream taken once a reload
-// grants the rights or the room, without a restart.
+// grants the rights or the room, without a restart. Once made, a stream that is
+// gone again (a NATS restart drops the memory stream PROMPTS) is made again by the
+// next consumer that finds it missing (Manager.remade, #1180).
 type streamStarter struct {
 	what   string       // the lines' subject: "the goal records"
 	stream string       // the stream's name
@@ -52,6 +54,7 @@ func (s streamStarter) start(ctx context.Context, m *Manager, log *slog.Logger, 
 	}
 	done := make(chan struct{})
 	s.off.Store(true)
+	m.remakes.Store(s.stream, s.ensure) // a stream gone later is made again by the next consumer (#1180)
 	err := s.once(ctx)
 	if err == nil {
 		close(done)

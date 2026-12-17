@@ -779,6 +779,23 @@ func (m *Adapter) HomeChannel(ctx context.Context, name string) (homes.ChannelFa
 	return homes.ChannelFacts{ID: ch.ID, Purpose: ch.Purpose, DeleteAt: ch.DeleteAt}, true, nil
 }
 
+// ChannelOpen says whether the channel with this id is open to the team: anything but a private
+// channel (type P) counts as open, an unknown type too, so a surprise fails closed (ADR-016 decision
+// 4). Read with the admin token, which reads a private channel the bridge bot is not in yet (#1179).
+func (m *Adapter) ChannelOpen(ctx context.Context, id string) (bool, error) {
+	var ch struct {
+		ID   string `json:"id"`
+		Type string `json:"type"`
+	}
+	if err := m.do(ctx, http.MethodGet, "/api/v4/channels/"+url.PathEscape(id), nil, m.Cfg.Token, &ch); err != nil {
+		return false, fmt.Errorf("channel %s: %w", id, err)
+	}
+	if ch.ID == "" {
+		return false, fmt.Errorf("no channel %s", id)
+	}
+	return ch.Type != "P", nil
+}
+
 // CreatePrivateChannel makes a private channel in the team for a new home
 // (#318, ADR-023 point 4) and answers its id; its purpose names the bridge's
 // intent, so the bridge knows it again.

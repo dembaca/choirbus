@@ -179,6 +179,10 @@ nats:
     # CIDRs the cloud's load balancer lets through (agents come from everywhere, so empty is
     # anywhere: narrow it when your agents' addresses are known). Not every cloud honours it.
     loadBalancerSourceRanges: []
+    # The load balancer's port, the one agents dial (CB_NATS_URL, console.serve.natsUrl), e.g. 443
+    # for agents behind a firewall that lets only 443 out. The pod keeps 4222 (targetPort), so the
+    # network policies and the services inside the cluster stay on 4222.
+    port: 4222
 
 # --- the bridge (services/bridge) --------------------------------------------------------
 # One replica: two bridges would carry every post twice. The buckets BUS_BRIDGE and

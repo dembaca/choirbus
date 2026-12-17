@@ -3,6 +3,17 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.128.0
+
+### Added
+
+- **The external NATS port is a value (#1166):** `nats.expose.port` (default 4222) sets the port of the `<release>-nats-external` LoadBalancer Service, e.g. 443 for agents behind a firewall that lets only 443 out; before, it was fixed at 4222 and DG-i patched the rendered Service. The pod keeps listening on 4222 (`targetPort: nats`), so the network policies and the services inside the cluster are unchanged; `console.serve.natsUrl` (the hosts' `CB_NATS_URL`) names the new port ([the operator guide](docs/operator-guide.md#install-with-the-chart)).
+
+### Fixed
+
+- **A new private home's Mattermost channel gets its bot and people again (#1179, RT-6.50 step 2):** the bridge made the channel, then checked that it is not open (ADR-016 decision 4) by reading its type with the bridge bot's token; the bot is not in the fresh private channel yet, Mattermost answered 403, and the bridge stopped there: no bot, no people, no chat id reported. It now reads the type with its admin token, still before anyone is added. Until then, adding the bridge bot to the channel by hand was the workaround.
+- **The permission prompts come back after a NATS restart (#1180):** `PROMPTS` is a memory stream, so a NATS restart drops it, and the login service, which made it once at its start, never made it again: every console login's prompts consumer failed with `stream not found` until the login service restarted. Now the next consumer that finds a stream missing makes it again, then itself: `PROMPTS`, and alike `GOALS`, `ASKCARDS`, `TRUST` and `KEYS` when an operator deleted one. A missing core stream (`BUS`, `PRESENCE`, `STATS`) stays the login's error, as before. [The streams' list](docs/arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights), RT-6.43 step 15.
+
 ## 0.127.0
 
 Needs: the login service at 0.127.0 before the console.
