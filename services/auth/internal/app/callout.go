@@ -786,7 +786,10 @@ func checkJSURLAndTLSName(s Settings) error {
 	if err := natsURLSecure(s.JSURL); err != nil {
 		return fmt.Errorf("%w: CB_AUTH_JS_URL: %v", ErrConfig, err)
 	}
-	if s.NATSTLSName != "" && (!tlsFirst(s.NATSURL) || !tlsFirst(s.JSURL)) {
+	if s.NATSTLSName == "" {
+		return nil
+	}
+	if !tlsFirst(s.NATSURL + "," + s.JSURL) {
 		return fmt.Errorf("%w: CB_AUTH_NATS_TLS_NAME needs tls:// in CB_AUTH_NATS_URL and CB_AUTH_JS_URL", ErrConfig)
 	}
 	return nil

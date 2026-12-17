@@ -494,14 +494,19 @@ def _check_nats(s: Settings) -> None:
     only beside tls://, where a certificate is checked."""
     if not s.nats_url:
         raise ConfigError("CB_CONSOLE_NATS_URL is required")
-    parts = urlsplit(s.nats_url)
+    if _nats_scheme(s.nats_url) != "tls" and s.nats_tls_name:
+        raise ConfigError("CB_CONSOLE_NATS_TLS_NAME needs a tls:// CB_CONSOLE_NATS_URL")
+
+
+def _nats_scheme(url: str) -> str:
+    """The URL's scheme, tls or nats; nats:// only to a loopback host."""
+    parts = urlsplit(url)
     if parts.scheme not in ("tls", "nats"):
         raise ConfigError("CB_CONSOLE_NATS_URL: tls:// or nats:// URL")
     if parts.scheme == "nats" and parts.hostname not in ("127.0.0.1", "::1", "localhost"):
         raise ConfigError("CB_CONSOLE_NATS_URL: nats:// only to a loopback host"
                           " (a token to anywhere else would go in the clear); use tls://")
-    if s.nats_tls_name and parts.scheme != "tls":
-        raise ConfigError("CB_CONSOLE_NATS_TLS_NAME needs a tls:// CB_CONSOLE_NATS_URL")
+    return parts.scheme
 
 
 def _check_directory(s: Settings) -> None:

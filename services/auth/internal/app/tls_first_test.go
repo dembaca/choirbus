@@ -28,13 +28,21 @@ import (
 // certificate file a client trusts.
 func tlsServer(t *testing.T, first bool, fallback time.Duration, user nkeys.KeyPair) (string, string) {
 	t.Helper()
-	return tlsServerNamed(t, first, fallback, user, "")
+	return startTLSServer(t, user, serverTLS{first: first, fallback: fallback})
 }
 
-// tlsServerNamed: as tlsServer; with a dnsName, the certificate names only
-// that name, not the address the client dials.
-func tlsServerNamed(t *testing.T, first bool, fallback time.Duration, user nkeys.KeyPair, dnsName string) (string, string) {
+// serverTLS: the test server's handshake_first, its fallback, and with a
+// dnsName a certificate that names only that name, not the address the client
+// dials.
+type serverTLS struct {
+	first    bool
+	fallback time.Duration
+	dnsName  string
+}
+
+func startTLSServer(t *testing.T, user nkeys.KeyPair, c serverTLS) (string, string) {
 	t.Helper()
+	first, fallback, dnsName := c.first, c.fallback, c.dnsName
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +143,7 @@ func TestTLSFirstOnlyForAnAllTLSList(t *testing.T) {
 func TestTheLoginServiceChecksTheCertificateAgainstTheTLSName(t *testing.T) {
 	user, _ := nkeys.CreateUser()
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	url, ca := tlsServerNamed(t, true, 0, user, "nats.example")
+	url, ca := startTLSServer(t, user, serverTLS{first: true, dnsName: "nats.example"})
 
 	s := Settings{NATSCAFile: ca, NATSTLSName: "nats.example"}
 	nc, err := nats.Connect(url, connectOptions(s, url, "authd", user, quiet)...)
