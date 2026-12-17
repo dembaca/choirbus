@@ -146,19 +146,15 @@ func newSources(cfg Limit, log *slog.Logger) *sources {
 }
 
 func (s *sources) gateway(a netip.Addr) bool {
-	_, ok := s.gatewayPrefix(a)
-	return a.IsValid() && ok
-}
-
-// gatewayPrefix is the configured gateway prefix that holds a, if any: the theft
-// watch counts it as one network (Service.network). The configuration is read only.
-func (s *sources) gatewayPrefix(a netip.Addr) (netip.Prefix, bool) {
+	if !a.IsValid() {
+		return false
+	}
 	for _, p := range s.cfg.Gateways {
 		if p.Contains(a) {
-			return p, true
+			return true
 		}
 	}
-	return netip.Prefix{}, false
+	return false
 }
 
 // get returns the bucket of key, made when missing. Under s.mu.

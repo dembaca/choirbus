@@ -284,11 +284,21 @@ func (s *Service) network(addr string) string {
 		host = h
 	}
 	if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil && s.limit != nil {
-		if p, ok := s.limit.gatewayPrefix(a.Unmap().WithZone("")); ok {
+		if p, ok := gatewayPrefix(s.limit.cfg.Gateways, a.Unmap().WithZone("")); ok {
 			return "gateway " + p.String()
 		}
 	}
 	return source(addr)
+}
+
+// gatewayPrefix is the configured gateway prefix that holds a, if any.
+func gatewayPrefix(gateways []netip.Prefix, a netip.Addr) (netip.Prefix, bool) {
+	for _, p := range gateways {
+		if p.Contains(a) {
+			return p, true
+		}
+	}
+	return netip.Prefix{}, false
 }
 
 func source(host string) string {
