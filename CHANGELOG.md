@@ -15,6 +15,10 @@ Needs: the login service at 0.127.0 before the console.
 
 - **A signed go from the console after an unsigned 👍 in the chat reaches the agent (RT-6.11 step 8, RT-6.56, #1168):** on a host that pins keys the 👍 approves nothing (`unsigned`, RT-6.52), but the host remembered it as the person's answer and dropped every later go from the console, signed ones included, as `the same answer again`: the ask stayed open and the console showed it so. A signed console answer is no repeat of an unsigned one any more; a 👍 after a signed go and a signed go sent again still are. The approval's nonce is spent only once the answer is told, so a go dropped as a repeat no longer uses it up.
 
+### Docs
+
+- **Two installations on one Mattermost server:** the operator guide's *Prepare Mattermost* says what keeps them apart: their own bot prefix each, neither the start of the other (`cb-` and `cbt-`), their own posting bot and team, and a shared admin account each with its own token. The bridge's code needed no change: it takes only bots under its own prefix and mark (RT-6.44 steps 3 and 8).
+
 ## 0.126.0
 
 ### Added
