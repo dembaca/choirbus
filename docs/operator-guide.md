@@ -137,6 +137,20 @@ refresh token came back.
    start when its bot holds more roles than above
    ([why](arc42/07-deployment-view.md#software-to-infrastructure-mapping),
    [an agent's own bot (RT-6.44)](arc42/06-runtime-view.md#644-an-agents-own-bot-in-mattermost)).
+   **Two installations on one Mattermost server** (in their own teams) work side by side:
+   - Give each its own bot prefix, neither the start of the other (`cb-` and `cbt-`, not
+     `cb` and `cbt`). Each bridge takes only bots whose username starts with its own prefix
+     and whose description is its mark for that agent: its sweep lists every bot of the
+     server, but disables only those, and it creates, enables and mints only under
+     `<prefix><name>`. With the same prefix, or one the start of the other, the two sweeps
+     could take each other's bots.
+   - They may share the admin account, each with its own personal access token; the
+     bridge revokes only the tokens of its own agents' bots, never the admin's.
+   - Each has its own posting bot (step 3) and its own team (`bridge.mattermost.team`).
+     *Max Users Per Team* counts per team.
+   - An agent cannot DM the other installation's agent bots: the bridge refuses every bot
+     with the mark as a recipient
+     ([an agent's own bot (RT-6.44)](arc42/06-runtime-view.md#644-an-agents-own-bot-in-mattermost)).
 5. **The custom emoji `:choirbus:`,** once per server, before the bridge starts:
    `mmctl emoji create --name choirbus --image docs/assets/choirbus.png`. Until it exists a
    home's header shows 🚌. Any member may create custom emoji by default: upload it first, or
