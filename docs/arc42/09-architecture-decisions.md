@@ -6782,7 +6782,7 @@ far more than one instance of each service needs.
      Ingress; the load balancer's port is a value (`nats.expose.port`, e.g. 443, from 0.128.0), the pod stays on 4222, with `externalTrafficPolicy: Local` so the login service sees the agent's address (else all
      agents share one limit unless `CB_AUTH_CALLOUT_GATEWAYS` names the gateway). The WebSocket listener
      for cloud agents (#658) is not in the chart: routing by WebSocket is ruled out by the decision on
-     the endpoints (#355) until that changes.
+     the endpoints (#355) until that changes. (Amended 2026-12-17, below: `nats.websocket`, from 0.129.0.)
    - **The console (443):** one host name, whose route also sends `GET /register/v1/` to the bridge's main
      listener and sets `CB_BRIDGE_TRUSTED_PROXIES` (Section 7.1), by the decision on the endpoints (#355).
    - **Certificates** for NATS and the admin API come from an existing Secret or a cert-manager
@@ -6872,6 +6872,29 @@ far more than one instance of each service needs.
   approval stay.
 - **Not decided here:** sizing of the bundled NATS beyond the example (one server, no cluster), and a
   chart for Mattermost or Keycloak (none).
+
+**Amended 2026-12-17** (the owner's decision for DG-i's first test, bus post 8eswzjeoxpbmdfsj4wpmqoa3oo
+on ask n1:ai-agent-bus-dev:25215, after a read-only check of the cluster's gateway). This block amends
+point 7's NATS item; everything else of the decision stands.
+
+- **NATS behind an HTTPS gateway, by WebSocket** (`nats.websocket`, from 0.129.0): beside 4222, the bundled
+  server listens for WebSocket on 8080 without TLS; the cluster's Gateway API gateway ends TLS with its own,
+  publicly trusted certificate and sends `wss://<host name>` there through an optional `HTTPRoute`
+  (`nats.websocket.route`). The agents' credential allows the WebSocket listener since 0.112.0 (#658), so
+  no right changes. 4222 stays TLS for the services inside the cluster, and the external `LoadBalancer`
+  may stay off (`nats.expose.type: None`). The console serves `wss://` URLs as `CB_NATS_URL` (all of one
+  scheme) and, as before, no CA: a host checks the gateway's certificate against its own trust.
+- **What it costs,** accepted for a first test, not as the default:
+  - **One login limit per gateway:** the login service sees the gateway's addresses, not the agent's, so
+    all agents share its per-source limit unless `CB_AUTH_CALLOUT_GATEWAYS` names the gateway's addresses
+    (then 20 times the rate and burst, for all of them together).
+  - **The watch against a stolen token sees only the gateway:** it reports a session or host key that
+    changes network ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak)); behind the gateway
+    every agent comes from the gateway's network, so a thief's connection through it looks the same.
+  - **The gateway's hop to the pod is in the clear inside the cluster,** the access token in the NATS
+    CONNECT included; the network policy lets only `nats.websocket.from` (the gateway's pods) reach 8080.
+- **Unchanged:** the decision on the endpoints (#355) for an installation without this value; the raw TLS
+  way with a certificate of NATS's own stays open and is the way once the test is over.
 
 ## ADR-034: A person's own agents steered by ACP through NATS
 

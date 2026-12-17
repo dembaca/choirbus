@@ -20,4 +20,11 @@ against {{ default (first .Values.nats.tls.certManager.dnsNames) .Values.nats.tl
 Inside the namespace the services reach it as tls://{{ include "choirbus.name" (dict "root" . "component" "nats") }}:4222 by default: the server's certificate
 must name that host (and the host name agents use from outside).
 {{- end }}
+{{- with .Values.nats.websocket }}{{ if .enabled }}
+
+Agents may connect over WebSocket behind the HTTPS gateway (nats.websocket): the pod listens on 8080
+without TLS, reached only from nats.websocket.from{{ with .route }}{{ if .enabled }}, routed for {{ join ", " .hostnames }}{{ end }}{{ end }}.
+Agents dial wss://<that name> (console.serve.natsUrl). Name the gateway's addresses in CB_AUTH_CALLOUT_GATEWAYS
+(auth.extraEnv), or every agent shares one login limit (ADR-033 point 7, amended 2026-12-17).
+{{- end }}{{ end }}
 {{- end }}
