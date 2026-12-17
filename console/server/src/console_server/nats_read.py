@@ -402,7 +402,7 @@ class View:
 
     def answer_renewing(self, now: float | None = None) -> bool:
         """The answer right ended with a credential the fresh-login window cut short (it
-        carried the trust or the remark right, #1167), whose renewal at its ``exp`` is still
+        carried the trust right, #1167), whose renewal at its ``exp`` is still
         to come: from a login service on 0.127.0 or later the renewed one answers again, so
         an answer meanwhile is "try again" (503), not a fresh login. One from an older login
         service carries no answer right, and the next try says so."""
@@ -919,7 +919,7 @@ class PersonReader(_Publisher):
     def _capped(self) -> bool:
         """The last record's credential ends with its answer right and was cut short of a
         full life (CREDENTIAL_SEC after its ``iat``): capped at the end of the login's window
-        (#628; since 0.127.0 only a credential with the remark or trust right is, #1167, while an
+        (#628; since 0.127.0 only a credential with the trust right is, #1167, while an
         answer right alone ends with an uncut credential, which renews as usual). A record
         whose ``iat`` is not known counts as capped when the right ends with it."""
         exp, until, iat = self.credential_exp, self.answer_until, self.credential_iat

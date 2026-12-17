@@ -39,7 +39,7 @@ code does today and point here where a decision will change them.
 | ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_HOST` (at once) and `CB_SETTINGS_URL` (still read, a join URL beside it wins); since 0.119.0 (#814) the URL's home is only a default; the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built | manage-page |
 | ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Accepted 2026-12-10, point 4 amended the same day; built 0.115.0 | #745 |
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended twice the same day; built 0.123.0: one holder per home among the home owner's agents and the wake of a person's plain post (RT-6.53), the signed follow record and its console page (RT-6.54); the crown's view of all circles not built | orchestration-modes |
-| ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer and within the answer's fresh-login window; each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
+| ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); point 5 (no Mattermost setting served to hosts) not met | #828 |
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
@@ -2127,8 +2127,11 @@ from the login's own record, never from the browser.
   session hands out tokens, so that session's lifetime is the bound now (RISK-12): a stolen console session answers
   unsigned, as a stolen Mattermost session reacts, and approves nothing with effect on a host that pins keys. The
   console no longer checks `auth_time` before an answer, and its page no longer counts down to "Log in again". The
-  window stays for the remark right (ADR-031 point 1, accepted; the decision was about answers) and the trust right
-  (RT-6.52 step 10a), each of which still ends a credential that carries it at `auth_time` + 600 s. Rollout: the login service before the console, or the console's answers after 10 minutes
+  window stays for the trust right (RT-6.52 step 10a), which still ends a credential that carries it at
+  `auth_time` + 600 s. The remark right kept it at first (ADR-031 point 1, accepted; the decision of 2026-12-16 was
+  about answers); the owner took it out for remarks too on 2026-12-17 (bus thread `n1:ai-agent-bus-dev:24800`,
+  "Für remarks 10 min Fenster auch rausnehmen. Keys bleibt."), in the same release: the login service grants
+  `<bus>.remark` in the same homes as `<bus>.ans`, for the credential's life. Rollout: the login service before the console, or the console's answers after 10 minutes
   end as `login_stale` from the old service's `answer_until`; an older console against a new login service keeps
   its own 10-minute check.
 - **The risk it makes real:** a captured console server can approve as every logged-in trusted human inside that
@@ -6248,9 +6251,19 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
    - Only within the window the answer has: 10 minutes after a Keycloak login with the
      password (`answer_until`, #628). The remark rides the same credential as the answer,
      so a captured console can write no more often than it can answer. (Since 0.127.0 the
-     answer has no window, #1167, ADR-015's addition of 2026-12-16; the remark keeps it:
-     the login service grants the remark subject only from a login of the last 10 minutes,
-     and such a credential ends with that window.)
+     answer has no window, #1167, ADR-015's addition of 2026-12-16.)
+   - **Addition of 2026-12-17: no window for a remark either** (the owner's decision in
+     the bus thread `n1:ai-agent-bus-dev:24800`: "Für remarks 10 min Fenster auch
+     rausnehmen. Keys bleibt.", built 0.127.0). The login service grants the remark
+     subject in the same homes as the answer, from any console login, for the
+     credential's life of 15 minutes, which the console renews while the Keycloak session
+     hands out tokens. The remark still rides the answer's credential, so a captured
+     console can still write no more often than it can answer; only the trust right
+     ("keys", RT-6.52 step 10a) keeps the window. What it costs: a stolen console session
+     remarks for as long as the Keycloak session lives, no longer only for 10 minutes
+     after a password login (the threat model below). A remark approves nothing and gives
+     no task beyond its ask (points 4 and 5), so what such a session gains is words in
+     the threads of open asks, as with a stolen Mattermost session's chat replies.
 2. **The wire: a subject of its own.**
    - `<bus>.remark.<home>.<anchor>`, beside `<bus>.ans`, on the same credential and for
      the same homes; each subject exact, in an allow list without a deny. Never the
@@ -6393,13 +6406,12 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
    - Until then the remark is part of the console's known deviation (RISK-12).
 10. **The box in the console.**
     - Enabled only where every check of point 7 but the text holds, by `/v1/asks` (a
-      `console_remark` flag beside `console_answer`) and `/v1/me`'s `login_fresh_sec`: a
-      field "Write to the agent", labelled "Write in this thread: a question back or a
+      `console_remark` flag beside `console_answer`; no fresh login since 0.127.0, the
+      addition to point 1): a field "Write to the agent", labelled "Write in this thread: a question back or a
       remark. It approves nothing.", the bytes left as characters, and Send. The result
       says "Sent as <username>".
     - Everywhere else there is no input at all, but a line of text in its place saying why
-      and where to write instead: "Log in again to write here" with the fresh login's
-      link; "answer in Mattermost, where the bridge copies the ask" for an agent on an
+      and where to write instead: "answer in Mattermost, where the bridge copies the ask" for an agent on an
       older release, an ask no longer listed, or a person who may not answer. No field
       looks like an input and takes nothing.
     - The interim fix the issue asks for (#770: the disabled box shown as a line of
@@ -6410,9 +6422,9 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
 
 | Threat | What bounds it | What is left |
 |--------|----------------|--------------|
-| A stolen console session (the cookie in another browser) | The fresh-login window: the remark subject only within 10 minutes of the person's password login; the rate bounds; the bridge's copy mentions the person on their first remark per ask | Remarks as that person, in the threads of open asks they may answer, within that window; no approval, no task beyond the ask |
-| Script injected into the console's page | The page's Content Security Policy (`default-src 'self'`, `console_server/app.py`); every agent text and every remark rendered inert, never as HTML; the same window and bounds | As for a stolen session: a script in the page can send what the person can |
-| A captured console server (RISK-12) | The person's publish right (homes of agents that trust them, 8 KiB, within the window); the asking server's checks; points 4 and 5; the bridge's copy and its own bound | Remarks as every person logged in within their windows, as its answers today; a known deviation until a person's key signs them (point 9) |
+| A stolen console session (the cookie in another browser) | The Keycloak session's lifetime (since 0.127.0 no fresh-login window, the addition to point 1 of 2026-12-17): the console renews the credential only while that session hands out tokens, and a logout or the session's end at Keycloak stops it within 15 minutes; the rate bounds; the bridge's copy mentions the person on their first remark per ask | Remarks as that person, in the threads of open asks they may answer, for as long as the Keycloak session lives (until 0.127.0: 10 minutes after a password login); no approval, no task beyond the ask |
+| Script injected into the console's page | The page's Content Security Policy (`default-src 'self'`, `console_server/app.py`); every agent text and every remark rendered inert, never as HTML; the same bounds | As for a stolen session: a script in the page can send what the person can |
+| A captured console server (RISK-12) | The person's publish right (homes of agents that trust them, 8 KiB, while the Keycloak session lasts); the asking server's checks; points 4 and 5; the bridge's copy and its own bound | Remarks as every person with a live Keycloak session at the console, as its answers today (since 0.127.0 no longer only those logged in within the last 10 minutes); a known deviation until a person's key signs them (point 9) |
 | Free text steering a question's answer (RISK-12) | Only on an open ask the agent asked, by an agent that trusts the person; a remark answers within the question and approves no action: an action of class `effect` or `host` still needs the card-bound go (ADR-021, ADR-022) | More than a button: where a button picks among the agent's own options, a captured console can dictate an approach in its own words. That is class `approach`, which ADR-022 point 2 leaves unsigned for a chat reply too; it widens the console's row in Section 8.2's table in kind, and is named there |
 | A malicious member of the home who is not trusted | No remark subject: the right needs an agent that is theirs or trusts them directly; membership makes no one trusted (Section 8.2) | Their chat posts, gated as today (RT-6.16) |
 | A trusted person who misleads | Points 4 and 5: no approval, no task beyond the ask | What their chat reply can do already, less the approval |
