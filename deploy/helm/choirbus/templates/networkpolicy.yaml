@@ -53,6 +53,11 @@ spec:
       ports: [{port: 4222, protocol: TCP}]
     - from: [{podSelector: {matchLabels: {app.kubernetes.io/instance: {{ .Release.Name | quote }}}}}]
       ports: [{port: 4222, protocol: TCP}]
+    {{- with .Values.nats.websocket }}{{ if .enabled }}
+    # The WebSocket listener has no TLS (the gateway ends it): only the gateway (nats.websocket.from).
+    - from: {{- toYaml .from | nindent 8 }}
+      ports: [{port: 8080, protocol: TCP}]
+    {{- end }}{{ end }}
   egress: {{- include "choirbus.np.dns" $dns | nindent 4 }}
 {{- end }}
 

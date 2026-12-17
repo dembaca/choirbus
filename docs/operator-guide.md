@@ -228,7 +228,7 @@ running from a release you checked.
    | `nats.keys.serviceUser`, `.jsUser`, `.issuer`, `.xkey` (`.metricsUser`) | the public keys |
    | `nats.tls.secretName` | NATS's certificate; it names `<release>-nats` (the services' address) and the name agents use |
    | `nats.reloader.image` | an image with `nats-server-config-reloader`, pinned by digest; or `nats.reloader.enabled: false` |
-   | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222 (`nats.expose.port` sets another, e.g. 443 for agents behind a firewall that lets only 443 out; the pod and the network policies stay on 4222, and `console.serve.natsUrl` names that port), never an HTTP Ingress. The chart sets `externalTrafficPolicy: Local`, so the login service sees each agent's own address: it limits logins per source (a burst of 30), and agents behind one address share that limit. Name every address that carries many agents (a shared NAT, a gateway, a load balancer that source-NATs) in `CB_AUTH_CALLOUT_GATEWAYS` through `auth.extraEnv` ([why](operator-guide/manual-install.md#nats-jetstream-tls-the-auth-callout-and-the-static-keys), *Before NATS faces the internet*) |
+   | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222 (`nats.expose.port` sets another, e.g. 443 for agents behind a firewall that lets only 443 out; the pod and the network policies stay on 4222, and `console.serve.natsUrl` names that port), never an HTTP Ingress (behind an HTTPS gateway instead: `nats.websocket`, [NATS behind an HTTPS gateway](#nats-behind-an-https-gateway-websocket)). The chart sets `externalTrafficPolicy: Local`, so the login service sees each agent's own address: it limits logins per source (a burst of 30), and agents behind one address share that limit. Name every address that carries many agents (a shared NAT, a gateway, a load balancer that source-NATs) in `CB_AUTH_CALLOUT_GATEWAYS` through `auth.extraEnv` ([why](operator-guide/manual-install.md#nats-jetstream-tls-the-auth-callout-and-the-static-keys), *Before NATS faces the internet*) |
    | `auth.natsUrl` | defaults to the bundled server; the account is `BUS` |
    | `auth.keycloak.issuer`, `.jwksUrl` (`…/protocol/openid-connect/certs`), `.clientId` | the realm and the bus's client |
    | `auth.memberGroup` and the other groups | *Prepare Keycloak*, step 4 |
@@ -837,6 +837,60 @@ Before 0.127.0 the services dialled the public name, pointed with each component
 `natsUrl` values and drop the `hostAliases` (and any pinned ClusterIP) in one upgrade, with the
 images at 0.127.0: an older image ignores the TLS name and fails the certificate check on the
 in-cluster address.
+
+### NATS behind an HTTPS gateway (WebSocket)
+
+Where agents reach the cluster only through its HTTPS gateway (a Gateway API gateway that ends TLS
+with its own, publicly trusted certificate), `nats.websocket` (from 0.129.0) puts NATS behind it:
+the bundled server listens for WebSocket on 8080 without TLS, the chart's `HTTPRoute` sends the
+gateway's host name there, and agents dial `wss://<that name>`. No load balancer, no DNS record
+or certificate of NATS's own for the outside. What it costs ([ADR-033 point 7, amended
+2026-12-17](arc42/09-architecture-decisions.md#adr-033-a-helm-chart-for-the-central-components)):
+the login service sees only the gateway's addresses, so its per-source limit and its watch
+against a stolen token see the gateway, not the agent; and the gateway's hop to the pod, the
+access token included, is in the clear inside the cluster. Take it for a test; for a deployment
+that lasts, the raw TLS way (`nats.expose`) keeps both.
+
+```yaml
+nats:
+  expose: {type: None}               # no LoadBalancer
+  tls:                               # 4222 stays TLS for the services: an in-cluster CA is enough
+    certManager:
+      enabled: true
+      issuerRef: {name: <your internal CA issuer>, kind: ClusterIssuer}
+      internalNames: true
+  websocket:
+    enabled: true
+    from:                            # who may reach 8080: only the gateway's pods
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: <gateway namespace>}}
+    route:
+      enabled: true
+      parentRefs: [{name: <gateway>, namespace: <gateway namespace>, sectionName: <its HTTPS listener>}]
+      hostnames: [nats.apps.example.org]   # a name the gateway's certificate covers
+auth:
+  extraEnv:
+    CB_AUTH_CALLOUT_GATEWAYS: "<the gateway pods' addresses or CIDR>"
+console:
+  serve:
+    natsUrl: wss://nats.apps.example.org
+```
+
+1. **Check the gateway first.** It must let the route's namespace attach (`allowedRoutes`), pass
+   the HTTP/1.1 `Upgrade: websocket` to the backend, and keep an idle WebSocket open for more
+   than two minutes (NATS pings every two minutes). `nats.websocket.from` is required while the
+   network policies are on: 8080 has no TLS.
+2. **Name the gateway's addresses** in `CB_AUTH_CALLOUT_GATEWAYS`: the NATS pod sees the gateway's
+   pods as the source, and without the entry all agents share one login limit (a burst of 30), and
+   with the gateway's pods on nodes of different /24s an agent's reconnects alternate between them
+   and the login service refuses its session as copied for 30 minutes (RT-6.34). Each address in a
+   listed prefix gets 20 times the limit and the whole prefix counts as one network for the watch
+   against a stolen token: name the narrowest range your network plugin gives the gateway's pods.
+   Naming the whole pod network works while the network policies stay on (only the gateway reaches
+   8080, only the release's pods 4222); without them every pod would get the raised limit.
+3. **Serve the URL.** `console.serve.natsUrl` takes `wss://` URLs from 0.129.0, all of one scheme;
+   the console serves no CA, so hosts check the gateway's public certificate against their own
+   trust and need no `CB_NATS_CA_FILE`. A host sets `CB_NATS_URL` by hand the same way.
+4. **Test it** from a host: `bus_info` shows the session over NATS on the `wss://` address.
 
 ### A NATS of your own
 

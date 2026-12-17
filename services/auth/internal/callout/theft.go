@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -149,9 +150,9 @@ type watch struct {
 func (s *Service) watchTheft(nkey, sid, addr string) watch {
 	wt := s.watchHook()
 	if wt == nil {
-		return watch{network: source(addr)}
+		return watch{network: s.network(addr)}
 	}
-	w := watch{network: source(addr), host: theft.Same, session: theft.Same}
+	w := watch{network: s.network(addr), host: theft.Same, session: theft.Same}
 	if nkey != "" {
 		w.host = wt.HostKey(nkey, w.network)
 	}
@@ -271,6 +272,35 @@ func (s *Service) releaseNotice(key string, at time.Time) {
 // addresses and one host's several paths are not mistaken for a copy. Two users
 // on one prefix — a shared NAT or proxy, or a thief in the same /24 or /64 — are
 // invisible (the limit).
+// network is the network the guard counts an issue from: the client's (source), or,
+// for an address in CB_AUTH_CALLOUT_GATEWAYS, the configured prefix it lies in, one
+// network for all of it. Behind an HTTPS gateway the source is the gateway pod a
+// connection passed (#661); with pods on nodes of different /24s an agent's
+// reconnects would alternate between them and its session be refused as copied, while
+// the guard learns nothing there anyway (ADR-033 point 7, amended 2026-12-17).
+func (s *Service) network(addr string) string {
+	host := strings.TrimSpace(addr)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil && s.limit != nil {
+		if p, ok := gatewayPrefix(s.limit.cfg.Gateways, a.Unmap().WithZone("")); ok {
+			return "gateway " + p.String()
+		}
+	}
+	return source(addr)
+}
+
+// gatewayPrefix is the configured gateway prefix that holds a, if any.
+func gatewayPrefix(gateways []netip.Prefix, a netip.Addr) (netip.Prefix, bool) {
+	for _, p := range gateways {
+		if p.Contains(a) {
+			return p, true
+		}
+	}
+	return netip.Prefix{}, false
+}
+
 func source(host string) string {
 	host = strings.TrimSpace(host)
 	if h, _, err := net.SplitHostPort(host); err == nil {

@@ -183,6 +183,26 @@ nats:
     # for agents behind a firewall that lets only 443 out. The pod keeps 4222 (targetPort), so the
     # network policies and the services inside the cluster stay on 4222.
     port: 4222
+  # A WebSocket listener for agents behind an HTTPS gateway (the cluster's Gateway API gateway,
+  # which ends TLS with its own, publicly trusted certificate): agents dial wss://<route's host>.
+  # The pod listens on 8080 without TLS, so the gateway's hop to the pod is in the clear inside
+  # the cluster; 4222 stays TLS for the services. It works with expose.type None. The login
+  # service sees only the gateway's addresses: name them in CB_AUTH_CALLOUT_GATEWAYS
+  # (auth.extraEnv), or all agents share one login limit (ADR-033 point 7, amended 2026-12-17).
+  websocket:
+    enabled: false
+    # The NetworkPolicy peers that may reach 8080 (the gateway's pods, e.g. a namespaceSelector
+    # of its namespace): required while networkPolicy.enabled, since anyone reaching 8080
+    # bypasses TLS.
+    from: []
+    # A Gateway API HTTPRoute to the listener. parentRefs: [{name, namespace, sectionName}] of the
+    # gateway's HTTPS listener; hostnames: the names agents dial (the gateway's certificate must
+    # cover them). Both required while route.enabled. The gateway must pass the WebSocket upgrade.
+    route:
+      enabled: false
+      parentRefs: []
+      hostnames: []
+      annotations: {}
 
 # --- the bridge (services/bridge) --------------------------------------------------------
 # One replica: two bridges would carry every post twice. The buckets BUS_BRIDGE and

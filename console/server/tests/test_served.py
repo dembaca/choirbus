@@ -90,6 +90,20 @@ def test_the_serve_settings_are_the_adr_table_by_the_hosts_names() -> None:
     assert set(GOOD) == {c for _h, c in config.SERVE}
 
 
+@pytest.mark.parametrize("value", ["wss://nats.apps.example.org",
+                                   "wss://a.example.org/nats,wss://b.example.org:443"])
+def test_a_wss_nats_url_is_served_as_the_hosts_take_it(monkeypatch: pytest.MonkeyPatch,
+                                                       value: str) -> None:
+    """ADR-033 point 7, amended 2026-12-17: agents behind an HTTPS gateway dial wss://; the
+    console serves no CA (a host checks the gateway's certificate against its own trust)."""
+    from choirbus import natsbus
+    s = find(monkeypatch, CB_CONSOLE_SERVE_NATS_URL=value)
+    assert s.served == (("CB_NATS_URL", value),)
+    for url in value.split(","):
+        natsbus._check_server(url)
+    assert natsbus._tls_mode(value.split(","))
+
+
 @pytest.mark.parametrize("name", sorted(GOOD))
 async def test_each_row_is_served_when_set_and_absent_when_unset(
         monkeypatch: pytest.MonkeyPatch, name: str) -> None:
@@ -183,6 +197,9 @@ async def test_none_set_serves_an_empty_settings_object() -> None:
     ("CB_CONSOLE_SERVE_NATS_URL", "nats://nats.example.org:4222"),
     ("CB_CONSOLE_SERVE_NATS_URL", "tls://a.example.org,nats://b.example.org"),
     ("CB_CONSOLE_SERVE_NATS_URL", "tls://user:token" + "@nats.example.org"),
+    ("CB_CONSOLE_SERVE_NATS_URL", "ws://nats.example.org"),
+    ("CB_CONSOLE_SERVE_NATS_URL", "tls://a.example.org:4222,wss://b.example.org"),
+    ("CB_CONSOLE_SERVE_NATS_URL", "wss://nats.example.org/?t=1"),
     ("CB_CONSOLE_SERVE_RECORD_SIGNERS", "not-a-key"),
     ("CB_CONSOLE_SERVE_RECORD_SIGNERS", f"{KEY1},broken"),
     ("CB_CONSOLE_SERVE_MM_TEAM", "bus\x1b[31m"),
