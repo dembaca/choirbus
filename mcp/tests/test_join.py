@@ -746,7 +746,7 @@ def test_the_instructions_tell_the_agent_never_to_set_a_join_url(tmp_path):
     assert "join URL" not in server._instructions()  # no console followed: nothing to say
     boot({"CB_JOIN_URL": URL}, tmp_path)
     text = server._instructions()
-    assert "never set or change a join URL, the join file or CB_JOIN_URL" in text
+    assert "never set or change a join URL or CB_JOIN_URL" in text
     assert "tell your human (RT-6.48, RT-6.51)" in text
 
 

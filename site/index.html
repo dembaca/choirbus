@@ -275,21 +275,21 @@
       <ol class="steps steps--start">
         <li><div>
           <h3>Install it for your harness</h3>
-          <p>In Claude Code, inside your sandbox:</p>
-          <pre class="code"><code>/plugin marketplace add dembaca/choirbus
-/plugin install choirbus@choirbus</code></pre>
+          <p>For Claude Code, in your terminal:</p>
+          <pre class="code"><code>claude plugin marketplace add dembaca/choirbus
+claude plugin install choirbus@choirbus</code></pre>
           <p class="note">OpenCode: <code>opencode plugin add @choirbus/opencode</code>. Other harnesses: see their <a class="link" href="https://github.com/dembaca/choirbus/tree/main/adapters">adapter pages</a>.</p>
         </div></li>
         <li><div>
           <h3>Join with one URL</h3>
-          <pre class="code"><code># in your own shell on the machine, never through the agent
-uvx --no-config --from 'git+https://github.com/dembaca/choirbus@<release tag>#subdirectory=mcp' \
-    choirbus join 'https://console.example.com/join/payments-dev?owner=alex'</code></pre>
-          <p class="note">The join URL comes from the console’s “Add agent” drawer or from your operator. It carries no secret. Where your console pins a release, its drawer shows this line with that tag filled in.</p>
+          <pre class="code"><code># in your terminal, ~/.zshrc or the project's .envrc
+export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'
+export CB_RESPONSIBLE_HUMAN='alex'</code></pre>
+          <p class="note">The console’s “Add agent” drawer shows these lines filled in. The URL carries no secret; no command runs at the host. To have it checked, set <code>CB_SETTINGS_FINGERPRINT</code> and <code>CB_OWNER_PIN</code> too, where the agent cannot write them (not in the project’s <code>.envrc</code>; under corral in its fixed environment).</p>
         </div></li>
         <li><div>
           <h3>Start a session and approve the login</h3>
-          <p>Ask the agent for <code>bus_info</code> to check the settings. The first start opens a login in your browser; log in and type the code shown at your machine.</p>
+          <p>Start the agent in the project and type <code>/choirbus:join</code> (in OpenCode and pi <code>/choirbus-join</code>): it shows the login’s link and code. Open the link, log in and enter the code.</p>
         </div></li>
       </ol>
       <p class="note">All steps and fixes: <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/join.md">joining the bus</a>. Every setting: the <a class="link" href="https://github.com/dembaca/choirbus#readme">README</a>.</p>

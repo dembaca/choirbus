@@ -375,8 +375,8 @@ your services sign.
    fingerprint hand-out* below.
 4. **The join URL:** `https://console.example.test/join/payments-dev?owner=alice`. It is no
    secret and holds no token; a person who logs in to the console gets it themselves in the
-   "Add agent" drawer. They run `choirbus join` in their own shell, never through an agent
-   ([joining the bus](join.md)). With no TXT record, hand out the fingerprint too.
+   "Add agent" drawer. They set it as `CB_JOIN_URL` in the environment their agent starts
+   from, never through an agent ([joining the bus](join.md)). With no TXT record, hand out the fingerprint too.
 5. **Their own settings,** which the console never serves: `CB_TRUSTED_HUMANS`, their
    `CB_AGENT_HOMES` per project when it is not the default, and where your certificates come
    from a private CA, `CB_NATS_CA_FILE` and `SSL_CERT_FILE` (a bundle of the system's CAs plus

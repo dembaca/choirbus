@@ -46,8 +46,8 @@ variables alone (`CORRAL_SANDBOX` set says nothing: a corral session has the bus
 4. The skill is loaded but the plugin's server is not in this `$HOME` (under corral every sandbox
    home has its own `~/.claude`): tell your human the bus plugin is missing or off here.
 5. Tools exist, but the session is off the bus: `bus_info`'s warnings and `settings` say why; without
-   settings (no `CB_JOIN_URL`, no `CB_SETTINGS_URL`; the join file is no longer read, RT-6.57) the
-   server runs and the session is off the bus.
+   settings (no `CB_JOIN_URL`, no `CB_SETTINGS_URL`: your human sets `CB_JOIN_URL` in the project's
+   environment; you never set it; RT-6.57) the server runs and the session is off the bus.
 
 Without a new session, once the cause is fixed (after the join): `/mcp` → the choirbus server →
 reconnect. Not for cause 2.
