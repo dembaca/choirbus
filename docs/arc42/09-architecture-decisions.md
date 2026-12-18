@@ -7912,8 +7912,8 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    `~/.config/choirbus` holds nothing the server reads.
 4. **The host's pin is `CB_OWNER_PIN` alone.** `trust.json` and its mark are no longer read; a host
    trusts the owner's keys as `CB_OWNER_PIN` and the login service's key record give them
-   (RT-6.55). **Breaking** for a host pinned by `choirbus-trust`; the owner's host is the only one
-   and is not pinned that way.
+   (RT-6.55). **Breaking** for a host pinned by `choirbus-trust`; the owner's host is the only one,
+   and the owner chose to drop it (bus post q5tipixxgpf6pe8p6xian1s5dr).
 5. **Settings cache per console.** `served_answer` and `served_confirmed` are kept per console
    (named by the sha256 of the console's address, 16 hex), and `served_confirmed` names its
    console. For one release the old single entries are written as well and read only for their
