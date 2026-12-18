@@ -431,7 +431,7 @@ describe("the Agents section", () => {
   })
 })
 
-describe("the home's Mattermost channel (#1192)", () => {
+describe("the home's Mattermost channel (#1192, RT-6.50 step 12, RT-6.42 step 3)", () => {
   const names = { "u-ann": "ann" }
   it("says nothing for a home without a row, and 'not known' before the bridge reports", () => {
     expect(chatPeopleLine(undefined, names)).toBeNull()
@@ -441,7 +441,7 @@ describe("the home's Mattermost channel (#1192)", () => {
     expect(chatPeopleLine({ state: "in" }, names)).toEqual({ text: "You are in the Mattermost channel.", warn: false })
     const own = chatPeopleLine({ state: "not_in", why: "no_account" }, names)
     expect(own?.warn).toBe(true)
-    expect(own?.text).toMatch(/You are not in the Mattermost channel yet: no Mattermost account is bound to them yet: log in to Mattermost once/)
+    expect(own?.text).toMatch(/You are not in the Mattermost channel yet: no Mattermost account is bound to you yet: log in to Mattermost once/)
   })
   it("names the others the owner sees: by name, else by the short label, never empty", () => {
     const line = chatPeopleLine({ state: "in", others: [{ sub: "u-ann", why: "not_in_team" }, { label: "sub-nobody-k…", why: "bot" }] }, names)

@@ -64,7 +64,7 @@ type Answer struct {
 type Directory interface {
 	MembersOf(ctx context.Context, name, product string) (directory.HomeMembers, error)
 	SetChatID(ctx context.Context, name, product, id string) error
-	SetChatPeople(ctx context.Context, name string, added int, gaps []directory.ChatGap, now int64) error
+	SetChatPeople(ctx context.Context, name string, rep directory.ChatReport, now int64) error
 }
 
 // Server answers the bridge's requests.
@@ -142,7 +142,7 @@ func (s *Server) chatID(ctx context.Context, home string, data []byte) any {
 		if s.Now != nil {
 			now = s.Now
 		}
-		if err := s.Dir.SetChatPeople(ctx, home, req.People.Added, req.People.Missing, now().Unix()); err != nil {
+		if err := s.Dir.SetChatPeople(ctx, home, directory.ChatReport{Added: req.People.Added, Gaps: req.People.Missing}, now().Unix()); err != nil {
 			s.Log.Info("homes", "event", "people report refused", "channel", home, "reason", err.Error())
 			return Answer{V: 1, Error: public(err)}
 		}

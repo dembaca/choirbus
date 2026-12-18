@@ -1274,10 +1274,10 @@ func TestHomeListSaysWhoIsInTheMattermostChannel(t *testing.T) {
 	if _, ok := list(e.carol).ChatPeople["plain"]; ok {
 		t.Fatal("a home without a binding has no channel row")
 	}
-	if err := e.store.SetChatPeople(ctx(t), "mine", 0, []directory.ChatGap{
+	if err := e.store.SetChatPeople(ctx(t), "mine", directory.ChatReport{Gaps: []directory.ChatGap{
 		{Anchor: "sub-carol", Why: directory.GapNoAccount}, {Anchor: "sub-bob", Why: directory.GapNotInTeam},
 		{Anchor: "sub-nobody-knows-this-anchor-at-all-xx", Why: directory.GapBot},
-	}, time.Now().Unix()); err != nil {
+	}}, time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
 	owner := list(e.carol).ChatPeople["mine"]
@@ -1290,7 +1290,7 @@ func TestHomeListSaysWhoIsInTheMattermostChannel(t *testing.T) {
 	if member.State != "not_in" || member.Why != "not_in_team" || len(member.Others) != 0 {
 		t.Fatalf("member %+v", member)
 	}
-	if err := e.store.SetChatPeople(ctx(t), "mine", 2, nil, time.Now().Unix()); err != nil {
+	if err := e.store.SetChatPeople(ctx(t), "mine", directory.ChatReport{Added: 2}, time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if got := list(e.carol).ChatPeople["mine"]; got.State != "in" || len(got.Others) != 0 {

@@ -34,6 +34,7 @@ type fakes struct {
 	reported  []string // "home|id"
 	reports   []PeopleReport
 	reportErr error
+	peopleErr error
 	counts    map[string]int  // anchor -> how many accounts are bound (default: 1 with an owner, else 0)
 	pending   map[string]bool // anchor -> its binding may still come
 	people    []string
@@ -154,10 +155,9 @@ func (l fLogin) ReportChatID(_ context.Context, home, id string) error {
 func (l fLogin) ReportPeople(_ context.Context, home, id string, rep PeopleReport) error {
 	l.f.mu.Lock()
 	defer l.f.mu.Unlock()
-	l.f.reported = append(l.f.reported, home+"|"+id)
 	l.f.reports = append(l.f.reports, rep)
-	l.f.ev("report")
-	return l.f.reportErr
+	l.f.ev("people")
+	return l.f.peopleErr
 }
 func (l fLogin) People(context.Context, string) ([]string, error) { return l.f.people, nil }
 
@@ -1032,6 +1032,7 @@ func TestKeeperJoinsNobodyWhenTheAdminTokenReadsAnOpenChannel(t *testing.T) {
 }
 
 // The creator who is not in the channel gets a reason, not silence (#1192, RT-6.50 step 12).
+// RT-6.42 step 3 (the binding by proof decides who lands in the channel), RT-6.50 step 12.
 func TestKeeperReportsWhoItCouldNotAddAndWhy(t *testing.T) {
 	f := newFakes()
 	f.people = []string{"a1", "a2", "a3", "a4", "a5", "a6", "a7"}
@@ -1071,27 +1072,50 @@ func TestKeeperReportsALaterChangeOnceAndWaitsForPendingAccounts(t *testing.T) {
 	k := f.keeper(s, nil)
 	k.Now = at(t0, 0)
 	ctx := context.Background()
-	k.Once(ctx) // the channel is made: the id goes with the report, whatever is pending
+	k.Once(ctx) // the channel is made and its id reported; a2 may still be bound: no people report yet
 	s.Observe(bound("a", Active, f.createdID))
-	if len(f.reports) != 1 || f.reports[0].Added != 1 {
-		t.Fatalf("reports %+v", f.reports)
+	if len(f.reported) != 1 || len(f.reports) != 0 {
+		t.Fatalf("reported %v reports %+v", f.reported, f.reports)
 	}
 	k.Now = at(t0, 20*time.Minute)
+	k.Once(ctx)
+	if len(f.reports) != 0 {
+		t.Fatalf("a gap that may still close was reported: %+v", f.reports)
+	}
+	f.own("a2", "u2") // a2 logs in to Mattermost and the sweep settled
+	f.pending = nil
+	k.PeopleAgain()
+	k.Once(ctx)
+	if len(f.reports) != 1 || f.reports[0].Added != 2 || len(f.reports[0].Missing) != 0 {
+		t.Fatalf("reports %+v", f.reports)
+	}
 	k.Once(ctx) // same result: nothing more is sent
 	if len(f.reports) != 1 {
 		t.Fatalf("reported again without a change: %+v", f.reports)
-	}
-	f.own("a2", "u2") // a2 logs in to Mattermost, but the sweep has not settled: still pending
-	k.PeopleAgain()
-	k.Once(ctx)
-	if len(f.reports) != 2 || f.reports[1].Added != 2 || len(f.reports[1].Missing) != 0 {
-		t.Fatalf("reports %+v", f.reports)
 	}
 	f.pending = map[string]bool{"a2": true}
 	f.owners["a2"], f.counts = "", map[string]int{"a2": 0} // the account went away again; its anchor is pending
 	k.PeopleAgain()
 	k.Once(ctx)
-	if len(f.reports) != 2 {
+	if len(f.reports) != 1 {
 		t.Fatalf("a gap that may still close was reported: %+v", f.reports)
+	}
+}
+
+// A failing people report never keeps the chat id back: a login service of an older release
+// refuses a request above 256 bytes, and the home must still get its id (#1192 review).
+func TestKeeperReportsTheIDAloneBeforeThePeople(t *testing.T) {
+	f := newFakes()
+	f.people = []string{"a1", "a2", "a3", "a4"}
+	f.own("a1", "u1")
+	f.peopleErr = errors.New("request too large")
+	var buf bytes.Buffer
+	k := f.keeper(caught(bound("a", Active, "")), &buf)
+	k.Once(context.Background())
+	if len(f.reported) != 1 || !strings.HasPrefix(f.reported[0], "a|") {
+		t.Fatalf("the id was not reported alone: %v", f.reported)
+	}
+	if !strings.Contains(buf.String(), "the people of the channel are not reported") {
+		t.Fatalf("log %s", buf.String())
 	}
 }

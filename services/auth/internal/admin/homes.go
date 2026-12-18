@@ -758,24 +758,32 @@ func (h *handler) chatPeopleOf(ctx context.Context, sub string, owned, member []
 		if c.Bindings["mattermost"] == "" || c.Retired != nil {
 			continue
 		}
-		rep, ok, err := h.store.ChatPeople(ctx, c.Name)
+		row, err := h.chatPeopleRowOf(ctx, sub, c)
 		if err != nil {
 			return nil, err
-		}
-		row := chatPeopleRow{State: "unknown"}
-		if ok {
-			row.State, row.At = "in", rep.At
-			for _, g := range rep.Gaps {
-				if g.Sub == sub {
-					row.State, row.Why = "not_in", g.Why
-				} else if c.Owner == sub {
-					row.Others = append(row.Others, chatPeopleGap{Sub: g.Sub, Label: shortAnchor(g.Anchor), Why: g.Why})
-				}
-			}
 		}
 		out[c.Name] = row
 	}
 	return out, nil
+}
+
+// chatPeopleRowOf is one home's row for the person `sub`: "unknown" before the bridge reported,
+// else whether `sub` is among the people it could not add, and for the owner all the others.
+func (h *handler) chatPeopleRowOf(ctx context.Context, sub string, c directory.Channel) (chatPeopleRow, error) {
+	rep, ok, err := h.store.ChatPeople(ctx, c.Name)
+	if err != nil || !ok {
+		return chatPeopleRow{State: "unknown"}, err
+	}
+	row := chatPeopleRow{State: "in", At: rep.At}
+	for _, g := range rep.Gaps {
+		switch {
+		case g.Sub == sub:
+			row.State, row.Why = "not_in", g.Why
+		case c.Owner == sub:
+			row.Others = append(row.Others, chatPeopleGap{Sub: g.Sub, Label: shortAnchor(g.Anchor), Why: g.Why})
+		}
+	}
+	return row, nil
 }
 
 // shortAnchor cuts an anchor to its first 12 characters, with an ellipsis: what a page shows for

@@ -416,14 +416,16 @@ func (k *Keeper) provision(ctx context.Context, home string, rec Record, note *N
 	if !k.Accounts.CaughtUp() {
 		return nil // the records went away mid-pass: report once the people are added
 	}
-	if err := k.Dir.ReportPeople(ctx, home, id, rep); err != nil {
+	// The id goes alone first: a login service of an older release limits a request to 256 bytes
+	// and would refuse the whole request for a long people report, and the home would never get
+	// its chat id. The people follow in a request of their own whose failure is only a warning.
+	if err := k.Dir.ReportChatID(ctx, home, id); err != nil {
 		return fmt.Errorf("the channel's id is not reported: %w", err)
 	}
 	k.mark(home)
-	k.noteReported(home, rep)
 	k.Log.Info("homes: the channel's id reported to the login service", "home", home, "channel", id,
 		"people", rep.Added, "not_added", len(rep.Missing))
-	k.warnGaps(home, rep)
+	k.reportPeople(ctx, home, id, rep)
 	return nil
 }
 

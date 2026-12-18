@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
@@ -227,5 +228,24 @@ func TestTheBridgeRightsAreTheBridgesFixture(t *testing.T) {
 	}
 	if strings.TrimSpace(string(want)) != string(body) {
 		t.Fatalf("%s is not what the callout issues; the bridge's tests read it: rerun with -update-bridge-rights", path)
+	}
+}
+
+// #1192, RT-6.50 step 12: only the bridge's credential may publish the chat id request, which
+// now carries the report on who is in a home's Mattermost channel. An agent's credential and a
+// person's (the console's) hold no right on it, and none that a wildcard could cover.
+func TestOnlyTheBridgeMayPublishTheChatIDRequest(t *testing.T) {
+	s := Subjects{Prefix: "bus", Presence: "presence", Stats: "stats", Req: "req", Goals: "goals"}
+	agent := s.permissions("agent", "owner", "dev", []string{"dev", "ops"})
+	person := personPermissions("bus", "tok", "login", personRights{homes: []string{"dev"}})
+	for name, p := range map[string]jwt.Permissions{"agent": agent, "person": person} {
+		for _, r := range p.Pub.Allow {
+			if strings.HasPrefix(r, "bridge.") || r == ">" || r == "bridge.>" || r == "*.*.*.*" {
+				t.Errorf("the %s's credential may publish %s", name, r)
+			}
+		}
+	}
+	if !slices.Contains(s.bridgePermissions([]string{"dev"}).Pub.Allow, "bridge.chatid.mattermost.*") {
+		t.Error("the bridge may not publish the chat id request")
 	}
 }

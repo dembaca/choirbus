@@ -186,12 +186,10 @@ func TestSetChatPeople(t *testing.T) {
 	}{
 		{"nobody", nil, ErrNoChannel},
 		{"plain", nil, ErrNotBound},
-		{"bound", gap("because"), ErrBadChatPeople},
-		{"bound", []ChatGap{{Anchor: "NOT AN ANCHOR!", Why: GapBot}}, ErrBadChatPeople},
 		{"bound", make([]ChatGap, MaxChatGaps+1), ErrBadChatPeople},
 		{"bound", gap(GapNoAccount), nil},
 	} {
-		if err := s.SetChatPeople(ctx, tc.home, 1, tc.gaps, 100); !errors.Is(err, tc.want) {
+		if err := s.SetChatPeople(ctx, tc.home, ChatReport{Added: 1, Gaps: tc.gaps}, 100); !errors.Is(err, tc.want) {
 			t.Fatalf("%s %+v: %v, want %v", tc.home, tc.gaps, err, tc.want)
 		}
 	}
@@ -199,11 +197,19 @@ func TestSetChatPeople(t *testing.T) {
 	if err != nil || !ok || got.Added != 1 || got.At != 100 || len(got.Gaps) != 1 || got.Gaps[0].Sub != "sub-ann" {
 		t.Fatalf("read back %+v %v %v", got, ok, err)
 	}
-	if err := s.SetChatPeople(ctx, "bound", 1, gap(GapNoAccount), 999); err != nil { // the same: no new write
+	if err := s.SetChatPeople(ctx, "bound", ChatReport{Added: 1, Gaps: gap(GapNoAccount)}, 999); err != nil { // the same: no new write
 		t.Fatal(err)
 	}
 	if again, _, _ := s.ChatPeople(ctx, "bound"); again.At != 100 {
 		t.Fatalf("a repeated report rewrote the record: %+v", again)
+	}
+	// an unknown reason or a malformed anchor drops that entry, not the report
+	mixed := []ChatGap{{Anchor: "sub-ann", Why: "because"}, {Anchor: "NOT AN ANCHOR!", Why: GapBot}, {Anchor: "sub-ann", Why: GapBot}}
+	if err := s.SetChatPeople(ctx, "bound", ChatReport{Added: 3, Gaps: mixed}, 200); err != nil {
+		t.Fatal(err)
+	}
+	if kept, _, _ := s.ChatPeople(ctx, "bound"); len(kept.Gaps) != 1 || kept.Gaps[0].Why != GapBot || kept.Added != 3 {
+		t.Fatalf("kept %+v", kept)
 	}
 	c, _, _, _ := s.Channel(ctx, "bound")
 	if len(c.ChatIDs) != 0 {

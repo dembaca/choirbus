@@ -197,7 +197,8 @@ type fakeDir struct {
 	people  []string // "home added gap,gap"
 }
 
-func (d *fakeDir) SetChatPeople(_ context.Context, name string, added int, gaps []directory.ChatGap, _ int64) error {
+func (d *fakeDir) SetChatPeople(_ context.Context, name string, rep directory.ChatReport, _ int64) error {
+	added, gaps := rep.Added, rep.Gaps
 	if d.err != nil {
 		return d.err
 	}
