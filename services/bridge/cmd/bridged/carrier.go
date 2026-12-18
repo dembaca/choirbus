@@ -125,11 +125,6 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 	h := &carried{cancel: cancel, done: make(chan struct{})}
 	r, fc := c.pipeline(home)
 	r.Stuck = func(on bool) { h.stuckOn(c.stuck, on) }
-	channelID := func(ctx context.Context) (string, error) { return c.set.ChannelID(ctx, home) }
-	retry := c.retry
-	if retry <= 0 {
-		retry = carrierRetry
-	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	rights := c.waitForRights(hctx, home) // taken now: a reconnect from here on counts
@@ -141,25 +136,8 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 	}()
 	go func() {
 		defer wg.Done()
-		if !started(hctx, rights) {
-			return
-		}
-		for hctx.Err() == nil {
-			again := c.reconnected.next() // taken first: a reconnect during the run counts
-			err := r.Run(hctx, nc, channelID)
-			if err == nil || hctx.Err() != nil {
-				continue
-			}
-			// a subscription refused (a right missing): the home waits, the
-			// others go on, /healthz names it while it waits
-			c.log.Error("bridge: a home stopped; trying again", "home", home, "error", err, "wait", retry.String())
-			h.stuckOn(c.stuck, true)
-			select {
-			case <-hctx.Done():
-			case <-time.After(retry):
-			case <-again:
-			}
-			h.stuckOn(c.stuck, false)
+		if started(hctx, rights) {
+			c.read(hctx, nc, h, r)
 		}
 	}()
 	go func() {
@@ -167,6 +145,34 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 		close(h.done)
 	}()
 	return h
+}
+
+// read runs a home's reader until ctx ends: one that stops on an error starts
+// again after the retry, or at once when the bridge connects again.
+func (c *carrier) read(ctx context.Context, nc *nats.Conn, h *carried, r *reader.Reader) {
+	home := r.Home
+	channelID := func(ctx context.Context) (string, error) { return c.set.ChannelID(ctx, home) }
+	retry := c.retry
+	if retry <= 0 {
+		retry = carrierRetry
+	}
+	for ctx.Err() == nil {
+		again := c.reconnected.next() // taken first: a reconnect during the run counts
+		err := r.Run(ctx, nc, channelID)
+		if err == nil || ctx.Err() != nil {
+			continue
+		}
+		// a subscription refused (a right missing): the home waits, the
+		// others go on, /healthz names it while it waits
+		c.log.Error("bridge: a home stopped; trying again", "home", home, "error", err, "wait", retry.String())
+		h.stuckOn(c.stuck, true)
+		select {
+		case <-ctx.Done():
+		case <-time.After(retry):
+		case <-again:
+		}
+		h.stuckOn(c.stuck, false)
+	}
 }
 
 // started waits for rights; false when ctx ended first (the home stopped while
