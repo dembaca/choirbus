@@ -269,25 +269,13 @@ func (b *Bridge) Run(ctx context.Context) error {
 		case <-b.watch:
 			b.sync()
 		case <-b.connected():
-			if up := b.Up(); up != 0 {
-				for _, h := range b.homes {
-					if h.stopped {
-						b.catchUp(ctx, h, up)
-					}
-				}
-			}
+			b.catchUpStopped(ctx)
 		case <-signal.C:
 			for _, h := range b.homes {
 				b.signal(ctx, h)
 			}
 		case <-retry.C:
-			if up := b.Up(); up != 0 {
-				for _, h := range b.homes {
-					if h.stopped {
-						b.catchUp(ctx, h, up)
-					}
-				}
-			}
+			b.catchUpStopped(ctx)
 		}
 	}
 }
@@ -334,7 +322,7 @@ func (b *Bridge) guard(h *home, err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
-	if errors.Is(err, errRecordsPending) || errors.Is(err, errRightsPending) {
+	if waitsQuietly(err) {
 		h.stopped, h.caughtUp = true, 0 // waits quietly: no failure
 		return
 	}
@@ -441,12 +429,13 @@ const liveSlack = time.Minute
 // a read that fails half way is read again from the old watermark, and a reply
 // never goes out before its root.
 func (b *Bridge) catchUp(ctx context.Context, h *home, conn uint64) {
+	if b.Held != nil && !b.Held(h.name) {
+		b.guard(h, errRightsPending)
+		return
+	}
 	err := func() error {
 		if !b.recordsRead() {
 			return errRecordsPending
-		}
-		if b.Held != nil && !b.Held(h.name) {
-			return errRightsPending
 		}
 		if b.me == "" {
 			me, err := b.MM.Me(ctx)
@@ -868,6 +857,26 @@ func gone(err error) bool {
 
 // errRecordsPending: the account records are not read yet (Accounts.CaughtUp).
 var errRecordsPending = errors.New("inbound: the account records are not read yet")
+
+// waitsQuietly: an error a home waits out without a failure: the account
+// records or its rights not there yet.
+func waitsQuietly(err error) bool {
+	return errors.Is(err, errRecordsPending) || errors.Is(err, errRightsPending)
+}
+
+// catchUpStopped catches up every stopped home while the socket is up: at the
+// retry and at the bridge's NATS connect.
+func (b *Bridge) catchUpStopped(ctx context.Context) {
+	up := b.Up()
+	if up == 0 {
+		return
+	}
+	for _, h := range b.homes {
+		if h.stopped {
+			b.catchUp(ctx, h, up)
+		}
+	}
+}
 
 // errRightsPending: the bridge's credential does not hold the home's rights yet
 // (Held, #1195); its catch-up waits for the reconnect that brings them.

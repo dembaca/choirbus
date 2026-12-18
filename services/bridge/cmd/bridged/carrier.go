@@ -135,18 +135,13 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 	rights := c.waitForRights(hctx, home) // taken now: a reconnect from here on counts
 	go func() {
 		defer wg.Done()
-		select {
-		case <-rights:
-		case <-hctx.Done(): // stopped while it waited: stop() must not wait out the bound
-			return
+		if started(hctx, rights) {
+			fc.Run(hctx, nc)
 		}
-		fc.Run(hctx, nc)
 	}()
 	go func() {
 		defer wg.Done()
-		select {
-		case <-rights:
-		case <-hctx.Done():
+		if !started(hctx, rights) {
 			return
 		}
 		for hctx.Err() == nil {
@@ -172,6 +167,17 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 		close(h.done)
 	}()
 	return h
+}
+
+// started waits for rights; false when ctx ended first (the home stopped while
+// it waited: stop() must not wait out the bound).
+func started(ctx context.Context, rights <-chan struct{}) bool {
+	select {
+	case <-rights:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // waitForRights is closed once the home may start: at once when the credential
