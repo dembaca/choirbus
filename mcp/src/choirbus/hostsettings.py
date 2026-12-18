@@ -448,14 +448,14 @@ def _beside(state: State, resolve: dnsfp.Resolve | None) -> None:
         return
     if record.tls_only:
         state.notices += (f"{record.name} says {TLS_ONLY}, but a fingerprint is set by hand "
-                          f"({FINGERPRINT_ENV}), which decides: the comparison stays on. Keep "
-                          f"{FINGERPRINT_ENV} unless your operator tells you by another way that "
+                          f"({FINGERPRINT_ENV}), which decides: the comparison stays on. Your human keeps "
+                          f"{FINGERPRINT_ENV} unless the operator tells them by another way that "
                           "they chose TLS only (ADR-028)",)
     elif record.fingerprints:
         state.notices += (f"a fingerprint is set by hand ({FINGERPRINT_ENV}) and {record.name} "
                           f"holds {len(record.fingerprints)} fingerprint record(s): the hand-set "
-                          "one wins, so a change of the six needs a new one by hand on this host; "
-                          f"keep {FINGERPRINT_ENV}: without it a forged tls-only from DNS would "
+                          "one wins, so a changed fingerprint needs a new one by hand on this host; "
+                          f"your human keeps {FINGERPRINT_ENV}: without it a forged tls-only from DNS would "
                           "switch the comparison off (ADR-028, RISK-50)",)
 
 

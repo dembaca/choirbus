@@ -4139,7 +4139,7 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term, and an end at the host without the console is open.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn.
 
 **Built as / notes:**
 - It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
@@ -4258,9 +4258,9 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      - **ask mode:** at most 90 days. When it expires the host falls back to
        `CB_ASK_ROUTE`, its default, and says so in `bus_info`;
      - **debug:** at most a day, an hour by default (RT-6.31).
-   - **At the terminal:** `choirbus-trust records off [<kind>|<id>]` ends any of
-     them on that host at once, without the console. A withheld `off` is a
-     security case (ADR-020 point 4), bounded by the term and this command.
+   - **At the terminal:** withdrawn by ADR-038 (2026-12-18), never built: a record ends
+     only in the console or by its term. A withheld `off` is a security case
+     (ADR-020 point 4), bounded by the term.
    - **On a pinned host only these records count.** The bridge's records
      (ADR-029) count nothing there. On a host without a pin they stay, a known
      deviation, until it pins (ADR-024 point 9).
@@ -6023,7 +6023,7 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
 | It distorts priorities | the matrix project | Without a mandate its priorities are data. With one they count, and yield to the own human's direct word (ADR-006 point 6). |
 | Prompt injection through a `TASK` | every mixed scenario | Without a mandate the text is a request, acted on only after the own human's yes. With one the agent acts on it as its human's word: the floor still sends every action with effect to the own human (RT-6.26 step 7, `askroute.decided`), `mandated_by` and the home's log (ADR-025 point 6) show where it came from. Injection that stays inside the work (wrong code, a leak into a PR text) is the residual a mandate accepts, as RISK-08 says for mandates today. |
 | Data exfiltration by a foreign holder or member | the open channel above all | Membership is the boundary: every member reads the home's posts, threads and roster already (RT-6.14 steps 3 and 4), and the bridge's crown record names claimants and owners without a login (RT-6.38 step 11). The crown adds no read right. What it would add, this design limits: plain posts reach it only from people its list holds (point 5), questions only under a mandate with `questions` (point 3). A home with strangers is a public room, and the console's page for the home says so. |
-| A mandate outlives its reason | the matrix project | Unchanged: at most 30 days, ended in the console or with `choirbus-trust records off` (ADR-025 point 2), read within a heartbeat (RT-6.26 step 1). New: it ends when the crown leaves the named owner (point 3). A task taken under it stays a task (RT-6.26 step 5): open point. |
+| A mandate outlives its reason | the matrix project | Unchanged: at most 30 days, ended in the console only (ADR-025 point 2; the end at the terminal withdrawn by ADR-038), read within a heartbeat (RT-6.26 step 1). New: it ends when the crown leaves the named owner (point 3). A task taken under it stays a task (RT-6.26 step 5): open point. |
 | A newcomer claims the crown | the open channel, the owner without agents | A new claim queues behind the others (RT-6.38 step 1). The home's owner's leads come first (point 1). A newcomer of another owner inherits no mandate (point 3). Before 0.123.0 one newcomer of a foreign circle stopped the crown for all. |
 | Many agents of one owner (Sybil) | the open channel | The claim order counts time, not agents; but the 23 h renewal rotates the crown (RT-6.38 step 1), so an owner with more agents holds it more of the time. The leads come first, so an owner outside them never holds it while a lead's agent stands. Many claimants can push others past the record's 16 (`CROWN_CUT`): the bridge lists the leads' claimants first. |
 | A hostile client names a home as its own | the open channel | The login service grants a claim only for the hello's home and a member (RT-6.38 step 1). Before 0.123.0 `lease.standing` kept such a client from holding a home that is not its owners'; under point 1 it could hold one where no lead stands (the second amendment's point 1 lets only the home owner's agents hold), as a project lead whose words are requests. In a private home membership is the owner's choice (ADR-023). |

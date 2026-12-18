@@ -226,7 +226,7 @@ def test_a_hand_set_fingerprint_wins_over_the_record_and_the_notice_says_so(stor
     info = hostsettings.info()
     assert info["fingerprint_source"] == "hand" and info["dns"] == {"name": NAME, "records": 1}
     [notice] = own(info["notices"])
-    assert "the hand-set one wins" in notice and "keep CB_SETTINGS_FINGERPRINT" in notice
+    assert "the hand-set one wins" in notice and "your human keeps CB_SETTINGS_FINGERPRINT" in notice
     assert "choirbus join" not in notice and "mark" not in notice
     assert notice in hookapi.start_notes()
 

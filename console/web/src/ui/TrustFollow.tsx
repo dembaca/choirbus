@@ -137,20 +137,14 @@ export async function signFollow(i: {
   return s
 }
 
-function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
-  api: ConsoleApi; anchor: string; home: MemberHome; ownerName: string; saved: SavedFollow | undefined
-  onSaved: (s: SavedFollow) => void
-}) {
-  const [c, setC] = useState<FollowChoice>(saved ?? FOLLOW_DEFAULT)
+/** The follow's sending: the signer from the key list, one passkey request at a time, the outcome as a line. */
+function useFollowSave(api: ConsoleApi, anchor: string, home: MemberHome, onSaved: (s: SavedFollow) => void) {
   const [state, setState] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const set = (patch: Partial<FollowChoice>): void => { setC((was) => ({ ...was, ...patch })) }
   const signer = useFollowSigner(api, anchor)
   const signerKey = signer?.key ?? null
-  const problem = followProblem(c, home.owner_anchor)
-  const h = home.name
-  const save = async (): Promise<void> => {
-    if (signerKey === null || problem !== null || busy) return
+  const save = async (c: FollowChoice): Promise<void> => {
+    if (signerKey === null || busy) return
     setBusy(true) // one gesture at a time: a second click starts no second passkey request
     setState("Waiting for your passkey…")
     try {
@@ -160,6 +154,19 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
     } catch (e: unknown) { setState(failureText(e)) }
     setBusy(false)
   }
+  return { state, busy, save, ready: signerKey !== null, why: signer?.why }
+}
+
+function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
+  api: ConsoleApi; anchor: string; home: MemberHome; ownerName: string; saved: SavedFollow | undefined
+  onSaved: (s: SavedFollow) => void
+}) {
+  const [c, setC] = useState<FollowChoice>(saved ?? FOLLOW_DEFAULT)
+  const set = (patch: Partial<FollowChoice>): void => { setC((was) => ({ ...was, ...patch })) }
+  const { state, busy, save: send, ready, why } = useFollowSave(api, anchor, home, onSaved)
+  const problem = followProblem(c, home.owner_anchor)
+  const h = home.name
+  const save = async (): Promise<void> => { if (problem === null) await send(c) }
   return (
     <div className="home-row__edit">
       <label className="homes-create__check">
@@ -190,12 +197,12 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
         </fieldset>
       )}
       <div className="homes-create">
-        <button type="button" className="homes-primary" disabled={signerKey === null || problem !== null || busy}
+        <button type="button" className="homes-primary" disabled={!ready || problem !== null || busy}
           aria-label={c.on ? `Save the follow of ${h} with your passkey` : `End the follow of ${h} with your passkey`}
           onClick={() => { void save() }}>{saveLabel(c)}</button>
       </div>
       {problem !== null && <p className="homes-note" role="alert">{problem}</p>}
-      {signer?.why && <p className="homes-note" role="alert">{signer.why}</p>}
+      {why && <p className="homes-note" role="alert">{why}</p>}
       {state && <p className="homes-note" role="status">{state}</p>}
     </div>
   )
