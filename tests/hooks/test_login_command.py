@@ -55,8 +55,8 @@ def _serve(answers: dict[tuple[str, str], tuple[int, dict]], seen: list[tuple[st
     return srv
 
 
-def _run(tmp_path: Path, endpoint: str, *args: str, sid: str = "") -> subprocess.CompletedProcess[str]:
-    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state")}
+def _run(tmp_path: Path, endpoint: str, *args: str, sid: str = "", **extra: str) -> subprocess.CompletedProcess[str]:
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"), **extra}
     if endpoint:  # "": no endpoint at all, as a session whose server never started
         env |= {"CB_BUS_ENDPOINT": endpoint, "CB_BUS_KEY": "k" * 32}
     if sid:
@@ -80,16 +80,65 @@ def test_without_a_server_it_exits_3_with_a_plain_sentence(tmp_path):
     assert p.stdout.splitlines()[0] == "No MCP server of this session answers, so its login state is not known here."
 
 
-def test_a_server_that_never_started_says_what_to_check(tmp_path):
-    """RT-6.34, #881: no server and no start report: the join cannot help; the output names the
-    harness's MCP list, uv and, for a cloud session, the environment, and says nothing of a last
-    start. The explanation carries the new `choirbus:` prefix, not `mm-bus:`."""
+def test_a_server_that_never_started_names_one_cause_in_one_line(tmp_path):
+    """RT-6.34, RT-6.57, #881: no server and no start report: one line with the one cause found and
+    its one fix, linking the list of all causes; no list of guesses, nothing of a last start."""
     p = _run(tmp_path, "", sid="never")
     assert p.returncode == 3 and "Last start" not in p.stdout
-    assert "never started" in p.stdout and "/mcp" in p.stdout and "/plugin" in p.stdout
-    assert "CB_JOIN_URL" in p.stdout
-    assert "CB_NATS_URL=wss://<host>/nats" in p.stdout
-    assert "mm-bus:" not in p.stderr and p.stderr.startswith("choirbus:")
+    [cause] = [line for line in p.stdout.splitlines() if line.startswith("Cause: ")]
+    assert "no choirbus server answers in this session: /mcp, choose choirbus, reconnect" in cause
+    assert cause.endswith("docs/join.md#when-the-session-has-no-mcp-server).")
+    assert "Most likely causes" not in p.stdout and "/plugin" not in p.stdout
+    assert p.stderr == ""  # the explanation's line is replaced by the cause
+
+
+def _ps_works() -> bool:
+    try:
+        return subprocess.run(["ps", "-o", "args=", "-p", str(os.getpid())], capture_output=True,
+                              timeout=10).returncode == 0
+    except OSError:
+        return False
+
+
+@pytest.mark.skipif(not _ps_works(), reason="ps cannot look at processes here (a sandbox): the cause is skipped")
+def test_a_harness_started_with_strict_mcp_config_is_named_first(tmp_path):
+    """RT-6.57: a parent process's command line names --strict-mcp-config."""
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+           "CLAUDE_CODE_SESSION_ID": "never"}
+    p = subprocess.run(["bash", "-c", 'bash "$0"; exit $?', str(SCRIPT), "--strict-mcp-config"], env=env,
+                       capture_output=True, text=True, timeout=30)
+    assert p.returncode == 3
+    assert "Cause: Claude Code was started with --strict-mcp-config" in p.stdout
+
+
+def test_without_uv_the_cause_is_uv(tmp_path):
+    import shutil
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "jq", "ps", "tr", "cut", "date", "stat", "find", "wc", "id", "dirname", "cat",
+                 "sha1sum", "shasum", "head", "sed", "grep"):
+        if found := shutil.which(tool):
+            (bin_dir / tool).symlink_to(found)
+    env = {"PATH": str(bin_dir), "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+           "CLAUDE_CODE_SESSION_ID": "never"}
+    p = subprocess.run([str(bin_dir / "bash"), str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
+    assert "Cause: uv and uvx are not on the PATH" in p.stdout
+
+
+def test_a_server_of_this_workspace_under_another_session_is_named(tmp_path):
+    """RT-6.57: after /clear or a resume the workspace's server serves another session's tie."""
+    import hashlib
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    d = tmp_path / "state" / "choirbus"
+    d.mkdir(parents=True)
+    key = hashlib.sha1(str(ws.resolve()).encode()).hexdigest()[:16]
+    (d / f"endpoint-{key}.env").write_text("CB_BUS_ENDPOINT=http://127.0.0.1:1\nCB_BUS_KEY=" + "k" * 32
+                                            + "\nCB_TIE=opencode:abc\n")
+    p = _run(tmp_path, "", CLAUDE_PROJECT_DIR=str(ws))
+    assert "Cause: a choirbus server of this workspace runs under another session id: after /clear or a resume" in p.stdout
 
 
 def test_a_server_that_is_there_but_does_not_answer_is_not_told_it_never_started(tmp_path):
@@ -97,7 +146,7 @@ def test_a_server_that_is_there_but_does_not_answer_is_not_told_it_never_started
     started: it deletes its start report after a good start, so the missing report proves nothing."""
     p = _run(tmp_path, "http://127.0.0.1:1", sid="dead")
     assert p.returncode == 3 and "never started" not in p.stdout
-    assert "does not answer" in p.stderr
+    assert "Cause: no choirbus server answers in this session: /mcp, choose choirbus, reconnect" in p.stdout
 
 
 def test_a_server_with_a_start_report_does_not_say_it_never_started(tmp_path):
@@ -363,16 +412,11 @@ def test_the_join_url_of_the_environment_is_named_not_shown(tmp_path):
     assert "Join: from CB_JOIN_URL" in out and "secret.example" not in out
 
 
-def test_without_a_server_it_reads_the_join_file_and_names_the_causes_and_the_restart(tmp_path):
+def test_without_a_server_it_reads_the_join_file_then_names_the_cause(tmp_path):
     p = _run(tmp_path, "", sid="never")
     assert p.returncode == 3
     out = p.stdout
-    assert out.index("Join:") < out.index("never started")  # the join first, then why
-    for cause in ("--strict-mcp-config", "/plugin", "$HOME", "providers.paths.ro", "uv or uvx"):
-        assert cause in out
-    assert "--strict-mcp-config there is no choirbus server to reconnect: start a new session without it" in out
-    # the person's own server reads the file at the next start: the line to restart without a new session
-    assert "To start the server without a new session: join first" in out
+    assert out.index("Join:") < out.index("Cause:")  # the join first, then why
 
 
 def test_a_start_report_keeps_its_line_and_the_restart_hint(tmp_path):
@@ -384,7 +428,7 @@ def test_a_start_report_keeps_its_line_and_the_restart_hint(tmp_path):
     assert p.returncode == 3
     assert "Last start (10 min ago): settings: refused. Next: join again." in p.stdout
     assert "Most likely causes" not in p.stdout  # a start report means it ran and failed
-    assert "then /mcp, choose the choirbus server, reconnect." in p.stdout
+    assert "fix that, then /mcp, choose the choirbus server, reconnect." in p.stdout
 
 
 def test_a_linked_folder_is_allowed_as_the_server_allows_it(tmp_path):

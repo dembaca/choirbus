@@ -44,10 +44,10 @@ def main(argv: list[str] | None = None) -> None:
         print(f"choirbus: {old_host}", file=sys.stderr, flush=True)
     # The console's served settings, once per start and before the server module reads any
     # setting (RT-6.48 step 8): a closed gate keeps the session off the bus, never silent.
-    # The join URL and its owner (RT-6.51): from the person's join file, else CB_JOIN_URL;
-    # before the console's settings, which follow the console it names.
+    # The join URL and its owner (RT-6.51): from CB_JOIN_URL (the join file is no longer read,
+    # RT-6.57); before the console's settings, which follow the console it names.
     joined = hostjoin.start()
-    for line in (*joined.notices, *([joined.unreadable] if joined.unreadable else [])):
+    for line in joined.notices:
         print(f"choirbus: join: {line}", file=sys.stderr, flush=True)
     settings = hostsettings.start()
     if settings.reason:

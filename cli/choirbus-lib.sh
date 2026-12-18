@@ -447,9 +447,10 @@ cb_load_session_file() {
 # The endpoint file of this session's MCP server (RT-6.17 step 2,
 # mcp/.../session_file.py keyed_path and workspace(); the keys must match):
 #   1. CLAUDE_CODE_SESSION_ID set (Claude Code: server, hooks and every command
-#      the agent starts have it): endpoint-sid-<sha1(id)>.env, no fallback — a
-#      workspace-keyed file may belong to another session (RT-6.10).
-#   2. Else the workspace from CLAUDE_PROJECT_DIR, CURSOR_PROJECT_DIR or
+#      the agent starts have it), then a hook input's session id
+#      (CB_HOOK_SESSION_ID): endpoint-sid-<sha1(id)>.env; without one, the
+#      workspace below, whose tie check refuses another session's file (RT-6.57).
+#   2. Then the workspace from CLAUDE_PROJECT_DIR, CURSOR_PROJECT_DIR or
 #      CB_WORKSPACE, the first one set, resolved: endpoint-<sha1(dir)>.env of
 #      exactly that directory, no walk.
 #   3. Else walk up from the real path of $PWD (OpenCode's and Cursor's shells
@@ -464,19 +465,23 @@ cb_load_session_file() {
 # #469) is the workspace or this shell's own OpenCode or pi session
 # (cb_bus_tie_ok): another session in the same checkout is refused, never
 # spoken for. --any-tie skips that check, for cb_bus_explain's reason only.
+# A hook tries both session ids, its environment's and its input's (cb_read_hook_input), and
+# then the workspace: after /clear or a resume the two may differ, and the server keyed its
+# file by the one it was started with (ADR-038 point 4, RT-6.57).
 cb_bus_file() {
   local prefix=endpoint dir key f sid v any=""
   [[ "${1:-}" == --any-tie ]] && any=1
-  sid="${CLAUDE_CODE_SESSION_ID:-}"
-  sid="${sid//[[:space:]]/}"
   # In every state folder, the newest file where several hold it (cb_state_pick, #356).
-  if [[ -n "$sid" ]]; then
+  for sid in "${CLAUDE_CODE_SESSION_ID:-}" "${CB_HOOK_SESSION_ID:-}"; do
+    sid="${sid//[[:space:]]/}"
+    [[ -n "$sid" ]] || continue
     key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
-    [[ -n "$key" ]] || return 1
-    f="$(cb_state_pick "${prefix}-sid-${key}.env")" || return 1
-    printf '%s' "$f"
-    return 0
-  fi
+    [[ -n "$key" ]] || continue
+    if f="$(cb_state_pick "${prefix}-sid-${key}.env")"; then
+      printf '%s' "$f"
+      return 0
+    fi
+  done
   for v in CLAUDE_PROJECT_DIR CURSOR_PROJECT_DIR CB_WORKSPACE; do
     [[ -n "${!v:-}" ]] || continue
     dir="$(cd "${!v}" 2>/dev/null && pwd -P)" || return 1
@@ -591,15 +596,19 @@ cb_background_report() {
   return 0
 }
 
-# For hooks: read the hook's JSON input once into CB_HOOK_INPUT and take the
-# session id from it when the environment has none, so the endpoint lookup
-# (cb_bus_file) keys on this session even then.
+# For hooks: read the hook's JSON input once into CB_HOOK_INPUT and keep its
+# session id in CB_HOOK_SESSION_ID, also as CLAUDE_CODE_SESSION_ID when the
+# environment has none, so the endpoint lookup (cb_bus_file) tries both
+# (RT-6.57): after /clear or a resume the two may differ.
 cb_read_hook_input() {
   CB_HOOK_INPUT="$(cat 2>/dev/null || true)"
-  if [[ -z "${CLAUDE_CODE_SESSION_ID:-}" ]] && command -v jq >/dev/null 2>&1; then
+  if command -v jq >/dev/null 2>&1; then
     local sid
-    sid="$(jq -r '.session_id // empty' <<<"$CB_HOOK_INPUT" 2>/dev/null || true)"
-    [[ -n "$sid" ]] && export CLAUDE_CODE_SESSION_ID="$sid"
+    sid="$(jq -r '.session_id // empty | strings' <<<"$CB_HOOK_INPUT" 2>/dev/null || true)"
+    if [[ -n "$sid" ]]; then
+      export CB_HOOK_SESSION_ID="$sid"
+      [[ -n "${CLAUDE_CODE_SESSION_ID:-}" ]] || export CLAUDE_CODE_SESSION_ID="$sid"
+    fi
   fi
   return 0
 }

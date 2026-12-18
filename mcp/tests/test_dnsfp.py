@@ -13,6 +13,7 @@ import pytest
 from choirbus import dnsfp, hookapi, hostsettings, joinfile, keystore, release, served
 
 URL = "https://console.example.org"
+ANSWER = hostsettings.entries(URL + "/settings/v1")[0]  # this console's cache (RT-6.57)
 NAME = "_choirbus.console.example.org"
 SIX = {
     "CB_LOGIN_ISSUER": "https://id.example.org/realms/bus",
@@ -262,10 +263,11 @@ def test_tls_only_from_dns_follows_the_console_without_a_comparison(store):
 
 def test_under_tls_only_no_cache_is_written_or_read(store):
     run({"CB_SETTINGS_URL": URL}, store, zone(f"v=cb1 fp={FP}"))  # a cache from a checked start
-    assert store.load(hostsettings.ANSWER_ENTRY) is not None
-    store.delete(hostsettings.ANSWER_ENTRY)
+    assert store.load(ANSWER) is not None
+    store.delete(ANSWER)
+    store.delete(hostsettings.ANSWER_ENTRY)  # the single one too, which a start copies (RT-6.57)
     run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only"))
-    assert store.load(hostsettings.ANSWER_ENTRY) is None  # none written under tls-only
+    assert store.load(ANSWER) is None and store.load(hostsettings.ANSWER_ENTRY) is None  # none written under tls-only
     run({"CB_SETTINGS_URL": URL}, store, zone(f"v=cb1 fp={FP}"))
     state = run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only"), silent())
     assert state.source == "none" and hostsettings.gate()
@@ -284,7 +286,7 @@ def test_under_corral_a_fingerprint_from_dns_reads_no_cache(store):
     which no agent sets, checks a cache."""
     corral = {"CB_SETTINGS_URL": URL, "CORRAL_SANDBOX": "1"}
     run(dict(corral), store, zone(f"v=cb1 fp={FP}"))  # a good start writes the cache
-    assert store.load(hostsettings.ANSWER_ENTRY) is not None
+    assert store.load(ANSWER) is not None
     state = run(dict(corral), store, zone(f"v=cb1 fp={FP}"), silent())
     assert state.source == "none" and hostsettings.gate()
     assert state.reason.endswith("and under corral no cache is read with a fingerprint from DNS")

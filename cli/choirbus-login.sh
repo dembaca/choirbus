@@ -61,6 +61,36 @@ last_start() {
   done
 }
 
+# Whether a harness above this script was started with --strict-mcp-config (then no plugin's MCP
+# server starts): the parent processes' command lines, at most 8 up; nothing where ps cannot look.
+strict_mcp_config() {
+  local pid=$$ n=0 args
+  while (( n++ < 8 )); do
+    pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')" || return 1
+    [[ "$pid" =~ ^[0-9]+$ ]] && (( pid > 1 )) || return 1
+    args="$(ps -o args= -p "$pid" 2>/dev/null)" || return 1
+    [[ "$args" == *--strict-mcp-config* ]] && return 0
+  done
+  return 1
+}
+
+# The one cause found when no server answers, as one line with its one fix and the link to all
+# causes (docs/join.md, "When the session has no MCP server"; RT-6.57, ADR-038 point 4).
+no_server_cause() {
+  local why fix="/mcp, choose choirbus, reconnect"
+  local all="https://github.com/dembaca/choirbus/blob/main/docs/join.md#when-the-session-has-no-mcp-server"
+  if strict_mcp_config; then
+    why="Claude Code was started with --strict-mcp-config, so no plugin's MCP server starts: start a new session without it"
+  elif ! command -v uvx >/dev/null 2>&1 && ! command -v uv >/dev/null 2>&1; then
+    why="uv and uvx are not on the PATH, so the choirbus server cannot start: install uv, then ${fix}"
+  elif [[ -n "${cb_bus_session_refused:-}" ]] || { [[ -z "${CB_BUS_FROM:-}" ]] && cb_bus_file --any-tie >/dev/null 2>&1; }; then
+    why="a choirbus server of this workspace runs under another session id: after /clear or a resume, ${fix}"
+  else  # none found, or one that does not answer; a missing CB_JOIN_URL is the server's own start line
+    why="no choirbus server answers in this session: ${fix}"
+  fi
+  echo "Cause: ${why} (all causes: ${all})."
+}
+
 if [[ "$method" == POST ]]; then
   cb_bus POST "$path" '{}'
 else
@@ -70,25 +100,18 @@ ok=$?
 status="${CB_BUS_STATUS:-}"
 if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -n "${cb_bus_session_refused:-}" ]]; then
   echo "No MCP server of this session answers, so its login state is not known here."
-  cb_bus_explain
-  # A start report means the server ran and failed. None, and no server of this session found at
-  # all, means it never started and the join cannot help (#881): say what to check, a cloud
-  # session's environment included. A server that is there but does not answer, refuses the key
-  # or serves another session may have no report either (it deletes it after a good start).
-  # The join, read from the join file directly (no server to ask), then why the server is not there.
+  cb_bus_explain 2>/dev/null  # sets what no_server_cause reads; its line is replaced by that one
+  # The join, read from the join file directly (no server to ask), then why the server is not
+  # there: the last start's report where the server ran and failed (#825), else the one cause
+  # found, in one line with its one fix (RT-6.57, #881).
   cb_join_file_lines
   started="$(last_start)"
   if [[ -n "$started" ]]; then
     printf '%s\n' "$started"
-  elif [[ -n "${cb_bus_no_server:-}" ]]; then
-    echo "The MCP server of this session never started (no start report is left). Most likely causes, in this order:"
-    echo "- Claude Code was started with --strict-mcp-config: then no plugin's MCP server starts (the plugin's skill and hooks load, plugin:choirbus:choirbus does not)."
-    echo "- The plugin is not enabled in this \$HOME (/plugin; under corral each sandbox home has its own)."
-    echo "- Under corral: no read grant for ~/.config/choirbus (providers.paths.ro), so the server sees no join file."
-    echo "- uv or uvx is not on the PATH."
-    echo "- In a cloud session: the environment: CB_JOIN_URL, CB_RESPONSIBLE_HUMAN, CB_TRUSTED_HUMANS, and CB_NATS_URL=wss://<host>/nats behind an HTTPS proxy (README, \"A minimal environment (a cloud agent)\")."
+    echo "To start the server without a new session: fix that, then /mcp, choose the choirbus server, reconnect."
+  else
+    no_server_cause
   fi
-  echo "To start the server without a new session: join first (the line above, in your own shell), then /mcp, choose the choirbus server, reconnect. (With --strict-mcp-config there is no choirbus server to reconnect: start a new session without it.)"
   exit 3
 fi
 if (( ok != 0 )) && [[ "$status" != 503 ]]; then

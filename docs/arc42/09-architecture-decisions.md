@@ -7863,7 +7863,7 @@ decisions in bus post n1:ai-agent-bus-dev:24703; each question as it stood, its 
 ## ADR-038: One host, several consoles; no command at the host
 
 **Status:** Accepted 2026-12-18 by the owner (bus posts igdmkrs3pb897drsmrzqsbdc3y,
-f3obu65qapbcdp9w5fzbx6s81r and q5tipixxgpf6pe8p6xian1s5dr); not built. On the 👑's task (bus post n1:ai-agent-bus-dev:25910)
+f3obu65qapbcdp9w5fzbx6s81r and q5tipixxgpf6pe8p6xian1s5dr); points 1–4 built for 0.130.0 (#1190, #1193). On the 👑's task (bus post n1:ai-agent-bus-dev:25910)
 for #1190 and #1193, raised by the owner while rolling out the DG-i test stage (bus threads
 7ra7fesqb3g488ys4kubz8omaa and c3wrh5mau7n88kn199rthj9teh). Draft and reviews:
 n1:ai-agent-bus-dev:25925, n1:ai-agent-bus-dev:25958, n1:ai-agent-bus-dev:25983. Shaped by the
