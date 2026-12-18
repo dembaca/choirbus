@@ -3,6 +3,19 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.130.0
+
+### Breaking
+
+- **`CB_AUTH_HOMES_BRIDGES` is the chart's now (#1195):** `auth.homes.bridges` sets it, `[mattermost]` by default, since the chart always runs the Mattermost bridge; before, a home made in the console with a binding was refused (400) unless `auth.extraEnv` set the name. A `helm upgrade` with `auth.extraEnv.CB_AUTH_HOMES_BRIDGES` fails with `auth.extraEnv: CB_AUTH_HOMES_BRIDGES is set by the chart`: drop that line (and set `auth.homes.bridges: []` where homes are to stay on NATS alone).
+
+### Changed
+
+- **The chart from the DG-i pilot (#1195):**
+  - `authd dir` runs inside the login service's pod: `kubectl exec -it deploy/<release>-auth -c authd -- authd dir init`. With `auth.admin.enabled` the chart sets `CB_AUTHD_DIR_API` to `https://localhost:<port>` and `CB_AUTHD_DIR_CA_FILE` to the admin certificate's CA (`auth.admin.ca`, or the `ca.crt` of `auth.admin.certManager`, whose certificate now names `localhost`). Before, it needed a port-forward or an address the network policy let in.
+  - With NATS's certificate from cert-manager and `internalNames: true` (a private CA issuer), the login service, the bridge and the console trust that Secret's `ca.crt` without `auth.natsCa`, `bridge.secrets.natsCa` or `console.natsCa`; a value of their own still wins. Before, a missing one failed them with `x509: certificate signed by unknown authority`.
+  - The operator guide: the Keycloak LDAP id mapper is required where Mattermost logs people in over LDAP, and carries Mattermost's own ID attribute; the console's client needs the role `offline_access` in its scope where *Full scope allowed* is off; a WebSocket route may have to name a ListenerSet; and why `authd dir init` comes first also without an import ([setting up the directory](docs/operator-guide.md#set-up-the-directory-and-the-first-home)).
+
 ## 0.129.0
 
 ### Added

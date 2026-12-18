@@ -70,7 +70,7 @@ client and the groups.
    | Audience mapper | adds the client itself to `aud` in the access token |
    | Group membership mapper | claim `groups`, in the access token |
    | User attribute mapper | `username` as `preferred_username`, in the access token |
-   | LDAP id mapper (optional) | the attribute `LDAP_ID` as claim `ldap_id`, only where Mattermost logs people in over LDAP and only the LDAP federation writes it |
+   | LDAP id mapper | **required where Mattermost logs people in over LDAP**, else none: a user attribute mapper to the claim `ldap_id`, in the access token, of the LDAP attribute **Mattermost uses as its ID attribute** (System Console → AD/LDAP → ID Attribute; `uid` at many sites), not Keycloak's own `LDAP_ID` (`entryUUID`) unless Mattermost uses that. Only the LDAP federation writes it: a read-only attribute mapper in the federation, never one a person can edit. Without it the bridge binds no account (its log: `accounts: the accounts are swept … bound 0`), and a home's channel gets nobody |
 
 3. **The console's client,** for example `choirbus-console`, only with the console. It
    differs from the bus's client, also in its audience.
@@ -85,6 +85,7 @@ client and the groups.
    | Group membership mapper | claim `groups`, full group path on |
    | User attribute mapper | `username` as `preferred_username` |
    | Default client scopes | include `roles`: the login service takes a person's calls only with the realm role `offline_access` in the token |
+   | Scope (only with *Full scope allowed* off) | the realm role `offline_access` assigned to the client's dedicated scope (*Client scopes* → `<client>-dedicated` → *Scope* → *Assign role*); without it the `roles` scope drops the role and the Manage page says *the realm role offline_access is missing from your token*. Leave *Full scope allowed* off rather than on: on, every role of the person reaches the console's token |
 
    To keep some people of the realm out of the console, close this client to them (a
    client role, or a flow that requires one); the console itself lets every person of the
@@ -188,7 +189,7 @@ no secret and creates no Secret with a value.
    | the bridge's seed, its Mattermost token, the admin token, its signing key | `bridge.secrets.natsSeed`, `.mmToken`, `.mmAdminToken`, `.signingKey` |
    | NATS's certificate and key (`kubernetes.io/tls`) | `nats.tls.secretName`, or `nats.tls.certManager` |
    | the admin API's certificate and key | `auth.admin.tlsCert`, `.tlsKey`, or `auth.admin.certManager` |
-   | your CA, where a certificate needs one | `auth.natsCa`, `bridge.secrets.natsCa`, `console.natsCa`, `console.directoryCa`, `tests.ca` |
+   | your CA, where a certificate needs one | `auth.natsCa`, `bridge.secrets.natsCa`, `console.natsCa`, `console.directoryCa`, `auth.admin.ca`, `tests.ca`; the first three, `directoryCa` and `auth.admin.ca` default to the `ca.crt` of a certificate the chart has cert-manager make (*Certificates by cert-manager*) |
    | the metrics seed and scrape token (optional) | `console.metrics.seed`, `.token` |
 
    Each value is `{name: <Secret>, key: <key>}`.
@@ -287,15 +288,32 @@ The login service decides who may read and write where from its channel director
 [maintaining it (RT-6.40)](arc42/06-runtime-view.md#640-maintaining-the-channel-directory-and-the-import-from-mattermost)).
 Its command line is the login service's binary, `authd dir`
 ([every command](../services/auth/README.md#the-directory-from-the-command-line-authd-dir)); it logs
-in with the device flow as the person who runs it. Point it at the admin API with
-`CB_AUTHD_DIR_API` (a name the admin certificate carries), the realm with
-`CB_AUTH_KEYCLOAK_ISSUER`, the bus's client with `CB_AUTH_KEYCLOAK_CLIENT_ID` and an extra CA
-with `CB_AUTHD_DIR_CA_FILE`. The administration commands need the directory administrators'
-group; `members add` and `members rm` need the home's owner, and only the owner.
+in with the device flow as the person who runs it. The administration commands need the
+directory administrators' group; `members add` and `members rm` need the home's owner, and only
+the owner.
 
-1. **Mark the directory,** once: `authd dir init`. Then set `auth.directoryImported: true`
-   and `helm upgrade`. From then on a missing or unmarked directory refuses every login, the
-   guard against a lost volume.
+**Run it inside the login service's pod** (from 0.130.0, with `auth.admin.enabled`): the chart
+sets `CB_AUTHD_DIR_API` to `https://localhost:<auth.admin.port>`, the realm and the bus's client,
+and `CB_AUTHD_DIR_CA_FILE` to the admin certificate's CA (its `ca.crt` with
+`auth.admin.certManager`, whose certificate names `localhost`; with your own certificate, name
+`localhost` in it and set `auth.admin.ca`). No port-forward, no address of the admin API from
+outside, and the network policy is not in the way:
+
+```bash
+kubectl -n choirbus exec -it deploy/choirbus-auth -c authd -- authd dir init
+```
+
+It prints the device login's link and code; open it in your browser. From your own machine
+instead, point `CB_AUTHD_DIR_API` at the admin API (a name its certificate carries, from an
+address `networkPolicy.adminFrom` allows), `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_CLIENT_ID`
+and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
+
+1. **Mark the directory,** once: `authd dir init`, also on a start without an import from
+   Mattermost. Then set `auth.directoryImported: true` and `helm upgrade`. The directory lives
+   in a key-value bucket on NATS's volume; without the mark a lost volume would come back as
+   an empty directory and the service would carry on, every home and member gone without a
+   word. With it, a missing or unmarked directory refuses every login until you restore it
+   (*Back up and restore*).
 2. **Make a home** the bridge carries: `authd dir create payments-dev --bridge mattermost`
    (add `--public` to admit every identity of the realm). The bridge makes its private
    Mattermost channel and adds its people. A channel of that name that the bridge did not make
@@ -308,8 +326,9 @@ group; `members add` and `members rm` need the home's owner, and only the owner.
 4. **Limits for people's own homes.** Every person may make homes of their own on the
    console's Manage page ([RT-6.50](arc42/06-runtime-view.md#650-a-persons-own-homes)):
    `CB_AUTH_HOMES_PER_PERSON` (default `3`, `0` turns it off), `CB_AUTH_HOMES_RETIRED_TERM`
-   (default `720h`), `CB_AUTH_HOMES_BRIDGES` (`mattermost` lets them bind a home to it), all
-   through `auth.extraEnv`.
+   (default `720h`) through `auth.extraEnv`; `auth.homes.bridges` (`CB_AUTH_HOMES_BRIDGES`,
+   from 0.130.0 `[mattermost]` by default) lets them bind a home to the bridge. Emptied, a home
+   with a binding is refused (400) and people's homes live on NATS alone.
 5. **A home's agent settings** (ask mode, mandate, debug categories,
    [ADR-029](arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)):
    its owner sets them in the console; an administrator for any home with
@@ -807,8 +826,14 @@ console's 8747.
 ### Certificates by cert-manager
 
 `nats.tls.certManager.enabled` and `auth.admin.certManager.enabled` render a `Certificate`
-(name your `issuerRef` and the `dnsNames` people use). Its `ca.crt` is the console's
-`directoryCa` unless you set one; hosts pin the issuer's CA with `CB_NATS_CA_FILE`. The bundled
+(name your `issuerRef` and the `dnsNames` people use). The admin certificate names the
+Service and `localhost` (for `authd dir` in the pod) beside your `dnsNames`; its `ca.crt` is
+the console's `directoryCa` and `authd dir`'s CA unless you set them. NATS's certificate with
+`internalNames: true` (an issuer of your own CA: a public one refuses those names) gives its
+`ca.crt` to the login service, the bridge and the console as their NATS CA, from 0.130.0,
+unless `auth.natsCa`, `bridge.secrets.natsCa` or `console.natsCa` names another; before, each
+had to be set, or the services failed with `x509: certificate signed by unknown authority`.
+Hosts pin the issuer's CA with `CB_NATS_CA_FILE`. The bundled
 NATS reloads a renewed certificate while the reloader runs; the login service reads the admin
 certificate at its start only: `kubectl rollout restart deployment/<release>-auth` after a
 renewal.
@@ -866,6 +891,8 @@ nats:
     route:
       enabled: true
       parentRefs: [{name: <gateway>, namespace: <gateway namespace>, sectionName: <its HTTPS listener>}]
+      # or, where the gateway's host names come from a ListenerSet (step 1):
+      # [{group: gateway.networking.k8s.io, kind: ListenerSet, name: <its name>, namespace: <its namespace>}]
       hostnames: [nats.apps.example.org]   # a name the gateway's certificate covers
 auth:
   extraEnv:
@@ -878,7 +905,11 @@ console:
 1. **Check the gateway first.** It must let the route's namespace attach (`allowedRoutes`), pass
    the HTTP/1.1 `Upgrade: websocket` to the backend, and keep an idle WebSocket open for more
    than two minutes (NATS pings every two minutes). `nats.websocket.from` is required while the
-   network policies are on: 8080 has no TLS.
+   network policies are on: 8080 has no TLS. Where the HTTPS listener for your host names is
+   not the gateway's own but a ListenerSet's (as with kgateway's shared `*.apps` gateways),
+   `parentRefs` names the ListenerSet, without `sectionName`; naming the gateway's listener
+   leaves the route `Accepted: False` with `NotAllowedByListeners` (`kubectl get httproute -o
+   yaml`, its `status`). Copy the `parentRefs` of a route that works on that gateway.
 2. **Name the gateway's addresses** in `CB_AUTH_CALLOUT_GATEWAYS`: the NATS pod sees the gateway's
    pods as the source, and without the entry all agents share one login limit (a burst of 30), and
    with the gateway's pods on nodes of different /24s an agent's reconnects alternate between them

@@ -1167,3 +1167,65 @@ def test_probe_timings_must_be_numbers():
     assert "must be a number" in fails("--set", "bridge.probes.readiness.timeoutSeconds=true")
     probe = container(render("--set", "auth.probes.readiness.periodSeconds=10"), "auth")["readinessProbe"]
     assert probe["periodSeconds"] == 10
+
+
+# --- the DG-i pilot's findings (#1195) ----------------------------------------------------
+
+def projected(docs: list[dict], component: str) -> dict[str, dict]:
+    """The Secrets a component's init container copies: file name to {name, key}."""
+    spec = of_kind(docs, "Deployment", component)["spec"]["template"]["spec"]
+    vol = next(v for v in spec["volumes"] if v["name"] == "seeds-in")
+    return {s["secret"]["items"][0]["path"]: {"name": s["secret"]["name"], "key": s["secret"]["items"][0]["key"]}
+            for s in vol["projected"]["sources"]}
+
+
+def test_a_private_ca_for_nats_is_trusted_by_default():
+    """#1195: with the bundled NATS's certificate from cert-manager and the in-cluster names (a
+    private CA issuer), the three services trust that Secret's ca.crt without a natsCa of their own;
+    a value of their own wins, and a public issuer (internalNames: false) adds none."""
+    docs = render(*CM_NATS, *CONSOLE)
+    want = {"name": "t-nats-tls", "key": "ca.crt"}
+    envs = {"auth": "CB_AUTH_NATS_CA_FILE", "bridge": "CB_BRIDGE_CA_FILE", "console": "CB_CONSOLE_NATS_CA_FILE"}
+    for comp, env in envs.items():
+        assert projected(docs, comp)["nats-ca.pem"] == want, comp
+        assert env_of(docs, comp)[env] == "/run/choirbus/nats-ca.pem", comp
+    own = render(*CM_NATS, "--set", "auth.natsCa.name=mine", "--set", "auth.natsCa.key=ca.pem")
+    assert projected(own, "auth")["nats-ca.pem"] == {"name": "mine", "key": "ca.pem"}
+    public = render(*CM_NATS, "--set", "nats.tls.certManager.internalNames=false",
+                    "--set", "nats.tls.certManager.dnsNames[0]=nats.example.org")
+    assert "nats-ca.pem" not in projected(public, "auth")
+    assert "CB_AUTH_NATS_CA_FILE" not in auth_env(public)
+    assert "nats-ca.pem" not in projected(render(), "auth")
+
+
+def test_authd_dir_runs_inside_the_auth_pod():
+    """#1195: kubectl exec ... -c authd -- authd dir init reaches the admin API on localhost: the
+    certificate names localhost, its CA is mounted, and CB_AUTHD_DIR_API and _CA_FILE are set."""
+    docs = render(*CM_ADMIN, "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24")
+    assert "localhost" in certificates(docs)["t-auth-admin-tls"]["spec"]["dnsNames"]
+    env = auth_env(docs)
+    assert env["CB_AUTHD_DIR_API"] == "https://localhost:8443"
+    assert env["CB_AUTHD_DIR_CA_FILE"] == "/run/choirbus/admin-ca.pem"
+    assert projected(docs, "auth")["admin-ca.pem"] == {"name": "t-auth-admin-tls", "key": "ca.crt"}
+    own = render("--set", "auth.admin.enabled=true", "--set", "auth.directoryAdminGroup=admins",
+                 "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24",
+                 "--set", "auth.admin.tlsCert.name=c", "--set", "auth.admin.tlsCert.key=tls.crt",
+                 "--set", "auth.admin.tlsKey.name=c", "--set", "auth.admin.tlsKey.key=tls.key")
+    assert auth_env(own)["CB_AUTHD_DIR_API"] == "https://localhost:8443"
+    assert "CB_AUTHD_DIR_CA_FILE" not in auth_env(own)
+    own_ca = render("--set", "auth.admin.enabled=true", "--set", "auth.directoryAdminGroup=admins",
+                    "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24",
+                    "--set", "auth.admin.tlsCert.name=c", "--set", "auth.admin.tlsCert.key=tls.crt",
+                    "--set", "auth.admin.tlsKey.name=c", "--set", "auth.admin.tlsKey.key=tls.key",
+                    "--set", "auth.admin.ca.name=c", "--set", "auth.admin.ca.key=ca.crt")
+    assert projected(own_ca, "auth")["admin-ca.pem"] == {"name": "c", "key": "ca.crt"}
+    assert "CB_AUTHD_DIR_API" not in auth_env(render())
+
+
+def test_homes_may_be_bound_to_mattermost_by_default():
+    """#1195: without CB_AUTH_HOMES_BRIDGES a home with a bridge was refused (400); the chart runs
+    the Mattermost bridge, so it allows that binding unless the list is emptied."""
+    assert auth_env(render())["CB_AUTH_HOMES_BRIDGES"] == "mattermost"
+    assert "CB_AUTH_HOMES_BRIDGES" not in auth_env(render("--set", "auth.homes.bridges=null"))
+    err = fails("--set", "auth.extraEnv.CB_AUTH_HOMES_BRIDGES=mattermost")
+    assert "CB_AUTH_HOMES_BRIDGES is set by the chart" in err
