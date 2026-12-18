@@ -47,9 +47,8 @@
 #
 # What no session owns and nobody else removes (#1194): the status line's usage throttle
 # (usage-sent-<name>.json and the *.json.<pid> a cut write leaves) after 7 days; the lock
-# files the hooks take per workspace and per harness session (nonce-<id>.env/.lock, tie-<id>.lock)
-# after 30 days, and the start stage's (start-stage-<key>.json.lock) after 1 day, each only
-# while no process holds its lock; env-names.log, kept to about 1 MiB (the newer half stays);
+# start stage's lock file (start-stage-<key>.json.lock) after 1 day, while no process holds it
+# (the hooks' nonce-<id> and tie-<hash>.lock files are left: see section 5); env-names.log, kept to about 1 MiB (the newer half stays);
 # and the folder ~/.local/state/mm-agent-bus of releases before 0.113.0, which nothing reads
 # (kept while a file in it names a running process). --report removes and writes nothing.
 #
@@ -465,8 +464,8 @@ fi
 
 # --- 5. what no session owns and nothing else removes (#1194) -----------------
 # sweep_old LABEL MINUTES [SELF] FILE...: the plain files (never a link) older than MINUTES that
-# no process holds: SELF means the file is its own lock; else the lock is the file's own name
-# with .lock (nonce-<id>.env goes with nonce-<id>.lock). A pattern that matches nothing stays.
+# no process holds: SELF means the file is its own lock; else the lock is the file's name with
+# .lock instead of .env. A pattern that matches nothing stays.
 sweep_old() {
   local label="$1" min="$2" self=0 f lk n=0
   shift 2
@@ -490,9 +489,10 @@ shopt -s nullglob
 sweep_old "usage throttle file(s) of the status line older than 7 days" 10080 \
   "$STATE_DIR"/usage-sent-*.json "$STATE_DIR"/usage-sent-*.json.[0-9]*
 sweep_old "start-stage lock(s) nobody holds, older than a day" 1440 SELF "$STATE_DIR"/start-stage-*.lock
-sweep_old "workspace tie lock(s) nobody holds, older than 30 days" 43200 SELF "$STATE_DIR"/tie-*.lock
-sweep_old "hook nonce lock(s) nobody holds, older than 30 days" 43200 SELF "$STATE_DIR"/nonce-*.lock
-sweep_old "hook nonce file(s) whose lock nobody holds, older than 30 days" 43200 "$STATE_DIR"/nonce-*.env
+# nonce-<id>.env/.lock and tie-<hash>.lock stay: a server opens the free lock file, then locks
+# it, so a file removed in between is locked as a deleted one (session_file._hold_tie,
+# _hold_nonce), and a lock file's mtime does not move when it is locked: age says nothing.
+# The server removes its own nonce at its end.
 shopt -u nullglob
 
 # env-names.log is append-only (cb_env_warn caps it as it writes; this catches one a host

@@ -72,7 +72,8 @@ cb_state_mkdir() {
   [[ "$1" != "${XDG_STATE_HOME:-$HOME/.local/state}/$cb_state_name" ]] || cb_state_ok "$1"
 }
 # cb_log_over_cap FILE: FILE is a plain file over 1 MiB. cb_cap_log FILE: keeps its newer half,
-# whole lines (an append-only log has no other bound; #1194).
+# whole lines (an append-only log has no other bound; #1194). A line appended between the
+# `tail` and the `mv` is lost: acceptable for this log.
 cb_log_over_cap() {
   local size
   size="$(wc -c <"$1" 2>/dev/null)" || return 1

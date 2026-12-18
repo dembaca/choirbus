@@ -35,28 +35,26 @@ def test_usage_throttle_files_go_after_a_week(run):
     assert not old.exists() and not cut.exists() and new.exists()
 
 
-def test_locks_go_after_their_age_and_never_while_held(run):
+def test_start_stage_locks_go_after_a_day_but_tie_and_nonce_files_stay(run):
+    """tie-/nonce- lock files are opened, then locked, by a server: a removed one would be
+    locked as a deleted file, and their age says nothing (the lock does not touch the mtime)."""
     d = run.state_dir
-    tie_old = aged(d / f"tie-{HEX}.lock", 31)
-    tie_new = aged(d / f"tie-{HEX[::-1]}.lock", 5)
-    nonce_old_env = aged(d / f"nonce-{HEX}.env", 40)
-    nonce_old_lock = aged(d / f"nonce-{HEX}.lock", 40)
+    tie = aged(d / f"tie-{HEX}.lock", 400)
+    nonce_env = aged(d / f"nonce-{HEX}.env", 400)
+    nonce_lock = aged(d / f"nonce-{HEX}.lock", 400)
     stage_old = aged(d / "start-stage-k1.json.lock", 2)
     stage_new = aged(d / "start-stage-k2.json.lock", 0.1)
     stage_json = aged(d / "start-stage-k1.json", 40, "{}")
     r = run(SWEEP, "--apply")
-    assert "removed 1 workspace tie lock(s)" in r.stderr
     assert "removed 1 start-stage lock(s)" in r.stderr
-    assert not tie_old.exists() and tie_new.exists()
-    assert not nonce_old_env.exists() and not nonce_old_lock.exists()
-    assert not stage_old.exists() and stage_new.exists()
-    assert stage_json.exists()  # a start stage's own file is cleared by its writer
+    assert not stage_old.exists() and stage_new.exists() and stage_json.exists()
+    assert tie.exists() and nonce_env.exists() and nonce_lock.exists()
 
 
 def test_a_held_lock_stays(run):
     """The sweep's probe is a flock: a process that holds the lock keeps its file."""
     d = run.state_dir
-    lock = aged(d / f"tie-{HEX}.lock", 60)
+    lock = aged(d / "start-stage-k9.json.lock", 60)
     holder = subprocess.Popen(
         ["perl", "-e", 'use Fcntl qw(:flock); open(my $f, "<", $ARGV[0]) or die; '
          'flock($f, LOCK_EX) or die; print "held\\n"; $|=1; sleep 30', str(lock)],
