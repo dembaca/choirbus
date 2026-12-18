@@ -1074,8 +1074,8 @@ func TestANonMemberWithTheRealmRoleStaysOut(t *testing.T) {
 	if _, _, ok, _ := dir.Identity(ctx5(t), "sub-other"); ok {
 		t.Fatal("a non-member's enrolment wrote the identity")
 	}
-	if err := c.svc.nameOpenTo(ctx5(t), id); err != nil {
-		t.Fatalf("nameOpenTo asked the account index for a non-member: %v", err)
+	if err := c.svc.nameOpenTo(ctx5(t), id); !errors.Is(err, ErrNotMember) {
+		t.Fatalf("nameOpenTo for a non-member: %v, want ErrNotMember before any lookup", err)
 	}
 	id.Groups = append(id.Groups, testrealm.MemberGroup) // the same token as a member: the held name refuses
 	if err := c.svc.nameOpenTo(ctx5(t), id); !errors.Is(err, ErrNameHeld) {

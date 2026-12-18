@@ -575,11 +575,15 @@ func (s *Service) EnrolMember(ctx context.Context, id token.Identity) error {
 // nameOpenTo refuses, before anything is written, a name the account index gives
 // to another identity or holds back (pending an administrator's confirmation, or
 // moving): enrolPerson writes the identity and its anchor, and redeems a confirmed
-// claim's homes, before the index says no. A token that enrolPerson refuses for its
-// role or name is left to it.
+// claim's homes, before the index says no. A token outside the bus's member group is
+// refused (ErrNotMember) before the index is asked; one without a username is left
+// to enrolPerson.
 func (s *Service) nameOpenTo(ctx context.Context, id token.Identity) error {
 	nr, ok := s.anchorHook().(NameResolver)
-	if !ok || !token.InGroup(id.Groups, s.cfg.MemberGroup) || id.Owner == "" {
+	if !token.InGroup(id.Groups, s.cfg.MemberGroup) {
+		return ErrNotMember // fail closed for a caller without its own group check (#1191)
+	}
+	if !ok || id.Owner == "" {
 		return nil
 	}
 	sub, state, err := nr.ResolveName(ctx, "mattermost", id.Owner)

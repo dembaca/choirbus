@@ -71,7 +71,7 @@ type Config struct {
 	// Enrol writes the directory entry of a console person the directory does
 	// not know yet, as an agent's login writes it (RT-6.43 step 1; the callout's
 	// EnrolMember). It is called only for a token that passed the bus's member
-	// group and the realm role; nil: such a person stays unknown until an agent
+	// group; nil: such a person stays unknown until an agent
 	// of theirs logs in.
 	Enrol func(ctx context.Context, id token.Identity) error
 	// A person's own homes (ADR-023): how many one person owns (0: creating
