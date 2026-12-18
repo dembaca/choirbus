@@ -37,6 +37,8 @@ spec:
   dnsNames:
     - {{ $auth }}
     - {{ $auth }}.{{ .Release.Namespace }}.svc
+    # authd dir inside the pod, by kubectl exec (#1195)
+    - localhost
     {{- range $cm.dnsNames }}
     - {{ . | quote }}
     {{- end }}
