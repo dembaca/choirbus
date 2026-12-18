@@ -178,7 +178,10 @@ nats:
     image: ""
   resources: {}
   # Probe timings (initialDelaySeconds, periodSeconds, timeoutSeconds, failureThreshold, successThreshold);
-  # empty: the cluster's defaults. Only readiness (a TCP check on 4222) exists.
+  # empty: the cluster's defaults, except timeoutSeconds 3. Only readiness exists: wget on
+  # /healthz of the monitoring port, which listens on 127.0.0.1:8222 alone (no Service or policy
+  # port). tcp: true instead checks 4222 by TCP, as before 0.130.0, for an image without wget
+  # (NATS then logs "TLS handshake error: EOF" at every probe, and monitoring is off).
   probes:
     readiness: {}
   # sizeLimit of the /var/run/nats emptyDir (empty: none).
