@@ -154,8 +154,11 @@ is_name_state_file() {
   [[ "$(basename "$1")" =~ $NAME_STATE_RE ]] || return 1
   ! grep -Eq '^(export )?(CB_MM_BOT_TOKEN|MM_BOT_TOKEN|MM_REG_BOT_NAME|MM_BOT_NAME)=' "$1" 2>/dev/null
 }
+# The hooks' nonce-<id>.env of a harness session (#1194; section 5 removes the old ones): no bot, no token.
+NONCE_RE='^nonce-(sid-|opencode-|pi-)?[0-9a-f]{16}\.(env|lock)$'
 not_a_session() {
-  is_state_file "$1" || [[ "$(basename "$1")" =~ $ENDPOINT_RE ]] || is_name_state_file "$1"
+  is_state_file "$1" || [[ "$(basename "$1")" =~ $ENDPOINT_RE ]] || is_name_state_file "$1" \
+    || [[ "$(basename "$1")" =~ $NONCE_RE ]]
 }
 
 # The registrar's username prefix (arc42 §7.1): MM_AGENT_PREFIX, else the first old session

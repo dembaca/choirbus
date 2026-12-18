@@ -122,3 +122,10 @@ def test_report_reads_only_and_lists_classes(run):
     assert (d / "usage-sent-abc.json").exists() and (d / f"tie-{HEX}.lock").exists()
     both = run(SWEEP, "--report", "--apply")
     assert both.code == 2 and (d / "usage-sent-abc.json").exists()
+
+
+def test_a_hook_nonce_file_is_no_session_to_skip_noisily(run):
+    """The sweep used to print `skip nonce-sid-<id>.env (no bot name)` for each."""
+    aged(run.state_dir / f"nonce-sid-{HEX}.env", 1)
+    r = run(SWEEP, "--apply")
+    assert "skip" not in r.stderr and (run.state_dir / f"nonce-sid-{HEX}.env").exists()
