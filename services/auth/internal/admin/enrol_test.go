@@ -46,21 +46,26 @@ func TestConsoleEnrolsAMemberOnTheFirstRoute(t *testing.T) {
 		t.Fatalf("the directory does not hold newbie: %v %v", known, err)
 	}
 
-	// outside the group, or without the realm role: the hook is never asked
+	// outside the group, the realm role notwithstanding: the hook is never asked (#1191, RT-6.50 step 1)
 	outside := e.realm.Token("outsider", func(c jwt.MapClaims) {
 		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
 		c["realm_access"] = map[string]any{"roles": []string{"offline_access"}}
 		c["groups"] = []string{"other"}
 	})
 	e.send(t, "GET", "/v1/homes", outside, "", 403)
+	if len(enrolled) != 1 {
+		t.Fatalf("the hook ran for %v", enrolled)
+	}
+	// a member without the realm role: enrolled like any member
 	noRole := e.realm.Token("norole", func(c jwt.MapClaims) {
 		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
 		c["groups"] = []string{"other", testrealm.MemberGroup}
 	})
-	e.send(t, "GET", "/v1/homes", noRole, "", 403)
-	if len(enrolled) != 1 {
-		t.Fatalf("the hook ran for %v", enrolled)
+	e.send(t, "GET", "/v1/homes", noRole, "", 200)
+	if fmt.Sprint(enrolled) != "[newbie norole]" {
+		t.Fatalf("enrolled %v", enrolled)
 	}
+	enrolled = enrolled[:1]
 
 	// a refusal of the hook: 403 with its reason, nothing written
 	fail = errors.New("the emergency brake holds you")

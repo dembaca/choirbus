@@ -504,7 +504,8 @@ func TestRenewalsAndSecondLoginsOfAnOperator(t *testing.T) {
 // #856 (RT-6.43 step 1): since ADR-032 no import makes a person known, so a
 // console login writes the person's directory entry as an agent's login does:
 // the anchor, then the account index from preferred_username. The same checks:
-// the realm role offline_access, and a name another identity holds refused.
+// the bus's member group (no realm role since #1191), and a name another
+// identity holds refused.
 func TestAConsoleLoginMakesTheOperatorKnown(t *testing.T) {
 	c, _ := personLab(t)
 	js, err := jetstream.New(c.nc)
@@ -516,20 +517,7 @@ func TestAConsoleLoginMakesTheOperatorKnown(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.svc.SetAnchors(directory.Anchors{Store: dir})
-	offline := func(m jwt.MapClaims) { m["realm_access"] = map[string]any{"roles": []any{"offline_access"}} }
-
-	seen := len(c.logs.String())
-	if _, err := c.operator(c.consoleToken("bob", nil), newHost()); err == nil {
-		t.Fatal("connected without offline_access")
-	}
-	if !strings.Contains(c.logs.String()[seen:], ErrNoOfflineAccess.Error()) {
-		t.Fatal("no offline_access refusal in the log")
-	}
-	if _, _, ok, _ := dir.Identity(ctx5(t), "sub-bob"); ok {
-		t.Fatal("a refused login wrote the identity")
-	}
-
-	if _, err := c.operator(c.consoleToken("bob", offline), newHost()); err != nil {
+	if _, err := c.operator(c.consoleToken("bob", nil), newHost()); err != nil { // no realm role (#1191)
 		t.Fatalf("bob, never an agent's login: %v", err)
 	}
 	if id, _, ok, err := dir.Identity(ctx5(t), "sub-bob"); err != nil || !ok || id.Anchor != "bob" {
@@ -539,8 +527,8 @@ func TestAConsoleLoginMakesTheOperatorKnown(t *testing.T) {
 		t.Fatalf("bob's name %q %v %v", sub, state, err)
 	}
 
-	seen = len(c.logs.String())
-	other := func(m jwt.MapClaims) { offline(m); m["sub"] = "sub-other" }
+	seen := len(c.logs.String())
+	other := func(m jwt.MapClaims) { m["sub"] = "sub-other" }
 	if _, err := c.operator(c.consoleToken("bob", other), newHost()); err == nil {
 		t.Fatal("another identity took bob's name")
 	}
@@ -1008,13 +996,8 @@ func TestEnrolMemberWritesWhatAnOperatorsLoginWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.svc.SetAnchors(directory.Anchors{Store: dir})
-	id := token.Identity{Subject: "sub-eve", Owner: "eve", OfflineAccess: true}
+	id := token.Identity{Subject: "sub-eve", Owner: "eve"} // the admin API dropped the groups
 
-	noRole := id
-	noRole.OfflineAccess = false
-	if err := c.svc.EnrolMember(ctx5(t), noRole); !errors.Is(err, ErrNoOfflineAccess) {
-		t.Fatalf("without offline_access: %v", err)
-	}
 	noName := id
 	noName.Owner = ""
 	if err := c.svc.EnrolMember(ctx5(t), noName); !errors.Is(err, ErrBadUsername) {
@@ -1069,4 +1052,60 @@ func TestEnrolMemberWritesWhatAnOperatorsLoginWrites(t *testing.T) {
 	if ps, _ := dir.PendingEntries(ctx5(t)); len(ps) != 1 {
 		t.Fatalf("the confirmed claim was consumed: %v", ps)
 	}
+}
+
+// #1191 (RT-6.43 step 1, ADR-032's addition of 2026-12-18): the bus's member group,
+// not the realm role offline_access, says who comes in on the console's path. A
+// token with the role but outside the group stays out on every way: the
+// operator's login, the enrolment (nothing written), and the name check, which
+// asks the account index nothing for it (a held name would otherwise refuse).
+func TestANonMemberWithTheRealmRoleStaysOut(t *testing.T) {
+	c, dir := withEveEnrolled(t)
+	if _, err := c.operator(c.consoleToken("eve", roleNoGroup), newHost()); err == nil {
+		t.Fatal("a non-member with the realm role logged in")
+	}
+	id, err := c.svc.personHooks().verifier.VerifyRealm(ctx5(t), c.consoleToken("eve", roleNoGroup))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.svc.enrolPerson(ctx5(t), c.svc.personHooks().dir, id); !errors.Is(err, ErrNotMember) {
+		t.Fatalf("enrolPerson: %v", err)
+	}
+	if _, _, ok, _ := dir.Identity(ctx5(t), "sub-other"); ok {
+		t.Fatal("a non-member's enrolment wrote the identity")
+	}
+	if err := c.svc.nameOpenTo(ctx5(t), id); !errors.Is(err, ErrNotMember) {
+		t.Fatalf("nameOpenTo for a non-member: %v, want ErrNotMember before any lookup", err)
+	}
+	id.Groups = append(id.Groups, testrealm.MemberGroup) // the same token as a member: the held name refuses
+	if err := c.svc.nameOpenTo(ctx5(t), id); !errors.Is(err, ErrNameHeld) {
+		t.Fatalf("nameOpenTo for a member: %v", err)
+	}
+}
+
+// roleNoGroup: another identity under eve's name, with the realm role, an operator
+// but not one of the bus's members.
+func roleNoGroup(m jwt.MapClaims) {
+	m["realm_access"] = map[string]any{"roles": []any{"offline_access"}}
+	m["groups"] = []string{operators}
+	m["sub"] = "sub-other"
+}
+
+// withEveEnrolled: the console's path over a real directory, eve's name held by sub-eve.
+func withEveEnrolled(t *testing.T) (*cl, *directory.Store) {
+	t.Helper()
+	c, _ := personLab(t)
+	js, err := jetstream.New(c.nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := directory.Open(ctx5(t), js, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.svc.SetAnchors(directory.Anchors{Store: dir})
+	if err := c.svc.EnrolMember(ctx5(t), token.Identity{Subject: "sub-eve", Owner: "eve"}); err != nil {
+		t.Fatal(err)
+	}
+	return c, dir
 }

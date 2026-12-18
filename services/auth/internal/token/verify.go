@@ -86,13 +86,6 @@ type Identity struct {
 	// the answer right only within callout.AnswerLoginWindow of it (RT-6.43
 	// step 2, #628), and a zero one never does.
 	AuthTime time.Time
-	// OfflineAccess is, from VerifyRealm only, whether the token's
-	// `realm_access.roles` lists the realm role `offline_access`, which the
-	// agents' device flow asks for (RT-6.34): the admin API's person routes
-	// refuse a console token without it (RT-6.50 step 1). Keycloak writes the
-	// claim only through the client's `roles` scope, so a console client
-	// without that scope reads as no role: refused, never passed.
-	OfflineAccess bool
 }
 
 // Verifier checks tokens. It is safe for concurrent use.

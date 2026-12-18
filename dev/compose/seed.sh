@@ -432,8 +432,9 @@ JSON
             -s email=erin@example.test -s firstName=Erin -s lastName=Outsider >/dev/null
         kc set-password -r bus --username erin --new-password "$DEV_KC_ERIN_PASSWORD"
     fi
-    # the realm role the agents' device flow asks for (RT-6.34): without it Keycloak would refuse erin
-    # before the login service sees her token, and the group would never be what refuses her
+    # the realm role the agents' device flow asks for (RT-6.34): without it Keycloak would refuse erin's
+    # device login before the login service sees her token, and the group would never be what refuses
+    # her there (the console's path asks no role since #1191: the group alone refuses her)
     quiet kc add-roles -r bus --uusername erin --rolename offline_access
     say "Keycloak: client choirbus-console, group ops with alice and bob, carol in the members group only, erin in no group, device grants $life s"
 }

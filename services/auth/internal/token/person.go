@@ -58,22 +58,8 @@ func (v *Verifier) VerifyRealm(ctx context.Context, raw string) (Identity, error
 		id.IssuedAt = t.Time
 	}
 	id.AuthTime = authTime(claims) // the answer right's window (RT-6.43 step 2, #628)
-	id.OfflineAccess = hasRealmRole(claims, "offline_access")
 	id.LDAPID = v.ldapID(claims)
 	return id, nil
-}
-
-// hasRealmRole: `realm_access.roles` is a list that holds role exactly; a
-// missing or malformed claim holds nothing.
-func hasRealmRole(claims jwt.MapClaims, role string) bool {
-	access, _ := claims["realm_access"].(map[string]any)
-	roles, _ := access["roles"].([]any)
-	for _, r := range roles {
-		if s, ok := r.(string); ok && s == role {
-			return true
-		}
-	}
-	return false
 }
 
 // namesOther: the token's `aud` names the other path's client.

@@ -84,8 +84,7 @@ client and the groups.
    | Audience mapper | adds the console's own client to `aud` |
    | Group membership mapper | claim `groups`, full group path on |
    | User attribute mapper | `username` as `preferred_username` |
-   | Default client scopes | include `roles`: the login service takes a person's calls only with the realm role `offline_access` in the token |
-   | Scope (only with *Full scope allowed* off) | the realm role `offline_access` assigned to the client's dedicated scope (*Client scopes* → `<client>-dedicated` → *Scope* → *Assign role*); without it the `roles` scope drops the role and the Manage page says *the realm role offline_access is missing from your token*. Leave *Full scope allowed* off rather than on: on, every role of the person reaches the console's token |
+   | Full scope allowed | off: the console's token needs no realm role (from 0.130.0, #1191; before, the realm role `offline_access` through the `roles` scope and, with this off, a scope mapping). On, every role of the person reaches the console's token |
 
    To keep some people of the realm out of the console, close this client to them (a
    client role, or a flow that requires one); the console itself lets every person of the
@@ -95,7 +94,7 @@ client and the groups.
 
    | Group | Who is in it | Chart value |
    |---|---|---|
-   | Members, e.g. `bus-members` | everyone who may use the bus, operators included. **Required**: without it the login service does not start | `auth.memberGroup` |
+   | Members, e.g. `bus-members` | everyone who may use the bus, operators included. **Required**: without it the login service does not start. From 0.130.0 it alone decides who uses the console's own-homes pages: a realm that withholds the role `offline_access` from a member no longer keeps that member out of the console (only their agents' device login still fails); keep someone off the bus by keeping them out of this group | `auth.memberGroup` |
    | Approvers | people whose yes approves another's agent where the installation still counts the group | `auth.approverGroup` |
    | Directory administrators | people who run `authd dir`'s administration commands | `auth.directoryAdminGroup` |
    | Operators | people who see the console's views over every agent | `auth.operatorGroup` and `console.operatorGroup`, the same value, as the group mapper writes it (`/ops`, `ops`, or a client role such as `DGI-app-choirbus-operator`) |
