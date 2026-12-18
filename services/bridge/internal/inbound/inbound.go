@@ -260,6 +260,9 @@ func (b *Bridge) Run(ctx context.Context) error {
 	defer signal.Stop()
 	retry := time.NewTicker(b.Retry)
 	defer retry.Stop()
+	// taken once and kept until it fires: taken again in every pass, a connect while another
+	// case won the select would be lost with the channel it closed
+	connected := b.connected()
 	for {
 		select {
 		case <-ctx.Done():
@@ -268,7 +271,8 @@ func (b *Bridge) Run(ctx context.Context) error {
 			b.event(ctx, ev)
 		case <-b.watch:
 			b.sync()
-		case <-b.connected():
+		case <-connected:
+			connected = b.connected()
 			b.catchUpStopped(ctx)
 		case <-signal.C:
 			for _, h := range b.homes {
@@ -882,7 +886,8 @@ func (b *Bridge) catchUpStopped(ctx context.Context) {
 // (Held, #1195); its catch-up waits for the reconnect that brings them.
 var errRightsPending = errors.New("inbound: the home's rights come with the next connect")
 
-// connected is closed at the bridge's next NATS connect; nil without Connected.
+// connected is closed at the bridge's next NATS connect after the call; nil
+// without Connected.
 func (b *Bridge) connected() <-chan struct{} {
 	if b.Connected == nil {
 		return nil
