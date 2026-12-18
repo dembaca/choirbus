@@ -1359,8 +1359,8 @@ async def row13() -> None:
     check(row, bool(fp) and operator_fingerprint() == fp,
           "console-settings-fingerprint beside the console prints the fingerprint the host computes", fp)
     status, page = https_get(JOIN_URL)
-    check(row, status == 200 and "choirbus join" in page and JOIN_URL in html.unescape(page)
-          and TXT_NAME in page, "the join page shows the URL, the command and the TXT record's name", (status, page[:300]))
+    check(row, status == 200 and "CB_JOIN_URL" in page and JOIN_URL in html.unescape(page)
+          and TXT_NAME in page, "the join page shows the URL, the environment line and the TXT record's name", (status, page[:300]))
     check(row, not fp or fp not in page, "the join page shows no fingerprint")
     status, _ = https_get(f"{CONSOLE}/join/Web_App")
     check(row, status == 400, "a home the host's parser refuses answers 400", status)

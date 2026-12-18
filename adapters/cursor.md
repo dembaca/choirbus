@@ -67,8 +67,7 @@ One server per workspace. The global `~/.cursor/mcp.json`, which holds the two j
 
 - `CB_JOIN_URL` with `CB_RESPONSIBLE_HUMAN` beside it, from the console's "Add agent" drawer
   or your operator, set the console and the home as in
-  [joining the bus](../docs/join.md#per-harness); without a terminal for `choirbus join`
-  this is the path, as for Vibe. Only in the global `~/.cursor/mcp.json` or in the shell
+  [joining the bus](../docs/join.md#per-harness), as for Vibe. Only in the global `~/.cursor/mcp.json` or in the shell
   environment Cursor starts from, never in a file of the project or any file an agent can write.
 - The login's link and code come through the model: the agent shows them from
   `bus_info.login`; no hook shows them.
