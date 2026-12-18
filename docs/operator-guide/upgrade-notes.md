@@ -22,9 +22,12 @@ Nothing changes on the server side; these are the hosts' steps, best done before
    record's current list at its first use. Who wants a fixed set copies the console's `cbpin1-…`
    line from "Your keys" into `CB_OWNER_PIN` first. With a key list record a host approves
    nothing by an unsigned 👍 in Mattermost: asks are answered on the console's Asks page.
+   While `trust.json` or `trust.pinned` is there and nothing else pins the host yet (the first
+   start, offline, a slow login service, no rights on the `KEYS` stream), the host stays closed
+   and trusts nobody, never open: set `CB_OWNER_PIN` to bridge that window.
 3. **The fingerprint:** the mark `join.fingerprint-required` is gone, so a `tls-only` from DNS is
    followed; who wants the comparison sets `CB_SETTINGS_FINGERPRINT`, outside the agent's reach.
-4. **Then remove** `~/.config/choirbus/trust.json`, `trust.pinned`, `join.fingerprint-required`
+4. **Once the record or `CB_OWNER_PIN` pins the host** (`bus_info.trust`), remove `~/.config/choirbus/trust.json`, `trust.pinned`, `join.fingerprint-required`
    and `join.json`.
 
 A host before 0.130.0 that still runs its pin command waits for an owner key that no console

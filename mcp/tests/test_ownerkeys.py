@@ -404,7 +404,7 @@ async def test_a_key_list_record_with_no_key_pins_the_host_closed(host: Path) ->
     assert await port.trusted_humans() == {}
 
 
-def test_a_trust_json_is_no_longer_read_and_earns_a_start_note(host: Path, tmp_path: Path,
+def test_a_trust_json_is_no_longer_read_keeps_the_host_closed_and_earns_a_start_note(host: Path, tmp_path: Path,
                                                                monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-038 point 4: a trust.json an older host's command wrote pins nothing; the start says so."""
     from choirbus import joinfile
@@ -415,7 +415,12 @@ def test_a_trust_json_is_no_longer_read_and_earns_a_start_note(host: Path, tmp_p
     assert trust.note() == ""
     (folder / "trust.json").write_text("{}")
     (folder / "trust.pinned").write_text("pinned\n")
-    assert trust.load() == trust.UNPINNED and not trust.pinned()
+    # closed, never open, until the key list record or CB_OWNER_PIN pins the host (ADR-038 point 4, RT-6.55)
+    st = trust.load()
+    assert st.pinned and st.trusted() == {} and st.problem == trust.OLD_FILE_CLOSED
+    assert "nobody is trusted" in trust.note() and "CB_OWNER_PIN" in trust.note()
+    _see(_rec(_entry(OWN)))                                                  # the record arrives
+    assert trust.load().pinned and not trust.load().problem
     assert trust.note() == trust.OLD_FILE_NOTE and "CB_OWNER_PIN" in trust.note()
     monkeypatch.setattr(joinfile, "directory", lambda: (_ for _ in ()).throw(joinfile.NoHome("no home")))
     assert trust.note() == ""                                                # no home: nothing to say

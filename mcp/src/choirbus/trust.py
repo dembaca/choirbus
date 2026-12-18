@@ -71,14 +71,21 @@ class State:
 
 
 UNPINNED = State()
+# a host an older `choirbus-trust` pinned stays closed until the key list record or CB_OWNER_PIN pins it
+OLD_FILE_CLOSED = "trust.json is no longer read; waiting for the key list record or CB_OWNER_PIN"
 
 
 def load() -> State:
     """The host's pin state: the environment's fixed pin or the memory of the owner's keys, each
-    against the login service's key list record (`ownerkeys.overlay`, RT-6.55); unpinned otherwise."""
+    against the login service's key list record (`ownerkeys.overlay`, RT-6.55); closed while an older
+    host's trust.json is still there and nothing else pins it; unpinned otherwise."""
     from . import ownerkeys  # it imports this module
 
-    return ownerkeys.overlay(UNPINNED)
+    st = ownerkeys.overlay(UNPINNED)
+    if not st.pinned and _old_files_there():
+        # it was pinned by trust.json and has no memory of the list yet: closed, never open (ADR-038 point 4)
+        return State(True, (), problem=OLD_FILE_CLOSED)
+    return st
 
 
 def pinned() -> bool:
