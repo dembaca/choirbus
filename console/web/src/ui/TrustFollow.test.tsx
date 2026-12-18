@@ -148,7 +148,7 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect(followSignerOf(two, "aGVyZQ", "page.example").key).toBe("aGVyZQ")
     expect(followSignerOf(two, "Z29uZQ", "page.example").key).toBe("Zmlyc3Q")   // a key no longer listed never signs
     expect(followSignerOf({ rp_id: "", keys: [] }, null, "page.example")).toEqual({ key: null, rp: "page.example", why: NO_PASSKEY })
-    expect(NO_PASSKEY).toContain("Your keys")
+    expect(NO_PASSKEY).toContain("Your signing keys")
     // the list unread: this browser's key stands in, else the page says why
     expect(followSignerOf(null, "aGVyZQ", "page.example")).toEqual({ key: "aGVyZQ", rp: "page.example", why: null })
     expect(followSignerOf(null, null, "page.example").why).toBe(LIST_UNREAD)

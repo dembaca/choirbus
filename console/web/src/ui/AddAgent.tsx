@@ -9,7 +9,7 @@ export const ENV_TEXT = "Run it in the terminal you start the agent from, or put
   + "(this project only) or ~/.zshrc (every project of yours on this machine). Not a secret: it names this "
   + "console, the home and you, and grants nothing."
 export const CHECK_TEXT = "To have it checked, set the two commented lines too: the fingerprint from your operator "
-  + "(never from this page), your pin from the page \"Your keys\" (the cbpin1-… line). They protect only where "
+  + "(never from this page), your pin from the page \"Your signing keys\" (the cbpin1-… line). They protect only where "
   + "the agent cannot change them: not in the project's .envrc or .claude/settings.json, and without a sandbox "
   + "not in ~/.zshrc either; under corral, in its global configuration's fixed environment."
 
@@ -45,7 +45,7 @@ export function envLines(entry: JoinEntry, owner: string): string[] {
 export function joinBlock(entry: JoinEntry, owner: string): string {
   return [...envLines(entry, owner),
     "# export CB_SETTINGS_FINGERPRINT='<from your operator>'",
-    "# export CB_OWNER_PIN='<the cbpin1-… line of \"Your keys\">'"].join("\n")
+    "# export CB_OWNER_PIN='<the cbpin1-… line of \"Your signing keys\">'"].join("\n")
 }
 
 /** The same values for a cloud agent's environment settings: NAME=value, no export. */
@@ -129,7 +129,7 @@ export function TabBody({ tab, me, entry }: { tab: TabId; me: Operator; entry: J
         <Step n={1} title="Set these in the agent's environment settings (yours, not the agent's)">
           <Copyable label="Copy the environment settings" text={cloudBlock(entry, me.username)} />
           {note("To have it checked, add CB_SETTINGS_FINGERPRINT (from your operator) and CB_OWNER_PIN "
-            + "(the cbpin1-… line of the page \"Your keys\").")}
+            + "(the cbpin1-… line of the page \"Your signing keys\").")}
         </Step>
         <Step n={2} title="Start the agent and type /choirbus:join">
           {note("It shows the login's link and code: open the link, enter the code, approve.")}

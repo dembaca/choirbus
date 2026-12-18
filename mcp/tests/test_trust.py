@@ -169,10 +169,10 @@ def test_bus_info_shows_the_pins_on_a_host_that_pins(pins: Pins) -> None:
 
 def test_bus_info_warns_on_a_host_without_a_pin_and_names_the_keys_page_and_the_fixed_pin(pins: Pins) -> None:  # noqa: ARG001
     """RT-6.52 step 1, ADR-024 point 9, ADR-038: an unpinned host says so in bus_info, names the console's
-    "Your keys" page and CB_OWNER_PIN, no command at the host, and tells the agent never to pin itself."""
+    "Your signing keys" page and CB_OWNER_PIN, no command at the host, and tells the agent never to pin itself."""
     line = server._trust_line()["trust"]
     assert line["pinned"] is False
-    assert "pins nobody" in line["warning"] and "Your keys" in line["warning"] and "CB_OWNER_PIN" in line["warning"]
+    assert "pins nobody" in line["warning"] and "Your signing keys" in line["warning"] and "CB_OWNER_PIN" in line["warning"]
     assert "choirbus-trust" not in line["warning"] and "never you" in line["warning"]
     assert "hidden" not in line and "writable" not in line
     assert trust.note() == ""  # the session's start line stays as it was: bus_info says it

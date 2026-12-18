@@ -200,7 +200,7 @@ def current(home: str, now: float | None = None) -> tuple[Record | None, str]:
     now = time.time() if now is None else now
     state = trust.load()
     if not state.pinned:
-        return None, "this host has no pinned key: your human registers a passkey in the console's \"Your keys\" page (it follows nobody until then)"
+        return None, "this host has no pinned key: your human registers a passkey in the console's \"Your signing keys\" page (it follows nobody until then)"
     if state.problem:
         return None, f"the pins cannot be used ({state.problem})"
     if not _delivered:

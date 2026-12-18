@@ -95,7 +95,7 @@ def trusted(now: float | None = None) -> dict[str, str]:
 # comes from names there; no command at the host pins it (ADR-038).
 UNPINNED_WARNING = ("this host pins nobody: who is trusted still comes from names (CB_TRUSTED_HUMANS, "
                     "the login service), which an administrator who rebinds a chat account can change. "
-                    "Your human registers their passkey in the console's \"Your keys\" page: once the login "
+                    "Your human registers their passkey in the console's \"Your signing keys\" page: once the login "
                     "service lists a key, this host is pinned to it, and only that key's owner counts then; "
                     "or the host's operator sets CB_OWNER_PIN to the pin line that page shows (RT-6.55, "
                     "ADR-024 point 3); never you")

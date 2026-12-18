@@ -2,7 +2,7 @@
 // first one, another device's) and the follow record (ADR-030 point 3, RT-6.54). Built here, checked by
 // `checkObject` before anyone is asked for a gesture, signed by the person's own passkey and sent as an
 // envelope its reader judges again from its bytes. From 0.130.0 the page builds no `owner-key` and no
-// `key-removed` (ADR-038): no host takes a key from its carrier, and a key leaves the list on "Your keys".
+// `key-removed` (ADR-038): no host takes a key from its carrier, and a key leaves the list on "Your signing keys".
 import {
   MAX_OBJECT_BYTES, OWNER_KEY_LIFE, V, b64u, canonical, KEY_ADDED_LIFE, checkObject,
   SignedObjectError, type Bytes, type Json,

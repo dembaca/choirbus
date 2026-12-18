@@ -25,30 +25,44 @@ export const isMovable = (stored: { cred: string } | null, view: KeysView | null
 const short = (id: string): string => (id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id)
 const day = (t: number): string => (t > 0 ? new Date(t * 1000).toISOString().slice(0, 10) : "")
 
-function KeyRows({ keys, onRemove }: { keys: PersonKey[]; onRemove: (k: PersonKey) => void }) {
+/** What a key on the list changes (dembaca, 2026-12-18): a host that reads the list then takes only signed answers. */
+export const CONSOLE_ONLY_TEXT = "Once you have a key here, you answer your agents' asks and approvals only in the console: "
+  + "a 👍 or a reply in Mattermost no longer counts."
+/** In place of the add button while the login is older than 10 minutes: adding or removing a key needs a fresh one. */
+export const FRESH_TEXT = "Adding or removing a key needs a login of at most 10 minutes."
+
+/** The keys, one row each with its Remove, and the way to add one below them: one box. */
+function KeyRows({ keys, onRemove, stale }: { keys: PersonKey[]; onRemove: (k: PersonKey) => void; stale: boolean }) {
   if (keys.length === 0) return null
   return (
-    <ul className="homes-note" aria-label="Your keys">
+    <ul className="keys-list" aria-label="Your signing keys">
       {keys.map((k) => (
-        <li key={k.credential_id}>{k.label} ({k.alg}, {short(k.credential_id)}{k.added > 0 ? `, added ${day(k.added)}` : ""}){" "}
-          <button type="button" onClick={() => { onRemove(k) }}>Remove</button></li>))}
+        <li key={k.credential_id} className="keys-list__row">
+          <span>{k.label} ({k.alg}, {short(k.credential_id)}{k.added > 0 ? `, added ${day(k.added)}` : ""})</span>
+          <button type="button" disabled={stale} onClick={() => { onRemove(k) }}>Remove</button></li>))}
     </ul>
   )
+}
+
+/** The fresh-login hint, where the add button would be. */
+function FreshLogin({ freshLogin }: { freshLogin: string | undefined }) {
+  return <p className="homes-note" role="note">{FRESH_TEXT} {freshLogin !== undefined && <a href={freshLogin}>Sign in again</a>}</p>
 }
 
 function AddKey({ keys, signer, setSigner, label, setLabel, loaded, onAdd }: {
   keys: PersonKey[]; signer: string; setSigner: (v: string) => void; label: string; setLabel: (v: string) => void
   loaded: boolean; onAdd: () => void
 }) {
+  const first = keys.length === 0
   return (
     <div className="homes-create">
-      <Field label={keys.length === 0 ? "Name of your first key (a device)" : "Name of the new key (a device)"}>
+      <Field label={first ? "Name of your first key (a device)" : "Name of the new key (a device)"}>
         <input type="text" maxLength={64} value={label} onChange={(e) => { setLabel(e.target.value) }} /></Field>
       {keys.length > 1 && (
         <Field label="Signed in by"><select value={signer} onChange={(e) => { setSigner(e.target.value) }}>
           {keys.map((k) => <option key={k.credential_id} value={k.credential_id}>{k.label}</option>)}</select></Field>)}
       <button type="button" className="homes-primary" disabled={label.trim() === "" || !loaded || keys.length >= 8} onClick={onAdd}>
-        {keys.length === 0 ? "Make your first key" : "Add key"}</button>
+        {first ? "Add your first key" : "Add key"}</button>
     </div>
   )
 }
@@ -64,7 +78,7 @@ export async function envelopeFor(anchor: string, fresh: PinKey, signer: PersonK
     : await keyAddedEnvelope({ signer: anchor, signerKey: signer.credential_id, key: fresh, now: nowSec(), rp }))
 }
 
-/** "Your keys" (RT-6.55 step 4): the passkeys of the person's own that hosts accept for what they
+/** "Your signing keys" (RT-6.55 step 4): the passkeys of the person's own that hosts accept for what they
  * sign. The list is the login service's; this page makes a passkey in the browser, signs it in (the
  * first key by itself, every further one with a key already on the list) and sends it over the console's
  * own route. A passkey this browser made for "Your key at a host" is offered once, to move it here. */
@@ -91,7 +105,20 @@ export function PinLine({ anchor, view }: { anchor: string; view: KeysView | nul
   )
 }
 
-export function YourKeys({ api, anchor, freshLogin }: { api: ConsoleApi; anchor: string; freshLogin?: string }) {
+/** Under the box, once there is a key: the pin line, the removed count and the lost-device note. */
+function KeyNotes({ anchor, view }: { anchor: string; view: KeysView }) {
+  return (
+    <>
+      <PinLine anchor={anchor} view={view} />
+      {view.removed.length > 0 && <p className="homes-note">{view.removed.length} removed key(s) never count again.</p>}
+      <p className="homes-note">If you lose a device, remove its key here: it needs only a fresh login.</p>
+    </>
+  )
+}
+
+export function YourKeys({ api, anchor, freshLogin, loginStale = false }: {
+  api: ConsoleApi; anchor: string; freshLogin?: string; loginStale?: boolean
+}) {
   const [view, setView] = useState<KeysView | null>(null)
   const [state, setState] = useState<string | null>(null)
   const [label, setLabel] = useState("")
@@ -102,7 +129,8 @@ export function YourKeys({ api, anchor, freshLogin }: { api: ConsoleApi; anchor:
   useEffect(() => { void reload() }, [reload])
 
   const keys = view?.keys ?? []
-  const stale = state !== null && state.startsWith("Sign in again")
+  // the login service refused for an old login, or the page knows it is old: the hint takes the add button's place
+  const stale = loginStale || (state !== null && state.startsWith("Sign in again"))
   const signerKey = keys.find((k) => k.credential_id === signer) ?? keys[0]
   const run = (job: () => Promise<KeysView>, done: string) => (): void => {
     setState("Waiting for your passkey…")
@@ -117,19 +145,21 @@ export function YourKeys({ api, anchor, freshLogin }: { api: ConsoleApi; anchor:
     if (!window.confirm(`Remove "${k.label}"? Hosts stop counting it with their next update; it never comes back.`)) return
     run(() => api.keysRemove(k.credential_id), "Key removed.")()
   }
+  const hasKeys = keys.length > 0 && view !== null
   return (
-    <Step title="Your keys">
-      <p className="homes-note">Passkeys of yours that your agents' hosts accept. Every agent of the bus can read the list (labels included): name a key "laptop" rather than after a place.</p>
-      {view !== null && keys.length === 0 && <p className="homes-note">No key yet. The first one is made here and signed by itself.</p>}
-      <KeyRows keys={keys} onRemove={remove} />
-      <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} />
-      {movable && stored !== null && (
-        <p className="homes-note">This browser holds the passkey "{stored.label}" you made for a host. <button type="button" onClick={move}>Move it to your keys</button></p>)}
-      <PinLine anchor={anchor} view={view} />
-      {(view?.removed.length ?? 0) > 0 && <p className="homes-note">{view?.removed.length} removed key(s) never count again.</p>}
-      {keys.length > 0 && <p className="homes-note">If you lose a device, remove its key here: it needs only a fresh login.</p>}
+    <Step title="Your signing keys">
+      <p className="homes-note">Passkeys of yours that sign your answers to your agents' asks and approvals. Every agent of the bus can read the list (labels included): name a key "laptop" rather than after a place.</p>
+      <p className="homes-note keys-console-only" role="note">{CONSOLE_ONLY_TEXT}</p>
+      <div className="keys-box">
+        <KeyRows keys={keys} onRemove={remove} stale={stale} />
+        {stale
+          ? <FreshLogin freshLogin={freshLogin} />
+          : <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} />}
+      </div>
+      {movable && stored !== null && !stale && (
+        <p className="homes-note">This browser holds the passkey "{stored.label}" you made for a host. <button type="button" onClick={move}>Move it to your signing keys</button></p>)}
+      {hasKeys && <KeyNotes anchor={anchor} view={view} />}
       {state && <p className="homes-note" role="status">{state}</p>}
-      {stale && freshLogin !== undefined && <p className="homes-note"><a href={freshLogin}>Sign in again</a></p>}
     </Step>
   )
 }
