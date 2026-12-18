@@ -110,3 +110,35 @@ func TestTheFirstListIsTakenAsTheFirstCredentials(t *testing.T) {
 		t.Fatalf("no reconnect at the next change: %d", count())
 	}
 }
+
+// #1195, RT-6.36 step 9: the renewer says which homes the credential holds: every home before a
+// list is taken, then those of the last connect only.
+func TestTheRenewerSaysWhichHomesTheCredentialHolds(t *testing.T) {
+	var mu sync.Mutex
+	homes := []string{"dev"}
+	r := &renewer{reconnect: func() error { return nil },
+		list:     func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(homes) },
+		caughtUp: func() bool { return true }, log: slog.New(slog.DiscardHandler)}
+	if !r.holds("ops") {
+		t.Fatal("before a list is taken every home counts as held")
+	}
+	r.check() // the first list: the credential's
+	if !r.holds("dev") || r.holds("ops") {
+		t.Fatal("after the first list only its homes are held")
+	}
+	mu.Lock()
+	homes = []string{"dev", "ops"}
+	mu.Unlock()
+	r.check() // a new home: a reconnect, not yet connected
+	if r.holds("ops") {
+		t.Fatal("ops held before the connect that brings its rights")
+	}
+	r.connected()
+	if !r.holds("ops") {
+		t.Fatal("ops not held after the connect")
+	}
+	var none *renewer
+	if !none.holds("x") {
+		t.Fatal("a nil renewer holds every home")
+	}
+}

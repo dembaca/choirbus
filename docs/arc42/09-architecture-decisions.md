@@ -2332,6 +2332,13 @@ console verified, not the default branch. The console's word now picks the code 
 marketplace's address is under no fingerprint, since Claude Code fetches it itself: RISK-33. *Not decided:* a console
 page with the lines, a checksum per package channel, Cursor and Codex lines.
 
+**Addition 2026-12-18 (built in 0.130.0, #1195): what the console's log says.** Two findings of the DG-i pilot,
+no change of a decision. A home act the login service refuses is logged with its reason (`console homes: create
+dev by pat: 400 (<the service's error, printable, at most 200 characters>)`), as the Manage page already showed
+it; and a NATS warning carries nats-py's own words beside the type name (`NATS UnexpectedEOF: nats: unexpected
+EOF; connecting again`) where it said only the type. Only texts of the form `nats: <printable words>` are taken;
+any other exception text stays out of the log (`natsbus.connect_reason`).
+
 **Amendment 2026-12-11 (proposed; #796): the console reads a home's threads.** Status: proposed, not accepted; nothing
 is built (`/v1/threads/<id>` answers the empty list, `console_server/app.py`). It fills point 10's threads row and
 replaces the stage 1 plan's "no channel consumers" for the reads named here; it is the dependency of the remark in an

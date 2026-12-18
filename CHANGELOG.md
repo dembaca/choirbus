@@ -20,6 +20,13 @@ before 0.5.0 are described in the git history.
   - With NATS's certificate from cert-manager and `internalNames: true` (a private CA issuer), the login service, the bridge and the console trust that Secret's `ca.crt` without `auth.natsCa`, `bridge.secrets.natsCa` or `console.natsCa`; a value of their own still wins. Before, a missing one failed them with `x509: certificate signed by unknown authority`.
   - The operator guide: the Keycloak LDAP id mapper is required where Mattermost logs people in over LDAP, and carries Mattermost's own ID attribute; the console's client needs the role `offline_access` in its scope where *Full scope allowed* is off; a WebSocket route may have to name a ListenerSet; and why `authd dir init` comes first also without an import ([setting up the directory](docs/operator-guide.md#set-up-the-directory-and-the-first-home)).
 
+### Fixed
+
+- **The DG-i pilot's small findings (#1195):**
+  - **A new home no longer gives a `Publish Violation`** for `$JS.API.CONSUMER.INFO.BUS.bridge_<home>`: its reader and filter check wait for the bridge's reconnect that brings the home's rights, at most 30 s, instead of starting a few seconds before it, and its inbound catch-up and `presence.bridge.<home>.v1` signal wait for it too (RT-6.36 step 9).
+  - **A home with a binding where the login service offers none** (`CB_AUTH_HOMES_BRIDGES` unset) is refused with that reason, not with the general rule *each product at most once, and only one the service offers*; the console's log line for a refused act names the reason too.
+  - **The console's NATS warnings say what happened:** nats-py's own words beside the type name, e.g. `NATS UnexpectedEOF: nats: unexpected EOF; connecting again`, where they said only `NATS UnexpectedEOF`.
+
 ## 0.129.0
 
 ### Added

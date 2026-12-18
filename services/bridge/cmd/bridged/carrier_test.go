@@ -195,3 +195,91 @@ func TestCarrierRunReturnsWhenTheContextEnds(t *testing.T) {
 	}
 	waitUntil(t, "subscription gone", func() bool { return subsOn(rig.srv, "deliver.bridge.a") == 0 })
 }
+
+// #1195, RT-6.36 step 9: a new home the credential does not hold yet waits for the connect that
+// brings its rights before its reader subscribes (no Publish Violation on its
+// consumer at every new home), and starts anyway after rightsWait.
+func TestCarrierWaitsForTheConnectWithANewHomesRights(t *testing.T) {
+	srv := startNATS(t, -1)
+	nc, err := nats.Connect(srv.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	for _, x := range []struct {
+		name string
+		wait time.Duration
+		fire bool
+	}{
+		{name: "the reconnect", wait: time.Hour, fire: true},
+		{name: "the bound", wait: 300 * time.Millisecond},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			set := homes.Directory(nil)
+			set.Begin()
+			set.Commit()
+			b := &built{}
+			woke := &reconnects{}
+			var mu sync.Mutex
+			held := false
+			c := &carrier{set: set, pipeline: b.pipeline, log: slog.New(slog.DiscardHandler), retry: time.Hour,
+				reconnected: woke, rightsWait: x.wait,
+				held: func(string) bool { mu.Lock(); defer mu.Unlock(); return held }}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { defer close(done); c.run(ctx, nc) }()
+			defer func() { cancel(); <-done }()
+			home := "w" + x.name[4:7]
+			set.Observe(activeRec(home))
+			waitUntil(t, "pipeline", func() bool { return b.count(home) == 1 })
+			time.Sleep(100 * time.Millisecond)
+			if n := subsOn(srv, "deliver.bridge."+home); n != 0 {
+				t.Fatalf("subscribed before the connect with the rights: %d", n)
+			}
+			if x.fire {
+				mu.Lock()
+				held = true
+				mu.Unlock()
+				woke.fire()
+			}
+			waitReady(t, b.readyOf(home))
+			waitUntil(t, "subscription", func() bool { return subsOn(srv, "deliver.bridge."+home) == 1 })
+		})
+	}
+}
+
+// #1195, RT-6.36 step 9: a home that leaves while it waits for its rights stops
+// at once; the carrier does not wait out the bound with its lock held.
+func TestCarrierStopsAHomeThatWaitsForItsRights(t *testing.T) {
+	srv := startNATS(t, -1)
+	nc, err := nats.Connect(srv.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	set := homes.Directory(nil)
+	set.Begin()
+	set.Commit()
+	b := &built{}
+	c := &carrier{set: set, pipeline: b.pipeline, log: slog.New(slog.DiscardHandler), retry: time.Hour,
+		reconnected: &reconnects{}, rightsWait: time.Hour, held: func(string) bool { return false }}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); c.run(ctx, nc) }()
+	set.Observe(activeRec("w"))
+	waitUntil(t, "pipeline", func() bool { return b.count("w") == 1 })
+	halted := activeRec("w")
+	halted.State = homes.Halted
+	set.Observe(halted)
+	waitUntil(t, "the waiting home stopped", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.running["w"] == nil
+	})
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the carrier did not stop")
+	}
+}
