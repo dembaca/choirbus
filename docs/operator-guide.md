@@ -802,7 +802,7 @@ set, the render is the one without them.
 | `uid` | the pod's user, group and `fsGroup` |
 | `strategy` | the console's only; the login service and the bridge stay `Recreate` |
 | `extraContainers`, `extraVolumes`, `extraVolumeMounts` | a sidecar, pinned by digest. **It runs as the service's user** and can read the seeds' volume: mount only what it needs and set its own securityContext |
-| `probes.liveness`, `probes.readiness` | the probes' timings; the bridge has a liveness probe only when you set one, since a restart does not mend a stuck home |
+| `probes.liveness`, `probes.readiness` | the probes' timings; the bridge has a liveness probe only when you set one, since a restart does not mend a stuck home. NATS has only readiness: `wget` on `/healthz` of its monitoring listener, which listens on `127.0.0.1:8222` alone (`timeoutSeconds` 3 unless set); `nats.probes.readiness.tcp: true` checks 4222 by TCP instead, for an image without `wget` (NATS then logs `TLS handshake error: EOF` at every probe) |
 | `secretMounts.initResources`, `.sizeLimit`, `console.tmpSizeLimit`, `nats.runSizeLimit` | the init containers' resources and the in-memory volumes' sizes |
 | `bridge.deriveConsoleUrl` | `false` leaves the header's console link unset |
 | `console.metrics.listenAddr` | `127.0.0.1:8748` keeps the metrics page inside the pod, for a sidecar |

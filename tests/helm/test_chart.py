@@ -1230,3 +1230,33 @@ def test_homes_may_be_bound_to_mattermost_by_default():
     assert "CB_AUTH_HOMES_BRIDGES" not in auth_env(render("--set", "auth.homes.bridges=null"))
     err = fails("--set", "auth.extraEnv.CB_AUTH_HOMES_BRIDGES=mattermost")
     assert "CB_AUTH_HOMES_BRIDGES is set by the chart" in err
+
+
+def nats_container(docs: list[dict]) -> dict:
+    return of_kind(docs, "StatefulSet", "nats")["spec"]["template"]["spec"]["containers"][0]
+
+
+def test_nats_readiness_asks_healthz_on_loopback_and_exposes_no_monitoring_port():
+    # #1195: a TCP check on 4222 ends before the TLS handshake, and NATS logged
+    # "TLS handshake error: EOF" at every probe
+    docs = render()
+    assert 'http: "127.0.0.1:8222"' in nats_conf()
+    probe = nats_container(docs)["readinessProbe"]
+    assert probe["exec"]["command"] == ["wget", "-q", "-T", "2", "-O", "/dev/null",
+                                        "http://127.0.0.1:8222/healthz"]
+    assert probe["timeoutSeconds"] == 3 and "tcpSocket" not in probe
+    assert [p["containerPort"] for p in nats_container(docs)["ports"]] == [4222]
+    for d in docs:
+        if d["kind"] == "Service":
+            assert 8222 not in [p.get("port") for p in d["spec"]["ports"]], d["metadata"]["name"]
+            assert 8222 not in [p.get("targetPort") for p in d["spec"]["ports"]], d["metadata"]["name"]
+        if d["kind"] == "NetworkPolicy":
+            assert "8222" not in yaml.safe_dump(d), d["metadata"]["name"]
+    probe = nats_container(render("--set", "nats.probes.readiness.timeoutSeconds=5"))["readinessProbe"]
+    assert probe["timeoutSeconds"] == 5
+
+
+def test_nats_readiness_can_go_back_to_tcp_for_an_image_without_wget():
+    docs = render("--set", "nats.probes.readiness.tcp=true,nats.probes.readiness.periodSeconds=7")
+    assert nats_container(docs)["readinessProbe"] == {"tcpSocket": {"port": "nats"}, "periodSeconds": 7}
+    assert "8222" not in nats_conf("--set", "nats.probes.readiness.tcp=true")
