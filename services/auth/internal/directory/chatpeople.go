@@ -85,8 +85,11 @@ func (r ChatReport) inBounds() bool { return r.Added >= 0 && len(r.Gaps) <= MaxC
 // writeChatPeople stores the report unless it equals the one held but for its time.
 func (s *Store) writeChatPeople(ctx context.Context, out ChatPeople) error {
 	prev, rev, had, err := s.chatPeople(ctx, out.Name)
-	if err != nil || had && prev.sameAs(out) {
+	if err != nil {
 		return err
+	}
+	if had && prev.sameAs(out) {
+		return nil
 	}
 	_, err = s.put(ctx, chatPeoplePrefix+out.Name, out, rev)
 	return err
