@@ -71,7 +71,7 @@ type Config struct {
 	// Enrol writes the directory entry of a console person the directory does
 	// not know yet, as an agent's login writes it (RT-6.43 step 1; the callout's
 	// EnrolMember). It is called only for a token that passed the bus's member
-	// group and the realm role; nil: such a person stays unknown until an agent
+	// group; nil: such a person stays unknown until an agent
 	// of theirs logs in.
 	Enrol func(ctx context.Context, id token.Identity) error
 	// A person's own homes (ADR-023): how many one person owns (0: creating
@@ -360,11 +360,8 @@ func (h *handler) outsideRule(ctx context.Context, id token.Identity) (string, e
 	if id.Owner == "" {
 		return "the token names no username", nil
 	}
-	if !id.OfflineAccess {
-		// the agents' device flow needs the realm role (RT-6.34); the console's
-		// token carries realm_access only through its client's `roles` scope
-		return "the realm role offline_access is missing from your token (the console's client needs Keycloak's roles scope)", nil
-	}
+	// no realm role is asked (#1191, ADR-032's addition of 2026-12-18): the member
+	// group, checked in verify before the groups were dropped, says who uses the bus
 	sub, state, why, err := h.boundName(ctx, id)
 	if why != "" || err != nil {
 		return why, err

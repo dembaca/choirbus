@@ -84,8 +84,7 @@ client and the groups.
    | Audience mapper | adds the console's own client to `aud` |
    | Group membership mapper | claim `groups`, full group path on |
    | User attribute mapper | `username` as `preferred_username` |
-   | Default client scopes | include `roles`: the login service takes a person's calls only with the realm role `offline_access` in the token |
-   | Scope (only with *Full scope allowed* off) | the realm role `offline_access` assigned to the client's dedicated scope (*Client scopes* → `<client>-dedicated` → *Scope* → *Assign role*); without it the `roles` scope drops the role and the Manage page says *the realm role offline_access is missing from your token*. Leave *Full scope allowed* off rather than on: on, every role of the person reaches the console's token |
+   | Full scope allowed | off: the console's token needs no realm role (from 0.130.0, #1191; before, the realm role `offline_access` through the `roles` scope and, with this off, a scope mapping). On, every role of the person reaches the console's token |
 
    To keep some people of the realm out of the console, close this client to them (a
    client role, or a flow that requires one); the console itself lets every person of the
@@ -95,7 +94,7 @@ client and the groups.
 
    | Group | Who is in it | Chart value |
    |---|---|---|
-   | Members, e.g. `bus-members` | everyone who may use the bus, operators included. **Required**: without it the login service does not start | `auth.memberGroup` |
+   | Members, e.g. `bus-members` | everyone who may use the bus, operators included. **Required**: without it the login service does not start. From 0.130.0 it alone decides who uses the console's own-homes pages: a realm that withholds the role `offline_access` from a member no longer keeps that member out of the console (only their agents' device login still fails); keep someone off the bus by keeping them out of this group | `auth.memberGroup` |
    | Approvers | people whose yes approves another's agent where the installation still counts the group | `auth.approverGroup` |
    | Directory administrators | people who run `authd dir`'s administration commands | `auth.directoryAdminGroup` |
    | Operators | people who see the console's views over every agent | `auth.operatorGroup` and `console.operatorGroup`, the same value, as the group mapper writes it (`/ops`, `ops`, or a client role such as `DGI-app-choirbus-operator`) |
@@ -282,6 +281,18 @@ running from a release you checked.
    `accounts: the accounts are swept` shows `bound` above 0. At 0 no home's channel gets
    anyone: with Mattermost on LDAP, the Keycloak LDAP id mapper is missing or carries another
    attribute than Mattermost's ID attribute (*Prepare Keycloak*, the bus's client).
+   Binding is by proof of login and nothing else (names, e-mail addresses and messages prove
+   nothing): Mattermost has to authenticate people through the same Keycloak (OpenID), or LDAP
+   with an ID attribute equal to the token's `ldap_id`. People who log in to Mattermost by
+   password or another SSO are never bound and never land in a home's channel; the bridge
+   warns `no Mattermost account is bound to a person` when no account is bound at all.
+6. **A new home's creator is in its channel,** or the console says why not: under *Chat
+   mirror* the Homes page tells the person whether they are in the Mattermost channel and,
+   if not, the reason and what to do. A bridge log line `people of the home are not in its
+   channel (<anchor>: no_account, …)` names the same. `people: 0` in the log line
+   `the channel's id reported to the login service` means nobody could be added: check
+   step 5. The report needs login service and bridge of 0.130.0; before that the page says
+   "not known yet".
 
 ## Set up the directory and the first home
 

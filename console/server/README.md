@@ -306,10 +306,9 @@ steps 15 to 17; [the operator guide](../../docs/operator-guide.md#serving-claude
   with the ordinary session's refresh token (RT-6.43 step 4);
 - an **audience mapper** for the client: the verifier reads the client id
   in `aud` — Keycloak sets it only with one;
-- Keycloak's **`roles` client scope** among the default scopes: the login
-  service takes a person's Homes calls only with the realm role
-  `offline_access` in `realm_access.roles` (RT-6.50 step 1), which only that
-  scope writes;
+- no realm role: from 0.130.0 the login service takes a person's Homes
+  calls by the bus's member group alone (RT-6.50 step 1, #1191), so the
+  client needs neither Keycloak's `roles` scope nor a role scope mapping;
 - a **group mapper** onto the `groups` claim: the match is the login
   service's — a top-level group with or without its leading `/` (`operators`
   and `/operators` are the same group, either way the mapper writes it), a
