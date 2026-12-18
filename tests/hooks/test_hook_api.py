@@ -12,7 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import CHANNEL, ME, PROJECT, ROOT, presence_of
+from conftest import CHANNEL, ME, PROJECT, presence_of
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
@@ -169,18 +169,13 @@ def test_a_slow_server_costs_each_hook_at_most_its_budget(mm, run):
         assert r.code == 0 and r.stdout == "" and time.monotonic() - t < 9.5
 
 
-def test_the_join_command_without_a_join_prints_the_line_that_needs_uv_and_git(mm, run):
-    """RT-6.51, RT-6.34 step 10: the plugin puts no `choirbus` on the PATH, so with no join set
-    /choirbus:join prints the uvx line with this plugin's version filled in, not `choirbus join`."""
-    version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+def test_the_join_command_without_a_join_names_cb_join_url_and_no_command(mm, run):
+    """RT-6.57 (ADR-038): with no join set, /choirbus:join says to set CB_JOIN_URL in the project's
+    environment and names no command to run at the host."""
     r = run(PROMPT, stdin=json.dumps({"prompt": "/choirbus:join"}), CORRAL_WORKDIR="/x/myproj")
     assert r.blocked, (r.stdout, r.stderr)
-    lines = [ln for ln in r.reason.splitlines() if ln.startswith("Join with, in your own shell on this host: ")]
-    assert len(lines) == 1
-    line = lines[0].split("on this host: ", 1)[1]
-    assert line.startswith("uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v")
-    assert line == (f"uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v{version}"
-                    "#subdirectory=mcp' choirbus join '<url>'")
+    assert "Join: none. Set CB_JOIN_URL" in r.reason
+    assert "choirbus join" not in r.reason and "uvx" not in r.reason and "Join with" not in r.reason
 
 
 @pytest.mark.parametrize("typed", ["/choirbus:join", "  /choirbus:join again\n", "/choirbus:login",
@@ -193,8 +188,7 @@ def test_the_join_command_is_answered_to_the_person_and_starts_no_turn(mm, run, 
     r = run(PROMPT, stdin=json.dumps({"prompt": typed}), CORRAL_WORKDIR="/x/myproj")
     assert r.blocked, (r.stdout, r.stderr)
     assert r.reason.startswith("Choirbus join (shown to you only, not to the agent):\n")
-    assert "Join: none yet." in r.reason and "Join with, in your own shell on this host: uvx" in r.reason
-    assert "choirbus join '<url>'" in r.reason
+    assert "Join: none. Set CB_JOIN_URL" in r.reason and "choirbus join" not in r.reason
     assert "Login state: none" in r.reason
     assert r.decision.get("suppressOutput") is True
     assert presence_of(run) == {}

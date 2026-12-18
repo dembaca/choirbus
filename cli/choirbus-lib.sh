@@ -449,8 +449,8 @@ cb_load_session_file() {
 #   1. CLAUDE_CODE_SESSION_ID set (Claude Code: server, hooks and every command
 #      the agent starts have it), then a hook input's session id
 #      (CB_HOOK_SESSION_ID): endpoint-sid-<sha1(id)>.env; without one, the
-#      workspace below, whose tie check refuses another session's file (RT-6.57).
-#   2. Then the workspace from CLAUDE_PROJECT_DIR, CURSOR_PROJECT_DIR or
+#      workspace's file of one of these ids (cb_bus_claude_workspace, RT-6.57).
+#   2. Else (no such id) the workspace from CLAUDE_PROJECT_DIR, CURSOR_PROJECT_DIR or
 #      CB_WORKSPACE, the first one set, resolved: endpoint-<sha1(dir)>.env of
 #      exactly that directory, no walk.
 #   3. Else walk up from the real path of $PWD (OpenCode's and Cursor's shells
@@ -465,27 +465,96 @@ cb_load_session_file() {
 # #469) is the workspace or this shell's own OpenCode or pi session
 # (cb_bus_tie_ok): another session in the same checkout is refused, never
 # spoken for. --any-tie skips that check, for cb_bus_explain's reason only.
-# A hook tries both session ids, its environment's and its input's (cb_read_hook_input), and
-# then the workspace: after /clear or a resume the two may differ, and the server keyed its
-# file by the one it was started with (ADR-038 point 4, RT-6.57).
+# With a Claude Code session id, a hook tries both ids, its environment's and its input's
+# (cb_read_hook_input), and takes a workspace's file only when it serves one of them
+# (CB_TIE claude:<key>; RT-6.10: never a Cursor's, Codex's or an older server's). After /clear
+# or a resume the server may serve a third id, which neither names. Such a server is never
+# taken: nothing tells it from another session's in the same checkout, whose agent this shell
+# would then speak as (RT-6.10). --any-tie finds it (cb_bus_moved_server, by CB_WORKSPACE_KEY),
+# so the reason names a server under another session and its fix (ADR-038 point 8, RT-6.57).
 cb_bus_file() {
-  local prefix=endpoint dir key f sid v any=""
+  local any="" sid key f ties=""
   [[ "${1:-}" == --any-tie ]] && any=1
   # In every state folder, the newest file where several hold it (cb_state_pick, #356).
   for sid in "${CLAUDE_CODE_SESSION_ID:-}" "${CB_HOOK_SESSION_ID:-}"; do
     sid="${sid//[[:space:]]/}"
     [[ -n "$sid" ]] || continue
-    key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    key="$(cb_key16 "$sid")"
     [[ -n "$key" ]] || continue
-    if f="$(cb_state_pick "${prefix}-sid-${key}.env")"; then
+    ties+=" claude:${key}"
+    if f="$(cb_state_pick "endpoint-sid-${key}.env")"; then
       printf '%s' "$f"
       return 0
     fi
   done
+  if [[ -n "$ties" ]]; then
+    cb_bus_claude_workspace "$ties" "$any"
+    return
+  fi
+  cb_bus_workspace_file "$any"
+}
+
+# The first 16 hex of sha1 of $1, as keyed_path hashes a session id or a workspace.
+cb_key16() {
+  printf '%s' "$1" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16
+}
+
+# The key of this shell's workspace as session_file.workspace() resolves it: the first of
+# CLAUDE_PROJECT_DIR, CURSOR_PROJECT_DIR and CB_WORKSPACE that is set, else the real $PWD.
+cb_workspace_key() {
+  local v dir
   for v in CLAUDE_PROJECT_DIR CURSOR_PROJECT_DIR CB_WORKSPACE; do
     [[ -n "${!v:-}" ]] || continue
     dir="$(cd "${!v}" 2>/dev/null && pwd -P)" || return 1
-    key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    cb_key16 "$dir"
+    return
+  done
+  dir="$(pwd -P 2>/dev/null)" || return 1
+  cb_key16 "$dir"
+}
+
+# cb_bus_claude_workspace TIES ANY: for a Claude Code shell whose ids name no file (RT-6.57).
+# The workspace's file only when its CB_TIE is one of TIES (" claude:<key> …"). ANY (--any-tie),
+# for cb_bus_explain's reason only: any file there, else a live Claude Code server of this
+# workspace under another id (cb_bus_moved_server).
+cb_bus_claude_workspace() {
+  local ties="$1" any="$2" ws f tie
+  ws="$(cb_workspace_key)" || return 1
+  [[ -n "$ws" ]] || return 1
+  if f="$(cb_state_pick "endpoint-${ws}.env")" && tie="$(cb_kv "$f" CB_TIE)" \
+      && [[ -n "$any" || ( -n "$tie" && " ${ties} " == *" ${tie} "* ) ]]; then
+    printf '%s' "$f"
+    return 0
+  fi
+  [[ -n "$any" ]] && cb_bus_moved_server "$ws"
+}
+
+# cb_bus_moved_server WS: for cb_bus_explain's reason only, the endpoint file of a live Claude
+# Code server (CB_TIE claude:) whose file names the workspace WS (CB_WORKSPACE_KEY): this
+# session's, started under an id the hook no longer has (/clear, a resume), or another
+# session's in the same checkout; the newest found.
+cb_bus_moved_server() {
+  local ws="$1" d f found=""
+  while IFS= read -r d; do
+    for f in "$d"/endpoint-sid-*.env; do
+      [[ -f "$f" && ! -L "$f" && -O "$f" ]] || continue
+      [[ "$(cb_kv "$f" CB_WORKSPACE_KEY)" == "$ws" && "$(cb_kv "$f" CB_TIE)" == claude:* ]] || continue
+      cb_pid_gone "$(cb_kv "$f" CB_BUS_PID)" && continue
+      found="$f"
+    done
+  done < <(cb_state_dirs)
+  [[ -n "$found" ]] || return 1
+  printf '%s' "$found"
+}
+
+# Without a Claude Code session id (RT-6.17 step 2): the workspace named by a variable,
+# exactly, else the walk up from $PWD, each with its tie check unless ANY.
+cb_bus_workspace_file() {
+  local any="$1" prefix=endpoint dir key f v
+  for v in CLAUDE_PROJECT_DIR CURSOR_PROJECT_DIR CB_WORKSPACE; do
+    [[ -n "${!v:-}" ]] || continue
+    dir="$(cd "${!v}" 2>/dev/null && pwd -P)" || return 1
+    key="$(cb_key16 "$dir")"
     [[ -n "$key" ]] || return 1
     f="$(cb_state_pick "${prefix}-${key}.env")" || return 1
     [[ -n "$any" ]] || cb_bus_tie_ok "$f" || return 1
@@ -494,7 +563,7 @@ cb_bus_file() {
   done
   dir="$(pwd -P 2>/dev/null)" || return 1
   while :; do
-    key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    key="$(cb_key16 "$dir")"
     if [[ -n "$key" ]] && f="$(cb_state_pick "${prefix}-${key}.env")"; then
       [[ -n "$any" ]] || cb_bus_tie_ok "$f" || return 1
       printf '%s' "$f"
@@ -725,14 +794,6 @@ cb_passwd_home() {
   [[ "$u" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1  # a letter or digit first: never `~-` ($OLDPWD)
   h="$(eval "printf '%s' ~$u")"
   [[ "$h" == /* ]] && printf '%s' "$h"
-}
-
-# The join line for the person's own shell, with the version of this plugin (JOIN_LINE in
-# mcp/src/choirbus/config.py; the plugin puts no `choirbus` on the PATH, so it needs uv and git).
-cb_join_line() {
-  local ver
-  ver="$(jq -r '.version // empty' "$(dirname "${BASH_SOURCE[0]}")/../.claude-plugin/plugin.json" 2>/dev/null)"
-  printf "uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v%s#subdirectory=mcp' choirbus join '<join URL from the console>'" "${ver:-<version>}"
 }
 
 # What the join file says, read directly (RT-6.34 step 10: no server answers): `choirbus join` writes

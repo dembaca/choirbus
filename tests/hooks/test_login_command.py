@@ -205,27 +205,16 @@ def test_a_link_or_code_that_fails_the_check_is_left_out(tmp_path):
     assert "Reason: abc" in p.stdout
 
 
-@pytest.mark.parametrize("sends_line", [True, False])
-def test_a_refused_join_prints_the_join_line_on_a_line_of_its_own(tmp_path, sends_line):
-    """RT-6.51, RT-6.34 step 10: /choirbus:join with a refused join (a reason set) prints the
-    "Join refused" line and, after it, the join line; an older server sends no `line`, then the
-    script builds it from the note's version, else the plugin's."""
-    version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
-    line = (f"uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v{version}"
-            "#subdirectory=mcp' choirbus join '<url>'")
-    join = {"source": "file", "reason": "the join file's owner is not the responsible human"}
-    if sends_line:
-        join["line"] = line
+@pytest.mark.parametrize("source", ["env", "file"])
+def test_a_refused_join_prints_its_reason_and_no_command(tmp_path, source):
+    """RT-6.57 (ADR-038): a refused join prints its reason and no command for the host, even
+    where an older server still sends one (`line`) or names the join file as its source."""
+    join = {"source": source, "reason": "the owner is not the responsible human",
+            "line": "uvx --no-config --from 'git+https://x@v1#subdirectory=mcp' choirbus join '<url>'"}
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, {"state": "none", "join": join})})
     assert p.returncode == 0
-    out = p.stdout.splitlines()
-    refused = [i for i, ln in enumerate(out) if ln.startswith("Join refused: ")]
-    assert len(refused) == 1
-    nxt = out[refused[0] + 1]
-    assert nxt.startswith("Join with, in your own shell on this host: "
-                          "uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v")
-    assert nxt.endswith("#subdirectory=mcp' choirbus join '<url>'")
-    assert sum(ln.startswith("Join with") for ln in out) == 1
+    assert "Join refused: the owner is not the responsible human" in p.stdout
+    assert "choirbus join" not in p.stdout and "uvx" not in p.stdout and "join file" not in p.stdout
 
 
 def test_an_answer_without_a_state_is_an_error(tmp_path):

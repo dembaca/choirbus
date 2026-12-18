@@ -7863,7 +7863,7 @@ decisions in bus post n1:ai-agent-bus-dev:24703; each question as it stood, its 
 ## ADR-038: One host, several consoles; no command at the host
 
 **Status:** Accepted 2026-12-18 by the owner (bus posts igdmkrs3pb897drsmrzqsbdc3y,
-f3obu65qapbcdp9w5fzbx6s81r and q5tipixxgpf6pe8p6xian1s5dr); points 1–4 built for 0.130.0 (#1190, #1193). On the 👑's task (bus post n1:ai-agent-bus-dev:25910)
+f3obu65qapbcdp9w5fzbx6s81r and q5tipixxgpf6pe8p6xian1s5dr); points 1, 2, 5 and 8 built for 0.130.0 (#1190, #1193). On the 👑's task (bus post n1:ai-agent-bus-dev:25910)
 for #1190 and #1193, raised by the owner while rolling out the DG-i test stage (bus threads
 7ra7fesqb3g488ys4kubz8omaa and c3wrh5mau7n88kn199rthj9teh). Draft and reviews:
 n1:ai-agent-bus-dev:25925, n1:ai-agent-bus-dev:25958, n1:ai-agent-bus-dev:25983. Shaped by the
@@ -7916,7 +7916,7 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    (RT-6.55). **Breaking** for a host pinned by `choirbus-trust`; the owner's host is the only one,
    and the owner chose to drop it (bus post q5tipixxgpf6pe8p6xian1s5dr).
 5. **Settings cache per console.** `served_answer` and `served_confirmed` are kept per console
-   (named by the sha256 of the console's address, 16 hex), and `served_confirmed` names its
+   (named by the sha256 of the console's address, 16 characters spelled a–p as `keystore.refresh_entry` spells its hash), and `served_confirmed` names its
    console. For one release the old single entries are written as well and read only for their
    own console; an old `served_confirmed` without a console is compared with nothing.
 6. **One device key per store.** The host's NATS user key (`nkey_seed`) stays one per store: each

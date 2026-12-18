@@ -19,7 +19,7 @@ nothing here runs.
 
 The cache (``served_answer``) and the confirmed set (``served_confirmed``) lie
 in the login's file store (``keystore.store_directory``), under corral in the
-sandbox's home, one pair per console (``entries``; ADR-038 point 1, RT-6.57): a host
+sandbox's home, one pair per console (``entries``; ADR-038 point 5, RT-6.57): a host
 that serves several installations keeps each console's offline fallback, and the
 changes since the last confirmed set are said against its own console only; the single
 pair of the releases before 0.130.0 is still written beside it, for an older server on the
@@ -180,7 +180,7 @@ def _restrict(answer: served.Answer, names: tuple[str, ...]) -> served.Answer:
 
 
 def entries(console: str) -> tuple[str, str]:
-    """The cache's and the confirmed set's entries of one console (ADR-038 point 1, RT-6.57):
+    """The cache's and the confirmed set's entries of one console (ADR-038 point 5, RT-6.57):
     the sha256 of its address, 16 hex spelled as the letters a to p, as keystore.refresh_entry
     spells its hash (entry names are letters and _ only, on every store)."""
     digest = hashlib.sha256(console.encode("utf-8")).hexdigest()[:16]

@@ -183,7 +183,7 @@ OTHER = frozenset({
     "CB_AGENT_BUS_ROOT", "CB_NATS_SERVER", "CB_PLANB_TEST", "CB_SESSION_NONCE", "CB_COPIED_FROM", "CB_STATE_KEY",
     "CB_AGENT_ALIAS",  # #413: the endpoint file's readable name, written under both names
     "CB_AGENT_PROJECT",  # #413 (ADR-018): the hello's project word, the human's way out
-    "CB_TIE", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",
+    "CB_TIE", "CB_WORKSPACE_KEY", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",
     "CB_AUTO_FILE", "CB_AUTO_LOG", "CB_CREDS_FROM_FD", "CB_CROWN", "CB_CROWN_UNTIL",
     "CB_HOLD_FILE",
     "CB_IDLE_ASK_SEC",  # #869 (0.119.0): at most one IDLE request per session in this many seconds

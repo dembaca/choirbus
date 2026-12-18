@@ -5,10 +5,12 @@ before 0.5.0 are described in the git history.
 
 ## 0.130.0
 
+Needs: CB_JOIN_URL set per project, with CB_SETTINGS_FINGERPRINT where it is checked.
+
 ### Breaking
 
 - **`CB_AUTH_HOMES_BRIDGES` is the chart's now (#1195):** `auth.homes.bridges` sets it, `[mattermost]` by default, since the chart always runs the Mattermost bridge; before, a home made in the console with a binding was refused (400) unless `auth.extraEnv` set the name. A `helm upgrade` with `auth.extraEnv.CB_AUTH_HOMES_BRIDGES` fails with `auth.extraEnv: CB_AUTH_HOMES_BRIDGES is set by the chart`: drop that line (and set `auth.homes.bridges: []` where homes are to stay on NATS alone).
-- **The server no longer reads `join.json`; set `CB_JOIN_URL` (ADR-038 point 2):** one host runs agents of several installations (a lab, a test stage, production), each project naming its own console in its environment. The join comes only from `CB_JOIN_URL` (with `?owner=`, or a responsible human set beside it), and, to have it checked, `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` beside it. A `join.json` that is there earns one start notice, `join.json is no longer read (0.130.0): set CB_JOIN_URL in this project`; its owner, issuer and recorded fingerprint no longer apply (the check of the session's login issuer against the file's went with it). A host that joined with `choirbus join` sets `CB_JOIN_URL` in each project. [Joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url) step 4, [one host, several consoles (RT-6.57)](docs/arc42/06-runtime-view.md#657-one-host-several-consoles).
+- **The server no longer reads `join.json`; set `CB_JOIN_URL` (ADR-038 point 1):** one host runs agents of several installations (a lab, a test stage, production), each project naming its own console in its environment. The join comes only from `CB_JOIN_URL` (with `?owner=`, or a responsible human set beside it), and, to have it checked, `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` beside it. A `join.json` that is there earns one start notice, `join.json is no longer read (0.130.0): set CB_JOIN_URL in this project`; its owner, issuer and recorded fingerprint no longer apply (the check of the session's login issuer against the file's went with it). A host that joined with `choirbus join` sets `CB_JOIN_URL` in each project. [Joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url) step 4, [one host, several consoles (RT-6.57)](docs/arc42/06-runtime-view.md#657-one-host-several-consoles).
 
 ### Added
 
@@ -23,8 +25,8 @@ before 0.5.0 are described in the git history.
 
 ### Fixed
 
-- **The settings cache is kept per console (ADR-038 point 1, #1190):** a start of one console overwrote the other's offline fallback, and `moved` and the changed values were said against the other console's confirmed set. `served_answer` and `served_confirmed` are now kept per console (a hash of its address in the entry's name); the single pair is still written beside them for an older server on the same host, and copied to a console's own pair at its first start. [RT-6.48](docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings) step 12.
-- **The hook finds its server after `/clear` or a resume (ADR-038 point 4, #1193):** it took the session id of its environment alone, and with one it never looked by workspace, so a server started under the hook input's id was not found. It now tries the environment's id, then its input's, then the workspace with its tie check. [RT-6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server) step 2.
+- **The settings cache is kept per console (ADR-038 point 5, #1190):** a start of one console overwrote the other's offline fallback, and `moved` and the changed values were said against the other console's confirmed set. `served_answer` and `served_confirmed` are now kept per console (a hash of its address in the entry's name); the single pair is still written beside them for an older server on the same host, and copied to a console's own pair at its first start. [RT-6.48](docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings) step 12.
+- **The hook finds its server after `/clear` or a resume (ADR-038 point 8, #1193):** it took the session id of its environment alone, and with one it never looked by workspace, so a server started under the hook input's id was not found. It now tries the environment's id, then its input's, then the workspace with its tie check. [RT-6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server) step 2.
 - **`/choirbus:join` names the one cause it found:** with no server answering and no start report, it printed five possible causes; now one `Cause:` line with its fix (`--strict-mcp-config`, no `uv`, a server of this workspace under another session, or no server answering) and a link to [all causes](docs/join.md#when-the-session-has-no-mcp-server).
 
 ## 0.129.0

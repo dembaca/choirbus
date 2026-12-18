@@ -1,4 +1,4 @@
-"""Joining with one URL (RT-6.51, RT-6.57; ADR-028 points 1, 3 and 4, ADR-038 point 2): the join
+"""Joining with one URL (RT-6.51, RT-6.57; ADR-028 points 1, 3 and 4, ADR-038 point 1): the join
 URL's form, CB_JOIN_URL alone (the host's join file is no longer read), its ?owner= as the
 responsible and a trusted human, the home, the console the settings follow, `choirbus join` at the host's terminal, and the tests per
 right the rule against remote control asks (ADR-020): with a post, the console or its manage
@@ -376,7 +376,7 @@ def test_a_failed_lookup_on_a_joined_host_is_no_fingerprint(tmp_path):
     assert "the lookup of _choirbus.console.example.org failed (no DNS in tests)" in state.reason
 
 
-# --- the join file that is no longer read (RT-6.57; ADR-038 point 2) ------------------------
+# --- the join file that is no longer read (RT-6.57; ADR-038 point 1) ------------------------
 
 def test_a_join_file_that_is_there_is_not_read_and_earns_one_notice(tmp_path):
     """RT-6.57: the file's console, home and owner are not used; CB_JOIN_URL serves."""

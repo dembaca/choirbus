@@ -566,7 +566,7 @@ def test_changed_compares_by_the_host_setting_whichever_label_carried_it():
     assert hostsettings._changed(new, {**new, "CB_AGENT_HOMES": "x"}, names) == ("CB_AGENT_HOMES",)
 
 
-# --- one host, several consoles (RT-6.57, ADR-038 point 1) -------------------------------
+# --- one host, several consoles (RT-6.57, ADR-038 point 5) -------------------------------
 
 OTHER = "https://other.example.org"
 OTHER_ALL = {**ALL, "CB_NATS_URL": "tls://nats.other.example.org:4222", "CB_MM_TEAM": "other"}

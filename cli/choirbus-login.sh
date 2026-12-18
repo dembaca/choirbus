@@ -17,7 +17,7 @@
 #
 # Exit 0 with the lines; 1 when the server answered with an error; 2 for a wrong argument or
 # no jq; 3 when no MCP server of this session answers (no token here, nothing to ask): it then
-# reads the join file itself (cb_join_file_lines), says why the server is not there and how to
+# says whether CB_JOIN_URL is set (cb_join_file_lines), says why the server is not there and how to
 # start it without a new session (RT-6.34 step 10).
 set -uo pipefail
 
@@ -75,7 +75,7 @@ strict_mcp_config() {
 }
 
 # The one cause found when no server answers, as one line with its one fix and the link to all
-# causes (docs/join.md, "When the session has no MCP server"; RT-6.57, ADR-038 point 4).
+# causes (docs/join.md, "When the session has no MCP server"; RT-6.57, ADR-038 point 8).
 no_server_cause() {
   local why fix="/mcp, choose choirbus, reconnect"
   local all="https://github.com/dembaca/choirbus/blob/main/docs/join.md#when-the-session-has-no-mcp-server"
@@ -100,8 +100,12 @@ ok=$?
 status="${CB_BUS_STATUS:-}"
 if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -n "${cb_bus_session_refused:-}" ]]; then
   echo "No MCP server of this session answers, so its login state is not known here."
-  cb_bus_explain 2>/dev/null  # sets what no_server_cause reads; its line is replaced by that one
-  # The join, read from the join file directly (no server to ask), then why the server is not
+  # A server was found but refused or failed (a stale key, an HTTP status): its reason, as is.
+  # None found, or another session's: no_server_cause below says that in its one line.
+  if [[ -n "${CB_BUS_FROM:-}" && -z "${cb_bus_session_refused:-}" ]]; then
+    cb_bus_explain 2>&1
+  fi
+  # Whether CB_JOIN_URL is set (no server to ask), then why the server is not
   # there: the last start's report where the server ran and failed (#825), else the one cause
   # found, in one line with its one fix (RT-6.57, #881).
   cb_join_file_lines
@@ -140,27 +144,12 @@ case "$state" in
     ;;
 esac
 
-# The join command, as the server prints it (`line`); an older server sends none, so the build is
-# taken from its note's version, else this plugin's own. The line needs uv and git.
-line="$(join_field line)"
-if [[ -z "$line" ]]; then
-  ver="$(join_field note | sed -n 's/.*choirbus@v\([0-9][0-9.]*\)#.*/\1/p' | head -n 1)"
-  [[ -n "$ver" ]] || ver="$(jq -r '.version // empty' "$(dirname "$0")/../.claude-plugin/plugin.json" 2>/dev/null)"
-  line="uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v${ver:-<version>}#subdirectory=mcp' choirbus join '<url>'"
-fi
-with_line=""
-source_="$(join_field source)"
-case "$source_" in
-  file)
-    file="$(join_field file)"
-    echo "Join: from the join file${file:+ (${file})}"
-    ;;
+# Where the join comes from (hostjoin.info); since 0.130.0 only CB_JOIN_URL, set in the project's
+# environment, never a command at the host (ADR-038, RT-6.57).
+set_join="Set CB_JOIN_URL, the URL from the console's \"Add agent\", in this project's environment."
+case "$(join_field source)" in
   env) echo "Join: from CB_JOIN_URL" ;;
-  none)
-    echo "Join: none yet. Get a join URL from the console's \"Add agent\"."
-    echo "Join with, in your own shell on this host: ${line}"
-    with_line=1
-    ;;
+  none) echo "Join: none. ${set_join}" ;;
 esac
 console="$(join_field console)"
 [[ -n "$console" ]] && echo "Console: ${console}"
@@ -171,7 +160,6 @@ owner="$(join_field owner)"
 why="$(join_field reason)"
 if [[ -n "$why" ]]; then
   echo "Join refused: ${why}"
-  [[ -n "$with_line" ]] || echo "Join with, in your own shell on this host: ${line}"
 fi
 
 # What failed at this start, with the next step (server: `start`); text as data, as field does.

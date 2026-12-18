@@ -518,7 +518,9 @@ async def test_the_file_names_endpoint_and_key_and_goes_at_exit(api, monkeypatch
     assert session_file.parse(f) == {"CB_BUS_ENDPOINT": a.endpoint, "CB_BUS_KEY": a.key,
                                      "CB_BUS_PID": str(os.getpid()), "MM_BUS_ENDPOINT": a.endpoint,
                                      "MM_BUS_KEY": a.key, "MM_BUS_PID": str(os.getpid()),
-                                     "CB_TIE": "claude:" + hashlib.sha1(b"sess-1").hexdigest()[:16]}
+                                     "CB_TIE": "claude:" + hashlib.sha1(b"sess-1").hexdigest()[:16],
+                                     # RT-6.57: the workspace, for the hook's cause line
+                                     "CB_WORKSPACE_KEY": session_file.workspace_key()}
     await a.close()
     assert not f.exists()
     b, _ = await api(FakeClient(), write_file=True)

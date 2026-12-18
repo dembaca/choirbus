@@ -4,7 +4,7 @@ and 4; RT-6.51).
 Once per start, in ``entry.main`` before the console's settings (``hostsettings``): the join
 URL from ``CB_JOIN_URL`` in the environment the server was started with; no tool, hook route or
 post sets it. Since 0.130.0 the host's join file (``~/.config/choirbus/join.json``) is no longer
-read: one host serves several installations, each project names its own console (ADR-038 point 2,
+read: one host serves several installations, each project names its own console (ADR-038 point 1,
 RT-6.57); a join file that is there earns one start notice. From the URL:
 
 - the console's address, everything before ``/join``: ``hostsettings`` fetches its settings
@@ -47,7 +47,7 @@ NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 WHERE = ("your human sets CB_JOIN_URL, the join URL from the console's \"Add agent\" (its Homes or Agents "
          "page), in this project's environment, and, to have it checked, CB_SETTINGS_FINGERPRINT and "
          "CB_OWNER_PIN beside it; an agent never sets it (ADR-028, RT-6.57)")
-# the start's notice where a join file is there (ADR-038 point 2)
+# the start's notice where a join file is there (ADR-038 point 1)
 FILE_NOTE = "join.json is no longer read (0.130.0): set CB_JOIN_URL in this project"
 
 
@@ -113,7 +113,7 @@ def _hand_responsible(env: Mapping[str, str]) -> str:
 
 
 def _file_there(state: State) -> None:
-    """A join file is no longer read (ADR-038 point 2, RT-6.57): one that is there earns a notice.
+    """A join file is no longer read (ADR-038 point 1, RT-6.57): one that is there earns a notice.
     Under corral an ungranted path may look absent: then nothing is said."""
     try:
         there = os.path.lexists(joinfile.file_path())
