@@ -259,7 +259,7 @@ allow.
 Columns: **Send-only** is a member who is no operator (tag `person-send`, RT-6.52
 step 10a); **Operator** a console login in the operators' group (matched as the member group, with or
 without the leading `/`, RT-6.43 step 2, RISK-49; tag `person`,
-the console's reader); **Member reader** a console login of a member who is no
+the console's reader; every console column is issued only to a token in the member group, which since 0.130.0 is the whole rule: no realm role is asked, #1191); **Member reader** a console login of a member who is no
 operator that names the kind `person-read` (tag `person-member`, ADR-035): its
 sphere is the open homes the person owns or is a member of (at most 64); its
 agents are the person's own and those whose attested home is one of those homes

@@ -93,8 +93,7 @@ func setupHomes(t *testing.T, cfg Config) *homesEnv {
 func (e *homesEnv) console(owner string, admin bool) string {
 	return e.realm.Token(owner, func(c jwt.MapClaims) {
 		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
-		c["realm_access"] = map[string]any{"roles": []string{"offline_access", "default-roles-bus"}}
-		c["groups"] = []string{"other", testrealm.MemberGroup}
+		c["groups"] = []string{"other", testrealm.MemberGroup} // no realm role: the group is the rule (#1191)
 		if admin {
 			c["groups"] = []string{testrealm.Group, testrealm.MemberGroup}
 		}
@@ -799,7 +798,8 @@ func TestHomeConsoleTokenOutsideTheLoginRule(t *testing.T) {
 			}
 		}
 	}
-	// a person outside the bus's group (CB_AUTH_MEMBER_GROUP, ADR-032 point 3) is outside it first
+	// a person outside the bus's group (CB_AUTH_MEMBER_GROUP, ADR-032 point 3) is outside it first,
+	// the realm role offline_access notwithstanding (#1191, RT-6.50 step 1)
 	nonMember := e.realm.Token("mal", func(c jwt.MapClaims) {
 		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
 		c["realm_access"] = map[string]any{"roles": []string{"offline_access"}}
@@ -1013,13 +1013,15 @@ func (e *homesEnv) personVerifier(t *testing.T) PersonVerifier {
 	return pv
 }
 
-// The realm role offline_access, which the agents' device flow needs, is part
-// of the rule on the console's path (the peer read of #737): a token without
-// it, or without the realm_access claim at all (a console client without
-// Keycloak's roles scope), is refused.
-func TestHomeConsoleTokenNeedsOfflineAccess(t *testing.T) {
+// #1191 (RT-6.50 step 1, ADR-032's addition of 2026-12-18): the login rule on a
+// console token is the bus's member group; the realm role offline_access is no
+// longer asked, so a member's token without it, or without the realm_access
+// claim at all (a console client without Keycloak's roles scope), comes in. The
+// role without the group stays out (TestHomeConsoleTokenOutsideTheLoginRule's non-member).
+func TestHomeConsoleTokenNeedsNoRealmRole(t *testing.T) {
 	e := setupHomes(t, Config{})
-	for what, roles := range map[string]any{
+	made := false
+	for _, roles := range map[string]any{
 		"no claim":      nil,
 		"other roles":   map[string]any{"roles": []string{"default-roles-bus", "uma_authorization"}},
 		"not a list":    map[string]any{"roles": "offline_access"},
@@ -1034,12 +1036,12 @@ func TestHomeConsoleTokenNeedsOfflineAccess(t *testing.T) {
 				c["realm_access"] = roles
 			}
 		})
-		out := e.send(t, "POST", "/v1/homes", tok, `{"name":"mine"}`, 403)
-		if !strings.Contains(out, "the realm role offline_access is missing") {
-			t.Fatalf("%s: %s", what, out)
+		e.send(t, "GET", "/v1/homes", tok, "", 200) // under the rule, whatever the roles say
+		if !made {
+			e.send(t, "POST", "/v1/homes", tok, `{"name":"mine"}`, 201)
+			made = true
 		}
 	}
-	e.send(t, "POST", "/v1/homes", e.console("carol", false), `{"name":"mine"}`, 201)
 }
 
 // The home list also names the caller's own anchor, as one subject token, for a person the console holds

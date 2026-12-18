@@ -183,10 +183,6 @@ var (
 	ErrPersonPath  = errors.New("the console's path is not set up")
 	ErrNotOperator = errors.New("not in the operators' group")
 	ErrUnbound     = errors.New("no anchor in the directory for this identity")
-	// ErrNoOfflineAccess refuses a console token without the realm role the
-	// agents' device flow needs: the console's path writes the directory as an
-	// agent's login does (#856), so it admits no one the agents' path would not.
-	ErrNoOfflineAccess = errors.New("the realm role offline_access is missing from the token (the console's client needs Keycloak's roles scope)")
 )
 
 // SetPersons wires the console's path: the console's token check and the
@@ -513,16 +509,19 @@ func (s *Service) personAnchor(ctx context.Context, dir Persons, id token.Identi
 // enrolPerson is the person's anchor, written as an agent's login writes it
 // (#856, RT-6.43 step 1): since ADR-032 no import makes a person known, so an
 // operator who never logged an agent in is known from their first console
-// login. The same checks as the agents' path: the realm role offline_access, a
-// usable username, the brake by `sub` and then by the anchor, a pending claim
+// login. The same checks as the agents' path: the bus's member group (no realm role,
+// #1191: the group says who uses the bus; Keycloak alone says who holds an offline
+// token, on the agents' path), a usable username, the brake by `sub` and then by the anchor, a pending claim
 // redeemed by Anchors.Anchor, and the account index's held-name rule. Without a directory that writes
 // (anchorHook nil, unit tests) it only reads, as before.
 func (s *Service) enrolPerson(ctx context.Context, dir Persons, id token.Identity) (anchor, tok string, err error) {
 	if s.anchorHook() == nil {
 		return s.personAnchor(ctx, dir, id)
 	}
-	if !id.OfflineAccess {
-		return "", "", ErrNoOfflineAccess
+	// the group before anything is read: a non-member learns nothing of the directory or of
+	// the account index (nameOpenTo), and nothing is written for them
+	if !token.InGroup(id.Groups, s.cfg.MemberGroup) {
+		return "", "", ErrNotMember
 	}
 	if id.Owner == "" {
 		return "", "", ErrBadUsername
@@ -558,14 +557,17 @@ func (s *Service) enrolPerson(ctx context.Context, dir Persons, id token.Identit
 // RT-6.50 step 1): the admin API calls it on a console person's first route, for
 // a token it has already checked against the bus's member group. A member
 // without a home cannot log an agent in (ErrNoHome, #863), so the console is where
-// they start. The same checks as an operator's login (enrolPerson): the realm
-// role, a usable name, the brake, the account index; enrolPerson looks at the name first
+// they start. The same checks as an operator's login (enrolPerson): the member
+// group, a usable name, the brake, the account index; enrolPerson looks at the name first
 // (nameOpenTo), so a refusal for it writes nothing. Without the console's path (SetPersons) it refuses.
 func (s *Service) EnrolMember(ctx context.Context, id token.Identity) error {
 	h := s.personHooks()
 	if h.dir == nil {
 		return ErrPersonPath
 	}
+	// the admin API checked the member group and dropped the groups (they must not
+	// make a console token an administrator); enrolPerson checks it again
+	id.Groups = []string{s.cfg.MemberGroup}
 	_, _, err := s.enrolPerson(ctx, h.dir, id)
 	return err
 }
@@ -577,7 +579,7 @@ func (s *Service) EnrolMember(ctx context.Context, id token.Identity) error {
 // role or name is left to it.
 func (s *Service) nameOpenTo(ctx context.Context, id token.Identity) error {
 	nr, ok := s.anchorHook().(NameResolver)
-	if !ok || !id.OfflineAccess || id.Owner == "" {
+	if !ok || !token.InGroup(id.Groups, s.cfg.MemberGroup) || id.Owner == "" {
 		return nil
 	}
 	sub, state, err := nr.ResolveName(ctx, "mattermost", id.Owner)
@@ -781,7 +783,7 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	anchor, tok, err := s.enrolPerson(ctx, dir, id)
 	if err != nil {
-		// the brake, offline_access, a held name, an unbound anchor: all after the verified token and the
+		// the brake, the member group, a held name, an unbound anchor: all after the verified token and the
 		// person's bucket, so the person's to bear and never the console gateway's address's
 		return "", append(who, "anchor", anchor), chargedToPerson{err}
 	}

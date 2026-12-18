@@ -360,11 +360,8 @@ func (h *handler) outsideRule(ctx context.Context, id token.Identity) (string, e
 	if id.Owner == "" {
 		return "the token names no username", nil
 	}
-	if !id.OfflineAccess {
-		// the agents' device flow needs the realm role (RT-6.34); the console's
-		// token carries realm_access only through its client's `roles` scope
-		return "the realm role offline_access is missing from your token (the console's client needs Keycloak's roles scope)", nil
-	}
+	// no realm role is asked (#1191, ADR-032's addition of 2026-12-18): the member
+	// group, checked in verify before the groups were dropped, says who uses the bus
 	sub, state, why, err := h.boundName(ctx, id)
 	if why != "" || err != nil {
 		return why, err
