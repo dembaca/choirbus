@@ -7927,7 +7927,8 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    it in this project. It writes nothing.
 8. **The hook finds its server, and says in one line why not.** It tries the session id of its
    environment, then the one in its input, then the workspace (with the tie check of today). The
-   server removes its own nonce file at its exit (old ones are the sweep's, #1194). When none
+   server keeps its nonce file at its exit: it keeps the agent's name across a reconnect and a
+   `--resume` of the same session (RT-6.36); old ones are the sweep's (#1194). When none
    answers, the line names the one cause found with its one fix (`--strict-mcp-config`; no `uv`;
    a server under another session id after `/clear` or a resume: `/mcp`, reconnect; no server:
    `/mcp`), and links the docs' full list.

@@ -333,78 +333,15 @@ def _join_lines(home: Path, **env: str) -> str:
     return subprocess.run(["bash", "-c", script], env=e, capture_output=True, text=True, timeout=30).stdout
 
 
-def _join_file(home: Path, doc: object, mode: int = 0o600, folder_mode: int = 0o700) -> Path:
-    folder = home / ".config" / "choirbus"
-    folder.mkdir(parents=True, exist_ok=True)
-    folder.chmod(folder_mode)
-    f = folder / "join.json"
-    f.write_text(doc if isinstance(doc, str) else json.dumps(doc))
-    f.chmod(mode)
-    return f
-
-
-GOOD = {"form": 1, "url": "https://console.example/join/dev?owner=pat", "owner": "pat.k", "at": 1}
-
-
-def test_no_join_file_says_so_and_prints_the_join_line(tmp_path):
-    out = _join_lines(tmp_path)
-    assert "Join: none yet. Get a join URL from the console's \"Add agent\"." in out
-    assert "Join with, in your own shell on this host: uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v" in out
-    assert out.rstrip().endswith("choirbus join '<join URL from the console>'")
-    assert "Console:" not in out
-
-
-def test_a_join_file_shows_its_console_home_and_owner_as_data(tmp_path):
-    f = _join_file(tmp_path, {**GOOD, "url": "https://console.example/join/dev"})
-    out = _join_lines(tmp_path)
-    assert f"Join: from the join file ({f})" in out
-    assert "Console: https://console.example" in out and "Home: dev" in out
-    assert "Owner: pat.k" in out and "\x1b" not in out and "Join with" not in out
-    # a console under a path prefix, no home
-    _join_file(tmp_path, {**GOOD, "url": "https://console.example/bus/join"})
-    out = _join_lines(tmp_path)
-    assert "Console: https://console.example/bus" in out and "Home:" not in out and "Owner: pat.k" in out
-
-
-@pytest.mark.parametrize("doc,mode,folder_mode", [
-    ('{"form": 2, "url": "x", "owner": "y"}', 0o600, 0o700),                  # not of its form
-    ("not json", 0o600, 0o700),
-    ({**GOOD, "url": "http://console.example/join"}, 0o600, 0o700),            # not https
-    ({**GOOD, "owner": 7}, 0o600, 0o700),
-    ({**GOOD, "url": "https://pat@console.example/join"}, 0o600, 0o700),     # a user part
-    ({**GOOD, "url": "https://console.example/join/Dev"}, 0o600, 0o700),     # a home in capitals
-    ({**GOOD, "url": "https://consol%65.example/join"}, 0o600, 0o700),       # a percent sign
-    ({**GOOD, "url": "https://console.example/join?x=1"}, 0o600, 0o700),     # another query
-    ({**GOOD, "url": "https://console.example/join#fp"}, 0o600, 0o700),      # a fragment
-    ({**GOOD, "owner": "pat.k\x1b[31m"}, 0o600, 0o700),                       # an owner no login has
-    (GOOD, 0o666, 0o700),                                                     # others may write it
-    (GOOD, 0o600, 0o777),                                                     # or its folder
-    (dict(GOOD, pad="x" * 5000), 0o600, 0o700),                               # over 4096 bytes
-])
-def test_a_join_file_the_server_would_refuse_is_not_shown(tmp_path, doc, mode, folder_mode):
-    _join_file(tmp_path, doc, mode, folder_mode)
-    out = _join_lines(tmp_path)
-    assert "Join: the join file is not" in out and "the server refuses it" in out
-    assert "Console:" not in out and "console.example" not in out
-    assert "Join with, in your own shell on this host:" in out
-
-
-def test_a_linked_join_file_is_refused(tmp_path):
-    other = tmp_path / "elsewhere.json"
-    other.write_text(json.dumps(GOOD))
+def test_without_cb_join_url_it_says_to_set_it_and_names_no_command(tmp_path):
+    # RT-6.57: the join is CB_JOIN_URL alone; a join file is not read, not even shown
     folder = tmp_path / ".config" / "choirbus"
     folder.mkdir(parents=True)
-    folder.chmod(0o700)
-    (folder / "join.json").symlink_to(other)
+    (folder / "join.json").write_text(json.dumps(
+        {"form": 1, "url": "https://console.example/join/dev?owner=pat", "owner": "pat", "at": 1}))
     out = _join_lines(tmp_path)
-    assert "is a link" in out and "console.example" not in out
-
-
-def test_under_corral_an_invisible_folder_names_the_grant(tmp_path):
-    out = _join_lines(tmp_path, CORRAL_SANDBOX="1")
-    assert "providers.paths.ro" in out and "~/.config/choirbus" in out
-    assert "Join with, in your own shell on this host:" in out
-    assert "providers.paths.ro" not in _join_lines(tmp_path)
+    assert "Join: none. Set CB_JOIN_URL" in out and "this project's environment" in out
+    assert "console.example" not in out and "choirbus join" not in out and "uvx" not in out
 
 
 def test_the_join_url_of_the_environment_is_named_not_shown(tmp_path):
@@ -412,7 +349,7 @@ def test_the_join_url_of_the_environment_is_named_not_shown(tmp_path):
     assert "Join: from CB_JOIN_URL" in out and "secret.example" not in out
 
 
-def test_without_a_server_it_reads_the_join_file_then_names_the_cause(tmp_path):
+def test_without_a_server_it_names_the_join_then_the_cause(tmp_path):
     p = _run(tmp_path, "", sid="never")
     assert p.returncode == 3
     out = p.stdout
@@ -431,20 +368,3 @@ def test_a_start_report_keeps_its_line_and_the_restart_hint(tmp_path):
     assert "fix that, then /mcp, choose the choirbus server, reconnect." in p.stdout
 
 
-def test_a_linked_folder_is_allowed_as_the_server_allows_it(tmp_path):
-    real = tmp_path / "dotfiles" / "choirbus"
-    real.mkdir(parents=True)
-    real.chmod(0o700)
-    (real / "join.json").write_text(json.dumps(GOOD))
-    (real / "join.json").chmod(0o600)
-    cfg = tmp_path / "home" / ".config"
-    cfg.mkdir(parents=True)
-    (cfg / "choirbus").symlink_to(real)
-    out = _join_lines(tmp_path / "home")
-    assert "Join: from the join file" in out and "Console: https://console.example" in out
-
-
-def test_the_host_is_shown_lower_case_and_a_format_character_is_dropped(tmp_path):
-    _join_file(tmp_path, {**GOOD, "url": "https://Console.Example:8443/bus/join/dev"})
-    out = _join_lines(tmp_path)
-    assert "Console: https://console.example:8443/bus" in out and "Home: dev" in out

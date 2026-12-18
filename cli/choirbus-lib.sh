@@ -743,60 +743,12 @@ cb_join_line() {
 # The shell checks "not a link" and then jq opens the path (the server opens it with O_NOFOLLOW): harmless
 # for a display, only the user could swap it. Never writes it, never takes a URL from the prompt.
 cb_join_file_lines() {
-  local h dir f line console home owner
-  line="$(cb_join_line)"
-  h="$(cb_passwd_home)" || h=""
-  if [[ -z "$h" ]]; then
-    echo "Join: not known here, the user database names no home for this user."
-    echo "Join with, in your own shell on this host: ${line}"
-    return 0
+  # Since 0.130.0 the join is CB_JOIN_URL alone; the join file is no longer read (ADR-038, RT-6.57).
+  if [[ -n "${CB_JOIN_URL:-}" ]]; then
+    echo "Join: from CB_JOIN_URL (the server reads it at its start; its value is not shown here)."
+  else
+    echo "Join: none. Set CB_JOIN_URL, the URL from the console's \"Add agent\", in this project's environment."
   fi
-  dir="$h/.config/choirbus"
-  f="$dir/join.json"
-  if [[ -L "$f" ]]; then
-    echo "Join: the join file is a link, which the server refuses."
-    echo "Join with, in your own shell on this host: ${line}"
-    return 0
-  fi
-  if [[ ! -e "$f" ]]; then
-    if [[ ! -d "$dir" && -n "${CORRAL_SANDBOX:-}" ]]; then
-      echo "Join: not known: under corral this folder is not visible without the read-only grant of ~/.config/choirbus (providers.paths.ro)."
-    elif [[ -n "${CB_JOIN_URL:-}" ]]; then
-      echo "Join: from CB_JOIN_URL (the server reads it at its start; its value is not shown here)."
-      return 0
-    else
-      echo "Join: none yet. Get a join URL from the console's \"Add agent\"."
-    fi
-    echo "Join with, in your own shell on this host: ${line}"
-    return 0
-  fi
-  # the folder may be a link (dotfile managers), as _check_dir allows: find -H and -O look at its target
-  if [[ ! -f "$f" || ! -O "$f" || ! -O "$dir" ]] || [[ -n "$(find -H "$f" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
-      || [[ -n "$(find -H "$dir" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
-      || (( $(wc -c <"$f" 2>/dev/null || echo 99999) > 4096 )); then
-    echo "Join: the join file is not this user's plain file, or others may write it, or it is over 4096 bytes: the server refuses it."
-    echo "Join with, in your own shell on this host: ${line}"
-    return 0
-  fi
-  local rec
-  rec="$(jq -r '
-    def clean: strings | gsub("[\\p{Cc}\\p{Cf}]"; "") | .[0:300];
-    # parse_url: https, a host of ASCII labels or an IP literal and an optional port, path segments
-    # before /join, a home of the channel form, at most ?owner=<a login> as the query; the host is lower-cased
-    select(.form == 1 and (.url | type) == "string" and (.owner | type) == "string"
-           and (.owner | test("^[A-Za-z0-9][A-Za-z0-9._@-]{0,254}$")))
-    | (.url | capture("^https://(?<host>[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\\[[0-9A-Fa-f:.]+\\])(?<port>:[0-9]+)?(?<prefix>(?:/(?![.]{1,2}(?:/|$))[A-Za-z0-9._~-]+)*)/join(?:/(?<home>[a-z0-9][a-z0-9_-]{0,63}))?(?:\\?owner=(?<hint>[A-Za-z0-9][A-Za-z0-9._@-]{0,254}))?$")) as $u
-    | ("https://" + ($u.host | ascii_downcase) + ($u.port // "") + $u.prefix | clean), (($u.home // "") | clean), (.owner | clean)' "$f" 2>/dev/null)" || rec=""
-  if [[ -z "$rec" ]]; then
-    echo "Join: the join file is not of its form: the server refuses it."
-    echo "Join with, in your own shell on this host: ${line}"
-    return 0
-  fi
-  { IFS= read -r console; IFS= read -r home; IFS= read -r owner; } <<<"$rec"
-  echo "Join: from the join file (${f})"
-  [[ -n "$console" ]] && echo "Console: ${console}"
-  [[ -n "$home" ]] && echo "Home: ${home}"
-  [[ -n "$owner" ]] && echo "Owner: ${owner}"
 }
 
 # A keyless corral session (RT-6.18): the MCP server runs on the host, the
