@@ -5,11 +5,13 @@ import "./AddAgent.css"
 
 export const DOCS_JOIN = "https://github.com/dembaca/choirbus/blob/main/docs/join.md"
 export const NO_HOME_TEXT = "No home to add agents to yet: make one on the Manage page."
-export const ENV_TEXT = "Run it in the terminal you start the agent from, or put it into ~/.zshrc or the project's "
-  + ".envrc. Not a secret: it names this console, the home and you, and grants nothing."
+export const ENV_TEXT = "Run it in the terminal you start the agent from, or put it into the project's .envrc "
+  + "(this project only) or ~/.zshrc (every project of yours on this machine). Not a secret: it names this "
+  + "console, the home and you, and grants nothing."
 export const CHECK_TEXT = "To have it checked, set the two commented lines too: the fingerprint from your operator "
   + "(never from this page), your pin from the page \"Your keys\" (the cbpin1-… line). They protect only where "
-  + "the agent cannot change them, not in the project's .claude/settings.json."
+  + "the agent cannot change them: not in the project's .envrc or .claude/settings.json, and without a sandbox "
+  + "not in ~/.zshrc either; under corral, in its global configuration's fixed environment."
 
 export type TabId = "claude" | "opencode" | "pi" | "cloud"
 const TABS: [TabId, string][] = [["claude", "Claude Code"], ["opencode", "OpenCode"], ["pi", "pi"], ["cloud", "Cloud agent"]]
@@ -30,10 +32,13 @@ export function homeChoices(me: Operator, homes: HomesAnswer | null): Choice[] {
 
 const bare = (name: string) => name.replace(/^~/, "")
 
+/** A value in single quotes for a POSIX shell: a quote inside closes, escapes and reopens. */
+export const shellQuote = (v: string) => `'${v.replace(/'/g, "'\\''")}'`
+
 /** The `export` lines of a join (ADR-038 point 1): the console's own, or built from its URL and owner. */
 export function envLines(entry: JoinEntry, owner: string): string[] {
   if (entry.commands.length > 0 && entry.commands[0].startsWith("export CB_JOIN_URL=")) return entry.commands
-  return [`export CB_JOIN_URL='${entry.url}'`, `export CB_RESPONSIBLE_HUMAN='${owner}'`]
+  return [`export CB_JOIN_URL=${shellQuote(entry.url)}`, `export CB_RESPONSIBLE_HUMAN=${shellQuote(owner)}`]
 }
 
 /** Step 2's block for a terminal: the join and, commented, the two values that check it. */
@@ -100,7 +105,7 @@ export function installCommand(tab: TabId, me: Operator): string | null {
   }
   if (tab === "opencode") return `opencode plugin add @choirbus/opencode${v ? `@${v}` : ""}`
   if (tab === "pi") {
-    return `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@${v ?? "<version>"} && \\\n`
+    return `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi${v ? `@${v}` : ""} && \\\n`
       + "  ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts"
   }
   return null

@@ -90,6 +90,9 @@ in the environment Claude Code starts with (your terminal, `~/.zshrc` or the pro
 drawer shows the lines ([joining the bus](../docs/join.md),
 [joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
 The fingerprint comes from your operator's DNS record, or from `CB_SETTINGS_FINGERPRINT`.
+It and `CB_OWNER_PIN` protect only where the agent cannot write them: not in the project's
+`.envrc` or `.claude/settings.json`, without a sandbox not in `~/.zshrc` either; under corral in
+its global configuration's fixed environment ([checked values](../docs/join.md#checked-values)).
 Under corral the console's host must be reachable from the sandbox. Before 0.114.0 the session took two values from your
 operator instead, `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT`, set in the environment
 Claude Code starts with. The values and the case without a

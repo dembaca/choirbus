@@ -93,6 +93,9 @@ describe("the tabs", () => {
     expect(withMp).toContain("# export CB_OWNER_PIN=")
     expect(withMp).toContain("Your keys")
     expect(withMp).toContain("~/.zshrc")
+    // RT-6.57, ADR-038 point 2: the checked values protect only where the agent cannot write them
+    expect(withMp).toContain("not in the project&#x27;s .envrc or .claude/settings.json")
+    expect(withMp).toContain("fixed environment")
     expect(withMp).toContain("Start claude in the project and type /choirbus:join")
     expect(withMp).toContain("<code>claude</code>")
     const without = body("claude", me({ release: null, marketplace: null }))
@@ -106,9 +109,11 @@ describe("the tabs", () => {
     expect(o).toContain("<code>opencode</code>")
     expect(body("opencode", me({ release: null }))).toContain("opencode plugin add @choirbus/opencode<")
   })
-  it("pi: the version from the release, or the word", () => {
+  it("pi: the version from the release, or none, so the line runs in a shell", () => {
     expect(body("pi")).toContain("npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@0.116.0")
-    expect(body("pi", me({ release: null }))).toContain("@choirbus/pi@&lt;version&gt;")
+    const bare = body("pi", me({ release: null }))
+    expect(bare).toContain("@choirbus/pi &amp;&amp;")
+    expect(bare).not.toContain("&lt;version&gt;")
     expect(body("pi")).toContain("ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts")
     expect(body("pi")).toContain("<code>pi</code>")
   })
@@ -123,6 +128,8 @@ describe("the tabs", () => {
     const e = { url: "https://c/join/a?owner=b", record: null, commands: [] }
     expect(envLines(e, "b")).toEqual(["export CB_JOIN_URL='https://c/join/a?owner=b'", "export CB_RESPONSIBLE_HUMAN='b'"])
     expect(joinBlock(e, "b").split("\n")).toHaveLength(4)
+    expect(envLines({ ...e, url: "https://c/join'x" }, "o'b")).toEqual(
+      ["export CB_JOIN_URL='https://c/join'\\''x'", "export CB_RESPONSIBLE_HUMAN='o'\\''b'"])
     expect(cloudBlock(e, "b")).toBe("CB_JOIN_URL=https://c/join/a?owner=b\nCB_RESPONSIBLE_HUMAN=b")
   })
   it("installs from this console's marketplace by its own name, and the repo's as choirbus (#801)", () => {

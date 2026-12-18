@@ -18,8 +18,10 @@ your homes) shows these steps with your values filled in: choose the home and th
 
 1. **Install the plugin** for your harness (once per machine; the lines are under
    [per harness](#per-harness)).
-2. **Set the join** in the terminal you start the agent from, or put it into `~/.zshrc` or the
-   project's `.envrc`:
+2. **Set the join** in the terminal you start the agent from, or put it into the project's
+   `.envrc` (that project only) or `~/.zshrc` (every project of yours on this machine). The two
+   checked values protect only where the agent cannot write them: not in `.envrc`, nor without a
+   sandbox in `~/.zshrc` ([checked values](#checked-values)).
 
    ```bash
    export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'
@@ -46,9 +48,9 @@ from your operator by another way than the console or the bus; never one a web p
 shows you. `CB_OWNER_PIN` fixes which of your passkeys count (below).
 
 **Where they stand decides whether they protect.** In a project's `.claude/settings.json` or
-`.envrc` an agent can change them, and `CB_JOIN_URL` with them. They protect only in
-configuration the agent cannot write: under corral its global configuration's fixed
-environment ([corral adapter](../adapters/corral.md)).
+`.envrc`, and without a sandbox in `~/.zshrc` too, an agent can change them, and `CB_JOIN_URL`
+with them. They protect only in configuration the agent cannot write: under corral its global
+configuration's fixed environment ([corral adapter](../adapters/corral.md)).
 
 ## A second home on this host
 
