@@ -60,12 +60,31 @@ from nats.aio.client import Client as NatsClient
 import hmac
 
 from choirbus import natsbus
-from choirbus.natsbus import NO_OWNER, connect_reason, parse_ack
+from choirbus.natsbus import NO_OWNER, parse_ack
+from choirbus.natsbus import connect_reason as _connect_reason
 
 from . import answers, askcards, config, goals, groups, notices, prompts, trustsend
 from .auth import Refused, Tokens
 from .fleet import ASK_EXPIRED_SEC, Fleet
 from .stats_view import StatsBook
+
+# nats-py's own words for what happened (its errors are "nats: <words>", never a value of
+# ours): the log's NATS warnings said only a type name, "NATS UnexpectedEOF" (#1195).
+_NATS_WORDS = re.compile(r"nats: [ -~]{1,160}")
+# A closed or stale connection that nats-py takes up again itself.
+_RECONNECTS = ("UnexpectedEOF", "StaleConnectionError")
+
+
+def connect_reason(exc: BaseException) -> str:
+    """natsbus.connect_reason, with nats-py's own words where that is only a type name, and a
+    note where nats-py connects again by itself (#1195)."""
+    reason = _connect_reason(exc)
+    words = str(exc).strip()
+    if reason != type(exc).__name__ or not _NATS_WORDS.fullmatch(words):
+        return reason
+    if reason in _RECONNECTS:
+        return f"{reason}: {words}; connecting again"
+    return f"{reason}: {words}"
 
 
 log = logging.getLogger("console.nats")

@@ -187,8 +187,17 @@ func (h *handler) underLimit(ctx context.Context, sub string) (*deny, error) {
 	return nil, nil
 }
 
+// noBridgesWhy is the refusal of a binding where the service offers none
+// (CB_AUTH_HOMES_BRIDGES unset): the console shows it to the person, who could
+// not tell that from the general rule (#1195).
+const noBridgesWhy = "bridges: this installation binds no home to a chat (CB_AUTH_HOMES_BRIDGES is unset): " +
+	"make the home without one, or ask your operator"
+
 // checkBridges is nil when each product is offered and none is named twice.
 func (h *handler) checkBridges(bridges []string) *deny {
+	if len(bridges) > 0 && len(h.cfg.HomesBridges) == 0 {
+		return &deny{http.StatusBadRequest, noBridgesWhy}
+	}
 	for i, p := range bridges {
 		if !slices.Contains(h.cfg.HomesBridges, p) || slices.Contains(bridges[:i], p) {
 			return &deny{http.StatusBadRequest, "bridges: each product at most once, and only one the service offers"}

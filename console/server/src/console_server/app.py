@@ -147,6 +147,15 @@ def _renewing(view: View | None) -> bool:
     """A credential the fresh-login window cut awaits its renewal (#1167, View.answer_renewing)."""
     return view is not None and view.answer_renewing()
 
+
+def _refusal(answer: homes.Answer) -> str:
+    """The login service's reason of a refused act for the log (#1195): its `error`, printable
+    and at most 200 characters; nothing for a success or an answer without one."""
+    why = answer.doc.get("error") if answer.status >= 400 and isinstance(answer.doc, dict) else None
+    if not isinstance(why, str) or not why:
+        return ""
+    return " (" + "".join(c if c.isprintable() else "?" for c in why[:200]) + ")"
+
 class Console:
     def __init__(self, settings: config.Settings):
         self.settings = settings
@@ -857,8 +866,8 @@ class Console:
             log.warning("console homes: %s %s: %s", req.act, req.home, exc)
             return httpd.Response.json({"error": "the login service did not answer"}, 502,
                                        API_HEADERS)
-        log.info("console homes: %s %s by %s: %d", req.act, req.home, person.username,
-                 answer.status)
+        log.info("console homes: %s %s by %s: %d%s", req.act, req.home, person.username,
+                 answer.status, _refusal(answer))
         return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
 
     async def _keys_list(self, query: dict[str, str],
