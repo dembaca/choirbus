@@ -2,12 +2,12 @@ import type { ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AgentCard, HomesAnswer, Operator } from "../api/types"
-import { AddAgent, Checks, PROJECT_HOME_TEXT, projectHomeLine, TabBody, WaitingLine, copyText, homeChoices, urlWithoutOwner, waitingFor, type Choice } from "./AddAgent"
+import { AddAgent, TabBody, WaitingLine, cloudBlock, copyText, envLines, homeChoices, joinBlock, waitingFor, type Choice } from "./AddAgent"
 
 const NOOP = () => {}
 const JOIN = {
   url: "https://c.example/join?owner=ann", record: "_choirbus.c.example",
-  commands: ["uvx choirbus@0.116.0 join 'https://c.example/join?owner=ann'", "second"],
+  commands: ["export CB_JOIN_URL='https://c.example/join?owner=ann'", "export CB_RESPONSIBLE_HUMAN='ann'"],
   base: "https://c.example", owner: "ann",
 }
 const me = (join: Partial<typeof JOIN> & { release?: string | null; marketplace?: string | null; marketplace_name?: string } | null = {
@@ -40,40 +40,37 @@ describe("the home choices", () => {
   it("says so when there is none", () => {
     const out = drawer({ me: me(null), homes: null })
     expect(out).toContain("No home to add agents to yet: make one on the Manage page.")
-    expect(out).not.toContain("Where")
+    expect(out).not.toContain("<select")
   })
-  it("the preselected home gives the URL and the commands", () => {
+  it("the preselected home gives its join lines", () => {
     const d = drawer({ home: "" })
-    expect(d).toContain("https://c.example/join?owner=ann")
-    expect(d).toContain("uvx choirbus@0.116.0 join")
+    expect(d).toContain("export CB_JOIN_URL=&#x27;https://c.example/join?owner=ann&#x27;")
     expect(d).toContain("<option value=\"\" selected=\"\">the default home</option>")
     const a = drawer({ home: "alpha" })
-    expect(a).toContain("https://c.example/join?home=alpha&amp;owner=ann")
-    expect(a).toContain("alpha-cmd")
+    expect(a).toContain("export CB_JOIN_URL=&#x27;https://c.example/join?home=alpha&amp;owner=ann&#x27;")
+    expect(a).toContain("export CB_RESPONSIBLE_HUMAN=&#x27;ann&#x27;")
     expect(a).toContain("Waiting for your agent in alpha")
   })
 })
 
 describe("the drawer", () => {
-  it("is a dialog with owner, lede, tabs and the later harnesses", () => {
+  it("is a dialog with the home, the harnesses and the steps", () => {
     const d = drawer()
     expect(d).toContain('role="dialog"')
     expect(d).toContain('aria-label="Add an agent"')
-    expect(d).toContain("An agent on your machine joins a home on this console and works for you.")
-    expect(d).toContain("ann (you)")
-    expect(d).toContain("Not a secret.")
+    expect(d).toContain("Choose the home and your harness, then follow the steps.")
     for (const t of ["Claude Code", "OpenCode", ">pi<", "Cloud agent"]) expect(d).toContain(t)
     expect(d).toContain('role="tab" aria-selected="true"')
-    expect(d).toContain("Codex, Cursor: later")
     expect(d).toContain('aria-label="Close"')
-    expect(d).toContain("Joining, step by step for every harness →")
+    expect(d).toContain("More on joining →")
   })
-  it("folds the quick try and the checks", () => {
-    const d = drawer()
-    expect(d).toMatch(/<details[^>]*><summary>Quick try without step 2<\/summary>/)
-    expect(d).toContain("CB_JOIN_URL=&#x27;https://c.example/join?owner=ann&#x27; claude")
-    expect(d).toMatch(/<details[^>]*><summary>Check before you trust/)
-    expect(d).toContain("Less safe")
+  it("names no host command and no variants (ADR-038 point 3)", () => {
+    const tabs = (["claude", "opencode", "pi", "cloud"] as const).map((t) => html(<TabBody tab={t} me={me()} entry={JOIN} />))
+    for (const d of [drawer(), ...tabs]) {
+      for (const gone of ["choirbus join", "choirbus-trust", "--fingerprint", "uvx", "<details", "Quick try"]) {
+        expect(d).not.toContain(gone)
+      }
+    }
   })
   it("never shows a fingerprint", () => {
     for (const d of [drawer(), drawer({ me: me({ release: null, marketplace: null }) })]) {
@@ -86,57 +83,52 @@ describe("the drawer", () => {
 describe("the tabs", () => {
   const body = (tab: "claude" | "opencode" | "pi" | "cloud", who: Operator = me()) =>
     html(<TabBody tab={tab} me={who} entry={who.join ?? JOIN} />)
-  it("Claude Code: the marketplace and the pinned release, or the repository", () => {
+  const steps = (d: string) => d.match(/aria-label="Step \d"/g)?.length
+  it("Claude Code: three steps, a terminal line each", () => {
     const withMp = body("claude")
-    expect(withMp).toContain("/plugin marketplace add https://c.example/marketplace.json")
-    expect(withMp).toContain("/plugin install choirbus@choirbus")
-    expect(withMp).toContain("the release it pinned and verified: v0.116.0.")
-    expect(withMp).toContain("uvx choirbus@0.116.0 join")
-    expect(withMp).not.toContain(">second<")
-    expect(withMp).toContain("not in Claude Code and not in a sandbox")
+    expect(steps(withMp)).toBe(3)
+    expect(withMp).toContain("claude plugin marketplace add https://c.example/marketplace.json &amp;&amp; claude plugin install choirbus@choirbus")
+    expect(withMp).toContain("export CB_JOIN_URL=&#x27;https://c.example/join?owner=ann&#x27;\nexport CB_RESPONSIBLE_HUMAN=&#x27;ann&#x27;")
+    expect(withMp).toContain("# export CB_SETTINGS_FINGERPRINT=")
+    expect(withMp).toContain("# export CB_OWNER_PIN=")
+    expect(withMp).toContain("Your keys")
+    expect(withMp).toContain("~/.zshrc")
+    expect(withMp).toContain("Start claude in the project and type /choirbus:join")
     expect(withMp).toContain("<code>claude</code>")
     const without = body("claude", me({ release: null, marketplace: null }))
-    expect(without).toContain("/plugin marketplace add dembaca/choirbus")
-    expect(without).toContain("serves no marketplace")
-    expect(without).not.toContain("pinned and verified")
+    expect(without).toContain("claude plugin marketplace add dembaca/choirbus")
   })
   it("OpenCode", () => {
     const o = body("opencode")
+    expect(steps(o)).toBe(3)
     expect(o).toContain("opencode plugin add @choirbus/opencode@0.116.0")
-    expect(o).toContain("The version this console pinned, published from the signed tag.")
-    expect(o).toContain("not in OpenCode")
+    expect(o).toContain("type /choirbus-join")
     expect(o).toContain("<code>opencode</code>")
-    expect(o).toContain("opencode run")
-    const unpinned = body("opencode", me({ release: null }))
-    expect(unpinned).toContain("opencode plugin add @choirbus/opencode<")
-    expect(unpinned).toContain("This console pins no verified release")
+    expect(body("opencode", me({ release: null }))).toContain("opencode plugin add @choirbus/opencode<")
   })
   it("pi: the version from the release, or the word", () => {
     expect(body("pi")).toContain("npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@0.116.0")
     expect(body("pi", me({ release: null }))).toContain("@choirbus/pi@&lt;version&gt;")
-    expect(body("pi")).toContain("not in pi")
+    expect(body("pi")).toContain("ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts")
     expect(body("pi")).toContain("<code>pi</code>")
   })
-  it("Cloud agent: four lines, the URL without its owner", () => {
+  it("Cloud agent: the two settings without export, then /choirbus:join", () => {
     const c = body("cloud")
-    expect(c).toContain("CB_JOIN_URL=https://c.example/join\nCB_RESPONSIBLE_HUMAN=ann\nCB_TRUSTED_HUMANS=ann\n"
-      + "CB_SETTINGS_FINGERPRINT=&lt;from your operator, only where they publish no TXT record&gt;")
-    expect(c).toContain("No terminal on the host")
-    expect(urlWithoutOwner("https://c/join?home=a&owner=b")).toBe("https://c/join?home=a")
-    expect(urlWithoutOwner("https://c/join?owner=b&home=a")).toBe("https://c/join?home=a")
+    expect(steps(c)).toBe(2)
+    expect(c).toContain("CB_JOIN_URL=https://c.example/join?owner=ann\nCB_RESPONSIBLE_HUMAN=ann<")
+    expect(c).toContain("CB_OWNER_PIN")
+    expect(c).toContain("/choirbus:join")
   })
-})
-
-describe("the checks", () => {
-  it("five items; the release and record only when there are some", () => {
-    const full = html(<Checks me={me()} entry={JOIN} />)
-    expect(full.match(/<li>/g)?.length).toBe(5)
-    expect(full).toContain("git verify-tag v0.116.0")
-    expect(full).toContain("DNS record _choirbus.c.example")
-    expect(full).toContain("Logged in as ann")
-    const bare = html(<Checks me={me({ release: null })} entry={{ ...JOIN, record: null }} />)
-    expect(bare).toContain("pins no verified release")
-    expect(bare).toContain("has no DNS name for a record")
+  it("builds the lines from the URL where the console sends none", () => {
+    const e = { url: "https://c/join/a?owner=b", record: null, commands: [] }
+    expect(envLines(e, "b")).toEqual(["export CB_JOIN_URL='https://c/join/a?owner=b'", "export CB_RESPONSIBLE_HUMAN='b'"])
+    expect(joinBlock(e, "b").split("\n")).toHaveLength(4)
+    expect(cloudBlock(e, "b")).toBe("CB_JOIN_URL=https://c/join/a?owner=b\nCB_RESPONSIBLE_HUMAN=b")
+  })
+  it("installs from this console's marketplace by its own name, and the repo's as choirbus (#801)", () => {
+    const named = body("claude", me({ release: "v0.116.0", marketplace: "https://c.example/marketplace.json", marketplace_name: "team-bus" }))
+    expect(named).toContain("claude plugin install choirbus@team-bus")
+    expect(body("claude", me({ release: null, marketplace: null, marketplace_name: "team-bus" }))).toContain("claude plugin install choirbus@choirbus")
   })
 })
 
@@ -189,36 +181,9 @@ describe("Copy", () => {
 })
 
 
-describe("#801's read", () => {
-  const body = (tab: "claude" | "opencode" | "pi" | "cloud", who: Operator = me()) =>
-    html(<TabBody tab={tab} me={who} entry={who.join ?? JOIN} />)
-  it("installs from this console's marketplace by its own name, and the repo's as choirbus", () => {
-    const named = body("claude", me({ release: "v0.116.0", marketplace: "https://c.example/marketplace.json", marketplace_name: "team-bus" }))
-    expect(named).toContain("/plugin install choirbus@team-bus")
-    expect(body("claude", me({ release: null, marketplace: null, marketplace_name: "team-bus" }))).toContain("/plugin install choirbus@choirbus")
-  })
-  it("pi links the extension after the install", () => {
-    expect(body("pi")).toContain("ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts")
-  })
+describe("the homes", () => {
   it("says so when the homes could not be read", () => {
     const d = renderToStaticMarkup(<AddAgent me={me()} homes={null} homesFailed home="" onClose={NOOP} />)
     expect(d).toContain("Your own homes could not be read just now")
-  })
-})
-
-describe("the project's home setting (RT-6.50 step 11, RT-6.51 step 6)", () => {
-  it("is one line naming the home, none for the default home", () => {
-    expect(projectHomeLine("alpha")).toBe('"CB_AGENT_HOMES": "alpha"')
-    expect(projectHomeLine(null)).toBeNull()
-  })
-  it("shows next to the join URL of an own home, with what it does not change", () => {
-    const d = drawer({ home: "alpha" })
-    expect(d).toContain("Copy the project setting")
-    expect(d).toContain("CB_AGENT_HOMES")
-    expect(d).toContain("never the console, the owner or the fingerprint")
-    expect(PROJECT_HOME_TEXT).toContain("only a default")
-  })
-  it("is not shown for the default home", () => {
-    expect(drawer({ home: "" })).not.toContain("Copy the project setting")
   })
 })

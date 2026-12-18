@@ -698,7 +698,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # (`ask_class`, `action`, `object`, `scope`) and that a signed answer approves where keys are pinned.
 # #1200 (0.130.0, RT-6.57): SKILL.md's off-the-bus cause names CB_JOIN_URL, no join file; the OpenCode and
 # pi plugins print `Set CB_JOIN_URL` instead of the host's join line.
-_MODEL_TEXT_SHA256 = "c13c5929cccd0b82030b203a4ff62149544889d49b09c30b788c20204a3cb840"
+# 0.130.0 (ADR-038, #1193): the instructions and SKILL.md name no join file; the human sets CB_JOIN_URL.
+_MODEL_TEXT_SHA256 = "09814a3ae6fa02bd6f791dacccbdb028d3cb0165b8673d6930179dd68f7b23cc"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

@@ -1278,9 +1278,8 @@ class Console:
         return join.make(self.settings.public_url, home, owner)
 
     def _join_commands(self, made: join.Join) -> list[str]:
-        """The commands that run a join URL, from the pinned release where there is one."""
-        pinned = self.pin.tag if self.pin.verified else ""
-        return join.command(made, pinned, self.settings.marketplace_repo)
+        """The environment lines that set a join URL (ADR-038 point 1)."""
+        return join.command(made)
 
     def _join_info(self, username: str) -> dict[str, Any] | None:
         """What "Add agent" needs for this person (ADR-028 point 6): the join URL of the

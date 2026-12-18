@@ -232,7 +232,8 @@ async def test_the_join_page_is_public_plain_and_names_no_fingerprint(secure: Co
     assert b"<script" not in body
     text = body.decode()
     url = "https://console.example/bus/join/payments-dev?owner=alice"
-    assert url in text and "choirbus join &#x27;" + url in text
+    assert "export CB_JOIN_URL=&#x27;" + url + "&#x27;" in text and "choirbus join" not in text
+    assert "export CB_RESPONSIBLE_HUMAN=&#x27;alice&#x27;" in text and "/choirbus:join" in text
     assert "_choirbus.console.example" in text and "fingerprint" in text
     assert "v=cb1" not in text and "fp=" not in text
     # the URL it shows is one the host's parser takes, as made
@@ -259,15 +260,14 @@ async def test_the_join_page_shares_the_served_settings_rate_bound(secure: Conso
     assert statuses == [200, 200, 429]
 
 
-def test_join_urls_are_the_hosts_and_the_pinned_command() -> None:
+def test_join_urls_are_the_hosts_and_the_environment_lines() -> None:
     made = join.make("https://console.example/bus/", "dev", "alice")
     assert made.url == "https://console.example/bus/join/dev?owner=alice"
     assert made.record == "_choirbus.console.example"
-    cmds = join.command(made, "v0.114.0", "dembaca/choirbus")
-    assert cmds[0] == ("uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v0.114.0"
-                       "#subdirectory=mcp' choirbus join '" + made.url + "'")
-    assert cmds[1] == "choirbus join '" + made.url + "'"
-    assert len(join.command(made, "v0.113.0", "dembaca/choirbus")) == 1   # no join there yet
+    assert join.command(made) == ["export CB_JOIN_URL='" + made.url + "'",
+                                  "export CB_RESPONSIBLE_HUMAN='alice'"]     # ADR-038 point 1
+    assert join.command(join.make("https://console.example/bus/")) == [
+        "export CB_JOIN_URL='https://console.example/bus/join'"]          # no owner, no line
     assert join.make("https://10.0.0.1").record == ""                     # an IP: no record
     with pytest.raises(joinfile.Refused):
         join.make("http://127.0.0.1:8747")                                # https only
