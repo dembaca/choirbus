@@ -95,20 +95,26 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 const note = (text: string) => <p className="addagent__note">{text}</p>
 const noV = (release: string | null | undefined) => release ? release.replace(/^v/, "") : null
 
+const at = (v: string | null) => v ? `@${v}` : ""
+
+/** Claude Code installs from this console's marketplace by its name, else the repository's as choirbus. */
+function claudeInstall(me: Operator): string {
+  const mp = me.join?.marketplace
+  const name = mp ? me.join?.marketplace_name || "choirbus" : "choirbus"
+  return `claude plugin marketplace add ${mp || "dembaca/choirbus"} && claude plugin install choirbus@${name}`
+}
+
+/** Step 1's command for a terminal, per harness (the pinned release's version where there is one). */
+const INSTALL: Record<Exclude<TabId, "cloud">, (me: Operator, v: string | null) => string> = {
+  claude: (me) => claudeInstall(me),
+  opencode: (_me, v) => `opencode plugin add @choirbus/opencode${at(v)}`,
+  pi: (_me, v) => `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi${at(v)} && \\\n`
+    + "  ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts",
+}
+
 /** Step 1's command for a terminal, per harness; null for a cloud agent. */
 export function installCommand(tab: TabId, me: Operator): string | null {
-  const v = noV(me.join?.release)
-  if (tab === "claude") {
-    const mp = me.join?.marketplace
-    const name = mp ? me.join?.marketplace_name || "choirbus" : "choirbus"
-    return `claude plugin marketplace add ${mp || "dembaca/choirbus"} && claude plugin install choirbus@${name}`
-  }
-  if (tab === "opencode") return `opencode plugin add @choirbus/opencode${v ? `@${v}` : ""}`
-  if (tab === "pi") {
-    return `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi${v ? `@${v}` : ""} && \\\n`
-      + "  ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts"
-  }
-  return null
+  return tab === "cloud" ? null : INSTALL[tab](me, noV(me.join?.release))
 }
 
 const START: Record<Exclude<TabId, "cloud">, [string, string]> = {
