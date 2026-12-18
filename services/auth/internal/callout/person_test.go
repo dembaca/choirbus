@@ -1060,28 +1060,11 @@ func TestEnrolMemberWritesWhatAnOperatorsLoginWrites(t *testing.T) {
 // operator's login, the enrolment (nothing written), and the name check, which
 // asks the account index nothing for it (a held name would otherwise refuse).
 func TestANonMemberWithTheRealmRoleStaysOut(t *testing.T) {
-	c, _ := personLab(t)
-	js, err := jetstream.New(c.nc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, err := directory.Open(ctx5(t), js, "", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.svc.SetAnchors(directory.Anchors{Store: dir})
-	if err := c.svc.EnrolMember(ctx5(t), token.Identity{Subject: "sub-eve", Owner: "eve"}); err != nil {
-		t.Fatal(err)
-	}
-	withRole := func(m jwt.MapClaims) {
-		m["realm_access"] = map[string]any{"roles": []any{"offline_access"}}
-		m["groups"] = []string{operators} // an operator, but not one of the bus's members
-		m["sub"] = "sub-other"
-	}
-	if _, err := c.operator(c.consoleToken("eve", withRole), newHost()); err == nil {
+	c, dir := withEveEnrolled(t)
+	if _, err := c.operator(c.consoleToken("eve", roleNoGroup), newHost()); err == nil {
 		t.Fatal("a non-member with the realm role logged in")
 	}
-	id, err := c.svc.personHooks().verifier.VerifyRealm(ctx5(t), c.consoleToken("eve", withRole))
+	id, err := c.svc.personHooks().verifier.VerifyRealm(ctx5(t), c.consoleToken("eve", roleNoGroup))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1098,4 +1081,31 @@ func TestANonMemberWithTheRealmRoleStaysOut(t *testing.T) {
 	if err := c.svc.nameOpenTo(ctx5(t), id); !errors.Is(err, ErrNameHeld) {
 		t.Fatalf("nameOpenTo for a member: %v", err)
 	}
+}
+
+// roleNoGroup: another identity under eve's name, with the realm role, an operator
+// but not one of the bus's members.
+func roleNoGroup(m jwt.MapClaims) {
+	m["realm_access"] = map[string]any{"roles": []any{"offline_access"}}
+	m["groups"] = []string{operators}
+	m["sub"] = "sub-other"
+}
+
+// withEveEnrolled: the console's path over a real directory, eve's name held by sub-eve.
+func withEveEnrolled(t *testing.T) (*cl, *directory.Store) {
+	t.Helper()
+	c, _ := personLab(t)
+	js, err := jetstream.New(c.nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := directory.Open(ctx5(t), js, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.svc.SetAnchors(directory.Anchors{Store: dir})
+	if err := c.svc.EnrolMember(ctx5(t), token.Identity{Subject: "sub-eve", Owner: "eve"}); err != nil {
+		t.Fatal(err)
+	}
+	return c, dir
 }
