@@ -556,14 +556,14 @@ class Console:
                           headers: dict[str, str]) -> httpd.Response:
         """`POST /v1/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's signed
         object, published as it came under that person's own NATS credential on
-        `<trust>.<home>.<anchor>`: the person's own key at the hosts of their agents in that home
-        (the first one, another device, a lost one). The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
+        `<trust>.<home>.<anchor>`: the person's follow record for that home (RT-6.54; from 0.130.0 a
+        host reads no other object there, ADR-038). The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
         400), an envelope of at most 8 KiB (413, nothing published), a Keycloak login of at
         most 10 minutes (403 `login_stale`, with the path of a fresh login: the carrier right
         lasts that long), twelve sends a minute per person (429). The anchor is the login's
         own record's, never the body's; the console reads no envelope and answers only
         `{"sent": true}`, with no NATS ack: whether the host takes the object is the host's
-        word (`choirbus-trust`). A publish NATS refuses is 403 `login_stale` once the login's window is
+        word (its `bus_info`). A publish NATS refuses is 403 `login_stale` once the login's window is
         over (the carrier right ended with it: a fresh login settles that), within it 403
         `refused` (no right in that home: a login would not help); no connection or a refusal that
         cannot be told apart 503. A person outside the operators group never sends over a reader: their send

@@ -1,5 +1,5 @@
-import { useState } from "react"
-import type { ConsoleApi, MemberHome, MyAgent, Operator } from "../api/types"
+import { useEffect, useState } from "react"
+import type { ConsoleApi, KeysView, MemberHome, MyAgent, Operator } from "../api/types"
 import { followEnvelope } from "../trust/build"
 import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
 import { Chip } from "./Homes"
@@ -79,13 +79,46 @@ export function followText(s: SavedFollow | undefined, ownerAnchor: string | und
   return `followed until ${new Date(s.until * 1000).toISOString().slice(0, 10)}`
 }
 
-export const FOLLOW_NOTE = "Counts only on hosts where your key is pinned (choirbus-trust init), and each host checks the record itself: "
+export const FOLLOW_NOTE = "Counts only on hosts that hold your keys (the list on \"Your keys\", or CB_OWNER_PIN where it is set), and each host checks the record itself: "
   + "this page shows what you signed in this browser, not what a host holds. A followed crown gives your agents tasks in your name, never an approval. "
   + "A record lasts 90 days: save again to renew it."
 export const REPO_NOTE = "The repo pattern is compared with the whole git remote as host/path (github.com/acme/* for every repo of acme, github.com/acme/app for one); * stands for any run of characters. A filter, not a boundary: an agent can change its git remote. \"Sandboxed only\" and the hosts are what your host's own server states."
 
 /** The button's word: with the switch off, saving signs the record that ends the follow, and says so. */
 export const saveLabel = (c: FollowChoice): string => c.on ? "Save with passkey" : "End the follow with passkey"
+
+/** The passkey a follow is signed with and its relying party id, or why none can sign. */
+export interface FollowSigner { key: string | null; rp: string; why: string | null }
+
+export const NO_PASSKEY = "No passkey of yours is listed, so nothing can be signed here: add one under \"Your keys\" first."
+export const LIST_UNREAD = "Your key list could not be read, and this browser holds no passkey of yours: reload the page to try again."
+
+/** The signer from the login service's key list (RT-6.55), as the Asks page takes it: the key this browser
+ * made before 0.130.0 while it is listed, else the first listed. With the list unread (`view` null) the key
+ * this browser made stands in, at this page's own address. */
+export function followSignerOf(view: Pick<KeysView, "rp_id" | "keys"> | null, stored: string | null, here: string): FollowSigner {
+  if (view === null) return { key: stored, rp: here, why: stored === null ? LIST_UNREAD : null }
+  const listed = view.keys.map((k) => k.credential_id)
+  const key = stored !== null && listed.includes(stored) ? stored : listed[0] ?? null
+  return { key, rp: view.rp_id || here, why: key === null ? NO_PASSKEY : null }
+}
+
+/** Reads the key list now: a key removed on "Your keys" no longer signs a follow. */
+export async function readFollowSigner(api: ConsoleApi, anchor: string, here: string): Promise<FollowSigner> {
+  const stored = loadKey(anchor)?.cred ?? null
+  try { return followSignerOf(await api.keysList(), stored, here) } catch { return followSignerOf(null, stored, here) }
+}
+
+/** The signer of an open follow form, read when it opens; null while the list is read. */
+function useFollowSigner(api: ConsoleApi, anchor: string): FollowSigner | null {
+  const [signer, setSigner] = useState<FollowSigner | null>(null)
+  useEffect(() => {
+    let gone = false
+    void readFollowSigner(api, anchor, location.hostname).then((s) => { if (!gone) setSigner(s) })
+    return () => { gone = true }
+  }, [api, anchor])
+  return signer
+}
 
 /** Builds the record for `choice`, has the passkey sign it, sends it to the home's trust subject and only then
  * keeps what was signed in this browser; a cancelled gesture or a refused send keeps nothing. The person
@@ -112,7 +145,8 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
   const [state, setState] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const set = (patch: Partial<FollowChoice>): void => { setC((was) => ({ ...was, ...patch })) }
-  const signerKey = loadKey(anchor)?.cred ?? null
+  const signer = useFollowSigner(api, anchor)
+  const signerKey = signer?.key ?? null
   const problem = followProblem(c, home.owner_anchor)
   const h = home.name
   const save = async (): Promise<void> => {
@@ -120,8 +154,8 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
     setBusy(true) // one gesture at a time: a second click starts no second passkey request
     setState("Waiting for your passkey…")
     try {
-      onSaved(await signFollow({ api, anchor, signerKey, home, choice: c, now: nowSec(), rp: location.hostname }))
-      setState(c.on ? "Sent. Your hosts with your pinned key follow from their next look; bus_info on a host says whether it counts there."
+      onSaved(await signFollow({ api, anchor, signerKey, home, choice: c, now: nowSec(), rp: signer?.rp ?? location.hostname }))
+      setState(c.on ? "Sent. Your hosts with your keys follow from their next look; bus_info on a host says whether it counts there."
         : "Sent. Your hosts take the crown's tasks as requests again.")
     } catch (e: unknown) { setState(failureText(e)) }
     setBusy(false)
@@ -161,7 +195,7 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
           onClick={() => { void save() }}>{saveLabel(c)}</button>
       </div>
       {problem !== null && <p className="homes-note" role="alert">{problem}</p>}
-      {signerKey === null && <p className="homes-note">No key of yours is known in this browser: pin one under "Your key at a host", or use the browser where you pinned it.</p>}
+      {signer?.why && <p className="homes-note" role="alert">{signer.why}</p>}
       {state && <p className="homes-note" role="status">{state}</p>}
     </div>
   )
