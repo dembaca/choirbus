@@ -433,7 +433,11 @@ class HookAPI:
                       # The harness session this server serves, hashed as the latch's marker
                       # (#469): a shell of another session in the same workspace finds this
                       # file and must refuse it (cb_bus_file, RT-6.17 step 2).
-                      "CB_TIE": session_file.tie()}
+                      "CB_TIE": session_file.tie(),
+                      # The workspace this server serves, keyed as keyed_path keys it: a hook whose
+                      # session ids name no file (after /clear or a resume) names this server as
+                      # the cause by it, never speaks through it (cb_bus_moved_server, RT-6.57).
+                      "CB_WORKSPACE_KEY": session_file.workspace_key()}
             fh.write("".join(f"{k}={v}\n" for name, value in values.items()
                              for k, v in config.both(name, value).items()))
         # `_file` names the path before the file can exist: the exit work

@@ -447,9 +447,10 @@ cb_load_session_file() {
 # The endpoint file of this session's MCP server (RT-6.17 step 2,
 # mcp/.../session_file.py keyed_path and workspace(); the keys must match):
 #   1. CLAUDE_CODE_SESSION_ID set (Claude Code: server, hooks and every command
-#      the agent starts have it): endpoint-sid-<sha1(id)>.env, no fallback — a
-#      workspace-keyed file may belong to another session (RT-6.10).
-#   2. Else the workspace from CLAUDE_PROJECT_DIR, CURSOR_PROJECT_DIR or
+#      the agent starts have it), then a hook input's session id
+#      (CB_HOOK_SESSION_ID): endpoint-sid-<sha1(id)>.env; without one, the
+#      workspace's file of one of these ids (cb_bus_claude_workspace, RT-6.57).
+#   2. Else (no such id) the workspace from CLAUDE_PROJECT_DIR, CURSOR_PROJECT_DIR or
 #      CB_WORKSPACE, the first one set, resolved: endpoint-<sha1(dir)>.env of
 #      exactly that directory, no walk.
 #   3. Else walk up from the real path of $PWD (OpenCode's and Cursor's shells
@@ -464,23 +465,96 @@ cb_load_session_file() {
 # #469) is the workspace or this shell's own OpenCode or pi session
 # (cb_bus_tie_ok): another session in the same checkout is refused, never
 # spoken for. --any-tie skips that check, for cb_bus_explain's reason only.
+# With a Claude Code session id, a hook tries both ids, its environment's and its input's
+# (cb_read_hook_input), and takes a workspace's file only when it serves one of them
+# (CB_TIE claude:<key>; RT-6.10: never a Cursor's, Codex's or an older server's). After /clear
+# or a resume the server may serve a third id, which neither names. Such a server is never
+# taken: nothing tells it from another session's in the same checkout, whose agent this shell
+# would then speak as (RT-6.10). --any-tie finds it (cb_bus_moved_server, by CB_WORKSPACE_KEY),
+# so the reason names a server under another session and its fix (ADR-038 point 8, RT-6.57).
 cb_bus_file() {
-  local prefix=endpoint dir key f sid v any=""
+  local any="" sid key f ties=""
   [[ "${1:-}" == --any-tie ]] && any=1
-  sid="${CLAUDE_CODE_SESSION_ID:-}"
-  sid="${sid//[[:space:]]/}"
   # In every state folder, the newest file where several hold it (cb_state_pick, #356).
-  if [[ -n "$sid" ]]; then
-    key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
-    [[ -n "$key" ]] || return 1
-    f="$(cb_state_pick "${prefix}-sid-${key}.env")" || return 1
-    printf '%s' "$f"
-    return 0
+  for sid in "${CLAUDE_CODE_SESSION_ID:-}" "${CB_HOOK_SESSION_ID:-}"; do
+    sid="${sid//[[:space:]]/}"
+    [[ -n "$sid" ]] || continue
+    key="$(cb_key16 "$sid")"
+    [[ -n "$key" ]] || continue
+    ties+=" claude:${key}"
+    if f="$(cb_state_pick "endpoint-sid-${key}.env")"; then
+      printf '%s' "$f"
+      return 0
+    fi
+  done
+  if [[ -n "$ties" ]]; then
+    cb_bus_claude_workspace "$ties" "$any"
+    return
   fi
+  cb_bus_workspace_file "$any"
+}
+
+# The first 16 hex of sha1 of $1, as keyed_path hashes a session id or a workspace.
+cb_key16() {
+  printf '%s' "$1" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16
+}
+
+# The key of this shell's workspace as session_file.workspace() resolves it: the first of
+# CLAUDE_PROJECT_DIR, CURSOR_PROJECT_DIR and CB_WORKSPACE that is set, else the real $PWD.
+cb_workspace_key() {
+  local v dir
   for v in CLAUDE_PROJECT_DIR CURSOR_PROJECT_DIR CB_WORKSPACE; do
     [[ -n "${!v:-}" ]] || continue
     dir="$(cd "${!v}" 2>/dev/null && pwd -P)" || return 1
-    key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    cb_key16 "$dir"
+    return
+  done
+  dir="$(pwd -P 2>/dev/null)" || return 1
+  cb_key16 "$dir"
+}
+
+# cb_bus_claude_workspace TIES ANY: for a Claude Code shell whose ids name no file (RT-6.57).
+# The workspace's file only when its CB_TIE is one of TIES (" claude:<key> …"). ANY (--any-tie),
+# for cb_bus_explain's reason only: any file there, else a live Claude Code server of this
+# workspace under another id (cb_bus_moved_server).
+cb_bus_claude_workspace() {
+  local ties="$1" any="$2" ws f tie
+  ws="$(cb_workspace_key)" || return 1
+  [[ -n "$ws" ]] || return 1
+  if f="$(cb_state_pick "endpoint-${ws}.env")" && tie="$(cb_kv "$f" CB_TIE)" \
+      && [[ -n "$any" || ( -n "$tie" && " ${ties} " == *" ${tie} "* ) ]]; then
+    printf '%s' "$f"
+    return 0
+  fi
+  [[ -n "$any" ]] && cb_bus_moved_server "$ws"
+}
+
+# cb_bus_moved_server WS: for cb_bus_explain's reason only, the endpoint file of a live Claude
+# Code server (CB_TIE claude:) whose file names the workspace WS (CB_WORKSPACE_KEY): this
+# session's, started under an id the hook no longer has (/clear, a resume), or another
+# session's in the same checkout; the newest found.
+cb_bus_moved_server() {
+  local ws="$1" d f found=""
+  while IFS= read -r d; do
+    for f in "$d"/endpoint-sid-*.env; do
+      [[ -f "$f" && ! -L "$f" && -O "$f" ]] || continue
+      [[ "$(cb_kv "$f" CB_WORKSPACE_KEY)" == "$ws" && "$(cb_kv "$f" CB_TIE)" == claude:* ]] || continue
+      cb_pid_gone "$(cb_kv "$f" CB_BUS_PID)" && continue
+      found="$f"
+    done
+  done < <(cb_state_dirs)
+  [[ -n "$found" ]] || return 1
+  printf '%s' "$found"
+}
+
+# Without a Claude Code session id (RT-6.17 step 2): the workspace named by a variable,
+# exactly, else the walk up from $PWD, each with its tie check unless ANY.
+cb_bus_workspace_file() {
+  local any="$1" prefix=endpoint dir key f v
+  for v in CLAUDE_PROJECT_DIR CURSOR_PROJECT_DIR CB_WORKSPACE; do
+    [[ -n "${!v:-}" ]] || continue
+    dir="$(cd "${!v}" 2>/dev/null && pwd -P)" || return 1
+    key="$(cb_key16 "$dir")"
     [[ -n "$key" ]] || return 1
     f="$(cb_state_pick "${prefix}-${key}.env")" || return 1
     [[ -n "$any" ]] || cb_bus_tie_ok "$f" || return 1
@@ -489,7 +563,7 @@ cb_bus_file() {
   done
   dir="$(pwd -P 2>/dev/null)" || return 1
   while :; do
-    key="$(printf '%s' "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+    key="$(cb_key16 "$dir")"
     if [[ -n "$key" ]] && f="$(cb_state_pick "${prefix}-${key}.env")"; then
       [[ -n "$any" ]] || cb_bus_tie_ok "$f" || return 1
       printf '%s' "$f"
@@ -591,15 +665,19 @@ cb_background_report() {
   return 0
 }
 
-# For hooks: read the hook's JSON input once into CB_HOOK_INPUT and take the
-# session id from it when the environment has none, so the endpoint lookup
-# (cb_bus_file) keys on this session even then.
+# For hooks: read the hook's JSON input once into CB_HOOK_INPUT and keep its
+# session id in CB_HOOK_SESSION_ID, also as CLAUDE_CODE_SESSION_ID when the
+# environment has none, so the endpoint lookup (cb_bus_file) tries both
+# (RT-6.57): after /clear or a resume the two may differ.
 cb_read_hook_input() {
   CB_HOOK_INPUT="$(cat 2>/dev/null || true)"
-  if [[ -z "${CLAUDE_CODE_SESSION_ID:-}" ]] && command -v jq >/dev/null 2>&1; then
+  if command -v jq >/dev/null 2>&1; then
     local sid
-    sid="$(jq -r '.session_id // empty' <<<"$CB_HOOK_INPUT" 2>/dev/null || true)"
-    [[ -n "$sid" ]] && export CLAUDE_CODE_SESSION_ID="$sid"
+    sid="$(jq -r '.session_id // empty | strings' <<<"$CB_HOOK_INPUT" 2>/dev/null || true)"
+    if [[ -n "$sid" ]]; then
+      export CB_HOOK_SESSION_ID="$sid"
+      [[ -n "${CLAUDE_CODE_SESSION_ID:-}" ]] || export CLAUDE_CODE_SESSION_ID="$sid"
+    fi
   fi
   return 0
 }
@@ -718,14 +796,6 @@ cb_passwd_home() {
   [[ "$h" == /* ]] && printf '%s' "$h"
 }
 
-# The join line for the person's own shell, with the version of this plugin (JOIN_LINE in
-# mcp/src/choirbus/config.py; the plugin puts no `choirbus` on the PATH, so it needs uv and git).
-cb_join_line() {
-  local ver
-  ver="$(jq -r '.version // empty' "$(dirname "${BASH_SOURCE[0]}")/../.claude-plugin/plugin.json" 2>/dev/null)"
-  printf "uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v%s#subdirectory=mcp' choirbus join '<join URL from the console>'" "${ver:-<version>}"
-}
-
 # What the join file says, read directly (RT-6.34 step 10: no server answers): `choirbus join` writes
 # ~/.config/choirbus/join.json, form 1. Data only, never run: the file must be this user's plain file
 # that nobody else may write, at most 4096 bytes; the console, the home and the owner are cut to one
@@ -734,60 +804,12 @@ cb_join_line() {
 # The shell checks "not a link" and then jq opens the path (the server opens it with O_NOFOLLOW): harmless
 # for a display, only the user could swap it. Never writes it, never takes a URL from the prompt.
 cb_join_file_lines() {
-  local h dir f line console home owner
-  line="$(cb_join_line)"
-  h="$(cb_passwd_home)" || h=""
-  if [[ -z "$h" ]]; then
-    echo "Join: not known here, the user database names no home for this user."
-    echo "Join with, in your own shell on this host: ${line}"
-    return 0
+  # Since 0.130.0 the join is CB_JOIN_URL alone; the join file is no longer read (ADR-038, RT-6.57).
+  if [[ -n "${CB_JOIN_URL:-}" ]]; then
+    echo "Join: from CB_JOIN_URL (the server reads it at its start; its value is not shown here)."
+  else
+    echo "Join: none. Set CB_JOIN_URL, the URL from the console's \"Add agent\", in this project's environment."
   fi
-  dir="$h/.config/choirbus"
-  f="$dir/join.json"
-  if [[ -L "$f" ]]; then
-    echo "Join: the join file is a link, which the server refuses."
-    echo "Join with, in your own shell on this host: ${line}"
-    return 0
-  fi
-  if [[ ! -e "$f" ]]; then
-    if [[ ! -d "$dir" && -n "${CORRAL_SANDBOX:-}" ]]; then
-      echo "Join: not known: under corral this folder is not visible without the read-only grant of ~/.config/choirbus (providers.paths.ro)."
-    elif [[ -n "${CB_JOIN_URL:-}" ]]; then
-      echo "Join: from CB_JOIN_URL (the server reads it at its start; its value is not shown here)."
-      return 0
-    else
-      echo "Join: none yet. Get a join URL from the console's \"Add agent\"."
-    fi
-    echo "Join with, in your own shell on this host: ${line}"
-    return 0
-  fi
-  # the folder may be a link (dotfile managers), as _check_dir allows: find -H and -O look at its target
-  if [[ ! -f "$f" || ! -O "$f" || ! -O "$dir" ]] || [[ -n "$(find -H "$f" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
-      || [[ -n "$(find -H "$dir" -maxdepth 0 \( -perm -020 -o -perm -002 \) 2>/dev/null)" ]] \
-      || (( $(wc -c <"$f" 2>/dev/null || echo 99999) > 4096 )); then
-    echo "Join: the join file is not this user's plain file, or others may write it, or it is over 4096 bytes: the server refuses it."
-    echo "Join with, in your own shell on this host: ${line}"
-    return 0
-  fi
-  local rec
-  rec="$(jq -r '
-    def clean: strings | gsub("[\\p{Cc}\\p{Cf}]"; "") | .[0:300];
-    # parse_url: https, a host of ASCII labels or an IP literal and an optional port, path segments
-    # before /join, a home of the channel form, at most ?owner=<a login> as the query; the host is lower-cased
-    select(.form == 1 and (.url | type) == "string" and (.owner | type) == "string"
-           and (.owner | test("^[A-Za-z0-9][A-Za-z0-9._@-]{0,254}$")))
-    | (.url | capture("^https://(?<host>[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\\[[0-9A-Fa-f:.]+\\])(?<port>:[0-9]+)?(?<prefix>(?:/(?![.]{1,2}(?:/|$))[A-Za-z0-9._~-]+)*)/join(?:/(?<home>[a-z0-9][a-z0-9_-]{0,63}))?(?:\\?owner=(?<hint>[A-Za-z0-9][A-Za-z0-9._@-]{0,254}))?$")) as $u
-    | ("https://" + ($u.host | ascii_downcase) + ($u.port // "") + $u.prefix | clean), (($u.home // "") | clean), (.owner | clean)' "$f" 2>/dev/null)" || rec=""
-  if [[ -z "$rec" ]]; then
-    echo "Join: the join file is not of its form: the server refuses it."
-    echo "Join with, in your own shell on this host: ${line}"
-    return 0
-  fi
-  { IFS= read -r console; IFS= read -r home; IFS= read -r owner; } <<<"$rec"
-  echo "Join: from the join file (${f})"
-  [[ -n "$console" ]] && echo "Console: ${console}"
-  [[ -n "$home" ]] && echo "Home: ${home}"
-  [[ -n "$owner" ]] && echo "Owner: ${owner}"
 }
 
 # A keyless corral session (RT-6.18): the MCP server runs on the host, the

@@ -19,14 +19,20 @@ nothing here runs.
 
 The cache (``served_answer``) and the confirmed set (``served_confirmed``) lie
 in the login's file store (``keystore.store_directory``), under corral in the
-sandbox's home. The cache is read only when the console does not answer, only
-for the same address, and checked against the given fingerprint like a fresh
-answer. Under corral it keeps only what ``_cacheable`` names.
+sandbox's home, one pair per console (``entries``; ADR-038 point 5, RT-6.57): a host
+that serves several installations keeps each console's offline fallback, and the
+changes since the last confirmed set are said against its own console only; the single
+pair of the releases before 0.130.0 is still written beside it, for an older server on the
+same host, and copied to a console's own pair at its first start. The
+cache is read only when the console does not answer, only for the same address, and
+checked against the given fingerprint like a fresh answer. Under corral it keeps only
+what ``_cacheable`` names.
 """
 from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import logging
 import os
@@ -60,8 +66,8 @@ HOW = ("ask your operator for the TXT record at _choirbus.<the console's host>, 
        "(two, comma-separated, during a rotation) and restart; never the computed value. An "
        "agent proposes no such change: it tells its human")
 # CB_SETTINGS_URL's notice at every start, its last release (ADR-028 point 1)
-OLD_URL_NOTE = (f"{URL_ENV} is still read and a later release removes it: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) "
-                "in your own shell, or set CB_JOIN_URL (ADR-028)")
+OLD_URL_NOTE = (f"{URL_ENV} is still read and a later release removes it: set CB_JOIN_URL in this "
+                "project's environment instead (ADR-028)")
 # the start notice under tls-only, at every start (ADR-028 point 2)
 TLS_ONLY_NOTE = ("the settings from {console} are not checked against a fingerprint, by the "
                  "operator's choice (tls-only, from {where}); tls-only is never set on a post's word")
@@ -173,10 +179,36 @@ def _restrict(answer: served.Answer, names: tuple[str, ...]) -> served.Answer:
                          answer.pin_tag, answer.pin_commit, answer.pin_status)
 
 
+def entries(console: str) -> tuple[str, str]:
+    """The cache's and the confirmed set's entries of one console (ADR-038 point 5, RT-6.57):
+    the sha256 of its address, 16 hex spelled as the letters a to p, as keystore.refresh_entry
+    spells its hash (entry names are letters and _ only, on every store)."""
+    digest = hashlib.sha256(console.encode("utf-8")).hexdigest()[:16]
+    key = "".join(chr(ord("a") + int(c, 16)) for c in digest)
+    return f"{ANSWER_ENTRY}_{key}", f"{CONFIRMED_ENTRY}_{key}"
+
+
+def _migrate(store: keystore.HostFile, console: str) -> None:
+    """An entry of the single place before 0.130.0 is copied to its console's own entry at
+    the first start whose console it names, where that one has none yet (RT-6.57); one that
+    names no console belongs to none. The single entry stays: an older server on the same
+    host still reads it. A failure is logged: the start goes on without the copy."""
+    for old, new in zip((ANSWER_ENTRY, CONFIRMED_ENTRY), entries(console), strict=True):
+        try:
+            raw = store.load(old)
+            if raw is None or json.loads(raw).get("console") != console:
+                continue
+            if store.load(new) is None:
+                store.save(new, raw)
+        except (OSError, ValueError, AttributeError, keystore.KeyStoreError) as exc:
+            log.warning("the store's %s was not copied to its console's entry: %s", old, exc)
+
+
 def _from_cache(url: str, store: keystore.HostFile, corral: bool, why: str) -> _Got:
-    """The cached answer when the console did not answer: only for the same address."""
+    """The cached answer when the console did not answer: only its own console's (RT-6.57)."""
     names = _cacheable(corral)
-    entry = _load_json(store, ANSWER_ENTRY) if names else None
+    name = entries(url)[0]
+    entry = _load_json(store, name) if names else None
     if entry is None or entry.get("console") != url:
         raise served.Refused(f"the console at {served.shown(url)} did not answer ({why}) and "
                              "no cache holds its settings")
@@ -184,7 +216,7 @@ def _from_cache(url: str, store: keystore.HostFile, corral: bool, why: str) -> _
         body = base64.b64decode(str(entry.get("answer", "")), validate=True)
         at = int(entry.get("at", 0))
     except (binascii.Error, ValueError):
-        raise served.Refused(f"the store's {ANSWER_ENTRY} is not readable: remove it") from None
+        raise served.Refused(f"the store's {name} is not readable: remove it") from None
     answer = _restrict(_read(body, "the cached answer"), names)
     return _Got(answer, "cache", body, at, why)
 
@@ -311,15 +343,19 @@ def _save(store: keystore.HostFile, state: State, got: _Got, others: dict[str, s
     never reads one); a failure is logged, the values were confirmed all the same."""
     values = got.answer.settings
     names = _cacheable(corral) if state.fingerprint_source != "tls-only" else ()
+    answer_entry, confirmed_entry = entries(state.console)
     try:
         if got.source == "console" and names:
             body = got.body if set(values) <= set(names) else _reduced(got.answer, names)
-            store.save(ANSWER_ENTRY, json.dumps({
-                "console": state.console, "at": int(time.time()),
-                "answer": base64.b64encode(body).decode("ascii")}))
-        store.save(CONFIRMED_ENTRY, json.dumps({
+            cached = json.dumps({"console": state.console, "at": int(time.time()),
+                                 "answer": base64.b64encode(body).decode("ascii")})
+            for name in (answer_entry, ANSWER_ENTRY):  # the single one for a server before 0.130.0
+                store.save(name, cached)
+        confirmed = json.dumps({
             "console": state.console, "fingerprint": state.computed,
-            "settings": {n: values.get(n, "") for n in served.FINGERPRINTED}, "others": others}))
+            "settings": {n: values.get(n, "") for n in served.FINGERPRINTED}, "others": others})
+        for name in (confirmed_entry, CONFIRMED_ENTRY):
+            store.save(name, confirmed)
     except (OSError, keystore.KeyStoreError) as exc:
         log.warning("the served settings were not kept for the next start: %s", exc)
 
@@ -340,7 +376,7 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     values = got.answer.settings
     state.computed = served.fingerprint(values)
     state.pin = _pin(got.answer, env)
-    confirmed = _load_json(store, CONFIRMED_ENTRY) or {}
+    confirmed = _load_json(store, entries(state.console)[1]) or {}  # its own console's only (RT-6.57)
     state.moved = _moved(values, confirmed)
     state.differs = _overrides(values, env)
     if state.fingerprint_source != "tls-only" and state.computed not in state.given:
@@ -354,32 +390,17 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     _save(store, state, got, others, corral)
 
 
-def _hand_text(env_text: str, recorded: str) -> str:
-    """The fingerprint set by hand: CB_SETTINGS_FINGERPRINT or the one `choirbus join
-    --fingerprint` recorded in the join file (ADR-028 point 2). Both set and different
-    refuses; each is read in CB_SETTINGS_FINGERPRINT's form."""
-    if not recorded.strip():
-        if hand_tls_only(env_text) and (why := joinfile.fingerprint_required()):
-            # the environment can come from a file an agent writes (a project's
-            # .claude/settings.json): on a host joined with a fingerprint required only the
-            # terminal turns the comparison off (the build's cross-review, RT-6.51)
-            # the instruction before {why}, a path: the person's terminal cuts the line at 300
-            raise served.Refused(f"{FINGERPRINT_ENV}={TLS_ONLY} is refused here. If your operator "
-                                 "chose TLS only, add `--fingerprint tls-only` to the join line "
-                                 "`/choirbus:join` shows (`/choirbus-join` in OpenCode and pi), at "
-                                 f"your terminal. Why: {why}, and the environment may come from a "
-                                 "file an agent writes")
-        return env_text
-    try:
-        mine = TLS_ONLY if hand_tls_only(recorded) else ",".join(given_fingerprints(recorded))
-    except served.Refused as exc:
-        raise served.Refused(f"the join file's fingerprint: {exc}") from None
-    if env_text.strip():
-        theirs = TLS_ONLY if hand_tls_only(env_text) else ",".join(given_fingerprints(env_text))
-        if set(theirs.split(",")) != set(mine.split(",")):
-            raise served.Refused(f"{FINGERPRINT_ENV} and the fingerprint the join file records "
-                                 "differ: remove one of them")
-    return mine
+def _hand_text(env_text: str) -> str:
+    """The fingerprint set by hand (CB_SETTINGS_FINGERPRINT). A tls-only there is refused where
+    the mark "fingerprint required" lies: the environment can come from a file an agent writes
+    (a project's .claude/settings.json; the build's cross-review, RT-6.51)."""
+    if hand_tls_only(env_text) and (why := joinfile.fingerprint_required()):
+        # the instruction before {why}, a path: the person's terminal cuts the line at 300
+        raise served.Refused(f"{FINGERPRINT_ENV}={TLS_ONLY} is refused here. Only if your operator "
+                             "told you by another way than the console or the bus that they chose "
+                             f"TLS only, your human removes the mark. Why: {why}, and the "
+                             "environment may come from a file an agent writes")
+    return env_text
 
 
 def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | None) -> str:
@@ -387,7 +408,7 @@ def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | 
     record. Sets state.given, fingerprint_source, tls_from, dns and the notices; returns why
     no source gave one ('' when one did). Refused: a hand-set value or a record of the wrong
     form, or a tls-only from DNS where a fingerprint is required (joinfile's mark)."""
-    text = _hand_text(config.env(FINGERPRINT_ENV, environ=env), hostjoin.state().fingerprint)
+    text = _hand_text(config.env(FINGERPRINT_ENV, environ=env))
     state.given = given_fingerprints(text)
     if state.given or hand_tls_only(text):
         state.fingerprint_source = "hand" if state.given else "tls-only"
@@ -503,6 +524,7 @@ def _follow(state: State, env: MutableMapping[str, str], store: keystore.HostFil
         why_none = _fingerprint(state, env, resolve)
         store = store if store is not None else keystore.HostFile(keystore.store_directory(env))
         corral = keystore.under_corral(env)
+        _migrate(store, url)
         got = _obtain(url, env, store, corral, transport, cache=_cache_read(state, corral))
         state.source, state.cached_at, state.unanswered = got.source, got.at, got.unanswered
         _compare(state, got, store, env, corral, why_none)
@@ -558,8 +580,6 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     global _state
     env = os.environ if environ is None else environ
     _state = _start(env, store, transport, resolve)
-    if not _state.reason and (why := hostjoin.issuer_differs(env)):
-        _state.reason = why  # the join's owner is bound to its login's issuer (RT-6.51 step 5)
     # with a join, the session's homes (home and guests, from any source) run over NATS too, once the
     # served CB_NATS_HOMES is in; the list is a pre-filter, the login grants members only (RT-6.51 step 6)
     hostjoin.nats_home(env)
@@ -621,11 +641,10 @@ def note() -> str:
 def notices() -> list[str]:
     """The start's notices for the session start's line (hookapi.start_notes): tls-only at
     every start, a hand-set fingerprint beside a record (ADR-028 point 2); the join's
-    (RT-6.51): its own notices, a join file that cannot be read, and, on a host that
+    (RT-6.51): its own notices (a join file no longer read, RT-6.57), and, on a host that
     follows no console, that no join URL is set. Never a value an agent should copy."""
     joined = hostjoin.state()
-    lines = [*joined.notices, *([joined.unreadable] if joined.unreadable else []),
-             *_state.notices]
+    lines = [*joined.notices, *_state.notices]
     if joined.source == "none" and _state.source == "hand" and not joined.reason:
         lines.append(f"no join URL is set: {hostjoin.WHERE}")
     return lines  # the hook puts "Bus settings: " in front (hooks/session-start-link.sh)

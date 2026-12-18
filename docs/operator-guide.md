@@ -381,6 +381,10 @@ your services sign.
    `CB_AGENT_HOMES` per project when it is not the default, and where your certificates come
    from a private CA, `CB_NATS_CA_FILE` and `SSL_CERT_FILE` (a bundle of the system's CAs plus
    yours, never yours alone: uv reads it too, and fails at PyPI with only the private CA).
+6. **A host with several installations** (a lab, a test stage, production): each project sets
+   its own `CB_JOIN_URL` in its environment (and, to have it checked, `CB_SETTINGS_FINGERPRINT`
+   and `CB_OWNER_PIN`); since 0.130.0 the host's `join.json` is no longer read, and each console
+   keeps its own settings cache ([RT-6.57](arc42/06-runtime-view.md#657-one-host-several-consoles)).
 
 **Check:** the person's session's `bus_info` says `on_bus: true`,
 `settings.fingerprint_source` says where the fingerprint came from (`dns` for your record),

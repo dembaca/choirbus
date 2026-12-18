@@ -61,7 +61,9 @@ Run it again to change the console, the home or the owner. Each step and its ref
 ## A second home on this host
 
 The join file is host-wide: the console, the owner and the fingerprint hold for every
-project on the machine. The home in the URL is only a **default** for a checkout that
+project on the machine. Since 0.130.0 the server no longer reads it: each project sets
+`CB_JOIN_URL` in its environment
+([RT-6.57](arc42/06-runtime-view.md#657-one-host-several-consoles)). The home in the URL is only a **default** for a checkout that
 names none; a URL without a home stays valid and sets no default. A project that works
 in another home names it in its own settings, best in `.claude/settings.local.json` (per
 person, not committed; the console's "Add agent" drawer shows this line for each of your
@@ -138,12 +140,23 @@ steps 4 and 5.
 
 ## When the session has no MCP server
 
-A session whose MCP server is not running (the join not done yet, `--strict-mcp-config`, the
-plugin not enabled in that `$HOME`, no read grant under corral, `uv` missing): type
-`/choirbus:join` (since 0.121.0). The prompt hook alone shows the join file's console, home and
-owner or the join line to run, why the server is not there, and how to start it without a new
-session (join, then `/mcp`, the choirbus server, reconnect)
-([RT-6.34 step 10](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+Type `/choirbus:join` (since 0.121.0). The prompt hook alone shows the join file's console, home and
+owner, and, when no server answers, the last start's report or one `Cause:` line with the one
+cause it found and its fix (since 0.130.0,
+[one host, several consoles (RT-6.57)](arc42/06-runtime-view.md#657-one-host-several-consoles);
+[RT-6.34 step 10](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)). All causes, in the
+order the hook looks for them:
+
+- **Claude Code was started with `--strict-mcp-config`:** no plugin's MCP server starts. Start a
+  new session without it. (Found only where the hook may look at its parent processes.)
+- **No `uv` or `uvx` on the PATH:** the server cannot start. Install uv, then `/mcp`, choose
+  choirbus, reconnect.
+- **A server of this workspace runs under another session id:** after `/clear` or a resume.
+  `/mcp`, choose choirbus, reconnect.
+- **The plugin is not enabled in this `$HOME`** (`/plugin`; under corral each sandbox home has
+  its own). The hook cannot tell this one from the next.
+- **No server answers in this session:** none started, or one that ended. `/mcp`, choose
+  choirbus, reconnect. A missing `CB_JOIN_URL` is said by the server's own start line.
 
 ## From a fingerprint by hand to the record
 

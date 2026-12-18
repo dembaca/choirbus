@@ -2,12 +2,13 @@
 and 4; RT-6.51).
 
 Once per start, in ``entry.main`` before the console's settings (``hostsettings``): the join
-URL from the join file (``joinfile``, the person's command at the host's terminal), else from
-``CB_JOIN_URL`` in the environment the server was started with; no tool, hook route or post
-sets it. From it:
+URL from ``CB_JOIN_URL`` in the environment the server was started with; no tool, hook route or
+post sets it. Since 0.130.0 the host's join file (``~/.config/choirbus/join.json``) is no longer
+read: one host serves several installations, each project names its own console (ADR-038 point 1,
+RT-6.57); a join file that is there earns one start notice. From the URL:
 
 - the console's address, everything before ``/join``: ``hostsettings`` fetches its settings
-  and compares the fingerprint (set by hand, the file's, or the TXT record);
+  and compares the fingerprint (``CB_SETTINGS_FINGERPRINT`` or the TXT record);
 - the home, where none is set by hand: ``CB_AGENT_HOMES``, ahead of the default
   home the console serves; once the console's settings are applied, that home also runs over
   NATS (``nats_home``): with a join, the session's homes (home and guests from
@@ -15,15 +16,14 @@ sets it. From it:
   ``CB_NATS_HOMES``, which the console serves as a fixed list that a home made on the Homes
   page is not in (#318's walk, #814). The list is a pre-filter: the login service grants a
   home only to the directory's members (RT-6.39);
-- from the file, the expected owner: the responsible human (``CB_RESPONSIBLE_HUMAN``) and
-  always a trusted human (``CB_TRUSTED_HUMANS``, which a hand-set list adds to, never
+- the expected owner, from its ``?owner=``: the responsible human (``CB_RESPONSIBLE_HUMAN``)
+  and always a trusted human (``CB_TRUSTED_HUMANS``, which a hand-set list adds to, never
   replaces). A hand-set responsible human or owner (``CB_OWNER``) that differs keeps the
   session off the bus. The login's check against the responsible human (RT-6.34 step 5)
-  stays as it is, so a login approved by anyone else is refused and revoked.
-
-On the environment path there is no recorded owner: ``CB_JOIN_URL`` needs the responsible
-human set by hand beside it (``CB_RESPONSIBLE_HUMAN``, or today's fallback through the trusted
-humans and ``CB_OWNER``, RT-6.8 step 1), and its ``?owner=`` decides nothing.
+  stays as it is, so a login approved by anyone else is refused and revoked. Without
+  ``?owner=``, ``CB_JOIN_URL`` needs the responsible human set by hand beside it
+  (``CB_RESPONSIBLE_HUMAN``, or today's fallback through the trusted humans and ``CB_OWNER``,
+  RT-6.8 step 1).
 """
 from __future__ import annotations
 
@@ -43,25 +43,22 @@ NATS_HOMES = "CB_NATS_HOMES"
 NATS_URL = "CB_NATS_URL"
 # a channel's name as the bus takes it (natsbus.CHANNEL_RE, Go checkToken), lower case
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-# where the person gets a join URL, in every line that says none is set
-# (the plugin puts no `choirbus` on the PATH, so the line needs uv and git: config.JOIN_LINE)
-WHERE = ("your human gets a join URL from the console's \"Add agent\" (its Homes or Agents page) and runs, "
-         f"in their own shell on this host, with uv and git installed: {config.JOIN_LINE} '<url>'; "
-         "an agent never sets it (ADR-028)")
+# where the person sets a join URL, in every line that says none is set
+WHERE = ("your human sets CB_JOIN_URL, the join URL from the console's \"Add agent\" (its Homes or Agents "
+         "page), in this project's environment, and, to have it checked, CB_SETTINGS_FINGERPRINT and "
+         "CB_OWNER_PIN beside it; an agent never sets it (ADR-028, RT-6.57)")
+# the start's notice where a join file is there (ADR-038 point 1)
+FILE_NOTE = "join.json is no longer read (0.130.0): set CB_JOIN_URL in this project"
 
 
 @dataclass
 class State:
     """This start's join: where the URL came from and why the gate is closed."""
 
-    source: str = "none"                   # file, env, none
+    source: str = "none"                   # env, none
     url: joinfile.JoinURL | None = None
-    owner: str = ""                        # the recorded expected owner (the file only)
-    fingerprint: str = ""                  # a fingerprint the command recorded (the file only)
-    issuer: str = ""                       # the join's login issuer (the file only; '' before 0.116.0)
-    owner_from: str = ""                   # login, typed (the file), url (?owner=), preset (set by hand)
-    file: str = ""                         # the join file's path
-    unreadable: str = ""                   # why the file's place could not be looked at
+    owner: str = ""                        # the URL's ?owner=, the expected owner
+    owner_from: str = ""                   # url (?owner=), preset (set by hand)
     home_applied: bool = False             # the URL's home became CB_AGENT_HOMES
     nats_home: bool = False                # nats_home added any of the session's homes to CB_NATS_HOMES
     notices: tuple[str, ...] = ()
@@ -90,19 +87,16 @@ def _presets(env: Mapping[str, str]) -> tuple[str, str]:
             next(iter(_names(config.env(OWNER, environ=env))), ""))
 
 
-def _apply_owner(owner: str, env: MutableMapping[str, str], what: str = "the join file's owner") -> None:
-    """The recorded owner (or the URL's ?owner=, `what`) as the responsible human and a trusted
-    human; Refused when a hand-set responsible human or owner differs (both names in the
-    reason)."""
+def _apply_owner(owner: str, env: MutableMapping[str, str], what: str) -> None:
+    """The URL's ?owner= (`what`) as the responsible human and a trusted human; Refused when a
+    hand-set responsible human or owner differs (both names in the reason)."""
     hand, hand_owner = _presets(env)
     if hand and not _same(hand, owner):
         raise served.Refused(f"{what} is {owner}, but {RESPONSIBLE} is set by hand to "
-                             f"{hand}: remove {RESPONSIBLE} or run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) again with the "
-                             "right owner")
+                             f"{hand}: remove {RESPONSIBLE} or set {joinfile.ENV} with the right owner")
     if hand_owner and not _same(hand_owner, owner):
         raise served.Refused(f"{what} is {owner}, but {OWNER} is set by hand to "
-                             f"{hand_owner}: remove {OWNER} or run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) again with the "
-                             "right owner")
+                             f"{hand_owner}: remove {OWNER} or set {joinfile.ENV} with the right owner")
     config.put(RESPONSIBLE, owner, env)
     # read as owners._trusted_names reads it: CB_TRUSTED_HUMANS, else CB_OWNER's list
     trusted = _names(config.env(TRUSTED, environ=env) or config.env(OWNER, environ=env))
@@ -118,36 +112,15 @@ def _hand_responsible(env: Mapping[str, str]) -> str:
     return hand or (trusted[0] if trusted else "")
 
 
-def _from_file(state: State, env: MutableMapping[str, str]) -> bool:
-    """The join file, when there is one; False without. Refused for a bad file."""
+def _file_there(state: State) -> None:
+    """A join file is no longer read (ADR-038 point 1, RT-6.57): one that is there earns a notice.
+    Under corral an ungranted path may look absent: then nothing is said."""
     try:
-        state.file = str(joinfile.file_path())
-        recorded = joinfile.read()
-    except joinfile.Unreadable as exc:
-        state.unreadable = (f"the join file {state.file} cannot be read ({exc}); under corral, "
-                            "grant ~/.config/choirbus read-only (providers.paths.ro)")
-        return False
-    except OSError as exc:  # no home for this user
-        state.unreadable = f"the join file's place is not known ({exc.strerror or exc})"
-        return False
-    if recorded is None:
-        return False
-    if sandboxed(env) and (os.access(recorded.path.parent, os.W_OK) or os.access(recorded.path, os.W_OK)):
-        # corral answers access() by its grants: one that lets this sandbox write the join
-        # directory lets an agent here change the console and the owner (the cross-review of #734)
-        raise served.Refused(f"the join directory {recorded.path.parent} is writable from this sandbox, "
-                             "so an agent here could change the join: grant ~/.config/choirbus "
-                             "read-only (providers.paths.ro), never rw, and no rw grant of ~/.config "
-                             "or ~")
-    state.source, state.url = "file", recorded.url
-    state.owner, state.fingerprint = recorded.owner, recorded.fingerprint
-    state.issuer = recorded.issuer
-    state.owner_from = "login" if recorded.issuer else "typed"
-    raw = config.env(joinfile.ENV, environ=env).strip()
-    if raw and raw != recorded.url.url:
-        state.notices += (f"{joinfile.ENV} differs from the join file {state.file}: the file wins",)
-    _apply_owner(recorded.owner, env)
-    return True
+        there = os.path.lexists(joinfile.file_path())
+    except OSError:  # no home in the user database
+        return
+    if there:
+        state.notices += (FILE_NOTE,)
 
 
 def _from_env(state: State, env: MutableMapping[str, str]) -> None:
@@ -170,17 +143,16 @@ def _from_env(state: State, env: MutableMapping[str, str]) -> None:
         return
     if not _hand_responsible(env):
         raise served.Refused(f"{joinfile.ENV} is set without an owner: use the join URL from the "
-                             f"console's Homes page, which names you (?owner=), set {RESPONSIBLE} "
-                             "beside it in your own shell profile, or run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi), "
-                             "which logs you in")
+                             f"console's Homes page, which names you (?owner=), or set {RESPONSIBLE} "
+                             "beside it in this project's environment")
     state.owner_from = "preset"
 
 
 def _start(env: MutableMapping[str, str]) -> State:
     state = State()
     try:
-        if not _from_file(state, env):
-            _from_env(state, env)
+        _file_there(state)
+        _from_env(state, env)
         if state.url is not None and state.url.home and not config.env(HOME, environ=env):
             config.put(HOME, state.url.home, env)
             state.home_applied = True
@@ -315,43 +287,22 @@ def client_named(name: str, environ: Mapping[str, str] | None = None, *, final: 
     return s.reason
 
 
-def issuer_differs(environ: Mapping[str, str] | None = None) -> str:
-    """Why this session stays off: the join file's owner logged in at another issuer than the
-    one this session's login uses, once the console's settings are in (ADR-028's amendment of
-    2026-12-11, RT-6.51 step 5); '' when they agree, when the file names none (written before
-    0.116.0, the owner typed) or when no login is configured (nothing logs in, so nothing is
-    checked against the owner)."""
-    recorded = _state.issuer
-    issuer = config.env("CB_LOGIN_ISSUER", environ=environ).strip().rstrip("/")
-    if not recorded or not issuer or issuer == recorded:
-        return ""
-    return (f"the join file's owner {_state.owner} logged in at {served.shown(recorded)}, but this "
-            f"session's login issuer is {served.shown(issuer)}: run the join line `/choirbus:join` shows (`/choirbus-join` in OpenCode and pi) "
-            "again in your own shell (ADR-028)")
-
-
 def sandboxed(environ: Mapping[str, str] | None = None) -> bool:
     return bool((os.environ if environ is None else environ).get("CORRAL_SANDBOX", "").strip())
 
 
 def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     """bus_info's `settings.join` (RT-6.51): where the join URL came from, the console, the
-    home and the recorded owner; without one, where to get one; without a sandbox, that the
-    agent could run the command itself."""
+    home and the expected owner; without one, where to set one; without a sandbox, that the
+    agent could change the environment itself."""
     s = _state
     out: dict[str, Any] = {"source": s.source, "line": f"{config.JOIN_LINE} '<url>'"}
     if s.url is not None:
         out |= {"url": served.shown(s.url.url), "console": served.shown(s.url.console),
                 "home": s.url.home or None,
                 "home_used": s.home_applied, "home_added_to_nats": s.nats_home}
-    if s.source == "file":
-        out |= {"owner": s.owner, "owner_from": "login" if s.issuer else "typed", "file": s.file,
-                "fingerprint": "tls-only" if s.fingerprint.lower() == "tls-only"
-                else ("recorded" if s.fingerprint else None)}
-    elif s.source == "env":
+    if s.source == "env":
         out |= {"owner": s.owner or None, "owner_from": s.owner_from or None}
-    if s.unreadable:
-        out["unreadable"] = s.unreadable
     if s.reason:
         out["reason"] = s.reason
     if s.notices:
@@ -359,7 +310,7 @@ def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     if s.source == "none":
         out["note"] = f"no join URL is set: {WHERE}"
     if not sandboxed(environ):
-        out["sandbox"] = ("none: the agent runs as the person and could run choirbus join or write "
-                          "the join file itself; only the harness's permission prompt stands in "
+        out["sandbox"] = ("none: the agent runs as the person and could change this project's "
+                          "environment itself; only the harness's permission prompt stands in "
                           "between (ADR-028 point 4)")
     return out

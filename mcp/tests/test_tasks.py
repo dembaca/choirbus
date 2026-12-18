@@ -696,7 +696,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # person to the console's "Your keys" page instead of `choirbus-trust init`.
 # 0.125.0 (RT-6.11, RT-6.56, ADR-021, #1108): ask_human's docstring and SKILL.md name the ask's class
 # (`ask_class`, `action`, `object`, `scope`) and that a signed answer approves where keys are pinned.
-_MODEL_TEXT_SHA256 = "bf5d15f40afecddf8d2212425c2dd135c3d1db7a3fa08ac3d67d44f56e98a5d7"
+# #1200 (0.130.0, RT-6.57): SKILL.md's off-the-bus cause names CB_JOIN_URL, no join file; the OpenCode and
+# pi plugins print `Set CB_JOIN_URL` instead of the host's join line.
+_MODEL_TEXT_SHA256 = "c13c5929cccd0b82030b203a4ff62149544889d49b09c30b788c20204a3cb840"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
