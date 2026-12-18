@@ -46,7 +46,7 @@ code does today and point here where a decision will change them.
 | ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 | #927 |
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
-| ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, existing files still read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Proposed 2026-12-18; not built | #1190, #1193 |
+| ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Proposed 2026-12-18; not built | #1190, #1193 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -3808,7 +3808,7 @@ room should end it too is not decided ([#1134](https://github.com/dembaca/choirb
 
 ## ADR-024: Trusted people by invitation, pinned at the agent's host
 
-**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (proposed 2026-12-18): no `choirbus-trust` in the docs; an existing pin is read as before.
+**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (proposed 2026-12-18): no `choirbus-trust`, `trust.json` no longer read; the pin is `CB_OWNER_PIN`.
 
 A design of the goal *no-remote-control* (ADR-020, its consequences). It refines
 the signed objects of ADR-022 point 6, uses ADR-021's `trust` action, and takes
@@ -7869,7 +7869,9 @@ n1:ai-agent-bus-dev:25925, n1:ai-agent-bus-dev:25958, n1:ai-agent-bus-dev:25983.
 owner's decision of 2026-12-18 at 18:44 (bus post igdmkrs3pb897drsmrzqsbdc3y): "ich will kein
 choirbus-trust init binary verwenden … Gerne dann mit CB_JOIN_URL als ENV var … ab 0.130 will
 ich davon nichts mehr hören. Join URL und wer security sensitiv ist setzt den Fingerprint und
-seine device id als env var." Amends ADR-028 (the join by a command at the host) and ADR-024
+seine device id als env var." and at 18:47 and 18:48 (bus posts f3obu65qapbcdp9w5fzbx6s81r and
+q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no longer read, and
+`trust.json` goes in 0.130.0 too ("es gibt nur meinen host bisher"). Amends ADR-028 (the join by a command at the host) and ADR-024
 (the pin by a command at the host).
 
 **Context** (checked against the code of the 0.130.0 release branch):
@@ -7897,21 +7899,21 @@ seine device id als env var." Amends ADR-028 (the join by a command at the host)
 **Decision:**
 
 1. **The join is `CB_JOIN_URL`.** A session takes its console from `CB_JOIN_URL` in its
-   environment (Claude Code's settings; OpenCode and pi the same way). Set, it wins over a
-   `join.json`, which is then not read; with the file naming the same console, the file's owner,
-   `sub`, `issuer` and fingerprint still apply. Without `CB_JOIN_URL` an existing `join.json` is
-   read as before, so a joined host keeps working; nothing writes it any more in the docs' ways.
-   **Breaking** for a host whose join file was meant to overrule a project's value.
+   environment (Claude Code's settings; OpenCode and pi the same way), and from nowhere else.
+   `join.json` is no longer read; where one lies, the start says once to set `CB_JOIN_URL`.
+   **Breaking.**
 2. **Who wants it checked sets two more values:** `CB_SETTINGS_FINGERPRINT` (the console's
    settings) and `CB_OWNER_PIN` (the owner's keys, per installation). **Where they stand decides
    whether they protect:** in the project's `.claude/settings.json` the agent can change them; they
    protect only from configuration the agent cannot write, under corral its global configuration's
    fixed environment (RISK-50, RISK-48). The docs say that place, not a command.
-3. **No command at the host in the docs or the texts.** `choirbus join`, `uvx … choirbus join` and
-   `choirbus-trust` leave the README, `docs/join.md`, the operator guide, SKILL.md, the hook and
-   start texts and the site. Their code stays for one release and is not offered.
-4. **Nothing gets weaker.** An existing `trust.json` (a pinned host) and `join.json` are read as
-   before: a pinned host trusts only its pins, whatever the console and the environment say.
+3. **No command at the host.** `choirbus join` and `choirbus-trust` are removed, code and docs:
+   README, `docs/join.md`, the operator guide, SKILL.md, the hook and start texts and the site.
+   `~/.config/choirbus` holds nothing the server reads.
+4. **The host's pin is `CB_OWNER_PIN` alone.** `trust.json` and its mark are no longer read; a host
+   trusts the owner's keys as `CB_OWNER_PIN` and the login service's key record give them
+   (RT-6.55). **Breaking** for a host pinned by `choirbus-trust`; the owner's host is the only one
+   and is not pinned that way.
 5. **Settings cache per console.** `served_answer` and `served_confirmed` are kept per console
    (named by the sha256 of the console's address, 16 hex), and `served_confirmed` names its
    console. For one release the old single entries are written as well and read only for their
@@ -7940,4 +7942,4 @@ seine device id als env var." Amends ADR-028 (the join by a command at the host)
 - Lab, test and production agents run side by side on one host, each project naming its console.
 - An agent that can write its project's settings can name another console for its next session
   (RISK-50); where that matters, `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` stand outside its
-  reach, or the host keeps its pin.
+  reach.
