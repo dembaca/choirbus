@@ -110,3 +110,29 @@ func TestPeople(t *testing.T) {
 		t.Fatalf("got %v %v", got, err)
 	}
 }
+
+// #1192: the people report rides the chat id request; an older login service ignores it.
+func TestReportPeopleSendsTheIDAndWhoIsMissing(t *testing.T) {
+	l, nc := loginRig(t)
+	got := respond(t, nc, "bridge.chatid.mattermost.web-app", `{"v":1,"ok":true}`)
+	rep := PeopleReport{Added: 1, Missing: []Gap{{Anchor: "bob", Why: WhyNoAccount}}}
+	if err := l.ReportPeople(context.Background(), "web-app", mmID, rep); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		V      int
+		ID     string
+		People PeopleReport
+	}
+	if err := json.Unmarshal(<-got, &body); err != nil || body.V != 1 || body.ID != mmID ||
+		body.People.Added != 1 || len(body.People.Missing) != 1 || body.People.Missing[0] != (Gap{"bob", WhyNoAccount}) {
+		t.Fatalf("body %+v %v", body, err)
+	}
+	got = respond(t, nc, "bridge.chatid.mattermost.web-app", `{"v":1,"ok":true}`)
+	if err := l.ReportPeople(context.Background(), "web-app", mmID, PeopleReport{}); err != nil {
+		t.Fatal(err)
+	}
+	if raw := string(<-got); !strings.Contains(raw, `"missing":[]`) {
+		t.Fatalf("an empty list goes as [], not null: %s", raw)
+	}
+}

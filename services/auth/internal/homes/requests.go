@@ -22,8 +22,10 @@ const (
 	MembersSubject = "bridge.members.mattermost"
 	ChatIDSubject  = "bridge.chatid.mattermost"
 	queue          = "authd"
-	// maxRequest bounds a request's body: {"v":1,"id":"<26 characters>"}.
-	maxRequest = 256
+	// maxRequest bounds a request's body: {"v":1,"id":"<26 characters>"}, with up to
+	// directory.MaxChatGaps people not added (an anchor of at most 64 characters, a reason of
+	// at most 12) beside it.
+	maxRequest = 32 << 10
 )
 
 // Members is the answer to a members request: the home's owner and members as
@@ -35,10 +37,19 @@ type Members struct {
 	Members []string `json:"members"`
 }
 
-// ChatIDRequest is the body of a chat id request.
+// ChatIDRequest is the body of a chat id request. People is the bridge's report on who it added
+// to the channel and who it could not (#1192); a bridge of an older release sends none, and the
+// console then says "unknown", not "not in the channel".
 type ChatIDRequest struct {
-	V  int    `json:"v"`
-	ID string `json:"id"`
+	V      int           `json:"v"`
+	ID     string        `json:"id"`
+	People *PeopleReport `json:"people,omitempty"`
+}
+
+// PeopleReport is how many people the bridge added or found in the channel, and who is missing.
+type PeopleReport struct {
+	Added   int                 `json:"added"`
+	Missing []directory.ChatGap `json:"missing"`
 }
 
 // Answer is a request's answer when it is not Members: {"v":1,"ok":true} or
@@ -53,12 +64,14 @@ type Answer struct {
 type Directory interface {
 	MembersOf(ctx context.Context, name, product string) (directory.HomeMembers, error)
 	SetChatID(ctx context.Context, name, product, id string) error
+	SetChatPeople(ctx context.Context, name string, rep directory.ChatReport, now int64) error
 }
 
 // Server answers the bridge's requests.
 type Server struct {
 	Dir Directory
 	Log *slog.Logger
+	Now func() time.Time // the clock; time.Now when nil
 }
 
 // Serve subscribes the two request subjects on nc until ctx ends.
@@ -124,6 +137,16 @@ func (s *Server) chatID(ctx context.Context, home string, data []byte) any {
 		return Answer{V: 1, Error: public(err)}
 	}
 	s.Log.Info("homes", "event", "chat id recorded", "channel", home, "product", "mattermost", "id", req.ID)
+	if req.People != nil {
+		now := time.Now
+		if s.Now != nil {
+			now = s.Now
+		}
+		if err := s.Dir.SetChatPeople(ctx, home, directory.ChatReport{Added: req.People.Added, Gaps: req.People.Missing}, now().Unix()); err != nil {
+			s.Log.Info("homes", "event", "people report refused", "channel", home, "reason", err.Error())
+			return Answer{V: 1, Error: public(err)}
+		}
+	}
 	return Answer{V: 1, OK: true}
 }
 
@@ -139,6 +162,7 @@ func public(err error) string {
 		{directory.ErrRetired, "retired"},
 		{directory.ErrChatIDSet, "already set"},
 		{directory.ErrBadChatID, "not a mattermost id"},
+		{directory.ErrBadChatPeople, "not a valid people report"},
 		{directory.ErrBadKey, "not a home name"},
 		{directory.ErrConflict, "changed meanwhile; ask again"},
 	} {

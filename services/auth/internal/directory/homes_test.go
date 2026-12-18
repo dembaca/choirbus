@@ -158,3 +158,61 @@ func TestWatchChannelsSendsEachWrite(t *testing.T) {
 		t.Fatal("the watch did not end with its context")
 	}
 }
+
+// #1192: the bridge's report on a home's channel is kept apart from the channel record, takes
+// only the fixed reasons and a bounded list, and a repeated one costs no write.
+func TestSetChatPeople(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	if _, err := s.Login(ctx, "sub-ann", "ann", ""); err != nil {
+		t.Fatal(err)
+	}
+	put := func(name string, bound bool) {
+		c := Channel{Name: name, Owner: "sub-ann", Members: []string{"sub-ann"}}
+		if bound {
+			c.Bindings = map[string]string{"mattermost": name}
+		}
+		if _, err := s.PutChannel(ctx, c, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("bound", true)
+	put("plain", false)
+	gap := func(why string) []ChatGap { return []ChatGap{{Anchor: "sub-ann", Why: why}} }
+	for _, tc := range []struct {
+		home string
+		gaps []ChatGap
+		want error
+	}{
+		{"nobody", nil, ErrNoChannel},
+		{"plain", nil, ErrNotBound},
+		{"bound", make([]ChatGap, MaxChatGaps+1), ErrBadChatPeople},
+		{"bound", gap(GapNoAccount), nil},
+	} {
+		if err := s.SetChatPeople(ctx, tc.home, ChatReport{Added: 1, Gaps: tc.gaps}, 100); !errors.Is(err, tc.want) {
+			t.Fatalf("%s %+v: %v, want %v", tc.home, tc.gaps, err, tc.want)
+		}
+	}
+	got, ok, err := s.ChatPeople(ctx, "bound")
+	if err != nil || !ok || got.Added != 1 || got.At != 100 || len(got.Gaps) != 1 || got.Gaps[0].Sub != "sub-ann" {
+		t.Fatalf("read back %+v %v %v", got, ok, err)
+	}
+	if err := s.SetChatPeople(ctx, "bound", ChatReport{Added: 1, Gaps: gap(GapNoAccount)}, 999); err != nil { // the same: no new write
+		t.Fatal(err)
+	}
+	if again, _, _ := s.ChatPeople(ctx, "bound"); again.At != 100 {
+		t.Fatalf("a repeated report rewrote the record: %+v", again)
+	}
+	// an unknown reason or a malformed anchor drops that entry, not the report
+	mixed := []ChatGap{{Anchor: "sub-ann", Why: "because"}, {Anchor: "NOT AN ANCHOR!", Why: GapBot}, {Anchor: "sub-ann", Why: GapBot}}
+	if err := s.SetChatPeople(ctx, "bound", ChatReport{Added: 3, Gaps: mixed}, 200); err != nil {
+		t.Fatal(err)
+	}
+	if kept, _, _ := s.ChatPeople(ctx, "bound"); len(kept.Gaps) != 1 || kept.Gaps[0].Why != GapBot || kept.Added != 3 {
+		t.Fatalf("kept %+v", kept)
+	}
+	c, _, _, _ := s.Channel(ctx, "bound")
+	if len(c.ChatIDs) != 0 {
+		t.Fatalf("the channel record changed: %+v", c)
+	}
+}
