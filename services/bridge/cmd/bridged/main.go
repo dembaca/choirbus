@@ -106,8 +106,8 @@ func run(log *slog.Logger) error {
 	// credential names each carried home, so the bridge connects again when the
 	// carried homes change.
 	homesChanged := set.Watch()
-	woke := &reconnects{} // a home's reader that stopped tries again at once
-	renew := newRenewer(nc, set.List, set.CaughtUp, log)
+	// a home's reader that stopped, or a new one waiting for its rights, starts at the next connect
+	woke, renew := &reconnects{}, newRenewer(nc, set.List, set.CaughtUp, log)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
