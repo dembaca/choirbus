@@ -2,6 +2,8 @@
 {{- $c := dict "root" . "component" "nats" -}}
 {{- $n := .Values.nats -}}
 {{- $np := default dict $n.probes -}}
+{{- $nr := default dict $np.readiness -}}
+{{- $tcpProbe := $nr.tcp -}}
 {{- if $np.liveness }}{{ fail "nats.probes.liveness: NATS has only a readiness probe (nats.probes.readiness)" }}{{ end -}}
 {{- $name := include "choirbus.name" $c -}}
 {{- $reloader := "" -}}
@@ -23,6 +25,10 @@
 {{- end -}}
 {{- $conf = $conf | replace "store_dir: \"<JETSTREAM_STORE_DIR>\"" (printf "store_dir: \"/data/jetstream\"\n  max_file_store: %s" $n.storage.maxFileStore) | replace "timeout: 3s" (printf "timeout: %s" $n.limits.authorizationTimeout) -}}
 {{- $conf = printf "%s\nmax_connections: %d\nmax_control_line: %d\npid_file: \"/var/run/nats/nats.pid\"\n" $conf (int $n.limits.maxConnections) (int $n.limits.maxControlLine) -}}
+{{- if not $tcpProbe }}
+{{- /* Monitoring for the readiness probe alone (#1195): on loopback, reached only inside the pod. */ -}}
+{{- $conf = printf "%s\n# Monitoring for the readiness probe (/healthz): loopback only, never outside the pod.\nhttp: \"127.0.0.1:8222\"\n" $conf -}}
+{{- end }}
 {{- $ws := default dict $n.websocket -}}
 {{- if $ws.enabled -}}
 {{- if and .Values.networkPolicy.enabled (not $ws.from) -}}
@@ -90,8 +96,18 @@ spec:
             - {name: websocket, containerPort: 8080}
             {{- end }}
           readinessProbe:
+            {{- if $tcpProbe }}
             tcpSocket: {port: nats}
-            {{- with (include "choirbus.probeTimings" (dict "set" $np.readiness "path" "nats.probes.readiness")) }}
+            {{- else }}
+            # /healthz on loopback (#1195): a TCP check on 4222 ends without a TLS handshake,
+            # and NATS logs "TLS handshake error: EOF" at every probe.
+            exec:
+              command: ["wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1:8222/healthz"]
+            {{- if not (hasKey $nr "timeoutSeconds") }}
+            timeoutSeconds: 3
+            {{- end }}
+            {{- end }}
+            {{- with (include "choirbus.probeTimings" (dict "set" (omit $nr "tcp") "path" "nats.probes.readiness")) }}
             {{- . | nindent 12 }}
             {{- end }}
           resources: {{- toYaml $n.resources | nindent 12 }}
