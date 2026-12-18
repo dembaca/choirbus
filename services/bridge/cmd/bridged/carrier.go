@@ -132,15 +132,23 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 	}
 	var wg sync.WaitGroup
 	wg.Add(2)
-	rights := c.waitForRights(home) // taken now: a reconnect from here on counts
+	rights := c.waitForRights(hctx, home) // taken now: a reconnect from here on counts
 	go func() {
 		defer wg.Done()
-		<-rights
+		select {
+		case <-rights:
+		case <-hctx.Done(): // stopped while it waited: stop() must not wait out the bound
+			return
+		}
 		fc.Run(hctx, nc)
 	}()
 	go func() {
 		defer wg.Done()
-		<-rights
+		select {
+		case <-rights:
+		case <-hctx.Done():
+			return
+		}
 		for hctx.Err() == nil {
 			again := c.reconnected.next() // taken first: a reconnect during the run counts
 			err := r.Run(hctx, nc, channelID)
@@ -167,8 +175,9 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 }
 
 // waitForRights is closed once the home may start: at once when the credential
-// holds its rights, else at the bridge's next connect or after rightsWait.
-func (c *carrier) waitForRights(home string) <-chan struct{} {
+// holds its rights, else at the bridge's next connect, after rightsWait, or
+// when ctx ends (the home stopped while it waited).
+func (c *carrier) waitForRights(ctx context.Context, home string) <-chan struct{} {
 	ready := make(chan struct{})
 	if c.held == nil || c.held(home) {
 		close(ready)
@@ -182,9 +191,12 @@ func (c *carrier) waitForRights(home string) <-chan struct{} {
 	c.log.Info("bridge: a new home waits for the connect that brings its rights", "home", home, "at_most", wait.String())
 	go func() {
 		defer close(ready)
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
 		select {
 		case <-again:
-		case <-time.After(wait):
+		case <-ctx.Done():
+		case <-timer.C:
 			c.log.Warn("bridge: a new home starts without the connect for its rights", "home", home)
 		}
 	}()

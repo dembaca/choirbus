@@ -79,7 +79,14 @@ type Bridge struct {
 	// Homes are the homes carried, and their Mattermost channels' ids
 	// (#318): a home that joins is caught up at the next retry, one that
 	// leaves carries nothing more and its signal runs out.
-	Homes     *homes.Set
+	Homes *homes.Set
+	// Held says whether the bridge's credential holds a home's rights (#1195,
+	// RT-6.36 step 9): a new home is not caught up, so it neither carries nor
+	// signals (presence.bridge.<home>.v1 is a right of its own), until the
+	// reconnect brings them; nil: every home's. Connected is closed at the
+	// bridge's next NATS connect (nil: never), and a waiting home catches up then.
+	Held      func(home string) bool
+	Connected func() <-chan struct{}
 	Team      string
 	BusPrefix string // "bus"
 	Log       *slog.Logger
@@ -261,6 +268,14 @@ func (b *Bridge) Run(ctx context.Context) error {
 			b.event(ctx, ev)
 		case <-b.watch:
 			b.sync()
+		case <-b.connected():
+			if up := b.Up(); up != 0 {
+				for _, h := range b.homes {
+					if h.stopped {
+						b.catchUp(ctx, h, up)
+					}
+				}
+			}
 		case <-signal.C:
 			for _, h := range b.homes {
 				b.signal(ctx, h)
@@ -319,7 +334,7 @@ func (b *Bridge) guard(h *home, err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
-	if errors.Is(err, errRecordsPending) {
+	if errors.Is(err, errRecordsPending) || errors.Is(err, errRightsPending) {
 		h.stopped, h.caughtUp = true, 0 // waits quietly: no failure
 		return
 	}
@@ -429,6 +444,9 @@ func (b *Bridge) catchUp(ctx context.Context, h *home, conn uint64) {
 	err := func() error {
 		if !b.recordsRead() {
 			return errRecordsPending
+		}
+		if b.Held != nil && !b.Held(h.name) {
+			return errRightsPending
 		}
 		if b.me == "" {
 			me, err := b.MM.Me(ctx)
@@ -850,3 +868,15 @@ func gone(err error) bool {
 
 // errRecordsPending: the account records are not read yet (Accounts.CaughtUp).
 var errRecordsPending = errors.New("inbound: the account records are not read yet")
+
+// errRightsPending: the bridge's credential does not hold the home's rights yet
+// (Held, #1195); its catch-up waits for the reconnect that brings them.
+var errRightsPending = errors.New("inbound: the home's rights come with the next connect")
+
+// connected is closed at the bridge's next NATS connect; nil without Connected.
+func (b *Bridge) connected() <-chan struct{} {
+	if b.Connected == nil {
+		return nil
+	}
+	return b.Connected()
+}

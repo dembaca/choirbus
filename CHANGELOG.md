@@ -12,7 +12,7 @@ before 0.5.0 are described in the git history.
 ### Fixed
 
 - **The DG-i pilot's small findings (#1195):**
-  - **A new home no longer gives a `Publish Violation`** for `$JS.API.CONSUMER.INFO.BUS.bridge_<home>`: its reader and filter check wait for the bridge's reconnect that brings the home's rights, at most 30 s, instead of starting a few seconds before it (RT-6.36 step 9).
+  - **A new home no longer gives a `Publish Violation`** for `$JS.API.CONSUMER.INFO.BUS.bridge_<home>`: its reader and filter check wait for the bridge's reconnect that brings the home's rights, at most 30 s, instead of starting a few seconds before it, and its inbound catch-up and `presence.bridge.<home>.v1` signal wait for it too (RT-6.36 step 9).
   - **A home with a binding where the login service offers none** (`CB_AUTH_HOMES_BRIDGES` unset) is refused with that reason, not with the general rule *each product at most once, and only one the service offers*; the console's log line for a refused act names the reason too.
   - **The console's NATS warnings say what happened:** nats-py's own words beside the type name, e.g. `NATS UnexpectedEOF: nats: unexpected EOF; connecting again`, where they said only `NATS UnexpectedEOF`.
 

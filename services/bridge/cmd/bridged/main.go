@@ -238,7 +238,7 @@ func run(log *slog.Logger) error {
 		defer wg.Done()
 		_ = ws.Run(ctx)
 	}()
-	in := &inbound.Bridge{Homes: set, Team: cfg.MMTeam, BusPrefix: cfg.BusPrefix, Log: log,
+	in := &inbound.Bridge{Homes: set, Held: renew.holds, Connected: woke.next, Team: cfg.MMTeam, BusPrefix: cfg.BusPrefix, Log: log,
 		MM: client, NATS: inbound.Confirmed{NC: nc}, Store: kv, Seen: seen, Anchors: accounts, Events: ws.Events(), Up: ws.Up}
 	// A person's post binds by the proof of the account's binding, which only a
 	// system admin's token can compare (auth_service, auth_data; RT-6.42 step 3,

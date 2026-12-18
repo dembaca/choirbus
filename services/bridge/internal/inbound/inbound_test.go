@@ -1863,3 +1863,27 @@ func TestAHomeThatIsNotPublicTakesNothingFromAnOpenChannel(t *testing.T) {
 	r.send(alicePost(pid(5), now()))
 	r.none(t)
 }
+
+// #1195, RT-6.36 step 9: a home whose rights the bridge's credential does not
+// hold yet is not caught up and publishes no signal (presence.bridge.<home>.v1
+// is a right of its own) until the connect that brings them; then it starts.
+func TestANewHomeSignalsOnlyOnceItsRightsCame(t *testing.T) {
+	var held atomic.Bool
+	var mu sync.Mutex
+	ch := make(chan struct{})
+	connected := func() <-chan struct{} { mu.Lock(); defer mu.Unlock(); return ch }
+	r := newRigWith(t, nil, func(b *Bridge) {
+		b.Held = func(string) bool { return held.Load() }
+		b.Connected = connected
+		b.Retry = time.Hour // only the connect wakes the waiting home
+	})
+	r.up.Store(1)
+	r.events <- &mmws.Reconnected{Conn: 1}
+	noSignal(t, r.sig)
+	held.Store(true)
+	mu.Lock()
+	close(ch)
+	ch = make(chan struct{})
+	mu.Unlock()
+	waitSignal(t, r.sig)
+}

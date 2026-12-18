@@ -111,7 +111,7 @@ func TestTheFirstListIsTakenAsTheFirstCredentials(t *testing.T) {
 	}
 }
 
-// #1195: the renewer says which homes the credential holds: every home before a
+// #1195, RT-6.36 step 9: the renewer says which homes the credential holds: every home before a
 // list is taken, then those of the last connect only.
 func TestTheRenewerSaysWhichHomesTheCredentialHolds(t *testing.T) {
 	var mu sync.Mutex
