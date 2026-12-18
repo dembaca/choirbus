@@ -6661,6 +6661,10 @@ besides what is needed to use the bridge".
      carries, and the catch-up reads what waited. The bridge still gets no right on the directory
      (ADR-016); the login service writes no `binding.mattermost.*` and no account records on
      `<presence>.account.mattermost.*`. Name equality alone still proves nothing.
+     Where a person has no account bound (they log in to Mattermost by password or another SSO), the
+     bridge does not guess: it reports to the login service, with the channel's id, who it could not
+     add and why, and the console's Homes page tells the person (#1192, RT-6.50 steps 10 and 12). A
+     binding path for such accounts is a separate decision (#1202).
    - Whom an agent trusts is named by anchor (`hu:<anchor>`); a Mattermost user id appears only in the
      bridge's binding.
 5. **The console serves no Mattermost setting for hosts** once older hosts no longer need them; its

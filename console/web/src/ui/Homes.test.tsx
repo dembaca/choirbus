@@ -5,7 +5,7 @@ import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
 import { NAV, VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
 import { AdminLater, ADMIN_TEXT, noAgentsText, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
-  HomeActions, HomeRow, Inbox, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
+  HomeActions, HomeRow, Inbox, chatPeopleLine, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
 import { OtherHomes } from "./TrustFollow"
 import { mockApi } from "../api/mock"
 
@@ -428,5 +428,30 @@ describe("the Agents section", () => {
         names={names} onAct={noop} />)
     expect(offered).not.toContain("Agents of beta")
     expect(offered).not.toContain("Ask mode")
+  })
+})
+
+describe("the home's Mattermost channel (#1192, RT-6.50 step 12, RT-6.42 step 3)", () => {
+  const names = { "u-ann": "ann" }
+  it("says nothing for a home without a row, and 'not known' before the bridge reports", () => {
+    expect(chatPeopleLine(undefined, names)).toBeNull()
+    expect(chatPeopleLine({ state: "unknown" }, names)?.text).toMatch(/not known yet/)
+  })
+  it("says the person is in, or why not and what to do", () => {
+    expect(chatPeopleLine({ state: "in" }, names)).toEqual({ text: "You are in the Mattermost channel.", warn: false })
+    const own = chatPeopleLine({ state: "not_in", why: "no_account" }, names)
+    expect(own?.warn).toBe(true)
+    expect(own?.text).toMatch(/You are not in the Mattermost channel yet: no Mattermost account is bound to you yet: log in to Mattermost once/)
+  })
+  it("names the others the owner sees: by name, else by the short label, never empty", () => {
+    const line = chatPeopleLine({ state: "in", others: [{ sub: "u-ann", why: "not_in_team" }, { label: "sub-nobody-k…", why: "bot" }] }, names)
+    expect(line?.warn).toBe(true)
+    expect(line?.text).toMatch(/^Not in the channel: ann: their Mattermost account is not in the bridge's team/)
+    expect(line?.text).toMatch(/sub-nobody-k…: the Mattermost account bound to them is a bot/)
+  })
+  it("shows the line in the home's row", () => {
+    const tree = <HomeRow home={home({ bindings: { mattermost: "main" } })} names={names} open={false} onEdit={noop} onAct={noop}
+      confirm={() => true} chat={{ state: "not_in", why: "not_in_team" }} />
+    expect(renderToStaticMarkup(tree)).toContain("You are not in the Mattermost channel yet")
   })
 })

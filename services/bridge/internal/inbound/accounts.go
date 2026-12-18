@@ -259,6 +259,26 @@ func (a *Accounts) Owner(anchor string) string {
 	return owner
 }
 
+// Count is how many accounts are bound to anchor (#1192): 0 for none, and for the records not read
+// yet; more than 1 where Owner answers "" for being unsure.
+func (a *Accounts) Count(anchor string) int {
+	if anchor == "" {
+		return 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.caughtUp || !a.swept {
+		return 0
+	}
+	n := 0
+	for uid := range a.bindings {
+		if b, ok := a.bindingOf(uid); ok && b.anchor == anchor {
+			n++
+		}
+	}
+	return n
+}
+
 // Pending says whether the binding of anchor may still come (#856): the
 // records are not read or not swept yet, or the anchor's first record came
 // after the last sweep began. False without an admin token (nothing binds) and
@@ -398,6 +418,13 @@ func (a *Accounts) sweep(ctx context.Context) error {
 		delete(a.fresh, anchor)
 	}
 	a.Log.Info("accounts: the accounts are swept", "accounts", len(users), "bound", len(next))
+	if len(next) == 0 && len(users) > 0 {
+		// #1192: nobody is bound, so no home gets any person in its channel. The usual cause: the
+		// people log in to Mattermost by password or another SSO, not through the Keycloak (OpenID)
+		// or LDAP the bus knows (RT-6.42 step 3).
+		a.Log.Warn("accounts: no Mattermost account is bound to a person, so nobody is added to a home's channel; " +
+			"people must log in to Mattermost through the same Keycloak (OpenID) or LDAP with a matching ldap_id")
+	}
 	if anew {
 		a.changed()
 	}

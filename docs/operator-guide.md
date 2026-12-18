@@ -282,6 +282,18 @@ running from a release you checked.
    `accounts: the accounts are swept` shows `bound` above 0. At 0 no home's channel gets
    anyone: with Mattermost on LDAP, the Keycloak LDAP id mapper is missing or carries another
    attribute than Mattermost's ID attribute (*Prepare Keycloak*, the bus's client).
+   Binding is by proof of login and nothing else (names, e-mail addresses and messages prove
+   nothing): Mattermost has to authenticate people through the same Keycloak (OpenID), or LDAP
+   with an ID attribute equal to the token's `ldap_id`. People who log in to Mattermost by
+   password or another SSO are never bound and never land in a home's channel; the bridge
+   warns `no Mattermost account is bound to a person` when no account is bound at all.
+6. **A new home's creator is in its channel,** or the console says why not: under *Chat
+   mirror* the Homes page tells the person whether they are in the Mattermost channel and,
+   if not, the reason and what to do. A bridge log line `people of the home are not in its
+   channel (<anchor>: no_account, …)` names the same. `people: 0` in the log line
+   `the channel's id reported to the login service` means nobody could be added: check
+   step 5. The report needs login service and bridge of 0.130.0; before that the page says
+   "not known yet".
 
 ## Set up the directory and the first home
 
