@@ -296,7 +296,7 @@ def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     home and the expected owner; without one, where to set one; without a sandbox, that the
     agent could change the environment itself."""
     s = _state
-    out: dict[str, Any] = {"source": s.source, "line": f"{config.JOIN_LINE} '<url>'"}
+    out: dict[str, Any] = {"source": s.source}
     if s.url is not None:
         out |= {"url": served.shown(s.url.url), "console": served.shown(s.url.console),
                 "home": s.url.home or None,

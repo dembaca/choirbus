@@ -226,7 +226,8 @@ def test_a_hand_set_fingerprint_wins_over_the_record_and_the_notice_says_so(stor
     info = hostsettings.info()
     assert info["fingerprint_source"] == "hand" and info["dns"] == {"name": NAME, "records": 1}
     [notice] = own(info["notices"])
-    assert "the hand-set one wins" in notice and "remove CB_SETTINGS_FINGERPRINT once" in notice
+    assert "the hand-set one wins" in notice and "keep CB_SETTINGS_FINGERPRINT" in notice
+    assert "choirbus join" not in notice and "mark" not in notice
     assert notice in hookapi.start_notes()
 
 
@@ -307,16 +308,6 @@ def test_a_hand_set_fingerprint_beside_a_tls_only_record_keeps_the_comparison(st
     assert "remove" not in notice
 
 
-def test_under_corral_a_mark_directory_that_is_not_visible_cannot_be_ruled_out(store):
-    """A sandbox that hides an ungranted path may answer "no such file"."""
-    state = run({"CB_SETTINGS_URL": URL, "CORRAL_SANDBOX": "1"}, store, zone("v=cb1 tls-only"))
-    assert "cannot be read under corral without the read-only grant of ~/.config/choirbus" in state.reason
-    joinfile.directory().mkdir(parents=True)  # granted, no mark: ruled out
-    assert run({"CB_SETTINGS_URL": URL, "CORRAL_SANDBOX": "1"}, store, zone("v=cb1 tls-only")).reason == ""
-    joinfile.directory().rmdir()  # outside corral a missing directory is no mark
-    assert run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only")).reason == ""
-
-
 def test_tls_only_set_by_hand_is_the_persons_choice_on_this_host(store):
     env = {"CB_SETTINGS_URL": URL, "CB_SETTINGS_FINGERPRINT": " TLS-only "}
     state = run(env, store, zone(f"v=cb1 fp={OTHER}"))
@@ -332,41 +323,19 @@ def test_tls_only_takes_no_fingerprint_beside_it(store, text):
     assert state.reason.startswith("CB_SETTINGS_FINGERPRINT: ") and hostsettings.gate()
 
 
-def test_the_mark_refuses_a_tls_only_from_dns(store):
-    mark = joinfile.mark_path()
-    mark.parent.mkdir(parents=True)
-    mark.write_text("")
-    state = run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only"))
-    assert state.reason.startswith(f"{NAME} says tls-only, but the mark {mark} says this host was "
-                                   "joined with a fingerprint required")
-    assert "set CB_SETTINGS_FINGERPRINT=tls-only by hand" in state.reason and hostsettings.gate()
-    # beside the mark only the join file's tls-only, set at the terminal, holds; one from the
-    # environment, which a file an agent writes can set, is refused (RT-6.51)
-    state = run({"CB_SETTINGS_URL": URL, "CB_SETTINGS_FINGERPRINT": "tls-only"}, store, zone())
-    assert state.reason.startswith("CB_SETTINGS_FINGERPRINT=tls-only is refused here.")
-    assert "Why: the mark" in state.reason
-
-
-def test_a_mark_that_is_a_link_or_a_directory_counts(store):
-    mark = joinfile.mark_path()
-    mark.parent.mkdir(parents=True)
-    mark.symlink_to(mark.parent / "nowhere")
-    assert joinfile.fingerprint_required()
-    mark.unlink()
-    mark.mkdir()
-    assert joinfile.fingerprint_required()
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every directory")
-def test_a_mark_that_cannot_be_ruled_out_refuses_too(store):
+def test_no_mark_refuses_a_tls_only_from_dns_from_0_130_0(store):
+    """ADR-038 point 3, RISK-50: the mark "fingerprint required" is no longer read; a tls-only from DNS
+    is taken whatever lies in ~/.config/choirbus, and under corral too."""
     folder = joinfile.directory()
     folder.mkdir(parents=True)
-    folder.chmod(0)
-    try:
-        state = run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only"))
-    finally:
-        folder.chmod(0o700)
-    assert "whether the mark join.fingerprint-required is there cannot be read (EACCES)" in state.reason
+    (folder / "join.fingerprint-required").write_text("")
+    assert run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only")).reason == ""
+    assert hostsettings.info()["fingerprint_source"] == "tls-only"
+    (folder / "join.fingerprint-required").unlink()
+    folder.rmdir()
+    assert run({"CB_SETTINGS_URL": URL, "CORRAL_SANDBOX": "1"}, store, zone("v=cb1 tls-only")).reason == ""
+    state = run({"CB_SETTINGS_URL": URL, "CB_SETTINGS_FINGERPRINT": "tls-only"}, store, zone())
+    assert state.reason == ""
 
 
 def test_the_join_directory_is_the_user_databases_home_not_home(monkeypatch, tmp_path):
@@ -378,20 +347,6 @@ def test_the_join_directory_is_the_user_databases_home_not_home(monkeypatch, tmp
     monkeypatch.setenv("HOME", str(tmp_path))
     assert joinfile.directory() == Path(pwd.getpwuid(os.getuid()).pw_dir, ".config", "choirbus")
     assert not str(joinfile.directory()).startswith(str(tmp_path))
-
-
-def test_a_host_without_a_home_in_the_user_database_cannot_rule_the_mark_out(store, monkeypatch):
-    """The cross-review of #733: a container's uid without a passwd entry is no absent mark."""
-    def no_home() -> str:
-        raise KeyError("uid")
-    monkeypatch.setattr(joinfile, "_home", no_home)
-    with pytest.raises(OSError) as raised:
-        joinfile.directory()
-    assert not isinstance(raised.value, FileNotFoundError)
-    assert "the user database names no home" in joinfile.fingerprint_required({})
-    state = run({"CB_SETTINGS_URL": URL}, store, zone("v=cb1 tls-only"))
-    assert "whether the mark join.fingerprint-required is there cannot be read" in state.reason
-    assert hostsettings.gate()
 
 
 def test_tls_only_by_hand_beside_a_published_fingerprint_says_the_host_could_compare(store):

@@ -31,13 +31,8 @@ import os
 import re
 from collections.abc import Mapping, MutableMapping
 
-from . import __version__
 
 log = logging.getLogger(__name__)
-
-# The person's join command that needs uv and git: the plugin puts no `choirbus` on the PATH
-# (ADR-028, RT-6.51).
-JOIN_LINE = f"uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v{__version__}#subdirectory=mcp' choirbus join"
 
 _PLACEHOLDER_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 
@@ -233,9 +228,8 @@ REMOVED_IN = "0.106.0"
 # go: refuse, never ignore"): set, they refuse the start with this line, which names what
 # replaces them. Names only, never a value.
 REMOVED: dict[str, str] = {
-    "CB_HOST": ("CB_HOST is removed since 0.114.0 (RT-6.49): join with `" + JOIN_LINE + " '<url>'` "
-                "or set CB_JOIN_URL, and the NATS address comes from the console or by hand "
-                "(ADR-028)"),
+    "CB_HOST": ("CB_HOST is removed since 0.114.0 (RT-6.49): set CB_JOIN_URL to the console's join URL, "
+                "and the NATS address comes from the console or by hand (ADR-028, ADR-038)"),
 }
 
 # The session's own Mattermost bot, removed with ADR-032 (0.118.0, #831): a session holds no

@@ -13,8 +13,8 @@ refused or with no answer and no cache, none is used and the gate stays closed:
 no bus client, no NATS, no login and no release check start (``gate``). Under
 ``tls-only`` (the operator's explicit choice: the record ``v=cb1 tls-only`` or
 ``CB_SETTINGS_FINGERPRINT=tls-only`` by hand) the values are followed without a
-comparison and no cache is read; a ``tls-only`` from DNS on a host with the mark
-"fingerprint required" (``joinfile``) is refused. Without ``CB_SETTINGS_URL``
+comparison and no cache is read; from 0.130.0 (ADR-038) no mark "fingerprint required" is
+read, so a ``tls-only`` from DNS is taken too (RISK-50). Without ``CB_SETTINGS_URL``
 nothing here runs.
 
 The cache (``served_answer``) and the confirmed set (``served_confirmed``) lie
@@ -41,7 +41,7 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import config, dnsfp, hostjoin, joinfile, keystore, release, served, startstage
+from . import config, dnsfp, hostjoin, keystore, release, served, startstage
 
 log = logging.getLogger(__name__)
 
@@ -390,25 +390,12 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     _save(store, state, got, others, corral)
 
 
-def _hand_text(env_text: str) -> str:
-    """The fingerprint set by hand (CB_SETTINGS_FINGERPRINT). A tls-only there is refused where
-    the mark "fingerprint required" lies: the environment can come from a file an agent writes
-    (a project's .claude/settings.json; the build's cross-review, RT-6.51)."""
-    if hand_tls_only(env_text) and (why := joinfile.fingerprint_required()):
-        # the instruction before {why}, a path: the person's terminal cuts the line at 300
-        raise served.Refused(f"{FINGERPRINT_ENV}={TLS_ONLY} is refused here. Only if your operator "
-                             "told you by another way than the console or the bus that they chose "
-                             f"TLS only, your human removes the mark. Why: {why}, and the "
-                             "environment may come from a file an agent writes")
-    return env_text
-
-
 def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | None) -> str:
     """The fingerprint's source, in order (ADR-028 point 2): set by hand, else the TXT
     record. Sets state.given, fingerprint_source, tls_from, dns and the notices; returns why
     no source gave one ('' when one did). Refused: a hand-set value or a record of the wrong
-    form, or a tls-only from DNS where a fingerprint is required (joinfile's mark)."""
-    text = _hand_text(config.env(FINGERPRINT_ENV, environ=env))
+    form."""
+    text = config.env(FINGERPRINT_ENV, environ=env)
     state.given = given_fingerprints(text)
     if state.given or hand_tls_only(text):
         state.fingerprint_source = "hand" if state.given else "tls-only"
@@ -422,14 +409,7 @@ def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | 
         state.dns = {"name": dnsfp.record_name(state.console), "refused": str(exc)}
         raise
     state.dns = record.info()
-    if record.tls_only:
-        if why := joinfile.fingerprint_required(env):
-            raise served.Refused(f"{record.name} says {TLS_ONLY}, but {why}: a {TLS_ONLY} from DNS "
-                                 "is refused there, and the record may be forged. Only if your "
-                                 "operator tells you by another way than the console or the bus "
-                                 f"that they chose TLS only, set {FINGERPRINT_ENV}={TLS_ONLY} by "
-                                 "hand. An agent proposes no such change: it tells its human "
-                                 "(ADR-028)")
+    if record.tls_only:  # taken from DNS too: no mark refuses it from 0.130.0 (ADR-038, RISK-50)
         state.fingerprint_source, state.tls_from = "tls-only", "dns"
     elif record.fingerprints:
         state.fingerprint_source, state.given = "dns", record.fingerprints
@@ -475,9 +455,8 @@ def _beside(state: State, resolve: dnsfp.Resolve | None) -> None:
         state.notices += (f"a fingerprint is set by hand ({FINGERPRINT_ENV}) and {record.name} "
                           f"holds {len(record.fingerprints)} fingerprint record(s): the hand-set "
                           "one wins, so a change of the six needs a new one by hand on this host; "
-                          f"remove {FINGERPRINT_ENV} once the record's fingerprint matches, after "
-                          f"the mark {joinfile.MARK} lies in ~/.config/choirbus (choirbus join "
-                          "writes it), so a forged tls-only from DNS stays refused (ADR-028)",)
+                          f"keep {FINGERPRINT_ENV}: without it a forged tls-only from DNS would "
+                          "switch the comparison off (ADR-028, RISK-50)",)
 
 
 def _cache_read(state: State, corral: bool) -> str:
@@ -539,37 +518,6 @@ def _follow(state: State, env: MutableMapping[str, str], store: keystore.HostFil
             state.notices += (f"{', '.join(state.moved)} of the console's settings changed since the last "
                               "confirmed set, and tls-only compares nothing",)
     return state
-
-
-def checked(console: str, hand: str, environ: Mapping[str, str], *, transport: Any = None,
-            resolve: dnsfp.Resolve | None = None) -> served.Answer:
-    """The console's settings as `choirbus join` takes them before its login (ADR-028's
-    amendment of 2026-12-11; RT-6.51 step 2): fetched fresh, never from a cache, and compared
-    with the fingerprint as a session compares them (point 2). `hand` is the --fingerprint
-    text: one or two fingerprints, tls-only, or '' for the TXT record. A tls-only from DNS is
-    refused, since the join writes the mark "fingerprint required" (RT-6.48 step 19). Refused
-    with the reason; the issuer and client the login uses come only from an answer that
-    matched."""
-    url = served.settings_url(console)
-    given = given_fingerprints(hand)
-    tls_only = hand_tls_only(hand)
-    if not given and not tls_only:
-        record = dnsfp.lookup(url, resolve=resolve)
-        if record.tls_only:
-            raise served.Refused(f"{record.name} says {TLS_ONLY}, which the join does not take "
-                                 "from DNS: only if your operator tells you by another way than "
-                                 f"the console or the bus that they chose TLS only, give "
-                                 f"--fingerprint {TLS_ONLY} (ADR-028)")
-        given = record.fingerprints
-        if not given:
-            raise served.Refused(record.why_none() or f"{record.name} holds no fingerprint")
-    answer = _read(served.fetch(url, timeout=served.TIMEOUT, transport=transport, environ=environ),
-                   "the console's answer")
-    if not tls_only and served.fingerprint(answer.settings) not in given:
-        raise served.Refused(f"the settings {served.shown(url)} serves do not match the "
-                             "fingerprint: nothing is followed and nobody logs in. Ask your "
-                             "operator, by another way than the console or the bus (RT-6.48)")
-    return answer
 
 
 def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.HostFile | None = None,

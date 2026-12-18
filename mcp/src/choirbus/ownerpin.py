@@ -13,7 +13,7 @@ are not among the console's served settings) and **never in a join file**. It pr
 out of the agent's reach: an agent that can write the variable can pin its own key, which
 counts only while the key list record also lists it (`ownerkeys.py`, always the intersection).
 
-A file is read like `trust.json`: this user's own regular file, not a link, not writable by
+A file is read strictly: this user's own regular file, not a link, not writable by
 group or others, at most 16 KiB; under a sandbox the server also refuses a file, or a folder
 around it, that its own process can write. A refused file leaves no key counting.
 """
