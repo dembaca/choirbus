@@ -23,7 +23,9 @@ def _lib(script: str, tmp_path: Path, stdin: str = "", **env: str) -> subprocess
                           env=base, capture_output=True, text=True, timeout=30, cwd=tmp_path)
 
 
-def _endpoint(tmp_path: Path, name: str, tie: str = "", ws: str = "", pid: int = 0) -> Path:
+def _endpoint(tmp_path: Path, name: str, tie: str = "", **more: object) -> Path:
+    """An endpoint file; `more` may name its workspace key (`ws`) and its server's pid (`pid`)."""
+    ws, pid = more.get("ws", ""), more.get("pid", 0)
     d = tmp_path / "s" / "choirbus"
     d.mkdir(parents=True, exist_ok=True)
     d.chmod(0o700)
@@ -87,16 +89,16 @@ def test_a_server_under_a_third_id_is_named_as_the_cause_never_taken(tmp_path):
     wkey = _key(str(ws.resolve()))
     hook = json.dumps({"session_id": "b"})
     env = {"CLAUDE_CODE_SESSION_ID": "b", "CB_WORKSPACE": str(ws)}
-    a = _endpoint(tmp_path, f"endpoint-sid-{_key('a')}.env", f"claude:{_key('a')}", wkey, os.getpid())
+    a = _endpoint(tmp_path, f"endpoint-sid-{_key('a')}.env", f"claude:{_key('a')}", ws=wkey, pid=os.getpid())
     r = _lib("cb_read_hook_input; cb_bus_file", tmp_path, hook, **env)
     assert r.returncode == 1 and r.stdout == ""
     r = _lib("cb_read_hook_input; cb_bus_file --any-tie", tmp_path, hook, **env)
     assert r.returncode == 0 and r.stdout == str(a)
     # another workspace's, a gone one's and a non-Claude one's server are not named
     a.unlink()
-    _endpoint(tmp_path, f"endpoint-sid-{_key('o')}.env", f"claude:{_key('o')}", "0" * 16, os.getpid())
-    _endpoint(tmp_path, f"endpoint-sid-{_key('g')}.env", f"claude:{_key('g')}", wkey, _gone_pid())
-    _endpoint(tmp_path, f"endpoint-sid-{_key('w')}.env", "workspace:x", wkey, os.getpid())
+    _endpoint(tmp_path, f"endpoint-sid-{_key('o')}.env", f"claude:{_key('o')}", ws="0" * 16, pid=os.getpid())
+    _endpoint(tmp_path, f"endpoint-sid-{_key('g')}.env", f"claude:{_key('g')}", ws=wkey, pid=_gone_pid())
+    _endpoint(tmp_path, f"endpoint-sid-{_key('w')}.env", "workspace:x", ws=wkey, pid=os.getpid())
     r = _lib("cb_read_hook_input; cb_bus_file --any-tie", tmp_path, hook, **env)
     assert r.returncode == 1 and r.stdout == ""
 

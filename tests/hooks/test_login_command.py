@@ -55,7 +55,9 @@ def _serve(answers: dict[tuple[str, str], tuple[int, dict]], seen: list[tuple[st
     return srv
 
 
-def _run(tmp_path: Path, endpoint: str, *args: str, sid: str = "", **extra: str) -> subprocess.CompletedProcess[str]:
+def _run(tmp_path: Path, endpoint: str, *args: str, **extra: str) -> subprocess.CompletedProcess[str]:
+    """The script with `extra` in its environment; `sid` there is CLAUDE_CODE_SESSION_ID."""
+    sid = extra.pop("sid", "")
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"), **extra}
     if endpoint:  # "": no endpoint at all, as a session whose server never started
         env |= {"CB_BUS_ENDPOINT": endpoint, "CB_BUS_KEY": "k" * 32}
