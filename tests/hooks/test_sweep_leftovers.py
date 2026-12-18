@@ -1,0 +1,124 @@
+"""choirbus-sweep.sh: what no session owns and nothing else removes (#1194): the status
+line's usage throttle, the hooks' lock files, the start stage's locks, env-names.log's size,
+the old state folder, and the read-only --report."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+
+from conftest import ROOT
+
+SWEEP = "cli/choirbus-sweep.sh"
+DEAD_PID = "999999"
+HEX = "a1b2c3d4e5f60718"
+
+
+def aged(path, days: float, text: str = "x\n"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    t = time.time() - days * 86400
+    os.utime(path, (t, t))
+    return path
+
+
+def test_usage_throttle_files_go_after_a_week(run):
+    d = run.state_dir
+    old = aged(d / "usage-sent-abc.json", 8)
+    cut = aged(d / "usage-sent-abc.json.4242", 8)
+    new = aged(d / "usage-sent-def.json", 2)
+    dry = run(SWEEP)
+    assert "would remove 2 usage throttle file(s)" in dry.stdout and old.exists()
+    r = run(SWEEP, "--apply")
+    assert "removed 2 usage throttle file(s)" in r.stderr
+    assert not old.exists() and not cut.exists() and new.exists()
+
+
+def test_locks_go_after_their_age_and_never_while_held(run):
+    d = run.state_dir
+    tie_old = aged(d / f"tie-{HEX}.lock", 31)
+    tie_new = aged(d / f"tie-{HEX[::-1]}.lock", 5)
+    nonce_old_env = aged(d / f"nonce-{HEX}.env", 40)
+    nonce_old_lock = aged(d / f"nonce-{HEX}.lock", 40)
+    stage_old = aged(d / "start-stage-k1.json.lock", 2)
+    stage_new = aged(d / "start-stage-k2.json.lock", 0.1)
+    stage_json = aged(d / "start-stage-k1.json", 40, "{}")
+    r = run(SWEEP, "--apply")
+    assert "removed 1 workspace tie lock(s)" in r.stderr
+    assert "removed 1 start-stage lock(s)" in r.stderr
+    assert not tie_old.exists() and tie_new.exists()
+    assert not nonce_old_env.exists() and not nonce_old_lock.exists()
+    assert not stage_old.exists() and stage_new.exists()
+    assert stage_json.exists()  # a start stage's own file is cleared by its writer
+
+
+def test_a_held_lock_stays(run):
+    """The sweep's probe is a flock: a process that holds the lock keeps its file."""
+    d = run.state_dir
+    lock = aged(d / f"tie-{HEX}.lock", 60)
+    holder = subprocess.Popen(
+        ["perl", "-e", 'use Fcntl qw(:flock); open(my $f, "<", $ARGV[0]) or die; '
+         'flock($f, LOCK_EX) or die; print "held\\n"; $|=1; sleep 30', str(lock)],
+        stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        run(SWEEP, "--apply")
+        assert lock.exists()
+    finally:
+        holder.kill()
+        holder.wait()
+    run(SWEEP, "--apply")
+    assert not lock.exists()
+
+
+def test_env_names_log_is_cut_to_its_newer_half(run):
+    log = run.state_dir / "env-names.log"
+    lines = "".join(f"2026-12-18T00:00:00Z hook: line {i:06d} " + "x" * 80 + "\n" for i in range(14000))
+    aged(log, 0, lines)
+    assert log.stat().st_size > 1048576
+    dry = run(SWEEP)
+    assert "would cut env-names.log" in dry.stdout and log.stat().st_size > 1048576
+    run(SWEEP, "--apply")
+    size = log.stat().st_size
+    assert 400000 < size <= 524288
+    text = log.read_text()
+    assert text.splitlines()[-1].endswith("x" * 80) and "line 013999" in text
+    assert text.startswith("2026-12-18T00:00:00Z hook: line ")  # whole lines only
+
+
+def test_a_hook_warning_caps_the_log_as_it_writes(run):
+    log = run.state_dir / "env-names.log"
+    lines = "".join(f"old line {i:06d} " + "y" * 90 + "\n" for i in range(12000))
+    aged(log, 0, lines)
+    script = (
+        f'source "{ROOT}/cli/choirbus-lib.sh"; CB_ENV_QUIET=1 cb_env_warn "a new warning"')
+    env = {"PATH": os.environ["PATH"], "HOME": str(run.state_dir.parent.parent.parent),
+           "XDG_STATE_HOME": str(run.state_dir.parent)}
+    subprocess.run(["bash", "-c", script], env=env, check=True)
+    assert log.stat().st_size <= 524288 + 200
+    assert log.read_text().splitlines()[-1].endswith("a new warning")
+
+
+def test_the_old_state_folder_goes_unless_a_process_in_it_runs(run, tmp_path):
+    old = run.state_dir.parent / "mm-agent-bus"
+    aged(old / "mcp-sid-x.env", 90, f"MM_SESSION_PID={DEAD_PID}\n")
+    dry = run(SWEEP)
+    assert "would remove the state folder of releases before 0.113.0" in dry.stdout and old.exists()
+    run(SWEEP, "--apply")
+    assert not old.exists()
+    aged(old / "mcp-sid-y.env", 90, f"MM_SESSION_PID={os.getpid()}\n")
+    r = run(SWEEP, "--apply")
+    assert "a process named in it still runs" in r.stderr and old.exists()
+
+
+def test_report_reads_only_and_lists_classes(run):
+    d = run.state_dir
+    aged(d / "usage-sent-abc.json", 40)
+    aged(d / f"tie-{HEX}.lock", 40)
+    r = run(SWEEP, "--report")
+    assert "usage-sent" in r.stdout and "tie-lock" in r.stdout
+    assert "what --apply would remove" in r.stdout and "would remove 1 usage throttle" in r.stdout
+    assert (d / "usage-sent-abc.json").exists() and (d / f"tie-{HEX}.lock").exists()
+    both = run(SWEEP, "--report", "--apply")
+    assert both.code == 2 and (d / "usage-sent-abc.json").exists()

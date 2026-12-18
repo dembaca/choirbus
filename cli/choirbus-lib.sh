@@ -71,11 +71,23 @@ cb_state_mkdir() {
   (umask 077 && mkdir -p "$1") 2>/dev/null || return 1
   [[ "$1" != "${XDG_STATE_HOME:-$HOME/.local/state}/$cb_state_name" ]] || cb_state_ok "$1"
 }
+# cb_log_over_cap FILE: FILE is a plain file over 1 MiB. cb_cap_log FILE: keeps its newer half,
+# whole lines (an append-only log has no other bound; #1194).
+cb_log_over_cap() {
+  local size
+  size="$(wc -c <"$1" 2>/dev/null)" || return 1
+  size="${size//[[:space:]]/}"
+  [[ "$size" =~ ^[0-9]+$ ]] && (( size > 1048576 ))
+}
+cb_cap_log() {
+  [[ -f "$1" && ! -L "$1" ]] && cb_log_over_cap "$1" || return 0
+  { tail -c 524288 "$1" | sed '1d' >"$1.tmp.$$" && mv "$1.tmp.$$" "$1"; } 2>/dev/null || { rm -f "$1.tmp.$$"; return 1; }
+}
 cb_env_warn() {
   local f
   if [[ "${CB_ENV_QUIET:-}" == 1 ]]; then
     f="${XDG_STATE_HOME:-$HOME/.local/state}/$cb_state_name"
-    { cb_state_mkdir "$f" && printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "${0##*/}" "$1" >>"$f/env-names.log"; } 2>/dev/null || true
+    { cb_state_mkdir "$f" && { cb_cap_log "$f/env-names.log"; printf '%s %s: %s\n' "$(date -u +%FT%TZ)" "${0##*/}" "$1" >>"$f/env-names.log"; }; } 2>/dev/null || true
   else
     printf 'choirbus: %s\n' "$1" >&2
   fi
