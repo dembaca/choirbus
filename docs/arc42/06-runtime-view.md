@@ -2547,7 +2547,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 
 ## 6.48 The console serves a person's settings
 
-**Amended by ADR-038 (proposed 2026-12-18):** the settings cache kept per console.
+**Amended by ADR-038 (2026-12-18):** the settings cache kept per console.
 
 **Purpose:** A person's host gets the settings that hold no secret from the operator console instead of twelve values by hand (ten since 0.118.0: a host ignores `CB_MM_CHAT_URL` and `CB_MM_TEAM`; ADR-015, the addition of 2026-12-03, point 1). Steps 1 to 7 are the console's side, built in 0.110.0: the public endpoint, the values it serves, its rate bound, the version pin it checks, and the operator's command for the fingerprint a person gives beside the console's address (point 2). Steps 8 to 14 are the host's side, built in 0.110.0 too: the fetch at every start of the MCP server, the comparison of the fingerprint, the cache and the confirmed set, the gate that keeps a session off the bus until they match, and what `bus_info` shows. Steps 15 to 17 are the console's side again, built in 0.111.0: Claude Code's marketplace from the same verified pin (ADR-015, the addition of 2026-12-06). Steps 18 and 19 are the host's side again, built in 0.114.0: the fingerprint from a TXT record the operator publishes, and TLS only as the operator's explicit choice (ADR-028 point 2).
 
@@ -2751,7 +2751,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 
 ## 6.51 Joining with one URL
 
-**Amended by ADR-038 (proposed 2026-12-18):** the join is `CB_JOIN_URL`, which wins over a `join.json` (step 4); `choirbus join` is no longer offered (steps 2, 3 and 8).
+**Amended by ADR-038 (2026-12-18):** the join is `CB_JOIN_URL`, which wins over a `join.json` (step 4); `choirbus join` is no longer offered (steps 2, 3 and 8).
 
 **Purpose:** A person puts a host's agents on the bus with one URL instead of the console's address and a fingerprint (ADR-028 points 1, 3 and 4, built in 0.114.0). The join URL names the console and optionally a home, and carries no authority: it is no secret and holds no token. The person's command logs in at the host's terminal, whoever approves that login is the agents' owner (ADR-028's amendment of 2026-12-11, built in 0.116.0; before it the person typed the owner), and only their command writes the join settings, outside what the agent can write. The fingerprint then comes as [the console serves a person's settings (RT-6.48)](#648-the-console-serves-a-persons-settings) steps 18 and 19 say: set by hand, or the operator's TXT record. The console's "Add agent" drawer that makes the URL (ADR-028 point 6; on the Homes and the Agents page since 0.117.0, before the Manage page's "Add agents") is [a person's own homes (RT-6.50)](#650-a-persons-own-homes) steps 10 and 11; the console's own page for a join URL is step 11 here. The login's link and code shown outside the model (ADR-028 point 5) are not part of this scenario.
 
