@@ -3,8 +3,8 @@
 This page is for a person who puts a host's agents on the bus, on any harness. From 0.130.0
 no command runs at the host: the join is the environment variable `CB_JOIN_URL`
 ([one host, several consoles, no command at the host (ADR-038)](arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)).
-`choirbus join`, `choirbus-trust`, `~/.config/choirbus/join.json` and `trust.json` are no
-longer read.
+The host commands of the releases before are gone, and nothing in `~/.config/choirbus` is read
+any more: neither the join file `join.json` nor the pin files `trust.json` and `trust.pinned`.
 
 Why it works this way is in
 [joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url); how a
@@ -103,6 +103,14 @@ wants the set fixed copies the page's `cbpin1-…` line into `CB_OWNER_PIN` (or 
 `CB_OWNER_PIN_FILE`): then only keys in both count. `bus_info.trust.keys` shows what counts and
 warns when the newest record is over two days old. The memory is the file `owner_keys` in the
 host's login store: delete it to start anew after the console's origin changed on purpose.
+
+**The key list alone pins your host** (from 0.130.0, when the host has no `CB_OWNER_PIN`): once
+it has read your record, a 👍 or a "yes" in Mattermost approves nothing there; answer an ask on
+the console's Asks page with your passkey. Without a record and without a pin your host runs on
+names, and `bus_info.trust.warning` says so. A host that was pinned by `trust.json` before 0.130.0
+now takes the record's current list at its first use; set `CB_OWNER_PIN` before the update to
+keep a fixed set. The server says once at its start when `trust.json` is still there: remove it
+and `trust.pinned`.
 
 ## The limits that stay
 

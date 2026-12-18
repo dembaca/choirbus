@@ -10,6 +10,26 @@ bundled NATS, the chart's configuration already holds them; with a NATS of your 
 with [`services/auth/nats-server.example.conf`](../../services/auth/nats-server.example.conf).
 Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 
+## Upgrading to 0.130.0: no command at the host
+
+From 0.130.0 nothing runs at a host and `~/.config/choirbus` holds nothing the server reads
+([ADR-038](../arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)).
+Nothing changes on the server side; these are the hosts' steps, best done before they update:
+
+1. **The join:** set `CB_JOIN_URL` (the line the console's "Add agent" drawer shows) in each
+   project's environment, where the agent cannot write it. `join.json` is no longer read.
+2. **The pin:** a host pinned by `trust.json` moves to the key list memory, which takes the
+   record's current list at its first use. Who wants a fixed set copies the console's `cbpin1-…`
+   line from "Your keys" into `CB_OWNER_PIN` first. With a key list record a host approves
+   nothing by an unsigned 👍 in Mattermost: asks are answered on the console's Asks page.
+3. **The fingerprint:** the mark `join.fingerprint-required` is gone, so a `tls-only` from DNS is
+   followed; who wants the comparison sets `CB_SETTINGS_FINGERPRINT`, outside the agent's reach.
+4. **Then remove** `~/.config/choirbus/trust.json`, `trust.pinned`, `join.fingerprint-required`
+   and `join.json`.
+
+A host before 0.130.0 that still runs its pin command waits for an owner key that no console
+sends any more; nothing fails.
+
 ## Upgrading to 0.125.0: the person's key list record
 
 From 0.125.0 the login service publishes a person's registered passkeys as a record on
@@ -26,7 +46,7 @@ and makes one consumer per agent (`<agent>_keys`).
    `CB_AUTH_CONSOLE_ORIGIN`): the console's host name and origin. A key is bound to this pair; after
    a change, people register their keys again. Unset, registering a key answers 503.
 3. **Order:** the login service first, then the console and the hosts.
-4. **The hosts' side.** A host with a `trust.json` counts no key until the record names its keys:
+4. **The hosts' side.** A host with a pin file (before 0.130.0) counts no key until the record names its keys:
    ask people to register their passkeys on the console's "Your keys" page before their hosts
    update. A person with a record is pinned on every host at once, and the names in
    `CB_TRUSTED_HUMANS` stop counting there. What a host remembers and how to reset it:

@@ -2643,7 +2643,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 
 ### Sequence
 
-1. **The refusal** (`config.REMOVED`, checked by `config.check` in `entry.main` before anything is read). `CB_HOST` set, also empty, refuses the start in one line on stderr, `` choirbus: CB_HOST is removed since 0.114.0 (RT-6.49): set CB_JOIN_URL to the join URL from the console, and the NATS address comes from the console or by hand (ADR-028) ``, never its value (before 0.130.0 the line named the host command too). An unexpanded `${CB_HOST}` from a plugin manifest counts as unset. `CB_HOST` stays a known name, so it is refused, never reported as an unknown setting.
+1. **The refusal** (`config.REMOVED`, checked by `config.check` in `entry.main` before anything is read). `CB_HOST` set, also empty, refuses the start in one line on stderr, `` choirbus: CB_HOST is removed since 0.114.0 (RT-6.49): set CB_JOIN_URL to the console's join URL, and the NATS address comes from the console or by hand (ADR-028, ADR-038) ``, never its value (before 0.130.0 the line named the host command too). An unexpanded `${CB_HOST}` from a plugin manifest counts as unset. `CB_HOST` stays a known name, so it is refused, never reported as an unknown setting.
 2. **Nothing is derived any more.** `CB_NATS_URL`, `CB_RECORDS_URL` and the console's address come from a join URL and the console's served settings (RT-6.48) or by hand only; `bus_info.settings` has no `host` key and no `console_derived`.
 
 ### Error Handling
