@@ -11,6 +11,7 @@ import asyncio
 import base64
 import dataclasses
 import json
+import logging
 import time
 import unittest.mock as mock
 from typing import Any
@@ -475,9 +476,19 @@ async def test_an_act_is_checked_before_it_leaves(secure: Console) -> None:
     assert authd.calls == []
 
 
-async def test_the_login_services_word_passes_through(secure: Console) -> None:
+async def test_the_login_services_word_passes_through(secure: Console,
+                                                      caplog: pytest.LogCaptureFixture) -> None:
     cookie, authd = await homes_login(secure)
     site = "https://console.example"
+    # #1195: a 400 reaches the page with its reason, and the log names it too
+    why = "bridges: this installation binds no home to a chat (CB_AUTH_HOMES_BRIDGES is unset)"
+    authd.answers[("POST", "/v1/homes")] = (400, {"error": why + "\n"}, {})
+    with caplog.at_level(logging.INFO, logger="console"):
+        status, doc = await post(secure, "/v1/homes/act",
+                                 {"act": "create", "name": "dev", "bridges": ["mattermost"]},
+                                 cookie, origin=site)
+    assert status == 400 and doc["error"].startswith(why)
+    assert "console homes: create dev by " in caplog.text and f": 400 ({why}?)" in caplog.text
     authd.answers[("POST", "/v1/homes")] = (403, {"error": "not under the bus's login rule:"
                                                    " the directory does not know you yet"}, {})
     status, doc = await post(secure, "/v1/homes/act", {"act": "create", "name": "dev"},

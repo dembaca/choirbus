@@ -141,6 +141,23 @@ func TestHomeCreateRecord(t *testing.T) {
 	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"y","bridges":["mattermost","mattermost"]}`, 400)
 }
 
+// #1195: where the service offers no chat, a binding is refused with a reason
+// the person can act on, not the general rule; a home without one is made.
+func TestHomeCreateWithABridgeWhereNoneIsOffered(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 3, HomesRetiredTerm: time.Hour})
+	code, body, _ := e.do(t, "POST", "/v1/homes", e.carol, `{"name":"mine","bridges":["mattermost"]}`)
+	want(t, "create with a bridge", code, 400, body)
+	if !strings.Contains(string(body), "binds no home to a chat") {
+		t.Fatalf("the refusal does not say why: %s", body)
+	}
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"mine"}`, 201)
+	code, body, _ = e.do(t, "PUT", "/v1/homes/mine/bridges", e.carol, `{"bridges":["mattermost"]}`)
+	want(t, "bind", code, 400, body)
+	if !strings.Contains(string(body), "binds no home to a chat") {
+		t.Fatalf("the refusal does not say why: %s", body)
+	}
+}
+
 func TestHomeNameTakenAlsoWhenRetired(t *testing.T) {
 	e := setupHomes(t, Config{})
 	e.create(t, e.carol, "mine")

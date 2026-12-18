@@ -16,6 +16,11 @@ import (
 // before it starts again.
 const carrierRetry = time.Minute
 
+// carrierRightsWait is how long a new home waits for the reconnect that brings
+// its rights before it starts anyway (#1195): the renewer reconnects within
+// renewDebounce of the change, so this only bounds a reconnect that failed.
+const carrierRightsWait = 30 * time.Second
+
 // carrier runs a reader and its filter check for each home the set carries
 // (#318): a home that joins starts, one that leaves (halted, retired, its
 // binding dropped) stops, with no restart of the bridge. A reader that stops
@@ -33,6 +38,11 @@ type carrier struct {
 	retry   time.Duration
 	// reconnected wakes a stopped home's reader at the bridge's next connect
 	reconnected *reconnects
+	// held says whether the bridge's credential holds a home's rights (the
+	// renewer's holds); nil: every home's. A home not held waits for the next
+	// connect, at most rightsWait, before its reader and filter check start.
+	held       func(home string) bool
+	rightsWait time.Duration
 
 	mu      sync.Mutex
 	running map[string]*carried
@@ -122,12 +132,15 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 	}
 	var wg sync.WaitGroup
 	wg.Add(2)
+	rights := c.waitForRights(home) // taken now: a reconnect from here on counts
 	go func() {
 		defer wg.Done()
+		<-rights
 		fc.Run(hctx, nc)
 	}()
 	go func() {
 		defer wg.Done()
+		<-rights
 		for hctx.Err() == nil {
 			again := c.reconnected.next() // taken first: a reconnect during the run counts
 			err := r.Run(hctx, nc, channelID)
@@ -151,4 +164,29 @@ func (c *carrier) start(ctx context.Context, nc *nats.Conn, home string) *carrie
 		close(h.done)
 	}()
 	return h
+}
+
+// waitForRights is closed once the home may start: at once when the credential
+// holds its rights, else at the bridge's next connect or after rightsWait.
+func (c *carrier) waitForRights(home string) <-chan struct{} {
+	ready := make(chan struct{})
+	if c.held == nil || c.held(home) {
+		close(ready)
+		return ready
+	}
+	again := c.reconnected.next()
+	wait := c.rightsWait
+	if wait <= 0 {
+		wait = carrierRightsWait
+	}
+	c.log.Info("bridge: a new home waits for the connect that brings its rights", "home", home, "at_most", wait.String())
+	go func() {
+		defer close(ready)
+		select {
+		case <-again:
+		case <-time.After(wait):
+			c.log.Warn("bridge: a new home starts without the connect for its rights", "home", home)
+		}
+	}()
+	return ready
 }

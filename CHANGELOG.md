@@ -9,6 +9,13 @@ before 0.5.0 are described in the git history.
 
 - **`choirbus-sweep.sh` cleans what no session owns (#1194):** the status line's usage throttle (`usage-sent-*.json` and the `*.json.<pid>` a cut write leaves) after 7 days, a start stage's `start-stage-*.lock` after 1 day while no process holds it, and the folder `~/.local/state/mm-agent-bus` of releases before 0.113.0 (kept while a file in it names a running process). `env-names.log` is kept to about 1 MiB: the hooks cut it to its newer half as they write, the sweep once more. New `--report`: reads only, prints what the state folder holds by class, then what `--apply` would remove. [The sweep's rows](docs/arc42/06-runtime-view.md#61-host-managed-session-lifecycle).
 
+### Fixed
+
+- **The DG-i pilot's small findings (#1195):**
+  - **A new home no longer gives a `Publish Violation`** for `$JS.API.CONSUMER.INFO.BUS.bridge_<home>`: its reader and filter check wait for the bridge's reconnect that brings the home's rights, at most 30 s, instead of starting a few seconds before it (RT-6.36 step 9).
+  - **A home with a binding where the login service offers none** (`CB_AUTH_HOMES_BRIDGES` unset) is refused with that reason, not with the general rule *each product at most once, and only one the service offers*; the console's log line for a refused act names the reason too.
+  - **The console's NATS warnings say what happened:** nats-py's own words beside the type name, e.g. `NATS UnexpectedEOF: nats: unexpected EOF; connecting again`, where they said only `NATS UnexpectedEOF`.
+
 ## 0.129.0
 
 ### Added

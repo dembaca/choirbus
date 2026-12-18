@@ -107,10 +107,11 @@ func run(log *slog.Logger) error {
 	// carried homes change.
 	homesChanged := set.Watch()
 	woke := &reconnects{} // a home's reader that stopped tries again at once
+	renew := newRenewer(nc, set.List, set.CaughtUp, log)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		renewOnHomes(ctx, nc, set.List, set.CaughtUp, homesChanged, woke, log)
+		renewOnHomes(ctx, nc, renew, homesChanged, woke)
 	}()
 	permissionDMs := false // set once the permission handler is wired
 	fileCopies := false    // set once the file handler is wired
@@ -181,7 +182,7 @@ func run(log *slog.Logger) error {
 		kv.WatchSize(ctx, log)
 	}()
 	// Each carried home's reader, started and stopped as the set changes (#318).
-	car := &carrier{set: set, log: log, stuck: h.stuckOn, unnoted: h.answersMissing, reconnected: woke, pipeline: func(home string) (*reader.Reader, *reader.FilterCheck) {
+	car := &carrier{set: set, log: log, stuck: h.stuckOn, unnoted: h.answersMissing, reconnected: woke, held: renew.holds, pipeline: func(home string) (*reader.Reader, *reader.FilterCheck) {
 		cid := func(ctx context.Context) (string, error) { return set.ChannelID(ctx, home) }
 		lk := &links.Resolver{Presence: snapshot, Roster: roster{client: client, cid: cid},
 			Window: 90 * time.Second, TTL: 30 * time.Second}
