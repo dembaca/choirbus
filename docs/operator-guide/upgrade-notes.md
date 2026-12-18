@@ -20,7 +20,7 @@ Nothing changes on the server side; these are the hosts' steps, best done before
    project's environment, where the agent cannot write it. `join.json` is no longer read.
 2. **The pin:** a host pinned by `trust.json` moves to the key list memory, which takes the
    record's current list at its first use. Who wants a fixed set copies the console's `cbpin1-…`
-   line from "Your keys" into `CB_OWNER_PIN` first. With a key list record a host approves
+   line from "Your signing keys" into `CB_OWNER_PIN` first. With a key list record a host approves
    nothing by an unsigned 👍 in Mattermost: asks are answered on the console's Asks page.
    While `trust.json` or `trust.pinned` is there and nothing else pins the host yet (the first
    start, offline, a slow login service, no rights on the `KEYS` stream), the host stays closed
@@ -50,7 +50,7 @@ and makes one consumer per agent (`<agent>_keys`).
    a change, people register their keys again. Unset, registering a key answers 503.
 3. **Order:** the login service first, then the console and the hosts.
 4. **The hosts' side.** A host with a pin file (before 0.130.0) counts no key until the record names its keys:
-   ask people to register their passkeys on the console's "Your keys" page before their hosts
+   ask people to register their passkeys on the console's "Your signing keys" page before their hosts
    update. A person with a record is pinned on every host at once, and the names in
    `CB_TRUSTED_HUMANS` stop counting there. What a host remembers and how to reset it:
    [joining the bus](../join.md#the-owners-keys-from-the-key-list-record).

@@ -40,9 +40,9 @@ export function useSigner(api: ConsoleApi, operator: Operator | null, asks: read
       async keys() { return (await read()).keys },
       async proof(ask, choice, card, hostKey) {
         if (!needsProof(ask, choice)) return null
-        listed = null   // the list as it is now: a key removed on "Your keys" no longer signs
+        listed = null   // the list as it is now: a key removed on "Your signing keys" no longer signs
         const { rp, keys } = await read()
-        if (!rp) throw new Error("no passkey is listed for you: add one on the page \"Your keys\"")
+        if (!rp) throw new Error("no passkey is listed for you: add one on the page \"Your signing keys\"")
         const signing: Signing = { anchor, rp, keys: keys.map((k) => k.credential_id), store, homes: homesRef.current }
         return await proofFor({ ask, choice, card }, signing, hostKey)
       },

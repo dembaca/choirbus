@@ -9,7 +9,7 @@ import { unb64u } from "./signedobj"
 const vector = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/pin-line.json", import.meta.url)), "utf8")) as {
   anchor: string; view: KeysView; line: string; unpinnable: { alg: string; public_key: string } }
 
-describe("RT-6.55 step 8 the owner's fixed pin line on the page \"Your keys\"", () => {
+describe("RT-6.55 step 8 the owner's fixed pin line on the page \"Your signing keys\"", () => {
   it("makes the line the host's ownerpin.encode makes from the same key list (ES256, EdDSA, RS256)", async () => {
     expect(await pinLine(vector.anchor, vector.view)).toBe(vector.line)
   })

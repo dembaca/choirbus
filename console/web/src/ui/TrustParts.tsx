@@ -16,7 +16,7 @@ export function failureText(e: unknown): string {
 }
 
 /** The passkey this browser made for a person before 0.130.0 (pin form: credential id, SPKI, algorithm, label),
- * kept per anchor by the earlier step "Your key at a host": "Your keys" offers to move it onto the list, and a
+ * kept per anchor by the earlier step "Your key at a host": "Your signing keys" offers to move it onto the list, and a
  * follow signs with it while the list cannot be read. No private key is in it. */
 export interface StoredKey { cred: string; pub: string; alg: "ES256" | "EdDSA" | "RS256"; label: string }
 const KEY = (anchor: string): string => `cb.trust.key.${anchor}`

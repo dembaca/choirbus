@@ -123,3 +123,11 @@
   display: flex; flex-direction: column; gap: 8px; min-width: 0;
 }
 .homes-follow legend { padding: 0 4px; color: var(--muted); font-size: 12px; }
+/* "Your signing keys": the keys row by row, each with its Remove, and the way to add one below them, in one box */
+.keys-box {
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3)); border-radius: var(--radius);
+  padding: 8px 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.keys-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.keys-list__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.keys-console-only { font-weight: 600; }

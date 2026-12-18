@@ -28,7 +28,7 @@ your homes) shows these steps with your values filled in: choose the home and th
    export CB_RESPONSIBLE_HUMAN='<you>'
    # who wants it checked, also:
    # export CB_SETTINGS_FINGERPRINT='<from your operator>'
-   # export CB_OWNER_PIN='<the cbpin1-… line of the console's "Your keys" page>'
+   # export CB_OWNER_PIN='<the cbpin1-… line of the console's "Your signing keys" page>'
    ```
 
    The join URL is no secret and grants nothing. Its home is that project's home; another
@@ -98,7 +98,7 @@ order the hook looks for them:
 
 From 0.125.0 your host reads your passkeys from the login service's key list record
 ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)):
-you register a key once on the console's "Your keys" page, and nothing runs at the host. Who
+you register a key once on the console's "Your signing keys" page, and nothing runs at the host. Who
 wants the set fixed copies the page's `cbpin1-…` line into `CB_OWNER_PIN` (or a file named by
 `CB_OWNER_PIN_FILE`): then only keys in both count. `bus_info.trust.keys` shows what counts and
 warns when the newest record is over two days old. The memory is the file `owner_keys` in the

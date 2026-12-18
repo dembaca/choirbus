@@ -91,7 +91,7 @@ describe("the tabs", () => {
     expect(withMp).toContain("export CB_JOIN_URL=&#x27;https://c.example/join?owner=ann&#x27;\nexport CB_RESPONSIBLE_HUMAN=&#x27;ann&#x27;")
     expect(withMp).toContain("# export CB_SETTINGS_FINGERPRINT=")
     expect(withMp).toContain("# export CB_OWNER_PIN=")
-    expect(withMp).toContain("Your keys")
+    expect(withMp).toContain("Your signing keys")
     expect(withMp).toContain("~/.zshrc")
     // RT-6.57, ADR-038 point 2: the checked values protect only where the agent cannot write them
     expect(withMp).toContain("not in the project&#x27;s .envrc or .claude/settings.json")
