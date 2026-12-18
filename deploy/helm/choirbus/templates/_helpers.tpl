@@ -223,3 +223,19 @@ tolerations: {{- toYaml . | nindent 2 }}
 {{- define "choirbus.sizeLimit" -}}
 {{- if . }}sizeLimit: {{ . | quote }}{{ end }}
 {{- end -}}
+
+{{/*
+choirbus.natsCa: a service's CA for NATS (#1195). Its own value when set; else, when the bundled
+NATS's certificate comes from cert-manager with the in-cluster names (a private CA issuer: a public
+one refuses them, and its certificate needs no CA of ours), that Secret's ca.crt; else none.
+*/}}
+{{- define "choirbus.natsCa" -}}
+{{- $n := .root.Values.nats -}}
+{{- if .own -}}
+{{- toJson .own -}}
+{{- else if and $n.bundled $n.tls.certManager.enabled $n.tls.certManager.internalNames -}}
+{{- toJson (dict "name" (printf "%s-tls" (include "choirbus.name" (dict "root" .root "component" "nats"))) "key" "ca.crt") -}}
+{{- else -}}
+{}
+{{- end -}}
+{{- end -}}

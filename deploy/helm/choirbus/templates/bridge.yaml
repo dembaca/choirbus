@@ -11,8 +11,9 @@
 {{- if $b.secrets.signingKey }}
 {{- $files = append $files (dict "file" "signing.key" "ref" $b.secrets.signingKey "env" "CB_BRIDGE_SIGNING_KEY_FILE") }}
 {{- end }}
-{{- if $b.secrets.natsCa }}
-{{- $files = append $files (dict "file" "nats-ca.pem" "ref" $b.secrets.natsCa "env" "CB_BRIDGE_CA_FILE") }}
+{{- $natsCa := include "choirbus.natsCa" (dict "root" . "own" $b.secrets.natsCa) | fromJson }}
+{{- if $natsCa }}
+{{- $files = append $files (dict "file" "nats-ca.pem" "ref" $natsCa "env" "CB_BRIDGE_CA_FILE") }}
 {{- end }}
 {{- $env := dict
       "CB_BRIDGE_LISTEN_ADDR" "0.0.0.0:8095"
