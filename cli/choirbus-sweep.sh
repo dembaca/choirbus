@@ -4,6 +4,7 @@
 #   choirbus-sweep.sh            # dry run: list what would be removed
 #   choirbus-sweep.sh --apply    # actually remove
 #   choirbus-sweep.sh --apply --force   # include sessions that still look live
+#   choirbus-sweep.sh --report   # read only: what the state folder holds, by class, then the dry run
 #
 # Since ADR-032 no host registers or unregisters a Mattermost bot (the bridge owns every bot),
 # so the sweep touches no Mattermost API and needs no token: a session file of an older release
@@ -44,6 +45,13 @@
 # file is gone: the readiness file at once, the log after a day, the state
 # directory after an hour.
 #
+# What no session owns and nobody else removes (#1194): the status line's usage throttle
+# (usage-sent-<name>.json and the *.json.<pid> a cut write leaves) after 7 days; the lock
+# start stage's lock file (start-stage-<key>.json.lock) after 1 day, while no process holds it
+# (the hooks' nonce-<id> and tie-<hash>.lock files are left: see section 5); env-names.log, kept to about 1 MiB (the newer half stays);
+# and the folder ~/.local/state/mm-agent-bus of releases before 0.113.0, which nothing reads
+# (kept while a file in it names a running process). --report removes and writes nothing.
+#
 # Runs on the HOST: session files never enter a sandbox.
 set -uo pipefail
 
@@ -59,11 +67,13 @@ cd /
 
 APPLY=0
 FORCE=0
+REPORT=0
 for arg in "$@"; do
   case "$arg" in
     --apply) APPLY=1 ;;
     --force) FORCE=1 ;;
-    -h|--help) sed -n '2,47p' "$0"; exit 0 ;;
+    --report) REPORT=1 ;;
+    -h|--help) sed -n '2,/^[^#]/{/^#/p}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -86,6 +96,7 @@ every_dir() {
     FOUND+=("$d"/$1)
   done
 }
+if [[ "$REPORT" -eq 1 && "$APPLY" -eq 1 ]]; then echo "--report reads only: not with --apply" >&2; exit 2; fi
 removed=0
 kept=0
 skipped=0
@@ -142,8 +153,11 @@ is_name_state_file() {
   [[ "$(basename "$1")" =~ $NAME_STATE_RE ]] || return 1
   ! grep -Eq '^(export )?(CB_MM_BOT_TOKEN|MM_BOT_TOKEN|MM_REG_BOT_NAME|MM_BOT_NAME)=' "$1" 2>/dev/null
 }
+# The hooks' nonce-<id>.env of a harness session (#1194; section 5 removes the old ones): no bot, no token.
+NONCE_RE='^nonce-(sid-|opencode-|pi-)?[0-9a-f]{16}\.(env|lock)$'
 not_a_session() {
-  is_state_file "$1" || [[ "$(basename "$1")" =~ $ENDPOINT_RE ]] || is_name_state_file "$1"
+  is_state_file "$1" || [[ "$(basename "$1")" =~ $ENDPOINT_RE ]] || is_name_state_file "$1" \
+    || [[ "$(basename "$1")" =~ $NONCE_RE ]]
 }
 
 # The registrar's username prefix (arc42 §7.1): MM_AGENT_PREFIX, else the first old session
@@ -173,6 +187,49 @@ if [[ -z "${MM_AGENT_PREFIX:-}" && -z "${MM_REG_BOT_NAME:-}" ]]; then
     break
   done
   shopt -u nullglob
+fi
+
+# --- 0. --report: what the state folders hold, by class (read only) -----------
+# One row per class: count, size, oldest file and how many are older than 30 days; then the
+# dry run below lists what --apply would remove. Never prints a file's content or a name.
+if [[ "$REPORT" -eq 1 ]]; then
+  class_of() {
+    local n="$1"
+    case "$n" in
+      endpoint-*) echo endpoint ;;
+      nonce-*) echo nonce ;;
+      tie-*.lock) echo tie-lock ;;
+      usage-sent-*) echo usage-sent ;;
+      start-stage-*) echo start-stage ;;
+      env-names.log) echo env-log ;;
+      copied-*.env|key-*.lock) echo name-marker ;;
+      *.host.json|*.host.log) echo host-old ;;
+      login|trust-inbox|hosted) echo directory ;;
+      *) if [[ "$n" =~ $NAME_STATE_RE ]]; then echo name-state
+         elif [[ "$n" =~ $STATE_RE ]]; then echo bot-state
+         elif [[ "$n" == *.env ]]; then echo session
+         else echo other; fi ;;
+    esac
+  }
+  report_folder() {
+    local d="$1" now f n c m s
+    now="$(date +%s)"
+    [[ -d "$d" && ! -L "$d" ]] || return 0
+    echo "== $d"
+    printf '%-12s %6s %10s %12s %6s\n' class files bytes oldest-days '>30d'
+    for f in "$d"/* "$d"/.[!.]*; do
+      [[ -e "$f" || -L "$f" ]] || continue
+      n="$(basename "$f")"; c="$(class_of "$n")"
+      m="$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)" || m=$now
+      s="$(stat -c %s "$f" 2>/dev/null || stat -f %z "$f" 2>/dev/null)" || s=0
+      printf '%s %s %s\n' "$c" "$m" "$s"
+    done | awk -v now="$now" '
+      { c=$1; n[c]++; b[c]+=$3; a=int((now-$2)/86400); if (a>o[c]) o[c]=a; if (a>30) old[c]++ }
+      END { for (c in n) printf "%-12s %6d %10d %12d %6d\n", c, n[c], b[c], o[c], old[c] }' | sort
+  }
+  report_folder "$STATE_DIR"
+  report_folder "${XDG_STATE_HOME:-$HOME/.local/state}/mm-agent-bus"
+  echo "== what --apply would remove"
 fi
 
 # --- 1. session files --------------------------------------------------------
@@ -405,8 +462,77 @@ if (( hostfiles > 0 )); then
   fi
 fi
 
+# --- 5. what no session owns and nothing else removes (#1194) -----------------
+# sweep_old LABEL MINUTES [SELF] FILE...: the plain files (never a link) older than MINUTES that
+# no process holds: SELF means the file is its own lock; else the lock is the file's name with
+# .lock instead of .env. A pattern that matches nothing stays.
+sweep_old() {
+  local label="$1" min="$2" self=0 f lk n=0
+  shift 2
+  if [[ "${1:-}" == SELF ]]; then self=1; shift; fi
+  for f in "$@"; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    if [[ "$self" -eq 1 ]]; then lk="$f"; else lk="${f%.env}.lock"; fi
+    lock_held "$lk" && continue
+    [[ -n "$(find "$f" -mmin +"$min" 2>/dev/null)" ]] || continue
+    n=$((n + 1))
+    [[ "$APPLY" -eq 1 ]] && rm -f "$f"
+  done
+  (( n > 0 )) || return 0
+  if [[ "$APPLY" -eq 1 ]]; then
+    note "removed ${n} ${label}"
+  else
+    echo "would remove ${n} ${label}"
+  fi
+}
+shopt -s nullglob
+sweep_old "usage throttle file(s) of the status line older than 7 days" 10080 \
+  "$STATE_DIR"/usage-sent-*.json "$STATE_DIR"/usage-sent-*.json.[0-9]*
+sweep_old "start-stage lock(s) nobody holds, older than a day" 1440 SELF "$STATE_DIR"/start-stage-*.lock
+# nonce-<id>.env/.lock and tie-<hash>.lock stay: a server opens the free lock file, then locks
+# it, so a file removed in between is locked as a deleted one (session_file._hold_tie,
+# _hold_nonce), and a lock file's mtime does not move when it is locked: age says nothing.
+# The server removes its own nonce at its end.
+shopt -u nullglob
+
+# env-names.log is append-only (cb_env_warn caps it as it writes; this catches one a host
+# that does not run a hook any more left grown).
+log="$STATE_DIR/env-names.log"
+if [[ -f "$log" && ! -L "$log" ]] && cb_log_over_cap "$log"; then
+  if [[ "$APPLY" -eq 1 ]]; then
+    cb_cap_log "$log" && note "cut env-names.log to its newer half (over 1 MiB)"
+  else
+    echo "would cut env-names.log to its newer half (over 1 MiB)"
+  fi
+fi
+
+# --- 6. the state folder of releases before 0.113.0 ----------------------------
+# ~/.local/state/mm-agent-bus: no release since 0.113.0 reads or writes it (cb_state_names).
+# A file in it that names a running process (a session or a server of an old release that
+# is still up) keeps the whole folder.
+OLD_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/mm-agent-bus"
+if [[ -d "$OLD_STATE" && ! -L "$OLD_STATE" && -O "$OLD_STATE" ]]; then
+  busy=0
+  shopt -s nullglob
+  for f in "$OLD_STATE"/*.env; do
+    for k in CB_BUS_PID MM_BUS_PID CB_SESSION_PID MM_SESSION_PID CB_BUS_HOST_PID MM_BUS_HOST_PID; do
+      is_live "$(field "$f" "$k")" && busy=1
+    done
+  done
+  shopt -u nullglob
+  if [[ "$busy" -eq 1 ]]; then
+    note "left $OLD_STATE (a process named in it still runs)"
+  elif [[ "$APPLY" -eq 1 ]]; then
+    rm -rf "$OLD_STATE" && note "removed the state folder of releases before 0.113.0 ($OLD_STATE)"
+  else
+    echo "would remove the state folder of releases before 0.113.0 ($OLD_STATE)"
+  fi
+fi
+
 if [[ "$APPLY" -eq 1 ]]; then
   note "sweep done: ${removed} removed, ${kept} failed, ${skipped} left alone as active"
+elif [[ "$REPORT" -eq 1 ]]; then
+  note "report only: nothing removed; --apply removes what 'would remove' lists"
 else
   note "dry run — re-run with --apply to remove"
 fi

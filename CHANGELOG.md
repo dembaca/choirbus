@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.130.0
+
+### Added
+
+- **`choirbus-sweep.sh` cleans what no session owns (#1194):** the status line's usage throttle (`usage-sent-*.json` and the `*.json.<pid>` a cut write leaves) after 7 days, a start stage's `start-stage-*.lock` after 1 day while no process holds it, and the folder `~/.local/state/mm-agent-bus` of releases before 0.113.0 (kept while a file in it names a running process). `env-names.log` is kept to about 1 MiB: the hooks cut it to its newer half as they write, the sweep once more. New `--report`: reads only, prints what the state folder holds by class, then what `--apply` would remove. [The sweep's rows](docs/arc42/06-runtime-view.md#61-host-managed-session-lifecycle).
+
 ## 0.129.0
 
 ### Added
