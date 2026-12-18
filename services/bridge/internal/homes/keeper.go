@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -71,7 +72,35 @@ type Poster interface {
 // LoginService is the login service's two requests for the bridge.
 type LoginService interface {
 	ReportChatID(ctx context.Context, home, id string) error
+	// ReportPeople reports the channel's id and who the bridge added and who it could not (#1192).
+	ReportPeople(ctx context.Context, home, id string, rep PeopleReport) error
 	People(ctx context.Context, home string) ([]string, error) // the owner and the members, as anchors
+}
+
+// Why a person is not in the home's channel, as the login service words it (directory.ChatGap).
+const (
+	WhyNoAccount   = "no_account"
+	WhyAmbiguous   = "ambiguous"
+	WhyNotInTeam   = "not_in_team"
+	WhyDeactivated = "deactivated"
+	WhyBot         = "bot"
+	WhyAddFailed   = "add_failed"
+)
+
+// MaxGaps is how many people one report names (the login service takes no more).
+const MaxGaps = 200
+
+// Gap is a person of the home the bridge could not add, by anchor, and why.
+type Gap struct {
+	Anchor string `json:"anchor"`
+	Why    string `json:"why"`
+}
+
+// PeopleReport is the outcome of one pass over a home's people: how many are in its channel
+// (added now, or already in), and who is not.
+type PeopleReport struct {
+	Added   int   `json:"added"`
+	Missing []Gap `json:"missing"`
 }
 
 // Accounts are the login service's account records (inbound.Accounts): the
@@ -79,6 +108,8 @@ type LoginService interface {
 // bound to while it logs in as its proof says.
 type Accounts interface {
 	Owner(anchor string) string
+	Count(anchor string) int // how many accounts are bound to the anchor: 0, 1, or several (Owner says "")
+	Pending(anchor string) bool
 	Bound(userID, authService, authData string) string
 	CaughtUp() bool
 }
@@ -126,9 +157,11 @@ type Keeper struct {
 	// (the manage page's walk, #318). nil: only PeopleEvery.
 	AccountsChanged <-chan struct{}
 
-	mu      sync.Mutex
-	warned  map[string]string    // home -> the last warning, logged once
-	aligned map[string]time.Time // home -> when its people were last added
+	mu         sync.Mutex
+	warned     map[string]string       // home -> the last warning, logged once
+	aligned    map[string]time.Time    // home -> when its people were last added
+	reported   map[string]PeopleReport // home -> the last people report the login service took
+	gapsLogged map[string]string       // home -> the last "not in the channel" warning, logged once
 }
 
 // Run follows the records until ctx ends: at each change and every Every.
@@ -308,10 +341,14 @@ func (k *Keeper) pending(ctx context.Context, home string, rec Record, note *Not
 		// pinned homes keep their channels found by name, as before
 		return k.provision(ctx, home, rec, note)
 	case note.State == Active && cid != "" && k.Admin != nil && k.due(home):
-		if _, err := k.join(ctx, home, cid); err != nil {
+		rep, err := k.join(ctx, home, cid)
+		if err != nil {
 			return err
 		}
 		k.mark(home)
+		if !k.Set.IsPinned() { // a pinned home's channel id is not the directory's to hold
+			k.reportPeople(ctx, home, cid, rep)
+		}
 	case note.State == Retired && !note.Archived && cid != "" && k.Admin != nil:
 		return k.archive(ctx, home, rec, note, cid)
 	}
@@ -372,19 +409,21 @@ func (k *Keeper) provision(ctx context.Context, home string, rec Record, note *N
 			return err
 		}
 	}
-	added, err := k.join(ctx, home, id)
+	rep, err := k.join(ctx, home, id)
 	if err != nil {
 		return err
 	}
 	if !k.Accounts.CaughtUp() {
 		return nil // the records went away mid-pass: report once the people are added
 	}
-	if err := k.Dir.ReportChatID(ctx, home, id); err != nil {
+	if err := k.Dir.ReportPeople(ctx, home, id, rep); err != nil {
 		return fmt.Errorf("the channel's id is not reported: %w", err)
 	}
 	k.mark(home)
+	k.noteReported(home, rep)
 	k.Log.Info("homes: the channel's id reported to the login service", "home", home, "channel", id,
-		"people", added)
+		"people", rep.Added, "not_added", len(rep.Missing))
+	k.warnGaps(home, rep)
 	return nil
 }
 
@@ -430,49 +469,138 @@ func intent() string {
 }
 
 // join adds the bridge bot and the home's people; it only adds, never
-// removes (ADR-016 decision 5). A person who cannot be added is logged and
-// skipped: one account must not keep the home from its channel. The check
-// that the channel is not open comes first and reads the type with the admin
-// token: the bridge bot cannot read a private channel before it is in it, so
-// a new home's channel would never get its bot (#1179).
-func (k *Keeper) join(ctx context.Context, home, channelID string) (int, error) {
+// removes (ADR-016 decision 5). A person who cannot be added is noted with the
+// reason and skipped: one account must not keep the home from its channel (#1192: the
+// report is how the owner learns it). The check that the channel is not open
+// comes first and reads the type with the admin token: the bridge bot cannot
+// read a private channel before it is in it, so a new home's channel would
+// never get its bot (#1179).
+func (k *Keeper) join(ctx context.Context, home, channelID string) (PeopleReport, error) {
 	if err := k.Set.guardOpenBy(ctx, home, channelID, k.Admin.ChannelOpen); err != nil {
-		return 0, err // a home that is not public gets no people into an open channel
+		return PeopleReport{}, err // a home that is not public gets no people into an open channel
 	}
 	if err := k.Admin.AddMember(ctx, channelID, k.BotID); err != nil {
-		return 0, fmt.Errorf("the bridge bot is not joined: %w", err)
+		return PeopleReport{}, fmt.Errorf("the bridge bot is not joined: %w", err)
 	}
 	people, err := k.Dir.People(ctx, home)
 	if err != nil {
-		return 0, fmt.Errorf("the home's people are not read: %w", err)
+		return PeopleReport{}, fmt.Errorf("the home's people are not read: %w", err)
 	}
-	added := 0
+	rep := PeopleReport{Missing: []Gap{}}
 	for _, anchor := range people {
-		uid := k.person(ctx, anchor)
+		uid, why := k.person(ctx, anchor)
 		if uid == "" {
+			rep.Missing = append(rep.Missing, Gap{Anchor: anchor, Why: why})
 			continue
 		}
 		if err := k.Admin.AddMember(ctx, channelID, uid); err != nil {
 			k.Log.Warn("homes: a person is not added to the home's channel", "home", home, "user", uid, "error", err)
+			rep.Missing = append(rep.Missing, Gap{Anchor: anchor, Why: WhyAddFailed})
 			continue
 		}
-		added++
+		rep.Added++
 	}
-	return added, nil
+	if len(rep.Missing) > MaxGaps {
+		rep.Missing = rep.Missing[:MaxGaps]
+	}
+	return rep, nil
 }
 
 // person is the Mattermost account of an anchor that may be added: its record
-// binds it with the binding's proof, in the team, active, no bot; "" else.
-func (k *Keeper) person(ctx context.Context, anchor string) string {
-	uid := k.Accounts.Owner(anchor)
+// binds it with the binding's proof, in the team, active, no bot. Else "" and
+// why not: no account bound (or not yet: see settled), several, not in the
+// team, deactivated, a bot.
+func (k *Keeper) person(ctx context.Context, anchor string) (uid, why string) {
+	uid = k.Accounts.Owner(anchor)
 	if uid == "" {
-		return ""
+		if k.Accounts.Count(anchor) > 1 {
+			return "", WhyAmbiguous
+		}
+		return "", WhyNoAccount
 	}
 	p, err := k.Admin.Person(ctx, uid)
-	if err != nil || p.Deleted || p.Bot || !p.InTeam || k.Accounts.Bound(uid, p.AuthService, p.AuthData) != anchor {
-		return ""
+	switch {
+	case err != nil:
+		return "", WhyAddFailed
+	case p.Deleted:
+		return "", WhyDeactivated
+	case p.Bot:
+		return "", WhyBot
+	case !p.InTeam:
+		return "", WhyNotInTeam
+	case k.Accounts.Bound(uid, p.AuthService, p.AuthData) != anchor:
+		return "", WhyNoAccount
 	}
-	return uid
+	return uid, ""
+}
+
+// settled says no gap of rep may still close by itself on the next sweep: no gap of the
+// reason no_account for an anchor whose binding may still come (Accounts.Pending, #856).
+func (k *Keeper) settled(rep PeopleReport) bool {
+	for _, g := range rep.Missing {
+		if g.Why == WhyNoAccount && k.Accounts.Pending(g.Anchor) {
+			return false
+		}
+	}
+	return true
+}
+
+// reportPeople tells the login service the outcome of a pass over a carried home, once it
+// changed and once the account records settled: the owner's page shows it. A bridge talking
+// to a login service of an older release is harmless: it ignores the field (the console then
+// says "unknown"). A failure is logged and tried again at the next pass.
+func (k *Keeper) reportPeople(ctx context.Context, home, id string, rep PeopleReport) {
+	if !k.Accounts.CaughtUp() || !k.settled(rep) {
+		return
+	}
+	k.warnGaps(home, rep)
+	if k.sameReport(home, rep) {
+		return
+	}
+	if err := k.Dir.ReportPeople(ctx, home, id, rep); err != nil {
+		k.Log.Warn("homes: the people of the channel are not reported", "home", home, "error", err)
+		return
+	}
+	k.noteReported(home, rep)
+}
+
+func (k *Keeper) sameReport(home string, rep PeopleReport) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	last, ok := k.reported[home]
+	return ok && last.Added == rep.Added && slices.Equal(last.Missing, rep.Missing)
+}
+
+func (k *Keeper) noteReported(home string, rep PeopleReport) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.reported == nil {
+		k.reported = map[string]PeopleReport{}
+	}
+	k.reported[home] = rep
+}
+
+// warnGaps logs, once per change, the people of a home that are not in its channel and why
+// (#1192): until now a home came up with `people: 0` and no word.
+func (k *Keeper) warnGaps(home string, rep PeopleReport) {
+	if len(rep.Missing) == 0 {
+		return
+	}
+	parts := make([]string, 0, len(rep.Missing))
+	for _, g := range rep.Missing {
+		parts = append(parts, g.Anchor+": "+g.Why)
+	}
+	msg := "people of the home are not in its channel (" + strings.Join(parts, ", ") + ")"
+	k.mu.Lock()
+	if k.gapsLogged == nil {
+		k.gapsLogged = map[string]string{}
+	}
+	same := k.gapsLogged[home] == msg
+	k.gapsLogged[home] = msg
+	k.mu.Unlock()
+	if !same {
+		k.Log.Warn("homes: "+msg, "home", home)
+	}
 }
 
 // line posts as the bridge bot; a line that fails is logged, never retried:

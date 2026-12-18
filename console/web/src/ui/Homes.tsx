@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
-import type { AgentCard, AgentsBy, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
+import type { AgentCard, AgentsBy, ChatGapWhy, ChatPeopleRow, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
 import { OtherHomes } from "./TrustFollow"
@@ -304,12 +304,42 @@ export function mirrorText(home: HomeRecord): string {
   return bound.length === 0 ? "no chat channel" : bound.map((b) => b === "mattermost" ? "Mattermost" : b).join(", ")
 }
 
+/** What to do about a person who is not in the home's Mattermost channel, by the bridge's reason. */
+const GAP_TEXT: Record<ChatGapWhy, string> = {
+  no_account: "no Mattermost account is bound to them yet: log in to Mattermost once with the same account as here (Keycloak or LDAP); the channel fills within minutes",
+  ambiguous: "more than one Mattermost account belongs to them: an administrator must deactivate one",
+  not_in_team: "their Mattermost account is not in the bridge's team: ask a Mattermost administrator to add it",
+  deactivated: "their Mattermost account is deactivated",
+  bot: "the Mattermost account bound to them is a bot",
+  add_failed: "Mattermost refused to add them: see the bridge's log",
+}
+
+/** The line under a home's chat mirror (#1192, RT-6.50 step 12), or null for a home without a Mattermost
+ * binding (no row). Never silent: "unknown" says so, "in" says so, and a gap says why and what to do. */
+export function chatPeopleLine(row: ChatPeopleRow | undefined, names: Record<string, string>): { text: string; warn: boolean } | null {
+  if (row === undefined) return null
+  if (row.state === "unknown") return { text: "Whether you are in the Mattermost channel is not known yet.", warn: false }
+  const others = (row.others ?? []).map((o) => `${o.sub !== undefined ? personName(names, o.sub) : (o.label ?? "someone")}: ${GAP_TEXT[o.why]}`)
+  const own = row.state === "not_in" && row.why !== undefined ? `You are not in the Mattermost channel yet: ${GAP_TEXT[row.why]}.` : ""
+  if (own === "" && others.length === 0) return { text: "You are in the Mattermost channel.", warn: false }
+  return { text: [own, ...(others.length > 0 ? [`Not in the channel: ${others.join("; ")}.`] : [])].filter((t) => t !== "").join(" "), warn: true }
+}
+
+/** The line under the chat mirror, from `chatPeopleLine`; nothing without one. */
+function ChatNote({ chat, names, hide }: { chat?: ChatPeopleRow; names: Record<string, string>; hide: boolean }) {
+  const line = hide ? null : chatPeopleLine(chat, names)
+  if (line === null) return null
+  return <span className={`home-row__note${line.warn ? " home-row__note--warn" : ""}`} role="status">{line.text}</span>
+}
+
 /** One own home as the canvas's compact row: name, state and agents, the three summary cells
  * (chat mirror, ask mode, mandate), Edit and Remove; its forms open below on Edit. No hooks. */
-export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, onAddAgent, children }: {
+export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confirm, onAddAgent, children }: {
   home: HomeRecord
   names: Record<string, string>
   agents?: number
+  /** Whether people are in the home's Mattermost channel (`chat_people`, #1192). */
+  chat?: ChatPeopleRow
   open: boolean
   onEdit: () => void
   onAct: Act
@@ -344,6 +374,7 @@ export function HomeRow({ home, names, agents, open, onEdit, onAct, confirm, onA
             <span className={`homes-dot${Object.keys(home.bindings ?? {}).length > 0 ? " homes-dot--on" : ""}`} aria-hidden="true" />
             {mirrorText(home)}
           </span>
+          <ChatNote chat={chat} names={names} hide={retired} />
         </div>
         <div className="home-row__cell">
           <span className="home-row__label">Ask mode</span>
@@ -659,7 +690,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
             {data?.owned.map((home) => (
-              <HomeRow key={home.name} home={home} names={data.names} agents={count?.(home.name)}
+              <HomeRow key={home.name} home={home} names={data.names} agents={count?.(home.name)} chat={data.chat_people?.[home.name]}
                 open={editing === home.name} onEdit={() => { setEditing(editing === home.name ? null : home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent}>
                 <PurposeSetting home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}

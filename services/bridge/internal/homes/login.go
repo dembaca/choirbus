@@ -57,7 +57,20 @@ func (l NATSLogin) ask(ctx context.Context, subject string, body any) (answer, e
 // ReportChatID reports the Mattermost channel the bridge made for a new home;
 // the login service writes it once (the same id again is ok).
 func (l NATSLogin) ReportChatID(ctx context.Context, home, id string) error {
-	a, err := l.ask(ctx, chatIDSubject+home, map[string]any{"v": 1, "id": id})
+	return l.report(ctx, home, map[string]any{"v": 1, "id": id})
+}
+
+// ReportPeople reports the channel's id, as ReportChatID does, and who the bridge added to it
+// and who it could not (#1192). A login service of an older release ignores the people.
+func (l NATSLogin) ReportPeople(ctx context.Context, home, id string, rep PeopleReport) error {
+	if rep.Missing == nil {
+		rep.Missing = []Gap{}
+	}
+	return l.report(ctx, home, map[string]any{"v": 1, "id": id, "people": rep})
+}
+
+func (l NATSLogin) report(ctx context.Context, home string, body map[string]any) error {
+	a, err := l.ask(ctx, chatIDSubject+home, body)
 	if err != nil {
 		return err
 	}

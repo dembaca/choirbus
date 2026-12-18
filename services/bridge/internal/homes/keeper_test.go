@@ -32,7 +32,10 @@ type fakes struct {
 	lineErr error
 
 	reported  []string // "home|id"
+	reports   []PeopleReport
 	reportErr error
+	counts    map[string]int  // anchor -> how many accounts are bound (default: 1 with an owner, else 0)
+	pending   map[string]bool // anchor -> its binding may still come
 	people    []string
 
 	owners   map[string]string
@@ -148,11 +151,29 @@ func (l fLogin) ReportChatID(_ context.Context, home, id string) error {
 	l.f.ev("report")
 	return l.f.reportErr
 }
+func (l fLogin) ReportPeople(_ context.Context, home, id string, rep PeopleReport) error {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
+	l.f.reported = append(l.f.reported, home+"|"+id)
+	l.f.reports = append(l.f.reports, rep)
+	l.f.ev("report")
+	return l.f.reportErr
+}
 func (l fLogin) People(context.Context, string) ([]string, error) { return l.f.people, nil }
 
 type fAccounts struct{ f *fakes }
 
 func (a fAccounts) Owner(anchor string) string { return a.f.owners[anchor] }
+func (a fAccounts) Count(anchor string) int {
+	if n, ok := a.f.counts[anchor]; ok {
+		return n
+	}
+	if a.f.owners[anchor] != "" {
+		return 1
+	}
+	return 0
+}
+func (a fAccounts) Pending(anchor string) bool { return a.f.pending[anchor] }
 func (a fAccounts) Bound(uid, authService, authData string) string {
 	if authService == "oidc" && authData == uid {
 		return a.f.bound[uid]
@@ -1007,5 +1028,70 @@ func TestKeeperJoinsNobodyWhenTheAdminTokenReadsAnOpenChannel(t *testing.T) {
 				t.Fatalf("join: %v", err)
 			}
 		})
+	}
+}
+
+// The creator who is not in the channel gets a reason, not silence (#1192, RT-6.50 step 12).
+func TestKeeperReportsWhoItCouldNotAddAndWhy(t *testing.T) {
+	f := newFakes()
+	f.people = []string{"a1", "a2", "a3", "a4", "a5", "a6", "a7"}
+	f.own("a1", "u1")                  // added
+	f.counts = map[string]int{"a3": 2} // two accounts, so none is taken
+	f.own("a4", "u4")                  // deactivated
+	f.persons["u4"] = PersonFacts{AuthService: "oidc", AuthData: "u4", InTeam: true, Deleted: true}
+	f.own("a5", "u5") // not in the team
+	f.persons["u5"] = PersonFacts{AuthService: "oidc", AuthData: "u5"}
+	f.own("a6", "u6") // a bot
+	f.persons["u6"] = PersonFacts{AuthService: "oidc", AuthData: "u6", InTeam: true, Bot: true}
+	f.own("a7", "u7") // Mattermost refuses the add
+	f.addErr["u7"] = errors.New("forbidden")
+	var buf bytes.Buffer
+	k := f.keeper(caught(bound("a", Active, "")), &buf)
+	k.Once(context.Background())
+	want := PeopleReport{Added: 1, Missing: []Gap{
+		{"a2", WhyNoAccount}, {"a3", WhyAmbiguous}, {"a4", WhyDeactivated},
+		{"a5", WhyNotInTeam}, {"a6", WhyBot}, {"a7", WhyAddFailed},
+	}}
+	if len(f.reports) != 1 || !reflect.DeepEqual(f.reports[0], want) {
+		t.Fatalf("reports %+v", f.reports)
+	}
+	if !strings.Contains(buf.String(), "level=WARN") || !strings.Contains(buf.String(), "a2: no_account") {
+		t.Fatalf("log %s", buf.String())
+	}
+}
+
+// A later pass tells the login service only what changed, and only once the records settled.
+func TestKeeperReportsALaterChangeOnceAndWaitsForPendingAccounts(t *testing.T) {
+	f := newFakes()
+	f.people = []string{"a1", "a2"}
+	f.own("a1", "u1")
+	f.pending = map[string]bool{"a2": true}
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	s := caught(bound("a", Active, ""))
+	k := f.keeper(s, nil)
+	k.Now = at(t0, 0)
+	ctx := context.Background()
+	k.Once(ctx) // the channel is made: the id goes with the report, whatever is pending
+	s.Observe(bound("a", Active, f.createdID))
+	if len(f.reports) != 1 || f.reports[0].Added != 1 {
+		t.Fatalf("reports %+v", f.reports)
+	}
+	k.Now = at(t0, 20*time.Minute)
+	k.Once(ctx) // same result: nothing more is sent
+	if len(f.reports) != 1 {
+		t.Fatalf("reported again without a change: %+v", f.reports)
+	}
+	f.own("a2", "u2") // a2 logs in to Mattermost, but the sweep has not settled: still pending
+	k.PeopleAgain()
+	k.Once(ctx)
+	if len(f.reports) != 2 || f.reports[1].Added != 2 || len(f.reports[1].Missing) != 0 {
+		t.Fatalf("reports %+v", f.reports)
+	}
+	f.pending = map[string]bool{"a2": true}
+	f.owners["a2"], f.counts = "", map[string]int{"a2": 0} // the account went away again; its anchor is pending
+	k.PeopleAgain()
+	k.Once(ctx)
+	if len(f.reports) != 2 {
+		t.Fatalf("a gap that may still close was reported: %+v", f.reports)
 	}
 }

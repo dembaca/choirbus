@@ -735,6 +735,7 @@ export function mockApi(): ConsoleApi {
         join: { main: { url: "https://console.example/join?owner=dion", record: null, commands: [] } },
         limit: 5,
         held: 1,
+        chat_people: { main: { state: "not_in", why: "no_account", others: [{ sub: "u-ann-0002", why: "not_in_team" }] } },
       })
     },
     homesAct(_body: HomeAct): Promise<void> {

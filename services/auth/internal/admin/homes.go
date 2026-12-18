@@ -300,14 +300,14 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		h.storeError(w, err)
 		return
 	}
-	for i := range member {
-		// a row whose owner's identity cannot be read now goes without its anchor: the page then
-		// cannot name that owner in a follow record, and the rest of the list is still her list
-		member[i].OwnerAnchor, _ = h.anchorRaw(r.Context(), member[i].Owner)
-	}
+	h.ownerAnchors(r.Context(), member)
 	// limit and held let a page say "3 of 5"; limit 0: creating homes is off
 	out := map[string]any{"owned": owned, "offered": offered, "member": member, "names": names,
 		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject)}
+	if err := h.addChatPeople(r.Context(), out, id.Subject, owned, memberChannels(chs, member)); err != nil {
+		h.storeError(w, err)
+		return
+	}
 	anchor, err := h.anchorToken(r.Context(), id.Subject)
 	if err != nil {
 		h.storeError(w, err)
@@ -697,4 +697,92 @@ func (h *handler) declineHome(w http.ResponseWriter, r *http.Request, id token.I
 		c.Offer = nil
 		return nil, nil
 	}))
+}
+
+// chatPeopleRow is what the page says of a home's Mattermost channel (#1192, RT-6.50 step 12), for
+// a home bound to mattermost: State "in" (the caller is in it), "not_in" (Why says why) or
+// "unknown" (the bridge reported nothing yet, or is of a release that does not report). For the
+// owner Others lists the other people the bridge could not add; a member sees only their own row.
+type chatPeopleRow struct {
+	State  string          `json:"state"`
+	Why    string          `json:"why,omitempty"`
+	At     int64           `json:"at,omitempty"`
+	Others []chatPeopleGap `json:"others,omitempty"`
+}
+
+// chatPeopleGap is one other person who is not in the channel: Sub when the directory knows who
+// holds the anchor (the page names them by `names`), else Label, the anchor cut short; never empty.
+type chatPeopleGap struct {
+	Sub   string `json:"sub,omitempty"`
+	Label string `json:"label,omitempty"`
+	Why   string `json:"why"`
+}
+
+// memberChannels are the full records behind the caller's member rows (a member's row itself
+// carries none of them).
+func memberChannels(chs []directory.Channel, rows []memberHome) []directory.Channel {
+	var out []directory.Channel
+	for _, m := range rows {
+		for _, c := range chs {
+			if c.Name == m.Name {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
+}
+
+// ownerAnchors sets each member row's owner anchor. A row whose owner's identity cannot be read now
+// goes without its anchor: the page then cannot name that owner in a follow record, and the rest of
+// the list is still her list.
+func (h *handler) ownerAnchors(ctx context.Context, member []memberHome) {
+	for i := range member {
+		member[i].OwnerAnchor, _ = h.anchorRaw(ctx, member[i].Owner)
+	}
+}
+
+// addChatPeople puts `chat_people` into the list's answer, left out while no home has a row.
+func (h *handler) addChatPeople(ctx context.Context, out map[string]any, sub string, owned, member []directory.Channel) error {
+	rows, err := h.chatPeopleOf(ctx, sub, owned, member)
+	if err == nil && len(rows) > 0 {
+		out["chat_people"] = rows
+	}
+	return err
+}
+
+// chatPeopleOf is the row of every home of the caller that is bound to mattermost and not retired,
+// by the home's name; a retired home's channel is archived, its people are not the page's concern.
+func (h *handler) chatPeopleOf(ctx context.Context, sub string, owned, member []directory.Channel) (map[string]chatPeopleRow, error) {
+	out := map[string]chatPeopleRow{}
+	for _, c := range slices.Concat(owned, member) {
+		if c.Bindings["mattermost"] == "" || c.Retired != nil {
+			continue
+		}
+		rep, ok, err := h.store.ChatPeople(ctx, c.Name)
+		if err != nil {
+			return nil, err
+		}
+		row := chatPeopleRow{State: "unknown"}
+		if ok {
+			row.State, row.At = "in", rep.At
+			for _, g := range rep.Gaps {
+				if g.Sub == sub {
+					row.State, row.Why = "not_in", g.Why
+				} else if c.Owner == sub {
+					row.Others = append(row.Others, chatPeopleGap{Sub: g.Sub, Label: shortAnchor(g.Anchor), Why: g.Why})
+				}
+			}
+		}
+		out[c.Name] = row
+	}
+	return out, nil
+}
+
+// shortAnchor cuts an anchor to its first 12 characters, with an ellipsis: what a page shows for
+// a person it has no name for.
+func shortAnchor(a string) string {
+	if len(a) <= 12 {
+		return a
+	}
+	return a[:12] + "…"
 }

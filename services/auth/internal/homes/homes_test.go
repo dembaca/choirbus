@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -193,6 +194,19 @@ type fakeDir struct {
 	members directory.HomeMembers
 	err     error
 	set     []string
+	people  []string // "home added gap,gap"
+}
+
+func (d *fakeDir) SetChatPeople(_ context.Context, name string, added int, gaps []directory.ChatGap, _ int64) error {
+	if d.err != nil {
+		return d.err
+	}
+	var parts []string
+	for _, g := range gaps {
+		parts = append(parts, g.Anchor+":"+g.Why)
+	}
+	d.people = append(d.people, fmt.Sprintf("%s %d %s", name, added, strings.Join(parts, ",")))
+	return nil
 }
 
 func (d *fakeDir) MembersOf(_ context.Context, name, product string) (directory.HomeMembers, error) {
@@ -262,13 +276,20 @@ func TestTheBridgesRequestsAreAnswered(t *testing.T) {
 	if !a.OK || a.Error != "" || !slices.Equal(dir.set, []string{"dev mattermost abcdefghijklmnopqrstuvwxyz"}) {
 		t.Fatalf("chat id %+v %v", a, dir.set)
 	}
+	// #1192: the people report rides the same request; an older bridge sends none
+	a = Answer{}
+	ask("bridge.chatid.mattermost.dev",
+		`{"v":1,"id":"abcdefghijklmnopqrstuvwxyz","people":{"added":2,"missing":[{"anchor":"bob","why":"no_account"}]}}`, &a)
+	if !a.OK || !slices.Equal(dir.people, []string{"dev 2 bob:no_account"}) {
+		t.Fatalf("people %+v %v", a, dir.people)
+	}
 	a = Answer{}
 	ask("bridge.chatid.mattermost.dev", `{"v":2,"id":"x"}`, &a)
 	if a.OK || a.Error != "not a v1 chat id request" {
 		t.Fatalf("v2: %+v", a)
 	}
 	a = Answer{}
-	ask("bridge.chatid.mattermost.dev", `{"v":1,"id":"`+string(make([]byte, 300))+`"}`, &a)
+	ask("bridge.chatid.mattermost.dev", `{"v":1,"id":"`+string(make([]byte, 33000))+`"}`, &a)
 	if a.Error != "request too large" {
 		t.Fatalf("large: %+v", a)
 	}
