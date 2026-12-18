@@ -50,7 +50,7 @@ from typing import AbstractSet, Any, Protocol, cast
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 
-from . import a2a, ids, trustinbox
+from . import a2a, ids
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -102,7 +102,8 @@ PRESENCE_FRESH_KEY = "@presence"  # key of the hello's `since`: this session has
 RENEW_SEC = 14 * 60.0  # the login service's credential lives 15 minutes: renew a minute before
 SEND_WAIT_SEC = 10.0  # a send waits this long for a planned reconnect
 KEYS_STREAM = "KEYS"  # the owner's key list record's own stream (RT-6.55), consumer `<name>_keys`
-TRUST_STREAM = "TRUST"  # consumers.TrustStream: the carrier of the trust objects (RT-6.52 step 10b)
+TRUST_STREAM = "TRUST"  # consumers.TrustStream: the carrier of the follow records (RT-6.54)
+TRUST_MAX_BYTES = 8192  # the carrier's message size (the stream's max_msg_size)
 BUS_STREAM = "BUS"
 PRESENCE_STREAM = "PRESENCE"
 GOALS_STREAM = "GOALS"  # consumers.GoalsStream: the homes' goal records (RT-6.46)
@@ -3623,8 +3624,9 @@ class NatsBus:
     async def _on_trust_msg(self, msg: Any) -> None:
         """A person's signed object from the carrier (`<trust>.<home>.<anchor>`). A follow record
         (RT-6.54) is judged here against the host's pins and kept in memory (follow.offer): it
-        pins nothing. Any other is kept as a file for `choirbus-trust receive --inbox` and judged
-        nowhere here (trustinbox). A message that is not the TRUST consumer's is dropped."""
+        pins nothing. Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
+        sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
+        A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not
 
         ack = parse_ack(msg.reply, TRUST_STREAM, f"{self.name}_trust")
@@ -3635,12 +3637,12 @@ class NatsBus:
         try:
             # the subject's last token is the publisher's own anchor (the login service grants no other)
             sender = owner_of_token(str(msg.subject).rpartition(".")[2])
-            is_follow = len(data) <= trustinbox.MAX_BYTES and await asyncio.to_thread(
+            is_follow = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(
                 follow.offer, data, sender=sender)
         finally:
             follow.delivered(ack.pending)  # after the record itself: the last one of a replay counts with it
         if not is_follow:
-            await asyncio.to_thread(trustinbox.put, data)
+            log.debug("nats bus: a trust object that is no follow record dropped (seq %d)", ack.stream_seq)
 
     async def _on_goal_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, GOALS_STREAM, f"{self.name}_goals")

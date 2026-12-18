@@ -16,9 +16,9 @@
 # - The console serves the settings (CB_CONSOLE_SERVE_*) and the join page at its https
 #   address; seed.sh raises the realm's device grants to 600 s, so a person can approve from
 #   a chat message.
-# - `walker`, a throwaway host in a container (smoke row 13, walk.py): `choirbus join` writes
-#   its join file there, in the container's own home, never in the home of the machine that
-#   runs the row.
+# - `walker`, a throwaway host in a container (smoke rows 13 and 14, walk.py): a session
+#   started there with CB_JOIN_URL keeps its login and settings cache in the container's own
+#   home, never in the home of the machine that runs the row.
 #
 # Back to the plain stack: `./seed.sh --up` (it drops the COMPOSE_FILE line).
 

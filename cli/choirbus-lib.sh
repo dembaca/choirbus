@@ -784,27 +784,10 @@ cb_bus_explain() {
   fi
 }
 
-# The home the user database names for this user, not $HOME: under corral $HOME is the sandbox's own,
-# and `choirbus join` in the person's shell and the server name the same folder, which the person
-# grants read-only (joinfile._home). Prints nothing when it names none. A function, so a test can
-# put a folder in its place.
-cb_passwd_home() {
-  local u h
-  u="$(id -un 2>/dev/null)" || return 1
-  [[ "$u" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || return 1  # a letter or digit first: never `~-` ($OLDPWD)
-  h="$(eval "printf '%s' ~$u")"
-  [[ "$h" == /* ]] && printf '%s' "$h"
-}
-
-# What the join file says, read directly (RT-6.34 step 10: no server answers): `choirbus join` writes
-# ~/.config/choirbus/join.json, form 1. Data only, never run: the file must be this user's plain file
-# that nobody else may write, at most 4096 bytes; the console, the home and the owner are cut to one
-# printable line of at most 300 characters (control and format characters dropped). The checks mirror
-# joinfile.read and parse_url (the server's own); a file refused here is one the server refuses too.
-# The shell checks "not a link" and then jq opens the path (the server opens it with O_NOFOLLOW): harmless
-# for a display, only the user could swap it. Never writes it, never takes a URL from the prompt.
+# The join as the script can say it without a server (RT-6.34 step 10: no server answers): since
+# 0.130.0 the join is CB_JOIN_URL alone (ADR-038, RT-6.57), and the join file the host command
+# wrote before is no longer read. Whether it is set, never its value; never takes a URL from the prompt.
 cb_join_file_lines() {
-  # Since 0.130.0 the join is CB_JOIN_URL alone; the join file is no longer read (ADR-038, RT-6.57).
   if [[ -n "${CB_JOIN_URL:-}" ]]; then
     echo "Join: from CB_JOIN_URL (the server reads it at its start; its value is not shown here)."
   else

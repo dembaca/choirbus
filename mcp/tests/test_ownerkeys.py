@@ -1,8 +1,8 @@
 """RT-6.55: the owner's keys at a host from the login service's key list record, with no command at
 the host: the record (newest by `iat`, no future, at most seven days), the memory (first use, the
 intersection with the record, removed keys, approvals from first keys or a verified `key-added`), the
-fixed pin (`CB_OWNER_PIN`, `CB_OWNER_PIN_FILE`, always the intersection), a `trust.json` read as one,
-and what each right can and cannot do."""
+fixed pin (`CB_OWNER_PIN`, `CB_OWNER_PIN_FILE`, always the intersection), the gate the record alone
+closes (no `trust.json` is read from 0.130.0, ADR-038), and what each right can and cannot do."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_pinning import ANN, ANN_PC, BOB_PC, NOW, ORIGIN, OWN, OWN_PHONE, OWNER, RP, Dev, _key_added, _pin, _state
+from test_pinning import ANN, ANN_PC, BOB_PC, NOW, ORIGIN, OWN, OWN_PHONE, OWNER, RP, Dev, _key_added
 
 from choirbus import config, keystore, natsbus, ownerkeys, ownerpin, pinning, signedobj, trust
 from choirbus.signedobj import SignedObjectError as Refused
@@ -45,7 +45,6 @@ def _rec(*keys: dict[str, Any], iat: int = NOW, removed: dict[str, int] | None =
 def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A host with no settings directory, a private login store and this session's owner `OWNER`."""
     ownerkeys.reset()
-    monkeypatch.setattr(trust, "load_file", lambda: trust.UNPINNED)
     monkeypatch.setattr(keystore, "store_directory", lambda environ=None, folder=None: tmp_path / "login")
     monkeypatch.delenv("CB_OWNER_PIN", raising=False)
     monkeypatch.delenv("CB_OWNER_PIN_FILE", raising=False)
@@ -313,7 +312,7 @@ def test_a_fixed_pin_of_another_owner_or_console_counts_nothing(host: Path, monk
         assert st.pinned and why in st.problem and _creds(st) == set()
 
 
-def test_a_pin_file_is_read_like_trust_json_and_a_bad_one_leaves_nothing_counting(host: Path, tmp_path: Path,
+def test_a_pin_file_is_read_strictly_and_a_bad_one_leaves_nothing_counting(host: Path, tmp_path: Path,
                                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     folder = tmp_path / "pins"
     folder.mkdir(mode=0o700)
@@ -357,29 +356,81 @@ def test_the_start_refuses_both_names_and_a_line_that_does_not_parse(monkeypatch
     config.check()                                                            # a file that is not there is no refusal
 
 
-# --- trust.json as a fixed pin ------------------------------------------------------------------
+# --- the key list record alone pins the host (RT-6.55, ADR-038) ---------------------------------
 
-def test_a_trust_json_is_a_fixed_pin_the_record_must_also_list(host: Path) -> None:
-    pin = _pin(OWNER, OWN, keys=(OWN_PHONE,))
-    file_state = _state(pin)
-    assert ownerkeys.overlay(file_state, NOW + 120).problem                  # no record: nothing counts, never the memory
-    _see(_rec(_entry(OWN), _entry(THIRD)))
-    st = ownerkeys.overlay(file_state, NOW + 120)
-    assert _creds(st) == {OWN.cred} and st.pins[0].approves is None
-    assert not (host / "owner_keys").exists()
-    shown = ownerkeys.info()
-    assert shown["source"] == "trust.json" and "CB_OWNER_PIN" in shown["notice"]
-    _see(_rec(_entry(THIRD), iat=NOW + 5), seq=2)
-    assert ownerkeys.overlay(file_state, NOW + 120).problem                   # none of the pinned keys is listed
+def _approval_ask() -> None:
+    from choirbus import asks
+
+    asks.add("bot1", "ask1", "dembaca")
 
 
-def test_the_environments_pin_wins_over_a_trust_json_and_a_trust_json_over_the_memory(
-        host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_key_list_record_alone_pins_the_host_and_an_unsigned_yes_approves_nothing(host: Path) -> None:
+    """RT-6.55, ADR-038 points 3 and 4: no trust.json, no CB_OWNER_PIN, only the login service's key
+    list record (and the memory it makes): the host is pinned, so an unsigned 👍 or reply of a trusted
+    human to an approval ask approves nothing (server._unsigned_approval) and an unsigned permission
+    verdict neither (NatsPort.permission_approves)."""
+    from test_planb_piece4 import _world
+
+    from choirbus import server
+
+    _approval_ask()
+    port, _inner, _fake = _world()
+    assert not trust.pinned()                                                # nothing registered: names, as before
+    assert server._unsigned_approval("bot1", "ask1", "reaction", {"answer": "yes"}) is False
+    assert port.permission_approves("u1") is True
+    _see(_rec(_entry(OWN)))
+    assert trust.pinned() and trust.trusted(NOW + 120) == {OWNER: ""}
+    assert (host / "owner_keys").exists()                                    # the memory, made at first use
+    assert server._unsigned_approval("bot1", "ask1", "reaction", {"answer": "yes"}) is True
+    assert server._unsigned_approval("bot1", "ask1", "post", {}) is True
+    assert server._unsigned_approval("bot1", "ask1", "reaction", {"answer": "yes", "signed": True}) is False
+    assert port.permission_approves("u1") is False
+
+
+async def test_a_key_list_record_with_no_key_pins_the_host_closed(host: Path) -> None:
+    """RT-6.55: a record whose key list is empty is a record: the host is pinned, nobody is trusted,
+    and an unsigned answer approves nothing."""
+    from test_planb_piece4 import _world
+
+    from choirbus import server
+
+    _approval_ask()
+    port, _inner, _fake = _world()
+    _see(_rec())
+    st = trust.load()
+    assert st.pinned and st.problem and st.trusted() == {}
+    assert server._unsigned_approval("bot1", "ask1", "reaction", {"answer": "yes"}) is True
+    assert port.permission_approves("u1") is False
+    assert await port.trusted_humans() == {}
+
+
+def test_a_trust_json_is_no_longer_read_keeps_the_host_closed_and_earns_a_start_note(host: Path, tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-038 point 4: a trust.json an older host's command wrote pins nothing; the start says so."""
+    from choirbus import joinfile
+
+    folder = tmp_path / "settings"
+    folder.mkdir(mode=0o700)
+    monkeypatch.setattr(joinfile, "directory", lambda: folder)
+    assert trust.note() == ""
+    (folder / "trust.json").write_text("{}")
+    (folder / "trust.pinned").write_text("pinned\n")
+    # closed, never open, until the key list record or CB_OWNER_PIN pins the host (ADR-038 point 4, RT-6.55)
+    st = trust.load()
+    assert st.pinned and st.trusted() == {} and st.problem == trust.OLD_FILE_CLOSED
+    assert "nobody is trusted" in trust.note() and "CB_OWNER_PIN" in trust.note()
+    _see(_rec(_entry(OWN)))                                                  # the record arrives
+    assert trust.load().pinned and not trust.load().problem
+    assert trust.note() == trust.OLD_FILE_NOTE and "CB_OWNER_PIN" in trust.note()
+    monkeypatch.setattr(joinfile, "directory", lambda: (_ for _ in ()).throw(joinfile.NoHome("no home")))
+    assert trust.note() == ""                                                # no home: nothing to say
+
+
+def test_the_environments_pin_wins_over_the_memory(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _see(_rec(_entry(OWN), _entry(OWN_PHONE)))
-    file_state = _state(_pin(OWNER, OWN))
-    assert _creds(ownerkeys.overlay(file_state, NOW + 120)) == {OWN.cred}
+    assert _creds(_state_now()) == {OWN.cred, OWN_PHONE.cred}
     monkeypatch.setenv("CB_OWNER_PIN", _pin_line(OWN_PHONE))
-    assert _creds(ownerkeys.overlay(file_state, NOW + 120)) == {OWN_PHONE.cred}
+    assert _creds(_state_now()) == {OWN_PHONE.cred}
 
 
 # --- the carrier and the surfaces ---------------------------------------------------------------

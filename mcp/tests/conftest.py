@@ -322,16 +322,6 @@ def _fake_clients_have_a_nats_name(monkeypatch):
     monkeypatch.setattr(identity, "self_me", self_me)
 
 
-@pytest.fixture()
-def file_pins_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The settings directory's own reading of the pins, without the owner's key list record
-    (RT-6.55): for the tests of `trust.json` itself, the terminal's commands and the inbox. What the
-    record, the memory and the fixed pin add is tested in test_ownerkeys.py."""
-    from choirbus import ownerkeys
-
-    monkeypatch.setattr(ownerkeys, "overlay", lambda file_state, now=None: file_state)
-
-
 @pytest.fixture(autouse=True)
 def _owner_keys_forgotten() -> Iterator[None]:
     """The key list records and the bound owner of one test never reach the next (RT-6.55)."""

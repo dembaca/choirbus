@@ -1,7 +1,7 @@
 # The walker of the quick start profile (compose.quickstart.yml, smoke row 13, #634): a
 # throwaway host with the MCP server of this checkout installed as a host installs it, from
 # mcp/uv.lock (the server refuses a start whose installed packages differ from its lock), and
-# a user of its own whose home the user database names, where `choirbus join` writes.
+# a user of its own, whose home (a volume) holds its login store and settings cache.
 # The base is the console image's build stage, pinned by digest. Built from the repository
 # root:  docker compose build walker
 FROM python:3.13-slim@sha256:1b5c0692836eae9b028cc352d7146872f36939aa1fb0de24d3ef6df307b956c9

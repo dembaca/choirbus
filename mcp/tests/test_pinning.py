@@ -1,11 +1,13 @@
-"""What a host checks of its owner's signed objects and what each does to its pin (RT-6.52, ADR-024
-points 3, 5 and 7), with a software passkey that signs as a browser's would. Forged objects, a key
-of a stranger, a removal at the terminal racing a new key, and the kinds that left with 0.123.0."""
+"""What a host checks of its owner's signed objects (RT-6.52, RT-6.55, ADR-024 points 3, 5 and 7),
+with a software passkey that signs as a browser's would: the envelope, a `key-added` of the key
+list record, forged objects, a key of a stranger, a removal racing a new key, and the kinds that
+left with 0.123.0. From 0.130.0 (ADR-038) no `owner-key` or `key-removed` is acted on: they still
+parse (the carrier drops them, test_follow.py)."""
 from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -131,7 +133,7 @@ def test_an_object_whose_bytes_are_not_canonical_is_no_object() -> None:
     assert _rule(pinning.parse_envelope, env) == "not-canonical"
 
 
-# --- point 3: the owner's first key ----------------------------------------------------------
+# --- point 3: the owner's first key, still parseable (an older console's) ------------------
 
 def _owner_key(dev: Dev = OWN, **kw: Any) -> pinning.Checked:
     obj = {"v": 1, "kind": "owner-key", "anchor": OWNER, "host": "host-1", "key": dev.key, "rp": RP,
@@ -140,60 +142,11 @@ def _owner_key(dev: Dev = OWN, **kw: Any) -> pinning.Checked:
     return _wrap(obj, assertion=dev.assertion(raw), mac=b64u(signedobj.owner_key_mac(CODE, raw)))
 
 
-def _first(c: pinning.Checked, **kw: Any) -> trust.State:
-    args: dict[str, Any] = {"code": CODE, "login_anchor": OWNER, "name": "dembaca", "rp": RP, "origin": ORIGIN,
-                            "state": trust.State(), "now": NOW + 30} | kw
-    return pinning.owner_key(c, **args)
-
-
-def test_the_owner_key_pins_the_owner_with_every_class_and_agent() -> None:
-    st = _first(_owner_key())
-    (pin,) = st.pins
-    assert pin.anchor == OWNER and pin.name == "dembaca"
-    assert pin.keys[0]["label"] == "owner-yubikey" and pin.until == NOW + 30 + signedobj.TERM_MAX
-    assert st.rp == RP and st.origin == ORIGIN and st.pinned
-
-
-@pytest.mark.parametrize("why, make, kw, rule", [
-    ("another code", lambda: _owner_key(), {"code": "ABCDEFGHIJKLMNOQ"}, "mac"),
-    ("another login", lambda: _owner_key(), {"login_anchor": "hu:mallory"}, "anchor"),
-    ("another console", lambda: _owner_key(), {"origin": "https://evil.example.org"}, "origin"),
-    ("an expired code", lambda: _owner_key(), {"now": NOW + 601}, "expired"),
-    ("a future iat", lambda: _owner_key(), {"now": NOW - 120}, "iat-future"),
-    ("the object's anchor is not the login's", lambda: _owner_key(anchor="hu:mallory"), {}, "anchor"),
-])
-def test_an_owner_key_the_host_did_not_ask_for_pins_nothing(why: str, make: Any, kw: dict[str, Any], rule: str) -> None:
-    assert _rule(_first, make(), **kw) == rule, why
-
-
-def test_an_owner_key_signed_by_another_key_than_it_names_is_refused() -> None:
-    obj = {"v": 1, "kind": "owner-key", "anchor": OWNER, "host": "host-1", "key": OWN.key, "rp": RP,
-           "origin": ORIGIN, **_times(life=600)}
-    raw = signedobj.canonical(obj)
-    forged = _wrap(obj, assertion=BOB_PC.assertion(raw), mac=b64u(signedobj.owner_key_mac(CODE, raw)))
-    assert _rule(_first, forged) == "signature"
-
-
-def test_a_second_owner_key_needs_a_reset_first() -> None:
-    first = _first(_owner_key())
-    assert _rule(_first, _owner_key(OWN), state=first) == "owner-pinned"
-    assert _rule(_first, _owner_key(Dev.make("other")), state=first) == "owner-pinned"
-    assert _rule(_first, _owner_key(), state=_state(_pin(OWNER, ANN_PC))) == "owner-pinned"
-
-
-def test_an_owner_key_the_assertion_of_which_lacks_user_verification_is_refused() -> None:
-    obj = {"v": 1, "kind": "owner-key", "anchor": OWNER, "host": "host-1", "key": OWN.key, "rp": RP,
-           "origin": ORIGIN, **_times(life=600)}
-    raw = signedobj.canonical(obj)
-    weak = _wrap(obj, assertion=OWN.assertion(raw, flags=0x01), mac=b64u(signedobj.owner_key_mac(CODE, raw)))
-    assert _rule(_first, weak) == "user-verification"
-
-
 def test_the_host_without_pins_takes_no_object() -> None:
     assert _rule(pinning.key_added, _key_added(), pinning.Host(trust.State(), NOW)) == "not-pinned"
 
 
-# --- point 5: another device, a lost key -----------------------------------------------------
+# --- point 5: another device ------------------------------------------------------------------
 
 def _key_added(new: Dev = OWN_PHONE, signer: Dev = OWN, **kw: Any) -> pinning.Checked:
     obj = {"v": 1, "kind": "key-added", "signer": OWNER, "signer_key": signer.cred, "key": new.key,
@@ -202,14 +155,12 @@ def _key_added(new: Dev = OWN_PHONE, signer: Dev = OWN, **kw: Any) -> pinning.Ch
     return _wrap(obj, assertion=signer.assertion(raw), new_key_assertion=new.assertion(raw))
 
 
-def test_another_device_is_pending_until_the_owner_confirms_it() -> None:
+def test_another_device_is_pending_and_pins_nothing_itself() -> None:
     host = _host()
     pending = pinning.key_added(_key_added(), host)
     assert pending.person == OWNER and pending.key["cred"] == OWN_PHONE.cred and pending.signed == NOW
-    assert [k["cred"] for k in host.state.pins[0].keys] == [OWN.cred]  # not pinned yet
-    st = pinning.confirm_key(pending, replace(host, now=NOW + 200))
-    (pin,) = st.pins
-    assert [k["cred"] for k in pin.keys] == [OWN.cred, OWN_PHONE.cred] and pin.confirmed == NOW - DAY  # a new key does not renew the pin's 90 days
+    assert pending.expires == NOW + 3600 + pinning.PENDING_GRACE
+    assert [k["cred"] for k in host.state.pins[0].keys] == [OWN.cred]  # not pinned by the check
 
 
 def test_a_new_key_needs_its_own_signature_and_one_not_pinned_elsewhere() -> None:
@@ -243,87 +194,27 @@ def test_a_ninth_key_is_refused() -> None:
     assert _rule(pinning.key_added, _key_added(), host) == "keys"
 
 
-def test_a_key_added_without_a_live_pin_or_after_a_removal_at_the_terminal_is_refused() -> None:
+def test_a_key_added_without_a_live_pin_or_after_a_removal_is_refused() -> None:
     assert _rule(pinning.key_added, _key_added(), _host(_pin(OWNER, OWN, until=NOW))) == "signer"
     assert _rule(pinning.key_added, _key_added(), _host(removed={OWNER: NOW})) == "removed"
     assert pinning.key_added(_key_added(), _host(removed={OWNER: NOW - 1})).person == OWNER
 
 
-def test_a_pending_key_is_refused_when_the_pin_ended_or_a_removal_came_meanwhile() -> None:
-    host = _host()
-    pending = pinning.key_added(_key_added(), host)
-    assert _rule(pinning.confirm_key, pending, _host(_pin(OWNER, OWN, until=NOW + 50), now=NOW + 100)) == "signer"
-    assert _rule(pinning.confirm_key, pending, _host(removed={OWNER: NOW + 5}, now=NOW + 100)) == "removed"
-    assert _rule(pinning.confirm_key, pending, _host(now=pending.expires + 1)) == "expired"
-    assert pinning.confirm_key(pending, _host(now=pending.expires)).pins
-
-
-def test_the_confirmation_checks_the_credential_and_the_room_again() -> None:
-    pending = pinning.key_added(_key_added(), _host())
-    assert _rule(pinning.confirm_key, pending, _host(_pin(OWNER, OWN, keys=(OWN_PHONE,)), now=NOW + 100)) == "credential"
-    many = tuple(Dev.make(f"d{i}") for i in range(7))
-    assert _rule(pinning.confirm_key, pending, _host(_pin(OWNER, OWN, keys=many), now=NOW + 100)) == "keys"
-
-
-def test_another_key_removes_a_lost_one_at_once_and_never_itself() -> None:
-    host = _host(_pin(OWNER, OWN, keys=(OWN_PHONE,)))
-
-    def removal(target: Dev, signer: Dev) -> pinning.Checked:
-        return _signed(_removed_obj(target, signer), signer)
-    st = pinning.key_removed(removal(OWN, OWN_PHONE), host)
-    assert [k["cred"] for k in st.pins[0].keys] == [OWN_PHONE.cred]
-    assert _rule(pinning.key_removed, removal(OWN, OWN), host) == "target"
-    assert _rule(pinning.key_removed, removal(BOB_PC, OWN_PHONE), host) == "target"
-
-
-def test_a_key_removed_signed_by_a_stranger_is_refused() -> None:
-    host = _host(_pin(OWNER, OWN, keys=(OWN_PHONE,)))
-    assert _rule(pinning.key_removed, _signed(_removed_obj(OWN, ANN_PC) | {"signer": ANN}, ANN_PC), host) == "signer"
-    assert _rule(pinning.key_removed, _signed(_removed_obj(OWN, ANN_PC), ANN_PC), host) == "signer-key"
-
-
-def test_a_key_removed_that_reached_a_host_offline_for_a_month_still_applies() -> None:
-    host = _host(_pin(OWNER, OWN, keys=(OWN_PHONE,)), now=NOW + 30 * DAY)
-    st = pinning.key_removed(_signed(_removed_obj(OWN, OWN_PHONE), OWN_PHONE), host)
-    assert [k["cred"] for k in st.pins[0].keys] == [OWN_PHONE.cred]  # the exp is long past: it applies (point 8)
-
-
-def test_the_key_removal_the_consoles_page_builds_passes_the_hosts_checks(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.52 step 10c: bytes the page's builder made (`console/web`'s `keyRemovedEnvelope`, compared with this
-    file by `build.test.ts`) go through the host's parse, its times and its rule. The browser's assertion is
-    its own, so the signature check is left out here; `test_another_key_removes_a_lost_one_at_once` covers it."""
-    raw = (Path(__file__).parent / "testdata" / "console_key_removed.json").read_bytes()
-    checked = pinning.parse_envelope(raw)
-    assert checked.kind == "key-removed" and checked.obj["signer"] == "ann"
-    monkeypatch.setattr(pinning, "_check_assertion", lambda *a, **k: None)
-    phone, laptop = ({**d.key, "cred": c} for d, c in ((OWN_PHONE, checked.obj["signer_key"]), (OWN, checked.obj["target"])))
-    pin = trust.Pin("ann", "ann", (laptop, phone), NOW + 60 * DAY, NOW - DAY)
-    st = pinning.key_removed(checked, _host(pin, now=checked.obj["iat"] + 60))
-    assert [k["cred"] for k in st.pins[0].keys] == [checked.obj["signer_key"]]
-
-
-# --- point 7: the removal at the terminal, noted ----------------------------------------------
-
-def test_the_removal_notes_stay_within_what_the_file_holds() -> None:
-    notes: Any = {f"hu:p{i}": NOW - 40 * DAY + i for i in range(trust.MAX_REMOVED)}  # all older than a month
-    out = pinning.noted(notes, "hu:new", NOW, NOW + 1)
-    assert len(out) <= trust.MAX_REMOVED and out["hu:new"] == NOW  # old notes go first; the removal acts
-    recent: Any = {f"hu:p{i}": NOW - DAY + i for i in range(trust.MAX_REMOVED)}  # none older than a month
-    out = pinning.noted(recent, "hu:new", NOW, NOW + 1)
-    assert len(out) == trust.MAX_REMOVED and out["hu:new"] == NOW and "hu:p0" not in out  # the oldest goes
-    again = pinning.noted(out, "hu:new", NOW - 5, NOW + 1)
-    assert again["hu:new"] == NOW  # a removal never lowers a noted time
-
-
 def test_an_object_of_the_wrong_kind_is_refused_by_each_check() -> None:
     removal = _signed(_removed_obj(OWN_PHONE, OWN), OWN)
     assert _rule(pinning.key_added, removal, _host()) == "kind"
-    assert _rule(pinning.key_removed, _key_added(), _host()) == "kind"
-    assert _rule(_first, removal) == "kind"
+    assert _rule(pinning.follow, _key_added(), _host()) == "kind"
+    assert _rule(pinning.follow, _owner_key(), _host()) == "kind"
+
+
+def test_the_checks_that_pinned_at_the_terminal_are_gone() -> None:
+    """ADR-038 points 3 and 4: no command at the host, so nothing here pins a key or takes one away."""
+    for gone in ("owner_key", "confirm_key", "key_removed", "noted"):
+        assert not hasattr(pinning, gone), gone
 
 
 def test_a_host_whose_pin_file_is_unreadable_takes_no_object() -> None:
-    broken = pinning.Host(trust.State(True, (), problem="trust.json: broken"), NOW)
+    broken = pinning.Host(trust.State(True, (), problem="the key list is not read yet"), NOW)
     assert _rule(pinning.key_added, _key_added(), broken) == "not-pinned"
 
 

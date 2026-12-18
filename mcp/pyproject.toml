@@ -34,10 +34,6 @@ dependencies = [
 
 [project.scripts]
 choirbus-mcp = "choirbus.entry:main"
-# the person's commands at the host's terminal (ADR-028 point 4): `choirbus join <url>`
-choirbus = "choirbus.joincmd:main"
-# the person's command for the host's pins (ADR-024 point 2, RT-6.52)
-choirbus-trust = "choirbus.trustcmd:main"
 
 [build-system]
 requires = ["hatchling"]

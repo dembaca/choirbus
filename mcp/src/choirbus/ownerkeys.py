@@ -17,9 +17,8 @@ stream's sequence) and judges **what counts** from it:
   credential id never counts for approvals again; one the server lists again counts for following
   only, reported. A record that names another relying party id or origin than the memory's counts
   nothing.
-- **With a fixed pin** (`ownerpin.py`: `CB_OWNER_PIN`, `CB_OWNER_PIN_FILE`) or a `trust.json`
-  from `choirbus-trust` (read as one for a few releases) a key counts only for the keys the pin
-  names that the record also lists: the server side can take a key away, never add one. For
+- **With a fixed pin** (`ownerpin.py`: `CB_OWNER_PIN`, `CB_OWNER_PIN_FILE`) a key counts only for
+  the keys the pin names that the record also lists: the server side can take a key away, never add one. For
   approvals the pin needs no `key-added`.
 - **No record read yet, or one past its `exp`**: nothing counts. A record with an `iat` more than
   five minutes ahead of the host's clock, or an `exp` more than seven days after its `iat`, is
@@ -33,7 +32,6 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import dataclasses
 import fcntl
 import os
 import threading
@@ -545,33 +543,11 @@ def _intersect(pin: ownerpin.OwnerPin, rec: Record, info: dict[str, Any]) -> tup
                    "unpinned": [k.label for k in rec.keys if k not in counted]}
 
 
-def from_file_pin(file_state: trust.State, rec: Record | None, now: int) -> tuple[trust.State, dict[str, Any]]:
-    """A `trust.json` of `choirbus-trust`, read as a fixed pin for a few releases: its owner's keys
-    that the record also lists, by credential id, until the pin's term ends."""
-    info: dict[str, Any] = {"source": "trust.json",
-                            "notice": "trust.json is read as a fixed pin for a few releases: copy the console's pin "
-                                      "line into CB_OWNER_PIN, then remove trust.json and trust.pinned"}
-    if file_state.problem or not file_state.pins:
-        return file_state, {**info, "problem": file_state.problem}
-    if rec is None:
-        return _closed("the owner's key list is not read yet: nothing counts", rp=file_state.rp,
-                       origin=file_state.origin, writable=file_state.writable), {**info, "problem": "no record read yet"}
-    pin = file_state.pins[0]
-    listed = {k.cred for k in rec.keys if k.cred not in rec.removed}
-    keys = tuple(k for k in pin.keys if k["cred"] in listed)
-    if rec.anchor != pin.anchor or not keys:
-        why = "the record is another person's" if rec.anchor != pin.anchor else "none of the pinned keys is listed"
-        return _closed(f"{why}: nothing counts", rp=file_state.rp, origin=file_state.origin,
-                       writable=file_state.writable), {**info, "problem": why}
-    fresh = dataclasses.replace(pin, keys=keys, approves=None, until=min(pin.until, rec.exp))
-    return dataclasses.replace(file_state, pins=(fresh,)), {**info, "keys": [k["label"] for k in keys]}
-
-
 # --- the one question trust.load asks ---------------------------------------------------------
 
 def overlay(file_state: trust.State, now: float | None = None) -> trust.State:
-    """The host's pin state: the environment's fixed pin first, then a `trust.json` (as a fixed pin),
-    then the memory; `file_state` (`trust.load`'s own reading of the settings directory) otherwise.
+    """The host's pin state: the environment's fixed pin first, then the memory; `file_state`
+    (`trust.UNPINNED`) otherwise. From 0.130.0 no `trust.json` is read (ADR-038 point 4).
     Cached while nothing it reads changed."""
     global _resolved
     at = int(time.time() if now is None else now)
@@ -606,8 +582,6 @@ def _resolve(file_state: trust.State, owner: str, rec: Record | None, got: owner
         if not owner:
             return _closed("the fixed pin cannot be checked: this session's owner is not known yet"), {"source": "pin"}
         return from_pin(got.pin, owner, rec, got.source)
-    if file_state.pinned:
-        return from_file_pin(file_state, rec, now)
     if not owner:
         if _memory_sig():  # a memory is there: an owner not known now (no attestation yet or it ran out) is no names
             why = "the session's owner is not known now: nothing counts until its attestation is read"

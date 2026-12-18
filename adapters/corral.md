@@ -62,10 +62,11 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
 - A login store in the sandbox's private home, written once by the browser flow
   ([RT-6.34](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)),
   since a sandbox's `~` is not the host's.
-- **Where a console serves the settings** (release 0.110.0): from 0.114.0 the join file
-  `choirbus join` writes on the host, granted read-only with its directory
-  `~/.config/choirbus` ([joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url));
-  before, the grants `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT`; either instead of
+- **Where a console serves the settings** (release 0.110.0): from 0.130.0 `CB_JOIN_URL`, passed
+  through from the host's environment
+  ([joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url));
+  from 0.114.0 to 0.129.x a join file on the host, granted read-only, and before that the grants
+  `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT`; each instead of
   the eleven values it serves, `CB_NATS_CA_FILE` read-only where the bus uses a private CA, `SSL_CERT_FILE` where the
   console's certificate comes from one, and the console's host reachable from the sandbox. The cache of the console's answer and the
   confirmed set lie beside the login store in the sandbox's home; under corral the
@@ -96,20 +97,26 @@ you to approve a repository file before it uses it.
 providers:
   env:
     passthrough:
-      - CB_TRUSTED_HUMANS        # who may approve beside the owner `choirbus join` recorded
+      - CB_JOIN_URL              # the console's join URL (RT-6.51), set in your shell on the host
+      - CB_RESPONSIBLE_HUMAN     # only where the join URL names no ?owner=
+      - CB_SETTINGS_FINGERPRINT  # only to have the console's settings checked (RT-6.48)
+      - CB_OWNER_PIN             # only for a fixed set of your passkeys (RT-6.55)
+      - CB_TRUSTED_HUMANS        # who may approve beside the owner
       - CB_NATS_CA_FILE          # only where the bus uses a private CA
       - SSL_CERT_FILE            # only where the console's certificate comes from a private CA
   paths:
     ro:
-      - ~/.config/choirbus       # the join file and its mark (choirbus join, RT-6.51), the pins
-                                 # trust.json and trust.pinned (choirbus-trust, RT-6.52), and
-                                 # the files CB_NATS_CA_FILE and SSL_CERT_FILE name beside them
+      - /path/to/nats-ca.pem     # the file CB_NATS_CA_FILE names (an example path)
+      - /path/to/ca-bundle.pem   # the bundle SSL_CERT_FILE names (an example path)
 ```
 
-Run `uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<the join URL>'` (needs uv and git; the release your console pins) once in your own shell on the host, outside the
-sandbox, from your home folder and not a checkout the sandbox can write (`--no-config`: no `uv.toml` or `pyproject.toml` there picks the package index), before the first session: it writes `~/.config/choirbus/join.json` with the
-owner you confirm there. The grant is read-only, so no agent in the sandbox changes it.
-Before 0.114.0, pass `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` through instead.
+Set the values in your own shell profile on the host (the console's "Add agent" drawer shows the
+lines), before `corral run`. Passed through, the sandbox gets a copy and cannot change the host's
+value; the one place an agent in the sandbox could still set them is the project's
+`.claude/settings.json`, so never put them there (RISK-50). From 0.130.0 nothing runs at the host
+and `~/.config/choirbus` holds nothing the server reads: no read grant of it is needed for the
+join or the pin any more.
+Before 0.114.0, pass `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` through instead of `CB_JOIN_URL`.
 
 **Coming from ai-agent-bus** (0.110.0 or older): a grant you wrote that names an old path
 (`~/.local/state/mm-agent-bus`, a path under `ai-agent-bus`) or the old plugin
@@ -132,44 +139,20 @@ Grant by grant:
   ([the risks](../docs/arc42/11-risks-and-technical-debt.md), RISK-26) and change what
   its neighbouring sessions in the same home start with (RISK-37). Do not share that
   home beyond the sessions that already share it.
-- **The join file** comes in read-only with its directory (`paths.ro`): the sandbox reads
-  the console, the home and the owner from it and cannot change them. Never grant it `rw`,
-  and no `rw` grant of `~/.config` or `~`: a join directory the sandbox can write keeps the
-  session off the bus, since an agent could change the join. Without the grant
-  the session says the file cannot be read, and with a `tls-only` record in DNS it stays
-  off the bus, since the mark beside the file cannot be ruled out
-  ([RT-6.48 step 19](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
-- **The pins** (release 0.120.0, [RT-6.52](../docs/arc42/06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)) lie in the same directory: `trust.json` and
-  the mark `trust.pinned`. That one read-only grant is what keeps them out of the agent's
-  hands: `choirbus-trust`, which writes them and takes your yes at your own terminal, runs
-  on the host's side, never in the sandbox. Run it from the host's own installation, never from the copy in the sandbox's
-  plugin tree, which the agent can change: in your own shell on the host,
-  `uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus-trust list`
-  (the release your console pins, as for `choirbus join`), from your home folder and not a
-  checkout the sandbox can write, since a `uv.toml` or `pyproject.toml` there could pick the
-  package index the judge comes from; not from a plugin directory either, which every
-  unsandboxed session of yours can write (RISK-37); a tool the agent could change is the
-  tool that takes your yes. Without the grant the server cannot see whether
-  the host pinned (`bus_info` says `hidden`) and counts it as unpinned, as before; with the
-  directory writable (`rw`, or a writable parent) `bus_info` says the process can write the
-  file and the pins protect against nobody it runs as. What the grant does **not** close:
-  the server's code. Claude Code's plugin tree lies in the sandbox's private home, which an
-  agent can write, and corral 0.26.0 cannot run the host's read-only copy in its place, so
-  an agent can change code its own session and its neighbours' start from (RISK-37, out of
-  scope by ADR-020 point 5). The pins stop the bus from making someone trusted; they do not
-  make a sandbox that can write its own server trustworthy.
-- **The inbox for the console's trust objects** (release 0.120.0): the server in the sandbox
-  keeps what the carrier brings (your first key for `init`, another key of yours, a key's removal) as
-  files in `trust-inbox` in its state folder, which under corral lies in the sandbox's
-  private home: `<private home>/.local/state/choirbus/trust-inbox` (`corral validate` on the
-  host prints the private home). The agent can write there, so the server writes nothing
-  but envelopes named by their own hash, and **nothing is judged in the sandbox**: you judge
-  them on the host with `choirbus-trust receive --inbox <that folder>` (the same host-side
-  command as above), which opens the folder without following a link, reads only files whose
-  bytes match their name and removes only those; the yes is yours, at your terminal
-  ([RT-6.52 step 10b](../docs/arc42/06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
-  Without a folder argument it reads the host's own state folder, which a corral session
-  does not write.
+- **The join and the pin** come in by name from the host's environment (`passthrough`), as
+  above: `CB_JOIN_URL` and, to have them checked, `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN`
+  ([one host, several consoles (RT-6.57)](../docs/arc42/06-runtime-view.md#657-one-host-several-consoles)).
+  Without `CB_OWNER_PIN` your host takes your passkeys from the login service's key list record
+  ([RT-6.55](../docs/arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)),
+  remembered in the login store in the sandbox's home, which an agent there can only shrink. Until
+  0.129.x the join file, the pin files and an inbox for the console's trust objects lay in
+  `~/.config/choirbus` and the state folder, judged by commands at the host's terminal; from
+  0.130.0 none of them is read or written, and a stale grant of that folder does no harm. What
+  no grant closes: the server's code. Claude Code's plugin tree lies in the sandbox's private
+  home, which an agent can write, and corral 0.26.0 cannot run the host's read-only copy in its
+  place, so an agent can change code its own session and its neighbours' start from (RISK-37,
+  out of scope by ADR-020 point 5). The pin stops the bus from making someone trusted; it does
+  not make a sandbox that can write its own server trustworthy.
 - **The settings** come in by name from the environment `corral run` starts in
   (`passthrough`), only when set there. The sandbox gets a copy and cannot change the
   host's value. Without a console, pass the values your operator hands you through instead

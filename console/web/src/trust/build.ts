@@ -1,9 +1,10 @@
-// The objects the Manage page signs: for the person's own key (ADR-024, RT-6.52 step 10) the
-// first one at a host, another device's, a lost one's removal; and the follow record (ADR-030
-// point 3, RT-6.54). Built here, checked by `checkObject` before anyone is asked for a gesture, signed
-// by the person's own passkey and sent as an envelope the host judges again from its bytes.
+// The objects the Manage page signs: the person's keys on the login service's key list (RT-6.55: the
+// first one, another device's) and the follow record (ADR-030 point 3, RT-6.54). Built here, checked by
+// `checkObject` before anyone is asked for a gesture, signed by the person's own passkey and sent as an
+// envelope its reader judges again from its bytes. From 0.130.0 the page builds no `owner-key` and no
+// `key-removed` (ADR-038): no host takes a key from its carrier, and a key leaves the list on "Your keys".
 import {
-  MAX_OBJECT_BYTES, OWNER_KEY_LIFE, V, b64u, canonical, KEY_ADDED_LIFE, checkObject, normaliseCode, ownerKeyMac,
+  MAX_OBJECT_BYTES, OWNER_KEY_LIFE, V, b64u, canonical, KEY_ADDED_LIFE, checkObject,
   SignedObjectError, type Bytes, type Json,
 } from "./signedobj"
 import { sign, type PinKey } from "./passkey"
@@ -20,22 +21,6 @@ export function envelope(obj: Record<string, Json>, proofs: Proofs): Bytes {
 }
 
 export const text = (raw: Bytes): string => new TextDecoder().decode(raw)
-
-export type OwnerKeyIn = { anchor: string; host: string; key: PinKey; code: string; rp: string; origin: string; now: number }
-
-/** The `owner-key` (ADR-024 point 3): the person's own key at one host, with the host's
- * one-time code as a MAC over the bytes and the key's own gesture over them. */
-export async function ownerKeyEnvelope(i: OwnerKeyIn): Promise<Bytes> {
-  const obj: Record<string, Json> = {
-    v: V, kind: "owner-key", anchor: i.anchor, host: i.host, key: { ...i.key }, rp: i.rp, origin: i.origin,
-    iat: i.now, exp: i.now + OWNER_KEY_LIFE, nonce: nonce(),
-  }
-  checkObject(obj)
-  const raw = canonical(obj)
-  const mac = await ownerKeyMac(normaliseCode(i.code, 16), raw)
-  const assertion = await sign(i.rp, i.key.cred, raw)
-  return envelope(obj, { assertion, mac: b64u(mac) })
-}
 
 export type FirstKeyIn = { anchor: string; key: PinKey; rp: string; origin: string; now: number }
 
@@ -65,8 +50,8 @@ async function signed(kind: string, obj: Record<string, Json>, rp: string, cred:
 
 export type KeyAddedIn = { signer: string; signerKey: string; key: PinKey; now: number; rp: string }
 
-/** A `key-added` (point 5): a pinned key of the person signs another device's new key in, and the new key signs
- * the same bytes as its proof of possession. The host holds it pending until its owner confirms. */
+/** A `key-added` (RT-6.55 step 5): a listed key of the person signs another device's new key in, and the new key
+ * signs the same bytes as its proof of possession. */
 export async function keyAddedEnvelope(i: KeyAddedIn): Promise<Bytes> {
   const obj: Record<string, Json> = { ...owner(i), kind: "key-added", key: { ...i.key } }
   checkObject(obj)
@@ -76,21 +61,14 @@ export async function keyAddedEnvelope(i: KeyAddedIn): Promise<Bytes> {
   return envelope(obj, { assertion, new_key_assertion: newKeyAssertion })
 }
 
-export type KeyRemovedIn = { signer: string; signerKey: string; target: string; now: number; rp: string }
-
-/** A `key-removed` (point 5): another pinned key of the person takes one away, acted on at once. */
-export function keyRemovedEnvelope(i: KeyRemovedIn): Promise<Bytes> {
-  return signed("key-removed", { ...owner(i), target: i.target }, i.rp, i.signerKey)
-}
-
 export type FollowIn = {
   signer: string; signerKey: string; home: string; persons: string[]; anyOwner: boolean; sandboxed: boolean
   repo: string; hosts: string[]; now: number; until: number; rp: string
 }
 
 /** A `follow` (ADR-030 point 3, RT-6.54): the person's agents in `home`, a home of another person, follow
- * its crown under these conditions; with no person and not `anyOwner` it ends the follow. Signed by a pinned
- * key of the person; each host judges it against its own pin. */
+ * its crown under these conditions; with no person and not `anyOwner` it ends the follow. Signed by a listed
+ * key of the person; each host judges it against its own pin (the key list, or `CB_OWNER_PIN`). */
 export function followEnvelope(i: FollowIn): Promise<Bytes> {
   return signed("follow", {
     ...owner(i), home: i.home, persons: [...i.persons], owner: i.anyOwner ? "any" : "named",
