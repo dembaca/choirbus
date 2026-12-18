@@ -67,7 +67,7 @@ type ChatReport struct {
 // them, once, here. A write that changes nothing but the time is skipped, so a report repeated
 // every pass costs no revision.
 func (s *Store) SetChatPeople(ctx context.Context, name string, rep ChatReport, now int64) error {
-	if rep.Added < 0 || len(rep.Gaps) > MaxChatGaps {
+	if !rep.inBounds() {
 		return ErrBadChatPeople
 	}
 	if err := s.requireMattermostHome(ctx, name); err != nil {
@@ -77,16 +77,23 @@ func (s *Store) SetChatPeople(ctx context.Context, name string, rep ChatReport, 
 	if err != nil {
 		return err
 	}
-	out := ChatPeople{Name: name, At: now, Added: rep.Added, Gaps: resolved}
-	prev, rev, had, err := s.chatPeople(ctx, name)
-	if err != nil {
+	return s.writeChatPeople(ctx, ChatPeople{Name: name, At: now, Added: rep.Added, Gaps: resolved})
+}
+
+func (r ChatReport) inBounds() bool { return r.Added >= 0 && len(r.Gaps) <= MaxChatGaps }
+
+// writeChatPeople stores the report unless it equals the one held but for its time.
+func (s *Store) writeChatPeople(ctx context.Context, out ChatPeople) error {
+	prev, rev, had, err := s.chatPeople(ctx, out.Name)
+	if err != nil || had && prev.sameAs(out) {
 		return err
 	}
-	if had && prev.Added == out.Added && slices.Equal(prev.Gaps, out.Gaps) {
-		return nil
-	}
-	_, err = s.put(ctx, chatPeoplePrefix+name, out, rev)
+	_, err = s.put(ctx, chatPeoplePrefix+out.Name, out, rev)
 	return err
+}
+
+func (c ChatPeople) sameAs(o ChatPeople) bool {
+	return c.Added == o.Added && slices.Equal(c.Gaps, o.Gaps)
 }
 
 // requireMattermostHome: the channel exists, is bound to mattermost and is not retired.
