@@ -9,6 +9,10 @@ before 0.5.0 are described in the git history.
 
 - **`CB_AUTH_HOMES_BRIDGES` is the chart's now (#1195):** `auth.homes.bridges` sets it, `[mattermost]` by default, since the chart always runs the Mattermost bridge; before, a home made in the console with a binding was refused (400) unless `auth.extraEnv` set the name. A `helm upgrade` with `auth.extraEnv.CB_AUTH_HOMES_BRIDGES` fails with `auth.extraEnv: CB_AUTH_HOMES_BRIDGES is set by the chart`: drop that line (and set `auth.homes.bridges: []` where homes are to stay on NATS alone).
 
+### Added
+
+- **`choirbus-sweep.sh` cleans what no session owns (#1194):** the status line's usage throttle (`usage-sent-*.json` and the `*.json.<pid>` a cut write leaves) after 7 days, a start stage's `start-stage-*.lock` after 1 day while no process holds it, and the folder `~/.local/state/mm-agent-bus` of releases before 0.113.0 (kept while a file in it names a running process). `env-names.log` is kept to about 1 MiB: the hooks cut it to its newer half as they write, the sweep once more. New `--report`: reads only, prints what the state folder holds by class, then what `--apply` would remove. [The sweep's rows](docs/arc42/06-runtime-view.md#61-host-managed-session-lifecycle).
+
 ### Changed
 
 - **The chart from the DG-i pilot (#1195):**

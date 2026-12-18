@@ -46,6 +46,7 @@ code does today and point here where a decision will change them.
 | ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 | #927 |
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
+| ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; not built | #1190, #1193 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -3807,7 +3808,7 @@ room should end it too is not decided ([#1134](https://github.com/dembaca/choirb
 
 ## ADR-024: Trusted people by invitation, pinned at the agent's host
 
-**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048).
+**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (2026-12-18): no `choirbus-trust`, `trust.json` no longer read; the pin is `CB_OWNER_PIN`.
 
 A design of the goal *no-remote-control* (ADR-020, its consequences). It refines
 the signed objects of ADR-022 point 6, uses ADR-021's `trust` action, and takes
@@ -5318,7 +5319,7 @@ join's own login, and the login's link and code reach the human only, in every h
 a default (point 1). Not built: the approval page naming the host and the home (point 5). How it runs:
 [RT-6.48](06-runtime-view.md#648-the-console-serves-a-persons-settings) (the fetch and the fingerprint),
 [RT-6.51](06-runtime-view.md#651-joining-with-one-url) (the join),
-[RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) (the login).
+[RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) (the login). Amended by ADR-038 (2026-12-18): the join is `CB_JOIN_URL`, no command at the host.
 
 **Builds on:** a person's own homes (ADR-023) and trusted people by invitation (ADR-024); it changes how a
 host finds the console whose settings it follows (RT-6.48) and removed the single host name (RT-6.49). The
@@ -7858,3 +7859,90 @@ decisions in bus post n1:ai-agent-bus-dev:24703; each question as it stood, its 
    own now, before ADR-034 is built? *One class:* ADR-034's build must fit what the reader
    needs. *Its own:* simpler now, two classes to keep apart later.
    **Decided:** one shared class for the reader and ADR-034's service identity (reading only).
+
+## ADR-038: One host, several consoles; no command at the host
+
+**Status:** Accepted 2026-12-18 by the owner (bus posts igdmkrs3pb897drsmrzqsbdc3y,
+f3obu65qapbcdp9w5fzbx6s81r and q5tipixxgpf6pe8p6xian1s5dr); not built. On the 👑's task (bus post n1:ai-agent-bus-dev:25910)
+for #1190 and #1193, raised by the owner while rolling out the DG-i test stage (bus threads
+7ra7fesqb3g488ys4kubz8omaa and c3wrh5mau7n88kn199rthj9teh). Draft and reviews:
+n1:ai-agent-bus-dev:25925, n1:ai-agent-bus-dev:25958, n1:ai-agent-bus-dev:25983. Shaped by the
+owner's decision of 2026-12-18 at 18:44 (bus post igdmkrs3pb897drsmrzqsbdc3y): "ich will kein
+choirbus-trust init binary verwenden … Gerne dann mit CB_JOIN_URL als ENV var … ab 0.130 will
+ich davon nichts mehr hören. Join URL und wer security sensitiv ist setzt den Fingerprint und
+seine device id als env var." and at 18:47 and 18:48 (bus posts f3obu65qapbcdp9w5fzbx6s81r and
+q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no longer read, and
+`trust.json` goes in 0.130.0 too ("es gibt nur meinen host bisher"). Amends ADR-028 (the join by a command at the host) and ADR-024
+(the pin by a command at the host).
+
+**Context** (checked against the code of the 0.130.0 release branch):
+
+- **One host serves several installations.** The owner's host runs agents of the lab and of the
+  DG-i test stage at once, chosen per project by `CB_JOIN_URL`; a production stage follows.
+  Under corral every session of the host shares **one** sandbox home
+  (`~/.cache/corral/home-…`), so whatever the server keeps under `$HOME` is shared by all of them.
+- **One join per host wins.** `~/.config/choirbus/join.json`, written by `choirbus join` at the
+  host's terminal, holds one console; `hostjoin._from_file` reads it first and only compares
+  `CB_JOIN_URL` ([RT-6.51](06-runtime-view.md#651-joining-with-one-url) step 4).
+- **The settings cache is one per store.** `served_answer` and `served_confirmed` under
+  `<state>/choirbus/login/` hold one console's answer; a start of another console overwrites the
+  offline fallback, and `_compare` reads `served_confirmed` without checking its console. The
+  refresh token is already one per issuer, client and person (`keystore.refresh_entry`).
+- **The hook did not find the running server** (2026-12-18): the hook takes the session id from
+  its environment and the one in its input only when the environment has none, with an id it
+  never looks by workspace (`cb_read_hook_input`, `cb_bus_file`), and nonce files are never
+  removed. Its text lists five causes and a command for the host's shell (`choirbus-login.sh`).
+- **Commands at the host are not wanted.** `choirbus join` and `choirbus-trust` run in the
+  person's shell outside the sandbox; the owner wants none of them from 0.130.0. The settings'
+  fingerprint (`CB_SETTINGS_FINGERPRINT`, RT-6.48) and the owner's fixed pin (`CB_OWNER_PIN`, the
+  line `cbpin1-…` of the console's "Your keys" page, RT-6.55) are already environment values.
+
+**Decision:**
+
+1. **The join is `CB_JOIN_URL`.** A session takes its console from `CB_JOIN_URL` in its
+   environment (Claude Code's settings; OpenCode and pi the same way), and from nowhere else.
+   `join.json` is no longer read; where one lies, the start says once to set `CB_JOIN_URL`.
+   **Breaking.**
+2. **Who wants it checked sets two more values:** `CB_SETTINGS_FINGERPRINT` (the console's
+   settings) and `CB_OWNER_PIN` (the owner's keys, per installation). **Where they stand decides
+   whether they protect:** in the project's `.claude/settings.json` the agent can change them; they
+   protect only from configuration the agent cannot write, under corral its global configuration's
+   fixed environment (RISK-50, RISK-48). The docs say that place, not a command.
+3. **No command at the host.** `choirbus join` and `choirbus-trust` are removed, code and docs:
+   README, `docs/join.md`, the operator guide, SKILL.md, the hook and start texts and the site.
+   `~/.config/choirbus` holds nothing the server reads.
+4. **The host's pin is `CB_OWNER_PIN` alone.** `trust.json` and its mark are no longer read; a host
+   trusts the owner's keys as `CB_OWNER_PIN` and the login service's key record give them
+   (RT-6.55). **Breaking** for a host pinned by `choirbus-trust`; the owner's host is the only one,
+   and the owner chose to drop it (bus post q5tipixxgpf6pe8p6xian1s5dr).
+5. **Settings cache per console.** `served_answer` and `served_confirmed` are kept per console
+   (named by the sha256 of the console's address, 16 hex), and `served_confirmed` names its
+   console. For one release the old single entries are written as well and read only for their
+   own console; an old `served_confirmed` without a console is compared with nothing.
+6. **One device key per store.** The host's NATS user key (`nkey_seed`) stays one per store: each
+   installation sees only its public part, which can link the device across installations;
+   with one console per organisation that is accepted.
+7. **`/choirbus:join` in the session shows the login.** It shows the console, the login's link
+   and code of this session's server, and nothing else; without `CB_JOIN_URL` one line says to set
+   it in this project. It writes nothing.
+8. **The hook finds its server, and says in one line why not.** It tries the session id of its
+   environment, then the one in its input, then the workspace (with the tie check of today). The
+   server removes its own nonce file at its exit (old ones are the sweep's, #1194). When none
+   answers, the line names the one cause found with its one fix (`--strict-mcp-config`; no `uv`;
+   a server under another session id after `/clear` or a resume: `/mcp`, reconnect; no server:
+   `/mcp`), and links the docs' full list.
+
+**Alternatives:**
+
+- *A join in the session behind a pinned host:* the owner wants no `choirbus-trust` (bus post
+  igdmkrs3pb897drsmrzqsbdc3y); and a file or route the server has, the agent's shell has too.
+- *Several consoles in `join.json`, `CB_JOIN_URL` only choosing:* keeps the command at the host.
+
+**Consequences:**
+
+- Lab, test and production agents run side by side on one host, each project naming its console.
+- An agent that can write its project's settings can name another console for its next session
+  (RISK-50); where that matters, `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` stand outside its
+  reach.
+- The mark `join.fingerprint-required` goes with the join file, and with it the refusal of a
+  `tls-only` from DNS: who sets no `CB_SETTINGS_FINGERPRINT` takes what DNS and TLS give (RISK-50).

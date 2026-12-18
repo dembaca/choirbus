@@ -1211,14 +1211,15 @@ def test_authd_dir_runs_inside_the_auth_pod():
                  "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24",
                  "--set", "auth.admin.tlsCert.name=c", "--set", "auth.admin.tlsCert.key=tls.crt",
                  "--set", "auth.admin.tlsKey.name=c", "--set", "auth.admin.tlsKey.key=tls.key")
-    assert auth_env(own)["CB_AUTHD_DIR_API"] == "https://localhost:8443"
-    assert "CB_AUTHD_DIR_CA_FILE" not in auth_env(own)
+    # without its CA authd dir in the pod would fail TLS: neither name is set
+    assert "CB_AUTHD_DIR_API" not in auth_env(own) and "CB_AUTHD_DIR_CA_FILE" not in auth_env(own)
     own_ca = render("--set", "auth.admin.enabled=true", "--set", "auth.directoryAdminGroup=admins",
                     "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=10.8.0.0/24",
                     "--set", "auth.admin.tlsCert.name=c", "--set", "auth.admin.tlsCert.key=tls.crt",
                     "--set", "auth.admin.tlsKey.name=c", "--set", "auth.admin.tlsKey.key=tls.key",
                     "--set", "auth.admin.ca.name=c", "--set", "auth.admin.ca.key=ca.crt")
     assert projected(own_ca, "auth")["admin-ca.pem"] == {"name": "c", "key": "ca.crt"}
+    assert auth_env(own_ca)["CB_AUTHD_DIR_API"] == "https://localhost:8443"
     assert "CB_AUTHD_DIR_API" not in auth_env(render())
 
 

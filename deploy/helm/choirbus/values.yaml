@@ -109,7 +109,7 @@ auth:
       dnsNames: []
     # The admin certificate's CA, for authd dir inside the pod (CB_AUTHD_DIR_CA_FILE, with
     # CB_AUTHD_DIR_API at https://localhost:<port>): {name, key}. Empty with certManager: its ca.crt.
-    # With your own certificate it must name localhost too.
+    # With your own certificate it must name localhost too; without a CA neither name is set.
     ca: {}
 
   # A setting the chart does not model. A name the chart owns is refused (ADR-033, point 10).

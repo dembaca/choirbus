@@ -189,7 +189,7 @@ no secret and creates no Secret with a value.
    | the bridge's seed, its Mattermost token, the admin token, its signing key | `bridge.secrets.natsSeed`, `.mmToken`, `.mmAdminToken`, `.signingKey` |
    | NATS's certificate and key (`kubernetes.io/tls`) | `nats.tls.secretName`, or `nats.tls.certManager` |
    | the admin API's certificate and key | `auth.admin.tlsCert`, `.tlsKey`, or `auth.admin.certManager` |
-   | your CA, where a certificate needs one | `auth.natsCa`, `bridge.secrets.natsCa`, `console.natsCa`, `console.directoryCa`, `auth.admin.ca`, `tests.ca`; the first three, `directoryCa` and `auth.admin.ca` default to the `ca.crt` of a certificate the chart has cert-manager make (*Certificates by cert-manager*) |
+   | your CA, where a certificate needs one | `auth.natsCa`, `bridge.secrets.natsCa`, `console.natsCa`, `console.directoryCa`, `auth.admin.ca`, `tests.ca`; with cert-manager (*Certificates by cert-manager*), the first three default to NATS's `ca.crt` only with `nats.tls.certManager.internalNames: true`, and `directoryCa` and `auth.admin.ca` to the admin certificate's |
    | the metrics seed and scrape token (optional) | `console.metrics.seed`, `.token` |
 
    Each value is `{name: <Secret>, key: <key>}`.
@@ -278,6 +278,10 @@ running from a release you checked.
    the negative checks. If a negative check passes, stop.
 4. **The logs** have no `Permissions Violation` (NATS) and no `not stored` (the login
    service). Where they do: *Troubleshooting*.
+5. **The bridge binds people:** after a person's first agent login, the bridge's log line
+   `accounts: the accounts are swept` shows `bound` above 0. At 0 no home's channel gets
+   anyone: with Mattermost on LDAP, the Keycloak LDAP id mapper is missing or carries another
+   attribute than Mattermost's ID attribute (*Prepare Keycloak*, the bus's client).
 
 ## Set up the directory and the first home
 
@@ -296,7 +300,7 @@ the owner.
 sets `CB_AUTHD_DIR_API` to `https://localhost:<auth.admin.port>`, the realm and the bus's client,
 and `CB_AUTHD_DIR_CA_FILE` to the admin certificate's CA (its `ca.crt` with
 `auth.admin.certManager`, whose certificate names `localhost`; with your own certificate, name
-`localhost` in it and set `auth.admin.ca`). No port-forward, no address of the admin API from
+`localhost` in it and set `auth.admin.ca`; without a CA the chart sets neither name). No port-forward, no address of the admin API from
 outside, and the network policy is not in the way:
 
 ```bash
