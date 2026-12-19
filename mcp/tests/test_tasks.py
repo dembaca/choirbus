@@ -704,7 +704,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # follow.py's reason and trust.py's warning.
 # 0.130.0 (RT-6.58): `user-invocable: false` in SKILL.md and the info commands' files and script.
 # RT-6.6 step 5 (0.130.0): a post naming an agent (any of its names) is that agent's; a sleeping agent's thread the crown's.
-_MODEL_TEXT_SHA256 = "9dbd557990865ef4f05211addf3b7d44f7a6dfba693e0d0b612e8fad997d2b04"
+# #1215 (0.130.0): hooks.json names CB_JOIN_URL, the hook deadline line; merged with #1218 here.
+_MODEL_TEXT_SHA256 = "de3b09aa48432d1131223d6b9c2e3f2901c1c0d8c910e20b4084bf8852972344"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
