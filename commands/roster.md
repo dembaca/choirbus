@@ -1,0 +1,14 @@
+---
+description: The agents reachable in this session's home, with status, model, task and the crown, shown to you only
+disable-model-invocation: true
+---
+
+This command is answered by the bus's prompt hook before it reaches you: the person sees the
+answer in their terminal, and you never see it (RT-6.58, as `/choirbus:join`, RT-6.34 step 10).
+If you read this, the hook did not answer: no `jq` on the host, its settings refused, the hook ran
+out of time, or the command was typed without the plugin's name (`/roster`), which the hook does
+not take: it answers only `/choirbus:roster` typed in full.
+
+Run nothing: no tool, no script. Tell the person in one sentence that `/choirbus:roster` got no
+answer from the bus here (typed as `/roster`, it should be typed in full), and that they can run
+`choirbus-info.sh roster` in their own shell, from the folder `cli/` beside this plugin.

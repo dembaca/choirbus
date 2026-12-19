@@ -80,7 +80,7 @@ MY_AGENTS_PATH = "/v1/my-agents"
 HOMES_ACT_PATH = "/v1/homes/act"
 KEYS_PATH = "/v1/keys"                # a person's own passkeys (RT-6.55 step 4)
 KEYS_ACT_PATH = "/v1/keys/act"
-POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer", HOMES_ACT_PATH,
+POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/notices/confirm-all", "/v1/asks/answer", HOMES_ACT_PATH,
               KEYS_ACT_PATH, trustsend.PATH)
 ANSWER_PATH = "/v1/asks/answer"
 DIRECTORY_EVERY_SEC = 60.0          # a send-only person: the login service is asked for their anchor and homes this seldom
@@ -147,6 +147,15 @@ def _renewing(view: View | None) -> bool:
     """A credential the fresh-login window cut awaits its renewal (#1167, View.answer_renewing)."""
     return view is not None and view.answer_renewing()
 
+
+def _refusal(answer: homes.Answer) -> str:
+    """The login service's reason of a refused act for the log (#1195): its `error`, printable
+    and at most 200 characters; nothing for a success or an answer without one."""
+    why = answer.doc.get("error") if answer.status >= 400 and isinstance(answer.doc, dict) else None
+    if not isinstance(why, str) or not why:
+        return ""
+    return " (" + "".join(c if c.isprintable() else "?" for c in why[:200]) + ")"
+
 class Console:
     def __init__(self, settings: config.Settings):
         self.settings = settings
@@ -188,7 +197,8 @@ class Console:
         self.bound = served.Bound.of(settings.trusted_proxies)
         self._own: dict[str, Callable[[dict[str, str], dict[str, str]],
                                       Awaitable[httpd.Response]]] = {
-            "/v1/notices/confirm": self._confirm_notice, ANSWER_PATH: self._answer,
+            "/v1/notices/confirm": self._confirm_notice,
+            "/v1/notices/confirm-all": self._confirm_all_notices, ANSWER_PATH: self._answer,
             trustsend.PATH: self._trust_send,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
@@ -432,6 +442,28 @@ class Console:
         return httpd.Response.json({"state": state}, status=200 if state == "confirmed" else 202,
                                    headers=API_HEADERS)
 
+    async def _confirm_all_notices(self, query: dict[str, str],
+                                   headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/notices/confirm-all`: the owner's "Seen all" (RT-6.34): every open notice
+        of the operator's own anchor in this session's view, confirmed one by one with the
+        existing publish. No id comes from the request: the keys are the view's own. The
+        page's own fetch only, as `/v1/notices/confirm`, and one slot of that route's burst
+        per call. 200 `confirmed` (with `n`) when every record came back confirmed, 202
+        `sent` when the login service has not written them all yet, 200 `none` when nothing
+        is open, 503 `unavailable` when the connection fails."""
+        if not self._same_origin(headers):
+            return httpd.Response.text("cross-site confirmation", 403)
+        if refused := self._not_reader(headers):
+            return refused
+        token = self._session_token(headers) or ""
+        if not self._confirm_allowed(token):
+            return httpd.Response.text("too many confirmations", 429)
+        state, n = await self._view(token).confirm_all_notices()
+        if state == "unavailable":
+            return httpd.Response.json({"state": state, "n": n}, status=503, headers=API_HEADERS)
+        return httpd.Response.json({"state": state, "n": n},
+                                   status=202 if state == "sent" else 200, headers=API_HEADERS)
+
     def _same_origin(self, headers: dict[str, str]) -> bool:
         """The page's own fetch: Origin the console's own, Fetch Metadata same-origin (an
         older browser that sends none passes on the Origin alone)."""
@@ -547,14 +579,14 @@ class Console:
                           headers: dict[str, str]) -> httpd.Response:
         """`POST /v1/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's signed
         object, published as it came under that person's own NATS credential on
-        `<trust>.<home>.<anchor>`: the person's own key at the hosts of their agents in that home
-        (the first one, another device, a lost one). The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
+        `<trust>.<home>.<anchor>`: the person's follow record for that home (RT-6.54; from 0.130.0 a
+        host reads no other object there, ADR-038). The page's own fetch only (403), a session (401), JSON of at most 16.5 KiB (415, 413,
         400), an envelope of at most 8 KiB (413, nothing published), a Keycloak login of at
         most 10 minutes (403 `login_stale`, with the path of a fresh login: the carrier right
         lasts that long), twelve sends a minute per person (429). The anchor is the login's
         own record's, never the body's; the console reads no envelope and answers only
         `{"sent": true}`, with no NATS ack: whether the host takes the object is the host's
-        word (`choirbus-trust`). A publish NATS refuses is 403 `login_stale` once the login's window is
+        word (its `bus_info`). A publish NATS refuses is 403 `login_stale` once the login's window is
         over (the carrier right ended with it: a fresh login settles that), within it 403
         `refused` (no right in that home: a login would not help); no connection or a refusal that
         cannot be told apart 503. A person outside the operators group never sends over a reader: their send
@@ -857,8 +889,8 @@ class Console:
             log.warning("console homes: %s %s: %s", req.act, req.home, exc)
             return httpd.Response.json({"error": "the login service did not answer"}, 502,
                                        API_HEADERS)
-        log.info("console homes: %s %s by %s: %d", req.act, req.home, person.username,
-                 answer.status)
+        log.info("console homes: %s %s by %s: %d%s", req.act, req.home, person.username,
+                 answer.status, _refusal(answer))
         return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
 
     async def _keys_list(self, query: dict[str, str],
@@ -1269,9 +1301,8 @@ class Console:
         return join.make(self.settings.public_url, home, owner)
 
     def _join_commands(self, made: join.Join) -> list[str]:
-        """The commands that run a join URL, from the pinned release where there is one."""
-        pinned = self.pin.tag if self.pin.verified else ""
-        return join.command(made, pinned, self.settings.marketplace_repo)
+        """The environment lines that set a join URL (ADR-038 point 1)."""
+        return join.command(made)
 
     def _join_info(self, username: str) -> dict[str, Any] | None:
         """What "Add agent" needs for this person (ADR-028 point 6): the join URL of the

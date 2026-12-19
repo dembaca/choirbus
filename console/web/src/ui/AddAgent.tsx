@@ -5,15 +5,13 @@ import "./AddAgent.css"
 
 export const DOCS_JOIN = "https://github.com/dembaca/choirbus/blob/main/docs/join.md"
 export const NO_HOME_TEXT = "No home to add agents to yet: make one on the Manage page."
-export const NO_MARKETPLACE_TEXT = "This console serves no marketplace: that installs the repository's newest code, "
-  + "not a checked release (docs/join.md)."
-export const JOIN_TEXT = "It checks this console's settings against the fingerprint, then logs you in at your terminal: "
-  + "whoever approves that login is the agents' owner, and the URL's owner refuses anyone else. "
-  + "It writes nothing until you type yes."
-export const QUICK_TEXT = "Less safe: whatever can write this environment can point your agent at another console, "
-  + "and the fingerprint then comes from DNS alone. The URL's owner is enough in Claude Code, OpenCode in its "
-  + "terminal and pi with its UI; a cloud agent, Cursor, Codex, Vibe, and OpenCode or pi without a UI need "
-  + "CB_RESPONSIBLE_HUMAN beside it. Fine for a first try on your own machine; use step 2 for real work."
+export const ENV_TEXT = "Run it in the terminal you start the agent from, or put it into the project's .envrc "
+  + "(this project only) or ~/.zshrc (every project of yours on this machine). Not a secret: it names this "
+  + "console, the home and you, and grants nothing."
+export const CHECK_TEXT = "To have it checked, set the two commented lines too: the fingerprint from your operator "
+  + "(never from this page), your pin from the page \"Your signing keys\" (the cbpin1-… line). They protect only where "
+  + "the agent cannot change them: not in the project's .envrc or .claude/settings.json, and without a sandbox "
+  + "not in ~/.zshrc either; under corral, in its global configuration's fixed environment."
 
 export type TabId = "claude" | "opencode" | "pi" | "cloud"
 const TABS: [TabId, string][] = [["claude", "Claude Code"], ["opencode", "OpenCode"], ["pi", "pi"], ["cloud", "Cloud agent"]]
@@ -32,22 +30,27 @@ export function homeChoices(me: Operator, homes: HomesAnswer | null): Choice[] {
   return out
 }
 
-export const PROJECT_HOME_TEXT = "The join URL's home is only a default for a project that names none. For a second home on "
-  + "this machine, put this line inside `env` in that project's `.claude/settings.local.json` (per person, not committed; "
-  + "a committed settings.json is for a home every contributor belongs to), instead of joining again: "
-  + "it changes only that project's home, never the console, the owner or the fingerprint, and the home still lets "
-  + "in only its members."
-
-/** The one-line project setting that names a home (RT-6.51 step 6); null for the default home. */
-export function projectHomeLine(channel: string | null): string | null {
-  return channel === null ? null : `"CB_AGENT_HOMES": ${JSON.stringify(channel)}`
-}
-
 const bare = (name: string) => name.replace(/^~/, "")
 
-/** The join URL without its `?owner=` query. */
-export function urlWithoutOwner(url: string): string {
-  return url.replace(/\?owner=[^&#]*&?/, "?").replace(/&owner=[^&#]*/, "").replace(/[?&]$/, "")
+/** A value in single quotes for a POSIX shell: a quote inside closes, escapes and reopens. */
+export const shellQuote = (v: string) => `'${v.replace(/'/g, "'\\''")}'`
+
+/** The `export` lines of a join (ADR-038 point 1): the console's own, or built from its URL and owner. */
+export function envLines(entry: JoinEntry, owner: string): string[] {
+  if (entry.commands.length > 0 && entry.commands[0].startsWith("export CB_JOIN_URL=")) return entry.commands
+  return [`export CB_JOIN_URL=${shellQuote(entry.url)}`, `export CB_RESPONSIBLE_HUMAN=${shellQuote(owner)}`]
+}
+
+/** Step 2's block for a terminal: the join and, commented, the two values that check it. */
+export function joinBlock(entry: JoinEntry, owner: string): string {
+  return [...envLines(entry, owner),
+    "# export CB_SETTINGS_FINGERPRINT='<from your operator>'",
+    "# export CB_OWNER_PIN='<the cbpin1-… line of \"Your signing keys\">'"].join("\n")
+}
+
+/** The same values for a cloud agent's environment settings: NAME=value, no export. */
+export function cloudBlock(entry: JoinEntry, owner: string): string {
+  return envLines(entry, owner).map((l) => l.replace(/^export /, "").replace(/='(.*)'$/, "=$1")).join("\n")
 }
 
 export type Waiting = { live: false } | { live: true; agent: string | null }
@@ -92,109 +95,63 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 const note = (text: string) => <p className="addagent__note">{text}</p>
 const noV = (release: string | null | undefined) => release ? release.replace(/^v/, "") : null
 
-function ClaudeInstall({ me }: { me: Operator }) {
+const at = (v: string | null) => v ? `@${v}` : ""
+
+/** Claude Code installs from this console's marketplace by its name, else the repository's as choirbus. */
+function claudeInstall(me: Operator): string {
   const mp = me.join?.marketplace
-  const release = me.join?.release
-  return (
-    <Step n={1} title="Install the plugin — once per machine, in Claude Code">
-      <Copyable label="Copy the marketplace command" text={`/plugin marketplace add ${mp || "dembaca/choirbus"}`} />
-      <Copyable label="Copy the install command" text={`/plugin install choirbus@${mp ? me.join?.marketplace_name || "choirbus" : "choirbus"}`} />
-      {mp
-        ? release && note(`From this console you get the release it pinned and verified: ${release}.`)
-        : note(NO_MARKETPLACE_TEXT)}
-    </Step>
-  )
+  const name = mp ? me.join?.marketplace_name || "choirbus" : "choirbus"
+  return `claude plugin marketplace add ${mp || "dembaca/choirbus"} && claude plugin install choirbus@${name}`
 }
 
-function OpenCodeInstall({ release }: { release?: string | null }) {
-  const v = noV(release)
-  return (
-    <Step n={1} title="Install the plugin — once per machine">
-      <Copyable label="Copy the install command" text={`opencode plugin add @choirbus/opencode${v ? `@${v}` : ""}`} />
-      {note(v ? `The version this console pinned, published from the signed tag.`
-              : "This console pins no verified release: name the version your operator gives you (@choirbus/opencode@<version>).")}
-    </Step>
-  )
+/** Step 1's command for a terminal, per harness (the pinned release's version where there is one). */
+const INSTALL: Record<Exclude<TabId, "cloud">, (me: Operator, v: string | null) => string> = {
+  claude: (me) => claudeInstall(me),
+  opencode: (_me, v) => `opencode plugin add @choirbus/opencode${at(v)}`,
+  pi: (_me, v) => `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi${at(v)} && \\\n`
+    + "  ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts",
 }
 
-function PiInstall({ release }: { release?: string | null }) {
-  return (
-    <Step n={1} title="Install the plugin — once per machine">
-      <Copyable label="Copy the install command"
-        text={`npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@${noV(release) ?? "<version>"}`} />
-      <Copyable label="Copy the link command"
-        text="ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts" />
-      {note("Then pi loads the extension in every project (adapters/pi.md).")}
-    </Step>
-  )
+/** Step 1's command for a terminal, per harness; null for a cloud agent. */
+export function installCommand(tab: TabId, me: Operator): string | null {
+  return tab === "cloud" ? null : INSTALL[tab](me, noV(me.join?.release))
 }
 
-function JoinStep({ entry, where }: { entry: JoinEntry; where: string }) {
-  return (
-    <Step n={2} title={`Join — once per machine, in your own terminal, not in ${where} and not in a sandbox`}>
-      <Copyable label="Copy the join command" text={entry.commands[0] ?? `choirbus join '${entry.url}'`} />
-      {note(JOIN_TEXT)}
-    </Step>
-  )
+const START: Record<Exclude<TabId, "cloud">, [string, string]> = {
+  claude: ["claude", "/choirbus:join"], opencode: ["opencode", "/choirbus-join"], pi: ["pi", "/choirbus-join"],
 }
 
-function StartStep({ command, children }: { command: string; children?: ReactNode }) {
-  return (
-    <Step n={3} title="Start">
-      <Copyable label={`Copy ${command}`} text={command} />
-      {children}
-    </Step>
-  )
-}
-
-function CloudBody({ me, entry }: { me: Operator; entry: JoinEntry }) {
-  const lines = [
-    `CB_JOIN_URL=${urlWithoutOwner(entry.url)}`,
-    `CB_RESPONSIBLE_HUMAN=${me.username}`,
-    `CB_TRUSTED_HUMANS=${me.username}`,
-    "CB_SETTINGS_FINGERPRINT=<from your operator, only where they publish no TXT record>",
-  ].join("\n")
-  return (
-    <div>
-      <p>No terminal on the host: set these in the agent's environment settings (yours, not the agent's)</p>
-      <Copyable label="Copy the environment settings" text={lines} />
-    </div>
-  )
-}
-
-/** The steps of one harness's tab. */
+/** The steps of one harness's tab: install, set the join, start. */
 export function TabBody({ tab, me, entry }: { tab: TabId; me: Operator; entry: JoinEntry }) {
-  const release = me.join?.release
-  if (tab === "cloud") return <CloudBody me={me} entry={entry} />
-  if (tab === "opencode") {
+  if (tab === "cloud") {
     return (
       <ol className="addagent__steps">
-        <OpenCodeInstall release={release} />
-        <JoinStep entry={entry} where="OpenCode" />
-        <StartStep command="opencode">
-          {note("Start the terminal with the server: without its terminal (opencode run, the desktop app) the agent "
-            + "shows you the login and the URL alone is not enough (docs/join.md).")}
-        </StartStep>
+        <Step n={1} title="Set these in the agent's environment settings (yours, not the agent's)">
+          <Copyable label="Copy the environment settings" text={cloudBlock(entry, me.username)} />
+          {note("To have it checked, add CB_SETTINGS_FINGERPRINT (from your operator) and CB_OWNER_PIN "
+            + "(the cbpin1-… line of the page \"Your signing keys\").")}
+        </Step>
+        <Step n={2} title="Start the agent and type /choirbus:join">
+          {note("It shows the login's link and code: open the link, enter the code, approve.")}
+        </Step>
       </ol>
     )
   }
-  if (tab === "pi") {
-    return (
-      <ol className="addagent__steps">
-        <PiInstall release={release} />
-        <JoinStep entry={entry} where="pi" />
-        <StartStep command="pi" />
-      </ol>
-    )
-  }
+  const [cmd, join] = START[tab]
   return (
     <ol className="addagent__steps">
-      <ClaudeInstall me={me} />
-      <JoinStep entry={entry} where="Claude Code" />
-      <StartStep command="claude">
-        {note("At the first start your terminal shows a login link and a code once more (the join keeps no token): "
-          + "open the link, type the code, approve.")}
-      </StartStep>
+      <Step n={1} title="Install the plugin (once per machine)">
+        <Copyable label="Copy the install command" text={installCommand(tab, me) ?? ""} />
+      </Step>
+      <Step n={2} title="Set the join">
+        <Copyable label="Copy the join" text={joinBlock(entry, me.username)} />
+        {note(ENV_TEXT)}
+        {note(CHECK_TEXT)}
+      </Step>
+      <Step n={3} title={`Start ${cmd} in the project and type ${join}`}>
+        <Copyable label={`Copy ${cmd}`} text={cmd} />
+        {note("It shows the login's link and code: open the link, enter the code, approve.")}
+      </Step>
     </ol>
   )
 }
@@ -210,77 +167,13 @@ export function WaitingLine({ label, waiting }: { label: string; waiting: Waitin
   return <p className="addagent__waiting" role="status">Waiting for your agent in {label} — this turns green when it says HELLO.</p>
 }
 
-function QuickTry({ url }: { url: string }) {
+function Where({ choices, choice, onHome }: { choices: Choice[]; choice: Choice; onHome: (key: string) => void }) {
   return (
-    <details className="addagent__fold">
-      <summary>Quick try without step 2</summary>
-      <Copyable label="Copy the quick try" text={`CB_JOIN_URL='${url}' claude`} />
-      {note(QUICK_TEXT)}
-    </details>
-  )
-}
-
-function fingerprintCheck(record: string | null): string {
-  return record
-    ? `The fingerprint — your agent checks this console's settings against a fingerprint, by default from the DNS record ${record}. `
-      + "Safest: get it from your operator by another way than this console and pin it: "
-      + "choirbus join <url> --fingerprint <64 hex characters>. This page never shows it: a taken-over console could show its own."
-    : "The fingerprint — your agent checks this console's settings against a fingerprint your operator gives you by "
-      + "another way; this console's address has no DNS name for a record."
-}
-
-function releaseCheck(release: string | null | undefined): string {
-  return release
-    ? `The release — this console pinned and verified ${release}. To check yourself, in a checkout: git verify-tag ${release} with the release keys from your operator.`
-    : "The release — this console pins no verified release: ask your operator which tag to use."
-}
-
-/** "Check before you trust": five checks. */
-export function Checks({ me, entry }: { me: Operator; entry: JoinEntry }) {
-  const items = [
-    "The console's address — choirbus join prints it before you say yes. Compare it with the address your operator gave you, letter by letter.",
-    fingerprintCheck(entry.record),
-    releaseCheck(me.join?.release),
-    `The login — the join logs you in at your terminal and says "Logged in as ${me.username}" before you type yes; only that person's login is kept, any other is refused.`,
-    "In a sandbox (corral) — grant ~/.config/choirbus read-only (providers.paths.ro), never read-write: an agent that can write it could change the console and the owner.",
-  ]
-  return (
-    <details className="addagent__fold">
-      <summary>Check before you trust <span className="addagent__muted">For the careful: five checks, about five minutes</span></summary>
-      <ol type="a" className="addagent__checks">
-        {items.map((t) => <li key={t}>{t}</li>)}
-      </ol>
-    </details>
-  )
-}
-
-function ProjectHome({ channel }: { channel: string | null }) {
-  const line = projectHomeLine(channel)
-  if (line === null) return null
-  return (
-    <div className="addagent__project">
-      <Copyable label="Copy the project setting" text={line} />
-      <p className="addagent__note">{PROJECT_HOME_TEXT}</p>
-    </div>
-  )
-}
-
-function Where({ me, choices, choice, onHome }: {
-  me: Operator; choices: Choice[]; choice: Choice; onHome: (key: string) => void
-}) {
-  return (
-    <section aria-label="Where" className="addagent__where">
-      <h3>Where</h3>
-      <label>Home
-        <select value={choice.key} onChange={(e) => { onHome(e.target.value) }}>
-          {choices.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-        </select>
-      </label>
-      <div>Owner <span>{me.username} (you)</span></div>
-      <Copyable label="Copy the join URL" text={choice.entry.url} />
-      <p className="addagent__note">Not a secret. It names this console, the home and you, and grants nothing.</p>
-      <ProjectHome channel={choice.channel} />
-    </section>
+    <label className="addagent__where">Home
+      <select value={choice.key} onChange={(e) => { onHome(e.target.value) }}>
+        {choices.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+      </select>
+    </label>
   )
 }
 
@@ -292,7 +185,6 @@ function TabBar({ tab, onTab }: { tab: TabId; onTab: (t: TabId) => void }) {
           className={tab === id ? "addagent__tab addagent__tab--on" : "addagent__tab"}
           onClick={() => { onTab(id) }}>{label}</button>
       ))}
-      <span className="addagent__muted">Codex, Cursor: later</span>
     </div>
   )
 }
@@ -308,13 +200,11 @@ function Body({ me, choices, cards, home }: { me: Operator; choices: Choice[]; c
   const pick = (k: string) => { setKey(k); setSeen(namesOf(cards)) }
   return (
     <>
-      <Where me={me} choices={choices} choice={choice} onHome={pick} />
+      <Where choices={choices} choice={choice} onHome={pick} />
       <TabBar tab={tab} onTab={setTab} />
       <TabBody tab={tab} me={me} entry={choice.entry} />
       <WaitingLine label={choice.label} waiting={waitingFor(cards, me.username, choice, seen)} />
-      <QuickTry url={choice.entry.url} />
-      <p><a href={DOCS_JOIN} target="_blank" rel="noreferrer">Joining, step by step for every harness →</a></p>
-      <Checks me={me} entry={choice.entry} />
+      <p><a href={DOCS_JOIN} target="_blank" rel="noreferrer">More on joining →</a></p>
     </>
   )
 }
@@ -346,7 +236,7 @@ export function AddAgent({ me, homes, cards, home, homesFailed = false, onClose 
           <X size={16} aria-hidden="true" />
         </button>
       </div>
-      <p className="addagent__lede">An agent on your machine joins a home on this console and works for you.</p>
+      <p className="addagent__lede">Choose the home and your harness, then follow the steps.</p>
       {homesFailed && <p className="addagent__note" role="status">{HOMES_FAILED_TEXT}</p>}
       {choices.length === 0
         ? <p>{NO_HOME_TEXT}</p>

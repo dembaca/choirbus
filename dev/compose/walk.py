@@ -1,19 +1,11 @@
-"""A throwaway host for smoke row 13 (#634): the join path of 0.114.0 (RT-6.51), walked in
-the `walker` container of the quick start profile (compose.quickstart.yml).
+"""A throwaway host for smoke rows 13 and 14 (#634): the join path (RT-6.51), walked in the
+`walker` container of the quick start profile (compose.quickstart.yml).
 
-`choirbus join` writes the join file into the home the user database names, never $HOME.
-On the machine that runs the row that would be the person's own ~/.config/choirbus, and
-under corral the command refuses to run at all. So the walk runs here, as the container's
-own user, in a home that is a volume the row makes anew.
+Since 0.130.0 the join is `CB_JOIN_URL` in the server's environment and nothing runs at the host
+(ADR-038): the smoke script passes it with `docker compose run -e`. The walk still runs here, as
+the container's own user in a home that is a volume the row makes anew, so the login store and the
+settings cache of the machine that runs the row are never touched.
 
-    walk.py join <url> [--fingerprint <fp>] [--confirm <answer>]
-        runs `choirbus join` on a pseudo-terminal (its yes is read from /dev/tty only). The
-        command logs in itself (ADR-028's amendment of 2026-12-11): once it shows the login's
-        link and code, this prints `LOGIN <link> <code>` at once, so the smoke script answers
-        that login from the machine (approve.py) as the person it names; then it answers the
-        yes and prints one JSON line: the exit code, what it showed, the join file, its mode
-        and its directory's, and whether the mark lies there. With WALK_TXT set, the join's
-        own TXT lookup asks the same DNS stub as `serve`.
     walk.py serve
         the MCP server over stdio (`python3 -m choirbus`), as a host's harness starts it.
         In the loopback namespace localhost:4222 is not NATS: a forwarder on it passes the
@@ -30,87 +22,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import pty
-import re
-import select
 import socket
 import sys
 import threading
-import time
-from pathlib import Path
 
 NATS = ("nats", 4222)
 # the served NATS address's port on the machine (DEV_PORT_NATS, compose.quickstart.yml)
 LOCAL_NATS_PORT = int(os.environ.get("WALK_NATS_PORT", "4222"))
 TXT_NAME = "_choirbus.localhost."
 DNS_PORT = 5353
-
-
-# --- join ---------------------------------------------------------------------
-
-def _read_until(fd: int, buf: bytearray, want: bytes, timeout: float) -> bool:
-    end = time.monotonic() + timeout
-    while want not in buf:
-        left = end - time.monotonic()
-        if left <= 0:
-            return False
-        ready, _, _ = select.select([fd], [], [], left)
-        if not ready:
-            continue
-        try:
-            chunk = os.read(fd, 4096)
-        except OSError:  # the child closed the terminal
-            return want in buf
-        if not chunk:
-            return want in buf
-        buf += chunk
-    return True
-
-
-def _mode(path: Path) -> str | None:
-    try:
-        return oct(path.lstat().st_mode & 0o777)
-    except OSError:
-        return None
-
-
-_LOGIN = re.compile(rb"open (https://\S+)\s.*?type the code ([A-Za-z0-9-]+)\.", re.S)
-
-
-def join(url: str, fingerprint: str, confirm: str) -> dict:
-    argv = ["join", url] + (["--fingerprint", fingerprint] if fingerprint else [])
-    txt = os.environ.pop("WALK_TXT", "")
-    pid, fd = pty.fork()
-    if pid == 0:  # the child: a session of its own with the pty as its terminal
-        if txt:
-            stub = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            stub.bind(("127.0.0.1", DNS_PORT))
-            threading.Thread(target=_dns, args=(stub, txt), daemon=True).start()
-            _ask_stub()
-        sys.argv = ["choirbus", *argv]
-        from choirbus.joincmd import main
-        os._exit(main())
-    buf = bytearray()
-    shown = _read_until(fd, buf, b"type the code ", 30) and _read_until(fd, buf, b"min.", 5)
-    m = _LOGIN.search(bytes(buf)) if shown else None
-    if m:
-        print(f"LOGIN {m.group(1).decode()} {m.group(2).decode()}", flush=True)
-    asked_yes = bool(m) and _read_until(fd, buf, b"Type yes: ", 150)
-    if asked_yes:
-        os.write(fd, confirm.encode() + b"\n")
-    _read_until(fd, buf, b"\x00never", 15)  # to the end of its output
-    _, status = os.waitpid(pid, 0)
-    from choirbus import joinfile
-    path = joinfile.file_path()
-    content = None
-    try:
-        content = json.loads(path.read_text())
-    except (OSError, ValueError):
-        pass
-    return {"rc": os.waitstatus_to_exitcode(status), "login": bool(m), "asked_yes": asked_yes,
-            "shown": buf.decode("utf-8", "replace")[-3000:], "file": content, "path": str(path),
-            "file_mode": _mode(path), "dir_mode": _mode(path.parent),
-            "mark": joinfile.mark_path().exists()}
 
 
 # --- serve --------------------------------------------------------------------
@@ -198,15 +118,8 @@ def serve() -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(prog="walk.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    j = sub.add_parser("join")
-    j.add_argument("url")
-    j.add_argument("--fingerprint", default="")
-    j.add_argument("--confirm", default="yes")
     sub.add_parser("serve")
-    args = ap.parse_args()
-    if args.cmd == "join":
-        print(json.dumps(join(args.url, args.fingerprint, args.confirm)))
-        return 0
+    ap.parse_args()
     serve()
     return 0
 

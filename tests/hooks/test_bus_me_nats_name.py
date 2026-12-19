@@ -50,7 +50,7 @@ def test_the_status_line_takes_no_nats_name_for_a_bot_id(tmp_path):
            "CB_MM_BOT_USERNAME": "nats-x", "CB_MM_BOT_USER_ID": NATS25}
     r = subprocess.run(["bash", str(STATUSLINE)], input=json.dumps({"session_id": "s"}), env=env,
                        capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0 and r.stdout == "@nats-x"
+    assert r.returncode == 0 and r.stdout == "nats-x ?"
 
 
 def test_a_503_names_the_servers_reason(tmp_path):

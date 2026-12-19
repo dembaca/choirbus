@@ -1,0 +1,14 @@
+---
+description: This session's name, home, owner, trusted humans, capabilities, model and version, shown to you only
+disable-model-invocation: true
+---
+
+This command is answered by the bus's prompt hook before it reaches you: the person sees the
+answer in their terminal, and you never see it (RT-6.58, as `/choirbus:join`, RT-6.34 step 10).
+If you read this, the hook did not answer: no `jq` on the host, its settings refused, the hook ran
+out of time, or the command was typed without the plugin's name (`/me`), which the hook does not
+take: it answers only `/choirbus:me` typed in full.
+
+Run nothing: no tool, no script. Tell the person in one sentence that `/choirbus:me` got no answer
+from the bus here (typed as `/me`, it should be typed in full), and that they can run
+`choirbus-info.sh me` in their own shell, from the folder `cli/` beside this plugin.

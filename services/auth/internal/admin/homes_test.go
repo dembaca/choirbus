@@ -93,8 +93,7 @@ func setupHomes(t *testing.T, cfg Config) *homesEnv {
 func (e *homesEnv) console(owner string, admin bool) string {
 	return e.realm.Token(owner, func(c jwt.MapClaims) {
 		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
-		c["realm_access"] = map[string]any{"roles": []string{"offline_access", "default-roles-bus"}}
-		c["groups"] = []string{"other", testrealm.MemberGroup}
+		c["groups"] = []string{"other", testrealm.MemberGroup} // no realm role: the group is the rule (#1191)
 		if admin {
 			c["groups"] = []string{testrealm.Group, testrealm.MemberGroup}
 		}
@@ -139,6 +138,23 @@ func TestHomeCreateRecord(t *testing.T) {
 	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"Bad Name"}`, 400)
 	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"y","bridges":["slack"]}`, 400)
 	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"y","bridges":["mattermost","mattermost"]}`, 400)
+}
+
+// #1195: where the service offers no chat, a binding is refused with a reason
+// the person can act on, not the general rule; a home without one is made.
+func TestHomeCreateWithABridgeWhereNoneIsOffered(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 3, HomesRetiredTerm: time.Hour})
+	code, body, _ := e.do(t, "POST", "/v1/homes", e.carol, `{"name":"mine","bridges":["mattermost"]}`)
+	want(t, "create with a bridge", code, 400, body)
+	if !strings.Contains(string(body), "binds no home to a chat") {
+		t.Fatalf("the refusal does not say why: %s", body)
+	}
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"mine"}`, 201)
+	code, body, _ = e.do(t, "PUT", "/v1/homes/mine/bridges", e.carol, `{"bridges":["mattermost"]}`)
+	want(t, "bind", code, 400, body)
+	if !strings.Contains(string(body), "binds no home to a chat") {
+		t.Fatalf("the refusal does not say why: %s", body)
+	}
 }
 
 func TestHomeNameTakenAlsoWhenRetired(t *testing.T) {
@@ -782,7 +798,8 @@ func TestHomeConsoleTokenOutsideTheLoginRule(t *testing.T) {
 			}
 		}
 	}
-	// a person outside the bus's group (CB_AUTH_MEMBER_GROUP, ADR-032 point 3) is outside it first
+	// a person outside the bus's group (CB_AUTH_MEMBER_GROUP, ADR-032 point 3) is outside it first,
+	// the realm role offline_access notwithstanding (#1191, RT-6.50 step 1)
 	nonMember := e.realm.Token("mal", func(c jwt.MapClaims) {
 		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
 		c["realm_access"] = map[string]any{"roles": []string{"offline_access"}}
@@ -996,13 +1013,15 @@ func (e *homesEnv) personVerifier(t *testing.T) PersonVerifier {
 	return pv
 }
 
-// The realm role offline_access, which the agents' device flow needs, is part
-// of the rule on the console's path (the peer read of #737): a token without
-// it, or without the realm_access claim at all (a console client without
-// Keycloak's roles scope), is refused.
-func TestHomeConsoleTokenNeedsOfflineAccess(t *testing.T) {
+// #1191 (RT-6.50 step 1, ADR-032's addition of 2026-12-18): the login rule on a
+// console token is the bus's member group; the realm role offline_access is no
+// longer asked, so a member's token without it, or without the realm_access
+// claim at all (a console client without Keycloak's roles scope), comes in. The
+// role without the group stays out (TestHomeConsoleTokenOutsideTheLoginRule's non-member).
+func TestHomeConsoleTokenNeedsNoRealmRole(t *testing.T) {
 	e := setupHomes(t, Config{})
-	for what, roles := range map[string]any{
+	made := false
+	for _, roles := range map[string]any{
 		"no claim":      nil,
 		"other roles":   map[string]any{"roles": []string{"default-roles-bus", "uma_authorization"}},
 		"not a list":    map[string]any{"roles": "offline_access"},
@@ -1017,12 +1036,12 @@ func TestHomeConsoleTokenNeedsOfflineAccess(t *testing.T) {
 				c["realm_access"] = roles
 			}
 		})
-		out := e.send(t, "POST", "/v1/homes", tok, `{"name":"mine"}`, 403)
-		if !strings.Contains(out, "the realm role offline_access is missing") {
-			t.Fatalf("%s: %s", what, out)
+		e.send(t, "GET", "/v1/homes", tok, "", 200) // under the rule, whatever the roles say
+		if !made {
+			e.send(t, "POST", "/v1/homes", tok, `{"name":"mine"}`, 201)
+			made = true
 		}
 	}
-	e.send(t, "POST", "/v1/homes", e.console("carol", false), `{"name":"mine"}`, 201)
 }
 
 // The home list also names the caller's own anchor, as one subject token, for a person the console holds
@@ -1218,5 +1237,69 @@ func TestHomeListKeepsAHaltedHome(t *testing.T) {
 		if !strings.Contains(out, `"mine"`) {
 			t.Fatalf("a halted home is missing from a list: %s", out)
 		}
+	}
+}
+
+// #1192, RT-6.50 step 12: the page learns whether the person is in the home's Mattermost channel,
+// and why not; the owner sees who else is missing, a member only their own row.
+func TestHomeListSaysWhoIsInTheMattermostChannel(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 3, HomesRetiredTerm: time.Hour, HomesBridges: []string{"mattermost"}})
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"mine","bridges":["mattermost"]}`, 201)
+	e.send(t, "POST", "/v1/homes", e.carol, `{"name":"plain"}`, 201)
+	c, rev, _, err := e.store.Channel(ctx(t), "mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Members = append(c.Members, "sub-bob")
+	if _, err := e.store.PutChannel(ctx(t), c, rev); err != nil {
+		t.Fatal(err)
+	}
+	type rows struct {
+		ChatPeople map[string]struct {
+			State  string `json:"state"`
+			Why    string `json:"why"`
+			Others []struct {
+				Sub, Label, Why string
+			} `json:"others"`
+		} `json:"chat_people"`
+	}
+	list := func(tok string) rows {
+		var r rows
+		if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", tok, "", 200)), &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if got := list(e.carol).ChatPeople["mine"].State; got != "unknown" { // the bridge reported nothing yet
+		t.Fatalf("before a report: %q", got)
+	}
+	if _, ok := list(e.carol).ChatPeople["plain"]; ok {
+		t.Fatal("a home without a binding has no channel row")
+	}
+	if err := e.store.SetChatPeople(ctx(t), "mine", directory.ChatReport{Gaps: []directory.ChatGap{
+		{Anchor: "sub-carol", Why: directory.GapNoAccount}, {Anchor: "sub-bob", Why: directory.GapNotInTeam},
+		{Anchor: "sub-nobody-knows-this-anchor-at-all-xx", Why: directory.GapBot},
+	}}, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	owner := list(e.carol).ChatPeople["mine"]
+	if owner.State != "not_in" || owner.Why != "no_account" || len(owner.Others) != 2 ||
+		owner.Others[0].Sub != "sub-bob" || owner.Others[0].Why != "not_in_team" ||
+		owner.Others[1].Sub != "" || owner.Others[1].Label != "sub-nobody-k…" {
+		t.Fatalf("owner %+v", owner)
+	}
+	member := list(e.bob).ChatPeople["mine"]
+	if member.State != "not_in" || member.Why != "not_in_team" || len(member.Others) != 0 {
+		t.Fatalf("member %+v", member)
+	}
+	if err := e.store.SetChatPeople(ctx(t), "mine", directory.ChatReport{Added: 2}, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if got := list(e.carol).ChatPeople["mine"]; got.State != "in" || len(got.Others) != 0 {
+		t.Fatalf("all in: %+v", got)
+	}
+	e.send(t, "POST", "/v1/homes/mine/retire", e.carol, "", 200)
+	if _, ok := list(e.carol).ChatPeople["mine"]; ok {
+		t.Fatal("a retired home's channel is archived: no row")
 	}
 }

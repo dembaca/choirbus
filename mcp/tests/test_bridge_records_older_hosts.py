@@ -83,13 +83,20 @@ PROVEN = {
         # the walk reaches; no reader of a bridge record changed: the tags pass again
         # #828 (0.125.0): config's `UNREAD` gained two dead names (CB_MM_TEAM_ID, CB_MM_BOT_TOKEN_FD) and
         # `INTERNAL` lost one, which this walk reaches; no reader's behaviour: the tags pass again
-        "217fcfb1625926df66cfb517fc7bfc39dc870c3dcff68e8ed50c34da270abc4c",
+        # #1200 (0.130.0, RT-6.57): config knows CB_HOOK_SESSION_ID and CB_WORKSPACE_KEY, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #1190/#1193 (0.130.0, ADR-038; again for the closed state of an old trust.json): trust.py, ownerkeys, pinning, joinfile, config and natsbus's trust
+        # handler lost the host's commands, trust.json and the mark, which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        "1a3ce790be0353f6d413756ba2a48844fd448bbe680b26bc7b858d1877b5fbaa",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
         # a bridge record changed: the tags pass again; #828 (0.125.0): config's `UNREAD` and `INTERNAL`
-        # changed (two dead names), no reader of a bridge record: the tags pass again
-        "718571df16b4ce538ecad91aba3fb5c093659fa3ad72ca18ebb545c73a246fbc",
+        # changed (two dead names), no reader of a bridge record: the tags pass again; #1200 (0.130.0,
+        # RT-6.57): config knows CB_HOOK_SESSION_ID and CB_WORKSPACE_KEY, no reader of a bridge record
+        # changed: the tags pass again
+        "e3b8800397bd5db0b9dec0fb67a828e4d70eeb7104c6b537342c1c75fdf13013",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

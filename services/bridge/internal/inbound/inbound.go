@@ -79,7 +79,14 @@ type Bridge struct {
 	// Homes are the homes carried, and their Mattermost channels' ids
 	// (#318): a home that joins is caught up at the next retry, one that
 	// leaves carries nothing more and its signal runs out.
-	Homes     *homes.Set
+	Homes *homes.Set
+	// Held says whether the bridge's credential holds a home's rights (#1195,
+	// RT-6.36 step 9): a new home is not caught up, so it neither carries nor
+	// signals (presence.bridge.<home>.v1 is a right of its own), until the
+	// reconnect brings them; nil: every home's. Connected is closed at the
+	// bridge's next NATS connect (nil: never), and a waiting home catches up then.
+	Held      func(home string) bool
+	Connected func() <-chan struct{}
 	Team      string
 	BusPrefix string // "bus"
 	Log       *slog.Logger
@@ -253,6 +260,9 @@ func (b *Bridge) Run(ctx context.Context) error {
 	defer signal.Stop()
 	retry := time.NewTicker(b.Retry)
 	defer retry.Stop()
+	// taken once and kept until it fires: taken again in every pass, a connect while another
+	// case won the select would be lost with the channel it closed
+	connected := b.connected()
 	for {
 		select {
 		case <-ctx.Done():
@@ -261,18 +271,15 @@ func (b *Bridge) Run(ctx context.Context) error {
 			b.event(ctx, ev)
 		case <-b.watch:
 			b.sync()
+		case <-connected:
+			connected = b.connected()
+			b.catchUpStopped(ctx)
 		case <-signal.C:
 			for _, h := range b.homes {
 				b.signal(ctx, h)
 			}
 		case <-retry.C:
-			if up := b.Up(); up != 0 {
-				for _, h := range b.homes {
-					if h.stopped {
-						b.catchUp(ctx, h, up)
-					}
-				}
-			}
+			b.catchUpStopped(ctx)
 		}
 	}
 }
@@ -319,7 +326,7 @@ func (b *Bridge) guard(h *home, err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
-	if errors.Is(err, errRecordsPending) {
+	if waitsQuietly(err) {
 		h.stopped, h.caughtUp = true, 0 // waits quietly: no failure
 		return
 	}
@@ -426,6 +433,10 @@ const liveSlack = time.Minute
 // a read that fails half way is read again from the old watermark, and a reply
 // never goes out before its root.
 func (b *Bridge) catchUp(ctx context.Context, h *home, conn uint64) {
+	if b.Held != nil && !b.Held(h.name) {
+		b.guard(h, errRightsPending)
+		return
+	}
 	err := func() error {
 		if !b.recordsRead() {
 			return errRecordsPending
@@ -850,3 +861,36 @@ func gone(err error) bool {
 
 // errRecordsPending: the account records are not read yet (Accounts.CaughtUp).
 var errRecordsPending = errors.New("inbound: the account records are not read yet")
+
+// waitsQuietly: an error a home waits out without a failure: the account
+// records or its rights not there yet.
+func waitsQuietly(err error) bool {
+	return errors.Is(err, errRecordsPending) || errors.Is(err, errRightsPending)
+}
+
+// catchUpStopped catches up every stopped home while the socket is up: at the
+// retry and at the bridge's NATS connect.
+func (b *Bridge) catchUpStopped(ctx context.Context) {
+	up := b.Up()
+	if up == 0 {
+		return
+	}
+	for _, h := range b.homes {
+		if h.stopped {
+			b.catchUp(ctx, h, up)
+		}
+	}
+}
+
+// errRightsPending: the bridge's credential does not hold the home's rights yet
+// (Held, #1195); its catch-up waits for the reconnect that brings them.
+var errRightsPending = errors.New("inbound: the home's rights come with the next connect")
+
+// connected is closed at the bridge's next NATS connect after the call; nil
+// without Connected.
+func (b *Bridge) connected() <-chan struct{} {
+	if b.Connected == nil {
+		return nil
+	}
+	return b.Connected()
+}

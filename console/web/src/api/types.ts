@@ -158,6 +158,20 @@ export interface MyAgent {
   pinned?: boolean
 }
 
+/** Why a person is not in a home's Mattermost channel, as the bridge words it (#1192). */
+export type ChatGapWhy = "no_account" | "ambiguous" | "not_in_team" | "deactivated" | "bot" | "add_failed"
+
+/** One home's Mattermost channel as the page says it (`GET /v1/homes`, `chat_people`, RT-6.50 step 12):
+ * the caller is "in" it, "not_in" it (`why` says why) or the bridge has "unknown" (reported nothing yet,
+ * or is of a release before 0.130.0). For the owner `others` lists the other people the bridge could not
+ * add: a `sub` (the name is in `names`) or, for a person the directory has no name for, a short `label`. */
+export interface ChatPeopleRow {
+  state: "in" | "not_in" | "unknown"
+  why?: ChatGapWhy
+  at?: number
+  others?: { sub?: string; label?: string; why: ChatGapWhy }[]
+}
+
 /** `GET /v1/homes`. */
 export interface HomesAnswer {
   owned: HomeRecord[]
@@ -171,6 +185,9 @@ export interface HomesAnswer {
   limit?: number
   /** The homes that count against it: owned and not retired, or retired within the term. */
   held?: number
+  /** Per home bound to Mattermost and not retired: is the person in its channel (#1192); absent from a
+   * login service before 0.130.0. */
+  chat_people?: Record<string, ChatPeopleRow>
 }
 
 /** The body of `POST /v1/homes/act`. */
@@ -312,6 +329,10 @@ export interface TheftNotice {
 /** `POST /v1/notices/confirm?id=`: `confirmed` once the record came back confirmed, `sent`
  * when the login service has not written it yet; both take the notice off the list. */
 export type NoticeSeen = "confirmed" | "sent"
+
+/** `POST /v1/notices/confirm-all`: how many open notices the server confirmed (`n`) and whether
+ * their records came back (`confirmed`), not yet (`sent`) or there was none (`none`). */
+export interface NoticesSeenAll { state: "confirmed" | "sent" | "none"; n: number }
 
 /** `GET /v1/prompts` (RT-6.43, the permission prompts, read only): a tool permission prompt the
  * bridge relayed as a DM to the operator, for one of the operator's own agents. `text` is the DM's
@@ -748,6 +769,9 @@ export interface ConsoleApi {
   /** `POST /v1/notices/confirm?id=`: the owner's "Seen" on one of them (RT-6.34), the
    * console's one write; it is gone in every browser of that owner. */
   confirmNotice(id: string): Promise<NoticeSeen>
+  /** `POST /v1/notices/confirm-all`: "Seen all", every open notice of the owner at once (RT-6.34);
+   * no id is sent, the server takes its own list. */
+  confirmAllNotices(): Promise<NoticesSeenAll>
   /** `POST /v1/asks/answer`: the operator's answer to an ask over NATS, published under
    * their own name (RT-6.43 step 14); throws AnswerRefused when nothing was sent. */
   /** `proof`: base64url of a signed approval's envelope (RT-6.56), only for a classed ask. */

@@ -151,7 +151,7 @@
       ]
     },
     {
-      "name": "a token held, from the join file, as whom",
+      "name": "a token held, as whom; an older server's join file names no source line (0.130.0, RT-6.57)",
       "body": {
         "state": "token",
         "reason": "a token is held",
@@ -169,7 +169,6 @@
         }
       },
       "lines": [
-        "Join: from the join file (/home/d/.config/choirbus/join.json)",
         "Console: https://console.example",
         "Home: bus",
         "Owner: dembaca",
@@ -206,7 +205,7 @@
       ]
     },
     {
-      "name": "no join yet: the line to run in the person's own shell",
+      "name": "no join yet: set CB_JOIN_URL, never a command at the host (ADR-038, RT-6.57)",
       "body": {
         "state": "none",
         "reason": "no NATS login in this session",
@@ -217,8 +216,7 @@
         }
       },
       "lines": [
-        "Join: none yet. Get a join URL from the console's \"Add agent\".",
-        "Join with, in your own shell on this host: uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v0.117.1#subdirectory=mcp' choirbus join '<url>'",
+        "Join: none. Set CB_JOIN_URL, the URL from the console's \"Add agent\", in this project's environment.",
         "Login state: none",
         "Reason: no NATS login in this session"
       ]
@@ -228,15 +226,14 @@
       "body": {
         "state": "none",
         "join": {
-          "source": "file",
-          "reason": "the join file's owner is not CB_RESPONSIBLE_HUMAN\u0007",
-          "line": "uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v0.117.1#subdirectory=mcp' choirbus join '<url>'"
+          "source": "env",
+          "reason": "CB_JOIN_URL's ?owner= is not CB_RESPONSIBLE_HUMAN\u0007",
+          "line": "uvx … choirbus join '<url>'"
         }
       },
       "lines": [
-        "Join: from the join file",
-        "Join refused: the join file's owner is not CB_RESPONSIBLE_HUMAN",
-        "Join with, in your own shell on this host: uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v0.117.1#subdirectory=mcp' choirbus join '<url>'",
+        "Join: from CB_JOIN_URL",
+        "Join refused: CB_JOIN_URL's ?owner= is not CB_RESPONSIBLE_HUMAN",
         "Login state: none"
       ]
     },

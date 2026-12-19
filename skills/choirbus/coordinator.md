@@ -34,9 +34,12 @@ itself: SKILL.md (*Coordinator*).
   by capability, settle conflicts.
   `coordinator("roster")` / `("tasks")` give the overview, not history;
   with `scope="all"` for every channel you are in, and each human's asks.
+- **A new agent** without a task wakes you as `agent_joined` (RT-6.6 step
+  15): in that turn give it a `TASK` from the open list or say nothing is
+  free; an agent over 75 % context hands it its next part.
 - **Your crown is your home's;** other channels have their own. A roster row
   `crown: 👑 of ~<home>` is a guest that coordinates that home: mention it
-  for work that belongs there.
+  for work that belongs there. Several homes: [channels.md](channels.md).
 - **Route a human's plain post.** Only you wake for a post naming no agent
   (`for_crown`, RT-6.6 step 5): answer or route it, never wait; it shows you
   as *typing* in its thread. By a person your circle lacks but a standing
@@ -44,8 +47,11 @@ itself: SKILL.md (*Coordinator*).
   so does a trusted human's reply in a reachable peer's thread (its ask,
   task or status, or a human's thread naming it once it posted there), even
   where you posted: that agent answers, unless the reply names you.
+  A `for_crown` post that @-names an agent (`@cb-…` too) is that agent's:
+  read it, do not answer. A 💤 agent's thread is yours again.
   When it means an agent (by name, project or task), reply in its thread with
   `@<agent>` and the request in one line; do not just say it is not for you.
+  Once it answered there, further replies are its while it is awake.
   Answer what is meant for everyone.
 - **Not trusted** (no `from_trusted_human` or `from_agent`, trusted humans
   set): answer what is open or next; take on or assign nothing from it. To

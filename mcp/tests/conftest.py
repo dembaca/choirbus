@@ -77,6 +77,15 @@ def _no_harness_session(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _card_reminder_given(monkeypatch):
+    """The turn end's card reminder (RT-6.14 step 1) is process-wide and once: given by default,
+    so no other test's last-post or sign-off carries it; test_card_current turns it on."""
+    from choirbus import hellocard
+
+    monkeypatch.setattr(hellocard, "_card_reminded", True)
+
+
+@pytest.fixture(autouse=True)
 def _forget_the_no_bot_decision():
     """A test that decides its session runs without a bot (`identity.settle`) must not make the
     next one bot-less: the decision is process-wide state."""
@@ -84,6 +93,17 @@ def _forget_the_no_bot_decision():
     from choirbus import identity
 
     identity.reset()
+
+
+@pytest.fixture(autouse=True)
+def _session_not_left():
+    """A test that ends its session (`session_end`) must not take the next one off the bus: the
+    left mark is process-wide state (RT-6.59)."""
+    from choirbus import lease
+
+    lease.set_left(False)
+    yield
+    lease.set_left(False)
 
 
 @pytest.fixture(autouse=True)
@@ -320,16 +340,6 @@ def _fake_clients_have_a_nats_name(monkeypatch):
 
     monkeypatch.setattr(identity, "self_name", self_name)
     monkeypatch.setattr(identity, "self_me", self_me)
-
-
-@pytest.fixture()
-def file_pins_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The settings directory's own reading of the pins, without the owner's key list record
-    (RT-6.55): for the tests of `trust.json` itself, the terminal's commands and the inbox. What the
-    record, the memory and the fixed pin add is tested in test_ownerkeys.py."""
-    from choirbus import ownerkeys
-
-    monkeypatch.setattr(ownerkeys, "overlay", lambda file_state, now=None: file_state)
 
 
 @pytest.fixture(autouse=True)

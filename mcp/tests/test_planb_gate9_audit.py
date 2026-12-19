@@ -979,11 +979,28 @@ async def _(a: Audit) -> None:
     assert r.status_code == 200 and "state" in r.json()
 
 
+@row("hook_info")
+async def _(a: Audit) -> None:
+    """The three info commands' answers (RT-6.58): bus_info's dict and the roster, no chat client of
+    the route's own; a roster that cannot be read is `roster_error`."""
+    r = await a.call("GET", "/v1/info", query={"what": "me"})
+    assert r.status_code == 200 and "info" in r.json()
+    assert (await a.call("GET", "/v1/info", query={"what": "x"})).status_code == 400
+
+
 @row("hook_login_again")
 async def _(a: Audit) -> None:
     """A new approval on demand (RT-6.34 step 10): the login's own business, no Mattermost call
     (503 without a login in the audit's session, else the state)."""
     r = await a.call("POST", "/v1/login/again", body={})
+    assert r.status_code in (200, 503) and "state" in r.json()
+
+
+@row("hook_login_rotate")
+async def _(a: Audit) -> None:
+    """A new host key on demand (RT-6.34 step 10): the login's own store, no Mattermost call
+    (503 without a login in the audit's session, else what was done beside the state)."""
+    r = await a.call("POST", "/v1/login/rotate", body={})
     assert r.status_code in (200, 503) and "state" in r.json()
 
 
@@ -1012,6 +1029,12 @@ async def _(a: Audit) -> None:
 @row("hook_denied_reminded")
 async def _(a: Audit) -> None:
     assert (await a.call("POST", "/v1/denied/reminded", body={})).status_code == 200
+
+
+@row("hook_card_reminded")
+async def _(a: Audit) -> None:
+    """RT-6.14 step 1: the Stop hook gave the card reminder; a flag in memory, no chat call."""
+    assert (await a.call("POST", "/v1/card/reminded", body={})).status_code == 200
 
 
 @row("hook_idle_asked")
@@ -1054,15 +1077,25 @@ async def _(a: Audit) -> None:
     assert out.returncode == 0, out.stderr
 
 
+@row("shell_info")
+async def _(a: Audit) -> None:
+    """The info commands' script (RT-6.58) asks only the hook API."""
+    out = await asyncio.to_thread(a.shell, "choirbus-info.sh", ["status"])
+    assert out.returncode == 0, out.stderr
+    assert b"Connection: " in out.stdout
+
+
 @row("shell_login")
 async def _(a: Audit) -> None:
     """The join command's script (RT-6.34 step 10, #772) asks only the hook API: the join's
-    lines first, then the login's state."""
+    bus line first (✓, ✗, or ↻ after a leave), then the join's lines, then the login's state."""
     out = await asyncio.to_thread(a.shell, "choirbus-login.sh", [])
     assert out.returncode == 0, out.stderr
     lines = out.stdout.decode().splitlines()
     state = next((i for i, line in enumerate(lines) if line.startswith("Login state: ")), -1)
-    assert state > 0 and lines[0].startswith("Join: "), lines
+    join = next((i for i, line in enumerate(lines) if line.startswith("Join: ")), -1)
+    # RT-6.34 step 10: the first line says whether the session is on the bus, the join's lines follow
+    assert lines[0].startswith(("✓ ", "✗ ", "↻ ")) and 0 < join < state, lines
 
 
 @row("shell_statusline")

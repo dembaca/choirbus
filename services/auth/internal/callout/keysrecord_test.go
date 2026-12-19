@@ -11,16 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/nats-io/nats.go"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
-
-// offline gives the console's token the realm role a console login needs once the directory is the
-// anchors' source.
-func offline(m jwt.MapClaims) { m["realm_access"] = map[string]any{"roles": []any{"offline_access"}} }
 
 const keysSubjectOfAnn = "presence_keys.ann~k.v1"
 
@@ -85,7 +80,7 @@ func TestTheKeyListRecordRefusesTextsTheCanonicalBytesDoNotCarry(t *testing.T) {
 func TestTheKeyListRecordIsWrittenAtLoginAndAtRefresh(t *testing.T) {
 	c, dir := keysLab(t)
 	key := newHost()
-	if _, err := c.operator(c.consoleToken("ann", offline), key); err != nil {
+	if _, err := c.operator(c.consoleToken("ann", nil), key); err != nil {
 		t.Fatal(err)
 	}
 	<-c.svc.bg.idle() // the record follows the answer on its own (keysRecordAtLogin)
@@ -95,7 +90,7 @@ func TestTheKeyListRecordIsWrittenAtLoginAndAtRefresh(t *testing.T) {
 	if _, err := dir.PutPersonKeys(ctx5(t), annKeys(), 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.operator(c.consoleToken("ann", offline), newHost()); err != nil {
+	if _, err := c.operator(c.consoleToken("ann", nil), newHost()); err != nil {
 		t.Fatal(err)
 	}
 	<-c.svc.bg.idle()
@@ -151,11 +146,11 @@ func TestNoAgentAndNoConsoleLoginPublishesAKeyListRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	console, err := c.operator(c.consoleToken("ann", offline), newHost())
+	console, err := c.operator(c.consoleToken("ann", nil), newHost())
 	if err != nil {
 		t.Fatal(err)
 	}
-	sendOnly, err := c.operator(c.sendTok("ann", offline), newHost())
+	sendOnly, err := c.operator(c.sendTok("ann", nil), newHost())
 	if err != nil {
 		t.Fatal(err)
 	}

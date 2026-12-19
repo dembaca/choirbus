@@ -32,20 +32,22 @@ code does today and point here where a decision will change them.
 | ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Accepted 2026-12-08; built in part for 0.125.0 (the classes, the typed action and the server's floor, RT-6.11 step 9); the rules that spare asks and the statistics per class not built | no-remote-control |
 | ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts not built; invitations withdrawn with ADR-024 | no-remote-control |
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; built 0.114.0 to 0.116.0 (RT-6.50), a member's read-only view 0.119.0 (#927); the administrator's acts in the console wait for ADR-025 | no-remote-control, #318 |
-| ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner's passkeys are pinned at each host, from the login service's key list record (else a first-use memory or a fixed pin); on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor; the invitation of other persons withdrawn | Accepted 2026-12-08; built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15, removed 0.123.0; the owner's keys from the key list record without a host command built for 0.125.0 (RT-6.55); open: the end-to-end test, the read-only mount of the server's code | no-remote-control |
-| ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029) | no-remote-control |
+| ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner's passkeys are pinned at each host, from the login service's key list record (else a first-use memory or a fixed pin); on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor; the invitation of other persons withdrawn | Accepted 2026-12-08; built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15, removed 0.123.0; the owner's keys from the key list record without a host command built for 0.125.0 (RT-6.55); open: the end-to-end test, the read-only mount of the server's code; amended by ADR-038 (0.130.0): no host command, no `trust.json`, the pin is `CB_OWNER_PIN` or the key list record | no-remote-control |
+| ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; not built (ADR-030 gives `coordinator` one holder per home, 0.123.0) | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; not built | orchestration-modes |
-| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_HOST` (at once) and `CB_SETTINGS_URL` (still read, a join URL beside it wins); since 0.119.0 (#814) the URL's home is only a default; the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built | manage-page |
+| ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_HOST` (at once) and `CB_SETTINGS_URL` (still read, a join URL beside it wins); since 0.119.0 (#814) the URL's home is only a default; the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built; amended by ADR-038 (0.130.0): the join is `CB_JOIN_URL` alone, no command at the host, no join file and no mark | manage-page |
 | ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Accepted 2026-12-10, point 4 amended the same day; built 0.115.0 | #745 |
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended twice the same day; built 0.123.0: one holder per home among the home owner's agents and the wake of a person's plain post (RT-6.53), the signed follow record and its console page (RT-6.54); the crown's view of all circles not built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
-| ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); point 5 (no Mattermost setting served to hosts) not met | #828 |
+| ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); the addition of 2026-12-18 (the console's login rule by the member group, no realm role) built 0.130.0 (#1191); point 5 (no Mattermost setting served to hosts) not met | #828 |
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
 | ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 | #927 |
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
+| ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is) | #1190, #1193 |
+| ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release (nightly if question 1 says so), a hotfix PR its CI as every PR into `main`; tags, their check and publishing unchanged | Proposed 2026-12-19; not built | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -1300,6 +1302,12 @@ service, not first for bot accounts the move removes; the action-bound approval 
      stolen service-account token weighs more than one person's session), so a stolen token stays valid at
      Keycloak until it runs out. It misses a thief on the same prefix or behind one NAT or gateway, a rotation
      among three networks and uses one after another, and can be abused to keep the owner out by alternating.
+     A reported host key is rotated by its owner on that machine with `/choirbus:join rotate` (since 0.130.0,
+     RT-6.34 step 10), which the warning in the terminal and the console's notice name: the seed and the stored
+     refresh token leave the store of that session (the same corral sandbox, or outside corral), the stored
+     token is revoked at Keycloak, best effort, and its agents restart with a new key and a new approval; a
+     thief's own copy could keep refreshing until the owner ends the Keycloak session, which the notices ask
+     for.
      (2) Not built: a maximum lifetime for the `agent-bus` client's offline token; it needs "Offline Session Max
      Limited" in the realm, whose effect on other clients is checked in the lab first. (3) Not built: DPoP for
      `agent-bus`, its key in hardware where there is one (only a hardware key helps against an agent that reads
@@ -1745,7 +1753,7 @@ that front end: it is the operators' view of the bus itself.
    - **The browser session** (decided with the pilot, 2026-11-24): the server runs the flow, the PKCE verifier
      never leaves it, and the browser holds one session cookie of the server's own, `HttpOnly`, `Secure` off
      loopback only, `SameSite=Lax`. No CORS: the console answers no cross-origin request. Every GET is free of side
-     effects; every POST (`/logout`, `/v1/asks/answer`, `/v1/notices/confirm`, the homes' `/v1/homes/act`, the
+     effects; every POST (`/logout`, `/v1/asks/answer`, `/v1/notices/confirm`, `/v1/notices/confirm-all`, the homes' `/v1/homes/act`, the
      passkeys' `/v1/keys/act` of RT-6.55 and the trust send's `/v1/trust/send` of RT-6.52) checks `Origin` and Fetch Metadata, an
      `Origin: null` refused, and the pages send `Referrer-Policy: same-origin` so the browser names their origin.
      Sessions live in the server's memory: a restart logs everyone out, which is wanted.
@@ -1928,7 +1936,7 @@ that front end: it is the operators' view of the bus itself.
     | `GET /v1/stats`, `GET /v1/agent-stats` | the reports over a range; the per-agent rows (point 8) | `stats_report` |
     | `GET /v1/notices`, `GET /v1/prompts` | the owner's theft notices and permission prompts (blocks below) | the person's own anchor |
     | `GET /v1/threads/<post id>` | one thread; the empty list until the amendment of 2026-12-11 is built | the bus's thread |
-    | `POST /v1/asks/answer`, `POST /v1/notices/confirm` | the answer to an ask; the "Seen" (blocks below) | RT-6.11 step 8, RT-6.43 step 14; RT-6.34 |
+    | `POST /v1/asks/answer`, `POST /v1/notices/confirm`, `POST /v1/notices/confirm-all` | the answer to an ask; the "Seen" (blocks below) | RT-6.11 step 8, RT-6.43 step 14; RT-6.34 |
     | `GET /metrics` | the console's own counts, behind the operator's login | RT-6.43 step 10 |
     | the unattended metrics page (#158) | installation-wide totals with no name, owner or home, on a listener of its own behind a scrape token, read with the console's own service account (a service nkey) | RT-6.43 step 10; RISK-32 |
 
@@ -2330,6 +2338,13 @@ pin moved back takes hosts back at their next plugin update.
 console verified, not the default branch. The console's word now picks the code those hosts install, and the
 marketplace's address is under no fingerprint, since Claude Code fetches it itself: RISK-33. *Not decided:* a console
 page with the lines, a checksum per package channel, Cursor and Codex lines.
+
+**Addition 2026-12-18 (built in 0.130.0, #1195): what the console's log says.** Two findings of the DG-i pilot,
+no change of a decision. A home act the login service refuses is logged with its reason (`console homes: create
+dev by pat: 400 (<the service's error, printable, at most 200 characters>)`), as the Manage page already showed
+it; and a NATS warning carries nats-py's own words beside the type name (`NATS UnexpectedEOF: nats: unexpected
+EOF; connecting again`) where it said only the type. Only texts of the form `nats: <printable words>` are taken;
+any other exception text stays out of the log (`natsbus.connect_reason`).
 
 **Amendment 2026-12-11 (proposed; #796): the console reads a home's threads.** Status: proposed, not accepted; nothing
 is built (`/v1/threads/<id>` answers the empty list, `console_server/app.py`). It fills point 10's threads row and
@@ -3807,7 +3822,7 @@ room should end it too is not decided ([#1134](https://github.com/dembaca/choirb
 
 ## ADR-024: Trusted people by invitation, pinned at the agent's host
 
-**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048).
+**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (2026-12-18, built 0.130.0): no `choirbus-trust`, no `owner-key` taken at a host, `trust.json` and its mark no longer read; the pin is `CB_OWNER_PIN` or the key list record (RT-6.55), whose record alone pins a host. The carrier stays for follow records (RT-6.54).
 
 A design of the goal *no-remote-control* (ADR-020, its consequences). It refines
 the signed objects of ADR-022 point 6, uses ADR-021's `trust` action, and takes
@@ -4131,7 +4146,7 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences).
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn.
 
 **Built as / notes:**
 - It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
@@ -4250,9 +4265,9 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      - **ask mode:** at most 90 days. When it expires the host falls back to
        `CB_ASK_ROUTE`, its default, and says so in `bus_info`;
      - **debug:** at most a day, an hour by default (RT-6.31).
-   - **At the terminal:** `choirbus-trust records off [<kind>|<id>]` ends any of
-     them on that host at once, without the console. A withheld `off` is a
-     security case (ADR-020 point 4), bounded by the term and this command.
+   - **At the terminal:** withdrawn by ADR-038 (2026-12-18), never built: a record ends
+     only in the console or by its term. A withheld `off` is a security case
+     (ADR-020 point 4), bounded by the term.
    - **On a pinned host only these records count.** The bridge's records
      (ADR-029) count nothing there. On a host without a pin they stay, a known
      deviation, until it pins (ADR-024 point 9).
@@ -5314,11 +5329,11 @@ ADR-023. No code is designed here; the build tasks are named.
 **Status:** Accepted 2026-12-09; built 0.114.0 to 0.116.0. Changed by the amendment of 2026-12-11 (#772,
 accepted with the merge of #774, ask n1:ai-agent-bus-dev:14036; built 0.116.0): the owner comes from the
 join's own login, and the login's link and code reach the human only, in every harness (points 3, 4 and
-5 below say it as it stands). Changed on 2026-12-13 (#814, built 0.119.0): the join URL's home is only
+5 below say it as they stood until 0.129.x). Changed on 2026-12-13 (#814, built 0.119.0): the join URL's home is only
 a default (point 1). Not built: the approval page naming the host and the home (point 5). How it runs:
 [RT-6.48](06-runtime-view.md#648-the-console-serves-a-persons-settings) (the fetch and the fingerprint),
 [RT-6.51](06-runtime-view.md#651-joining-with-one-url) (the join),
-[RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) (the login).
+[RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) (the login). Amended by ADR-038 (2026-12-18, built 0.130.0): the join is `CB_JOIN_URL`, no command at the host; the join file and the mark "fingerprint required" are no longer read, so a `tls-only` from DNS is followed (RISK-50).
 
 **Builds on:** a person's own homes (ADR-023) and trusted people by invitation (ADR-024); it changes how a
 host finds the console whose settings it follows (RT-6.48) and removed the single host name (RT-6.49). The
@@ -6015,7 +6030,7 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
 | It distorts priorities | the matrix project | Without a mandate its priorities are data. With one they count, and yield to the own human's direct word (ADR-006 point 6). |
 | Prompt injection through a `TASK` | every mixed scenario | Without a mandate the text is a request, acted on only after the own human's yes. With one the agent acts on it as its human's word: the floor still sends every action with effect to the own human (RT-6.26 step 7, `askroute.decided`), `mandated_by` and the home's log (ADR-025 point 6) show where it came from. Injection that stays inside the work (wrong code, a leak into a PR text) is the residual a mandate accepts, as RISK-08 says for mandates today. |
 | Data exfiltration by a foreign holder or member | the open channel above all | Membership is the boundary: every member reads the home's posts, threads and roster already (RT-6.14 steps 3 and 4), and the bridge's crown record names claimants and owners without a login (RT-6.38 step 11). The crown adds no read right. What it would add, this design limits: plain posts reach it only from people its list holds (point 5), questions only under a mandate with `questions` (point 3). A home with strangers is a public room, and the console's page for the home says so. |
-| A mandate outlives its reason | the matrix project | Unchanged: at most 30 days, ended in the console or with `choirbus-trust records off` (ADR-025 point 2), read within a heartbeat (RT-6.26 step 1). New: it ends when the crown leaves the named owner (point 3). A task taken under it stays a task (RT-6.26 step 5): open point. |
+| A mandate outlives its reason | the matrix project | Unchanged: at most 30 days, ended in the console only (ADR-025 point 2; the end at the terminal withdrawn by ADR-038), read within a heartbeat (RT-6.26 step 1). New: it ends when the crown leaves the named owner (point 3). A task taken under it stays a task (RT-6.26 step 5): open point. |
 | A newcomer claims the crown | the open channel, the owner without agents | A new claim queues behind the others (RT-6.38 step 1). The home's owner's leads come first (point 1). A newcomer of another owner inherits no mandate (point 3). Before 0.123.0 one newcomer of a foreign circle stopped the crown for all. |
 | Many agents of one owner (Sybil) | the open channel | The claim order counts time, not agents; but the 23 h renewal rotates the crown (RT-6.38 step 1), so an owner with more agents holds it more of the time. The leads come first, so an owner outside them never holds it while a lead's agent stands. Many claimants can push others past the record's 16 (`CROWN_CUT`): the bridge lists the leads' claimants first. |
 | A hostile client names a home as its own | the open channel | The login service grants a claim only for the hello's home and a member (RT-6.38 step 1). Before 0.123.0 `lease.standing` kept such a client from holding a home that is not its owners'; under point 1 it could hold one where no lead stands (the second amendment's point 1 lets only the home owner's agents hold), as a project lead whose words are requests. In a private home membership is the owner's choice (ADR-023). |
@@ -6640,6 +6655,18 @@ besides what is needed to use the bridge".
    the settings that only decided about Mattermost accounts go). The one-time import from Mattermost
    (`authd dir import`) goes; the directory's mark that it was imported stays as the guard against a
    missing bucket.
+
+   *Addition 2026-12-18 (#1191, built in 0.130.0): the login rule on a console token is the member
+   group.* A console token is under the bus's login rule when the realm vouches for it, its groups name
+   `CB_AUTH_MEMBER_GROUP`, and the directory knows the person as the agents' path leaves them; the
+   realm role `offline_access` is no longer asked (`admin.outsideRule`, `callout.enrolPerson`,
+   `callout.nameOpenTo`). It stood in for "may run agents" because the agents' device flow asks that
+   scope, but the console never takes an offline token, Keycloak gives the role to every account by
+   default, and the claim reaches the console's token only through the `roles` scope, with *Full scope
+   allowed* off also only through a scope mapping (DG-i, 2026-12-18). Who may use the bus is the member
+   group's to say; who may hold an offline token stays Keycloak's, on the agents' path alone, which is
+   unchanged. Taken away: a realm that withholds the role from a member no longer keeps that member out
+   of the console's routes; the operator keeps them out of the group instead.
 4. **The bridge owns everything Mattermost.**
    - It keeps the bots per agent, a home's channel, carrying posts and reactions both ways, the link
      guard and the mention guard; the directory keeps a home's binding and chat id as the bridge's data
@@ -6653,6 +6680,10 @@ besides what is needed to use the bridge".
      carries, and the catch-up reads what waited. The bridge still gets no right on the directory
      (ADR-016); the login service writes no `binding.mattermost.*` and no account records on
      `<presence>.account.mattermost.*`. Name equality alone still proves nothing.
+     Where a person has no account bound (they log in to Mattermost by password or another SSO), the
+     bridge does not guess: it reports to the login service, with the channel's id, who it could not
+     add and why, and the console's Homes page tells the person (#1192, RT-6.50 steps 10 and 12). A
+     binding path for such accounts is a separate decision (#1202).
    - Whom an agent trusts is named by anchor (`hu:<anchor>`); a Mattermost user id appears only in the
      bridge's binding.
 5. **The console serves no Mattermost setting for hosts** once older hosts no longer need them; its
@@ -7858,3 +7889,261 @@ decisions in bus post n1:ai-agent-bus-dev:24703; each question as it stood, its 
    own now, before ADR-034 is built? *One class:* ADR-034's build must fit what the reader
    needs. *Its own:* simpler now, two classes to keep apart later.
    **Decided:** one shared class for the reader and ADR-034's service identity (reading only).
+
+## ADR-038: One host, several consoles; no command at the host
+
+**Status:** Accepted 2026-12-18 by the owner (bus posts igdmkrs3pb897drsmrzqsbdc3y,
+f3obu65qapbcdp9w5fzbx6s81r and q5tipixxgpf6pe8p6xian1s5dr); points 1 to 5, 7 and 8 built for 0.130.0 (#1190, #1193;
+point 6 keeps what is): points 3 and 4 removed the host commands, `trust.json` and its mark, the host's
+trust inbox and the console's Manage cards for a host's pin, and the follow record is signed with a key
+of the console's key list. On the 👑's task (bus post n1:ai-agent-bus-dev:25910)
+for #1190 and #1193, raised by the owner while rolling out the DG-i test stage (bus threads
+7ra7fesqb3g488ys4kubz8omaa and c3wrh5mau7n88kn199rthj9teh). Draft and reviews:
+n1:ai-agent-bus-dev:25925, n1:ai-agent-bus-dev:25958, n1:ai-agent-bus-dev:25983. Shaped by the
+owner's decision of 2026-12-18 at 18:44 (bus post igdmkrs3pb897drsmrzqsbdc3y): "ich will kein
+choirbus-trust init binary verwenden … Gerne dann mit CB_JOIN_URL als ENV var … ab 0.130 will
+ich davon nichts mehr hören. Join URL und wer security sensitiv ist setzt den Fingerprint und
+seine device id als env var." and at 18:47 and 18:48 (bus posts f3obu65qapbcdp9w5fzbx6s81r and
+q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no longer read, and
+`trust.json` goes in 0.130.0 too ("es gibt nur meinen host bisher"). Amends ADR-028 (the join by a command at the host) and ADR-024
+(the pin by a command at the host).
+
+**Context** (checked against the code of the 0.130.0 release branch):
+
+- **One host serves several installations.** The owner's host runs agents of the lab and of the
+  DG-i test stage at once, chosen per project by `CB_JOIN_URL`; a production stage follows.
+  Under corral every session of the host shares **one** sandbox home
+  (`~/.cache/corral/home-…`), so whatever the server keeps under `$HOME` is shared by all of them.
+- **One join per host wins.** `~/.config/choirbus/join.json`, written by `choirbus join` at the
+  host's terminal, holds one console; `hostjoin._from_file` reads it first and only compares
+  `CB_JOIN_URL` ([RT-6.51](06-runtime-view.md#651-joining-with-one-url) step 4).
+- **The settings cache is one per store.** `served_answer` and `served_confirmed` under
+  `<state>/choirbus/login/` hold one console's answer; a start of another console overwrites the
+  offline fallback, and `_compare` reads `served_confirmed` without checking its console. The
+  refresh token is already one per issuer, client and person (`keystore.refresh_entry`).
+- **The hook did not find the running server** (2026-12-18): the hook takes the session id from
+  its environment and the one in its input only when the environment has none, with an id it
+  never looks by workspace (`cb_read_hook_input`, `cb_bus_file`), and nonce files are never
+  removed. Its text lists five causes and a command for the host's shell (`choirbus-login.sh`).
+- **Commands at the host are not wanted.** `choirbus join` and `choirbus-trust` run in the
+  person's shell outside the sandbox; the owner wants none of them from 0.130.0. The settings'
+  fingerprint (`CB_SETTINGS_FINGERPRINT`, RT-6.48) and the owner's fixed pin (`CB_OWNER_PIN`, the
+  line `cbpin1-…` of the console's "Your signing keys" page, "Your keys" until 0.129.x, RT-6.55) are already environment values.
+
+**Decision:**
+
+1. **The join is `CB_JOIN_URL`.** A session takes its console from `CB_JOIN_URL` in its
+   environment (Claude Code's settings; OpenCode and pi the same way), and from nowhere else.
+   `join.json` is no longer read; where one lies, the start says once to set `CB_JOIN_URL`.
+   **Breaking.**
+2. **Who wants it checked sets two more values:** `CB_SETTINGS_FINGERPRINT` (the console's
+   settings) and `CB_OWNER_PIN` (the owner's keys, per installation). **Where they stand decides
+   whether they protect:** in the project's `.claude/settings.json` the agent can change them; they
+   protect only from configuration the agent cannot write, under corral its global configuration's
+   fixed environment (RISK-50, RISK-48). The docs say that place, not a command.
+3. **No command at the host.** `choirbus join` and `choirbus-trust` are removed, code and docs:
+   README, `docs/join.md`, the operator guide, SKILL.md, the hook and start texts and the site.
+   `~/.config/choirbus` holds nothing the server reads.
+4. **The host's pin is `CB_OWNER_PIN` alone.** `trust.json` and its mark are no longer read; a host
+   trusts the owner's keys as `CB_OWNER_PIN` and the login service's key record give them
+   (RT-6.55). **Breaking** for a host pinned by `choirbus-trust`; the owner's host is the only one,
+   and the owner chose to drop it (bus post q5tipixxgpf6pe8p6xian1s5dr).
+5. **Settings cache per console.** `served_answer` and `served_confirmed` are kept per console
+   (named by the sha256 of the console's address, 16 characters spelled a–p as `keystore.refresh_entry` spells its hash), and `served_confirmed` names its
+   console. For one release the old single entries are written as well and read only for their
+   own console; an old `served_confirmed` without a console is compared with nothing.
+6. **One device key per store.** The host's NATS user key (`nkey_seed`) stays one per store: each
+   installation sees only its public part, which can link the device across installations;
+   with one console per organisation that is accepted.
+7. **`/choirbus:join` in the session shows the login.** It shows the console, the login's link
+   and code of this session's server, and nothing else; without `CB_JOIN_URL` one line says to set
+   it in this project. It writes nothing.
+8. **The hook finds its server, and says in one line why not.** It tries the session id of its
+   environment, then the one in its input, then the workspace (with the tie check of today). The
+   server keeps its nonce file at its exit: it keeps the agent's name across a reconnect and a
+   `--resume` of the same session (RT-6.36); old ones are the sweep's (#1194). When none
+   answers, the line names the one cause found with its one fix (`--strict-mcp-config`; no `uv`;
+   a server under another session id after `/clear` or a resume: `/mcp`, reconnect; no server:
+   `/mcp`), and links the docs' full list.
+
+**Alternatives:**
+
+- *A join in the session behind a pinned host:* the owner wants no `choirbus-trust` (bus post
+  igdmkrs3pb897drsmrzqsbdc3y); and a file or route the server has, the agent's shell has too.
+- *Several consoles in `join.json`, `CB_JOIN_URL` only choosing:* keeps the command at the host.
+
+**Consequences:**
+
+- Lab, test and production agents run side by side on one host, each project naming its console.
+- An agent that can write its project's settings can name another console for its next session
+  (RISK-50); where that matters, `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` stand outside its
+  reach.
+- The mark `join.fingerprint-required` goes with the join file, and with it the refusal of a
+  `tls-only` from DNS: who sets no `CB_SETTINGS_FINGERPRINT` takes what DNS and TLS give (RISK-50).
+
+## ADR-039: A long-lived `dev` branch for the lab, `main` for releases only, and hotfixes from the last tag
+
+**Status:** Proposed 2026-12-19; not built. The content was decided by the owner on 2026-12-18 and
+2026-12-19; written on the 👑's task (bus post n1:ai-agent-bus-dev:26478), reviewed in
+n1:ai-agent-bus-dev:26541. It replaces, once accepted, the release branches of 2026-12-02
+(CLAUDE.md, *Release branches*; ask n1:ai-agent-bus-dev:5393 and the thread of
+n1:ai-agent-bus-dev:5633). The questions at the end are open.
+
+**Context** (checked against the 0.130.0 release branch and the repository's settings):
+
+- **A release branch per version.** From 0.108.0 a release is built on `release/<version>`, cut
+  from `main`; fix and feature PRs target it, and its release PR merges it into `main`, where the
+  owner tags the merge commit. Each release cuts a new branch, so open PRs are retargeted and
+  every agent has to know which branch is current.
+- **CI is gated on the branch's name.** In `checks.yml`, `auth.yml`, `bridge.yml`,
+  `keycloak.yml` and `testrig.yml` a pull request into `release/**` runs only with the `ci`
+  label (the jobs' `if` tests `startsWith(github.base_ref, 'release/')`); pushes run on `main`
+  only. The consolidated run on a release branch is started by hand (`gh workflow run … --ref`).
+  The one schedule, `testrig.yml`'s nightly `full-nats` run with 50 stops (`cron "17 2 * * *"`),
+  runs on the default branch, `main`, as every GitHub schedule does.
+- **`main` publishes more than releases today.** A push to `main` publishes the login service's
+  and the bridge's images when their paths changed (`auth.yml`, `bridge.yml`), the console's image
+  `:main` (`checks.yml`, `publish-console`), and the website (`pages.yml`).
+- **Claude Code's marketplace follows `main`'s head** (`marketplace.json`, `"source": "./"`),
+  unchecked ([RISK-42](11-risks-and-technical-debt.md#111-risk-register)); a host on the
+  console's marketplace follows its verified pin instead (RISK-33).
+- **No branch is protected.** `main` and the release branches report `protected: false`; the only
+  ruleset is "Tag Rules" for `refs/tags/v*`. Squash and rebase merges are allowed. What reaches
+  `main` is a convention.
+- **The tag checks.** `scripts/verify-release-tag.sh`, run by `publish.yml` on every `v*` tag,
+  refuses a tag whose commit is not an ancestor of `refs/remotes/origin/main`. The console's pin
+  check (RT-6.48 step 5) checks the tag's signature against its release keys, not where the commit
+  lies.
+- **The version is bumped early.** A release branch carries the next version from its first
+  commits on (`chore: version 0.130.0`), and doc-check lets the chart name the version of the
+  newest CHANGELOG entry before the bump (`opening_version`). A host sums up the Breaking and
+  `Needs:` lines of every entry between its version and the newest (`release.py`, `_between`), and
+  reads the `Withdrawn:` lines of all entries as one set, asking only whether its own version is in it.
+- **The complexity ratchet and doc-check take a base** (`--base origin/release/<version>`; *Before
+  you push* still says `--base origin/main` for doc-check). CodeScene leaves out PRs whose source
+  branch matches `^release/` ([docs/codescene.md](../codescene.md)).
+- **The owner wants fewer, larger releases** of improvements, and `main` to hold only what runs
+  at DG-i.
+
+**Decision:**
+
+1. **`dev` is the lab's branch.** One long-lived branch `dev`, cut once from `main`. Every fix
+   and feature PR targets `dev`; no `release/<version>` branch is cut any more. The lab runs
+   `dev`'s head.
+2. **`main` holds releases only.** A release is a PR that merges `dev` into `main`, as a merge
+   commit; the owner creates the signed tag `v<version>` on that merge commit as today
+   (*Releasing*). Nothing else reaches `main` but a hotfix (point 3). `main` stays the
+   repository's default branch.
+3. **A hotfix starts from the last tag.** `hotfix/<x.y.z>` (`x.y.z` the hotfix's own version)
+   is cut from the last tag (`main`'s head, where its last merge was tagged). **A hotfix is a patch by definition:** a
+   fix with no new tool, argument or command and nothing breaking; what needs more waits for the
+   next release from `dev`. Its PR targets `main`, carries the patch bump with its CHANGELOG
+   entry (with `Needs:` and `Withdrawn:` lines where they apply), and merges as a merge commit.
+   Then `main` is merged back into `dev` (point 6).
+4. **Tags only on a merge commit in `main`.** The owner tags the release's or the hotfix's merge
+   commit in `main`, never a `hotfix/*` head or a commit of `dev`. `publish.yml` checks only
+   that the tagged commit lies in `main`'s history (`verify-release-tag.sh`, `merge-base
+   --is-ancestor`): once merged, a `hotfix/*` head and, after a release, every commit of `dev` lie
+   there too, and the console's pin check takes a signed tag anywhere. That it is the merge commit
+   is the owner's rule, written here.
+5. **CI.**
+   - *A PR into `dev`* runs no CI by default, as a PR into a release branch today; the `ci` label
+     still starts a run of its own. Its gate is the local checks (*Before you push*), the compose
+     smoke rows that cover it, the cross-review and the merge go (point 7).
+   - *`dev` itself* gets the whole suite (`checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`,
+     `testrig.yml`) regularly, so a failure is found while its author still knows the change.
+     Since a schedule runs only on the default branch, a small scheduled workflow on `main`
+     (`permissions: actions: write`) starts the five with `gh workflow run --ref dev` once a night when `dev`'s head moved since
+     the last such run (kept as that run's input or found from the last dispatched run), and
+     `testrig.yml`'s nightly 50-stop statistics move to `dev` the same way (its `schedule:` block
+     on `main` goes). The 👑 sends each
+     failure to its PR's author. **Whether this nightly run comes is question 1;** without it the
+     run is by hand only, as today.
+   - *Before a release* the 👑 starts the run by hand on `dev`'s head (`testrig.yml` with `stops`
+     at 5, at 50 for a change to the crown or presence timers); **`dev` merges into `main` only
+     after that run passed completely on the head the release PR names**, and the release PR into
+     `main` runs the full suite once more.
+   - *A hotfix PR into `main`* runs its CI as every PR into `main` (the areas it changes; the
+     workflows are path-filtered); nothing is deferred.
+   - *A back-merge PR from `main` into `dev`* (point 6) gets the `ci` label, which runs the areas
+     it changes, and the 👑 starts the five workflows by hand on its head, since it is the one PR
+     into `dev` that brings in code no PR into `dev` was checked with; `testrig.yml`'s run with
+     stops comes only by dispatch or schedule.
+6. **`main` back into `dev`.** After each release and each hotfix, a PR merges `main` into `dev`
+   (a merge commit), so `dev` holds every tag; a hotfix's back-merge lands before the next release,
+   so that release's entry follows the hotfix's, a host sums both entries' Breaking and `Needs:`
+   lines, and the hotfix's `Withdrawn:` line is in the set. A conflict is resolved by whole sides or by hand, never by a character-level
+   script (*Conflicts*): the version files take the higher version of the two, the CHANGELOG keeps
+   both entries, the newer on top, and a line one side struck stays struck; `scripts/complexity-baseline.json` takes each entry's lower
+   number; `mcp/tests/older_hosts.py`'s `PROVEN` keeps the newer proof.
+7. **Who merges.** Into `dev`: the 👑 who coordinates the release gives the merge go, as for a
+   release branch today, also for a PR in login, tokens, rights, NATS permissions, hook trust or
+   release and signing, which keeps the full way. Into `main`, a release, a hotfix: the owner's
+   go only. Agents never tag, sign or publish (*Releasing*, unchanged).
+8. **`dev` carries the next version.** The release PR's merge is followed at once by a PR into
+   `dev` that bumps it to the next minor version with its CHANGELOG entry, so `dev` is always above
+   every hotfix of the released line; a hotfix takes the next patch number of that line.
+9. **Branch rules.** `main` and `dev` get a branch ruleset: no deletion, no force push, changes by
+   pull request only, merge commits only (a squashed or rebased release or hotfix would break the
+   back-merge and the tag's place). Today no branch has one.
+10. **The bases.** The complexity ratchet and doc-check of a PR into `dev` run against
+    `origin/dev`, a hotfix's against `origin/main`. The baseline may only shrink, as before.
+    CodeScene's source-branch exclusion becomes `^dev$`, so the release PR is left out and every
+    PR into `dev` reviewed.
+11. **What stays.** `publish.yml`, `scripts/verify-release-tag.sh` (a tag on an ancestor of
+    `main`), the tag ruleset and its deploy key, the `npm-publish` environment, the console's pin
+    check and the bridge's `CB_BRIDGE_RELEASE_WITHDRAWN` need no change.
+
+**Alternatives:**
+
+- *Keep a release branch per version:* each cut retargets open PRs and every agent has to learn
+  the current name; with fewer, larger releases a branch would live for weeks anyway.
+- *`dev` as the default branch:* PRs would target it without `--base`, and the schedule would run
+  there; but Claude Code's marketplace would then follow `dev`, unreleased and unchecked (RISK-42).
+- *Hotfix on `dev`, cherry-picked to `main`:* the tagged commit would not be the reviewed one,
+  and `dev`'s unreleased work could slip in.
+- *CI on every PR into `dev`:* the cost the release branches were made to avoid; the nightly run
+  bounds how long a failure stays unseen.
+
+**Consequences:**
+
+- **Docs and rules to change** once accepted (not in this PR): CLAUDE.md's *Release branches*
+  (becomes *The `dev` branch and hotfixes*), *Releasing* (a release is `dev` into `main`; the
+  hotfix's tag; tags only on a merge commit in `main`), *Which number?* (a hotfix is a patch by
+  definition), the *Basis rule* (for `main` now mostly hotfixes), *Complexity ratchet* (its line
+  that `main` has no baseline is already out of date) and *Before you push* (`--base origin/dev`
+  for doc-check and the ratchet); `docs/releasing.md` (where a release comes from, the hotfix and
+  the back-merge); [docs/codescene.md](../codescene.md) (`^dev$`); the comments and messages
+  naming `release/<version>` in `scripts/complexity.py` and `scripts/doc-check.py`.
+- **Workflows to change:** the five gates' `startsWith(github.base_ref, 'release/')` become a
+  test for `dev`; the scheduled dispatcher on `main` (point 5) and `testrig.yml`'s statistics
+  onto `dev`, if question 1 says so; `publish.yml` stays. GitHub's settings: the branch ruleset of
+  point 9.
+- **`main` publishes only at a release or a hotfix.** The service images and the console's
+  `:main`, built on a push to `main`, are then release images; the lab's central services get
+  `dev`'s only if question 2 adds them. The website (`pages.yml`) goes out only with a release
+  or a hotfix: a fix of the site alone waits for one.
+- **The marketplace follows released code, mostly:** `main`'s head is a release or a hotfix, so a
+  host on Claude Code's marketplace no longer gets unreleased work; between a merge and its tag
+  (or a merge that is never tagged) it still gets an untagged commit, unchecked as before
+  (RISK-42 narrows, it does not close). A host on the console's marketplace follows the verified
+  pin as before (RISK-33).
+- **Older readers:** a host that runs `dev` reads the records of a bridge and a console of the
+  last release: a newer host with older data. The rows of `mcp/tests/older_hosts.py` test the other
+  direction (older hosts against newer records), so a `dev` host's reading of a release's records
+  is tested in the lab only, and what it needs from a newer bridge goes into its entry's `Needs:`
+  line as today.
+- **A release waits longer:** a fix the lab has may wait for the next release unless it is
+  worth a hotfix; each hotfix brings one back-merge PR more.
+
+**Open questions** (the owner's):
+
+1. **The nightly run:** a dispatcher on `main` that runs the whole suite on `dev` every night
+   when it moved, with the testrig statistics, as proposed; or only by hand as today?
+2. **The lab's images:** build the login service's, the bridge's and the console's images from
+   `dev` too (a `dev` tag on ghcr.io), or does the lab run the central services of the last
+   release?
+3. **Which 👑 gives the go into `dev`:** the 👑 of ~masterplan, as for the release branches
+   today, or the 👑 of the home the PR comes from?
+4. **The first `dev`:** cut from `main` after 0.130.0's release, with `release/0.130.0`'s open PRs
+   retargeted to `dev` if they miss it?

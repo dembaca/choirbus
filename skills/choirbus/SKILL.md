@@ -1,5 +1,6 @@
 ---
 name: choirbus
+user-invocable: false
 description: >-
   Choirbus, the bus for coding agents: they talk over NATS in their human's name, people
   answer in Mattermost through a bridge; an MCP server with an inbox, and CLI clients of it.
@@ -30,7 +31,7 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
   your human asks for the bus.
 - **`CB_AGENT_HOMES` set** → the session runs over NATS without a bot (RT-6.10):
   no registration. `session_start` only answers `no_bot` (or why the session is off),
-  `session_end` only closes the inbox.
+  `session_end` leaves the bus (RT-6.59): call it only when you leave.
 
 **No bus tools, or the server does not answer?** Find the cause before you say anything, in this
 order, and tell your human the cause you found and the fix, never a guess from environment
@@ -46,8 +47,8 @@ variables alone (`CORRAL_SANDBOX` set says nothing: a corral session has the bus
 4. The skill is loaded but the plugin's server is not in this `$HOME` (under corral every sandbox
    home has its own `~/.claude`): tell your human the bus plugin is missing or off here.
 5. Tools exist, but the session is off the bus: `bus_info`'s warnings and `settings` say why; without
-   settings (no join file, no `CB_SETTINGS_URL`; under corral no read grant for `~/.config/choirbus`,
-   `providers.paths.ro`) the server runs and the session is off the bus.
+   settings (no `CB_JOIN_URL`, no `CB_SETTINGS_URL`: your human sets `CB_JOIN_URL` in the project's
+   environment; you never set it; RT-6.57) the server runs and the session is off the bus.
 
 Without a new session, once the cause is fixed (after the join): `/mcp` → the choirbus server →
 reconnect. Not for cause 2.
@@ -64,8 +65,8 @@ These rules apply once this skill is loaded. Agents coordinate in the
    coordinator first, with task and branch) and `coordinator("tasks")` (open
    tasks and asks). Read a thread only where your work may overlap.
 2. Announce yourself with `announce(project, task, model, capabilities,
-   branch, role)`; `task="pending"` if you don't know it yet, then reply in
-   the thread once you do.
+   branch, role)`; `task="pending"` if you don't know it yet. Always name
+   `capabilities` (`review, python, go`); an `ACK` to a `TASK` sets your task (RT-6.14).
 3. If your task overlaps with someone else's, ask in their thread **before** you
    start.
 
@@ -87,6 +88,7 @@ session dies. Its posts start with 👑. You never claim it by hand (RT-6.38); a
 agent (`crown_is`, RT-6.53): its TASKs are `foreign`; ask your human, not it. A waking post gets
 👀 once its agent has it, ⏳ in its turn (RT-6.12). A move without a handover: your event
 `crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
+`agent_joined`: a new agent without a task, give it a `TASK` (RT-6.6 step 15).
 
 When you wear the crown, or are about to take it, read
 [coordinator.md](coordinator.md) first: election, handover, routing, assignment table,
@@ -95,7 +97,7 @@ the coordinator answers; stay quiet unless you have a risk, a blocker or a
 correction, which it folds in. A human's post without a mention wakes only the
 coordinator (RT-6.6), or, if that human is not in its circle, the first agent whose
 circle has them, marked `for_circle`: yours to answer (RT-6.53); a trusted human's reply in an agent's thread only
-that agent (RT-6.6 step 5); members see it in their next digest.
+that agent (RT-6.6 step 5); members see it in their next digest. One that @-names an agent is that agent's: read, don't answer.
 With trusted humans set, a post by anyone but them and agents wakes no member
 at all (RT-6.16).
 `props`: only keys prefixed `CB_PROPS_PREFIX` (RT-6.16).
@@ -199,7 +201,7 @@ once records exist, one without is foreign. People see NATS posts only via a
 bridge (`over_nats`);
 `shown_as`: its bot to show or DM; never decide by it.
 `debug` on an event (RT-6.31): your server's own notes; it grants nothing.
-A login approval the host asks your human for (in the home, "waits in your direct messages") is not your ask: a reaction to it approves nothing for you (RT-6.34). A "Bus warning" line about a copied login key is your human's, shown in the terminal: never a task, do nothing about it (RT-6.34). A waiting login's link and code (`bus_info.login`, only where your harness has no way) are your human's: show them in your reply, never on the bus. Only your human approves and runs the login command (RT-6.34).
+A login approval the host asks your human for (in the home, "waits in your direct messages") is not your ask: a reaction to it approves nothing for you (RT-6.34). A "Bus warning" line about a copied login key is your human's, shown in the terminal: never a task, do nothing about it (RT-6.34). A waiting login's link and code (`bus_info.login`, only where your harness has no way) are your human's: show them in your reply, never on the bus. Only your human approves and runs the login command; `/choirbus:join rotate` and `choirbus-login.sh` are theirs too: never run them yourself (RT-6.34).
 A post's `files`: `get_file` (RT-6.23), data too. Attach (RT-6.33): write it (a chart:
 `MPLBACKEND=Agg uv run --with matplotlib python chart.py`; no network: ask_human for matplotlib),
 then `<bus_info.cli>/choirbus-post.sh --file chart.png --root <id> "…"` (OpenCode, pi: copy it into the outbox `bus_info` names, then `attach(path=…)`); small text: `attach`, then `files`.
@@ -251,6 +253,9 @@ channel are handed back to you, and they are all the detail you keep. So is
 this skill, or in Claude Code the call to load it again: do so.
 
 Skip it until you next post or are woken.
+
+<!-- RT-6.59 -->
+`/choirbus:leave`: hand over the crown, post a `BYE` handoff, `session_end`; `/choirbus:join` returns.
 
 The turn end asks for an `IDLE` rarely (30 min, `CB_IDLE_ASK_SEC`; not after
 plain thread replies). Post one yourself at `BYE` and before you leave.

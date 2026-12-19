@@ -52,8 +52,15 @@ auth:
   # The bundled NATS's account is BUS (its configuration is the example's).
   natsUrl: ""
   account: "BUS"
-  # An existing Secret holds a CA the server's certificate needs, if any: {name, key}.
+  # An existing Secret holds a CA the server's certificate needs, if any: {name, key}. Empty, with the
+  # bundled NATS's certificate from cert-manager and internalNames (a private CA issuer): that
+  # Secret's ca.crt (#1195); the same holds for bridge.secrets.natsCa and console.natsCa.
   natsCa: {}
+
+  # CB_AUTH_HOMES_BRIDGES: the chat products a home made in the console may be bound to (the
+  # bridge carries Mattermost). Empty: homes live on NATS only, and a binding is refused (400).
+  homes:
+    bridges: [mattermost]
 
   keycloak:
     issuer: ""
@@ -98,7 +105,12 @@ auth:
     certManager:
       enabled: false
       issuerRef: {name: "", kind: Issuer, group: cert-manager.io}
+      # Beside <release>-auth, <release>-auth.<namespace>.svc and localhost (authd dir by kubectl exec).
       dnsNames: []
+    # The admin certificate's CA, for authd dir inside the pod (CB_AUTHD_DIR_CA_FILE, with
+    # CB_AUTHD_DIR_API at https://localhost:<port>): {name, key}. Empty with certManager: its ca.crt.
+    # With your own certificate it must name localhost too; without a CA neither name is set.
+    ca: {}
 
   # A setting the chart does not model. A name the chart owns is refused (ADR-033, point 10).
   extraEnv: {}
@@ -166,7 +178,10 @@ nats:
     image: ""
   resources: {}
   # Probe timings (initialDelaySeconds, periodSeconds, timeoutSeconds, failureThreshold, successThreshold);
-  # empty: the cluster's defaults. Only readiness (a TCP check on 4222) exists.
+  # empty: the cluster's defaults, except timeoutSeconds 3. Only readiness exists: wget on
+  # /healthz of the monitoring port, which listens on 127.0.0.1:8222 alone (no Service or policy
+  # port). tcp: true instead checks 4222 by TCP, as before 0.130.0, for an image without wget
+  # (NATS then logs "TLS handshake error: EOF" at every probe, and monitoring is off).
   probes:
     readiness: {}
   # sizeLimit of the /var/run/nats emptyDir (empty: none).

@@ -55,8 +55,10 @@ def _serve(answers: dict[tuple[str, str], tuple[int, dict]], seen: list[tuple[st
     return srv
 
 
-def _run(tmp_path: Path, endpoint: str, *args: str, sid: str = "") -> subprocess.CompletedProcess[str]:
-    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state")}
+def _run(tmp_path: Path, endpoint: str, *args: str, **extra: str) -> subprocess.CompletedProcess[str]:
+    """The script with `extra` in its environment; `sid` there is CLAUDE_CODE_SESSION_ID."""
+    sid = extra.pop("sid", "")
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"), **extra}
     if endpoint:  # "": no endpoint at all, as a session whose server never started
         env |= {"CB_BUS_ENDPOINT": endpoint, "CB_BUS_KEY": "k" * 32}
     if sid:
@@ -80,16 +82,65 @@ def test_without_a_server_it_exits_3_with_a_plain_sentence(tmp_path):
     assert p.stdout.splitlines()[0] == "No MCP server of this session answers, so its login state is not known here."
 
 
-def test_a_server_that_never_started_says_what_to_check(tmp_path):
-    """RT-6.34, #881: no server and no start report: the join cannot help; the output names the
-    harness's MCP list, uv and, for a cloud session, the environment, and says nothing of a last
-    start. The explanation carries the new `choirbus:` prefix, not `mm-bus:`."""
+def test_a_server_that_never_started_names_one_cause_in_one_line(tmp_path):
+    """RT-6.34, RT-6.57, #881: no server and no start report: one line with the one cause found and
+    its one fix, linking the list of all causes; no list of guesses, nothing of a last start."""
     p = _run(tmp_path, "", sid="never")
     assert p.returncode == 3 and "Last start" not in p.stdout
-    assert "never started" in p.stdout and "/mcp" in p.stdout and "/plugin" in p.stdout
-    assert "CB_JOIN_URL" in p.stdout
-    assert "CB_NATS_URL=wss://<host>/nats" in p.stdout
-    assert "mm-bus:" not in p.stderr and p.stderr.startswith("choirbus:")
+    [cause] = [line for line in p.stdout.splitlines() if line.startswith("Cause: ")]
+    assert "no choirbus server answers in this session: /mcp, choose choirbus, reconnect" in cause
+    assert cause.endswith("docs/join.md#when-the-session-has-no-mcp-server).")
+    assert "Most likely causes" not in p.stdout and "/plugin" not in p.stdout
+    assert p.stderr == ""  # the explanation's line is replaced by the cause
+
+
+def _ps_works() -> bool:
+    try:
+        return subprocess.run(["ps", "-o", "args=", "-p", str(os.getpid())], capture_output=True,
+                              timeout=10).returncode == 0
+    except OSError:
+        return False
+
+
+@pytest.mark.skipif(not _ps_works(), reason="ps cannot look at processes here (a sandbox): the cause is skipped")
+def test_a_harness_started_with_strict_mcp_config_is_named_first(tmp_path):
+    """RT-6.57: a parent process's command line names --strict-mcp-config."""
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+           "CLAUDE_CODE_SESSION_ID": "never"}
+    p = subprocess.run(["bash", "-c", 'bash "$0"; exit $?', str(SCRIPT), "--strict-mcp-config"], env=env,
+                       capture_output=True, text=True, timeout=30)
+    assert p.returncode == 3
+    assert "Cause: Claude Code was started with --strict-mcp-config" in p.stdout
+
+
+def test_without_uv_the_cause_is_uv(tmp_path):
+    import shutil
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "jq", "ps", "tr", "cut", "date", "stat", "find", "wc", "id", "dirname", "cat",
+                 "sha1sum", "shasum", "head", "sed", "grep"):
+        if found := shutil.which(tool):
+            (bin_dir / tool).symlink_to(found)
+    env = {"PATH": str(bin_dir), "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+           "CLAUDE_CODE_SESSION_ID": "never"}
+    p = subprocess.run([str(bin_dir / "bash"), str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
+    assert "Cause: uv and uvx are not on the PATH" in p.stdout
+
+
+def test_a_server_of_this_workspace_under_another_session_is_named(tmp_path):
+    """RT-6.57: after /clear or a resume the workspace's server serves another session's tie."""
+    import hashlib
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    d = tmp_path / "state" / "choirbus"
+    d.mkdir(parents=True)
+    key = hashlib.sha1(str(ws.resolve()).encode()).hexdigest()[:16]
+    (d / f"endpoint-{key}.env").write_text("CB_BUS_ENDPOINT=http://127.0.0.1:1\nCB_BUS_KEY=" + "k" * 32
+                                            + "\nCB_TIE=opencode:abc\n")
+    p = _run(tmp_path, "", CLAUDE_PROJECT_DIR=str(ws))
+    assert "Cause: a choirbus server of this workspace runs under another session id: after /clear or a resume" in p.stdout
 
 
 def test_a_server_that_is_there_but_does_not_answer_is_not_told_it_never_started(tmp_path):
@@ -97,7 +148,7 @@ def test_a_server_that_is_there_but_does_not_answer_is_not_told_it_never_started
     started: it deletes its start report after a good start, so the missing report proves nothing."""
     p = _run(tmp_path, "http://127.0.0.1:1", sid="dead")
     assert p.returncode == 3 and "never started" not in p.stdout
-    assert "does not answer" in p.stderr
+    assert "Cause: no choirbus server answers in this session: /mcp, choose choirbus, reconnect" in p.stdout
 
 
 def test_a_server_with_a_start_report_does_not_say_it_never_started(tmp_path):
@@ -140,6 +191,17 @@ def test_again_posts_and_prints_the_state_after_it(tmp_path):
     assert not any(v in p.stdout for v in EXTRA.values())
 
 
+def test_rotate_posts_and_prints_what_it_did_first(tmp_path):
+    """RT-6.34 step 10: `rotate` asks the server's rotate route and prints its line before the state."""
+    answer = {"rotated": "Host key rotated: restart every agent on it.", "state": "token",
+              "reason": "a token is held", **EXTRA}
+    p, seen = _with(tmp_path, {("POST", "/v1/login/rotate"): (200, answer)}, "rotate")
+    assert p.returncode == 0, p.stderr
+    assert seen == [("POST", "/v1/login/rotate")]
+    assert p.stdout.splitlines()[:2] == ["Host key rotated: restart every agent on it.", "Login state: token"]
+    assert not any(v in p.stdout for v in EXTRA.values())
+
+
 def test_again_without_a_login_says_so_and_fails(tmp_path):
     answer = {"error": "no NATS login in this session", "state": "none",
               "reason": "no NATS login runs in this session"}
@@ -156,27 +218,16 @@ def test_a_link_or_code_that_fails_the_check_is_left_out(tmp_path):
     assert "Reason: abc" in p.stdout
 
 
-@pytest.mark.parametrize("sends_line", [True, False])
-def test_a_refused_join_prints_the_join_line_on_a_line_of_its_own(tmp_path, sends_line):
-    """RT-6.51, RT-6.34 step 10: /choirbus:join with a refused join (a reason set) prints the
-    "Join refused" line and, after it, the join line; an older server sends no `line`, then the
-    script builds it from the note's version, else the plugin's."""
-    version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
-    line = (f"uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v{version}"
-            "#subdirectory=mcp' choirbus join '<url>'")
-    join = {"source": "file", "reason": "the join file's owner is not the responsible human"}
-    if sends_line:
-        join["line"] = line
+@pytest.mark.parametrize("source", ["env", "file"])
+def test_a_refused_join_prints_its_reason_and_no_command(tmp_path, source):
+    """RT-6.57 (ADR-038): a refused join prints its reason and no command for the host, even
+    where an older server still sends one (`line`) or names the join file as its source."""
+    join = {"source": source, "reason": "the owner is not the responsible human",
+            "line": "uvx --no-config --from 'git+https://x@v1#subdirectory=mcp' choirbus join '<url>'"}
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, {"state": "none", "join": join})})
     assert p.returncode == 0
-    out = p.stdout.splitlines()
-    refused = [i for i, ln in enumerate(out) if ln.startswith("Join refused: ")]
-    assert len(refused) == 1
-    nxt = out[refused[0] + 1]
-    assert nxt.startswith("Join with, in your own shell on this host: "
-                          "uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v")
-    assert nxt.endswith("#subdirectory=mcp' choirbus join '<url>'")
-    assert sum(ln.startswith("Join with") for ln in out) == 1
+    assert "Join refused: the owner is not the responsible human" in p.stdout
+    assert "choirbus join" not in p.stdout and "uvx" not in p.stdout and "join file" not in p.stdout
 
 
 def test_an_answer_without_a_state_is_an_error(tmp_path):
@@ -284,78 +335,15 @@ def _join_lines(home: Path, **env: str) -> str:
     return subprocess.run(["bash", "-c", script], env=e, capture_output=True, text=True, timeout=30).stdout
 
 
-def _join_file(home: Path, doc: object, mode: int = 0o600, folder_mode: int = 0o700) -> Path:
-    folder = home / ".config" / "choirbus"
-    folder.mkdir(parents=True, exist_ok=True)
-    folder.chmod(folder_mode)
-    f = folder / "join.json"
-    f.write_text(doc if isinstance(doc, str) else json.dumps(doc))
-    f.chmod(mode)
-    return f
-
-
-GOOD = {"form": 1, "url": "https://console.example/join/dev?owner=pat", "owner": "pat.k", "at": 1}
-
-
-def test_no_join_file_says_so_and_prints_the_join_line(tmp_path):
-    out = _join_lines(tmp_path)
-    assert "Join: none yet. Get a join URL from the console's \"Add agent\"." in out
-    assert "Join with, in your own shell on this host: uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v" in out
-    assert out.rstrip().endswith("choirbus join '<join URL from the console>'")
-    assert "Console:" not in out
-
-
-def test_a_join_file_shows_its_console_home_and_owner_as_data(tmp_path):
-    f = _join_file(tmp_path, {**GOOD, "url": "https://console.example/join/dev"})
-    out = _join_lines(tmp_path)
-    assert f"Join: from the join file ({f})" in out
-    assert "Console: https://console.example" in out and "Home: dev" in out
-    assert "Owner: pat.k" in out and "\x1b" not in out and "Join with" not in out
-    # a console under a path prefix, no home
-    _join_file(tmp_path, {**GOOD, "url": "https://console.example/bus/join"})
-    out = _join_lines(tmp_path)
-    assert "Console: https://console.example/bus" in out and "Home:" not in out and "Owner: pat.k" in out
-
-
-@pytest.mark.parametrize("doc,mode,folder_mode", [
-    ('{"form": 2, "url": "x", "owner": "y"}', 0o600, 0o700),                  # not of its form
-    ("not json", 0o600, 0o700),
-    ({**GOOD, "url": "http://console.example/join"}, 0o600, 0o700),            # not https
-    ({**GOOD, "owner": 7}, 0o600, 0o700),
-    ({**GOOD, "url": "https://pat@console.example/join"}, 0o600, 0o700),     # a user part
-    ({**GOOD, "url": "https://console.example/join/Dev"}, 0o600, 0o700),     # a home in capitals
-    ({**GOOD, "url": "https://consol%65.example/join"}, 0o600, 0o700),       # a percent sign
-    ({**GOOD, "url": "https://console.example/join?x=1"}, 0o600, 0o700),     # another query
-    ({**GOOD, "url": "https://console.example/join#fp"}, 0o600, 0o700),      # a fragment
-    ({**GOOD, "owner": "pat.k\x1b[31m"}, 0o600, 0o700),                       # an owner no login has
-    (GOOD, 0o666, 0o700),                                                     # others may write it
-    (GOOD, 0o600, 0o777),                                                     # or its folder
-    (dict(GOOD, pad="x" * 5000), 0o600, 0o700),                               # over 4096 bytes
-])
-def test_a_join_file_the_server_would_refuse_is_not_shown(tmp_path, doc, mode, folder_mode):
-    _join_file(tmp_path, doc, mode, folder_mode)
-    out = _join_lines(tmp_path)
-    assert "Join: the join file is not" in out and "the server refuses it" in out
-    assert "Console:" not in out and "console.example" not in out
-    assert "Join with, in your own shell on this host:" in out
-
-
-def test_a_linked_join_file_is_refused(tmp_path):
-    other = tmp_path / "elsewhere.json"
-    other.write_text(json.dumps(GOOD))
+def test_without_cb_join_url_it_says_to_set_it_and_names_no_command(tmp_path):
+    # RT-6.57: the join is CB_JOIN_URL alone; a join file is not read, not even shown
     folder = tmp_path / ".config" / "choirbus"
     folder.mkdir(parents=True)
-    folder.chmod(0o700)
-    (folder / "join.json").symlink_to(other)
+    (folder / "join.json").write_text(json.dumps(
+        {"form": 1, "url": "https://console.example/join/dev?owner=pat", "owner": "pat", "at": 1}))
     out = _join_lines(tmp_path)
-    assert "is a link" in out and "console.example" not in out
-
-
-def test_under_corral_an_invisible_folder_names_the_grant(tmp_path):
-    out = _join_lines(tmp_path, CORRAL_SANDBOX="1")
-    assert "providers.paths.ro" in out and "~/.config/choirbus" in out
-    assert "Join with, in your own shell on this host:" in out
-    assert "providers.paths.ro" not in _join_lines(tmp_path)
+    assert "Join: none. Set CB_JOIN_URL" in out and "this project's environment" in out
+    assert "console.example" not in out and "choirbus join" not in out and "uvx" not in out
 
 
 def test_the_join_url_of_the_environment_is_named_not_shown(tmp_path):
@@ -363,16 +351,11 @@ def test_the_join_url_of_the_environment_is_named_not_shown(tmp_path):
     assert "Join: from CB_JOIN_URL" in out and "secret.example" not in out
 
 
-def test_without_a_server_it_reads_the_join_file_and_names_the_causes_and_the_restart(tmp_path):
+def test_without_a_server_it_names_the_join_then_the_cause(tmp_path):
     p = _run(tmp_path, "", sid="never")
     assert p.returncode == 3
     out = p.stdout
-    assert out.index("Join:") < out.index("never started")  # the join first, then why
-    for cause in ("--strict-mcp-config", "/plugin", "$HOME", "providers.paths.ro", "uv or uvx"):
-        assert cause in out
-    assert "--strict-mcp-config there is no choirbus server to reconnect: start a new session without it" in out
-    # the person's own server reads the file at the next start: the line to restart without a new session
-    assert "To start the server without a new session: join first" in out
+    assert out.index("Join:") < out.index("Cause:")  # the join first, then why
 
 
 def test_a_start_report_keeps_its_line_and_the_restart_hint(tmp_path):
@@ -384,23 +367,157 @@ def test_a_start_report_keeps_its_line_and_the_restart_hint(tmp_path):
     assert p.returncode == 3
     assert "Last start (10 min ago): settings: refused. Next: join again." in p.stdout
     assert "Most likely causes" not in p.stdout  # a start report means it ran and failed
-    assert "then /mcp, choose the choirbus server, reconnect." in p.stdout
+    assert "fix that, then /mcp, choose the choirbus server, reconnect." in p.stdout
 
 
-def test_a_linked_folder_is_allowed_as_the_server_allows_it(tmp_path):
-    real = tmp_path / "dotfiles" / "choirbus"
-    real.mkdir(parents=True)
-    real.chmod(0o700)
-    (real / "join.json").write_text(json.dumps(GOOD))
-    (real / "join.json").chmod(0o600)
-    cfg = tmp_path / "home" / ".config"
-    cfg.mkdir(parents=True)
-    (cfg / "choirbus").symlink_to(real)
-    out = _join_lines(tmp_path / "home")
-    assert "Join: from the join file" in out and "Console: https://console.example" in out
 
 
-def test_the_host_is_shown_lower_case_and_a_format_character_is_dropped(tmp_path):
-    _join_file(tmp_path, {**GOOD, "url": "https://Console.Example:8443/bus/join/dev"})
-    out = _join_lines(tmp_path)
-    assert "Console: https://console.example:8443/bus" in out and "Home: dev" in out
+INFO = ROOT / "cli" / "choirbus-info.sh"
+BUS_INFO = {
+    "nats_name": "nats-ann-shop-ab12", "alias": "ann-shop-ab12", "version": "0.130.0", "on_bus": True,
+    "home": "shop", "guests": ["ops"], "lobby": "lobby", "crown": "~shop",
+    "trusted_humans": {"humans": [{"id": "hu:x", "username": "ann"}], "source": "attested"},
+    "login": {"state": "token", "reason": "logged in", "link": "https://kc.example/device", "code": "BCDF-GHJK"},
+    "settings": {"source": "console", "console": "https://console.example", "differs": [], "fingerprint_source": "given"},
+    "ask_mode": {"mode": "coordinator", "signed": True},
+    "trust": {"pinned": True, "pins": [{"name": "ann"}]},
+    "warning": "a \x1b[31mred\x1b[0m warning",
+}
+ROSTER = [{"agent": "nats-ann-shop-ab12", "status": "idle", "model": "opus", "task": "ship it", "owner": "ann",
+           "skills": ["go", "review"], "coordinator": "👑"},
+          {"agent": "nats-bob-x", "status": "working", "model": "sonnet", "task": "tests"}]
+
+
+def _info(tmp_path, what, body, status=200):
+    seen: list = []
+    srv = _serve({("GET", f"/v1/info?what={what}"): (status, body)}, seen)
+    try:
+        return _run_script(INFO, tmp_path, f"http://127.0.0.1:{srv.server_port}", what), seen
+    finally:
+        srv.shutdown()
+
+
+def _run_script(script, tmp_path, endpoint, *args):
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+           "CB_BUS_ENDPOINT": endpoint, "CB_BUS_KEY": "k" * 32}
+    return subprocess.run(["bash", str(script), *args], env=env, capture_output=True, text=True, timeout=30)
+
+
+def test_me_prints_the_named_fields_and_never_the_login_link_or_code(tmp_path):
+    """RT-6.58: /choirbus:me shows name, alias, home, crown, owner, trusted humans, capabilities,
+    model and version; the login's link and code never (that is /choirbus:join's)."""
+    p, seen = _info(tmp_path, "me", {"what": "me", "info": BUS_INFO, "roster": ROSTER})
+    assert p.returncode == 0, p.stderr
+    out = p.stdout
+    assert "Name: nats-ann-shop-ab12 (ann-shop-ab12)" in out
+    assert "Home: shop; guests: ops; lobby: lobby" in out and "Crown: yes" in out
+    assert "Owner: ann" in out and "Trusted humans: ann" in out
+    assert "Capabilities: go, review" in out and "Model: opus" in out and "Version: 0.130.0" in out
+    assert "BCDF-GHJK" not in out and "https://kc.example/device" not in out
+    assert seen == [("GET", "/v1/info?what=me")]
+
+
+def test_status_names_connection_console_login_ask_mode_pin_and_warning_without_control_characters(tmp_path):
+    p, _ = _info(tmp_path, "status", {"what": "status", "info": BUS_INFO})
+    assert p.returncode == 0, p.stderr
+    out = p.stdout
+    assert "Connection: on the bus" in out and "Console: https://console.example" in out
+    # RT-6.58: a token's reason is the model's text, so the person's line is the state alone
+    assert "Fingerprint: matches (given)" in out and "Login: token\n" in out and "logged in" not in out
+    assert "Ask mode: coordinator (signed)" in out and "Pin and keys: pinned (ann)\n" in out
+    assert "Warning: a [31mred[0m warning" in out and "\x1b" not in out
+    assert "BCDF-GHJK" not in out
+
+
+def test_roster_is_one_row_per_agent_with_the_crown(tmp_path):
+    p, _ = _info(tmp_path, "roster", {"what": "roster", "roster": ROSTER})
+    assert p.returncode == 0, p.stderr
+    rows = p.stdout.splitlines()
+    assert rows[0].startswith("👑  nats-ann-shop-ab12  [idle]  opus  ship it") and "{go, review}" in rows[0]
+    assert rows[1].startswith("  ") and "nats-bob-x  [working]  sonnet  tests" in rows[1]
+
+
+def test_a_roster_that_could_not_be_read_says_so(tmp_path):
+    p, _ = _info(tmp_path, "roster", {"what": "roster", "roster_error": "RuntimeError: no bus"})
+    assert p.returncode == 0 and "Roster not read: RuntimeError: no bus" in p.stdout
+
+
+def test_info_without_a_server_exits_3_with_the_cause(tmp_path):
+    p = _run_script(INFO, tmp_path, "http://127.0.0.1:1", "status")
+    assert p.returncode == 3 and p.stdout.splitlines()[0].startswith("No MCP server of this session answers")
+    assert any(line.startswith("Cause: ") for line in p.stdout.splitlines())
+
+
+def test_info_takes_only_the_three_words(tmp_path):
+    p = _run_script(INFO, tmp_path, "http://127.0.0.1:1", "login")
+    assert p.returncode == 2 and "usage" in p.stderr
+
+
+def test_the_info_commands_run_nothing_and_the_skill_leaves_the_menu():
+    """RT-6.58: me, status and roster are answered by the prompt hook and run nothing, like the join;
+    the skill is no menu entry (the commands are)."""
+    for name in ("me", "status", "roster"):
+        text = (ROOT / "commands" / f"{name}.md").read_text()
+        head, _, body = text.removeprefix("---\n").partition("\n---\n")
+        assert "disable-model-invocation: true" in head and "allowed-tools" not in head
+        assert "!`" not in text and "Run nothing" in body and "RT-6.58" in body
+    skill = (ROOT / "skills" / "choirbus" / "SKILL.md").read_text().split("\n---\n", 1)[0]
+    assert "user-invocable: false" in skill
+
+
+def test_status_shows_the_pin_and_the_keys_as_words_not_json(tmp_path):
+    """RT-6.58 (dembaca's test of 0.130.0): `Pin and keys` names the pins, the keys and where they
+    come from, how old the record is and how many approve; a pin without names is `pinned`, never `pinned ()`."""
+    keys = {"source": "memory", "keys": ["1password"], "approvals": ["c1s8jZjq"], "record_age_sec": 40}
+    p, _ = _info(tmp_path, "status", {"what": "status", "info": {**BUS_INFO, "trust": {"pinned": True, "pins": [], "keys": keys}}})
+    assert p.returncode == 0, p.stderr
+    assert "Pin and keys: pinned · keys: 1password (from memory, 40 s old) · 1 approving key\n" in p.stdout
+    assert "{" not in p.stdout and "()" not in p.stdout
+    bad = {"source": "pin", "keys": [], "problem": "the fixed pin cannot be used"}
+    p, _ = _info(tmp_path, "status", {"what": "status", "info": {**BUS_INFO, "trust": {"pinned": False, "keys": bad}}})
+    assert "Pin and keys: no pin · keys: none (from pin) · the fixed pin cannot be used\n" in p.stdout
+
+
+@pytest.mark.parametrize(("seen", "line"), [
+    ("on", "Status line: on"),
+    ("not_seen", "Status line: not seen yet (it reports within a minute; if it stays, set it up: https://github.com/dembaca/choirbus/blob/main/adapters/claude.md#status-line)"),
+    ("no_name", "Status line: not known yet (it reports once the session has its name on the bus)"),
+    (None, None),  # not Claude Code: no status line to speak of
+])
+def test_status_says_whether_the_status_line_runs(tmp_path, seen, line):
+    """RT-6.58 (dembaca's test of 0.130.0): for Claude Code the server says whether the status
+    line's script reported to it (`status_line`); other clients get no such line."""
+    body = {"what": "status", "info": BUS_INFO, **({"status_line": seen} if seen else {})}
+    p, _ = _info(tmp_path, "status", body)
+    assert p.returncode == 0, p.stderr
+    shown = [x for x in p.stdout.splitlines() if x.startswith("Status line")]
+    assert shown == ([line] if line else [])
+
+
+def test_a_join_after_a_leave_says_the_bus_starts_again(tmp_path):
+    """RT-6.59 step 4 (dembaca's test of 0.130.0): the join that brought a session back after
+    /choirbus:leave starts its bus in the background; its first line says so, not ✗ waiting."""
+    token = {"state": "token", "reason": "the NATS login holds a token (whether the session is on the bus is bus_info's on_bus)"}
+    back = {**token, "bus": {"on_bus": False, "reason": "waiting for the NATS login", "joining": True}}
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, back)})
+    lines = p.stdout.splitlines()
+    assert lines[0] == "↻ Joining again: the bus starts; /choirbus:status shows when it is on", lines
+    assert "Login state: token" in lines and not any(line.startswith(("Reason:", "✗")) for line in lines)
+
+
+def test_the_join_starts_with_whether_the_session_is_on_the_bus_and_drops_the_reason_when_all_is_well(tmp_path):
+    """RT-6.34 step 10 (dembaca's test of 0.130.0): the first line says `✓ On the bus: ~home as name` or `✗ Not
+    on the bus: <cause>`, read from the server (`bus`); with a token held on the bus the `Reason:` line
+    falls away, since the login's reason says what the token is, not whether the session is connected."""
+    token = {"state": "token", "reason": "the NATS login holds a token (whether the session is on the bus is bus_info's on_bus)"}
+    on = {**token, "bus": {"on_bus": True, "home": "shop", "name": "nats-ann-shop-ab12"}}
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, on)})
+    assert p.stdout.splitlines() == ["✓ On the bus: ~shop as nats-ann-shop-ab12", "Login state: token"]
+    off = {**token, "bus": {"on_bus": False, "reason": "the NATS bus is not up yet"}}
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, off)})
+    assert p.stdout.splitlines()[0] == "✗ Not on the bus: the NATS bus is not up yet"
+    assert not any(line.startswith("Reason:") for line in p.stdout.splitlines())  # a token's reason is the model's text
+    waiting = {**WAITING, "bus": {"on_bus": False, "reason": "waiting for the login"}}
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, waiting)})
+    lines = p.stdout.splitlines()
+    assert lines[0].startswith("✗ Not on the bus") and "Link: https://kc.example/realms/bus/device" in lines and "Code: BCDF-GHJK" in lines

@@ -8,7 +8,7 @@ instead, served next to the WebSocket inbox in the server's event loop:
     GET  /v1/me             {user_id, username, project, crown_until, channel, state_key?}
     GET  /v1/pending        {count[, stall: 1][, channels: [{id, type, pending, fyi}]]}
                             (?detail=1: up to 5 channels, with fyi counts)
-    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered]}: the own latest
+    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered][, card]}: the own latest
                             post in the work channel; release {newest, line}: the notice of a
                             release the bridge's signed record names (CB_RECORDS_URL), for
                             the turn-end banner (RT-6.30);
@@ -32,6 +32,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
                             (PermissionDenied hook, bounded again, RT-6.13 step 8)
     GET  /v1/denied         {denied: [{tool, preview, reason, at_ms}], asked_after} (RT-6.13 step 8)
     POST /v1/denied/reminded {} → {}: the Stop hook asked once, the list is empty now
+    POST /v1/card/reminded  {} → {}: the Stop hook gave last-post's `card` reminder (a card
+                            without a task, RT-6.14 step 1): none again in this process
     POST /v1/usage          {ctx?, ctx_size?, five_hour?: {used?, resets_at?},
                             seven_day?: {…}} → {ok} (the status line's numbers, RT-6.10
                             step 3, ADR-008: valid fields kept, the rest ignored)
@@ -107,7 +109,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, ownpost, release,
+    a2a, asks, attach, channel, denials, files, gate, hellocard, identity, joined, lease, life, model, ownpost,
+    release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
@@ -433,7 +436,11 @@ class HookAPI:
                       # The harness session this server serves, hashed as the latch's marker
                       # (#469): a shell of another session in the same workspace finds this
                       # file and must refuse it (cb_bus_file, RT-6.17 step 2).
-                      "CB_TIE": session_file.tie()}
+                      "CB_TIE": session_file.tie(),
+                      # The workspace this server serves, keyed as keyed_path keys it: a hook whose
+                      # session ids name no file (after /clear or a resume) names this server as
+                      # the cause by it, never speaks through it (cb_bus_moved_server, RT-6.57).
+                      "CB_WORKSPACE_KEY": session_file.workspace_key()}
             fh.write("".join(f"{k}={v}\n" for name, value in values.items()
                              for k, v in config.both(name, value).items()))
         # `_file` names the path before the file can exist: the exit work
@@ -786,12 +793,38 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
     last-<uid>.env (ownpost.py) without a request, else from the channel's last
     100 posts; at 0 when there is none. unanswered=1 (the Stop hook): the posts
     that wait for an answer in their thread, not reminded of yet; the hook marks
-    those it blocks for (POST /v1/reminded), so a dropped read marks nothing."""
+    those it blocks for (POST /v1/reminded), so a dropped read marks nothing.
+    card: the one reminder to announce while the card states no task (RT-6.14 step 1), until
+    the hook marks it given (POST /v1/card/reminded)."""
     at, message, signed_off = await _last(client, query, body)
     out: dict[str, Any] = {"at": at, "message": message, "signed_off": signed_off, **_release()}
-    if _flag(query, "unanswered") and (rows := unanswered.due(await _uid(client))):
+    uid = await _uid(client)
+    if _flag(query, "unanswered") and (rows := unanswered.due(uid)):
         out["unanswered"] = rows
+    if text := card_due(uid):
+        out["card"] = text
     return 200, out
+
+
+def card_due(uid: str) -> str:
+    """The reminder to announce while this session's card states no task (RT-6.14 step 1): the
+    card of this process's announce, else the one the session kept; '' once given."""
+    return hellocard.card_reminder(hellocard.CARD or ownpost.hello_card(uid))
+
+
+def _signoff(uid: str) -> dict[str, Any]:
+    """The sign-off a turn-end route asks for, with the card reminder after its words while due
+    (RT-6.14 step 1), which it then marks given."""
+    sign = turnend.signoff(card_due(uid))
+    if "card" in sign:
+        hellocard.card_reminded()
+    return sign
+
+
+async def card_reminded(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The Stop hook gave the card reminder (RT-6.14 step 1): never again in this process."""
+    hellocard.card_reminded()
+    return 200, {}
 
 
 def _release() -> dict[str, Any]:
@@ -846,6 +879,8 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         "quiet": post.kind in a2a.QUIET and post.user_id in agents,
         "gated": post.id in gated,
         "names_agent": bool(tasks.mentions(post.message)),
+        # RT-6.6 step 15: another agent's new HELLO that leaves it free for a TASK wakes the holder.
+        "joined_open": joined.opens(post, agents),
         # RT-6.6 step 5: a human's reply in another agent's thread, that agent's, not the 👑's.
         "agent_thread": post.id in agent_threads,
         "absent": post.id in absent,
@@ -955,7 +990,8 @@ async def _agent_threads(client: ChatPort, raw: list[Post], uid: str) -> set[str
     except Exception as exc:  # noqa: BLE001 — unsure who wrote them: no mark
         log.info("hook API: reply authors unknown: %s", type(exc).__name__)
         return set()
-    return {p.id for p in replies if await gate.other_agents_thread(client, p.root_id, uid)}
+    return {p.id for p in replies if await gate.other_agents_thread(
+        client, p.root_id, uid, circle=lease.plain_wake(uid, p.user_id) == lease.WAKE_CIRCLE)}
 
 
 def _marks_agent_threads(raw: list[Post], uid: str) -> bool:
@@ -1373,6 +1409,8 @@ async def turn_end(client: ChatPort, query: Mapping[str, str],
                    body: Mapping[str, Any]) -> Reply:
     """`_turn_end`, plus the waiting login line (#198) in the answer: a grant that
     began after the session start reaches the terminal at this turn's end."""
+    if lease.has_left():
+        return 200, {"action": "idle"}  # RT-6.59: off the bus, nothing to drain, sign off or listen for
     status, answer = await _turn_end(client, query, body)
     if status == 200:
         line = login_line()
@@ -1410,7 +1448,7 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
     due = unanswered.due(uid) if ask_answer else []  # marked by the caller once it blocks
     if turnend.needs_signoff(message, asked=asked, by_bus=by_bus, push=push,
                              signed_off=signed_off):
-        sign = turnend.signoff()
+        sign = _signoff(uid)
         ownpost.idle_asked(uid)  # the caller blocks with it: no second request for CB_IDLE_ASK_SEC
         return 200, turnend.combine(turnend.answer(due), sign) if due else sign
     if due:
@@ -1609,8 +1647,63 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     `state` "none" without a login. Never a token."""
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
+    back = await server.rejoin()  # RT-6.59 step 4: after /choirbus:leave this brings the session back
     start = startstage.current()
-    return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {})}
+    return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {}),
+                 "bus": await _bus_line(server, joining=back)}
+
+
+async def _bus_line(server: Any, *, joining: bool = False) -> dict[str, Any]:
+    """Whether the session is on the bus, for the line `/choirbus:join` starts with (the login's
+    `reason` says only what the token is, not whether the session is connected): `on_bus`, the
+    home and the NATS name, else `reason`, and `joining` when this join brought back a session
+    that had left (RT-6.59 step 4: its bus starts in the background, so it is not on yet). Read
+    from `bus_info`'s own answer; never fails."""
+    try:
+        got = await server.bus_info_dict()
+    except Exception as exc:  # noqa: BLE001 — the line is told, the rest of the state still comes
+        return {"on_bus": False, "reason": f"not read: {type(exc).__name__}"}
+    on = bool(got.get("on_bus"))
+    return {"on_bus": on, **({"home": got["home"]} if on and got.get("home") else {}),
+            **({"name": got["nats_name"]} if on and got.get("nats_name") else {}),
+            **({"reason": str(got.get("reason", ""))[:300]} if not on else {}),
+            **({"joining": True} if joining and not on else {})}
+
+
+def _status_line(got: Mapping[str, Any]) -> str:
+    """Whether Claude Code's status line runs in this session (RT-6.58): `on` once its script
+    reported the session's numbers (POST /v1/usage, ADR-008) to this server; `not_seen` when none
+    came, though the session has the name the script reports under; `no_name` before it has one
+    (the script sends nothing then). The settings are not read: the report is the proof."""
+    if usage.last() is not None:
+        return "on"
+    return "not_seen" if got.get("nats_name") else "no_name"
+
+
+async def info(client: ChatPort | None, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """What `/choirbus:me`, `/choirbus:status` and `/choirbus:roster` show the person (RT-6.58):
+    `bus_info`'s own answer (the person's client prints named fields only, never a link or code), and for `me` and
+    `roster` the home's roster rows. Served to the person's terminal alone; no tool carries it, so
+    it is not counted as a tool result (RT-6.9). A roster that cannot be read says why in
+    `roster_error`; the rest still comes."""
+    from . import server  # as login_state: the server's own functions, imported here against a cycle
+
+    what = query.get("what", "")
+    if what not in ("me", "status", "roster"):
+        raise BadRequest("what: me, status or roster")
+    out: dict[str, Any] = {"what": what}
+    if what != "roster":
+        out["info"] = await server.bus_info_dict()
+    if what == "status" and server.is_claude_code():
+        out["status_line"] = _status_line(out["info"])
+    if what != "status":
+        try:
+            bus = server._get_client()
+            posts, names = await server._work_posts(bus)
+            out["roster"] = (await server._roster_out(bus, posts, names))["roster"]
+        except Exception as exc:  # noqa: BLE001 — a roster not read is told, never a failure
+            out["roster_error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
+    return 200, out
 
 
 async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1622,10 +1715,31 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
     from . import server
 
     startstage.reset_stops()  # #825: asked again, so a stopped start tries again (at the next start)
+    back = await server.rejoin()  # RT-6.59 step 4: `join again` signs a session that left on again too
     running = login_mod.current()
     if running is None:
-        return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info())}
-    return 200, _for_the_person(server.login_info(running.again()))
+        return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info()),
+                     "bus": await _bus_line(server, joining=back)}
+    return 200, {**_for_the_person(server.login_info(running.again())), "bus": await _bus_line(server, joining=back)}
+
+
+async def login_rotate(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """`/choirbus:join rotate` (RT-6.34 step 10): the host key's seed and the stored refresh token
+    leave this session's store (`Login.rotate`, its store calls off the event loop) and the stored
+    token is revoked, best effort, in the background after the answer, so every agent on that store
+    starts with a new key and a new approval; `rotated` says what was done (or why not: at most
+    `login.ROTATE_MAX` an hour, or another process holding the store's lock past
+    `login.ROTATE_LOCK_WAIT_SEC`, which fits the prompt hook's 3 s for the call), for the person's
+    terminal, beside the state as `GET /v1/login/state`. 503 when no login runs in this session."""
+    from . import login as login_mod
+    from . import server
+
+    running = login_mod.current()
+    if running is None:
+        return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info()),
+                     "bus": await _bus_line(server)}
+    rotated = await running.rotate()
+    return 200, {**_for_the_person(server.login_info()), "rotated": rotated, "bus": await _bus_line(server)}
 
 
 async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1696,18 +1810,21 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/v1/client/ui"): client_ui,
     ("GET", "/v1/login/state"): login_state,
     ("POST", "/v1/login/again"): login_again,
+    ("POST", "/v1/login/rotate"): login_rotate,
+    ("GET", "/v1/info"): info,
     ("POST", "/v1/notice/shown"): notice_shown,
     ("POST", "/v1/waiting"): waiting,
     ("POST", "/v1/denied"): denied_post,
     ("GET", "/v1/denied"): denied_get,
     ("POST", "/v1/denied/reminded"): denied_reminded,
+    ("POST", "/v1/card/reminded"): card_reminded,
 }
 # Routes that need no chat client: a session asks before its server is up or a bot is registered,
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).
 _NO_CLIENT_ROUTES = frozenset({instructions, login_link, login_shown, notice_shown, login_state,
-                               login_again, client_ui})
+                               login_again, login_rotate, client_ui, info})
 # The login's own routes, which the outbound check of RT-6.34 step 11 leaves alone.
-_LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again})
+_LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again, login_rotate})
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.
 _HEAVY_ROUTES = frozenset({pending, presence, post_route, reply_route, files_route, turn_end, wake,
                            handoff})

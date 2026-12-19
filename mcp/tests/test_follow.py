@@ -5,19 +5,17 @@ from __future__ import annotations
 
 import asyncio
 import time
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from choirbus import follow, gate, lease, natsbus, pinning, signedobj, tasks, trust, trustinbox, trustops
+from choirbus import follow, gate, lease, natsbus, pinning, signedobj, tasks, trust
 from choirbus.model import Post
 from choirbus.signedobj import SignedObjectError as Refused
-from choirbus.signedobj import b64u
-from choirbus.trustwrite import Store
 
-from test_pinning import ANN_PC, DAY, NOW, OWN, OWN_PHONE, OWNER, _pin, _rule, _signed, _state, _times, _wrap
+from test_pinning import (ANN_PC, DAY, NOW, OWN, OWN_PHONE, OWNER, _key_added, _owner_key, _pin, _removed_obj, _rule,
+                          _signed, _state, _times, _wrap)
 
 HOME, HOME_ID = "projekt-x", "projekt-x"
 ALICE, BOB = "hu:alice", "hu:bob"       # the home's owner, and someone else
@@ -459,42 +457,52 @@ def test_bus_info_says_what_the_record_names_and_why_it_does_not_count(world: Si
     assert got["counts"] is True and got["holder"] == HOLDER and "why" not in got
 
 
-# --- it pins nothing and is not the trust inbox's --------------------------------------------
+# --- it pins nothing; the carrier holds follow records only ------------------------------------
 
-def test_a_follow_record_is_judged_by_the_server_and_never_put_into_the_inbox(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    inbox = tmp_path / "trust-inbox"
-    monkeypatch.setattr(trustinbox, "inbox_dir", lambda: inbox)
-    monkeypatch.setattr(follow.time, "time", lambda: float(NOW + 60))
+_REPLY = "$JS.ACK.TRUST.agent-a_trust.1.{seq}.{seq}." + str(NOW * 10**9) + ".{pending}"
+
+
+def _deliver(raw: bytes, seq: int, pending: int = 0, subject: str = "trust.projekt-x.hu~x") -> None:
     bus = SimpleNamespace(name="agent-a")
+    asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
+        bus, SimpleNamespace(reply=_REPLY.format(seq=seq, pending=pending), data=raw, subject=subject)))
+
+
+def test_a_follow_record_is_judged_by_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(follow.time, "time", lambda: float(NOW + 60))
     raw = _raw(_obj())
-    reply = "$JS.ACK.TRUST.agent-a_trust.1.{seq}.{seq}." + str(NOW * 10**9) + ".{pending}"
-    asyncio.run(natsbus.NatsBus._on_trust_msg(bus, SimpleNamespace(reply=None, data=raw)))  # type: ignore[arg-type]
+    asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
+        SimpleNamespace(name="agent-a"), SimpleNamespace(reply=None, data=raw)))
     assert follow._kept == {}                                # not this consumer's delivery: dropped
-    asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
-        bus, SimpleNamespace(reply=reply.format(seq=1, pending=1), data=raw, subject="trust.projekt-x.hu~x")))
+    _deliver(raw, 1, pending=1)
     assert set(follow._kept) == {HOME} and _now()[0] is None  # kept, and one more is to come
-    newer = _raw(_obj(persons=[BOB], **_times(NOW + 10)))
-    asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
-        bus, SimpleNamespace(reply=reply.format(seq=2, pending=0), data=newer, subject="trust.projekt-x.hu~x")))
+    _deliver(_raw(_obj(persons=[BOB], **_times(NOW + 10))), 2)
     assert _now()[0].persons == {BOB}  # type: ignore[union-attr]
     # RT-6.54 step 3, #1066: the handler hands on whom the subject names, the anchor of its last token
     seen: list[str] = []
     monkeypatch.setattr(follow, "offer", lambda _raw, sender="": seen.append(sender) or True)
     for subject in ("trust.projekt-x.ann~lee", "trust.projekt-x.-", "trust.projekt-x.Ann"):
-        asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
-            bus, SimpleNamespace(reply=reply.format(seq=3, pending=0), data=raw, subject=subject)))
+        _deliver(raw, 3, subject=subject)
     assert seen == ["ann.lee", "", ""]
-    assert not inbox.exists() or trustinbox.items(inbox) == []
-    assert trustinbox.put(raw, inbox) == "dropped"
 
 
-def test_choirbus_trust_receive_refuses_a_follow_record_and_changes_nothing() -> None:
-    state = _state(_pin(OWNER, OWN))
-    with pytest.raises(Refused) as e:
-        trustops.receive(_raw(_obj()), state, Store(()), NOW + 60)
-    assert e.value.rule == "follow"
-    assert b64u(b"x")  # the helper is the vectors' too
+def test_the_carrier_drops_every_other_kind_with_a_debug_line(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """ADR-038 points 3 and 4: an `owner-key`, `key-added` or `key-removed` an older console sent is
+    dropped with one debug line, never an error, and changes neither the pins nor the follow (RT-6.54)."""
+    monkeypatch.setattr(follow.time, "time", lambda: float(NOW + 60))
+    before = trust.load()
+    others = [pinning.make_envelope(dict(c.obj), dict(c.proofs)) for c in (
+        _owner_key(), _key_added(), _signed(_removed_obj(OWN_PHONE, OWN), OWN))]
+    with caplog.at_level("DEBUG", logger=natsbus.log.name):
+        for seq, raw in enumerate([*others, b"not json", bytes(9000)], start=1):
+            _deliver(raw, seq)
+    assert follow._kept == {} and trust.load() == before
+    dropped = [r for r in caplog.records if "no follow record dropped" in r.getMessage()]
+    assert len(dropped) == 5 and all(r.levelname == "DEBUG" for r in dropped)
+    assert not [r for r in caplog.records if r.levelno >= 30]
+    _deliver(_raw(_obj()), 9)  # a follow record after them is still kept
+    assert set(follow._kept) == {HOME}
 
 
 def test_the_event_of_a_followed_task_carries_followed_and_followed_by_and_a_peers_none(

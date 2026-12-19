@@ -6,6 +6,10 @@
 #                              # (and how), cooling, error, none
 #   choirbus-login.sh again    # a new approval now, unless one waits, a token is held or the
 #                              # cooldown runs (never shortened); at most 4 an hour
+#   choirbus-login.sh rotate   # the host key and the stored login leave this session's store
+#                              # (the same corral sandbox, or outside corral) and the login is
+#                              # revoked: agents on it restart with a new key and a new approval;
+#                              # at most 2 an hour. The person's, never an agent's
 #
 # Claude Code's /choirbus:join runs it from its UserPromptSubmit hook, its lines shown to the
 # person only (hooks/join-command.sh, #772); the person may run it in their own shell too. It
@@ -17,7 +21,7 @@
 #
 # Exit 0 with the lines; 1 when the server answered with an error; 2 for a wrong argument or
 # no jq; 3 when no MCP server of this session answers (no token here, nothing to ask): it then
-# reads the join file itself (cb_join_file_lines), says why the server is not there and how to
+# says whether CB_JOIN_URL is set (cb_join_file_lines), says why the server is not there and how to
 # start it without a new session (RT-6.34 step 10).
 set -uo pipefail
 
@@ -28,8 +32,9 @@ source "$LIB"
 case "${1:-}" in
   "") method=GET path=/v1/login/state ;;
   again) method=POST path=/v1/login/again ;;
+  rotate) method=POST path=/v1/login/rotate ;;
   *)
-    echo "usage: $0 [again]" >&2
+    echo "usage: $0 [again|rotate]" >&2
     exit 2
     ;;
 esac
@@ -61,6 +66,36 @@ last_start() {
   done
 }
 
+# Whether a harness above this script was started with --strict-mcp-config (then no plugin's MCP
+# server starts): the parent processes' command lines, at most 8 up; nothing where ps cannot look.
+strict_mcp_config() {
+  local pid=$$ n=0 args
+  while (( n++ < 8 )); do
+    pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')" || return 1
+    [[ "$pid" =~ ^[0-9]+$ ]] && (( pid > 1 )) || return 1
+    args="$(ps -o args= -p "$pid" 2>/dev/null)" || return 1
+    [[ "$args" == *--strict-mcp-config* ]] && return 0
+  done
+  return 1
+}
+
+# The one cause found when no server answers, as one line with its one fix and the link to all
+# causes (docs/join.md, "When the session has no MCP server"; RT-6.57, ADR-038 point 8).
+no_server_cause() {
+  local why fix="/mcp, choose choirbus, reconnect"
+  local all="https://github.com/dembaca/choirbus/blob/main/docs/join.md#when-the-session-has-no-mcp-server"
+  if strict_mcp_config; then
+    why="Claude Code was started with --strict-mcp-config, so no plugin's MCP server starts: start a new session without it"
+  elif ! command -v uvx >/dev/null 2>&1 && ! command -v uv >/dev/null 2>&1; then
+    why="uv and uvx are not on the PATH, so the choirbus server cannot start: install uv, then ${fix}"
+  elif [[ -n "${cb_bus_session_refused:-}" ]] || { [[ -z "${CB_BUS_FROM:-}" ]] && cb_bus_file --any-tie >/dev/null 2>&1; }; then
+    why="a choirbus server of this workspace runs under another session id: after /clear or a resume, ${fix}"
+  else  # none found, or one that does not answer; a missing CB_JOIN_URL is the server's own start line
+    why="no choirbus server answers in this session: ${fix}"
+  fi
+  echo "Cause: ${why} (all causes: ${all})."
+}
+
 if [[ "$method" == POST ]]; then
   cb_bus POST "$path" '{}'
 else
@@ -70,25 +105,22 @@ ok=$?
 status="${CB_BUS_STATUS:-}"
 if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -n "${cb_bus_session_refused:-}" ]]; then
   echo "No MCP server of this session answers, so its login state is not known here."
-  cb_bus_explain
-  # A start report means the server ran and failed. None, and no server of this session found at
-  # all, means it never started and the join cannot help (#881): say what to check, a cloud
-  # session's environment included. A server that is there but does not answer, refuses the key
-  # or serves another session may have no report either (it deletes it after a good start).
-  # The join, read from the join file directly (no server to ask), then why the server is not there.
+  # A server was found but refused or failed (a stale key, an HTTP status): its reason, as is.
+  # None found, or another session's: no_server_cause below says that in its one line.
+  if [[ -n "${CB_BUS_FROM:-}" && -z "${cb_bus_session_refused:-}" ]]; then
+    cb_bus_explain 2>&1
+  fi
+  # Whether CB_JOIN_URL is set (no server to ask), then why the server is not
+  # there: the last start's report where the server ran and failed (#825), else the one cause
+  # found, in one line with its one fix (RT-6.57, #881).
   cb_join_file_lines
   started="$(last_start)"
   if [[ -n "$started" ]]; then
     printf '%s\n' "$started"
-  elif [[ -n "${cb_bus_no_server:-}" ]]; then
-    echo "The MCP server of this session never started (no start report is left). Most likely causes, in this order:"
-    echo "- Claude Code was started with --strict-mcp-config: then no plugin's MCP server starts (the plugin's skill and hooks load, plugin:choirbus:choirbus does not)."
-    echo "- The plugin is not enabled in this \$HOME (/plugin; under corral each sandbox home has its own)."
-    echo "- Under corral: no read grant for ~/.config/choirbus (providers.paths.ro), so the server sees no join file."
-    echo "- uv or uvx is not on the PATH."
-    echo "- In a cloud session: the environment: CB_JOIN_URL, CB_RESPONSIBLE_HUMAN, CB_TRUSTED_HUMANS, and CB_NATS_URL=wss://<host>/nats behind an HTTPS proxy (README, \"A minimal environment (a cloud agent)\")."
+    echo "To start the server without a new session: fix that, then /mcp, choose the choirbus server, reconnect."
+  else
+    no_server_cause
   fi
-  echo "To start the server without a new session: join first (the line above, in your own shell), then /mcp, choose the choirbus server, reconnect. (With --strict-mcp-config there is no choirbus server to reconnect: start a new session without it.)"
   exit 3
 fi
 if (( ok != 0 )) && [[ "$status" != 503 ]]; then
@@ -109,6 +141,29 @@ join_field() {
 }
 
 state="$(field state)"
+# What a rotate did (Login.rotate's line), first: it is what the person asked for.
+rotated="$(field rotated)"
+[[ -n "$rotated" ]] && echo "$rotated"
+# Whether the session is on the bus, first (RT-6.34 step 10): the login's reason says what the token is,
+# not whether the session is connected. Only a server that says it (`bus`); the other plugins' lines are as before.
+bus_on="$(jq -r '.bus | if type == "object" then (.on_bus | tostring) else empty end' <<<"$CB_BUS_BODY" 2>/dev/null)"
+case "$bus_on" in
+  true)
+    bus_home="$(jq -r '.bus.home // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:100]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+    bus_name="$(jq -r '.bus.name // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:100]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+    # the marks as bytes: no emoji literal in the shell code (RT-6.2 step 6)
+    printf '\xe2\x9c\x93 On the bus: ~%s as %s\n' "${bus_home:-?}" "${bus_name:-this session}"
+    ;;
+  false)
+    if [[ "$(jq -r '.bus.joining == true' <<<"$CB_BUS_BODY" 2>/dev/null)" == true ]]; then
+      # this join brought a session back that had left (RT-6.59 step 4): its bus starts in the background
+      printf '\xe2\x86\xbb Joining again: the bus starts; /choirbus:status shows when it is on\n'
+    else
+      bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+      printf '\xe2\x9c\x97 Not on the bus: %s\n' "${bus_why:-the reason is not known}"
+    fi
+    ;;
+esac
 case "$state" in
   token | waiting | cooling | error | starting | none) ;;
   *)
@@ -117,27 +172,12 @@ case "$state" in
     ;;
 esac
 
-# The join command, as the server prints it (`line`); an older server sends none, so the build is
-# taken from its note's version, else this plugin's own. The line needs uv and git.
-line="$(join_field line)"
-if [[ -z "$line" ]]; then
-  ver="$(join_field note | sed -n 's/.*choirbus@v\([0-9][0-9.]*\)#.*/\1/p' | head -n 1)"
-  [[ -n "$ver" ]] || ver="$(jq -r '.version // empty' "$(dirname "$0")/../.claude-plugin/plugin.json" 2>/dev/null)"
-  line="uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v${ver:-<version>}#subdirectory=mcp' choirbus join '<url>'"
-fi
-with_line=""
-source_="$(join_field source)"
-case "$source_" in
-  file)
-    file="$(join_field file)"
-    echo "Join: from the join file${file:+ (${file})}"
-    ;;
+# Where the join comes from (hostjoin.info); since 0.130.0 only CB_JOIN_URL, set in the project's
+# environment, never a command at the host (ADR-038, RT-6.57).
+set_join="Set CB_JOIN_URL, the URL from the console's \"Add agent\", in this project's environment."
+case "$(join_field source)" in
   env) echo "Join: from CB_JOIN_URL" ;;
-  none)
-    echo "Join: none yet. Get a join URL from the console's \"Add agent\"."
-    echo "Join with, in your own shell on this host: ${line}"
-    with_line=1
-    ;;
+  none) echo "Join: none. ${set_join}" ;;
 esac
 console="$(join_field console)"
 [[ -n "$console" ]] && echo "Console: ${console}"
@@ -148,7 +188,6 @@ owner="$(join_field owner)"
 why="$(join_field reason)"
 if [[ -n "$why" ]]; then
   echo "Join refused: ${why}"
-  [[ -n "$with_line" ]] || echo "Join with, in your own shell on this host: ${line}"
 fi
 
 # What failed at this start, with the next step (server: `start`); text as data, as field does.
@@ -161,7 +200,10 @@ echo "Login state: ${state}"
 user="$(jq -r '.logged_in_as // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
 [[ -n "$user" ]] && echo "Logged in as: ${user}"
 reason="$(field reason)"
-[[ -n "$reason" ]] && echo "Reason: ${reason}"
+# a token needs no reason where the first line says whether the session is on the bus (a server that
+# sends `bus`): the login is in order, and its reason is the model's text (RT-6.34 step 10); the lines
+# the other plugins share (tests/vectors/login-lines.json) have no bus line and keep it
+[[ -n "$reason" && ! ( "$state" == token && -n "$bus_on" ) ]] && echo "Reason: ${reason}"
 by="$(field by)"
 case "$by" in
   link) echo "Approve at: this machine (the device login)" ;;

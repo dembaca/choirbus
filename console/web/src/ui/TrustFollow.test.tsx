@@ -6,7 +6,7 @@ import { TrustRefused } from "../api/types"
 import { loads, parse, unb64u } from "../trust/signedobj"
 import type { Operator } from "../api/types"
 import {
-  FOLLOW_DEFAULT, FOLLOW_NOTE, followEnded, followProblem, followText, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
+  FOLLOW_DEFAULT, FOLLOW_NOTE, followEnded, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followText, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
 } from "./TrustFollow"
 
 vi.mock("../trust/passkey", async (orig) => ({
@@ -128,6 +128,34 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect(sent(api).obj).toMatchObject({ persons: [], owner: "named", sandboxed: "no", repo: "", hosts: [] })
     expect(loadFollows("ann")["projekt-x"].on).toBe(false)
     expect([saveLabel(choice), saveLabel({ ...choice, on: true })]).toEqual(["End the follow with passkey", "Save with passkey"])
+  })
+
+  it("signs a follow with a passkey from the key list when this browser holds none (RT-6.55, as the Asks page)", async () => {
+    storage()   // empty: no key made in this browser
+    const listed = { ...mockApi(), trustSend: vi.fn(async () => {}),
+      keysList: vi.fn(async () => ({ rp_id: "console.example", origin: "https://console.example", removed: [],
+        keys: [{ credential_id: "bGlzdGVk", alg: "ES256" as const, public_key: "AA", label: "laptop", added: 0 }] })) }
+    const signer = await readFollowSigner(listed, "ann", "page.example")
+    expect(signer).toEqual({ key: "bGlzdGVk", rp: "console.example", why: null })
+    vi.mocked(sign).mockClear()
+    await signFollow({ api: listed, anchor: "ann", signerKey: signer.key ?? "", home: HOME, choice: { ...FOLLOW_DEFAULT, on: true }, now: NOW, rp: signer.rp })
+    expect(sent(listed).obj).toMatchObject({ signer: "ann", signer_key: "bGlzdGVk" })
+    expect(vi.mocked(sign).mock.calls[0].slice(0, 2)).toEqual(["console.example", "bGlzdGVk"])
+  })
+
+  it("prefers this browser's own passkey while it is listed, and says why nothing can sign without one", async () => {
+    const two = { rp_id: "console.example", keys: [{ credential_id: "Zmlyc3Q" }, { credential_id: "aGVyZQ" }] } as never
+    expect(followSignerOf(two, "aGVyZQ", "page.example").key).toBe("aGVyZQ")
+    expect(followSignerOf(two, "Z29uZQ", "page.example").key).toBe("Zmlyc3Q")   // a key no longer listed never signs
+    expect(followSignerOf({ rp_id: "", keys: [] }, null, "page.example")).toEqual({ key: null, rp: "page.example", why: NO_PASSKEY })
+    expect(NO_PASSKEY).toContain("Your signing keys")
+    // the list unread: this browser's key stands in, else the page says why
+    expect(followSignerOf(null, "aGVyZQ", "page.example")).toEqual({ key: "aGVyZQ", rp: "page.example", why: null })
+    expect(followSignerOf(null, null, "page.example").why).toBe(LIST_UNREAD)
+    storage()
+    const down = { ...mockApi(), keysList: vi.fn(async () => { throw new Error("down") }) }
+    expect((await readFollowSigner(down, "ann", "page.example")).why).toBe(LIST_UNREAD)
+    expect(FOLLOW_NOTE).not.toContain("choirbus-trust")
   })
 
   it("keeps nothing when the gesture is cancelled or the send is refused", async () => {

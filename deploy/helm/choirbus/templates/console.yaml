@@ -14,7 +14,8 @@
 {{- fail "console.pin needs tag, commit, tagObject and releaseSigners together: without the tag object's bytes the console serves no pin" -}}
 {{- end -}}
 {{- $files := list -}}
-{{- if $k.natsCa }}{{ $files = append $files (dict "file" "nats-ca.pem" "ref" $k.natsCa "env" "CB_CONSOLE_NATS_CA_FILE") }}{{ end }}
+{{- $natsCa := include "choirbus.natsCa" (dict "root" . "own" $k.natsCa) | fromJson }}
+{{- if $natsCa }}{{ $files = append $files (dict "file" "nats-ca.pem" "ref" $natsCa "env" "CB_CONSOLE_NATS_CA_FILE") }}{{ end }}
 {{- $dirCa := $k.directoryCa -}}
 {{- if and (not $dirCa) .Values.auth.admin.enabled .Values.auth.admin.certManager.enabled }}{{ $dirCa = dict "name" (printf "%s-admin-tls" (include "choirbus.name" (dict "root" . "component" "auth"))) "key" "ca.crt" }}{{ end }}
 {{- if $dirCa }}{{ $files = append $files (dict "file" "directory-ca.pem" "ref" $dirCa "env" "CB_CONSOLE_DIRECTORY_CA_FILE") }}{{ end }}

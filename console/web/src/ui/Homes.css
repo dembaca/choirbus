@@ -53,6 +53,8 @@
 .home-row__label {
   color: var(--muted); font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .05em;
 }
+.home-row__note { font-size: 12px; color: var(--muted, #667); overflow-wrap: anywhere; }
+.home-row__note--warn { color: var(--warn, #9a6700); }
 .home-row__value { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .home-row__acts { display: flex; gap: 8px; margin-left: auto; }
 .home-row__edit { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 16px; min-width: 0; }
@@ -121,3 +123,11 @@
   display: flex; flex-direction: column; gap: 8px; min-width: 0;
 }
 .homes-follow legend { padding: 0 4px; color: var(--muted); font-size: 12px; }
+/* "Your signing keys": the keys row by row, each with its Remove, and the way to add one below them, in one box */
+.keys-box {
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.3)); border-radius: var(--radius);
+  padding: 8px 12px; display: flex; flex-direction: column; gap: 8px;
+}
+.keys-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.keys-list__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.keys-console-only { font-weight: 600; }

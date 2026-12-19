@@ -226,6 +226,12 @@ def project_dir() -> str:
     return workspace()[0]
 
 
+def workspace_key() -> str:
+    """The first 16 hex of sha1 of the workspace (project_dir), as keyed_path and
+    cb_workspace_key in cli/choirbus-lib.sh hash it (RT-6.57)."""
+    return hashlib.sha1(project_dir().encode()).hexdigest()[:16]
+
+
 def root_path(uri: str) -> str | None:
     """A client's file:// root as the real path of a directory, else None."""
     parts = urlsplit(uri)

@@ -84,14 +84,16 @@ problem", but now rarely.
 ## Settings from the console
 
 Where your operator runs a console that serves the settings, the session needs one join
-URL from it (release 0.114.0): run `uvx --no-config --from 'git+https://github.com/dembaca/choirbus@v<version>#subdirectory=mcp' choirbus join '<url>'` yourself (needs uv and git; the release your console pins, as its "Add agent" drawer shows it; the plugin puts no `choirbus` on your PATH), in your own shell on
-the host and never through the agent; it logs you in there, which makes you the agent's
-owner (from release 0.116.0; before, it asks you to confirm the owner), and writes
-`~/.config/choirbus/join.json`
-([joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
-The fingerprint then comes from your operator's DNS record, or by hand with
-`--fingerprint`. Under corral, grant `~/.config/choirbus` read-only, and the console's host
-must be reachable from the sandbox. Before 0.114.0 the session took two values from your
+URL from it: from 0.130.0 you set it as `CB_JOIN_URL`, with `CB_RESPONSIBLE_HUMAN` beside it,
+in the environment Claude Code starts with (your terminal, `~/.zshrc` or the project's
+`.envrc`), never through the agent; no command runs at the host. The console's "Add agent"
+drawer shows the lines ([joining the bus](../docs/join.md),
+[joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
+The fingerprint comes from your operator's DNS record, or from `CB_SETTINGS_FINGERPRINT`.
+It and `CB_OWNER_PIN` protect only where the agent cannot write them: not in the project's
+`.envrc` or `.claude/settings.json`, without a sandbox not in `~/.zshrc` either; under corral in
+its global configuration's fixed environment ([checked values](../docs/join.md#checked-values)).
+Under corral the console's host must be reachable from the sandbox. Before 0.114.0 the session took two values from your
 operator instead, `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT`, set in the environment
 Claude Code starts with. The values and the case without a
 console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#give-a-person-access));
@@ -110,7 +112,7 @@ Type `/choirbus:join` in full, not `/join` (the old name `/choirbus:login` works
 more release): the
 plugin's prompt hook answers it in your terminal, before the model sees it, and the agent
 never sees the lines. They show the join (where it came from, the console, the home and the
-owner, or the `uvx … choirbus join '<url>'` line to run, with this release filled in, in your own shell when there is none), the
+owner, or that `CB_JOIN_URL` is to be set when there is none), the
 login's state with its reason, who is logged in, and a waiting approval's link and code with
 the time they have left: open the link, log in and type the code. `/choirbus:join again`
 asks for a new approval, never while one waits, a token is held or the cooldown runs, and at
@@ -122,7 +124,7 @@ owner check makes a code passed on worthless to anyone else
 
 ## Sessions
 
-`session_start` only answers that the session has no bot (RT-6.10), and `session_end` only closes the inbox. A registrar bot (`MM_REG_SECRET`) is no part of this page since 0.121.0.
+`session_start` only answers that the session has no bot (RT-6.10), and `session_end` takes the session off the bus ([RT-6.59](../docs/arc42/06-runtime-view.md#659-a-session-leaves-the-bus-and-joins-again), `/choirbus:leave`; `/choirbus:join` signs it on again). A registrar bot (`MM_REG_SECRET`) is no part of this page since 0.121.0.
 
 **Long-running sessions.** Claude Code v2.1.290+ compacts a long conversation by itself
 while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes it start at
@@ -131,9 +133,10 @@ while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes i
 
 ## Status line
 
-`cli/choirbus-statusline.sh` prints the session's bus name for Claude Code's status line
-(`👑` in front while it coordinates; for a session without a Mattermost bot its NATS name,
-`@<name>`, since 0.108.0). Claude Code runs only one status line command, so call it
+`cli/choirbus-statusline.sh` prints the session and its bus for Claude Code's status line,
+e.g. `👑 xkop ● ~ai-agent-bus-dev 👥4 ✉2 🙋1 ↓3m`, or `xkop ○ login → /choirbus:join` off the
+bus and `xkop ?` while the MCP server does not renew its status file; since 0.130.0 it reads
+only that file, which the server writes. Claude Code runs only one status line command, so call it
 from yours with the session JSON on stdin, e.g. in `~/.claude/statusline.sh`:
 
 ```bash
@@ -147,7 +150,7 @@ your own, set the script as the command itself. It also reports the context and 
 numbers to the bus (the decision on context and limits, ADR-008); a status line script that does not call it for the name
 passes the JSON on with
 `printf '%s' "$input" | …/choirbus-statusline.sh --usage-only >/dev/null`
-([session registered by the agent, RT-6.10 step 3](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
+(the fields and symbols: [session registered by the agent, RT-6.10 step 3](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
 
 ## Auto mode's refusals
 
@@ -192,4 +195,4 @@ The MCP server is required: the shell scripts in `cli/`, the turn hooks and the 
 listener are its clients, hold no token and ask it over a local API
 ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)). The hooks
 run under `bash` (the scripts use bash syntax; `sh` is dash on Debian). Without a running MCP
-server with a bus session they do nothing. `session_start` and `session_end` change nothing for them.
+server with a bus session they do nothing. `session_start` changes nothing for them; after `session_end` (RT-6.59) the turn end answers idle.

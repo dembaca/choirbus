@@ -10,6 +10,48 @@ bundled NATS, the chart's configuration already holds them; with a NATS of your 
 with [`services/auth/nats-server.example.conf`](../../services/auth/nats-server.example.conf).
 Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 
+## Upgrading to 0.130.0: the chart, and no command at the host
+
+**The servers,** in one `helm upgrade` of the chart 0.130.0:
+
+1. **`CB_AUTH_HOMES_BRIDGES` is the chart's:** remove it from `auth.extraEnv`, or the upgrade
+   fails with `auth.extraEnv: CB_AUTH_HOMES_BRIDGES is set by the chart`. `auth.homes.bridges`
+   sets it, `[mattermost]` by default; set `auth.homes.bridges: []` where homes are to stay on
+   NATS alone.
+2. **The console's Keycloak client,** after the upgrade, not before: the login service of 0.130.0
+   no longer asks the console's token for the realm role `offline_access`, so the client's
+   `roles` scope and, with *Full scope allowed* off, the role's scope mapping may go
+   ([preparing Keycloak](../operator-guide.md#prepare-keycloak)). An older login service still needs
+   them.
+3. **NATS's readiness probe** runs `wget` against `/healthz` on `127.0.0.1:8222` inside the
+   container; for a NATS image without `wget`, set `nats.probes.readiness.tcp: true`.
+4. **"Who is in the Mattermost channel"** on the Homes page needs the login service and the bridge
+   of 0.130.0; until both run it, the page says "not known yet".
+5. **`authd dir`** runs inside the login service's pod from now
+   (`kubectl exec … -c authd -- authd dir …`, [setting up the directory](../operator-guide.md#set-up-the-directory-and-the-first-home));
+   an installed directory needs no step.
+
+**The hosts.** From 0.130.0 nothing runs at a host and `~/.config/choirbus` holds nothing the
+server reads ([ADR-038](../arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)).
+These are the hosts' steps, best done before they update:
+
+1. **The join:** set `CB_JOIN_URL` (the line the console's "Add agent" drawer shows) in each
+   project's environment, where the agent cannot write it. `join.json` is no longer read.
+2. **The pin:** a host pinned by `trust.json` moves to the key list memory, which takes the
+   record's current list at its first use. Who wants a fixed set copies the console's `cbpin1-…`
+   line from "Your signing keys" into `CB_OWNER_PIN` first. With a key list record a host approves
+   nothing by an unsigned 👍 in Mattermost: asks are answered on the console's Asks page.
+   While `trust.json` or `trust.pinned` is there and nothing else pins the host yet (the first
+   start, offline, a slow login service, no rights on the `KEYS` stream), the host stays closed
+   and trusts nobody, never open: set `CB_OWNER_PIN` to bridge that window.
+3. **The fingerprint:** the mark `join.fingerprint-required` is gone, so a `tls-only` from DNS is
+   followed; who wants the comparison sets `CB_SETTINGS_FINGERPRINT`, outside the agent's reach.
+4. **Once the record or `CB_OWNER_PIN` pins the host** (`bus_info.trust`), remove `~/.config/choirbus/trust.json`, `trust.pinned`, `join.fingerprint-required`
+   and `join.json`.
+
+A host before 0.130.0 that still runs its pin command waits for an owner key that no console
+sends any more; nothing fails.
+
 ## Upgrading to 0.125.0: the person's key list record
 
 From 0.125.0 the login service publishes a person's registered passkeys as a record on
@@ -26,8 +68,8 @@ and makes one consumer per agent (`<agent>_keys`).
    `CB_AUTH_CONSOLE_ORIGIN`): the console's host name and origin. A key is bound to this pair; after
    a change, people register their keys again. Unset, registering a key answers 503.
 3. **Order:** the login service first, then the console and the hosts.
-4. **The hosts' side.** A host with a `trust.json` counts no key until the record names its keys:
-   ask people to register their passkeys on the console's "Your keys" page before their hosts
+4. **The hosts' side.** A host with a pin file (before 0.130.0) counts no key until the record names its keys:
+   ask people to register their passkeys on the console's "Your signing keys" page before their hosts
    update. A person with a record is pinned on every host at once, and the names in
    `CB_TRUSTED_HUMANS` stop counting there. What a host remembers and how to reset it:
    [joining the bus](../join.md#the-owners-keys-from-the-key-list-record).

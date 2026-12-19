@@ -74,6 +74,21 @@ func (r *renewer) run(ctx context.Context, changed <-chan struct{}) {
 	}
 }
 
+// holds says whether the credential holds a home's rights (#1195): a home the
+// last connect did not carry gets them only with the reconnect this renewer
+// makes, so its reader waits for that instead of touching its consumer
+// without the right (a Publish Violation in NATS's log for every new home).
+// Before a list is taken as the credential's, every home counts as held: the
+// first credential was issued from the directory a moment before.
+func (r *renewer) holds(home string) bool {
+	if r == nil {
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.known || slices.Contains(r.at, home)
+}
+
 // check reconnects when the carried homes are not the credential's.
 func (r *renewer) check() {
 	if !r.caughtUp() {
@@ -98,11 +113,14 @@ func (r *renewer) check() {
 	}
 }
 
-// renewOnHomes wires a renewer to the connection and the home set: it runs
-// until ctx ends. Each reconnect also wakes the homes waiting to try again.
-func renewOnHomes(ctx context.Context, nc *nats.Conn, list func() []string, caughtUp func() bool,
-	changed <-chan struct{}, woke *reconnects, log *slog.Logger) {
-	r := &renewer{reconnect: nc.ForceReconnect, list: list, caughtUp: caughtUp, log: log, debounce: renewDebounce}
+// newRenewer is the renewer of a connection and a home set.
+func newRenewer(nc *nats.Conn, list func() []string, caughtUp func() bool, log *slog.Logger) *renewer {
+	return &renewer{reconnect: nc.ForceReconnect, list: list, caughtUp: caughtUp, log: log, debounce: renewDebounce}
+}
+
+// renewOnHomes wires a renewer to the connection: it runs until ctx ends. Each
+// reconnect also wakes the homes waiting to try again or for their rights.
+func renewOnHomes(ctx context.Context, nc *nats.Conn, r *renewer, changed <-chan struct{}, woke *reconnects) {
 	nc.SetReconnectHandler(func(*nats.Conn) {
 		r.connected()
 		woke.fire()

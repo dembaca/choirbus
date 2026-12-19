@@ -63,6 +63,38 @@ def reported(model: str, now: float | None = None) -> tuple[bool, str | None]:
     return True, f"model: {before} → {model}"
 
 
+# RT-6.14 step 1: a card without a task, as the turn end reads it. Once a server process.
+NO_TASK = frozenset({"", "-", "–", "pending", "none", "tbd"})
+CARD_REMINDER = ("Your card on the bus shows no task: call announce(project, task, model, capabilities, "
+                 "branch) with what you work on in one line, so the console and the roster show it; an "
+                 "ACK to a TASK sets it by itself. Asked once.")
+_card_reminded = False
+_LEADING_NAMES = re.compile(r"^(?:\s*@[\w.-]+[\s,·:–-]*)+")
+
+
+def has_task(card: Mapping[str, str]) -> bool:
+    """The card states a task: not empty, not a placeholder such as `pending`."""
+    return (card.get("task") or "").strip().strip("*_`").lower() not in NO_TASK
+
+
+def card_reminder(card: Mapping[str, str]) -> str:
+    """The turn end's one reminder to announce (RT-6.14 step 1): '' once given or with a task."""
+    return "" if _card_reminded or has_task(card) else CARD_REMINDER
+
+
+def card_reminded() -> None:
+    """The turn end gave the reminder: never again in this process."""
+    global _card_reminded
+    _card_reminded = True
+
+
+def task_of(title: str) -> str:
+    """A TASK's head line as the card's task (RT-6.14 step 1): the title tasks.title made,
+    without the names it addresses and Markdown's `**` and backticks, one line."""
+    text = _LEADING_NAMES.sub("", title or "").replace("**", "").replace("`", "")
+    return " ".join(text.split())
+
+
 def changes(stated: Mapping[str, str]) -> list[str]:
     """What a new announce changes against the card, as `<field>: <old> → <new>` (or `<field>:
     <new>` where the card stated none), in a fixed order; [] when nothing changed."""

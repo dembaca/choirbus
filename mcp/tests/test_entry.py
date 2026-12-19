@@ -29,10 +29,9 @@ def test_the_console_script_and_python_m_start_the_entry_point():
     scripts = tomllib.loads((MCP / "pyproject.toml").read_text())["project"]["scripts"]
     # The name before the rename to Choirbus (#356) went in 0.113.0: an MCP configuration written by
     # hand names choirbus-mcp.
-    # `choirbus join` is the person's command at the host's terminal (ADR-028, RT-6.51).
-    # `choirbus-trust` is the person's command for the host's pins (ADR-024 point 2, RT-6.52).
-    assert scripts == {"choirbus-mcp": "choirbus.entry:main", "choirbus": "choirbus.joincmd:main",
-                       "choirbus-trust": "choirbus.trustcmd:main"}
+    # No command runs at the host from 0.130.0 (ADR-038): the join is CB_JOIN_URL, the pin
+    # CB_OWNER_PIN or the console's key list (RT-6.51, RT-6.55).
+    assert scripts == {"choirbus-mcp": "choirbus.entry:main"}
     main = (SRC / "__main__.py").read_text()
     assert "from .entry import main" in main
 

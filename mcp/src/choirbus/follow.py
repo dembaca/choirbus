@@ -3,7 +3,7 @@
 A person decides per home of another person whether their agents there follow its crown: a
 `follow` record (signedobj.py), signed in the console with their own passkey, carried on the
 trust carrier of that home (RT-6.52 step 10a) and judged here, by this host's server, against
-the key its owner pinned (`choirbus-trust init`). A host without a pin follows nobody, and no
+the owner's keys this host pins (the fixed pin `CB_OWNER_PIN` or the key list, RT-6.55). A host without a pin follows nobody, and no
 record the console, the login service or anyone but the pinned owner made counts.
 
 What it grants: a `TASK` of the home's crown holder, another person's agent, is a task in the
@@ -15,10 +15,10 @@ Nothing is written: the server reads the carrier from its start at every start (
 it, and nothing counts before the carrier has caught up, so an old wide record is never in force
 for the moment before the narrower one that followed it arrives. One that names nobody ends the
 follow. Each use judges the kept record again against the pins as they are then: a key removed
-since, a pin that ended, a removal at the terminal or a host no longer pinned ends it.
+since, a pin that ended or a host no longer pinned ends it.
 
 A newer record that this host cannot judge (its pins are unusable, or the key that signed it is
-not pinned here, as a second device's before its yes at the terminal) **suspends** the home: it
+not pinned here, as a new key's before it counts here) **suspends** the home: it
 may be the end of the follow, so nothing counts there until a record at least as new verifies
 or the server starts anew. A record's `exp` means nothing here beyond the schema: `until` is its term.
 """
@@ -127,8 +127,8 @@ def delivered(pending: int) -> None:
 
 
 def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
-    """An envelope from the carrier. True when it is a follow record, kept or not: such a one
-    is never for the trust inbox. It is kept when it verifies against the pins now and is newer
+    """An envelope from the carrier. True when it is a follow record, kept or not; False for
+    anything else, which the carrier drops (ADR-038). It is kept when it verifies against the pins now and is newer
     by `iat` than the one held for its home; a record signed before its key was pinned here
     counts only after this server's next start. `sender` is the anchor the carrier's subject
     names (`<trust>.<home>.<anchor>`, the NATS server's word on who published, RT-6.52 step
@@ -136,7 +136,7 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
     try:
         c = pinning.parse_envelope(raw)
     except SignedObjectError:
-        return False  # no envelope at all: the inbox's to drop
+        return False  # no envelope at all: dropped
     if c.kind != "follow":
         return False
     home = c.obj["home"]
@@ -200,7 +200,7 @@ def current(home: str, now: float | None = None) -> tuple[Record | None, str]:
     now = time.time() if now is None else now
     state = trust.load()
     if not state.pinned:
-        return None, "this host has no pinned key: your human registers a passkey in the console's \"Your keys\" page (it follows nobody until then)"
+        return None, "this host has no pinned key: your human registers a passkey in the console's \"Your signing keys\" page (it follows nobody until then)"
     if state.problem:
         return None, f"the pins cannot be used ({state.problem})"
     if not _delivered:

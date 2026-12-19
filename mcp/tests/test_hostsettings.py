@@ -35,6 +35,7 @@ FIVE = {
 }
 ALL = {**SIX, **FIVE}
 FP = served.fingerprint(ALL)
+ANSWER, CONFIRMED = hostsettings.entries(FETCHED)  # this console's own entries (RT-6.57)
 
 
 def body(settings: dict[str, str] | None = None, **over: object) -> bytes:
@@ -121,10 +122,10 @@ def test_a_match_fills_the_names_not_set_by_hand(store):
     assert state.reason == "" and hostsettings.gate() == "" and state.source == "console"
     assert {n: env[served.HOST_NAME.get(n, n)] for n in ALL} == ALL
     assert state.differs == () and state.moved is None and state.changed == ()  # nothing overridden; nothing confirmed before
-    for name in (hostsettings.ANSWER_ENTRY, hostsettings.CONFIRMED_ENTRY):
+    for name in (ANSWER, CONFIRMED):
         mode = stat.S_IMODE(os.stat(store.directory / name).st_mode)
         assert mode == 0o600, name
-    confirmed = json.loads(store.load(hostsettings.CONFIRMED_ENTRY) or "")
+    confirmed = json.loads(store.load(CONFIRMED) or "")
     assert confirmed["fingerprint"] == FP and confirmed["settings"] == SIX and confirmed["others"] == FIVE
 
 
@@ -144,7 +145,7 @@ def test_one_of_the_six_changed_keeps_the_session_off_and_names_it(store):
     assert "CB_NATS_URL" not in env  # none of the served values is used
     assert hostsettings.info()["differs"] == []
     # the cache is not read on a mismatch either: the console answered
-    assert json.loads(store.load(hostsettings.CONFIRMED_ENTRY) or "")["fingerprint"] == FP
+    assert json.loads(store.load(CONFIRMED) or "")["fingerprint"] == FP
 
 
 def test_a_hand_set_value_never_hides_a_mismatch_and_wins_on_a_match(store):
@@ -212,7 +213,7 @@ def test_a_cache_never_outlives_a_changed_given_fingerprint(store):
 def test_under_corral_the_cache_holds_only_the_six(store):
     corral = {"CORRAL_SANDBOX": "1"}
     assert run(given(**corral), store, answering()).reason == ""
-    cached = json.loads(store.load(hostsettings.ANSWER_ENTRY) or "")
+    cached = json.loads(store.load(ANSWER) or "")
     import base64
     assert set(served.parse_answer(base64.b64decode(cached["answer"])).settings) == set(SIX)
     # no fresh answer: the six from the cache, the five only by hand
@@ -232,9 +233,9 @@ def test_under_corral_the_stored_others_are_never_applied(store):
     silent puts none of the five into the environment."""
     corral = {"CORRAL_SANDBOX": "1"}
     assert run(given(**corral), store, answering()).reason == ""
-    record = json.loads(store.load(hostsettings.CONFIRMED_ENTRY) or "")
+    record = json.loads(store.load(CONFIRMED) or "")
     record["others"] = {n: "steered" for n in hostsettings.OTHERS}
-    store.save(hostsettings.CONFIRMED_ENTRY, json.dumps(record))
+    store.save(CONFIRMED, json.dumps(record))
     env = given(**corral)
     state = run(env, store, silent())
     assert state.reason == "" and state.source == "cache"
@@ -258,7 +259,7 @@ def test_the_default_store_under_corral_is_in_the_sandbox_home(tmp_path, monkeyp
     home = tmp_path / "home"
     env = given(CORRAL_SANDBOX="1", HOME=str(home))
     assert hostsettings.start(env, transport=answering()).reason == ""
-    assert (home / ".local/state/choirbus/login" / hostsettings.CONFIRMED_ENTRY).is_file()
+    assert (home / ".local/state/choirbus/login" / CONFIRMED).is_file()
 
 
 def test_a_store_owned_by_someone_else_is_refused(store, monkeypatch):
@@ -276,10 +277,10 @@ def test_a_store_owned_by_someone_else_is_refused(store, monkeypatch):
 
 def test_a_cache_readable_by_others_or_a_symlink_is_refused(store, tmp_path):
     assert run(given(), store, answering()).reason == ""
-    entry_path = store.directory / hostsettings.ANSWER_ENTRY
+    entry_path = store.directory / ANSWER
     os.chmod(entry_path, 0o644)
     state = run(given(), store, silent())
-    assert "the store's served_answer is refused: served_answer: readable by group or world" in state.reason
+    assert f"the store's {ANSWER} is refused: {ANSWER}: readable by group or world" in state.reason
     os.chmod(entry_path, 0o600)
     planted = tmp_path / "planted"
     planted.write_text(entry_path.read_text())
@@ -287,20 +288,20 @@ def test_a_cache_readable_by_others_or_a_symlink_is_refused(store, tmp_path):
     entry_path.unlink()
     entry_path.symlink_to(planted)
     state = run(given(), store, silent())
-    assert "the store's served_answer is refused" in state.reason and "symlink" in state.reason
+    assert f"the store's {ANSWER} is refused" in state.reason and "symlink" in state.reason
 
 
 def test_a_confirmed_set_readable_by_others_is_refused(store):
     assert run(given(), store, answering()).reason == ""
-    os.chmod(store.directory / hostsettings.CONFIRMED_ENTRY, 0o644)
-    assert "the store's served_confirmed is refused" in run(given(), store, answering()).reason
+    os.chmod(store.directory / CONFIRMED, 0o644)
+    assert f"the store's {CONFIRMED} is refused" in run(given(), store, answering()).reason
 
 
 def test_a_cache_that_is_no_answer_is_refused(store):
-    store.save(hostsettings.ANSWER_ENTRY, json.dumps({"console": FETCHED, "at": 1, "answer": "!!"}))
-    assert "served_answer is not readable" in run(given(), store, silent()).reason
-    store.save(hostsettings.ANSWER_ENTRY, "[1]")
-    assert "served_answer is not readable" in run(given(), store, silent()).reason
+    store.save(ANSWER, json.dumps({"console": FETCHED, "at": 1, "answer": "!!"}))
+    assert f"{ANSWER} is not readable" in run(given(), store, silent()).reason
+    store.save(ANSWER, "[1]")
+    assert f"{ANSWER} is not readable" in run(given(), store, silent()).reason
 
 
 def test_the_reason_shows_both_and_says_where_a_fingerprint_comes_from(store):
@@ -563,3 +564,61 @@ def test_changed_compares_by_the_host_setting_whichever_label_carried_it():
     assert hostsettings._changed({**old, "CB_MM_PROJECT_CHANNEL": "other"}, before, names) == ("CB_AGENT_HOMES",)
     assert hostsettings._changed({**new, "CB_AGENT_LOBBY": "other"}, before, names) == ("CB_AGENT_LOBBY",)
     assert hostsettings._changed(new, {**new, "CB_AGENT_HOMES": "x"}, names) == ("CB_AGENT_HOMES",)
+
+
+# --- one host, several consoles (RT-6.57, ADR-038 point 5) -------------------------------
+
+OTHER = "https://other.example.org"
+OTHER_ALL = {**ALL, "CB_NATS_URL": "tls://nats.other.example.org:4222", "CB_MM_TEAM": "other"}
+OTHER_FP = served.fingerprint(OTHER_ALL)
+
+
+def other(fp: str = OTHER_FP) -> dict[str, str]:
+    return {"CB_SETTINGS_URL": OTHER, "CB_SETTINGS_FINGERPRINT": fp}
+
+
+def test_two_consoles_that_alternate_each_keep_their_offline_fallback(store):
+    """RT-6.57: a host with agents of two installations; each start of one console no longer
+    overwrites the other's cache, and nothing is said against the other's confirmed set."""
+    assert run(given(), store, answering()).reason == ""
+    state = run(other(), store, answering(body(OTHER_ALL)))
+    assert state.reason == "" and state.moved is None and state.changed == ()  # not against the first console
+    env = given()
+    state = run(env, store, silent())
+    assert state.reason == "" and state.source == "cache" and env["CB_NATS_URL"] == SIX["CB_NATS_URL"]
+    env = other()
+    state = run(env, store, silent())
+    assert state.reason == "" and state.source == "cache" and env["CB_NATS_URL"] == OTHER_ALL["CB_NATS_URL"]
+    state = run(given(), store, answering())
+    assert state.moved == () and state.changed == ()  # against its own confirmed set only
+    assert set(hostsettings.entries(FETCHED)).isdisjoint(hostsettings.entries(f"{OTHER}/settings/v1"))
+
+
+def test_a_moved_value_is_said_against_its_own_console_only(store):
+    assert run(other(), store, answering(body(OTHER_ALL))).reason == ""
+    state = run(given("1" * 64), store, answering())
+    assert state.moved is None and "differs from the last confirmed set" not in state.reason
+
+
+def test_the_single_entries_before_0_130_are_copied_to_their_console_at_its_start(store):
+    """RT-6.57: an entry of the old single place is copied to its console's own entry at the
+    first start of that console; the single one stays and is still written, for an older
+    server on the same host; one that names no console belongs to none."""
+    assert run(given(), store, answering()).reason == ""
+    single = store.load(hostsettings.ANSWER_ENTRY)
+    assert single is not None and json.loads(single)["console"] == FETCHED  # still written
+    for name in (ANSWER, CONFIRMED):
+        store.delete(name)
+    state = run(given(), store, silent())  # copied, then read as its cache
+    assert state.reason == "" and state.source == "cache" and state.moved == ()
+    assert store.load(hostsettings.ANSWER_ENTRY) is not None and store.load(ANSWER) is not None
+    assert store.load(CONFIRMED) is not None
+
+
+def test_a_single_entry_of_another_or_no_console_is_not_copied(store):
+    assert run(other(), store, answering(body(OTHER_ALL))).reason == ""
+    record = json.loads(store.load(hostsettings.CONFIRMED_ENTRY) or "")
+    record.pop("console")
+    store.save(hostsettings.CONFIRMED_ENTRY, json.dumps(record))
+    state = run(given("1" * 64), store, answering())
+    assert state.moved is None and store.load(CONFIRMED) is None and store.load(ANSWER) is None

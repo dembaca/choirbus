@@ -176,7 +176,7 @@ Check = Callable[[Any], None]
 # What no text of an object may hold: controls (C0, DEL, C1), format characters (the bidi
 # controls U+202A-202E and U+2066-2069, zero-width ones), the line and paragraph separators
 # U+2028/2029 (a JavaScript and a Go encoder differ on them) and unpaired surrogates. They
-# could make what `choirbus-trust` shows the owner differ from what is signed (ADR-024 point 4.4).
+# could make what a host shows the owner differ from what is signed (ADR-024 point 4.4).
 _REFUSED_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs"})
 
 

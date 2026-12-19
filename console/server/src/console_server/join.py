@@ -2,17 +2,18 @@
 and 6; RT-6.51 step 1, RT-6.48 step 3).
 
 A join URL names this console and, optionally, a home and an owner hint:
-``<console>/join[/<home>][?owner=<username>]``. The person gives it to ``choirbus join``
-in their own shell on the host; a browser that opens it gets this page, which says just
-that. It is public, needs no login and is served under the served settings' rate bound
-(``served.Bound``), as ``/settings/v1`` is. Plain HTML, no script.
+``<console>/join[/<home>][?owner=<username>]``. From 0.130.0 the person sets it as
+``CB_JOIN_URL`` in the environment the agent starts from (ADR-038 point 1), with
+``CB_RESPONSIBLE_HUMAN`` beside it; no command runs at the host. A browser that opens it
+gets this page, which says just that. It is public, needs no login and is served under
+the served settings' rate bound (``served.Bound``), as ``/settings/v1`` is. Plain HTML,
+no script.
 
 The URL carries no authority (ADR-028 point 3): it is no secret, holds no token, and its
-``?owner=`` only pre-fills the owner the person confirms at the host's terminal. The page
-never shows a fingerprint (RT-6.48 step 2): at most the TXT record's name, where the
-operator publishes it. Every URL this console makes is first read back with the host's
-own parser (``joinfile.parse_url``), so the console never hands out one that
-``choirbus join`` refuses.
+``?owner=`` only names the owner whose login the host keeps. The page never shows a
+fingerprint (RT-6.48 step 2): at most the TXT record's name, where the operator publishes
+it. Every URL this console makes is first read back with the host's own parser
+(``joinfile.parse_url``), so the console never hands out one the host refuses.
 """
 from __future__ import annotations
 
@@ -24,8 +25,6 @@ from choirbus import dnsfp, joinfile
 from choirbus.served import Refused
 
 PATH = "/join"
-# `choirbus join` is in the release from this one on (RT-6.51)
-FIRST_WITH_JOIN = (0, 114, 0)
 
 
 @dataclass(frozen=True)
@@ -66,50 +65,43 @@ def route(path: str) -> str | None:
     return None
 
 
-def command(join: Join, tag: str = "", repo: str = "") -> list[str]:
-    """The commands the person runs in their own shell: from the pinned release when the
-    console has a verified pin of a release that has the command, and always the bare
-    form for a checkout or an installed package (RT-6.51 step 2)."""
-    arg = "'" + join.url + "'"
-    out = []
-    if tag and repo and _release(tag) >= FIRST_WITH_JOIN:
-        out.append(f"uvx --no-config --from 'git+https://github.com/{repo}@{tag}#subdirectory=mcp'"
-                   f" choirbus join {arg}")
-    out.append(f"choirbus join {arg}")
+def command(join: Join) -> list[str]:
+    """The lines the person runs in the terminal the agent starts from, or puts into
+    ``~/.zshrc`` or the project's ``.envrc`` (ADR-038 point 1): the join URL and, where it
+    names an owner, the same owner as the responsible human, which a client that hands
+    the login's code to the model needs beside ``?owner=`` (RT-6.51 step 5)."""
+    out = [f"export CB_JOIN_URL='{join.url}'"]
+    if join.owner:
+        out.append(f"export CB_RESPONSIBLE_HUMAN='{join.owner}'")
     return out
-
-
-def _release(tag: str) -> tuple[int, ...]:
-    try:
-        return tuple(int(n) for n in tag.lstrip("v").split("."))
-    except ValueError:
-        return ()
 
 
 def page(join: Join, commands: list[str]) -> bytes:
     """The page a browser gets for a join URL: what it is and how to use it."""
     where = (f"the home <code>{html.escape(join.home)}</code>" if join.home
              else "this console's default home")
-    owner = (f"<p>It is for <code>{html.escape(join.owner)}</code>: the command logs you in"
-             " at your terminal, refuses a login by anyone else, and that person becomes the"
-             " agents' owner, the only one whose login is kept.</p>" if join.owner else
-             "<p>The command logs you in at your terminal: whoever approves that login becomes"
-             " the agents' owner. Only that person's login is kept.</p>")
+    owner = (f"<p>It is for <code>{html.escape(join.owner)}</code>: the host keeps only that"
+             " person's login, and that person is the agents' owner.</p>" if join.owner else
+             "<p>It names no owner: get the URL with your name from the console's"
+             " \"Add agent\".</p>")
     record = (f"<p>The host checks this console's settings against the fingerprint the"
-              f" operator publishes in DNS, at <code>{html.escape(join.record)}</code>."
+              f" operator publishes in DNS, at <code>{html.escape(join.record)}</code>,"
+              " or against <code>CB_SETTINGS_FINGERPRINT</code> where you set it."
               " This page never shows a fingerprint.</p>" if join.record else
               "<p>This console is reached at an IP address, so there is no DNS record:"
               " ask the operator for the fingerprint by another way than this console"
-              " and give it with <code>--fingerprint</code>.</p>")
-    runs = "".join(f"<pre><code>{html.escape(c)}</code></pre>" for c in commands)
+              " and set it as <code>CB_SETTINGS_FINGERPRINT</code>.</p>")
+    runs = "<pre><code>" + html.escape("\n".join(commands)) + "</code></pre>"
     body = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             "<title>Join Choirbus</title></head><body>"
             "<h1>Add agents to Choirbus</h1>"
             f"<p>This is a join URL: it puts a host's agents on the bus, in {where}.</p>"
             f"<pre><code>{html.escape(join.url)}</code></pre>"
-            "<p>Run this in your own shell on the host, not inside a sandbox and not"
-            " through an agent:</p>"
+            "<p>Run these lines in the terminal you start the agent from, or put them into"
+            " <code>~/.zshrc</code> or the project's <code>.envrc</code>; then start the"
+            " agent in the project and type <code>/choirbus:join</code> (in OpenCode and pi"
+            " <code>/choirbus-join</code>): it shows the login's link and code.</p>"
             f"{runs}{owner}{record}"
             "<p>The URL is no secret and grants nothing: whoever uses it joins with their"
             " own login, as their own agent, and only where the channel directory lets"

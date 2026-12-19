@@ -36,6 +36,8 @@ describe("the theft notice (RT-6.34)", () => {
     expect(html).toMatch(/<span class="chip chip--danger"[^>]*>unconfirmed<\/span>/)
     expect(html).not.toContain("chip--open")
     expect(noticeText({ ...base, kind: "host_key" })).toContain("Rotate the host key")
+    expect(noticeText({ ...base, kind: "host_key" })).toContain("the same corral sandbox, or outside corral")
+    expect(noticeText({ ...base, kind: "host_key" })).toContain("account page, Sessions")
     expect(noticeText({ ...base, verdict: "moved" })).toContain("Nothing is refused")
   })
 
@@ -100,6 +102,32 @@ describe("the theft notice (RT-6.34)", () => {
     vi.stubGlobal("window", { get localStorage(): unknown { touched.push("localStorage"); throw new Error("no") } })
     renderToStaticMarkup(<Notices notices={[base]} onSeen={noSeen} nowMs={NOW} />)
     expect(touched).toEqual([])
+  })
+
+  it("offers Seen all above two or more warnings, and only with a handler", () => {
+    const two = [base, { ...base, id: "k3x9q2m4n5p6r7s9", agent: "agent-c" }]
+    const withAll = renderToStaticMarkup(<Notices notices={two} onSeen={noSeen} onSeenAll={noSeen} nowMs={NOW} />)
+    expect(withAll).toContain("Seen all (2)")
+    expect(withAll.indexOf("Seen all (2)")).toBeLessThan(withAll.indexOf("<ul"))
+    expect(renderToStaticMarkup(<Notices notices={[base]} onSeen={noSeen} onSeenAll={noSeen} nowMs={NOW} />)).not.toContain("Seen all")
+    expect(renderToStaticMarkup(<Notices notices={two} onSeen={noSeen} nowMs={NOW} />)).not.toContain("Seen all")
+  })
+
+  it("sends Seen all as a same-origin POST with no id", async () => {
+    const calls: [string, RequestInit | undefined][] = []
+    const answer = (status: number, body: object) => new Response(JSON.stringify(body), { status })
+    const replies = [answer(200, { state: "confirmed", n: 3 }), answer(202, { state: "sent", n: 2 }),
+      answer(200, { state: "none", n: 0 }), answer(503, { state: "unavailable", n: 1 })]
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      calls.push([url, init])
+      return Promise.resolve(replies.shift())
+    })
+    const api = httpApi("")
+    expect(await api.confirmAllNotices()).toEqual({ state: "confirmed", n: 3 })
+    expect(await api.confirmAllNotices()).toEqual({ state: "sent", n: 2 })
+    expect(await api.confirmAllNotices()).toEqual({ state: "none", n: 0 })
+    await expect(api.confirmAllNotices()).rejects.toThrow()
+    expect(calls[0]).toEqual(["/v1/notices/confirm-all", { method: "POST", credentials: "same-origin" }])
   })
 
   it("sends Seen as a same-origin POST with the key alone", async () => {
