@@ -193,7 +193,10 @@ def test_the_join_command_is_answered_to_the_person_and_starts_no_turn(mm, run, 
     assert "suppressOutput" not in r.decision  # it has no effect on a block
     # the typed command stays out of the block's frame (Claude Code's hookSpecificOutput)
     assert r.decision["hookSpecificOutput"] == {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}
-    assert "✗ Not on the bus: " in r.reason.splitlines()[1]  # the first line of the answer: the session is not on the bus
+    lines = r.reason.splitlines()[1:]
+    if typed.endswith("rotate"):  # RT-6.34 step 10: no endpoint file here, so no nonce and no rotation, said first
+        assert lines.pop(0) == "Host key not rotated: the one-time proof could not be written beside this session's MCP server."
+    assert "✗ Not on the bus: " in lines[0]  # the first line of the answer: the session is not on the bus
     assert presence_of(run) == {}
 
 

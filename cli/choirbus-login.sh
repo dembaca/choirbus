@@ -6,10 +6,11 @@
 #                              # (and how), cooling, error, none
 #   choirbus-login.sh again    # a new approval now, unless one waits, a token is held or the
 #                              # cooldown runs (never shortened); at most 4 an hour
-#   choirbus-login.sh rotate   # the host key and the stored login leave this session's store
-#                              # (the same corral sandbox, or outside corral) and the login is
-#                              # revoked: agents on it restart with a new key and a new approval;
-#                              # at most 2 an hour. The person's, never an agent's
+#
+# A new host key is no command of this script: only the person's typed /choirbus:join rotate makes
+# one. Its prompt hook (hooks/join-command.sh) writes a one-time nonce (cb_rotate_nonce) and runs
+# this script with `rotate` and the nonce in CB_LOGIN_ROTATE_NONCE; the server rotates only when
+# the nonce matches its file (RT-6.34 step 10). Called with `rotate` and no nonce it asks nothing.
 #
 # Claude Code's /choirbus:join runs it from its UserPromptSubmit hook, its lines shown to the
 # person only (hooks/join-command.sh, #772); the person may run it in their own shell too. It
@@ -32,9 +33,14 @@ source "$LIB"
 case "${1:-}" in
   "") method=GET path=/v1/login/state ;;
   again) method=POST path=/v1/login/again ;;
-  rotate) method=POST path=/v1/login/rotate ;;
+  rotate)  # join-command.sh's, with the nonce it wrote (RT-6.34 step 10)
+    if [[ ! "${CB_LOGIN_ROTATE_NONCE:-}" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "choirbus-login.sh: a new host key is the person's /choirbus:join rotate, typed in Claude Code; this script makes none" >&2
+      exit 2
+    fi
+    method=POST path=/v1/login/rotate ;;
   *)
-    echo "usage: $0 [again|rotate]" >&2
+    echo "usage: $0 [again]" >&2
     exit 2
     ;;
 esac
@@ -96,7 +102,9 @@ no_server_cause() {
   echo "Cause: ${why} (all causes: ${all})."
 }
 
-if [[ "$method" == POST ]]; then
+if [[ "$path" == /v1/login/rotate ]]; then
+  cb_bus POST "$path" "{\"nonce\":\"$CB_LOGIN_ROTATE_NONCE\"}"
+elif [[ "$method" == POST ]]; then
   cb_bus POST "$path" '{}'
 else
   cb_bus GET "$path"
@@ -123,7 +131,9 @@ if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -
   fi
   exit 3
 fi
-if (( ok != 0 )) && [[ "$status" != 503 ]]; then
+# A refused rotation (403: no proof that the person typed it) is printed as the state is, its
+# `rotated` line saying why.
+if (( ok != 0 )) && [[ "$status" != 503 && ! ( "$status" == 403 && "$path" == /v1/login/rotate ) ]]; then
   cb_bus_explain
   exit 1
 fi
@@ -220,4 +230,5 @@ again="$(field again_in)"
 case "$state" in
   error | none) [[ "$status" == 503 ]] && exit 1 ;;
 esac
+[[ "$status" == 403 ]] && exit 1
 exit 0

@@ -494,6 +494,29 @@ cb_bus_file() {
   cb_bus_workspace_file "$any"
 }
 
+# The one-time proof that the person typed /choirbus:join rotate (RT-6.34 step 10,
+# mcp/.../rotate_nonce.py): the prompt hook writes a random nonce, 32 bytes as 64 hex, beside this
+# session's endpoint file and keyed as it is (rotate-nonce-<key>.env for endpoint-<key>.env), 0600
+# and renamed into place, and sends it in the rotate call; the server takes it once, at most 120 s
+# old. Sets cb_rotate_nonce_value and cb_rotate_nonce_file; fails, writing nothing, without the
+# session's endpoint file or a random source. Only join-command.sh calls it.
+cb_rotate_nonce() {
+  local ep d n tmp
+  cb_rotate_nonce_value="" cb_rotate_nonce_file=""
+  ep="$(cb_bus_file 2>/dev/null)" || return 1
+  [[ "${ep##*/}" == endpoint-*.env ]] || return 1
+  d="$(dirname "$ep")"
+  n="$(od -An -N32 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+  [[ "$n" =~ ^[0-9a-f]{64}$ ]] || return 1
+  tmp="$(umask 077 && mktemp "$d/.rotate-nonce.XXXXXX")" || return 1
+  if ! { printf '%s\n' "$n" >"$tmp" && mv -f "$tmp" "$d/rotate-nonce-${ep##*/endpoint-}"; }; then
+    rm -f "$tmp"
+    return 1
+  fi
+  # shellcheck disable=SC2034  # read by join-command.sh
+  cb_rotate_nonce_value="$n" cb_rotate_nonce_file="$d/rotate-nonce-${ep##*/endpoint-}"
+}
+
 # The first 16 hex of sha1 of $1, as keyed_path hashes a session id or a workspace.
 cb_key16() {
   printf '%s' "$1" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16

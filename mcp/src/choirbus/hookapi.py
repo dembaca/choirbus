@@ -1681,14 +1681,21 @@ async def login_rotate(client: ChatPort, query: Mapping[str, str], body: Mapping
     token is revoked, best effort, so every agent on that store starts with a new key and a new
     approval; `rotated` says what was done (or why not: at most `login.ROTATE_MAX` an hour), for
     the person's terminal, beside the state as `GET /v1/login/state`. 503 when no login runs in
-    this session."""
+    this session. Only with the one-time `nonce` the prompt hook wrote when the person typed the
+    command (`rotate_nonce.take`, taken first, so it is used up whatever follows); without it 403,
+    nothing rotated, `rotated` saying why."""
     from . import login as login_mod
-    from . import server
+    from . import rotate_nonce, server
 
+    refused = rotate_nonce.take(body.get("nonce"))
     running = login_mod.current()
     if running is None:
         return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info()),
                      "bus": await _bus_line(server)}
+    if refused:
+        log.warning("rotate refused: the person's nonce is %s", refused)
+        return 403, {"error": "rotate needs the person's /choirbus:join rotate", "rotated": rotate_nonce.refusal(refused),
+                     **_for_the_person(server.login_info()), "bus": await _bus_line(server)}
     rotated = await running.rotate()
     return 200, {**_for_the_person(server.login_info()), "rotated": rotated, "bus": await _bus_line(server)}
 

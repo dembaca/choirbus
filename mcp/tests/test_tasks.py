@@ -712,7 +712,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1214 review: wait_for_events names `agent_joined` and its fields; merged with #1218 and #1221 here.
 # #1222: merged with release/0.130.0 (both changed hooks.json and SKILL.md text the model reads).
 # #1222 review (RT-6.34 step 10): the instructions and SKILL.md say rotate and choirbus-login.sh are the human's.
-_MODEL_TEXT_SHA256 = "051124f9d807690626b88233337f90261aae07d36c5b8815a147a1348402addb"
+# RT-6.34 step 10 (0.131.0): hooks.json says rotate needs the one-time nonce the prompt hook writes for the typed command.
+_MODEL_TEXT_SHA256 = "a21df413a0b7fe7a1b14f1d997bfc9c33154ca65f2aff66f15067eeae6828b62"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

@@ -1302,7 +1302,8 @@ service, not first for bot accounts the move removes; the action-bound approval 
      Keycloak until it runs out. It misses a thief on the same prefix or behind one NAT or gateway, a rotation
      among three networks and uses one after another, and can be abused to keep the owner out by alternating.
      A reported host key is rotated by its owner on that machine with `/choirbus:join rotate` (since 0.130.0,
-     RT-6.34 step 10), which the warning in the terminal and the console's notice name: the seed and the stored
+     RT-6.34 step 10; since 0.131.0 only as typed by the person, proven by a one-time nonce from the prompt
+     hook), which the warning in the terminal and the console's notice name: the seed and the stored
      refresh token leave the store of that session (the same corral sandbox, or outside corral), the stored
      token is revoked at Keycloak, best effort, and its agents restart with a new key and a new approval; a
      thief's own copy could keep refreshing until the owner ends the Keycloak session, which the notices ask

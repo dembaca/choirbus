@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## Unreleased
+
+### Changed
+
+- **`/choirbus:join rotate` rotates only when the person typed it (RT-6.34 step 10):** the prompt hook writes a one-time nonce (32 random bytes as hex, 0600, beside the session's endpoint file as `rotate-nonce-<key>.env`) and sends it with the rotate call; `POST /v1/login/rotate` removes the file whether or not it matches, compares in constant time, refuses one older than 120 s, and without a matching nonce rotates nothing and answers `403` with a line saying why. `choirbus-login.sh` no longer offers `rotate`: the shell path was the one an agent could run, and the person has the slash command (`again` stays). The limit: the nonce stops an agent that calls the route or the script on its own, not a malicious process of the same user, which can write the file too. [RT-6.34 step 10](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak).
+
 ## 0.130.0
 
 Needs: CB_JOIN_URL set per project, with CB_SETTINGS_FINGERPRINT where it is checked.

@@ -2,13 +2,15 @@
 `Login.rotate`): the host key's seed and the stored refresh token leave this session's store, the
 stored token is revoked, and the running process keeps its login in memory only."""
 import asyncio
+import os
+import time
 
 import httpx
 import pytest
 from test_login import ISSUER, Note, Script, mk, put, stored
 from test_login_command import api  # noqa: F401, F811 — the hook API fixture
 
-from choirbus import keystore, login, login_notice, natsbus
+from choirbus import keystore, login, login_notice, natsbus, rotate_nonce, session_file
 
 
 def _host(store: keystore.KeyStore, transport: httpx.MockTransport | None = None,
@@ -120,15 +122,96 @@ async def test_rotate_says_so_when_the_store_refuses(monkeypatch):
     assert await _host(Refusing()).rotate() == login.ROTATE_FAILED
 
 
+NONCE = "0123456789abcdef" * 4
+
+
+def _nonce(text: str = NONCE, age: float = 0.0) -> None:
+    """The prompt hook's nonce file, as cb_rotate_nonce writes it, `age` seconds old."""
+    p = rotate_nonce.path()
+    session_file.write_private(p, text + "\n")
+    t = time.time() - age
+    os.utime(p, (t, t))
+
+
 async def test_the_rotate_route_answers_what_it_did_beside_the_state(api, monkeypatch):  # noqa: F811
     h = await api()
-    r = await h.post("/v1/login/rotate", json={})
+    _nonce()
+    r = await h.post("/v1/login/rotate", json={"nonce": NONCE})
     assert r.status_code == 503 and r.json()["state"] == "none" and "rotated" not in r.json()
+    assert not rotate_nonce.path().exists()  # taken even so
     lg = _host(keystore.Ephemeral())
     monkeypatch.setattr(login, "current", lambda: lg)
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
-    got = (await h.post("/v1/login/rotate", json={})).json()
+    _nonce()
+    got = (await h.post("/v1/login/rotate", json={"nonce": NONCE})).json()
     assert got["rotated"] == login.ROTATED and got["state"] == "starting" and "bus" in got
+
+
+async def test_the_rotate_route_takes_a_valid_nonce_once(api, monkeypatch):  # noqa: F811
+    """RT-6.34 step 10: the person's nonce rotates once; the same nonce again is refused, since
+    the file is gone."""
+    h = await api()
+    lg = _host(keystore.Ephemeral())
+    monkeypatch.setattr(login, "current", lambda: lg)
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    _nonce()
+    first = await h.post("/v1/login/rotate", json={"nonce": NONCE})
+    assert first.status_code == 200 and first.json()["rotated"] == login.ROTATED
+    again = await h.post("/v1/login/rotate", json={"nonce": NONCE})
+    assert again.status_code == 403 and again.json()["rotated"] == rotate_nonce.refusal("missing")
+
+
+@pytest.mark.parametrize(("written", "sent", "why"), [
+    (None, NONCE, "missing"),            # no file: the person typed nothing
+    (NONCE, None, "wrong"),              # the call carries none
+    (NONCE, "f" * 64, "wrong"),          # another nonce
+    (NONCE, 12345, "wrong"),             # not a string
+    ("", "", "missing"),                 # an empty file never matches an empty nonce
+    ("not-hex", "not-hex", "missing"),   # only the hook's form counts
+])
+async def test_the_rotate_route_refuses_without_the_persons_nonce(api, monkeypatch, written, sent, why):  # noqa: F811
+    """RT-6.34 step 10: without the nonce the prompt hook wrote, nothing rotates: 403, `rotated`
+    says why without the nonce, and the file is gone whether or not it matched."""
+    h = await api()
+    rotated: list[bool] = []
+
+    async def rotate() -> str:
+        rotated.append(True)
+        return login.ROTATED
+
+    lg = _host(keystore.Ephemeral())
+    monkeypatch.setattr(lg, "rotate", rotate)
+    monkeypatch.setattr(login, "current", lambda: lg)
+    if written is not None:
+        _nonce(written)
+    r = await h.post("/v1/login/rotate", json={} if sent is None else {"nonce": sent})
+    assert r.status_code == 403 and rotated == []
+    assert r.json()["rotated"] == rotate_nonce.refusal(why) and NONCE not in r.text
+    assert not rotate_nonce.path().exists()
+
+
+async def test_the_rotate_route_refuses_an_expired_nonce(api, monkeypatch):  # noqa: F811
+    """RT-6.34 step 10: a nonce older than rotate_nonce.TTL_SEC counts as none, and is removed."""
+    h = await api()
+    monkeypatch.setattr(login, "current", lambda: _host(keystore.Ephemeral()))
+    _nonce(age=rotate_nonce.TTL_SEC + 5)
+    r = await h.post("/v1/login/rotate", json={"nonce": NONCE})
+    assert r.status_code == 403 and r.json()["rotated"] == rotate_nonce.refusal("expired")
+    assert not rotate_nonce.path().exists()
+
+
+def test_a_nonce_file_open_to_others_or_a_link_counts_as_none(tmp_path):
+    """RT-6.34 step 10: only a regular file of this user, closed to group and world, holds the
+    nonce; a link in its place is removed, never followed."""
+    _nonce()
+    rotate_nonce.path().chmod(0o644)
+    assert rotate_nonce.take(NONCE) == "missing" and not rotate_nonce.path().exists()
+    target = tmp_path / "elsewhere"
+    target.write_text(NONCE)
+    target.chmod(0o600)
+    rotate_nonce.path().symlink_to(target)
+    assert rotate_nonce.take(NONCE) == "missing"
+    assert not rotate_nonce.path().is_symlink() and target.exists()
 
 
 def test_the_texts_name_the_store_and_the_keycloak_session():
