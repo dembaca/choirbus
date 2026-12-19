@@ -273,6 +273,9 @@ go_idle() {
 # blocks for (POST /v1/reminded, UNANSWERED_IDS), so each blocks once.
 LAST_MSG="" LAST_HEAD="" LAST_AT=0 SIGNED_OFF=0 RELEASE_NEWEST="" RELEASE_LINE="" RELEASE_OLDER=""
 UNANSWERED="" UNANSWERED_N=0 UNANSWERED_IDS="[]"
+# CARD_REMINDER: the one reminder to announce while the card states no task (RT-6.14 step 1);
+# given once, marked by POST /v1/card/reminded.
+CARD_REMINDER=""
 my_last_post() {
   cb_bus GET '/v1/last-post?unanswered=1' || return 1
   UNANSWERED="$(jq -r '[(.unanswered // [])[] | (if .channel == "DM" then "DM" else "~\(.channel)" end)
@@ -285,6 +288,7 @@ my_last_post() {
   RELEASE_NEWEST="$(jq -r '.release.newest // ""' <<<"$CB_BUS_BODY" 2>/dev/null)" || RELEASE_NEWEST=""
   RELEASE_LINE="$(jq -r '.release.line // ""' <<<"$CB_BUS_BODY" 2>/dev/null | head -n1 | cut -c1-400)" || RELEASE_LINE=""
   RELEASE_OLDER="$(jq -r '.release.older // false' <<<"$CB_BUS_BODY" 2>/dev/null)" || RELEASE_OLDER=""
+  CARD_REMINDER="$(jq -r '.card // ""' <<<"$CB_BUS_BODY" 2>/dev/null | head -n1 | cut -c1-600)" || CARD_REMINDER=""
   LAST_AT="$(jq -r '.at // 0' <<<"$CB_BUS_BODY" 2>/dev/null)" || return 1
   LAST_MSG="$(jq -r '.message // ""' <<<"$CB_BUS_BODY" 2>/dev/null)" || return 1
   LAST_HEAD="${LAST_MSG#"$CB_CROWN"}"
@@ -425,10 +429,17 @@ if [[ "$SIGNOFF_ASKED" -eq 0 && "$LISTEN_UNTIL" -eq 0 && "$have_post" -eq 1 && -
     reason="$answer_reason"$'\n\n'"Then: $reason"
     banner="$answer_banner"$'\n'"$banner"
   fi
+  if [[ -n "$CARD_REMINDER" ]] && cb_bus POST /v1/card/reminded '{}' >/dev/null 2>&1; then
+    reason+=$'\n\n'"Also: $CARD_REMINDER"
+  fi
   block "$reason" "$banner" signoff
 fi
 if [[ -n "$answer_reason" ]] && reminded; then
   block "$answer_reason" "$answer_banner" answer
+fi
+# A card without a task (RT-6.14 step 1): one reminder to announce, the server marks it given.
+if [[ -n "$CARD_REMINDER" ]] && cb_bus POST /v1/card/reminded '{}' >/dev/null 2>&1; then
+  block "$CARD_REMINDER" "$CB_SIGNOFF Stating the task on the bus card" card
 fi
 
 # --- 3. listen --------------------------------------------------------------

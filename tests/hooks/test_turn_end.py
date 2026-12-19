@@ -249,6 +249,7 @@ def test_no_signoff_without_own_post(mm, run):
     assert run(STOP).passed
 
 
+
 def test_listen_window_opens_in_project_channel(mm, run):
     """RT-6.2 step 3: after the sign-off the agent is asked to start the
     background listener for the window; waiting costs no model calls."""

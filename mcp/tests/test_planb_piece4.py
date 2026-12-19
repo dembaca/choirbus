@@ -697,7 +697,9 @@ def test_no_approval_path_passes_a_posts_time() -> None:
     # and the call that feeds the gate is the task rows' only
     server = (root / "server.py").read_text(encoding="utf-8")
     # the two read-back judgements: the task rows (through the gate) and a replayed event
-    assert server.count("gate.author_classes(") == 2  # the signature's use in _tasks and the call
+    # the signature's use in _tasks and the call, and the card's live check of a TASK's author
+    # (RT-6.14 step 1, _card_task, without at=)
+    assert server.count("gate.author_classes(") == 3
     assert "gate.author_classes(\n                client, roots, at=" in server
     assert "async def _replayed_foreign(" in server  # _event_items, only for `replayed` events
     assert server.count("_replayed_foreign(") == 2  # the definition and its one call
