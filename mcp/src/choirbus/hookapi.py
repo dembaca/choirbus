@@ -8,7 +8,7 @@ instead, served next to the WebSocket inbox in the server's event loop:
     GET  /v1/me             {user_id, username, project, crown_until, channel, state_key?}
     GET  /v1/pending        {count[, stall: 1][, channels: [{id, type, pending, fyi}]]}
                             (?detail=1: up to 5 channels, with fyi counts)
-    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered]}: the own latest
+    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered][, card]}: the own latest
                             post in the work channel; release {newest, line}: the notice of a
                             release the bridge's signed record names (CB_RECORDS_URL), for
                             the turn-end banner (RT-6.30);
@@ -32,6 +32,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
                             (PermissionDenied hook, bounded again, RT-6.13 step 8)
     GET  /v1/denied         {denied: [{tool, preview, reason, at_ms}], asked_after} (RT-6.13 step 8)
     POST /v1/denied/reminded {} → {}: the Stop hook asked once, the list is empty now
+    POST /v1/card/reminded  {} → {}: the Stop hook gave last-post's `card` reminder (a card
+                            without a task, RT-6.14 step 1): none again in this process
     POST /v1/usage          {ctx?, ctx_size?, five_hour?: {used?, resets_at?},
                             seven_day?: {…}} → {ok} (the status line's numbers, RT-6.10
                             step 3, ADR-008: valid fields kept, the rest ignored)
@@ -107,7 +109,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, denials, files, gate, identity, joined, lease, life, model, ownpost, release,
+    a2a, asks, attach, channel, denials, files, gate, hellocard, identity, joined, lease, life, model, ownpost,
+    release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
@@ -790,12 +793,38 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
     last-<uid>.env (ownpost.py) without a request, else from the channel's last
     100 posts; at 0 when there is none. unanswered=1 (the Stop hook): the posts
     that wait for an answer in their thread, not reminded of yet; the hook marks
-    those it blocks for (POST /v1/reminded), so a dropped read marks nothing."""
+    those it blocks for (POST /v1/reminded), so a dropped read marks nothing.
+    card: the one reminder to announce while the card states no task (RT-6.14 step 1), until
+    the hook marks it given (POST /v1/card/reminded)."""
     at, message, signed_off = await _last(client, query, body)
     out: dict[str, Any] = {"at": at, "message": message, "signed_off": signed_off, **_release()}
-    if _flag(query, "unanswered") and (rows := unanswered.due(await _uid(client))):
+    uid = await _uid(client)
+    if _flag(query, "unanswered") and (rows := unanswered.due(uid)):
         out["unanswered"] = rows
+    if text := card_due(uid):
+        out["card"] = text
     return 200, out
+
+
+def card_due(uid: str) -> str:
+    """The reminder to announce while this session's card states no task (RT-6.14 step 1): the
+    card of this process's announce, else the one the session kept; '' once given."""
+    return hellocard.card_reminder(hellocard.CARD or ownpost.hello_card(uid))
+
+
+def _signoff(uid: str) -> dict[str, Any]:
+    """The sign-off a turn-end route asks for, with the card reminder after its words while due
+    (RT-6.14 step 1), which it then marks given."""
+    sign = turnend.signoff(card_due(uid))
+    if "card" in sign:
+        hellocard.card_reminded()
+    return sign
+
+
+async def card_reminded(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The Stop hook gave the card reminder (RT-6.14 step 1): never again in this process."""
+    hellocard.card_reminded()
+    return 200, {}
 
 
 def _release() -> dict[str, Any]:
@@ -1417,7 +1446,7 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
     due = unanswered.due(uid) if ask_answer else []  # marked by the caller once it blocks
     if turnend.needs_signoff(message, asked=asked, by_bus=by_bus, push=push,
                              signed_off=signed_off):
-        sign = turnend.signoff()
+        sign = _signoff(uid)
         ownpost.idle_asked(uid)  # the caller blocks with it: no second request for CB_IDLE_ASK_SEC
         return 200, turnend.combine(turnend.answer(due), sign) if due else sign
     if due:
@@ -1749,6 +1778,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/v1/denied"): denied_post,
     ("GET", "/v1/denied"): denied_get,
     ("POST", "/v1/denied/reminded"): denied_reminded,
+    ("POST", "/v1/card/reminded"): card_reminded,
 }
 # Routes that need no chat client: a session asks before its server is up or a bot is registered,
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).
