@@ -124,3 +124,41 @@ async def test_the_login_state_route_rejoins(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(server, "login_info", lambda *a, **k: {"state": "none"})
     status, _ = await hookapi.login_state(FakeBus(FakeRegistrar()), {}, {})
     assert status == 200 and called == [1]
+
+
+async def test_a_join_during_a_leave_is_not_lost(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.59 steps 2 and 4: a join that comes while the leave still stops the bus waits for it
+    and then starts the bus again: the mark is clear and a start runs, never neither."""
+    gate = asyncio.Event()
+    started: list[int] = []
+
+    async def start() -> None:
+        started.append(1)
+        await asyncio.sleep(60)
+
+    async def stop(client: object) -> None:
+        await gate.wait()
+
+    monkeypatch.setattr(server, "_client", FakeBus(FakeRegistrar()))
+    monkeypatch.setattr(server, "_nats_task", None)
+    monkeypatch.setattr(compose, "stop_nats", stop)
+    monkeypatch.setattr(server, "_nats_start", start)
+    leaving = asyncio.create_task(server._leave_bus())
+    await asyncio.sleep(0.01)
+    joining = asyncio.create_task(server.rejoin())
+    await asyncio.sleep(0.01)
+    assert not joining.done()                      # waits for the leave
+    gate.set()
+    await leaving
+    assert await joining is True
+    await asyncio.sleep(0)
+    assert not lease.has_left() and started == [1]
+    await server._stop_nats_start()
+
+
+def test_the_status_says_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.59 step 3: the status line's conn and bus_info's reason after a leave."""
+    chat = FakeBus(FakeRegistrar())
+    lease.set_left(True)
+    assert server._status_conn(chat) == ("off", "left")  # type: ignore[arg-type]
+    assert "left with /choirbus:leave" in server._off_bus_reason(chat, RuntimeError("x"))  # type: ignore[arg-type]

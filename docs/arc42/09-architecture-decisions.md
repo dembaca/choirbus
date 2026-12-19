@@ -1746,7 +1746,7 @@ that front end: it is the operators' view of the bus itself.
    - **The browser session** (decided with the pilot, 2026-11-24): the server runs the flow, the PKCE verifier
      never leaves it, and the browser holds one session cookie of the server's own, `HttpOnly`, `Secure` off
      loopback only, `SameSite=Lax`. No CORS: the console answers no cross-origin request. Every GET is free of side
-     effects; every POST (`/logout`, `/v1/asks/answer`, `/v1/notices/confirm`, the homes' `/v1/homes/act`, the
+     effects; every POST (`/logout`, `/v1/asks/answer`, `/v1/notices/confirm`, `/v1/notices/confirm-all`, the homes' `/v1/homes/act`, the
      passkeys' `/v1/keys/act` of RT-6.55 and the trust send's `/v1/trust/send` of RT-6.52) checks `Origin` and Fetch Metadata, an
      `Origin: null` refused, and the pages send `Referrer-Policy: same-origin` so the browser names their origin.
      Sessions live in the server's memory: a restart logs everyone out, which is wanted.
@@ -1929,7 +1929,7 @@ that front end: it is the operators' view of the bus itself.
     | `GET /v1/stats`, `GET /v1/agent-stats` | the reports over a range; the per-agent rows (point 8) | `stats_report` |
     | `GET /v1/notices`, `GET /v1/prompts` | the owner's theft notices and permission prompts (blocks below) | the person's own anchor |
     | `GET /v1/threads/<post id>` | one thread; the empty list until the amendment of 2026-12-11 is built | the bus's thread |
-    | `POST /v1/asks/answer`, `POST /v1/notices/confirm` | the answer to an ask; the "Seen" (blocks below) | RT-6.11 step 8, RT-6.43 step 14; RT-6.34 |
+    | `POST /v1/asks/answer`, `POST /v1/notices/confirm`, `POST /v1/notices/confirm-all` | the answer to an ask; the "Seen" (blocks below) | RT-6.11 step 8, RT-6.43 step 14; RT-6.34 |
     | `GET /metrics` | the console's own counts, behind the operator's login | RT-6.43 step 10 |
     | the unattended metrics page (#158) | installation-wide totals with no name, owner or home, on a listener of its own behind a scrape token, read with the console's own service account (a service nkey) | RT-6.43 step 10; RISK-32 |
 

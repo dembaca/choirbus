@@ -11,7 +11,7 @@ import type {
   Activity, ActivityBar,
   AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
-  GroupsAnswer, NoticeSeen, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
+  GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent,
 } from "./types"
 import { mockGoals } from "./mockGoals"
@@ -687,6 +687,11 @@ export function mockApi(): ConsoleApi {
     async confirmNotice(id: string): Promise<NoticeSeen> {
       seenNotices.add(id)
       return "confirmed"
+    },
+    async confirmAllNotices(): Promise<NoticesSeenAll> {
+      const was = seenNotices.has("k3x9q2m4n5p6r7s8")
+      seenNotices.add("k3x9q2m4n5p6r7s8")
+      return { state: was ? "none" : "confirmed", n: was ? 0 : 1 }
     },
     async answerAsk(ask: Ask, choice: AnswerChoice): Promise<AnswerSent> {
       // The agent's record shows the answer at once in the mock: confirmed.

@@ -80,7 +80,7 @@ MY_AGENTS_PATH = "/v1/my-agents"
 HOMES_ACT_PATH = "/v1/homes/act"
 KEYS_PATH = "/v1/keys"                # a person's own passkeys (RT-6.55 step 4)
 KEYS_ACT_PATH = "/v1/keys/act"
-POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/asks/answer", HOMES_ACT_PATH,
+POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/notices/confirm-all", "/v1/asks/answer", HOMES_ACT_PATH,
               KEYS_ACT_PATH, trustsend.PATH)
 ANSWER_PATH = "/v1/asks/answer"
 DIRECTORY_EVERY_SEC = 60.0          # a send-only person: the login service is asked for their anchor and homes this seldom
@@ -197,7 +197,8 @@ class Console:
         self.bound = served.Bound.of(settings.trusted_proxies)
         self._own: dict[str, Callable[[dict[str, str], dict[str, str]],
                                       Awaitable[httpd.Response]]] = {
-            "/v1/notices/confirm": self._confirm_notice, ANSWER_PATH: self._answer,
+            "/v1/notices/confirm": self._confirm_notice,
+            "/v1/notices/confirm-all": self._confirm_all_notices, ANSWER_PATH: self._answer,
             trustsend.PATH: self._trust_send,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
@@ -440,6 +441,28 @@ class Console:
             return httpd.Response.json({"state": "unavailable"}, status=503, headers=API_HEADERS)
         return httpd.Response.json({"state": state}, status=200 if state == "confirmed" else 202,
                                    headers=API_HEADERS)
+
+    async def _confirm_all_notices(self, query: dict[str, str],
+                                   headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/notices/confirm-all`: the owner's "Seen all" (RT-6.34): every open notice
+        of the operator's own anchor in this session's view, confirmed one by one with the
+        existing publish. No id comes from the request: the keys are the view's own. The
+        page's own fetch only, as `/v1/notices/confirm`, and one slot of that route's burst
+        per call. 200 `confirmed` (with `n`) when every record came back confirmed, 202
+        `sent` when the login service has not written them all yet, 200 `none` when nothing
+        is open, 503 `unavailable` when the connection fails."""
+        if not self._same_origin(headers):
+            return httpd.Response.text("cross-site confirmation", 403)
+        if refused := self._not_reader(headers):
+            return refused
+        token = self._session_token(headers) or ""
+        if not self._confirm_allowed(token):
+            return httpd.Response.text("too many confirmations", 429)
+        state, n = await self._view(token).confirm_all_notices()
+        if state == "unavailable":
+            return httpd.Response.json({"state": state, "n": n}, status=503, headers=API_HEADERS)
+        return httpd.Response.json({"state": state, "n": n},
+                                   status=202 if state == "sent" else 200, headers=API_HEADERS)
 
     def _same_origin(self, headers: dict[str, str]) -> bool:
         """The page's own fetch: Origin the console's own, Fetch Metadata same-origin (an

@@ -122,10 +122,11 @@ def combine(first: Mapping[str, Any], then: Mapping[str, Any]) -> dict[str, Any]
             "banner": f"{first['banner']}\n{then['banner']}", "posts": first["posts"]}
 
 
-def signoff() -> dict[str, Any]:
+def signoff(card: str = "") -> dict[str, Any]:
     """Ask for an IDLE or BYE sign-off: the Stop hook's words, a few lines, the
     same in every harness (RT-6.2 step 2). The interval and the cases that need
-    none are decided before (ownpost.signed_off), not here."""
+    none are decided before (ownpost.signed_off), not here. card: the reminder to
+    announce a task (RT-6.14 step 1), added after the sign-off; `card` marks it given."""
     reason = ("Status due on the bus, before you finish: reply in your HELLO thread, no prose, with a "
               "headline `IDLE · <gist>` and a line each for `**done:**`, `**open:**`, `**next:**` "
               "(links, post ids in full) and the next step, so that you could pick up from it alone "
@@ -133,8 +134,12 @@ def signoff() -> dict[str, Any]:
               "`BYE` when the task is done; if you coordinate and will be gone for long, hand over first. "
               "Asked because something new came or went on the bus since your last IDLE; not again soon. "
               "Then end the turn with one sentence in your terminal saying what you posted.")
-    return {"action": "signoff", "reason": reason,
-            "banner": f"{a2a.symbol(Mark.SIGNOFF)} Signing off on the bus before going idle"}
+    out: dict[str, Any] = {"action": "signoff", "reason": reason,
+                           "banner": f"{a2a.symbol(Mark.SIGNOFF)} Signing off on the bus before going idle"}
+    if card:
+        out["reason"] += f"\n\nAlso: {card}"
+        out["card"] = True
+    return out
 
 
 def named(post: Mapping[str, Any], username: str) -> bool:

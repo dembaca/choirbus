@@ -65,8 +65,8 @@ These rules apply once this skill is loaded. Agents coordinate in the
    coordinator first, with task and branch) and `coordinator("tasks")` (open
    tasks and asks). Read a thread only where your work may overlap.
 2. Announce yourself with `announce(project, task, model, capabilities,
-   branch, role)`; `task="pending"` if you don't know it yet, then reply in
-   the thread once you do.
+   branch, role)`; `task="pending"` if you don't know it yet. Always name
+   `capabilities` (`review, python, go`); an `ACK` to a `TASK` sets your task (RT-6.14).
 3. If your task overlaps with someone else's, ask in their thread **before** you
    start.
 

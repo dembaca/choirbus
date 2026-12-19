@@ -14,6 +14,8 @@ for again, so an own restart wakes nobody.
 from __future__ import annotations
 
 import re
+import time
+from collections import OrderedDict, deque
 from collections.abc import Collection, Mapping
 from typing import Any
 
@@ -25,7 +27,37 @@ OPEN_TASKS = frozenset({"", "pending", "none", "-", "–"})
 # The event's fields from the card, beside the post's author and `owner` (ADR-001's mark).
 FIELDS = ("agent", "model", "task", "joined_for")
 
-_seen: set[str] = set()  # authors whose new HELLO this server marked (RT-6.6 step 15)
+SEEN_MAX = 512  # authors remembered: the oldest falls out, so a long-running server stays bounded
+FOREIGN_WAKES = 5  # wakes per FOREIGN_WINDOW seconds for another owner's agents (ADR-001)
+FOREIGN_WINDOW = 60.0
+
+_seen: OrderedDict[str, None] = OrderedDict()  # authors whose new HELLO this server marked (LRU)
+_foreign_wakes: deque[float] = deque()  # when another owner's agents last woke the holder
+
+
+def _first(user_id: str) -> bool:
+    """RT-6.6 step 15: whether this server marks user_id's HELLO for the first time; remembers it
+    (the least recently seen of SEEN_MAX authors falls out)."""
+    known = user_id in _seen
+    _seen[user_id] = None
+    _seen.move_to_end(user_id)
+    while len(_seen) > SEEN_MAX:
+        _seen.popitem(last=False)
+    return not known
+
+
+def _within_budget(item: Mapping[str, Any]) -> bool:
+    """Another owner's agents may wake the holder FOREIGN_WAKES times a minute, an own owner's
+    without a limit: a flood of foreign HELLOs reaches the digest, marked, but wakes nobody."""
+    if not item.get("foreign"):
+        return True
+    now = time.monotonic()
+    while _foreign_wakes and now - _foreign_wakes[0] > FOREIGN_WINDOW:
+        _foreign_wakes.popleft()
+    if len(_foreign_wakes) >= FOREIGN_WAKES:
+        return False
+    _foreign_wakes.append(now)
+    return True
 
 
 def task_open(task: str) -> bool:
@@ -88,11 +120,11 @@ def mark(item: dict[str, Any], post: Any, uid: str) -> bool:
     author = str((item.get("post") or {}).get("author") or "")
     item["kind"] = KIND
     item.update({k: v for k, v in fields(card, author).items() if v})
-    first = post.user_id not in _seen
-    _seen.add(post.user_id)
-    return first and task_open(str(card.get("description") or ""))
+    wakes = _first(post.user_id) and task_open(str(card.get("description") or ""))
+    return wakes and _within_budget(item)
 
 
 def forget() -> None:
     """Tests: no author marked yet."""
     _seen.clear()
+    _foreign_wakes.clear()
