@@ -172,7 +172,7 @@ async def test_the_rotate_route_takes_a_valid_nonce_once(api, monkeypatch):  # n
     assert again.status_code == 403 and again.json()["rotated"] == rotate_nonce.refusal("missing")
 
 
-@pytest.mark.parametrize(("written", "sent", "why"), [
+@pytest.mark.parametrize("case", [
     (None, NONCE, "missing"),            # no file: the person typed nothing
     (NONCE, None, "wrong"),              # the call carries none
     (NONCE, "f" * 64, "wrong"),          # another nonce
@@ -180,9 +180,11 @@ async def test_the_rotate_route_takes_a_valid_nonce_once(api, monkeypatch):  # n
     ("", "", "missing"),                 # an empty file never matches an empty nonce
     ("not-hex", "not-hex", "missing"),   # only the hook's form counts
 ])
-async def test_the_rotate_route_refuses_without_the_persons_nonce(api, monkeypatch, written, sent, why):  # noqa: F811
+async def test_the_rotate_route_refuses_without_the_persons_nonce(api, monkeypatch, case):  # noqa: F811
     """RT-6.34 step 10: without the nonce the prompt hook wrote, nothing rotates: 403, `rotated`
-    says why without the nonce, and the file is gone whether or not it matched."""
+    says why without the nonce, and the file is gone whether or not it matched.
+    `case` is (written, sent, why)."""
+    written, sent, why = case
     h = await api()
     rotated: list[bool] = []
 
