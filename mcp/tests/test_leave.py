@@ -126,6 +126,25 @@ async def test_the_login_state_route_rejoins(monkeypatch: pytest.MonkeyPatch) ->
     assert status == 200 and called == [1]
 
 
+@pytest.mark.parametrize(("back", "on", "joining"), [(True, False, True), (False, False, False), (True, True, False)])
+async def test_the_join_line_says_joining_only_for_a_session_it_brought_back(
+        monkeypatch: pytest.MonkeyPatch, back: bool, on: bool, joining: bool) -> None:
+    """RT-6.59 step 4: the join that ended a leave marks its bus line `joining` (the bus starts in
+    the background), so the login command says `↻ Joining again`; not a session that had not left,
+    nor one already on."""
+    async def rejoin() -> bool:
+        return back
+
+    async def bus_info_dict() -> dict:
+        return {"on_bus": on, "reason": "waiting for the NATS login", "home": "shop", "nats_name": "n"}
+
+    monkeypatch.setattr(server, "rejoin", rejoin)
+    monkeypatch.setattr(server, "bus_info_dict", bus_info_dict)
+    monkeypatch.setattr(server, "login_info", lambda *a, **k: {"state": "token"})
+    _, answer = await hookapi.login_state(FakeBus(FakeRegistrar()), {}, {})
+    assert answer["bus"].get("joining", False) is joining
+
+
 async def test_a_join_during_a_leave_is_not_lost(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.59 steps 2 and 4: a join that comes while the leave still stops the bus waits for it
     and then starts the bus again: the mark is clear and a start runs, never neither."""
@@ -162,3 +181,22 @@ def test_the_status_says_left(monkeypatch: pytest.MonkeyPatch) -> None:
     lease.set_left(True)
     assert server._status_conn(chat) == ("off", "left")  # type: ignore[arg-type]
     assert "left with /choirbus:leave" in server._off_bus_reason(chat, RuntimeError("x"))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("client", "report", "name", "want"), [
+    ("claude-code", {"ctx": 12}, "n", "on"), ("claude-code", None, "n", "not_seen"),
+    ("claude-code", None, "", "no_name"), ("opencode", {"ctx": 12}, "n", None)])
+async def test_status_says_whether_claude_codes_status_line_reported(
+        monkeypatch: pytest.MonkeyPatch, client: str, report: dict | None, name: str, want: str | None) -> None:
+    """RT-6.58: `/choirbus:status` names the status line for Claude Code only: `on` once its script
+    reported the numbers (POST /v1/usage, ADR-008), else whether it could have yet."""
+    from choirbus import usage
+
+    async def bus_info_dict() -> dict:
+        return {"on_bus": True, "nats_name": name}
+
+    monkeypatch.setattr(server, "_client_kind", client)
+    monkeypatch.setattr(server, "bus_info_dict", bus_info_dict)
+    monkeypatch.setattr(usage, "_last", report)
+    _, answer = await hookapi.info(None, {"what": "status"}, {})
+    assert answer.get("status_line") == want

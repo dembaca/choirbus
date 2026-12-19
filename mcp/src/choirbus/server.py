@@ -815,11 +815,20 @@ CLAUDE_CODE = "claude-code"
 CLAUDE_SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_PROJECT_DIR")
 
 
+_client_kind = ""  # the name the client gave in the handshake (`claude-code` for Claude Code)
+
+
+def is_claude_code() -> bool:
+    """Whether the client named itself Claude Code: only it has a status line (RT-6.58)."""
+    return _client_kind == CLAUDE_CODE
+
+
 def _name_client(name: str) -> None:
     """The client named itself in the handshake. Not Claude Code: its Claude
     session variables are inherited, not its own, so they key nothing — no
     session file, no endpoint file, no bot to take over (RT-6.17 step 2)."""
-    global _client_named
+    global _client_named, _client_kind
+    _client_kind = name
     if name != CLAUDE_CODE:
         dropped = [v for v in CLAUDE_SESSION_VARS if os.environ.pop(v, None) is not None]
         if dropped:
