@@ -183,14 +183,16 @@ def test_the_status_says_left(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "left with /choirbus:leave" in server._off_bus_reason(chat, RuntimeError("x"))  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize(("client", "report", "name", "want"), [
+@pytest.mark.parametrize("case", [
     ("claude-code", {"ctx": 12}, "n", "on"), ("claude-code", None, "n", "not_seen"),
     ("claude-code", None, "", "no_name"), ("opencode", {"ctx": 12}, "n", None)])
 async def test_status_says_whether_claude_codes_status_line_reported(
-        monkeypatch: pytest.MonkeyPatch, client: str, report: dict | None, name: str, want: str | None) -> None:
+        monkeypatch: pytest.MonkeyPatch, case: tuple[str, dict | None, str, str | None]) -> None:
     """RT-6.58: `/choirbus:status` names the status line for Claude Code only: `on` once its script
     reported the numbers (POST /v1/usage, ADR-008), else whether it could have yet."""
     from choirbus import usage
+
+    client, report, name, want = case
 
     async def bus_info_dict() -> dict:
         return {"on_bus": True, "nats_name": name}
