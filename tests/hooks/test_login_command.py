@@ -191,6 +191,17 @@ def test_again_posts_and_prints_the_state_after_it(tmp_path):
     assert not any(v in p.stdout for v in EXTRA.values())
 
 
+def test_rotate_posts_and_prints_what_it_did_first(tmp_path):
+    """RT-6.34 step 10: `rotate` asks the server's rotate route and prints its line before the state."""
+    answer = {"rotated": "Host key rotated: restart every agent on it.", "state": "token",
+              "reason": "a token is held", **EXTRA}
+    p, seen = _with(tmp_path, {("POST", "/v1/login/rotate"): (200, answer)}, "rotate")
+    assert p.returncode == 0, p.stderr
+    assert seen == [("POST", "/v1/login/rotate")]
+    assert p.stdout.splitlines()[:2] == ["Host key rotated: restart every agent on it.", "Login state: token"]
+    assert not any(v in p.stdout for v in EXTRA.values())
+
+
 def test_again_without_a_login_says_so_and_fails(tmp_path):
     answer = {"error": "no NATS login in this session", "state": "none",
               "reason": "no NATS login runs in this session"}

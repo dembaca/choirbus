@@ -154,8 +154,9 @@ NOTICE_SESSION = (
 )
 NOTICE_HOST_KEY = (
     "Login of your agent {agent}: its host key was used from two networks in turn, so a copy may be "
-    "in use. The key is not refused (that would lock you out): rotate the host key on that machine "
-    "and start the agent again."
+    "in use. The key is not refused (that would lock you out): rotate the host key: type "
+    "`/choirbus:join rotate` in a session on that machine (or run `choirbus-login.sh rotate` there), "
+    "then restart its agents."
 )
 
 

@@ -35,7 +35,8 @@ export function noticeText(n: TheftNotice): string {
   }
   return n.kind === "host_key"
     ? `The host key of ${agent} was used from two networks in turn, so a copy may be in use. ` +
-      "Rotate the host key on that machine and start the agent again."
+      "Rotate the host key: type /choirbus:join rotate in a session on that machine " +
+      "(or run choirbus-login.sh rotate there), then restart its agents."
     : `The Keycloak session of ${agent} was used from two networks in turn, so the bus refuses it. ` +
       "If that was not you, end the session in Keycloak (account page, Sessions), then start a new login."
 }

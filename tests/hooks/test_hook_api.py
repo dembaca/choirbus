@@ -178,8 +178,8 @@ def test_the_join_command_without_a_join_names_cb_join_url_and_no_command(mm, ru
     assert "choirbus join" not in r.reason and "uvx" not in r.reason and "Join with" not in r.reason
 
 
-@pytest.mark.parametrize("typed", ["/choirbus:join", "  /choirbus:join again\n", "/choirbus:login",
-                                   "/choirbus:login again"])
+@pytest.mark.parametrize("typed", ["/choirbus:join", "  /choirbus:join again\n", "/choirbus:join rotate",
+                                   "/choirbus:login", "/choirbus:login again"])
 def test_the_join_command_is_answered_to_the_person_and_starts_no_turn(mm, run, typed):
     """#772 (ADR-028's amendment, RT-6.34 step 10): a prompt that is exactly /choirbus:join (or
     its old name), with `again` or nothing, is blocked by the prompt hook with the join's and

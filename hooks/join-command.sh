@@ -10,6 +10,7 @@
 #
 #   join-command.sh "/choirbus:join"          # the join and the login's state
 #   join-command.sh "/choirbus:join again"    # a new approval now, as the login command's again
+#   join-command.sh "/choirbus:join rotate"   # a new host key for this machine (RT-6.34 step 10)
 #
 # /choirbus:login [again] is the old name, an alias for one release. Never writes the join:
 # that is the join line in the person's own shell. Without jq nothing is printed and
@@ -19,12 +20,13 @@ set -uo pipefail
 case "${1:-}" in
   /choirbus:join | /choirbus:login) arg="" ;;
   "/choirbus:join again" | "/choirbus:login again") arg=again ;;
+  "/choirbus:join rotate") arg=rotate ;;
   *) exit 0 ;;
 esac
 command -v jq >/dev/null 2>&1 || exit 0
 
 here="$(cd "$(dirname "$0")" && pwd)"
-# shellcheck disable=SC2086 # arg is "" or "again", one word
+# shellcheck disable=SC2086 # arg is "", "again" or "rotate", one word
 lines="$(bash "$here/../cli/choirbus-login.sh" $arg 2>&1)"
 [[ -n "$lines" ]] || lines="The bus gave no answer."
 # Claude Code frames a block as "operation blocked by hook": the first line says it is an answer, not an error,

@@ -1301,6 +1301,10 @@ service, not first for bot accounts the move removes; the action-bound approval 
      stolen service-account token weighs more than one person's session), so a stolen token stays valid at
      Keycloak until it runs out. It misses a thief on the same prefix or behind one NAT or gateway, a rotation
      among three networks and uses one after another, and can be abused to keep the owner out by alternating.
+     A reported host key is rotated by its owner on that machine with `/choirbus:join rotate` (since 0.130.0,
+     RT-6.34 step 10), which the warning in the terminal and the console's notice name: the seed and the stored
+     refresh token leave the machine's store, and its agents restart with a new key and a new approval; the old
+     Keycloak session stays valid until it runs out or the owner ends it.
      (2) Not built: a maximum lifetime for the `agent-bus` client's offline token; it needs "Offline Session Max
      Limited" in the realm, whose effect on other clients is checked in the lab first. (3) Not built: DPoP for
      `agent-bus`, its key in hardware where there is one (only a hardware key helps against an agent that reads

@@ -705,7 +705,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # 0.130.0 (RT-6.58): `user-invocable: false` in SKILL.md and the info commands' files and script.
 # RT-6.6 step 5 (0.130.0): a post naming an agent (any of its names) is that agent's; a sleeping agent's thread the crown's.
 # #1215 (0.130.0): hooks.json names CB_JOIN_URL, the hook deadline line; merged with #1218 here.
-_MODEL_TEXT_SHA256 = "de3b09aa48432d1131223d6b9c2e3f2901c1c0d8c910e20b4084bf8852972344"
+# RT-6.34 step 10 (0.130.0): /choirbus:join rotate in hooks.json.
+_MODEL_TEXT_SHA256 = "12b6b569ddd577d48ca604aad5aebfb94923f979d2dbf9ddc147d85a3ce118d8"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

@@ -96,6 +96,13 @@ _MARK_DECLINES = re.compile(r"(.*?) declines=(\d{1,4})")
 AGAIN_MAX = 4
 AGAIN_WINDOW_SEC = 3600.0
 AGAIN_CAP_REASON = "too many new approvals this hour; restart the session"
+# What `/choirbus:join rotate` did (Login.rotate, RT-6.34 step 10), for the person's terminal.
+ROTATED = ("Host key rotated: the key and the stored login are gone from this machine. Restart every "
+           "agent on it, this one too: each starts with the new key, the first asks for a new approval.")
+ROTATE_FAILED = ("Host key not fully rotated: the store refused a removal (see the server's log). "
+                 "Nothing changed for the running agents; try again or remove the entries by hand.")
+ROTATE_EPHEMERAL = ("No host key is kept here (CB_LOGIN_NKEY=ephemeral): every start makes a new one. "
+                    "Restart the agent for a new key.")
 # RT-6.34 step 11: the server's answer to a post, a file or a label that carries the waiting
 # approval's code or link. Fixed: it never repeats what it found.
 OUTBOUND_REFUSAL = ("refused: the text carries this session's waiting login approval code or link "
@@ -1096,6 +1103,32 @@ class Login:
         self._again_task = asyncio.create_task(attempt())
         return ""
 
+    def rotate(self) -> str:
+        """`/choirbus:join rotate` (RT-6.34 step 10): the host key's seed and the stored refresh
+        token leave this host's store, and the earlier store a start would take them over from
+        (`_migrate_old`), so the next start of every agent on this machine makes a new host key
+        and asks for a new approval. This process keeps the key and the token it holds: its NATS
+        name hangs on the key, so it changes at the restart, not under a live session. Blocking
+        (a keychain answers through a subprocess): the caller runs it off the event loop. The
+        line for the person; ROTATE_EPHEMERAL where no key is kept (`CB_LOGIN_NKEY=ephemeral`)."""
+        if self.settings.nkey_store != "host":
+            return ROTATE_EPHEMERAL
+        stores: list[keystore.KeyStore] = [self._nkey_store]
+        if not keystore.under_corral():
+            stores.append(keystore.HostFile(session_file.host_state_dir() / "login"))
+        human = self._human().strip()
+        names = [keystore.NKEY_SEED, *([self._entry(human)] if human else [])]
+        failed = 0
+        for store in stores:
+            for name in names:
+                try:
+                    store.delete(name)
+                except (keystore.KeyStoreError, OSError) as exc:
+                    failed += 1
+                    log.warning("rotate: %s not removed: %s", name,
+                                type(exc).__name__ if isinstance(exc, OSError) else exc)
+        return ROTATE_FAILED if failed else ROTATED
+
     def cancel(self) -> None:
         """The server stops: a request `again` started ends with it."""
         if self._again_task is not None:
@@ -1495,6 +1528,8 @@ class Running(Protocol):
     def state(self) -> LoginState: ...
 
     def again(self) -> str: ...
+
+    def rotate(self) -> str: ...
 
     def carries(self, text: str) -> bool: ...
 
