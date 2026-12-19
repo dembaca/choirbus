@@ -18,7 +18,9 @@ set -uo pipefail
 CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")/../cli" && pwd)/choirbus-lib.sh"
 cb_read_hook_input            # drains the payload: its session id, and whether the bus woke the turn
 [[ -z "$CB_ENV_ERR" ]] || exit 0   # names that differ or an old one alone (#169): logged, the hook stays out
-# /choirbus:join (#772): a prompt that is exactly the command is answered here, to the person
+# The hook has 5 s (hooks.json); every call to the server fits in 4.
+cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 4 ))"
+# /choirbus:join (#772), and /choirbus:me, :status and :roster (RT-6.58): a prompt that is exactly the command is answered here, to the person
 # alone, and blocked: no turn starts, so the status stays as it is.
 typed="$(jq -r '.prompt // "" | gsub("^[[:space:]]+|[[:space:]]+$"; "")' <<<"$CB_HOOK_INPUT" 2>/dev/null)" || typed=""
 case "$typed" in
@@ -29,9 +31,14 @@ case "$typed" in
       exit 0
     fi
     ;;
+  /choirbus:me | /choirbus:status | /choirbus:roster)  # RT-6.58: as the join, to the person alone
+    out="$(bash "$(dirname "$0")/info-command.sh" "$typed")"
+    if [[ -n "$out" ]]; then
+      printf '%s\n' "$out"
+      exit 0
+    fi
+    ;;
 esac
-# The hook has 5 s (hooks.json); every call to the server fits in 4.
-cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 4 ))"
 cb_state_key >/dev/null 2>&1 || cb_bus_me || exit 0   # the session's key keys the turn and listen state
 
 # The turn begins: tell the server first, before anything else may use up the
