@@ -48,7 +48,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
 from mcp_types import INVALID_REQUEST
 
-from . import a2a, files, life, permission, session_file, slim, stats, tasks
+from . import a2a, files, joined, life, permission, session_file, slim, stats, tasks
 from . import config
 
 log = logging.getLogger(__name__)
@@ -408,7 +408,8 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
     for key in ("trusted_human", "ask", "emoji", "answer", "to", "intent", "departed",
                 "not_here", "owner", "root_from_trusted_human", "advice", "mandated",
                 "mandated_by", "followed", "followed_by", "choice", "chosen", "via", "to_me", "from", "why",  # to_me, from, why: crown_moved
-                "unsigned_hint"):  # RT-6.52 (#1153): where a signed answer comes from
+                "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
+                *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):
             meta[key] = str(item[key])
     for key in _FLAGS:

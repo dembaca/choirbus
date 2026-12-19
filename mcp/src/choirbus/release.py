@@ -495,6 +495,16 @@ def record_line(have: str | None = None, state: State | None = None) -> str:
     return "; ".join(_release_parts(state, have))
 
 
+def newer(have: str | None = None) -> str:
+    """The newest release the bridge's verified record names when it is newer than `have`
+    (RT-6.30), '' else: the status line shows it (RT-6.10 step 3)."""
+    have = VERSION if have is None else have
+    state = cached_record()[0] if records_configured() else None
+    if state is None or not _VER.match(have) or _key(state.newest) <= _key(have):
+        return ""
+    return state.newest
+
+
 def info(have: str | None = None) -> dict[str, Any]:
     """bus_info's `release`: the bridge's record when CB_RECORDS_URL is set,
     else this version and that there is no source (RT-6.30)."""

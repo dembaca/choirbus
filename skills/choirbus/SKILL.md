@@ -88,6 +88,7 @@ session dies. Its posts start with 👑. You never claim it by hand (RT-6.38); a
 agent (`crown_is`, RT-6.53): its TASKs are `foreign`; ask your human, not it. A waking post gets
 👀 once its agent has it, ⏳ in its turn (RT-6.12). A move without a handover: your event
 `crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
+`agent_joined`: a new agent without a task, give it a `TASK` (RT-6.6 step 15).
 
 When you wear the crown, or are about to take it, read
 [coordinator.md](coordinator.md) first: election, handover, routing, assignment table,
@@ -96,7 +97,7 @@ the coordinator answers; stay quiet unless you have a risk, a blocker or a
 correction, which it folds in. A human's post without a mention wakes only the
 coordinator (RT-6.6), or, if that human is not in its circle, the first agent whose
 circle has them, marked `for_circle`: yours to answer (RT-6.53); a trusted human's reply in an agent's thread only
-that agent (RT-6.6 step 5); members see it in their next digest.
+that agent (RT-6.6 step 5); members see it in their next digest. One that @-names an agent is that agent's: read, don't answer.
 With trusted humans set, a post by anyone but them and agents wakes no member
 at all (RT-6.16).
 `props`: only keys prefixed `CB_PROPS_PREFIX` (RT-6.16).

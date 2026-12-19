@@ -46,7 +46,8 @@
 # directory after an hour.
 #
 # What no session owns and nobody else removes (#1194): the status line's usage throttle
-# (usage-sent-<name>.json and the *.json.<pid> a cut write leaves) after 7 days; the lock
+# (usage-sent-<name>.json and the *.json.<pid> a cut write leaves) and the MCP server's status
+# file for it (status-sid-<key>.json, RT-6.10 step 3) after 7 days; the lock
 # start stage's lock file (start-stage-<key>.json.lock) after 1 day, while no process holds it
 # (the hooks' nonce-<id> and tie-<hash>.lock files are left: see section 5); env-names.log, kept to about 1 MiB (the newer half stays);
 # and the folder ~/.local/state/mm-agent-bus of releases before 0.113.0, which nothing reads
@@ -200,6 +201,7 @@ if [[ "$REPORT" -eq 1 ]]; then
       nonce-*) echo nonce ;;
       tie-*.lock) echo tie-lock ;;
       usage-sent-*) echo usage-sent ;;
+      status-*.json) echo status ;;
       start-stage-*) echo start-stage ;;
       env-names.log) echo env-log ;;
       copied-*.env|key-*.lock) echo name-marker ;;
@@ -488,6 +490,7 @@ sweep_old() {
 shopt -s nullglob
 sweep_old "usage throttle file(s) of the status line older than 7 days" 10080 \
   "$STATE_DIR"/usage-sent-*.json "$STATE_DIR"/usage-sent-*.json.[0-9]*
+sweep_old "status line file(s) of the MCP server older than 7 days" 10080 "$STATE_DIR"/status-*.json
 sweep_old "start-stage lock(s) nobody holds, older than a day" 1440 SELF "$STATE_DIR"/start-stage-*.lock
 # nonce-<id>.env/.lock and tie-<hash>.lock stay: a server opens the free lock file, then locks
 # it, so a file removed in between is locked as a deleted one (session_file._hold_tie,

@@ -405,7 +405,7 @@ async def test_posts_say_what_the_listener_needs(api):
     assert [(p["names_agent"], p["absent"]) for p in got][3:] == [(False, False), (True, True)]
     assert got[2] == {"id": "p3", "user_id": OTHER, "root_id": "r", "create_at": 1000, "type": "",
                       "message": "main is red", "to": "all", "intent": "", "fyi": False, "quiet": False, "gated": True,
-                      "names_agent": False, "agent_thread": False, "absent": False,
+                      "names_agent": False, "joined_open": False, "agent_thread": False, "absent": False,
                       "my_thread": False, "my_root": False}
     assert got[3]["type"] == "system_join_channel" and "props" not in got[0]
     await h.get("/v1/posts?since=1234")

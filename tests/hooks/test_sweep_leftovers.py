@@ -35,6 +35,16 @@ def test_usage_throttle_files_go_after_a_week(run):
     assert not old.exists() and not cut.exists() and new.exists()
 
 
+def test_status_line_files_of_the_server_go_after_a_week(run):
+    """RT-6.10 step 3: a live server rewrites its status file every 30 s; a week-old one is left."""
+    d = run.state_dir
+    old = aged(d / f"status-sid-{HEX}.json", 8)
+    new = aged(d / "status-sid-0f1e2d3c4b5a6978.json", 0)
+    r = run(SWEEP, "--apply")
+    assert "removed 1 status line file(s)" in r.stderr
+    assert not old.exists() and new.exists()
+
+
 def test_start_stage_locks_go_after_a_day_but_tie_and_nonce_files_stay(run):
     """tie-/nonce- lock files are opened, then locked, by a server: a removed one would be
     locked as a deleted file, and their age says nothing (the lock does not touch the mtime)."""

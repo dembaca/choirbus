@@ -576,6 +576,9 @@ name with `MM_` for `CB_`):
   `CB_CREDS_FROM_FD`, `CB_CROWN`, `CB_CROWN_UNTIL`, `CB_HOLD_FILE`,
   `CB_HOOK_INPUT`, `CB_INBOX`, `CB_LISTENING`,
   `CB_SIGNOFF`, `CB_UPDATE`;
+- new with the status line's bus (RT-6.10 step 3), symbols of `cli/choirbus-symbols.sh`:
+  `CB_AGENTS`, `CB_ARROW`, `CB_ASK_HAND`, `CB_DOT_CONNECTING`, `CB_DOT_OFF`, `CB_DOT_ON`,
+  `CB_LAST_POST`, `CB_MAIL`;
 - kept: `BUS_KEY` (a shell local in the session-start hook, the bus's key passed
   from fd; it reaches the server as `CB_BUS_KEY`);
 - new with the rename, the reading rule's own state in `cli/choirbus-lib.sh`:
