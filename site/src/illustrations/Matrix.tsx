@@ -8,15 +8,15 @@ import './matrix.css'
 // gold's tile framing (pinned bottom bleed on the tile's ground).
 //
 // Marks are kit parts only: a done Check for yes, the empty Check ring for
-// partly (with its note number), a short Bar for no.
+// partly (with its note number, or none where the table says why in the cell), a short Bar for no.
 //
 // One caused motion: as the stage comes into view, the recommended column's
 // tint and its Badge settle in. Poster (reduced motion): the full table with
 // the tint.
 //
-// Wide 1010 x 408: card 24px in from each side and the top, off the bottom by
-// its padding; nine harness columns, five feature rows. Compact 358 x 600:
-// transposed, harnesses as rows and the five features as numbered columns,
+// Wide 1010 x 450: card 24px in from each side and the top, off the bottom by
+// its padding; nine harness columns, six feature rows. Compact 358 x 624:
+// transposed, harnesses as rows and the six features as numbered columns,
 // named in a key under the grid.
 
 type S = { lit: boolean }
@@ -29,7 +29,7 @@ async function script(a: Act<S>) {
   await a.wait(1500)
 }
 
-type Mark = 'y' | 'n' | 's' | number // a number: partly, see that note; s: planned, no claim
+type Mark = 'y' | 'n' | 's' | 'p' | number // a number: partly, see that note; p: partly, no note; s: planned, no claim
 const HARNESS: { name: string; sub: string; soon?: boolean }[] = [
   { name: 'Claude Code', sub: 'with corral' },
   { name: 'Claude Code', sub: 'without' },
@@ -45,8 +45,9 @@ const ROWS: { label: string; note?: number; marks: Mark[] }[] = [
   { label: 'Messages pushed in', marks: [1, 1, 'n', 2, 2, 2, 2, 'n', 'n'] },
   { label: 'Turn hooks', marks: ['y', 'y', 'n', 'y', 'y', 'y', 'y', 'n', 'n'] },
   { label: 'Permission prompts by DM', marks: [1, 1, 'n', 'n', 'n', 'n', 'n', 'n', 'n'] },
-  { label: 'Login without a bot', marks: ['y', 'y', 4, 'y', 'y', 'y', 'y', 4, 'y'] },
+  { label: 'Login', marks: ['y', 'y', 4, 'y', 'y', 'y', 'y', 4, 'y'] },
   { label: 'Login command', marks: ['y', 'y', 'n', 6, 6, 'y', 'y', 'n', 'n'] },
+  { label: 'Background work in presence', marks: ['y', 'y', 'n', 'p', 'p', 'n', 'n', 'n', 'n'] },
 ]
 
 function MarkCell({ m }: { m: Mark }) {
@@ -56,7 +57,7 @@ function MarkCell({ m }: { m: Mark }) {
   return (
     <span className="mx-partly">
       <Check on={false} size={16} />
-      <sup className="mx-note">{m}</sup>
+      {m !== 'p' && <sup className="mx-note">{m}</sup>}
     </span>
   )
 }
@@ -165,7 +166,7 @@ function Scene({ s, layout }: { s: S; layout: Layout }) {
 
 export default function Matrix({ theme }: { theme: Theme }) {
   return (
-    <Stage<S> width={1010} height={408} compact={{ below: 760, width: 358, height: 600 }} initial={initial} poster={poster} script={script} play="once" theme={theme} className="mx">
+    <Stage<S> width={1010} height={450} compact={{ below: 760, width: 358, height: 624 }} initial={initial} poster={poster} script={script} play="once" theme={theme} className="mx">
       {(s, _rect, layout) => <Scene s={s} layout={layout} />}
     </Stage>
   )
