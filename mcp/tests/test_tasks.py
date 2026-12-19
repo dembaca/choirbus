@@ -702,7 +702,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1190 (0.130.0, RT-6.55): the console's key page is called "Your signing keys" in the instructions,
 # follow.py's reason and trust.py's warning.
 # 0.130.0 (RT-6.58): `user-invocable: false` in SKILL.md and the info commands' files and script.
-_MODEL_TEXT_SHA256 = "70934ea8889ac3101ab1bf4ef428f8a2cb96dae5d74b36082d12e5f270c10538"
+# #1215 (0.130.0, RT-6.58): the hooks.json description names CB_JOIN_URL instead of the join file.
+_MODEL_TEXT_SHA256 = "7ace344cff63df357dcd44b74aa8810141ac027e4c6524f4f6249e8b7637cc58"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
