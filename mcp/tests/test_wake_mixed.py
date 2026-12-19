@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from choirbus import channel, gate, lease, tasks
+from choirbus.mmjson import post_of
 
 # A NATS name (25 characters of base32) and a bridge bot of a readable name.
 NATS = "nriwimhwj7eylemrvrwv7xwyh"
@@ -32,6 +33,29 @@ def test_a_bridge_bot_alias_or_nats_name_is_a_mention():
     assert tasks.mentions("mail a@cb-xkop.example") == []
 
 
+def test_a_bot_prefix_without_separator_is_no_catch_all():
+    """RT-6.6 step 5: with the bridge's prefix `cb` (it needs no separator), `@cbauer` is a
+    person: the post stays the crown's, nobody would answer it otherwise."""
+    tasks.note_agents((), ["cb"])
+    assert tasks.mentions("hey @cbauer, @cb-xkop") == ["cb-xkop"]
+
+
+def _task_post(pid, uid, message, root=""):
+    return post_of({"id": pid, "user_id": uid, "message": message, "root_id": root,
+                    "create_at": 1_000, "type": "", "delete_at": 0})
+
+
+@pytest.mark.parametrize("named", ["cb-nriw", "nriw-readable"])
+def test_a_task_to_a_bot_or_readable_name_is_taken_by_that_agents_ack(named):
+    """RT-6.14 step 3, RT-6.6 step 5: the ACK carries the NATS name; a TASK naming the agent by
+    its bridge bot or readable name is still its to take, and only its."""
+    tasks.note_agents({NATS: NATS, "cb-nriw": NATS, "nriw-readable": NATS, PEER: PEER}, ["cb-"])
+    posts = [_task_post("t", PEER, f"TASK · fix it @{named}"),
+             _task_post("1", ME, "ACK", root="t"), _task_post("2", NATS, "ACK", root="t")]
+    [row] = tasks.build(posts, {}, now_ms=2_000)
+    assert (row["agent"], row["status"]) == (NATS, "active")
+
+
 def test_the_crown_is_not_woken_for_a_post_naming_a_bridge_bot():
     """RT-6.6 step 5: a person's plain post that @-names an agent by its bridge bot is that
     agent's; the crown gets it in the digest, no for_crown."""
@@ -43,10 +67,10 @@ def test_the_crown_is_not_woken_for_a_post_naming_a_bridge_bot():
     assert channel.wake_reason(plain, coordinator=True, in_my_thread=False) == channel.CROWN
 
 
-def _row(name, *, status="working", silent=0, home="home", guest=False, names=()):
+def _row(name, *, guest=False, names=(), **kw):
     return {"id": name, "username": f"cb-{name[:4]}", "names": [name, f"cb-{name[:4]}", *names],
-            "reachable": True, "status": status, "silent": silent, "home": home if not guest else "",
-            "guest": guest, "crown": False, "nats": True}
+            "reachable": True, "status": "working", "silent": 0, "home": "" if guest else "home",
+            "guest": guest, "crown": False, "nats": True, **kw}
 
 
 ROWS = [_row(ME), _row(PEER), _row(SLEEPER, status="idle"), _row("q" * 25, silent=1700000000),

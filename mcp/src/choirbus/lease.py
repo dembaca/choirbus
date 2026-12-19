@@ -1460,7 +1460,8 @@ def _note_agent_names(rows: Sequence[Mapping[str, Any]]) -> None:
     bot of it, its readable name) and the bridge's bot prefix, for tasks.mentions: a person's
     `@<bridge bot>` names that agent, not the 👑's to route. Never fails."""
     try:
-        names = {str(n) for r in rows for n in (r.get("id"), r.get("username"), *(r.get("names") or ())) if n}
+        names = {str(n): str(r["id"]) for r in rows if r.get("id")
+                 for n in (r["id"], r.get("username"), *(r.get("names") or ())) if n}
         prefix_of = getattr(_nats_source, "bot_prefix_of", None)
         prefix = prefix_of(_nats_home) if callable(prefix_of) else ""
         tasks.note_agents(names, [prefix] if isinstance(prefix, str) and prefix else [])
