@@ -359,3 +359,113 @@ def test_a_start_report_keeps_its_line_and_the_restart_hint(tmp_path):
     assert "fix that, then /mcp, choose the choirbus server, reconnect." in p.stdout
 
 
+
+
+INFO = ROOT / "cli" / "choirbus-info.sh"
+BUS_INFO = {
+    "nats_name": "nats-ann-shop-ab12", "alias": "ann-shop-ab12", "version": "0.130.0", "on_bus": True,
+    "home": "shop", "guests": ["ops"], "lobby": "lobby", "crown": "~shop",
+    "trusted_humans": {"humans": [{"id": "hu:x", "username": "ann"}], "source": "attested"},
+    "login": {"state": "token", "reason": "logged in", "link": "https://kc.example/device", "code": "BCDF-GHJK"},
+    "settings": {"source": "console", "console": "https://console.example", "differs": [], "fingerprint_source": "given"},
+    "ask_mode": {"mode": "coordinator", "signed": True},
+    "trust": {"pinned": True, "pins": [{"name": "ann"}]},
+    "warning": "a \x1b[31mred\x1b[0m warning",
+}
+ROSTER = [{"agent": "nats-ann-shop-ab12", "status": "idle", "model": "opus", "task": "ship it", "owner": "ann",
+           "skills": ["go", "review"], "coordinator": "👑"},
+          {"agent": "nats-bob-x", "status": "working", "model": "sonnet", "task": "tests"}]
+
+
+def _info(tmp_path, what, body, status=200):
+    seen: list = []
+    srv = _serve({("GET", f"/v1/info?what={what}"): (status, body)}, seen)
+    try:
+        return _run_script(INFO, tmp_path, f"http://127.0.0.1:{srv.server_port}", what), seen
+    finally:
+        srv.shutdown()
+
+
+def _run_script(script, tmp_path, endpoint, *args):
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+           "CB_BUS_ENDPOINT": endpoint, "CB_BUS_KEY": "k" * 32}
+    return subprocess.run(["bash", str(script), *args], env=env, capture_output=True, text=True, timeout=30)
+
+
+def test_me_prints_the_named_fields_and_never_the_login_link_or_code(tmp_path):
+    """RT-6.58: /choirbus:me shows name, alias, home, crown, owner, trusted humans, capabilities,
+    model and version; the login's link and code never (that is /choirbus:join's)."""
+    p, seen = _info(tmp_path, "me", {"what": "me", "info": BUS_INFO, "roster": ROSTER})
+    assert p.returncode == 0, p.stderr
+    out = p.stdout
+    assert "Name: nats-ann-shop-ab12 (ann-shop-ab12)" in out
+    assert "Home: shop; guests: ops; lobby: lobby" in out and "Crown: yes" in out
+    assert "Owner: ann" in out and "Trusted humans: ann" in out
+    assert "Capabilities: go, review" in out and "Model: opus" in out and "Version: 0.130.0" in out
+    assert "BCDF-GHJK" not in out and "https://kc.example/device" not in out
+    assert seen == [("GET", "/v1/info?what=me")]
+
+
+def test_status_names_connection_console_login_ask_mode_pin_and_warning_without_control_characters(tmp_path):
+    p, _ = _info(tmp_path, "status", {"what": "status", "info": BUS_INFO})
+    assert p.returncode == 0, p.stderr
+    out = p.stdout
+    assert "Connection: on the bus" in out and "Console: https://console.example" in out
+    assert "Fingerprint: matches (given)" in out and "Login: token (logged in)" in out
+    assert "Ask mode: coordinator (signed)" in out and "Pin and keys: pinned (ann)" in out
+    assert "Warning: a [31mred[0m warning" in out and "\x1b" not in out
+    assert "BCDF-GHJK" not in out
+
+
+def test_roster_is_one_row_per_agent_with_the_crown(tmp_path):
+    p, _ = _info(tmp_path, "roster", {"what": "roster", "roster": ROSTER})
+    assert p.returncode == 0, p.stderr
+    rows = p.stdout.splitlines()
+    assert rows[0].startswith("👑  nats-ann-shop-ab12  [idle]  opus  ship it") and "{go, review}" in rows[0]
+    assert rows[1].startswith("  ") and "nats-bob-x  [working]  sonnet  tests" in rows[1]
+
+
+def test_a_roster_that_could_not_be_read_says_so(tmp_path):
+    p, _ = _info(tmp_path, "roster", {"what": "roster", "roster_error": "RuntimeError: no bus"})
+    assert p.returncode == 0 and "Roster not read: RuntimeError: no bus" in p.stdout
+
+
+def test_info_without_a_server_exits_3_with_the_cause(tmp_path):
+    p = _run_script(INFO, tmp_path, "http://127.0.0.1:1", "status")
+    assert p.returncode == 3 and p.stdout.splitlines()[0].startswith("No MCP server of this session answers")
+    assert any(line.startswith("Cause: ") for line in p.stdout.splitlines())
+
+
+def test_info_takes_only_the_three_words(tmp_path):
+    p = _run_script(INFO, tmp_path, "http://127.0.0.1:1", "login")
+    assert p.returncode == 2 and "usage" in p.stderr
+
+
+def test_the_info_commands_run_nothing_and_the_skill_leaves_the_menu():
+    """RT-6.58: me, status and roster are answered by the prompt hook and run nothing, like the join;
+    the skill is no menu entry (the commands are)."""
+    for name in ("me", "status", "roster"):
+        text = (ROOT / "commands" / f"{name}.md").read_text()
+        head, _, body = text.removeprefix("---\n").partition("\n---\n")
+        assert "disable-model-invocation: true" in head and "allowed-tools" not in head
+        assert "!`" not in text and "Run nothing" in body and "RT-6.58" in body
+    skill = (ROOT / "skills" / "choirbus" / "SKILL.md").read_text().split("\n---\n", 1)[0]
+    assert "user-invocable: false" in skill
+
+
+def test_the_join_starts_with_whether_the_session_is_on_the_bus_and_drops_the_reason_when_all_is_well(tmp_path):
+    """RT-6.34 step 10 (dembaca's test of 0.130.0): the first line says `✓ On the bus: ~home as name` or `✗ Not
+    on the bus: <cause>`, read from the server (`bus`); with a token held on the bus the `Reason:` line
+    falls away, since the login's reason says what the token is, not whether the session is connected."""
+    token = {"state": "token", "reason": "the NATS login holds a token (whether the session is on the bus is bus_info's on_bus)"}
+    on = {**token, "bus": {"on_bus": True, "home": "shop", "name": "nats-ann-shop-ab12"}}
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, on)})
+    assert p.stdout.splitlines() == ["✓ On the bus: ~shop as nats-ann-shop-ab12", "Login state: token"]
+    off = {**token, "bus": {"on_bus": False, "reason": "the NATS bus is not up yet"}}
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, off)})
+    assert p.stdout.splitlines()[0] == "✗ Not on the bus: the NATS bus is not up yet"
+    assert any(line.startswith("Reason: the NATS login holds a token") for line in p.stdout.splitlines())
+    waiting = {**WAITING, "bus": {"on_bus": False, "reason": "waiting for the login"}}
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, waiting)})
+    lines = p.stdout.splitlines()
+    assert lines[0].startswith("✗ Not on the bus") and "Link: https://kc.example/realms/bus/device" in lines and "Code: BCDF-GHJK" in lines

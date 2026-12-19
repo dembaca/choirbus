@@ -979,6 +979,15 @@ async def _(a: Audit) -> None:
     assert r.status_code == 200 and "state" in r.json()
 
 
+@row("hook_info")
+async def _(a: Audit) -> None:
+    """The three info commands' answers (RT-6.58): bus_info's dict and the roster, no chat client of
+    the route's own; a roster that cannot be read is `roster_error`."""
+    r = await a.call("GET", "/v1/info", query={"what": "me"})
+    assert r.status_code == 200 and "info" in r.json()
+    assert (await a.call("GET", "/v1/info", query={"what": "x"})).status_code == 400
+
+
 @row("hook_login_again")
 async def _(a: Audit) -> None:
     """A new approval on demand (RT-6.34 step 10): the login's own business, no Mattermost call
@@ -1052,6 +1061,14 @@ async def _(a: Audit) -> None:
 async def _(a: Audit) -> None:
     out = await asyncio.to_thread(a.shell, "choirbus-status.sh", ["idle", "audit"])
     assert out.returncode == 0, out.stderr
+
+
+@row("shell_info")
+async def _(a: Audit) -> None:
+    """The info commands' script (RT-6.58) asks only the hook API."""
+    out = await asyncio.to_thread(a.shell, "choirbus-info.sh", ["status"])
+    assert out.returncode == 0, out.stderr
+    assert b"Connection: " in out.stdout
 
 
 @row("shell_login")

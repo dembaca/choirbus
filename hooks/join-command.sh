@@ -27,5 +27,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC2086 # arg is "" or "again", one word
 lines="$(bash "$here/../cli/choirbus-login.sh" $arg 2>&1)"
 [[ -n "$lines" ]] || lines="The bus gave no answer."
-jq -nc --arg r "Choirbus join (shown to you only, not to the agent):"$'\n'"$lines" \
-  '{decision: "block", reason: $r, suppressOutput: true}'
+# Claude Code frames a block as "operation blocked by hook": the first line says it is an answer, not an error,
+# and `suppressOriginalPrompt` leaves the typed command out of the frame.
+jq -nc --arg r "Choirbus join: the answer below is not an error, only shown to you, never to the agent."$'\n'"$lines" \
+  '{decision: "block", reason: $r, hookSpecificOutput: {hookEventName: "UserPromptSubmit", suppressOriginalPrompt: true}}'
