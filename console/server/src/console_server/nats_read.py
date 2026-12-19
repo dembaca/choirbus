@@ -412,13 +412,18 @@ class View:
         keys = self.fleet.open_notice_keys(anchor)
         if not keys:
             return "none", 0
-        if self._seen_all_busy or (self._seen_all is not None and not self._seen_all.done()):
+        if self._seen_all_running():
             return "sent", len(keys)
         self._seen_all_busy = True   # taken before the first await: a second tab's call sends nothing
         try:
             return await self._confirm_all(anchor, keys, wait)
         finally:
             self._seen_all_busy = False
+
+    def _seen_all_running(self) -> bool:
+        """A "Seen all" request is in its burst or wait, or its paced task still runs."""
+        task = self._seen_all
+        return self._seen_all_busy or (task is not None and not task.done())
 
     async def _confirm_all(self, anchor: str | None, keys: list[str], wait: float) -> tuple[str, int]:
         """The burst of "Seen all", then the paced task or the wait (confirm_all_notices)."""
