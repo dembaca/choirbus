@@ -80,6 +80,8 @@ var renamed = map[string][]string{
 	"CB_AUTH_CALLOUT_RATE":     nil,
 	"CB_AUTH_CALLOUT_BURST":    nil,
 	"CB_AUTH_CALLOUT_GATEWAYS": nil,
+	// New with the same-network groups (ADR-033 point 7, amended 2026-12-19): no old spelling.
+	"CB_AUTH_CALLOUT_SAME_NETWORKS": nil,
 	// New with the ask cards (#667): no old spelling.
 	"CB_AUTH_ASKCARDS_PREFIX": nil,
 	// New with a person's own passkeys (ADR-024 amendment, RT-6.55): no old spelling.

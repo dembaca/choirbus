@@ -65,6 +65,23 @@ func TestTheCalloutLimitsSettings(t *testing.T) {
 	}
 }
 
+// CB_AUTH_CALLOUT_SAME_NETWORKS (ADR-033 point 7, amended 2026-12-19; RT-6.34): none by
+// default, groups read in order, a gateway inside a group allowed.
+func TestTheSameNetworksSetting(t *testing.T) {
+	s, _, err := LoadSettings(env(nil))
+	if err != nil || s.Callout.SameNetworks != nil {
+		t.Fatalf("default: %v, %v", s.Callout.SameNetworks, err)
+	}
+	s, _, err = LoadSettings(env(map[string]string{"CB_AUTH_CALLOUT_GATEWAYS": "10.7.1.0/24",
+		"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.7.0.0/16, 62.226.242.135; 2001:db8::/48"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := s.Callout.SameNetworks; len(g) != 2 || len(g[0]) != 2 || len(g[1]) != 1 {
+		t.Fatalf("groups %v", g)
+	}
+}
+
 // The realm's read right (ADR-023 point 5): both names, one or none.
 func TestRealmSettings(t *testing.T) {
 	s, _, err := LoadSettings(env(nil))
@@ -221,6 +238,10 @@ func TestSettings(t *testing.T) {
 		"callout burst, no number":    {"CB_AUTH_CALLOUT_BURST": "many"},
 		"callout gateway by name":     {"CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.1,gateway.example.org"},
 		"callout gateway with a port": {"CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.1:443"},
+		"same networks by name":       {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.7.0.0/16,lab.example.org"},
+		"same networks too wide":      {"CB_AUTH_CALLOUT_SAME_NETWORKS": "0.0.0.0/0"},
+		"same networks overlap":       {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.7.0.0/16;10.7.1.0/24"},
+		"same networks, gateway part": {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.0.0.0/25", "CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.0/24"},
 	} {
 		if _, _, err := LoadSettings(env(over)); !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: %v", name, err)

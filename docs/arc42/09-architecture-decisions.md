@@ -41,7 +41,7 @@ code does today and point here where a decision will change them.
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended twice the same day; built 0.123.0: one holder per home among the home owner's agents and the wake of a person's plain post (RT-6.53), the signed follow record and its console page (RT-6.54); the crown's view of all circles not built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); the addition of 2026-12-18 (the console's login rule by the member group, no realm role) built 0.130.0 (#1191); point 5 (no Mattermost setting served to hosts) not met | #828 |
-| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open | — |
+| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open; amended 2026-12-17 (NATS behind an HTTPS gateway, 0.129.0) and 2026-12-19 (same-network groups for the watch against a stolen token, for 0.131.0) | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
 | ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 | #927 |
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
@@ -6717,7 +6717,8 @@ the place to offboard).
 **Status:** Accepted 2026-12-13 (scope: the owner, thread of bus post n1:ai-agent-bus-dev:17290;
 publishing: the owner, ask n1:ai-agent-bus-dev:17383); the chart built since 0.120.0, images and the OCI
 chart from the signed tag since 0.124.0 (#811); open: the emergency brake's file (point 7), the kind
-smoke test in CI (point 11), the roll-out (point 12).
+smoke test in CI (point 11), the roll-out (point 12). Amended 2026-12-17 and 2026-12-19 (the blocks at
+the end).
 
 How to install with it is [the operator guide's chapter 13](../operator-guide.md#install-with-the-chart).
 
@@ -6923,6 +6924,43 @@ point 7's NATS item; everything else of the decision stands.
     CONNECT included; the network policy lets only `nats.websocket.from` (the gateway's pods) reach 8080.
 - **Unchanged:** the decision on the endpoints (#355) for an installation without this value; the raw TLS
   way with a certificate of NATS's own stays open and is the way once the test is over.
+
+**Amended 2026-12-19** (the owner's decision for 0.131.0, ask n1:ai-agent-bus-dev:26395; written on the
+👑's task, bus post n1:ai-agent-bus-dev:26494). This block amends point 7's watch against a stolen token
+again; the amendment of 2026-12-17 stands.
+
+- **Why:** the watch counts an IPv4 /24 or an IPv6 /64 as one network
+  ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak)). Two real installations reach the login
+  service from several networks that are one place: the lab behind a router with hairpin NAT (an agent
+  in the LAN comes from the public address or from its LAN address, by the path its connection took),
+  and DG-i (VPN, LAN and public addresses). An agent there that reconnects by both paths alternates
+  between networks, and its Keycloak session is refused as copied for 30 minutes.
+  `CB_AUTH_CALLOUT_GATEWAYS` does not fit: it raises the limit per source for its addresses as well, and
+  counts each of its prefixes as a network of its own, never two prefixes as one.
+- **`CB_AUTH_CALLOUT_SAME_NETWORKS`:** groups of prefixes, each group one network for the watch.
+  Groups are separated by `;`, the entries of a group by `,`; an entry is an IP address (its /32 or
+  /128) or a CIDR prefix, IPv4 and IPv6 mixed as needed, for example
+  `10.7.0.0/16,62.226.242.135/32;10.20.0.0/16,192.0.2.0/24,2001:db8:40::/48`. Blanks around an entry and
+  empty entries and groups are skipped. An address in a group counts as that group
+  (`same-network group <n> (<its first prefix>)` in the login service's log, `n` counted from 1), so a
+  change within the group is neither moved nor copied; a change into or out of a group counts as
+  before. Unset, nothing changes.
+- **Checked at the start, a wrong value refuses it** (`ErrConfig`, naming the variable, the group and
+  the entry): an entry that is no address or prefix (a name, a port, a zone); an IPv4 network written
+  in its IPv6 form (`::ffff:…`); a prefix wider than IPv4 /8 or IPv6 /32, since a wider one would hide
+  a move across a large part of the Internet; more than 16 groups or more than 16 entries in a group;
+  two groups that overlap, since an address may be in one group only.
+- **With `CB_AUTH_CALLOUT_GATEWAYS`:** a group wins for the watch. A gateway prefix that lies wholly
+  inside a group's prefix is that group's network (agents that come sometimes through the gateway,
+  sometimes directly from that LAN); a gateway prefix apart from all groups stays one network of its
+  own, as since 0.129.0; a group prefix that covers a gateway prefix only in part refuses the start,
+  since part of the gateway would be the group and part not. The limit per source reads no group: it
+  counts by address as before, and only `CB_AUTH_CALLOUT_GATEWAYS` raises it.
+- **What it costs:** within a group the watch cannot tell a thief from the owner, as within one /24
+  (the limits of [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) and RISK-26). A public
+  address in a group makes everyone behind it one network with the group, so a group names the
+  installation's own addresses only, never a shared NAT of others. Who may set the variable is who may
+  configure the login service (the chart's `auth.extraEnv`), as for every setting of the watch.
 
 ## ADR-034: A person's own agents steered by ACP through NATS
 
