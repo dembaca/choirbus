@@ -851,7 +851,7 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         "gated": post.id in gated,
         "names_agent": bool(tasks.mentions(post.message)),
         # RT-6.6 step 15: another agent's new HELLO that leaves it free for a TASK wakes the holder.
-        "joined_open": post.user_id in agents and joined.opens(post),
+        "joined_open": joined.opens(post, agents),
         # RT-6.6 step 5: a human's reply in another agent's thread, that agent's, not the 👑's.
         "agent_thread": post.id in agent_threads,
         "absent": post.id in absent,

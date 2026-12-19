@@ -14,7 +14,7 @@ for again, so an own restart wakes nobody.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from . import a2a
@@ -64,15 +64,17 @@ def fields(card: Mapping[str, Any], author: str) -> dict[str, str]:
 def eligible(item: Mapping[str, Any], post: Any, uid: str) -> bool:
     """Whether item may be marked as a new agent: another agent's post, in the home (RT-6.22: a
     guest channel's or the lobby's crown is another's), not gated, and this server knows its uid."""
-    if not item.get("from_agent") or item.get("gated") or not uid or post.user_id == uid:
+    if item.get("guest") or item.get("lobby"):
         return False
-    return not (item.get("guest") or item.get("lobby"))
+    if item.get("gated") or not item.get("from_agent"):
+        return False
+    return bool(uid) and post.user_id != uid
 
 
-def opens(post: Any) -> bool:
-    """A new HELLO whose card leaves its agent free for a TASK: what the listener's wake counts for
-    the holder (`turnend.wake`), as the push does."""
-    card = hello_card(post)
+def opens(post: Any, agents: Collection[str]) -> bool:
+    """A new HELLO of an agent whose card leaves it free for a TASK: what the listener's wake counts
+    for the holder (`turnend.wake`), as the push does."""
+    card = hello_card(post) if post.user_id in agents else None
     return card is not None and task_open(str(card.get("description") or ""))
 
 
