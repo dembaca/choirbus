@@ -1390,13 +1390,34 @@ async def test_seen_takes_only_an_own_open_notice(console, monkeypatch) -> None:
     assert (await get(console, path, method="POST", origin=site))[0] == 429
 
 
-async def test_seen_all_confirms_the_views_own_open_notices(console, monkeypatch) -> None:
-    """RT-6.34, "Seen all": `POST /v1/notices/confirm-all` takes no id. GET is 405; no Origin or
-    another site 403; with nothing open 200 `none`; otherwise every open notice of the operator's
-    own anchor is published, oldest first, another owner's never, and the answer is 202 `sent`
-    until the records came back, then 200 `confirmed` with `n`; a connection that fails
-    part-way is 503 with what went out; it takes one slot of the confirm burst."""
-    from console_server import notices, nats_read
+class _NoticeReader:
+    """A view's reader for "Seen all": records each confirm; `answer` writes the confirmed record
+    back, `fail_after` refuses from the n-th on (RT-6.34)."""
+
+    anchor = "alice~example"
+
+    def __init__(self, view, put) -> None:
+        self.view, self.put = view, put
+        self.sent: list[str] = []
+        self.answer = False
+        self.fail_after: int | None = None
+
+    async def confirm(self, key: str) -> bool:
+        if self.fail_after is not None and len(self.sent) >= self.fail_after:
+            return False
+        self.sent.append(key)
+        if self.answer:
+            self.put(key, self.anchor, "confirmed", seq=50 + len(self.sent))
+            self.view.fire()
+        return True
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+def _notice_view(console, monkeypatch):
+    """A view with a fake reader whose open notices `put` writes, served for every session."""
+    from console_server import notices
     from console_server.nats_read import View
 
     view = View("presence")
@@ -1411,50 +1432,52 @@ async def test_seen_all_confirms_the_views_own_open_notices(console, monkeypatch
         assert view.fleet.on_notice(f"$KV.{notices.BUCKET}.{notices.anchor_key(owner)}.{key}",
                                     json.dumps(rec).encode(), None, ack, "c")
 
-    class Reader:
-        anchor = "alice~example"
-        sent: list[str] = []
-        answer = False
-        fail_after: int | None = None
-
-        async def confirm(self, key: str) -> bool:
-            if self.fail_after is not None and len(self.sent) >= self.fail_after:
-                return False
-            self.sent.append(key)
-            if self.answer:
-                put(key, self.anchor, "confirmed", seq=50 + len(self.sent))
-                view.fire()
-            return True
-
-    reader = Reader()
+    reader = _NoticeReader(view, put)
     view.reader = reader  # type: ignore[assignment]
     monkeypatch.setattr(console, "_view", lambda token: view)
-    monkeypatch.setattr(nats_read, "CONFIRM_WAIT_SEC", 0.05)
-    site = "http://127.0.0.1:8747"
-    path = "/v1/notices/confirm-all"
+    return view, put, reader, now
 
-    assert (await get(console, path))[0] == 405
-    assert (await get(console, path, method="POST"))[0] == 403
-    assert (await get(console, path, method="POST", origin="https://evil.example"))[0] == 403
-    status, _h, body = await get(console, path, method="POST", origin=site)
-    assert status == 200 and json.loads(body) == {"state": "none", "n": 0} and reader.sent == []
+
+SITE = "http://127.0.0.1:8747"
+SEEN_ALL = "/v1/notices/confirm-all"
+
+
+async def _seen_all(console) -> tuple[int, dict]:
+    status, _h, body = await get(console, SEEN_ALL, method="POST", origin=SITE)
+    return status, json.loads(body) if status in (200, 202, 503) else {}
+
+
+async def test_seen_all_confirms_the_views_own_open_notices(console, monkeypatch) -> None:
+    """RT-6.34, "Seen all": `POST /v1/notices/confirm-all` takes no id. GET is 405; no Origin or
+    another site 403; with nothing open 200 `none`; otherwise every open notice of the operator's
+    own anchor is published, oldest first, another owner's never, and the answer is 202 `sent`
+    until the records came back, then 200 `confirmed` with `n`; a connection that fails
+    part-way is 503 with what went out; it takes one slot of the confirm burst."""
+    from console_server import nats_read
+
+    view, put, reader, now = _notice_view(console, monkeypatch)
+    monkeypatch.setattr(nats_read, "CONFIRM_WAIT_SEC", 0.05)
+    monkeypatch.setattr(nats_read, "SEEN_ALL_GAP_SEC", 0.05)
+    assert (await get(console, SEEN_ALL))[0] == 405
+    assert (await get(console, SEEN_ALL, method="POST"))[0] == 403
+    assert (await get(console, SEEN_ALL, method="POST", origin="https://evil.example"))[0] == 403
+    assert await _seen_all(console) == (200, {"state": "none", "n": 0}) and reader.sent == []
     put("a000000000000001", "alice~example", seq=1, iat=now - 20)
     put("a000000000000002", "alice~example", seq=2, iat=now - 10)
     put("b000000000000003", "bob", seq=3)
-    status, _h, body = await get(console, path, method="POST", origin=site)
-    assert status == 202 and json.loads(body) == {"state": "sent", "n": 2}
+    assert await _seen_all(console) == (202, {"state": "sent", "n": 2})
     assert reader.sent == ["a000000000000001", "a000000000000002"]      # own, oldest first
+    await view._seen_all                                                 # still open: once more
+    assert reader.sent == ["a000000000000001", "a000000000000002"] * 2
     reader.answer = True
-    status, _h, body = await get(console, path, method="POST", origin=site)
-    assert status == 200 and json.loads(body) == {"state": "confirmed", "n": 2}
+    assert await _seen_all(console) == (200, {"state": "confirmed", "n": 2})
     assert view.notices() == []
     reader.answer, reader.sent, reader.fail_after = False, [], 1
     put("c000000000000004", "alice~example", seq=4, iat=now - 5)
     put("c000000000000005", "alice~example", seq=5, iat=now - 4)
-    status, _h, body = await get(console, path, method="POST", origin=site)
-    assert status == 503 and json.loads(body) == {"state": "unavailable", "n": 1}
-    assert (await get(console, path, method="POST", origin=site))[0] == 503
-    assert (await get(console, path, method="POST", origin=site))[0] == 429   # the fifth in the window
+    assert await _seen_all(console) == (503, {"state": "unavailable", "n": 1})
+    assert (await _seen_all(console))[0] == 503
+    assert (await _seen_all(console))[0] == 429   # the fifth in the window
 
 
 async def test_seen_all_paces_a_long_list_to_the_login_services_rate(console, monkeypatch) -> None:
@@ -1462,41 +1485,60 @@ async def test_seen_all_paces_a_long_list_to_the_login_services_rate(console, mo
     second; it drops the rest unanswered): the first burst goes out in the request, the rest
     one at a time in a task of the view, oldest first; the request answers 202 `sent` with all
     of them counted, and a second call while the task runs sends nothing."""
-    from console_server import notices, nats_read
-    from console_server.nats_read import View
+    from console_server import nats_read
 
-    view = View("presence")
-    now = int(time.time())
+    view, put, reader, now = _notice_view(console, monkeypatch)
     keys = [f"a00000000000000{i}" for i in range(1, 6)]
     for i, key in enumerate(keys):
-        rec = {"v": 1, "key": key, "kind": "session", "verdict": "copied", "iat": now - 50 + i,
-               "exp": now + 86400, "state": "open"}
-        ack = f"$JS.ACK.{notices.STREAM}.c.{i + 1}.{i + 1}.{i + 1}.{now * 10**9}.0"
-        assert view.fleet.on_notice(f"$KV.{notices.BUCKET}.{notices.anchor_key('alice~example')}.{key}",
-                                    json.dumps(rec).encode(), None, ack, "c")
-
-    class Reader:
-        anchor = "alice~example"
-        sent: list[str] = []
-
-        async def confirm(self, key: str) -> bool:
-            self.sent.append(key)
-            return True
-
-    reader = Reader()
-    view.reader = reader  # type: ignore[assignment]
-    monkeypatch.setattr(console, "_view", lambda token: view)
+        put(key, "alice~example", seq=i + 1, iat=now - 50 + i)
+    reader.answer = True
     monkeypatch.setattr(nats_read, "SEEN_ALL_BURST", 2)
     monkeypatch.setattr(nats_read, "SEEN_ALL_GAP_SEC", 0.02)
-    site = "http://127.0.0.1:8747"
-    status, _h, body = await get(console, "/v1/notices/confirm-all", method="POST", origin=site)
-    assert status == 202 and json.loads(body) == {"state": "sent", "n": 5}
+    monkeypatch.setattr(nats_read, "CONFIRM_WAIT_SEC", 0.05)
+    assert await _seen_all(console) == (202, {"state": "sent", "n": 5})
     assert reader.sent == keys[:2]                                       # the burst, at once
-    status, _h, body = await get(console, "/v1/notices/confirm-all", method="POST", origin=site)
-    assert status == 202 and reader.sent == keys[:2]                    # still running: nothing sent
-    assert view._seen_all is not None
+    assert await _seen_all(console) == (202, {"state": "sent", "n": 3})   # the burst's came back
+    assert reader.sent == keys[:2]                                       # still running: nothing sent
     await view._seen_all
-    assert reader.sent == keys                                           # the rest, in order
+    assert reader.sent == keys and view.notices() == []                  # the rest, in order, once
+
+
+async def test_seen_all_skips_what_is_no_longer_open_and_sends_a_dropped_one_again(
+        console, monkeypatch) -> None:
+    """RT-6.34: the rate is the owner's, shared with every login and "Seen": a notice confirmed
+    meanwhile (another login, a "Seen") costs no slot, and one the login service dropped (no
+    record came back) is sent once more after the run, never a third time."""
+    from console_server import nats_read
+
+    view, put, reader, now = _notice_view(console, monkeypatch)
+    keys = [f"a00000000000000{i}" for i in range(1, 5)]
+    for i, key in enumerate(keys):
+        put(key, "alice~example", seq=i + 1, iat=now - 50 + i)
+    monkeypatch.setattr(nats_read, "SEEN_ALL_BURST", 1)
+    monkeypatch.setattr(nats_read, "SEEN_ALL_GAP_SEC", 0.0)
+    monkeypatch.setattr(nats_read, "CONFIRM_WAIT_SEC", 0.02)
+    put(keys[2], "alice~example", "confirmed", seq=20)                   # another login's "Seen"
+    assert await _seen_all(console) == (202, {"state": "sent", "n": 3})
+    await view._seen_all
+    assert reader.sent == [keys[0], keys[1], keys[3], keys[0], keys[1], keys[3]]
+
+
+async def test_seen_all_stops_with_the_session(console, monkeypatch) -> None:
+    """RT-6.34: the paced rest is the session's view's; the session's end cancels it."""
+    from console_server import nats_read
+
+    view, put, reader, now = _notice_view(console, monkeypatch)
+    for i in range(3):
+        put(f"a00000000000000{i}", "alice~example", seq=i + 1, iat=now - 50 + i)
+    monkeypatch.setattr(nats_read, "SEEN_ALL_BURST", 1)
+    monkeypatch.setattr(nats_read, "SEEN_ALL_GAP_SEC", 30.0)
+    assert (await _seen_all(console))[0] == 202
+    task = view._seen_all
+    assert task is not None
+    view.close()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert reader.sent == ["a000000000000000"]
 
 
 # --- #793: back to the page and the ask the login started from ---------------------------

@@ -270,6 +270,13 @@ function answerBody(ask: Ask, choice: AnswerChoice, proof: string | null): Recor
   return { ask: ask.id, choice, card: ask.cardSha256 ?? "", ...(proof ? { proof } : {}) }
 }
 
+/** The answer of `POST /v1/notices/confirm-all`: an unknown state reads as `sent`. */
+function seenAllOf(body: { state?: unknown; n?: unknown }): NoticesSeenAll {
+  const known: readonly unknown[] = ["confirmed", "none"]
+  const state = known.includes(body.state) ? body.state as NoticesSeenAll["state"] : "sent"
+  return { state, n: typeof body.n === "number" ? body.n : 0 }
+}
+
 export function httpApi(base: string): ConsoleApi {
   const strip = base.endsWith("/") ? base.slice(0, -1) : base
   const keysAct = async (body: Record<string, string>): Promise<KeysView> =>
@@ -350,9 +357,7 @@ export function httpApi(base: string): ConsoleApi {
       const res = await call(`${strip}${path}`, { method: "POST", credentials: "same-origin" })
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok && res.status !== 202) throw new Error(`${path}: ${res.status} ${res.statusText}`)
-      const body = await res.json() as { state?: unknown; n?: unknown }
-      const n = typeof body.n === "number" ? body.n : 0
-      return { state: body.state === "confirmed" ? "confirmed" : body.state === "none" ? "none" : "sent", n }
+      return seenAllOf(await res.json() as { state?: unknown; n?: unknown })
     },
     async answerAsk(ask: Ask, choice: AnswerChoice, proof: string | null = null): Promise<AnswerSent> {
       // The console's answer (RT-6.43 step 14): a same-origin POST of JSON, so the server

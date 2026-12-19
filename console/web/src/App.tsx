@@ -97,6 +97,30 @@ function OperatorsOnly({ on, children }: { on: boolean; children: ReactNode }) {
 }
 
 /** `effect` only while `on`: the operators' reads start once `/v1/me` says so. */
+// The owner's "Seen" and "Seen all" (RT-6.34): taken off the list at once, then read again; a
+// refusal is said and the next read shows the notices again. "Seen all": the server confirms its
+// own open list.
+function useNoticeSeen(api: ConsoleApi, fail: (what: string, error: unknown) => void,
+                       loadNotices: () => Promise<void>,
+                       setNotices: (drop: (was: TheftNotice[]) => TheftNotice[]) => void) {
+  const seen = useCallback(async (what: string, send: () => Promise<unknown>,
+                                  drop: (was: TheftNotice[]) => TheftNotice[]) => {
+    try {
+      await send()
+      setNotices(drop)
+    } catch (error: unknown) {
+      fail(what, error)
+      throw error
+    } finally {
+      void loadNotices()
+    }
+  }, [fail, loadNotices, setNotices])
+  const seeNotice = useCallback((id: string) =>
+    seen("Seen", () => api.confirmNotice(id), (was) => was.filter((n) => n.id !== id)), [api, seen])
+  const seeAllNotices = useCallback(() => seen("Seen all", () => api.confirmAllNotices(), () => []), [api, seen])
+  return { seeNotice, seeAllNotices }
+}
+
 function useWhile(on: boolean, effect: () => void | (() => void), deps: readonly unknown[]): void {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => (on ? effect() : undefined), [on, ...deps])
@@ -239,31 +263,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     } catch { /* none shown until the next read; an older server has no /v1/prompts */ }
   }, [api])
   usePolled(readsOn, loadPrompts, 30_000)
-  // The owner's "Seen" (RT-6.34): taken off the list at once, then read again; a refusal is
-  // said and the next read shows the notice again.
-  const seeNotice = useCallback(async (id: string) => {
-    try {
-      await api.confirmNotice(id)
-      setNotices((was) => was.filter((n) => n.id !== id))
-    } catch (error: unknown) {
-      fail("Seen", error)
-      throw error
-    } finally {
-      void loadNotices()
-    }
-  }, [api, fail, loadNotices])
-  // "Seen all" (RT-6.34): the server confirms its own open list; the page then reads it again.
-  const seeAllNotices = useCallback(async () => {
-    try {
-      await api.confirmAllNotices()
-      setNotices([])
-    } catch (error: unknown) {
-      fail("Seen all", error)
-      throw error
-    } finally {
-      void loadNotices()
-    }
-  }, [api, fail, loadNotices])
+  const { seeNotice, seeAllNotices } = useNoticeSeen(api, fail, loadNotices, setNotices)
   // The per-agent numbers (#201, `GET /v1/agent-stats`): rows of own or
   // trusted agents only, read every 30 s like the asks; null until the first
   // answer, so a cell says "not read yet" rather than "another owner's".
