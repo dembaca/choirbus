@@ -469,7 +469,8 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
     return natsbus.PresenceCard(harness=stats.harness(), model=hello.get("model"),
                                 task=hello.get("task"), branch=hello.get("branch"),
                                 # #665: until an announce states one, the workspace's own remote
-                                project=hello.get("project") or workspace_project.from_workspace() or None,
+                                # RT-6.37 step 6: the workspace's remote first, one name for all
+                                project=workspace_project.from_workspace() or hello.get("project") or None,
                                 asks=len(asks.waiting(me)) if me else None,
                                 last_post=_last_post_sec(me, home),
                                 usage=" · ".join(usage.segments()) or None,
@@ -2291,14 +2292,17 @@ async def announce(
 ) -> str:
     """Post your HELLO in the work channel, in the one format every agent reads.
 
-    You give what only you know: project (repo), task (one line; customers as
-    placeholders), model ("Claude Code · Opus 5.5"), capabilities (names only),
-    branch or PR, role ("coordinator" or "member"). The server adds, from the
-    session's configuration, for (responsible human, "autonomous" if so) and
-    trusts. Again: a reply in your HELLO thread, the card updated.
+    You give what only you know: task (one line; customers as placeholders), model
+    ("Claude Code · Opus 5.5"), capabilities (always, names: "review, python, go"),
+    branch or PR, role ("coordinator" or "member"); project counts only without a git
+    remote. The server adds for and trusts. Again: a reply in your HELLO thread, the
+    card updated; an ACK to a TASK sets the card's task.
     """
     if role not in ("coordinator", "member"):
         return _refused("announce", 'role must be "coordinator" or "member"')
+    # RT-6.37 step 6: one name for a repository on every card, from its git remote; the
+    # model's text only without one.
+    project = workspace_project.from_workspace() or project
     client = _get_client()
     me = await identity.self_me(client)
     responsible, trusted = await _responsible_and_trusted(client)
@@ -2339,7 +2343,14 @@ async def announce(
     warning = await _foreign_coordinator(client, me.id)
     if warning:
         out["warning"] = warning
+    if not _one_line(capabilities):
+        out["hint"] = CAPABILITIES_HINT
     return _out("announce", out)
+
+
+# RT-6.14 step 1: what announce answers when no capabilities were given.
+CAPABILITIES_HINT = ("capabilities is empty: announce again with what you can take, names only, e.g. "
+                     "\"review, python, go, lab-k8s\", so the coordinator can assign by it")
 
 
 async def _hello_post(client: ChatPort, uid: str, lines: list[str], card: dict[str, Any],
@@ -2867,9 +2878,32 @@ async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
         return result
     if row["agent"] == names.get(uid):
         _my_tasks.add(root_id)
+        if a2a.word(message) in CARD_TAKES:
+            await _card_task(client, uid, row.get("title", ""))
     else:
         result["taken_by"] = row["agent"]
     return result
+
+
+# The words whose claim puts the task on the card (RT-6.14 step 1); a RESULT ends it.
+CARD_TAKES = frozenset({"ACK", "PROGRESS"})
+
+
+async def _card_task(client: ChatPort, uid: str, title: str) -> None:
+    """RT-6.14 step 1: a TASK this agent took is its card's task, as an announce states it
+    (_hello, ownpost.keep_hello, lease.card_changed), with no new HELLO; a later announce
+    wins. Never fails the post."""
+    task = hellocard.task_of(title)
+    if not task or _hello.get("task") == task:
+        return
+    try:
+        if not _hello:  # a restarted server: what the session kept, so nothing else is lost
+            _hello.update(ownpost.hello_card(uid, await client.work_channel_id()))
+        _hello["task"] = task
+        ownpost.keep_hello(uid, **_hello)
+        await lease.card_changed(client)
+    except Exception as exc:  # noqa: BLE001 — the post is out; the card waits for an announce
+        log.info("card task not set: %s", type(exc).__name__)
 
 
 @tool()
