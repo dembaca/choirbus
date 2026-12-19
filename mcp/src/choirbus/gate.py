@@ -261,63 +261,78 @@ async def other_agents_thread(client: ChatPort, root_id: str, uid: str, *,
         return None
     if facts.author == uid:
         return False
-    peers = await _reachable_here(client)
-    if facts.author in peers:
+    ask = _Ask(client, root_id, uid, await _reachable_here(client))
+    if facts.author in ask.peers:
         return True
-    if circle and await _peer_posted(client, root_id, facts, peers, uid):
+    if circle and await _peer_posted(ask, facts):
         return True
-    if await _forward_answered(client, root_id, facts, peers, uid):
+    if await _forward_answered(ask, facts):
         return True
     if facts.by_agent:
         return False  # an agent's root, not a reachable peer's: the crown's
-    return await _root_names_peer(client, root_id, facts, peers, uid)
+    return await _root_names_peer(ask, facts)
 
 
-async def _peer_posted(client: ChatPort, root_id: str, facts: _Root,
-                       peers: Mapping[str, frozenset[str]], uid: str) -> bool:
-    """RT-6.53 step 6: a reachable peer other than `uid` has posted in the thread (read again
-    after ROOT_TTL_SEC while none has): it answers there, the circle's agent is not woken."""
-    others = set(peers) - {uid}
-    facts = await thread_facts(client, root_id, want=others) or facts
+@dataclass(frozen=True)
+class _Ask:
+    """One other_agents_thread question: the thread, the agent asking and the home's reachable
+    peers (id -> every name it is mentioned by) as read for it."""
+
+    client: ChatPort
+    root_id: str
+    uid: str
+    peers: Mapping[str, frozenset[str]]
+
+    async def again(self, facts: _Root, want: Collection[str] = (), *, stale: bool = False) -> _Root:
+        """The thread's record, read again after ROOT_TTL_SEC as thread_facts does; the
+        record at hand where that read fails."""
+        return await thread_facts(self.client, self.root_id, want, stale=stale) or facts
+
+
+async def _peer_posted(ask: _Ask, facts: _Root) -> bool:
+    """RT-6.53 step 6: a reachable peer other than the asking agent has posted in the thread
+    (read again after ROOT_TTL_SEC while none has): it answers there, the circle's agent is not
+    woken."""
+    others = set(ask.peers) - {ask.uid}
+    facts = await ask.again(facts, want=others)
     return bool(others & facts.posters)
 
 
-def _forwards(facts: _Root, peers: Mapping[str, frozenset[str]], uid: str) -> list[tuple[int, str]]:
-    """The forwards in the thread, (create_at, B): a reply by `uid` or by a reachable peer that
-    names B, a reachable peer other than `uid` and the reply's author (RT-6.6 step 5)."""
-    by = set(peers) | {uid}
+def _forwards(ask: _Ask, facts: _Root) -> list[tuple[int, str]]:
+    """The forwards in the thread, (create_at, B): a reply by the asking agent or by a reachable
+    peer that names B, a reachable peer other than the asking agent and the reply's author
+    (RT-6.6 step 5)."""
+    by = set(ask.peers) | {ask.uid}
     return [(at, b) for at, author, names in facts.forwards if author in by
-            for b, own in peers.items() if b not in (uid, author) and own & names]
+            for b, own in ask.peers.items() if b not in (ask.uid, author) and own & names]
 
 
-async def _forward_answered(client: ChatPort, root_id: str, facts: _Root,
-                            peers: Mapping[str, frozenset[str]], uid: str) -> bool:
+async def _forward_answered(ask: _Ask, facts: _Root) -> bool:
     """RT-6.6 step 5: B, forwarded to in the thread, has posted there after the forward: the
     thread is B's. Not answered yet: the thread is read again after ROOT_TTL_SEC."""
-    handed = _forwards(facts, peers, uid)
+    handed = _forwards(ask, facts)
     if not handed:
         return False
-    if any(facts.last.get(b, 0) > at for at, b in handed):
-        return True
-    facts = await thread_facts(client, root_id, stale=True) or facts
-    return any(facts.last.get(b, 0) > at for at, b in _forwards(facts, peers, uid))
+    if not any(facts.last.get(b, 0) > at for at, b in handed):
+        facts = await ask.again(facts, stale=True)
+        handed = _forwards(ask, facts)
+    return any(facts.last.get(b, 0) > at for at, b in handed)
 
 
-async def _root_names_peer(client: ChatPort, root_id: str, facts: _Root,
-                           peers: Mapping[str, frozenset[str]], uid: str) -> bool | None:
-    """RT-6.6 step 5: a human's root names B, a reachable peer, not this agent, and B has posted
-    in the thread since. None: this agent's own name cannot be read."""
-    named = {i for i, names in peers.items() if names & set(facts.named) and i != uid}
+async def _root_names_peer(ask: _Ask, facts: _Root) -> bool | None:
+    """RT-6.6 step 5: a human's root names B, a reachable peer, not the asking agent, and B has
+    posted in the thread since. None: the asking agent's own name cannot be read."""
+    named = {i for i, names in ask.peers.items() if names & set(facts.named) and i != ask.uid}
     if not named:
         return False
     try:
-        if (await identity.self_name(client)).lower() in facts.named:
+        if (await identity.self_name(ask.client)).lower() in facts.named:
             return False  # the root names this agent too: its thread as well
     except Exception as exc:  # noqa: BLE001 — unsure
         log.info("own name not read: %s", type(exc).__name__)
         return None
     # B may have answered since the last read: read again after ROOT_TTL_SEC.
-    facts = await thread_facts(client, root_id, want=named) or facts
+    facts = await ask.again(facts, want=named)
     return bool(named & facts.posters)
 
 
