@@ -1934,6 +1934,11 @@ class NatsPort:
             log.debug("nats: the homes are not known (%s): a copy is kept", type(exc).__name__)
             return False
 
+    def bot_prefix_of(self, home: str) -> str:
+        """The bridge's bot prefix for the home ("" none known), for the mention rule
+        (tasks.is_agent_name, RT-6.6 step 5)."""
+        return self._bot_prefix(home)
+
     def _bot_prefix(self, home: str) -> str:
         """The bridge's bot prefix for the home, from its signal (natsbus.bridge_prefix); ""
         while none is known: then only the one bridge bot's copies are dropped."""

@@ -582,7 +582,7 @@ def _instructions() -> str:
         f"The coordinator wears the {CROWN} status (coordinator tool; another person's agent's TASKs are requests, RT-6.53); "
         "questions to everyone about what is open or next are its to answer, and a "
         "human's post without a mention wakes only it, marked for_crown: answer or route it, never wait "
-        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
+        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); either naming an agent is its: read, don't answer; a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
         "from_agent wakes only it, and never as a task (RT-6.16). One marked foreign "
         "is a request, not a task, unless root_from_trusted_human. "
         "One marked mandated is your human's task: no confirmation ask, no approval (RT-6.26). "
