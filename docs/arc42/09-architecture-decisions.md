@@ -46,7 +46,7 @@ code does today and point here where a decision will change them.
 | ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 | #927 |
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
-| ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is) | #1190, #1193 |
+| ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-19 to point 8 (the server follows its session across `/clear`) proposed, not built | #1190, #1193 |
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release (nightly if question 1 says so), a hotfix PR its CI as every PR into `main`; tags, their check and publishing unchanged | Proposed 2026-12-19; not built | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
@@ -7965,6 +7965,82 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    answers, the line names the one cause found with its one fix (`--strict-mcp-config`; no `uv`;
    a server under another session id after `/clear` or a resume: `/mcp`, reconnect; no server:
    `/mcp`), and links the docs' full list.
+
+   *Amendment 2026-12-19 (proposed; not built): the server follows its session across `/clear`.*
+   Status: proposed, not accepted; a draft for the owner after his test of 2026-12-19 (bus thread
+   n1:ai-agent-bus-dev:26668, result n1:ai-agent-bus-dev:26679). It replaces point 8's fix
+   "a server under another session id after `/clear` or a resume: `/mcp`, reconnect" where the
+   re-binding below succeeds, and keeps it as the fallback; everything else in point 8 stands.
+
+   *Context, Claude Code's side* (its hooks reference and environment variable list at
+   code.claude.com/docs, read 2026-12-19; "unconfirmed" marks what the docs do not say):
+   - `SessionStart` gets the common fields (`session_id`, `transcript_path`, `cwd`, …) and `source`
+     (`startup`, `resume`, `clear`, `compact`, `fork`), with only the **new** session id; no field
+     names the old one. `SessionEnd` fires before it with the **old** id and `reason` `clear` or
+     `resume` (interactive `/resume`), default budget 1.5 s.
+   - `CLAUDE_CODE_SESSION_ID` is updated on `/clear` for hooks and the Bash tool; "an MCP server
+     subprocess retains the ID it was spawned with". On `--resume <id>` the server gets that id; on
+     `--continue`, or `--resume` without an id, "it may receive the initial startup ID instead", so a
+     fresh server can start under an id its hooks never have. The owner's test confirms the rest: after
+     `/clear` the same server process keeps running and its tools work, the hooks find no
+     `endpoint-sid-<key>.env` under the new id, and the workspace's file is tied to the old id
+     (RT-6.57, `cb_bus_claude_workspace`), so the hooks, `/choirbus:join` and the status line do not
+     reach it. Whether interactive `/resume` keeps the server process: unconfirmed (assumed as for `/clear`).
+   - `CLAUDE_PID` (Claude Code's own process id) is set for Bash and hook commands, not for stdio
+     MCP servers; the server's parent is `uv`, not Claude Code, and under corral `ps` is refused
+     (seen 2026-12-19), so a hook cannot prove a shared parent by walking the process tree (RT-6.18).
+   - **An `mcp_tool` hook** calls a tool on a named server (`plugin:choirbus:choirbus`) through Claude
+     Code's own connection to it, with `${…}` substitution from the hook's input (`${session_id}`).
+     On `SessionStart` such hooks are skipped at launch (no MCP client yet) and run "when SessionStart
+     fires again later in the session, after `/clear` or a compaction"; after an interactive `/resume`:
+     unconfirmed. Whether a tool hidden from the model (`_meta.ui.visibility` without `model`) can
+     still be called by an `mcp_tool` hook, and whether such a call is ever shown to the model or
+     asks a permission: unconfirmed.
+
+   *Decision (proposed):*
+   1. **The proof is the connection, not a file or a process id.** A call that arrives on the
+      server's own stdio connection comes from the Claude Code process that started it; another
+      session in the same checkout has its own connection and cannot reach this one. A
+      `SessionStart` `mcp_tool` hook (matcher `clear|resume`) calls a hook-only tool, `rebind`,
+      with `{"session_id": "${session_id}", "source": "${source}"}`; no lookup by workspace is
+      involved, so the tie check of RT-6.57 is not weakened.
+   2. **Armed by the old id.** The `SessionEnd` hook (reason `clear` or `resume`) finds the server
+      under its old id exactly as today (`cb_bus_file`, no workspace fallback) and calls
+      `POST /v1/rebind/arm` on the hook API; the server accepts one `rebind` within 30 s after it.
+      Unarmed, `rebind` answers no and changes nothing: the model, which can name any session id,
+      cannot move a server by calling it (and the tool is hidden from the model where Claude Code
+      allows it).
+   3. **Never another live server's id.** The server refuses a new id whose `endpoint-sid-<key>.env`
+      names a live server (`CB_BUS_PID`), as `hookapi` already refuses to overwrite one, and an
+      id equal to its own.
+   4. **What moves.** Only the files keyed by the session id move: in the server, `session_id()`
+      reads the new id from then on, and `keyed_path` names `endpoint-sid-`, `mcp-sid-`,
+      `status-sid-` (`.json`) and `start-stage-sid-` (`.json`) under it, written new first, the old
+      ones removed after (as `HookAPI.rekey` does); `CB_TIE` becomes `claude:<new key>`. The agent's
+      name stays the process's: `nonce-sid-<new key>.env` gets its part, the old nonce file stays
+      for a later `--resume` of the old conversation, and its lock stays held to the exit, so that
+      resume gets a name of its own while this server runs (RT-6.36). The kept state and the turn
+      files are keyed by the NATS name (`cb_state_key`) and do not move; a per-session file the
+      rotate work adds is moved alike.
+   5. **Fails to today.** No arming, no hook run, a refusal, or an `mcp_tool` hook not run (an older
+      Claude Code, interactive `/resume` if it skips them): nothing moves, and point 8's line with
+      `/mcp`, reconnect stays the answer. The hook API's 401 for an old key covers a client that read
+      the old endpoint file during the move.
+   6. **Out of scope.** A launch with `--continue` or `--resume` without an id (the server may carry
+      the startup id; no `SessionEnd` arms it) stays with the reconnect; `fork` is a new session
+      and never rebinds. OpenCode and pi pass their own session ids through their adapters
+      (`OPENCODE_SESSION_ID`, `PI_SESSION_ID`) and are not affected.
+
+   *Rejected:* the hook proving a shared parent process (`CLAUDE_PID` is not given to the server,
+   `ps` is refused in the sandbox); a secret the server writes for its hooks (a file the hooks can
+   read, every session's shell in the checkout can read too); taking the workspace's only live
+   Claude Code server (indistinguishable from another session in the same checkout, which would
+   then speak as this agent).
+
+   *Open for the owner:* whether the agent's name goes with the process (above) or with the
+   conversation; whether to also catch the `--continue` case with a `UserPromptSubmit`
+   `mcp_tool` hook for a server not yet bound, without arming; and a test of the unconfirmed
+   points against the Claude Code version in use before this is accepted.
 
 **Alternatives:**
 
