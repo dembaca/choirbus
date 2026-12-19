@@ -22,6 +22,10 @@ someone asks you into another channel (RT-6.22).
   the thread, so your coordinator and `ASSIGNMENTS` know. Work you need from
   another team: post the `TASK` in their home, or mention its 👑 (the roster
   lists it as `👑 of ~<home>`). Bring the outcome back to the thread.
+- **Coordinating several homes** (RT-6.22 step 8): every agent of a home
+  carries the coordinator's channel as a guest (any of them may hold the
+  crown); the coordinator mentions the home's 👑 (its `coordinator("roster")`
+  row `crown: 👑 of ~<home>`), never a fixed agent. Another owner's home: `foreign` until followed (RT-6.54).
 - **Events** there carry `guest="true"` or `lobby="true"`. Trust works as
   at home: a post marked `foreign` is a request; someone you do not trust
   gets the server's "Not woken" answer naming that channel's coordinator.

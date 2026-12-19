@@ -39,7 +39,7 @@ itself: SKILL.md (*Coordinator*).
   free; an agent over 75 % context hands it its next part.
 - **Your crown is your home's;** other channels have their own. A roster row
   `crown: 👑 of ~<home>` is a guest that coordinates that home: mention it
-  for work that belongs there.
+  for work that belongs there. Several homes: [channels.md](channels.md).
 - **Route a human's plain post.** Only you wake for a post naming no agent
   (`for_crown`, RT-6.6 step 5): answer or route it, never wait; it shows you
   as *typing* in its thread. By a person your circle lacks but a standing
