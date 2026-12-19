@@ -961,7 +961,8 @@ async def _agent_threads(client: ChatPort, raw: list[Post], uid: str) -> set[str
     except Exception as exc:  # noqa: BLE001 — unsure who wrote them: no mark
         log.info("hook API: reply authors unknown: %s", type(exc).__name__)
         return set()
-    return {p.id for p in replies if await gate.other_agents_thread(client, p.root_id, uid)}
+    return {p.id for p in replies if await gate.other_agents_thread(
+        client, p.root_id, uid, circle=lease.plain_wake(uid, p.user_id) == lease.WAKE_CIRCLE)}
 
 
 def _marks_agent_threads(raw: list[Post], uid: str) -> bool:

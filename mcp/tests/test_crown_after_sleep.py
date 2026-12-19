@@ -10,9 +10,9 @@ import time
 import pytest
 from fakes import BOT, WORK, FakeChat, FakeEvents
 
-from choirbus import channel, compose, gate, lease, server
+from choirbus import a2a, channel, compose, gate, lease, server
 from choirbus.mmjson import post_of
-from choirbus.model import ChannelUser, UnreadChannel
+from choirbus.model import ChannelUser, StatusMark, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 HUMAN = "h" * 26
@@ -500,3 +500,107 @@ async def test_the_awaited_taker_marks_and_counts_what_only_the_crown_wakes(home
     assert items[0]["for_crown"] is True
     await server._note_delivered(events, items)
     assert delivered == [BOT]
+
+
+async def _judge_forward(home: Home, thread: list[tuple[str, str]]) -> tuple[bool, bool]:
+    """A trusted human's plain reply under a human's root that names no agent, after the
+    replies `thread` ((author, text), oldest first): (wait_for_events marks it for_crown, the
+    push wakes the agent)."""
+    server._my_threads.clear()
+    server._my_roots.clear()
+    gate._roots.clear()
+    gate._failed.clear()
+    gate._reach = None
+    posts = [{"id": ROOT, "user_id": HUMAN, "channel_id": WORK, "message": "what is open?", "create_at": 1}]
+    posts += [{"id": chr(ord("b") + n) * 26, "user_id": who, "channel_id": WORK, "root_id": ROOT,
+               "message": text, "create_at": 2 + n} for n, (who, text) in enumerate(thread)]
+    reply = post_of({"id": REPLY, "user_id": HUMAN, "channel_id": WORK, "root_id": ROOT,
+                     "message": "postgres, please", "create_at": 2 + len(thread)})
+    home.posts = [*(post_of(p) for p in posts), reply]
+    events = [ClassifiedEvent(kind="watched_channel", post=reply)]
+    items = await server._event_items(events)
+    await server._crown_events(events, items)
+    return bool(items[0].get("for_crown")), await server._push_addressed(dict(items[0]))
+
+
+async def test_after_a_forward_only_the_forwarded_agent_answers(home, monkeypatch):
+    """RT-6.6 step 5 (0.130.0, the owner's choice: after a forward only X answers): the 👑
+    forwards a person's thread to a peer B with @B; once B has posted after the forward, the
+    person's further plain replies are B's: the 👑 is not woken, also where it posted there.
+    Before B answers the 👑 wakes by its own thread; a forward to B followed by a post of B's
+    from before it counts nothing; once B sleeps (💤 idle) the thread is the 👑's again."""
+    monkeypatch.setattr(gate, "_roots", {})
+    monkeypatch.setattr(gate, "_reach", None)
+    _peer(home)
+    _crowned()
+    assert lease.crown_held(BOT)
+    forward = (BOT, "@agent-other please take this")
+    assert await _judge_forward(home, []) == (True, True)  # nobody's yet: the 👑's
+    assert await _judge_forward(home, [forward]) == (False, True)  # B has not answered: its own thread
+    assert await _judge_forward(home, [forward, (AGENT, "on it")]) == (False, False)
+    assert await _judge_forward(home, [(AGENT, "hm"), forward]) == (False, True)  # B's post came first
+    assert await _judge_forward(home, [(HUMAN, "@agent-other?"), (AGENT, "on it")]) == (True, True)  # no agent's forward
+    home.agent(AGENT, "agent-other", 3000, emoji=a2a.status_emoji(StatusMark.IDLE))
+    assert await _judge_forward(home, [forward, (AGENT, "on it")]) == (False, True)  # B sleeps
+
+
+async def test_a_forward_shows_once_the_thread_is_read_again(home, monkeypatch):
+    """RT-6.6 step 5: the 👑's own forward counts in the record at once (gate.saw); B's answer,
+    which this server did not read, shows once the record is older than ROOT_TTL_SEC."""
+    monkeypatch.setattr(gate, "_roots", {})
+    monkeypatch.setattr(gate, "_failed", {})
+    monkeypatch.setattr(gate, "_reach", None)
+    _peer(home)
+    _crowned()
+    home.posts = [post_of({"id": ROOT, "user_id": HUMAN, "channel_id": WORK, "message": "what is open?",
+                           "create_at": 1})]
+    assert await gate.other_agents_thread(home, ROOT, BOT) is False
+    forward = post_of({"id": "f" * 26, "user_id": BOT, "channel_id": WORK, "root_id": ROOT,
+                       "message": "@agent-other please take this", "create_at": 2})
+    gate.saw(forward)
+    answer = post_of({"id": "n" * 26, "user_id": AGENT, "channel_id": WORK, "root_id": ROOT,
+                      "message": "on it", "create_at": 3})
+    home.posts += [forward, answer]
+    assert await gate.other_agents_thread(home, ROOT, BOT) is False  # not read again yet
+    gate._roots[ROOT].read_at -= gate.ROOT_TTL_SEC + 1
+    assert await gate.other_agents_thread(home, ROOT, BOT) is True
+
+
+async def test_the_circles_agent_is_not_woken_where_an_awake_agent_answers(home, monkeypatch):
+    """RT-6.53 step 6 (0.130.0): asked as the first agent of a person's circle (circle), this
+    agent leaves a thread to any reachable peer that has posted there; asked as the 👑 (no
+    circle) a human's thread naming nobody stays its own; a sleeping peer counts for neither."""
+    monkeypatch.setattr(gate, "_roots", {})
+    monkeypatch.setattr(gate, "_reach", None)
+    _peer(home)
+    home.posts = [post_of({"id": ROOT, "user_id": HUMAN, "channel_id": WORK, "message": "what is open?",
+                           "create_at": 1}),
+                  post_of({"id": "n" * 26, "user_id": AGENT, "channel_id": WORK, "root_id": ROOT,
+                           "message": "the docs", "create_at": 2})]
+    assert await gate.other_agents_thread(home, ROOT, BOT, circle=True) is True
+    assert await gate.other_agents_thread(home, ROOT, BOT) is False
+    home.agent(AGENT, "agent-other", 3000, emoji=a2a.status_emoji(StatusMark.IDLE))
+    gate._reach = None
+    assert await gate.other_agents_thread(home, ROOT, BOT, circle=True) is False
+
+
+async def test_the_push_asks_the_circle_rule_for_the_circles_agent(home, monkeypatch):
+    """RT-6.53 step 6: woken as the first agent of the author's circle, the push and
+    wait_for_events ask gate.other_agents_thread with circle; as the 👑, without."""
+    asked: list[bool] = []
+
+    async def theirs(client, root, uid, *, circle=False):
+        asked.append(circle)
+        return True
+
+    monkeypatch.setattr(gate, "other_agents_thread", theirs)
+    reply = post_of({"id": REPLY, "user_id": HUMAN, "channel_id": WORK, "root_id": ROOT,
+                     "message": "postgres, please", "create_at": 3})
+    for wake in (lease.WAKE_CIRCLE, lease.WAKE_CROWN):
+        monkeypatch.setattr(lease, "plain_wake", lambda uid, author, w=wake: w)
+        asked.clear()
+        events = [ClassifiedEvent(kind="watched_channel", post=reply)]
+        items = await server._event_items(events)
+        await server._crown_events(events, items)
+        assert not await server._push_addressed(dict(items[0]))
+        assert asked and set(asked) == {wake == lease.WAKE_CIRCLE}

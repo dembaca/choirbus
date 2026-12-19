@@ -3830,7 +3830,8 @@ async def _typing_for_task(events: list[Any], items: list[dict[str, Any]]) -> No
         client = _get_client()
         uid = await _my_id(client)
         if (not await _plain_post_mine(client, uid, task)
-                or await _agent_thread(item, uid)):  # RT-6.6 step 5: another agent's thread
+                or await _agent_thread(item, uid, lease.plain_wake(uid, task.post.user_id))):
+            # RT-6.6 step 5, RT-6.53 step 6: another agent's thread
             return
     _get_inbox().start_typing(task.post.channel_id, task.post.thread)
 
@@ -4106,11 +4107,13 @@ async def _in_my_thread(item: dict[str, Any], uid: str) -> bool | None:
     return bool(root) and root in _my_threads
 
 
-async def _agent_thread(item: dict[str, Any], uid: str) -> bool:
+async def _agent_thread(item: dict[str, Any], uid: str, wake: str = lease.WAKE_CROWN) -> bool:
     """RT-6.6 step 5: the item is a human's reply in a reachable peer's
     thread (gate.other_agents_thread: the peer started it, or a human's root
-    names it and it has posted there since): that
-    agent's to answer, the crown gets it in the digest. Only a trusted
+    names it, or a reply forwarded it there, and it has posted there since): that
+    agent's to answer, the crown gets it in the digest. Woken as the first agent of the
+    author's circle (`wake` WAKE_CIRCLE, RT-6.53 step 6): any reachable peer that has posted
+    in the thread answers there. Only a trusted
     human's, or anyone's but an agent's with the gate off: what the gate holds
     back from a worker stays the crown's (RT-6.16). False when unsure: the
     crown wakes as before, two answers beat none."""
@@ -4123,7 +4126,8 @@ async def _agent_thread(item: dict[str, Any], uid: str) -> bool:
             return False
     except Exception:  # noqa: BLE001 — unsure: the crown wakes
         return False
-    return bool(await gate.other_agents_thread(client, root, uid))
+    return bool(await gate.other_agents_thread(client, root, uid,
+                                               circle=wake == lease.WAKE_CIRCLE))
 
 
 async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
@@ -4152,7 +4156,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
     why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
                               my_root=bool(root) and root in _my_roots,
                               routes=await lease.routes(_get_client()) if crown else None,
-                              agent_thread=crown and await _agent_thread(item, uid))
+                              agent_thread=crown and await _agent_thread(item, uid, wake))
     _mark_crown(item, why, wake)
     return bool(why)
 
@@ -4204,7 +4208,7 @@ async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
         _mark_crown(item, channel.wake_reason(
             {**item, channel.CHANNEL_ID: e.post.channel_id}, coordinator=True, in_my_thread=mine,
             my_root=bool(root) and root in _my_roots, routes=routes,
-            agent_thread=await _agent_thread(item, uid)), wake)
+            agent_thread=await _agent_thread(item, uid, wake)), wake)
 
 
 async def _wakes_now(item: dict[str, Any]) -> bool:

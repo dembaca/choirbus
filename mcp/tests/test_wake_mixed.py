@@ -105,7 +105,7 @@ async def test_thread_agents_are_the_awake_ones_guests_included(rows):
 
 
 def _facts(monkeypatch, author, named=(), posters=()):
-    async def facts(_client, _root, want=()):
+    async def facts(_client, _root, want=(), **_):
         return gate._Root(author=author, by_agent=True, named=tuple(named), posters=set(posters))
 
     monkeypatch.setattr(gate, "thread_facts", facts)
@@ -134,7 +134,7 @@ async def test_a_guests_thread_is_the_guests(rows, monkeypatch):
     gate._reach = None
     _facts(monkeypatch, "human")
 
-    async def facts(_client, _root, want=()):
+    async def facts(_client, _root, want=(), **_):
         return gate._Root(author="human", by_agent=False, named=("guesty",), posters={GUEST})
 
     monkeypatch.setattr(gate, "thread_facts", facts)

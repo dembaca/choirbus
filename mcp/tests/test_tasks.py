@@ -514,7 +514,7 @@ def test_static_budget():
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
     # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
     # + 220: a paused goal and its why, named in the hourly check (#785)
-    assert len((skill / "coordinator.md").read_text()) <= 11_440  # + 210: a new agent without a task wakes the holder, a TASK in that turn (RT-6.6 step 15); + 140: a for_crown post naming an agent (`@cb-…` too) is its, a 💤 agent's thread the holder's (RT-6.6 step 5); + 123: a follower's roster row (RT-6.54 step 8); + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    assert len((skill / "coordinator.md").read_text()) <= 11_510  # + 210: a new agent without a task wakes the holder, a TASK in that turn (RT-6.6 step 15); + 70: after a forward the thread is the agent's (RT-6.6 step 5, 0.130.0); + 140: a for_crown post naming an agent (`@cb-…` too) is its, a 💤 agent's thread the holder's (RT-6.6 step 5); + 123: a follower's roster row (RT-6.54 step 8); + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
@@ -705,9 +705,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # 0.130.0 (RT-6.58): `user-invocable: false` in SKILL.md and the info commands' files and script.
 # RT-6.6 step 5 (0.130.0): a post naming an agent (any of its names) is that agent's; a sleeping agent's thread the crown's.
 # #1215 (0.130.0): hooks.json names CB_JOIN_URL, the hook deadline line; merged with #1218 here.
-# RT-6.6 step 15 (0.130.0): coordinator.md and SKILL.md teach `agent_joined`, a new agent without a task.
-# #1214 review (RT-6.6 step 15): wait_for_events names `agent_joined` and its fields; merged with #1218 here.
-_MODEL_TEXT_SHA256 = "3daed8552320cee46759a1ddb06732358eb4144c2e5d51427660f590ec61d9e9"
+# RT-6.6 step 5 (0.130.0): after a forward the thread is the forwarded agent's (coordinator.md).
+# RT-6.6 step 15 (0.130.0): coordinator.md and SKILL.md teach `agent_joined`, a new agent without a task;
+# #1214 review: wait_for_events names `agent_joined` and its fields; merged with #1218 and #1221 here.
+_MODEL_TEXT_SHA256 = "40c9681fcf7a771d76b6d1aeb5d3944a11086c1ccbb09daed3711fe81bad3a4d"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
