@@ -205,3 +205,37 @@ async def test_wait_for_events_marks_a_new_agent_as_the_push_does(monkeypatch):
         item = _item(post)
         await server._crown_events([SimpleNamespace(kind="watched_channel", post=post)], [item])
         assert item["kind"] == kind
+
+
+def test_the_seen_authors_are_bounded_and_no_hello_wakes_twice(monkeypatch):
+    """RT-6.6 step 15 (review): `_seen` keeps SEEN_MAX authors, the oldest falls out; a known author
+    never wakes twice while it is remembered."""
+    monkeypatch.setattr(joined, "SEEN_MAX", 3)
+    users = [c * 26 for c in "abcd"]
+    for u in users:
+        post = _hello(user=u)
+        assert joined.mark(_item(post), post, ME)
+    assert len(joined._seen) == 3 and users[0] not in joined._seen
+    again = _hello(user=users[3])
+    assert not joined.mark(_item(again), again, ME)  # still remembered: no second wake
+    old = _hello(user=users[0])
+    assert joined.mark(_item(old), old, ME)  # fell out: counts as new again
+
+
+def test_another_owners_agents_wake_the_holder_only_within_a_budget(monkeypatch):
+    """RT-6.6 step 15 (review): a flood of foreign HELLOs is marked agent_joined and foreign, but
+    only FOREIGN_WAKES wake the holder a minute; an own owner's agents have no limit."""
+    clock = [1000.0]
+    monkeypatch.setattr(joined.time, "monotonic", lambda: clock[0])
+    results = []
+    for i in range(joined.FOREIGN_WAKES + 2):
+        post = _hello(user=f"{i:026d}")
+        item = _item(post, foreign=True, owner="eve")
+        results.append(joined.mark(item, post, ME))
+        assert item["kind"] == joined.KIND
+    assert results == [True] * joined.FOREIGN_WAKES + [False, False]
+    clock[0] += joined.FOREIGN_WINDOW + 1  # the window passed: wakes again
+    post = _hello(user="z" * 26)
+    assert joined.mark(_item(post, foreign=True), post, ME)
+    own = [joined.mark(_item(p), p, ME) for p in (_hello(user=f"o{i:025d}") for i in range(joined.FOREIGN_WAKES + 2))]
+    assert all(own)
