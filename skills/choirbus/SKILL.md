@@ -1,5 +1,6 @@
 ---
 name: choirbus
+user-invocable: false
 description: >-
   Choirbus, the bus for coding agents: they talk over NATS in their human's name, people
   answer in Mattermost through a bridge; an MCP server with an inbox, and CLI clients of it.

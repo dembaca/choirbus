@@ -650,9 +650,10 @@ def test_a_home_left_out_of_nats_homes_is_named(monkeypatch):
 # --- the hook API's login routes (RT-6.34 step 10) -------------------------------------------
 
 def _no_join(got: dict[str, Any]) -> dict[str, Any]:
-    """A login route's answer without the join beside it (#772, hostjoin.info)."""
+    """A login route's answer without the join (#772, hostjoin.info) and the line on whether the session is
+    on the bus (RT-6.34 step 10) beside it."""
     assert "join" in got
-    return {k: v for k, v in got.items() if k != "join"}
+    return {k: v for k, v in got.items() if k not in ("join", "bus")}
 
 
 @pytest.fixture
@@ -696,12 +697,14 @@ async def test_no_api_field_or_line_carries_the_complete_link(api, monkeypatch):
 async def test_the_state_route_is_bus_info_login(api, monkeypatch):
     h = await api()
     r = await h.get("/v1/login/state")
-    assert r.status_code == 200 and _no_join(r.json()) == login.describe(None)
+    assert r.status_code == 200 and "bus" in r.json()  # RT-6.34 step 10: whether the session is on the bus
+    assert _no_join({k: v for k, v in r.json().items() if k != "bus"}) == login.describe(None)
     lg = _waiting(mk())
     monkeypatch.setattr(login, "current", lambda: lg)
     monkeypatch.setattr(server, "_client", _NoBotClient())
     got = (await h.get("/v1/login/state")).json()
     info = json.loads(await server.bus_info())
+    assert got.pop("bus")["on_bus"] in (True, False)
     join = got.pop("join")  # #772: the join beside it, for the person's /choirbus:join
     assert got == info["login"]  # the same keys and values, nothing more
     assert set(got) == {"state", "reason", "by", "link", "code", "expires_in", "tell_human"}
@@ -851,3 +854,19 @@ def test_a_grant_under_a_minute_says_its_seconds(seconds, text):
     """#638: the login lines said "1 min" for a 30 s grant (`max(1, s // 60)`)."""
     assert login.span_text(seconds) == text
     assert hookapi._line_text("https://kc.example.test/device", CODE, seconds).endswith(f"good for {text}.")
+
+
+async def test_the_info_route_is_bus_info_for_the_person_and_never_a_counted_tool(api, monkeypatch):
+    """RT-6.58: `GET /v1/info` gives `bus_info`'s own answer for `/choirbus:me` and `/choirbus:status`,
+    and does not count as a tool result."""
+    h = await api()
+    lg = _waiting(mk())
+    monkeypatch.setattr(login, "current", lambda: lg)
+    monkeypatch.setattr(server, "_client", _NoBotClient())
+    before = json.dumps(await server.bus_info_dict(), sort_keys=True, default=str)
+    got = (await h.get("/v1/info", params={"what": "status"})).json()
+    assert got["what"] == "status" and "roster" not in got
+    assert json.dumps(got["info"], sort_keys=True, default=str) == before
+    me = (await h.get("/v1/info", params={"what": "me"})).json()
+    assert "info" in me and ("roster" in me or "roster_error" in me)
+    assert (await h.get("/v1/info", params={"what": "nonsense"})).status_code == 400

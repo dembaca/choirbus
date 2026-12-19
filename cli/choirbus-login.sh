@@ -136,6 +136,21 @@ join_field() {
 }
 
 state="$(field state)"
+# Whether the session is on the bus, first (RT-6.34 step 10): the login's reason says what the token is,
+# not whether the session is connected. Only a server that says it (`bus`); the other plugins' lines are as before.
+bus_on="$(jq -r '.bus | if type == "object" then (.on_bus | tostring) else empty end' <<<"$CB_BUS_BODY" 2>/dev/null)"
+case "$bus_on" in
+  true)
+    bus_home="$(jq -r '.bus.home // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:100]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+    bus_name="$(jq -r '.bus.name // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:100]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+    # the marks as bytes: no emoji literal in the shell code (RT-6.2 step 6)
+    printf '\xe2\x9c\x93 On the bus: ~%s as %s\n' "${bus_home:-?}" "${bus_name:-this session}"
+    ;;
+  false)
+    bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+    printf '\xe2\x9c\x97 Not on the bus: %s\n' "${bus_why:-the reason is not known}"
+    ;;
+esac
 case "$state" in
   token | waiting | cooling | error | starting | none) ;;
   *)
@@ -172,7 +187,8 @@ echo "Login state: ${state}"
 user="$(jq -r '.logged_in_as // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
 [[ -n "$user" ]] && echo "Logged in as: ${user}"
 reason="$(field reason)"
-[[ -n "$reason" ]] && echo "Reason: ${reason}"
+# a token held on a session that is on the bus needs no reason: everything is in order
+[[ -n "$reason" && ! ( "$state" == token && "$bus_on" == true ) ]] && echo "Reason: ${reason}"
 by="$(field by)"
 case "$by" in
   link) echo "Approve at: this machine (the device login)" ;;
