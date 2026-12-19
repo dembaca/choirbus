@@ -568,45 +568,50 @@ class Login:
                                  "(set CB_RESPONSIBLE_HUMAN or CB_TRUSTED_HUMANS)")
             if self._kept is not None:
                 return await self._refresh_kept(human)
-            entry = keystore.refresh_entry(self.settings.issuer, self.settings.client_id, human)
-            async with self._file_lock(entry):
-                # The mark on the host, whoever left it: a cooldown another process set
-                # while this one was running counts too, so it is read before every
-                # decision to start an approval, not once per object (measured in the
-                # lab: three Keycloak links in two minutes for what the human saw as one
-                # agent).
-                await self._io(self._load_cooldown, human)
-                # Loaded only now: another process may have refreshed meanwhile,
-                # and its stored token is the one to use, never the old one.
-                refresh = await self._io(self._stored_refresh, human)
-                if refresh:
-                    try:
-                        await self._refresh(refresh, human)
-                        await self._io(self._clear_cooldown, human)
-                        return self._tokens.access
-                    except _InvalidGrant:
-                        log.info("login: the refresh token is no longer valid, asking for a new approval")
-                        await self._io(self._drop_refresh, human)
-                wait = self._cooldown_until - self._now()
-                if wait > 0:
-                    # The first error, where this process saw it: "failed" alone hides
-                    # whether Keycloak was down or no DM could go out.
-                    cause = f" ({self._cooldown_cause})" if self._cooldown_cause else ""
-                    raise CoolingDown(f"the last approval {self._cooldown_why}{cause}; "
-                                      f"a new one starts in {int(wait) + 1} s")
+            return await self._from_store(human)
+
+    async def _from_store(self, human: str) -> str:
+        """The stored login under its entry's lock: refresh it, else a new approval unless the
+        host cools down."""
+        entry = keystore.refresh_entry(self.settings.issuer, self.settings.client_id, human)
+        async with self._file_lock(entry):
+            # The mark on the host, whoever left it: a cooldown another process set
+            # while this one was running counts too, so it is read before every
+            # decision to start an approval, not once per object (measured in the
+            # lab: three Keycloak links in two minutes for what the human saw as one
+            # agent).
+            await self._io(self._load_cooldown, human)
+            # Loaded only now: another process may have refreshed meanwhile,
+            # and its stored token is the one to use, never the old one.
+            refresh = await self._io(self._stored_refresh, human)
+            if refresh:
                 try:
-                    await self._approve(human)
-                except LoginError as exc:
-                    # Any failure, not only a denial: else every call would
-                    # send a new DM and leave a new session open in Keycloak.
-                    if self._cooldown_until <= self._now():
-                        if isinstance(exc, NoRole):
-                            await self._io(self._cool_down, "lacked the realm role", human, "", exc)
-                        else:
-                            await self._io(self._cool_down, "failed", human, str(exc), exc)
-                    raise
-                await self._io(self._clear_cooldown, human)
-                return self._tokens.access
+                    await self._refresh(refresh, human)
+                    await self._io(self._clear_cooldown, human)
+                    return self._tokens.access
+                except _InvalidGrant:
+                    log.info("login: the refresh token is no longer valid, asking for a new approval")
+                    await self._io(self._drop_refresh, human)
+            wait = self._cooldown_until - self._now()
+            if wait > 0:
+                # The first error, where this process saw it: "failed" alone hides
+                # whether Keycloak was down or no DM could go out.
+                cause = f" ({self._cooldown_cause})" if self._cooldown_cause else ""
+                raise CoolingDown(f"the last approval {self._cooldown_why}{cause}; "
+                                  f"a new one starts in {int(wait) + 1} s")
+            try:
+                await self._approve(human)
+            except LoginError as exc:
+                # Any failure, not only a denial: else every call would
+                # send a new DM and leave a new session open in Keycloak.
+                if self._cooldown_until <= self._now():
+                    if isinstance(exc, NoRole):
+                        await self._io(self._cool_down, "lacked the realm role", human, "", exc)
+                    else:
+                        await self._io(self._cool_down, "failed", human, str(exc), exc)
+                raise
+            await self._io(self._clear_cooldown, human)
+            return self._tokens.access
 
     async def _refresh_kept(self, human: str) -> str:
         """After `rotate` (RT-6.34 step 10): the login lives in this process's memory only. The
