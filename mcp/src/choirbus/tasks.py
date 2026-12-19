@@ -42,11 +42,41 @@ _SPEC = re.compile(r"\bRT-\d+\.\d+\b|\b[A-Z][A-Z0-9]+-\d+\b(?!\.\d)")
 _LEAD = re.compile(r"^[^\w@#]*(TASK|DELEGATE)\b[\s·:–`-]*")  # `TASK` too (RT-6.14 step 2)
 
 
+_MENTION = re.compile(r"(?<![\w.-])@([a-z0-9][\w.-]*\w)", re.I)
+# The bus's agent names known beside the forms (RT-6.6 step 5): the roster's usernames, NATS names
+# and every name a row owns (the bridge's bot of it, its readable name), and the bridge's bot
+# prefixes, as the last roster read over NATS found them (lease._rows, note_agents).
+_known: frozenset[str] = frozenset()
+_prefixes: frozenset[str] = frozenset()
+
+
+def note_agents(names: Collection[str], prefixes: Collection[str] = ()) -> None:
+    """Remember the agent names and bridge bot prefixes of the last roster read (lease._rows)."""
+    global _known, _prefixes
+    _known = frozenset(n.lower() for n in names if n)
+    _prefixes = frozenset(p.lower() for p in prefixes if p)
+
+
+def is_agent_name(name: str) -> bool:
+    """A name of the bus's agents (RT-6.6 step 5, #402): the registrar's prefix (arc42 §7.1), a
+    NATS name or the bridge's bot of one by its form (natsbus.is_nats_user: it ends in the name's
+    25 characters of base32), the bridge's bot prefix, or a name the roster showed. Lower case."""
+    from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
+
+    return (name.startswith(session_file.agent_prefix().lower()) or name in _known
+            or any(name.startswith(p) for p in _prefixes) or is_nats_user(name))
+
+
 def mentions(message: str) -> list[str]:
-    """Agents a post @-mentions: names with the registrar's prefix (arc42 §7.1),
-    lower case, read as departed.mentioned does (no `a@agent-x.example`)."""
-    pattern = rf"(?<![\w.-])@({re.escape(session_file.agent_prefix())}[\w.-]*\w)"
-    return [m.lower() for m in re.findall(pattern, message, re.I)]
+    """Agents a post @-mentions, each once, lower case (is_agent_name): any name of the bus's
+    agents, not only the registrar's prefix, so a person's `@cb-…` or `@<readable name>` names an
+    agent too (RT-6.6 step 5). Read as departed.mentioned does (no `a@agent-x.example`)."""
+    out: list[str] = []
+    for m in _MENTION.findall(message or ""):
+        name = m.rstrip(".").lower()
+        if name not in out and is_agent_name(name):
+            out.append(name)
+    return out
 
 
 def since_ms(now: float | None = None) -> int:
