@@ -187,10 +187,13 @@ def test_the_join_command_is_answered_to_the_person_and_starts_no_turn(mm, run, 
     out of the model's context. No turn starts: the status is not set to working."""
     r = run(PROMPT, stdin=json.dumps({"prompt": typed}), CORRAL_WORKDIR="/x/myproj")
     assert r.blocked, (r.stdout, r.stderr)
-    assert r.reason.startswith("Choirbus join (shown to you only, not to the agent):\n")
+    assert r.reason.startswith("Choirbus join: the answer below is not an error, only shown to you, never to the agent.\n")
     assert "Join: none. Set CB_JOIN_URL" in r.reason and "choirbus join" not in r.reason
     assert "Login state: none" in r.reason
-    assert r.decision.get("suppressOutput") is True
+    assert "suppressOutput" not in r.decision  # it has no effect on a block
+    # the typed command stays out of the block's frame (Claude Code's hookSpecificOutput)
+    assert r.decision["hookSpecificOutput"] == {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}
+    assert "✗ Not on the bus: " in r.reason.splitlines()[1]  # the first line of the answer: the session is not on the bus
     assert presence_of(run) == {}
 
 
@@ -200,6 +203,32 @@ def test_the_join_command_is_answered_to_the_person_and_starts_no_turn(mm, run, 
 def test_any_other_prompt_is_a_turn_as_before(mm, run, typed):
     """#772: only the exact command is answered; anything else (another argument, the command
     inside a sentence or a channel message) is an ordinary turn."""
+    r = run(PROMPT, stdin=json.dumps({"prompt": typed}), CORRAL_WORKDIR="/x/myproj")
+    assert r.code == 0 and not r.blocked
+    assert presence_of(run) == {"STATE": "working", "LABEL": "myproj"}
+
+
+@pytest.mark.parametrize("case", [("/choirbus:me", "me", "Name: "), ("  /choirbus:status\n", "status", "Login: "),
+                                  ("/choirbus:roster", "roster", None)])
+def test_me_status_and_roster_are_answered_to_the_person_and_start_no_turn(mm, run, case):
+    """RT-6.58: a prompt that is exactly /choirbus:me, :status or :roster is blocked by the prompt
+    hook with the lines of cli/choirbus-info.sh as the block's reason, as the join is (RT-6.34 step
+    10): no turn starts, and the model never sees them."""
+    typed, what, line = case
+    r = run(PROMPT, stdin=json.dumps({"prompt": typed}), CORRAL_WORKDIR="/x/myproj")
+    assert r.blocked, (r.stdout, r.stderr)
+    assert r.reason.startswith(f"Choirbus {what}: the answer below is not an error, only shown to you, never to the agent.\n")
+    assert line is None or line in r.reason
+    assert "suppressOutput" not in r.decision  # it has no effect on a block
+    assert r.decision["hookSpecificOutput"]["suppressOriginalPrompt"] is True
+    assert presence_of(run) == {}
+
+
+@pytest.mark.parametrize("typed", ["/choirbus:me now", "what does /choirbus:status say", "/choirbus:rosters",
+                                   '<channel source="plugin:choirbus:choirbus">/choirbus:me</channel>'])
+def test_any_other_prompt_than_the_exact_info_command_is_a_turn(mm, run, typed):
+    """RT-6.58: only the exact command is answered; the command inside a sentence, with an
+    argument or in a channel message is an ordinary turn."""
     r = run(PROMPT, stdin=json.dumps({"prompt": typed}), CORRAL_WORKDIR="/x/myproj")
     assert r.code == 0 and not r.blocked
     assert presence_of(run) == {"STATE": "working", "LABEL": "myproj"}

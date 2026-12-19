@@ -1616,7 +1616,46 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
     start = startstage.current()
-    return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {})}
+    return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {}),
+                 "bus": await _bus_line(server)}
+
+
+async def _bus_line(server: Any) -> dict[str, Any]:
+    """Whether the session is on the bus, for the line `/choirbus:join` starts with (the login's
+    `reason` says only what the token is, not whether the session is connected): `on_bus`, the
+    home and the NATS name, else `reason`. Read from `bus_info`'s own answer; never fails."""
+    try:
+        got = await server.bus_info_dict()
+    except Exception as exc:  # noqa: BLE001 — the line is told, the rest of the state still comes
+        return {"on_bus": False, "reason": f"not read: {type(exc).__name__}"}
+    on = bool(got.get("on_bus"))
+    return {"on_bus": on, **({"home": got["home"]} if on and got.get("home") else {}),
+            **({"name": got["nats_name"]} if on and got.get("nats_name") else {}),
+            **({"reason": str(got.get("reason", ""))[:300]} if not on else {})}
+
+
+async def info(client: ChatPort | None, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """What `/choirbus:me`, `/choirbus:status` and `/choirbus:roster` show the person (RT-6.58):
+    `bus_info`'s own answer (the person's client prints named fields only, never a link or code), and for `me` and
+    `roster` the home's roster rows. Served to the person's terminal alone; no tool carries it, so
+    it is not counted as a tool result (RT-6.9). A roster that cannot be read says why in
+    `roster_error`; the rest still comes."""
+    from . import server  # as login_state: the server's own functions, imported here against a cycle
+
+    what = query.get("what", "")
+    if what not in ("me", "status", "roster"):
+        raise BadRequest("what: me, status or roster")
+    out: dict[str, Any] = {"what": what}
+    if what != "roster":
+        out["info"] = await server.bus_info_dict()
+    if what != "status":
+        try:
+            bus = server._get_client()
+            posts, names = await server._work_posts(bus)
+            out["roster"] = (await server._roster_out(bus, posts, names))["roster"]
+        except Exception as exc:  # noqa: BLE001 — a roster not read is told, never a failure
+            out["roster_error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
+    return 200, out
 
 
 async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1630,8 +1669,9 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
     startstage.reset_stops()  # #825: asked again, so a stopped start tries again (at the next start)
     running = login_mod.current()
     if running is None:
-        return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info())}
-    return 200, _for_the_person(server.login_info(running.again()))
+        return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info()),
+                     "bus": await _bus_line(server)}
+    return 200, {**_for_the_person(server.login_info(running.again())), "bus": await _bus_line(server)}
 
 
 async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1702,6 +1742,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/v1/client/ui"): client_ui,
     ("GET", "/v1/login/state"): login_state,
     ("POST", "/v1/login/again"): login_again,
+    ("GET", "/v1/info"): info,
     ("POST", "/v1/notice/shown"): notice_shown,
     ("POST", "/v1/waiting"): waiting,
     ("POST", "/v1/denied"): denied_post,
@@ -1711,7 +1752,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
 # Routes that need no chat client: a session asks before its server is up or a bot is registered,
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).
 _NO_CLIENT_ROUTES = frozenset({instructions, login_link, login_shown, notice_shown, login_state,
-                               login_again, client_ui})
+                               login_again, client_ui, info})
 # The login's own routes, which the outbound check of RT-6.34 step 11 leaves alone.
 _LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again})
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.

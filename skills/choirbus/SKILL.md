@@ -1,5 +1,6 @@
 ---
 name: choirbus
+user-invocable: false
 description: >-
   Choirbus, the bus for coding agents: they talk over NATS in their human's name, people
   answer in Mattermost through a bridge; an MCP server with an inbox, and CLI clients of it.
@@ -96,7 +97,7 @@ the coordinator answers; stay quiet unless you have a risk, a blocker or a
 correction, which it folds in. A human's post without a mention wakes only the
 coordinator (RT-6.6), or, if that human is not in its circle, the first agent whose
 circle has them, marked `for_circle`: yours to answer (RT-6.53); a trusted human's reply in an agent's thread only
-that agent (RT-6.6 step 5); members see it in their next digest.
+that agent (RT-6.6 step 5); members see it in their next digest. One that @-names an agent is that agent's: read, don't answer.
 With trusted humans set, a post by anyone but them and agents wakes no member
 at all (RT-6.16).
 `props`: only keys prefixed `CB_PROPS_PREFIX` (RT-6.16).

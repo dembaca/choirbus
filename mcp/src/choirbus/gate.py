@@ -122,7 +122,7 @@ class _Root:
 _roots: dict[str, _Root] = {}
 ROOTS_KEPT = 2000
 ROOT_TTL_SEC = 60.0
-_reach: tuple[float, dict[str, str]] | None = None
+_reach: tuple[float, dict[str, frozenset[str]]] | None = None
 
 
 # A thread that could not be read, root → time.monotonic() of the failure: not
@@ -169,18 +169,17 @@ async def thread_facts(client: ChatPort, root_id: str,
     return facts
 
 
-async def _reachable_here(client: ChatPort) -> dict[str, str]:
-    """The home's reachable peers, id → username in lower case (lease.roster,
-    the same rows RT-6.21 reads for departed and not here), without the
-    ambassadors of other homes and without foreign agents (owners.foreign, in
-    doubt foreign: ADR-001, the crown defers only to a peer: it cannot know a
-    foreign agent's gate); empty when the roster cannot be read, and so for
-    COORD_TTL_SEC."""
+async def _reachable_here(client: ChatPort) -> dict[str, frozenset[str]]:
+    """The peers in the home's channel that answer in their own thread now, id → every name it is
+    mentioned by, lower case (lease.thread_agents): home agents, guests and ambassadors of the
+    same owner alike (RT-6.22), each awake (not silent, not 💤 idle: a sleeping agent's thread is
+    the crown's again), without foreign agents (owners.foreign, in doubt foreign: ADR-001, the
+    crown defers only to a peer: it cannot know a foreign agent's gate); empty when the channel
+    cannot be read, and so for COORD_TTL_SEC."""
     global _reach
     now = time.monotonic()
     if _reach is None or now - _reach[0] > COORD_TTL_SEC:
-        rows = {r.user_id: r.username.lower() for r in await lease.roster(client)
-                if r.user_id and not r.crown_of}
+        rows = await lease.thread_agents(client)
         foreign = set(await owners.foreign(client, set(rows)))
         _reach = (now, {i: n for i, n in rows.items() if i not in foreign})
     return _reach[1]
@@ -244,7 +243,7 @@ async def other_agents_thread(client: ChatPort, root_id: str, uid: str) -> bool 
         return True
     if facts.by_agent:
         return False  # an agent's root, not a reachable peer's: the crown's
-    named = {i for i, n in peers.items() if n in facts.named and i != uid}
+    named = {i for i, names in peers.items() if names & set(facts.named) and i != uid}
     if not named:
         return False
     try:
@@ -323,10 +322,7 @@ async def mentioned_agent_trusts(client: ChatPort, post: Post, author: str, me: 
     counts by the registrar's prefix or as a NATS name, which has none since #274 (#599);
     a NATS row matches by its username or its NATS name. Only the notice depends on it:
     the trust is the mentioned agent's own circle, read below."""
-    from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
-    prefix = session_file.agent_prefix().lower()
-    named = {n for m in re.findall(r"@([\w.-]*\w)", post.message)
-             if (n := m.lower()).startswith(prefix) or is_nats_user(n)}
+    named = set(tasks.mentions(post.message))  # any agent name (tasks.is_agent_name, RT-6.6 step 5)
     if not named or post.from_webhook:
         return False
     try:

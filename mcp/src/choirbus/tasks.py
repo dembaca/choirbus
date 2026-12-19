@@ -42,11 +42,60 @@ _SPEC = re.compile(r"\bRT-\d+\.\d+\b|\b[A-Z][A-Z0-9]+-\d+\b(?!\.\d)")
 _LEAD = re.compile(r"^[^\w@#]*(TASK|DELEGATE)\b[\s·:–`-]*")  # `TASK` too (RT-6.14 step 2)
 
 
+_MENTION = re.compile(r"(?<![\w.-])@([a-z0-9][\w.-]*\w)", re.I)
+# The bus's agent names known beside the forms (RT-6.6 step 5): the roster's usernames, NATS names
+# and every name a row owns (the bridge's bot of it, its readable name), and the bridge's bot
+# prefixes, as the last roster read over NATS found them (lease._rows, note_agents).
+_known: frozenset[str] = frozenset()
+_prefixes: frozenset[str] = frozenset()
+# Each such name -> the agent's NATS name (its row's id), so a TASK to `@cb-…` or a readable name
+# is taken by that agent's ACK, which carries its NATS name (RT-6.14 step 3).
+_agent_of: dict[str, str] = {}
+
+
+def note_agents(names: Collection[str] | Mapping[str, str], prefixes: Collection[str] = ()) -> None:
+    """Remember the agent names and bridge bot prefixes of the last roster read (lease._rows);
+    a mapping also says whose each name is (name -> NATS name)."""
+    global _known, _prefixes, _agent_of
+    _known = frozenset(n.lower() for n in names if n)
+    _prefixes = frozenset(p.lower() for p in prefixes if p)
+    _agent_of = ({n.lower(): str(i).lower() for n, i in names.items() if n and i}
+                 if isinstance(names, Mapping) else {})
+
+
+def agent_of(name: str) -> str:
+    """The NATS name of the agent `name` names, as the last roster read showed it; else `name`."""
+    return _agent_of.get(name.lower(), name)
+
+
+def is_agent_name(name: str) -> bool:
+    """A name of the bus's agents (RT-6.6 step 5, #402): the registrar's prefix (arc42 §7.1), a
+    NATS name or the bridge's bot of one by its form (natsbus.is_nats_user: it ends in the name's
+    25 characters of base32), the bridge's bot prefix, or a name the roster showed. Lower case."""
+    from .natsbus import is_nats_user  # natsbus pulls in the NATS client: only when asked
+
+    return (name.startswith(session_file.agent_prefix().lower()) or name in _known
+            or any(_bot_of(name, p) for p in _prefixes) or is_nats_user(name))
+
+
+def _bot_of(name: str, prefix: str) -> bool:
+    """`name` is a bot of the bridge's `prefix`: it needs no separator (2–32 characters), so
+    `cb` would also start `@cbauer`; a bot name has one between prefix and rest (`cb-…`)."""
+    rest = name[len(prefix):] if name.startswith(prefix) else ""
+    sep = ("-", "_", ".")
+    return bool(rest) and (prefix.endswith(sep) or (rest[0] in sep and len(rest) > 1))
+
+
 def mentions(message: str) -> list[str]:
-    """Agents a post @-mentions: names with the registrar's prefix (arc42 §7.1),
-    lower case, read as departed.mentioned does (no `a@agent-x.example`)."""
-    pattern = rf"(?<![\w.-])@({re.escape(session_file.agent_prefix())}[\w.-]*\w)"
-    return [m.lower() for m in re.findall(pattern, message, re.I)]
+    """Agents a post @-mentions, each once, lower case (is_agent_name): any name of the bus's
+    agents, not only the registrar's prefix, so a person's `@cb-…` or `@<readable name>` names an
+    agent too (RT-6.6 step 5). Read as departed.mentioned does (no `a@agent-x.example`)."""
+    out: list[str] = []
+    for m in _MENTION.findall(message or ""):
+        name = m.rstrip(".").lower()
+        if name not in out and is_agent_name(name):
+            out.append(name)
+    return out
 
 
 def since_ms(now: float | None = None) -> int:
@@ -126,7 +175,7 @@ def build(
                 "pr": None, "branch": None, "updated": p.create_at,
                 "mandated": (mandated or {}).get(p.id),
                 "followed": followed.get(p.id),
-                "_candidates": [m for m in mentions(msg) if m != who(p)],
+                "_candidates": [a for a in dict.fromkeys(map(agent_of, mentions(msg))) if a != who(p)],
             }
     for p in order:
         if p.root_id in tasks:

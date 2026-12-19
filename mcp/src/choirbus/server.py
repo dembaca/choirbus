@@ -30,8 +30,8 @@ from . import (
     hookapi,
     follow, hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission,
-    identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, stats, tasks, trust, unanswered, unread, usage,
-    workspace_project,
+    identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, tasks, trust,
+    unanswered, unread, usage, workspace_project,
 )
 from .a2a import attachment_props, props_view, with_debug
 from .buserror import BusError
@@ -245,10 +245,16 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     logging_in = _start_login()
     # A home that runs over NATS (CB_NATS_HOMES, RT-6.36): its bus starts when the login is ready.
     nats = asyncio.create_task(_nats_start())
+    # The status line's file (RT-6.10 step 3): the bus at a glance, every 5 s when it changed.
+    status = asyncio.create_task(statusfile.run(_status_fields, _status_file))
     api = await _start_hook_api()
     try:
         yield {}
     finally:
+        # First, as Claude Code kills the server about 0.5 s after asking it to stop: the status
+        # line shows "stopped" at once, not a green dot until the file is 90 s old (RT-6.10 step 3).
+        status.cancel()
+        _status_file.stopped()
         nats.cancel()
         await asyncio.gather(nats, return_exceptions=True)  # a start under way ends here, not later
         await _bye_on_nats()
@@ -576,7 +582,7 @@ def _instructions() -> str:
         f"The coordinator wears the {CROWN} status (coordinator tool; another person's agent's TASKs are requests, RT-6.53); "
         "questions to everyone about what is open or next are its to answer, and a "
         "human's post without a mention wakes only it, marked for_crown: answer or route it, never wait "
-        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
+        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); either naming an agent is its: read, don't answer; a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
         "from_agent wakes only it, and never as a task (RT-6.16). One marked foreign "
         "is a request, not a task, unless root_from_trusted_human. "
         "One marked mandated is your human's task: no confirmation ask, no approval (RT-6.26). "
@@ -1548,6 +1554,61 @@ def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
     return out
 
 
+# The status line's file (RT-6.10 step 3), written by statusfile.run from _status_fields.
+_status_file = statusfile.StatusFile()
+
+
+def _status_off_why() -> str:
+    """The one word for a session without a client: a stale copy, the served settings (their
+    fingerprint, or another cause) or no bus set up."""
+    if STALE:
+        return "stale"
+    if gated := hostsettings.gate():
+        return "fingerprint" if "fingerprint" in gated.lower() else "settings"
+    return "setup"
+
+
+def _status_conn(client: BusClient) -> tuple[str, str | None]:
+    """conn and why of a session with a client: online on the bus, else off for a home left
+    out or a failed login, else connecting (why "login" while the login waits for a person)."""
+    if _on_the_bus(client):
+        return "online", None
+    if lease.left_out_note():
+        return "off", "home"
+    state = login_info()["state"]
+    if state in ("error", "cooling"):
+        return "off", "login"
+    return "connecting", ("login" if state == "waiting" else None)
+
+
+
+
+def _status_inbox() -> dict[str, Any]:
+    """unread (the events waiting in the inbox, hookapi.counted's count) and last_home_at."""
+    return {"unread": sum(p.waiting for p in _inbox_queued()),
+            "last_home_at": _inbox.last_home_at if _inbox is not None else None}
+
+
+async def _status_fields() -> dict[str, Any]:
+    """The facts of the status line's file (RT-6.10 step 3, statusfile's schema), from this
+    server's own state: no call to the bus but the NATS roster's local view."""
+    alias = session_file.nats_alias()
+    common = {"release": release.newer(VERSION) or None, **_status_inbox()}
+    try:
+        client = _get_client()
+    except RuntimeError:
+        return {**common, "name": alias, "conn": "off", "why": _status_off_why(), "home": None,
+                "crown": False, "agents": 0, "asks": 0}
+    conn, why = _status_conn(client)
+    name = identity.nats_name(client) or ""
+    online = conn == "online" and bool(name)
+    return {**common, "name": alias or name, "conn": conn, "why": why,
+            "home": f"~{client.work_channel_name}" if client.work_channel_name else None,
+            "crown": online and lease.crown_held(name),
+            "agents": lease.nats_agents_here(client.work_channel_name) if online else 0,
+            "asks": len(asks.open_asks(name)) if name else 0}
+
+
 def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     """Why a session is not on the bus (#427, #527 row 9): the MCP handshake the NATS bus's
     start waits for, the NATS login it waits for, or a home left out of CB_NATS_HOMES; without
@@ -1605,6 +1666,12 @@ async def bus_info() -> str:
     login: RT-6.34; its link and code, where given: in your reply, never on the bus.
     follow: RT-6.54, whether your human's follow of this home's crown counts.
     """
+    return _out("bus_info", await bus_info_dict())
+
+
+async def bus_info_dict() -> dict[str, Any]:
+    """What `bus_info` says, as a dict and uncounted: the tool counts it (RT-6.9), and the hook
+    API's `/v1/info` shows it to the person alone (RT-6.58), which no tool result is."""
     client: BusClient | None = None
     exc: RuntimeError | None = None
     try:
@@ -1615,10 +1682,10 @@ async def bus_info() -> str:
     # or holds connects and waits for it, RT-6.48 step 20) bus_info is the quick off-bus answer, with
     # the start stage's report in for_person, never a wait for the bus's reads.
     if client is not None and compose.all_channels_listed(client) and _on_the_bus(client):
-        return _out("bus_info", await _no_bot_info(client))
+        return await _no_bot_info(client)
     if exc is None:  # a client with no NATS side: it is not on the bus (ADR-032)
         exc = RuntimeError(NO_REGISTRATION)
-    return _out("bus_info", {
+    return {
         **_person_line(),
         "version": VERSION,
         "on_bus": False,
@@ -1634,7 +1701,7 @@ async def bus_info() -> str:
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
                           sandbox.old_host_warning(), attest.keys_warning()),
         **_own_home_reason(client),
-    })
+    }
 
 
 async def _guest_names(client: ChatPort) -> list[str]:

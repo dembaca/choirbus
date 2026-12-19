@@ -47,6 +47,8 @@ itself: SKILL.md (*Coordinator*).
   so does a trusted human's reply in a reachable peer's thread (its ask,
   task or status, or a human's thread naming it once it posted there), even
   where you posted: that agent answers, unless the reply names you.
+  A `for_crown` post that @-names an agent (`@cb-…` too) is that agent's:
+  read it, do not answer. A 💤 agent's thread is yours again.
   When it means an agent (by name, project or task), reply in its thread with
   `@<agent>` and the request in one line; do not just say it is not for you.
   Answer what is meant for everyone.
