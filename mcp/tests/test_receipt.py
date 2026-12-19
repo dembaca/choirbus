@@ -171,7 +171,7 @@ async def test_a_reply_in_the_agents_own_thread_is_its_to_receipt(chat):
 async def test_the_holder_owes_nothing_for_a_reply_in_another_agents_thread(chat, monkeypatch):
     """Blind spot 2: a human's reply in a reachable peer's thread is that agent's; the 👑 would
     show a 👀 for a post it was never given."""
-    async def theirs(client, root, uid):
+    async def theirs(client, root, uid, **_):
         return True
     monkeypatch.setattr(gate, "other_agents_thread", theirs)
     _hold()
@@ -234,7 +234,7 @@ async def test_a_dm_and_an_fyi_in_the_own_thread_owe_nothing(chat):
 async def test_the_holder_owes_one_receipt_not_two_in_another_agents_thread(chat, monkeypatch):
     """1: a thread another agent started and the holder posted in: a human's reply is that agent's
     (as wake_reason), so the holder owes none even though the thread is also its own."""
-    async def theirs(client, root, uid):
+    async def theirs(client, root, uid, **_):
         return True
     monkeypatch.setattr(gate, "other_agents_thread", theirs)
     _hold()
