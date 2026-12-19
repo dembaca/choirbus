@@ -1093,7 +1093,9 @@ async def _(a: Audit) -> None:
     assert out.returncode == 0, out.stderr
     lines = out.stdout.decode().splitlines()
     state = next((i for i, line in enumerate(lines) if line.startswith("Login state: ")), -1)
-    assert state > 0 and lines[0].startswith("Join: "), lines
+    join = next((i for i, line in enumerate(lines) if line.startswith("Join: ")), -1)
+    # RT-6.58: the first line says whether the session is on the bus, the join's lines follow
+    assert lines[0].startswith(("✓ ", "✗ ")) and 0 < join < state, lines
 
 
 @row("shell_statusline")
