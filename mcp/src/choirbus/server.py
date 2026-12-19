@@ -2900,7 +2900,7 @@ async def _card_task(client: ChatPort, uid: str, title: str, root: Post | None) 
     (_hello, ownpost.keep_hello, lease.card_changed), with no new HELLO; a later announce
     wins. Only a TASK by a trusted human or a peer agent (CARD_AUTHORS). Never fails the post."""
     task = hellocard.task_of(title)
-    if not task or root is None or _hello.get("task") == task:
+    if root is None or task in ("", _hello.get("task")):
         return
     try:
         if (await gate.author_classes(client, [root]))[0] not in CARD_AUTHORS:
