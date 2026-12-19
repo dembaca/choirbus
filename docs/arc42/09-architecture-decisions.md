@@ -7978,12 +7978,12 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
 ## ADR-039: A long-lived `dev` branch for the lab, `main` for releases only, and hotfixes from the last tag
 
 **Status:** Proposed 2026-12-19; not built. The content was decided by the owner on 2026-12-18 and
-2026-12-19; written on the 👑's task (bus post n1:ai-agent-bus-dev:26478). It replaces, once
-accepted, the release branches of 2026-12-02 (CLAUDE.md, *Release branches*; ask
-n1:ai-agent-bus-dev:5393 and the thread of n1:ai-agent-bus-dev:5633). The questions at the end are
-open.
+2026-12-19; written on the 👑's task (bus post n1:ai-agent-bus-dev:26478), reviewed in
+n1:ai-agent-bus-dev:26541. It replaces, once accepted, the release branches of 2026-12-02
+(CLAUDE.md, *Release branches*; ask n1:ai-agent-bus-dev:5393 and the thread of
+n1:ai-agent-bus-dev:5633). The questions at the end are open.
 
-**Context** (checked against the 0.130.0 release branch):
+**Context** (checked against the 0.130.0 release branch and the repository's settings):
 
 - **A release branch per version.** From 0.108.0 a release is built on `release/<version>`, cut
   from `main`; fix and feature PRs target it, and its release PR merges it into `main`, where the
@@ -7993,19 +7993,28 @@ open.
   `keycloak.yml` and `testrig.yml` a pull request into `release/**` runs only with the `ci`
   label (the jobs' `if` tests `startsWith(github.base_ref, 'release/')`); pushes run on `main`
   only. The consolidated run on a release branch is started by hand (`gh workflow run … --ref`).
-- **`main` gets more than releases today.** Every push to `main` publishes the login service's
-  and the bridge's images (`auth.yml` and `bridge.yml`, their `publish` job on
-  `refs/heads/main`); Claude Code's marketplace follows the default branch, `main`, unchecked
-  ([RISK-42](11-risks-and-technical-debt.md#111-risk-register)).
-- **The tag check needs `main`.** `scripts/verify-release-tag.sh` refuses a tag whose commit is
-  not an ancestor of `refs/remotes/origin/main`; `publish.yml` runs it on every `v*` tag, and the
-  console checks a pinned tag's SSH signature against its release keys (RT-6.48 step 5). Neither
-  looks at any other branch.
+  The one schedule, `testrig.yml`'s nightly `full-nats` run with 50 stops (`cron "17 2 * * *"`),
+  runs on the default branch, `main`, as every GitHub schedule does.
+- **`main` publishes more than releases today.** A push to `main` publishes the login service's
+  and the bridge's images when their paths changed (`auth.yml`, `bridge.yml`), the console's image
+  `:main` (`checks.yml`, `publish-console`), and the website (`pages.yml`).
+- **Claude Code's marketplace follows `main`'s head** (`marketplace.json`, `"source": "./"`),
+  unchecked ([RISK-42](11-risks-and-technical-debt.md#111-risk-register)); a host on the
+  console's marketplace follows its verified pin instead (RISK-33).
+- **No branch is protected.** `main` and the release branches report `protected: false`; the only
+  ruleset is "Tag Rules" for `refs/tags/v*`. Squash and rebase merges are allowed. What reaches
+  `main` is a convention.
+- **The tag checks.** `scripts/verify-release-tag.sh`, run by `publish.yml` on every `v*` tag,
+  refuses a tag whose commit is not an ancestor of `refs/remotes/origin/main`. The console's pin
+  check (RT-6.48 step 5) checks the tag's signature against its release keys, not where the commit
+  lies.
 - **The version is bumped early.** A release branch carries the next version from its first
   commits on (`chore: version 0.130.0`), and doc-check lets the chart name the version of the
-  newest CHANGELOG entry before the bump (`opening_version`).
-- **The complexity ratchet and doc-check take a base** (`--base origin/release/<version>`,
-  `--base origin/main`).
+  newest CHANGELOG entry before the bump (`opening_version`). A host sums up the `Needs:` and
+  `Withdrawn:` lines of every entry between its version and the newest (`release.py`, `_between`).
+- **The complexity ratchet and doc-check take a base** (`--base origin/release/<version>`; *Before
+  you push* still says `--base origin/main` for doc-check). CodeScene leaves out PRs whose source
+  branch matches `^release/` ([docs/codescene.md](../codescene.md)).
 - **The owner wants fewer, larger releases** of improvements, and `main` to hold only what runs
   at DG-i.
 
@@ -8014,51 +8023,70 @@ open.
 1. **`dev` is the lab's branch.** One long-lived branch `dev`, cut once from `main`. Every fix
    and feature PR targets `dev`; no `release/<version>` branch is cut any more. The lab runs
    `dev`'s head.
-2. **`main` holds releases only.** A release is a PR that merges `dev` into `main` (a merge
-   commit, never a squash), on which the owner creates the signed tag `v<version>` as today
+2. **`main` holds releases only.** A release is a PR that merges `dev` into `main`, as a merge
+   commit; the owner creates the signed tag `v<version>` on that merge commit as today
    (*Releasing*). Nothing else reaches `main` but a hotfix (point 3). `main` stays the
-   repository's default branch, so Claude Code's marketplace follows released commits only.
-3. **A hotfix starts from the last tag.** `hotfix/<x.y.z>` (`x.y.z` the hotfix's own version,
-   one patch above the last release) is cut from the last tag `v<x.y.(z-1)>`, which is `main`'s
-   head. Its PR targets `main`, carries the patch bump with its CHANGELOG entry (with `Needs:` and
-   `Withdrawn:` lines where they apply), and the owner tags its merge commit. Then `main` is
-   merged back into `dev` (point 6).
-4. **CI.**
+   repository's default branch.
+3. **A hotfix starts from the last tag.** `hotfix/<x.y.z>` (`x.y.z` the hotfix's own version)
+   is cut from the last tag, which is `main`'s head. **A hotfix is a patch by definition:** a
+   fix with no new tool, argument or command and nothing breaking; what needs more waits for the
+   next release from `dev`. Its PR targets `main`, carries the patch bump with its CHANGELOG
+   entry (with `Needs:` and `Withdrawn:` lines where they apply), and merges as a merge commit.
+   Then `main` is merged back into `dev` (point 6).
+4. **Tags only on a merge commit in `main`.** The owner tags the release's or the hotfix's merge
+   commit in `main`, never a `hotfix/*` head or a commit of `dev`. `publish.yml` is the one check
+   of that (a commit not in `main` is refused before anything is published); the console's pin
+   check would take a signed tag anywhere, so the rule is the owner's, written here.
+5. **CI.**
    - *A PR into `dev`* runs no CI by default, as a PR into a release branch today; the `ci` label
      still starts a run of its own. Its gate is the local checks (*Before you push*), the compose
-     smoke rows that cover it, the cross-review and the merge go (point 5).
+     smoke rows that cover it, the cross-review and the merge go (point 7).
    - *`dev` itself* gets the whole suite (`checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`,
-     `testrig.yml` with `stops` at 5) on a schedule, once a night when its head moved, so a
-     failure is found while its author still knows the change, not at the end of a long release.
-     The 👑 sends each failure to its PR's author. Before the release PR the 👑 starts the run by
-     hand on `dev`'s head (`testrig.yml` with `stops` at 50 only for a change to the crown or
-     presence timers); **`dev` merges into `main` only after that run passed completely on the head
-     the release PR names**, and the release PR into `main` runs the full suite once more.
+     `testrig.yml`) regularly, so a failure is found while its author still knows the change.
+     Since a schedule runs only on the default branch, a small scheduled workflow on `main`
+     starts the five with `gh workflow run --ref dev` once a night when `dev`'s head moved since
+     the last such run (kept as that run's input or found from the last dispatched run), and
+     `testrig.yml`'s nightly 50-stop statistics move to `dev` the same way. The 👑 sends each
+     failure to its PR's author. **Whether this nightly run comes is question 1;** without it the
+     run is by hand only, as today.
+   - *Before a release* the 👑 starts the run by hand on `dev`'s head (`testrig.yml` with `stops`
+     at 5, at 50 for a change to the crown or presence timers); **`dev` merges into `main` only
+     after that run passed completely on the head the release PR names**, and the release PR into
+     `main` runs the full suite once more.
    - *A hotfix PR into `main`* runs the full CI as every PR into `main`; nothing is deferred.
-5. **Who merges.** Into `dev`: the 👑 who coordinates the release gives the merge go, as for a
-   release branch today, also for a PR in login, tokens, rights, NATS permissions, hook trust or
-   release and signing, which keeps the full way (ADR or cross-review). Into `main`, a release or
-   a hotfix: the owner's go only. Agents never tag, sign or publish (*Releasing*, unchanged).
+   - *A back-merge PR from `main` into `dev`* (point 6) runs the full suite by the `ci` label,
+     since it is the one PR into `dev` that brings in code no PR into `dev` was checked with.
 6. **`main` back into `dev`.** After each release and each hotfix, a PR merges `main` into `dev`
-   (a merge commit), so `dev` always holds the last tag. A conflict is resolved by whole sides,
-   never by a character-level script (*Conflicts*): the version files keep `dev`'s version, the
-   CHANGELOG keeps both entries, `dev`'s unreleased one on top.
-7. **`dev` carries the next version.** The first PR into `dev` after a release bumps it to the
-   next minor version with its CHANGELOG entry, as a release branch does today; a hotfix takes the
-   next patch number of the released line, below `dev`'s.
-8. **The bases.** The complexity ratchet and doc-check of a PR into `dev` run against
-   `origin/dev`, a hotfix's against `origin/main`. The baseline may only shrink, as before.
-9. **What stays.** `publish.yml`, `scripts/verify-release-tag.sh` (a tag on an ancestor of
-   `main`), the tag ruleset and its deploy key, the `npm-publish` environment, the console's pin
-   check and the bridge's `CB_BRIDGE_RELEASE_WITHDRAWN` need no change: tags are still made on
-   `main`, only by the owner.
+   (a merge commit), so `dev` holds every tag; a hotfix's back-merge lands before the next release,
+   so that release's entry follows the hotfix's and a host sums both entries' `Needs:` and
+   `Withdrawn:` lines. A conflict is resolved by whole sides or by hand, never by a character-level
+   script (*Conflicts*): the version files take the higher version of the two, the CHANGELOG keeps
+   both entries, the newer on top; `scripts/complexity-baseline.json` takes each entry's lower
+   number; `mcp/tests/older_hosts.py`'s `PROVEN` keeps the newer proof.
+7. **Who merges.** Into `dev`: the 👑 who coordinates the release gives the merge go, as for a
+   release branch today, also for a PR in login, tokens, rights, NATS permissions, hook trust or
+   release and signing, which keeps the full way. Into `main`, a release, a hotfix: the owner's
+   go only. Agents never tag, sign or publish (*Releasing*, unchanged).
+8. **`dev` carries the next version.** The release PR's merge is followed at once by a PR into
+   `dev` that bumps it to the next minor version with its CHANGELOG entry, so `dev` is always above
+   every hotfix of the released line; a hotfix takes the next patch number of that line.
+9. **Branch rules.** `main` and `dev` get a branch ruleset: no deletion, no force push, changes by
+   pull request only, merge commits only (a squashed or rebased release or hotfix would break the
+   back-merge and the tag's place). Today no branch has one.
+10. **The bases.** The complexity ratchet and doc-check of a PR into `dev` run against
+    `origin/dev`, a hotfix's against `origin/main`. The baseline may only shrink, as before.
+    CodeScene's source-branch exclusion becomes `^dev$`, so the release PR is left out and every
+    PR into `dev` reviewed.
+11. **What stays.** `publish.yml`, `scripts/verify-release-tag.sh` (a tag on an ancestor of
+    `main`), the tag ruleset and its deploy key, the `npm-publish` environment, the console's pin
+    check and the bridge's `CB_BRIDGE_RELEASE_WITHDRAWN` need no change.
 
 **Alternatives:**
 
 - *Keep a release branch per version:* each cut retargets open PRs and every agent has to learn
   the current name; with fewer, larger releases a branch would live for weeks anyway.
-- *`dev` as the default branch:* PRs would target it without `--base`, but Claude Code's
-  marketplace would then follow `dev`, unreleased and unchecked (RISK-42).
+- *`dev` as the default branch:* PRs would target it without `--base`, and the schedule would run
+  there; but Claude Code's marketplace would then follow `dev`, unreleased and unchecked (RISK-42).
 - *Hotfix on `dev`, cherry-picked to `main`:* the tagged commit would not be the reviewed one,
   and `dev`'s unreleased work could slip in.
 - *CI on every PR into `dev`:* the cost the release branches were made to avoid; the nightly run
@@ -8068,24 +8096,35 @@ open.
 
 - **Docs and rules to change** once accepted (not in this PR): CLAUDE.md's *Release branches*
   (becomes *The `dev` branch and hotfixes*), *Releasing* (a release is `dev` into `main`; the
-  hotfix's tag), the *Basis rule* (for `main` now mostly hotfixes), *Complexity ratchet* and
-  *Before you push* (`--base origin/dev`); `docs/releasing.md` (where a release comes from, the
-  hotfix and the back-merge); the comments and messages naming `release/<version>` in
-  `scripts/complexity.py` and `scripts/doc-check.py`.
+  hotfix's tag; tags only on a merge commit in `main`), *Which number?* (a hotfix is a patch by
+  definition), the *Basis rule* (for `main` now mostly hotfixes), *Complexity ratchet* (its line
+  that `main` has no baseline is already out of date) and *Before you push* (`--base origin/dev`
+  for doc-check and the ratchet); `docs/releasing.md` (where a release comes from, the hotfix and
+  the back-merge); [docs/codescene.md](../codescene.md) (`^dev$`); the comments and messages
+  naming `release/<version>` in `scripts/complexity.py` and `scripts/doc-check.py`.
 - **Workflows to change:** the five gates' `startsWith(github.base_ref, 'release/')` become a
-  test for `dev`, the nightly `schedule` on `dev` is added; `publish.yml` stays. GitHub's rules:
-  `dev` gets the protection a release branch has (no force push, no deletion, PRs only),
-  `hotfix/*` none of its own.
-- **Images from `main` are release images.** `auth.yml` and `bridge.yml` publish on a push to
-  `main`, which now happens only at a release or a hotfix; the lab's central services do not get
-  `dev`'s images unless question 2 adds them.
-- **RISK-42 shrinks:** the marketplace follows `main`, which holds only tagged releases.
+  test for `dev`; the scheduled dispatcher on `main` (point 5) and `testrig.yml`'s statistics
+  onto `dev`, if question 1 says so; `publish.yml` stays. GitHub's settings: the branch ruleset of
+  point 9.
+- **`main` publishes only at a release or a hotfix.** The service images and the console's
+  `:main`, built on a push to `main`, are then release images; the lab's central services get
+  `dev`'s only if question 2 adds them. The website (`pages.yml`) goes out only with a release
+  or a hotfix: a fix of the site alone waits for one.
+- **The marketplace follows released code, mostly:** `main`'s head is a release or a hotfix, so a
+  host on Claude Code's marketplace no longer gets unreleased work; between a merge and its tag
+  (or a merge that is never tagged) it still gets an untagged commit, unchecked as before
+  (RISK-42 narrows, it does not close). A host on the console's marketplace follows the verified
+  pin as before (RISK-33).
+- **Older readers:** hosts that run `dev` meet a bridge and a console of the last release; the
+  rows of `mcp/tests/older_hosts.py` cover older hosts against newer records, not the reverse, so a
+  record a `dev` host needs from a newer bridge is named in its entry's `Needs:` line as today.
 - **A release waits longer:** a fix the lab has may wait for the next release unless it is
-  worth a hotfix; a hotfix's back-merge into `dev` is one PR more per hotfix.
+  worth a hotfix; each hotfix brings one back-merge PR more.
 
 **Open questions** (the owner's):
 
-1. **The nightly run:** every night when `dev` moved, as proposed, or only by hand as today?
+1. **The nightly run:** a dispatcher on `main` that runs the whole suite on `dev` every night
+   when it moved, with the testrig statistics, as proposed; or only by hand as today?
 2. **The lab's images:** build the login service's, the bridge's and the console's images from
    `dev` too (a `dev` tag on ghcr.io), or does the lab run the central services of the last
    release?
