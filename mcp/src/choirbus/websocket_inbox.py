@@ -674,12 +674,15 @@ class WebSocketInbox:
     def _saw(self, event: PostEvent) -> None:
         """A new post in the home (a watched channel, not a guest channel or the lobby) moves
         last_home_at, whoever it is for (RT-6.10 step 3)."""
-        cid = event.post.channel_id
-        if event.edited or cid not in self.watched_channel_ids or cid in self.guest_channel_ids \
-                or cid in self.lobby_channel_ids:
+        if event.edited or not self._home_channel(event.post.channel_id):
             return
         at = int(event.post.create_at) // 1000
         self.last_home_at = max(self.last_home_at or 0, at) or None
+
+    def _home_channel(self, cid: str) -> bool:
+        """A watched channel that is neither a guest channel nor the lobby."""
+        others = self.guest_channel_ids | self.lobby_channel_ids
+        return cid in self.watched_channel_ids and cid not in others
 
     async def _receipt(self, queued: ClassifiedEvent, kind: str, channel_type: str | None) -> None:
         """The receipt this agent owes for a live post, or the watch of the holder's (#813)."""
