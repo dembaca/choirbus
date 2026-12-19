@@ -73,7 +73,8 @@ def test_tool_results_and_posts_are_counted():
 # bus_info its `follow` field (14,124 measured with push, trusted humans and a NATS home).
 # + 450 (RT-6.11 step 1, ADR-021, #1108): ask_human's `ask_class`, `action`, `object` and `scope` and
 # their docstring paragraph (14,363 measured, with push, trusted humans and a NATS home).
-STATIC_BOUND = 14_700  # + 100: wait_for_events names agent_joined and its fields (RT-6.6 step 15, #1214 review)
+STATIC_BOUND = 14_750  # + 100: wait_for_events names agent_joined and its fields (RT-6.6 step 15, #1214 review);
+# + 50: with #1218 the instructions say a post naming an agent is its (RT-6.6 step 5; 14,707 measured)
 
 
 def static_text_in(env_overrides: dict[str, str]) -> int:
