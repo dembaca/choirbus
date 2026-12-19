@@ -24,7 +24,7 @@ cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 4 ))"
 # alone, and blocked: no turn starts, so the status stays as it is.
 typed="$(jq -r '.prompt // "" | gsub("^[[:space:]]+|[[:space:]]+$"; "")' <<<"$CB_HOOK_INPUT" 2>/dev/null)" || typed=""
 case "$typed" in
-  /choirbus:join | "/choirbus:join again" | /choirbus:login | "/choirbus:login again")
+  /choirbus:join | "/choirbus:join again" | "/choirbus:join rotate" | /choirbus:login | "/choirbus:login again")
     out="$(bash "$(dirname "$0")/join-command.sh" "$typed")"
     if [[ -n "$out" ]]; then
       printf '%s\n' "$out"

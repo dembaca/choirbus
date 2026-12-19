@@ -1708,6 +1708,25 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
     return 200, {**_for_the_person(server.login_info(running.again())), "bus": await _bus_line(server)}
 
 
+async def login_rotate(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """`/choirbus:join rotate` (RT-6.34 step 10): the host key's seed and the stored refresh token
+    leave this session's store (`Login.rotate`, its store calls off the event loop) and the stored
+    token is revoked, best effort, in the background after the answer, so every agent on that store
+    starts with a new key and a new approval; `rotated` says what was done (or why not: at most
+    `login.ROTATE_MAX` an hour, or another process holding the store's lock past
+    `login.ROTATE_LOCK_WAIT_SEC`, which fits the prompt hook's 3 s for the call), for the person's
+    terminal, beside the state as `GET /v1/login/state`. 503 when no login runs in this session."""
+    from . import login as login_mod
+    from . import server
+
+    running = login_mod.current()
+    if running is None:
+        return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info()),
+                     "bus": await _bus_line(server)}
+    rotated = await running.rotate()
+    return 200, {**_for_the_person(server.login_info()), "rotated": rotated, "bus": await _bus_line(server)}
+
+
 async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """The harness put the theft warning into its terminal (RT-6.34): no second one at a turn end
     of this process. Takes `key` or `keys` as GET /v1/login and the turn end gave them."""
@@ -1776,6 +1795,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/v1/client/ui"): client_ui,
     ("GET", "/v1/login/state"): login_state,
     ("POST", "/v1/login/again"): login_again,
+    ("POST", "/v1/login/rotate"): login_rotate,
     ("GET", "/v1/info"): info,
     ("POST", "/v1/notice/shown"): notice_shown,
     ("POST", "/v1/waiting"): waiting,
@@ -1787,9 +1807,9 @@ _ROUTES: dict[tuple[str, str], Route] = {
 # Routes that need no chat client: a session asks before its server is up or a bot is registered,
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).
 _NO_CLIENT_ROUTES = frozenset({instructions, login_link, login_shown, notice_shown, login_state,
-                               login_again, client_ui, info})
+                               login_again, login_rotate, client_ui, info})
 # The login's own routes, which the outbound check of RT-6.34 step 11 leaves alone.
-_LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again})
+_LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again, login_rotate})
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.
 _HEAVY_ROUTES = frozenset({pending, presence, post_route, reply_route, files_route, turn_end, wake,
                            handoff})

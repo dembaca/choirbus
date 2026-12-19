@@ -996,6 +996,14 @@ async def _(a: Audit) -> None:
     assert r.status_code in (200, 503) and "state" in r.json()
 
 
+@row("hook_login_rotate")
+async def _(a: Audit) -> None:
+    """A new host key on demand (RT-6.34 step 10): the login's own store, no Mattermost call
+    (503 without a login in the audit's session, else what was done beside the state)."""
+    r = await a.call("POST", "/v1/login/rotate", body={})
+    assert r.status_code in (200, 503) and "state" in r.json()
+
+
 @row("hook_notice_shown")
 async def _(a: Audit) -> None:
     """The theft warning's shown mark (RT-6.34): no chat client, no Mattermost call."""
