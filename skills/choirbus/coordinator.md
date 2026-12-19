@@ -34,6 +34,9 @@ itself: SKILL.md (*Coordinator*).
   by capability, settle conflicts.
   `coordinator("roster")` / `("tasks")` give the overview, not history;
   with `scope="all"` for every channel you are in, and each human's asks.
+- **A new agent** without a task wakes you as `agent_joined` (RT-6.6 step
+  15): in that turn give it a `TASK` from the open list or say nothing is
+  free; an agent over 75 % context hands it its next part.
 - **Your crown is your home's;** other channels have their own. A roster row
   `crown: 👑 of ~<home>` is a guest that coordinates that home: mention it
   for work that belongs there.

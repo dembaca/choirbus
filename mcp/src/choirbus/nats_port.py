@@ -1387,7 +1387,7 @@ class NatsPort:
         if self._fatal is not None:
             raise self._fatal
         if self._bus is None and self.left:
-            raise NatsPortError("this session left the bus (/choirbus:leave); /choirbus:join signs it on again")
+            raise NatsPortError("this agent left the bus (/choirbus:leave); /choirbus:join brings it back")
         if self._bus is None:
             raise NatsPortError(f"the NATS home {', '.join(self._homes)} is not up yet "
                                 "(waiting for the login); nothing is sent over Mattermost instead")

@@ -152,6 +152,12 @@ def _coordinator_of(coordinator: bool, plain: Callable[[Mapping[str, Any]], bool
     return plain if plain is not None else (lambda _post: coordinator)
 
 
+def _called(p: Mapping[str, Any], username: str, coord: bool) -> bool:
+    """The post names the agent, or (RT-6.6 step 15) is a new agent's fyi HELLO with an open task,
+    which wakes the holder as the push does."""
+    return named(p, username) or (coord and bool(p.get("joined_open")))
+
+
 def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]], *,
          me: str, username: str, since_ms: int, coordinator: bool, digest_sec: float,
          now: float | None = None,
@@ -184,7 +190,7 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
         seen = not others_thread and ((coord and not p.get("names_agent"))
                                       or (bool(root) and root in threads) or bool(p.get("my_thread")))
         mine = (bool(root) and root in roots) or bool(p.get("my_root"))
-        if not p.get("gated") and (named(p, username) or p.get("absent")
+        if not p.get("gated") and (_called(p, username, coord) or p.get("absent")
                                    or (seen and (mine or not p.get("fyi")))):
             addressed += 1
         else:
