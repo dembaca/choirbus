@@ -133,9 +133,10 @@ while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes i
 
 ## Status line
 
-`cli/choirbus-statusline.sh` prints the session's bus name for Claude Code's status line
-(`👑` in front while it coordinates; for a session without a Mattermost bot its NATS name,
-`@<name>`, since 0.108.0). Claude Code runs only one status line command, so call it
+`cli/choirbus-statusline.sh` prints the session and its bus for Claude Code's status line,
+e.g. `👑 xkop ● ~ai-agent-bus-dev 👥4 ✉2 🙋1 ↓3m`, or `xkop ○ login → /choirbus:join` off the
+bus and `xkop ?` while the MCP server does not renew its status file; since 0.130.0 it reads
+only that file, which the server writes. Claude Code runs only one status line command, so call it
 from yours with the session JSON on stdin, e.g. in `~/.claude/statusline.sh`:
 
 ```bash
@@ -149,7 +150,7 @@ your own, set the script as the command itself. It also reports the context and 
 numbers to the bus (the decision on context and limits, ADR-008); a status line script that does not call it for the name
 passes the JSON on with
 `printf '%s' "$input" | …/choirbus-statusline.sh --usage-only >/dev/null`
-([session registered by the agent, RT-6.10 step 3](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
+(the fields and symbols: [session registered by the agent, RT-6.10 step 3](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)).
 
 ## Auto mode's refusals
 

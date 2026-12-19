@@ -83,9 +83,10 @@ def test_a_withdrawn_claim_added_after_signing_is_refused() -> None:
 # passed with the tags, lets today's code stand in, and CI fails once one changed.
 # attest.py and release.py are proven whole, as #559 did. ADR-030 part A (0.123.0):
 # CrownRecord's docstring names the home-wide holder rule; the tags pass again.
+# 0.130.0: release.newer, the status line's newer version (RT-6.10 step 3); the tags pass again.
 PROVEN = {
     "attest.py": "9ecff5c0fde8f797d1bd9e794e80ec7bf0fad81f505a4283a3ff27ac1daa2f70",
-    "release.py": "5c979b7997566849e398cd1bfbb4499887279c690056ec316caa6d31de232f36",
+    "release.py": "7fbf90ef77d21a4f945483b001561cd912a286bdae927b43a2797c8a24113af6",
     "release_record.txt": "ff63346d2a4439ed08d430d58cf3e69ee8af642cfbff5f533bd91111629b8950",
     "release_record_withdrawn.txt": "41a5222600f780ed095452f5a5b5ebe496855dd3d4e8e72f6abe4895c308dfa2",
 }

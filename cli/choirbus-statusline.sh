@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-# The bus name of this session, for Claude Code's status line (RT-6.10).
+# The bus of this session, for Claude Code's status line (RT-6.10 step 3).
 #
-#   choirbus-statusline.sh < status-json    # prints "@agent-… " or "👑 @agent-… ",
-#                                           # without a bot "@<NATS name>"
+#   choirbus-statusline.sh < status-json    # "👑 xkop ● ~home 👥4 ✉2 🙋1 ↓3m ⬆0.131.0",
+#                                           # "xkop ○ login → /choirbus:join", "xkop ?"
 #   choirbus-statusline.sh --usage-only < status-json    # prints nothing
+#
+# The bus part comes from one file only, status-sid-<key>.json, which the session's MCP server
+# writes when a fact changes and at least every 30 s (statusfile.py): crown, name, ● on the bus,
+# ◐ connecting, ○ off with why (and → /choirbus:join where joining fixes it), the home, the other
+# agents, what waits in the inbox, own open asks, the age of the home's last post and a newer
+# release; zeros are left out. A file older than 90 s, missing or unreadable shows the name and
+# "?" instead of the dot: never a false green. The name below is the fallback without a file.
 #
 # Claude Code runs one statusLine command and pipes the session JSON into it,
 # so a plugin cannot add a segment of its own: call this from your status line
@@ -63,12 +70,15 @@ if [[ -z "$name" && -n "$sid" ]]; then
     [[ "$alias" =~ ^[a-z][a-z0-9._-]{1,31}$ ]] && name="$alias ($key)"
   fi
 fi
-[[ -n "$name" ]] || exit 0
+# Without a name the tap has nothing to report under; the status line may still have the
+# server's status file (below), which can name a session that is not on the bus yet.
+[[ -n "$name" || "$usage_only" -eq 0 ]] || exit 0
 
 # The tap (ADR-008 step 1, RT-6.10 step 3): report the numbers of the status
 # JSON, when due. The last sent values and time are in one small file per bot.
 usage_tap() {
   command -v jq >/dev/null 2>&1 || return 0
+  [[ -n "$name" ]] || return 0  # no name, no throttle file: nothing is sent
   [[ -n "$STATE" ]] || return 0  # no state folder of this user's own (cb_state_dir refused it)
   local sf="${STATE}/usage-sent-${name//[^A-Za-z0-9._-]/_}.json" old="" body st
   [[ -f "$sf" ]] && old="$(head -c 512 "$sf" 2>/dev/null)"
@@ -118,6 +128,76 @@ if [[ -n "$nats_key" && -z "${CB_BUS_MCP_ENDPOINT:-}" ]]; then
   until_="$(sed -n 's/^CROWN_UNTIL=//p' "$coord" 2>/dev/null | head -1)"
   [[ "$until_" =~ ^[0-9]+$ ]] && (( until_ > $(date +%s) )) && crown="$CB_CROWN "
 fi
-printf '%s@%s' "$crown" "$name"
+
+# The server's status file (RT-6.10 step 3, statusfile.py): status-sid-<key>.json, keyed like the
+# endpoint file. One jq read, every field checked for its form (no control character reaches the
+# terminal); fields joined by the unit separator, so an empty one stays a field.
+status_read() {
+  [[ -n "$sid" ]] && command -v jq >/dev/null 2>&1 || return 1
+  local key f
+  key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+  f="$(cb_state_pick "status-sid-${key}.json")" || return 1
+  head -c 4096 "$f" 2>/dev/null | jq -r '
+    def count: if type == "number" and . >= 0 then floor else 0 end;
+    def form(re): if type == "string" and test(re) then . else "" end;
+    if type != "object" or .v != 1 then empty else
+      [(.written_at | count), (.name | form("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")),
+       (.conn | form("^(online|connecting|off)$")), (.why | form("^[a-z][a-z-]{0,23}$")),
+       (.home | form("^~[A-Za-z0-9._-]{1,64}$")), (if .crown == true then 1 else 0 end),
+       (.agents | count), (.unread | count), (.asks | count), (.last_home_at | count),
+       (.release | form("^[0-9]+\\.[0-9]+\\.[0-9]+$"))] | map(tostring) | join("\u001f")
+    end' 2>/dev/null
+}
+
+# An age as 45s, 3m, 2h or 1d.
+age() {
+  local s=$(( $1 > 0 ? $1 : 0 ))
+  if (( s < 60 )); then printf '%ss' "$s"
+  elif (( s < 3600 )); then printf '%sm' $(( s / 60 ))
+  elif (( s < 86400 )); then printf '%sh' $(( s / 3600 ))
+  else printf '%sd' $(( s / 86400 )); fi
+}
+
+# What follows the dot: off, why and what fixes it; else the home and its counts, zeros left out.
+status_rest() {
+  if [[ "$s_conn" == off ]]; then
+    [[ -n "$s_why" ]] && parts+=("$s_why")
+    case "$s_why" in login|settings|fingerprint|setup) parts+=("$CB_ARROW /choirbus:join") ;; esac
+    return 0
+  fi
+  [[ "$s_conn" == connecting && -n "$s_why" ]] && parts+=("$s_why")
+  [[ -n "$s_home" ]] && parts+=("$s_home")
+  (( s_agents > 0 )) && parts+=("$CB_AGENTS$s_agents")
+  (( s_unread > 0 )) && parts+=("$CB_MAIL$s_unread")
+  (( s_asks > 0 )) && parts+=("$CB_ASK_HAND$s_asks")
+  (( s_last > 0 )) && parts+=("$CB_LAST_POST$(age $(( now - s_last )))")
+  return 0
+}
+
+st="$(status_read)" || st=""
+now="$(date +%s)"
+s_at=0 s_name="" s_conn="" s_why="" s_home="" s_crown=0 s_agents=0 s_unread=0 s_asks=0 s_last=0 s_rel=""
+[[ -n "$st" ]] && IFS=$'\037' read -r s_at s_name s_conn s_why s_home s_crown s_agents s_unread s_asks s_last s_rel <<<"$st"
+show="${s_name:-$name}"
+if [[ -z "$st" || -z "$s_conn" ]] || (( now - s_at > 90 )); then
+  # No file, one that does not parse, or one its server stopped renewing (90 s): the name and
+  # "?", never a false green. Without a file the crown of the old state file still shows.
+  [[ -n "$show" ]] || exit 0
+  [[ -z "$st" ]] || crown=""
+  printf '%s%s ?' "$crown" "$show"
+  usage_tap
+  exit 0
+fi
+parts=()
+[[ "$s_crown" == 1 ]] && parts+=("$CB_CROWN")
+[[ -n "$show" ]] && parts+=("$show")
+case "$s_conn" in
+  online) parts+=("$CB_DOT_ON") ;;
+  connecting) parts+=("$CB_DOT_CONNECTING") ;;
+  *) parts+=("$CB_DOT_OFF") ;;
+esac
+status_rest
+[[ -n "$s_rel" ]] && parts+=("$CB_UPDATE$s_rel")
+( IFS=' '; printf '%s' "${parts[*]}" )
 usage_tap
 exit 0
