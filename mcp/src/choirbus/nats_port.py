@@ -763,6 +763,8 @@ class NatsPort:
     """The chat port of a session with a home over NATS (module docstring). No member is
     handed on to a Mattermost adapter: none stands behind it (ADR-032)."""
 
+    left = False  # the session left the bus (session_end, RT-6.59): `_require` says so
+
     def __init__(self, settings: NatsSettings, homes: Iterable[str], *,
                  memory: int = DEFAULT_MEMORY, echo_wait: float = ECHO_WAIT_SEC,
                  bus_options: Mapping[str, Any] | None = None, bridge_bot: str = "",
@@ -1384,6 +1386,8 @@ class NatsPort:
     def _require(self) -> BusLike:
         if self._fatal is not None:
             raise self._fatal
+        if self._bus is None and self.left:
+            raise NatsPortError("this agent left the bus (/choirbus:leave); /choirbus:join brings it back")
         if self._bus is None:
             raise NatsPortError(f"the NATS home {', '.join(self._homes)} is not up yet "
                                 "(waiting for the login); nothing is sent over Mattermost instead")

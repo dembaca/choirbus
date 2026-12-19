@@ -330,6 +330,10 @@ export interface TheftNotice {
  * when the login service has not written it yet; both take the notice off the list. */
 export type NoticeSeen = "confirmed" | "sent"
 
+/** `POST /v1/notices/confirm-all`: how many open notices the server confirmed (`n`) and whether
+ * their records came back (`confirmed`), not yet (`sent`) or there was none (`none`). */
+export interface NoticesSeenAll { state: "confirmed" | "sent" | "none"; n: number }
+
 /** `GET /v1/prompts` (RT-6.43, the permission prompts, read only): a tool permission prompt the
  * bridge relayed as a DM to the operator, for one of the operator's own agents. `text` is the DM's
  * text cut to 500 characters (`cut` says so), shown as plain text; `asked` and `closed` are Unix
@@ -765,6 +769,9 @@ export interface ConsoleApi {
   /** `POST /v1/notices/confirm?id=`: the owner's "Seen" on one of them (RT-6.34), the
    * console's one write; it is gone in every browser of that owner. */
   confirmNotice(id: string): Promise<NoticeSeen>
+  /** `POST /v1/notices/confirm-all`: "Seen all", every open notice of the owner at once (RT-6.34);
+   * no id is sent, the server takes its own list. */
+  confirmAllNotices(): Promise<NoticesSeenAll>
   /** `POST /v1/asks/answer`: the operator's answer to an ask over NATS, published under
    * their own name (RT-6.43 step 14); throws AnswerRefused when nothing was sent. */
   /** `proof`: base64url of a signed approval's envelope (RT-6.56), only for a classed ask. */

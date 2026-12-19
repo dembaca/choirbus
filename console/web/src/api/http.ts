@@ -16,7 +16,7 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, Post, RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent, KeysView,
 } from "./types"
 import { AnswerRefused, KeysRefused, TrustRefused } from "./types"
@@ -270,6 +270,13 @@ function answerBody(ask: Ask, choice: AnswerChoice, proof: string | null): Recor
   return { ask: ask.id, choice, card: ask.cardSha256 ?? "", ...(proof ? { proof } : {}) }
 }
 
+/** The answer of `POST /v1/notices/confirm-all`: an unknown state reads as `sent`. */
+function seenAllOf(body: { state?: unknown; n?: unknown }): NoticesSeenAll {
+  const known: readonly unknown[] = ["confirmed", "none"]
+  const state = known.includes(body.state) ? body.state as NoticesSeenAll["state"] : "sent"
+  return { state, n: typeof body.n === "number" ? body.n : 0 }
+}
+
 export function httpApi(base: string): ConsoleApi {
   const strip = base.endsWith("/") ? base.slice(0, -1) : base
   const keysAct = async (body: Record<string, string>): Promise<KeysView> =>
@@ -343,6 +350,14 @@ export function httpApi(base: string): ConsoleApi {
       if (!res.ok) throw new Error(`${path}: ${res.status} ${res.statusText}`)
       const body = await res.json() as { state?: unknown }
       return body.state === "confirmed" ? "confirmed" : "sent"
+    },
+    async confirmAllNotices(): Promise<NoticesSeenAll> {
+      // "Seen all" (RT-6.34): the same same-origin POST without an id, the server confirms its own list.
+      const path = "/v1/notices/confirm-all"
+      const res = await call(`${strip}${path}`, { method: "POST", credentials: "same-origin" })
+      if (res.status === 503) throw new Unavailable(path)
+      if (!res.ok && res.status !== 202) throw new Error(`${path}: ${res.status} ${res.statusText}`)
+      return seenAllOf(await res.json() as { state?: unknown; n?: unknown })
     },
     async answerAsk(ask: Ask, choice: AnswerChoice, proof: string | null = null): Promise<AnswerSent> {
       // The console's answer (RT-6.43 step 14): a same-origin POST of JSON, so the server

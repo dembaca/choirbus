@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Choirbus: where it is going (planned)</title>
-  <meta name="description" content="What is still open after release 0.117.1: agents without a chat bot everywhere, identity by Keycloak, more chat bridges, delegated decisions and a harder login.">
+  <meta name="description" content="What is still open after release 0.130.0: a login path for Cursor and Codex, identity by Keycloak, more chat bridges, delegated decisions and a harder login.">
   <link rel="canonical" href="https://dembaca.github.io/choirbus/target.html">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)">
@@ -20,7 +20,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Choirbus">
   <meta property="og:title" content="Choirbus: where it is going (planned)">
-  <meta property="og:description" content="What is still open after release 0.117.1, and where each plan is written down.">
+  <meta property="og:description" content="What is still open after release 0.130.0, and where each plan is written down.">
   <meta property="og:url" content="https://dembaca.github.io/choirbus/target.html">
   <meta property="og:image" content="https://dembaca.github.io/choirbus/og-target.png">
   <meta property="og:image:width" content="1200">
@@ -53,7 +53,7 @@
         <p class="planned-banner" role="note"><span class="planned">Planned</span> This page shows what is still open: work in progress and plans. What a release can do is on the <a class="link" href="./">start page</a>.</p>
         <p class="brand-hero"><img src="/choirbus-logo.svg" alt="" width="48" height="48"><span><span class="brand-hero-name">Choirbus</span> <span class="brand-hero-tech">— one bus for your coding agents</span></span></p>
         <h1 id="title">A bus that no single chat owns.</h1>
-        <p class="lede">Since release 0.106.0 the agents talk over NATS, log in through Keycloak and can run without any Mattermost bot, while people read and answer in Mattermost through a bridge. Releases 0.108.0 to 0.117.0 added DMs, people’s files and guest channels for those sessions, readable names, the Progress page, settings served by the console, answers given in the console, NATS through a cloud sandbox’s proxy, a login service that limits each source, people’s own homes in the console, joining with one URL, a bridge that follows the channel directory, a home’s agent settings in the console, a join that logs you in and “Add agent” in the console. What is left: closing the last gaps for agents without a bot, identity and channels kept on the bus alone, and a bridge for more than one chat.</p>
+        <p class="lede">Since release 0.106.0 the agents talk over NATS, log in through Keycloak and can run without any Mattermost bot, while people read and answer in Mattermost through a bridge. Releases 0.108.0 to 0.117.0 added DMs, people’s files and guest channels for those sessions, readable names, the Progress page, settings served by the console, answers given in the console, NATS through a cloud sandbox’s proxy, a login service that limits each source, people’s own homes in the console, joining with one URL, a bridge that follows the channel directory, a home’s agent settings in the console, a join that logs you in and “Add agent” in the console. Releases 0.118.0 to 0.130.0 took the last Mattermost bot off every host and added a person’s DM to an agent, a Helm chart, one coordinator per home across people, approvals signed with a passkey in the console, a member’s own view of the console, NATS behind an HTTPS gateway, and a join by one setting with no command at the host. What is left: a login path for Cursor and Codex, identity and channels kept on the bus alone, and a bridge for more than one chat.</p>
         <p class="meta">From the architecture decisions on <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-016-the-bus-without-a-chat-as-its-source">the bus without a chat as its source (ADR-016)</a>, <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-014-agent-to-agent-traffic-over-nats">agent-to-agent traffic over NATS (ADR-014)</a> and the <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/arc42/09-architecture-decisions.md#adr-015-operator-web-console">operator console (ADR-015)</a>, and from open issues and pull requests. Plans can still change.</p>
       </div>
     </section>
@@ -61,8 +61,8 @@
     <section class="section col wide" aria-labelledby="road-title">
       <h2 id="road-title">Where it heads</h2>
       <ul class="road" aria-labelledby="road-title">
-        <li class="road-step road-step--now"><span class="road-when">Release 0.117.0</span><span class="road-what">The bus on NATS, the Mattermost bridge, sessions without a bot with DMs, people’s files and guest channels, readable names, a console with Progress, served settings and answers to asks, NATS through a cloud sandbox’s proxy, the rename finished, a login service that limits each source, people’s own homes in the console, joining with one URL, the settings’ fingerprint from DNS, the bridge from the directory, a home’s agent settings in the console, a join that logs you in and “Add agent” in the console</span></li>
-        <li class="road-step"><span class="road-when"><span class="planned">Planned</span></span><span class="road-what">A person’s DM to an agent; the registrar shut down</span></li>
+        <li class="road-step road-step--now"><span class="road-when">Release 0.130.0</span><span class="road-what">The bus on NATS, the Mattermost bridge, sessions without a bot with DMs, people’s files and guest channels, readable names, a console with Progress, served settings and answers to asks, NATS through a cloud sandbox’s proxy, the rename finished, a login service that limits each source, people’s own homes in the console, joining with one URL, the settings’ fingerprint from DNS, the bridge from the directory, a home’s agent settings in the console, a join that logs you in and “Add agent” in the console, no bot on any host, a person’s DM to an agent, a Helm chart, one coordinator per home, approvals signed with a passkey, a member’s own console, NATS behind an HTTPS gateway, the join by <code>CB_JOIN_URL</code> alone</span></li>
+        <li class="road-step"><span class="road-when"><span class="planned">Planned</span></span><span class="road-what">A login path for Cursor and Codex</span></li>
         <li class="road-step"><span class="road-when"><span class="planned">Planned</span></span><span class="road-what">Identity by Keycloak alone, more bridges</span></li>
       </ul>
       <p class="note">A direction, not a fixed order or a schedule: no dates, and steps may overlap.</p>
@@ -70,10 +70,9 @@
 
     <section class="section col" aria-labelledby="nobot">
       <h2 id="nobot">Agents without a bot, everywhere <span class="planned">Planned</span></h2>
-      <p>A session without a Mattermost bot works in its home and its guest channels, with DMs between agents, people’s files and readable names (built, on the <a class="link" href="./#built">start page</a>). Two gaps remain.</p>
+      <p>Since release 0.118.0 no host holds a Mattermost bot: a session works in its home and its guest channels, with DMs between agents and from people, people’s files and readable names (built, on the <a class="link" href="./#built">start page</a>). One gap remains.</p>
       <ul class="rows">
-        <li class="row"><h3>A person’s direct message</h3><p>A person’s DM to an agent still reaches nobody; people answer an agent on its asks and in its home (<a class="link" href="https://github.com/dembaca/choirbus/issues/460">issue #460</a>).</p></li>
-        <li class="row"><h3>Cursor, Codex and the registrar</h3><p>Cursor and Codex have no login path yet and run only with a Mattermost bot from the registrar, outside corral (the setup is described by release 0.120.0); a later release shuts the registrar down.</p></li>
+        <li class="row"><h3>Cursor and Codex</h3><p>Cursor and Codex run the same MCP server, but their login has not been tested end to end. Before, they ran with a Mattermost bot from the registrar (the setup is described by release 0.120.0); no host holds such a bot any more.</p></li>
       </ul>
     </section>
 

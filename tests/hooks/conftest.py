@@ -441,6 +441,15 @@ class MmChat(FakeChat):
 
 
 @pytest.fixture(autouse=True)
+def _card_reminder_given(monkeypatch):
+    """The card reminder (RT-6.14 step 1) is once a process: given by default here, so no other
+    turn end blocks for it; test_turn_end's card test turns it on."""
+    from choirbus import hellocard
+
+    monkeypatch.setattr(hellocard, "_card_reminded", True)
+
+
+@pytest.fixture(autouse=True)
 def _the_hook_clients_have_a_nats_name(monkeypatch):
     """A session's key is its NATS name (ADR-032): the port the hook API holds here stands for a
     session, so it is named by the bot id of the fake (as mcp/tests/conftest.py does for FakeChat)."""

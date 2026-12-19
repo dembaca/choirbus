@@ -1031,6 +1031,12 @@ async def _(a: Audit) -> None:
     assert (await a.call("POST", "/v1/denied/reminded", body={})).status_code == 200
 
 
+@row("hook_card_reminded")
+async def _(a: Audit) -> None:
+    """RT-6.14 step 1: the Stop hook gave the card reminder; a flag in memory, no chat call."""
+    assert (await a.call("POST", "/v1/card/reminded", body={})).status_code == 200
+
+
 @row("hook_idle_asked")
 async def _(a: Audit) -> None:
     """#869 (RT-6.2 step 2): the Stop hook marks that it asked for an IDLE; a file, no chat call."""
