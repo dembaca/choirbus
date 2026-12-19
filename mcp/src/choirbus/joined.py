@@ -13,6 +13,7 @@ for again, so an own restart wakes nobody.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -40,24 +41,46 @@ def hello_card(post: Any) -> dict[str, Any] | None:
     return a2a.card_of(post)
 
 
+FIELD_MAX = 120  # characters of a card's text in the event: a title, not a report
+_UNSAFE = re.compile(r'[\x00-\x1f\x7f"<>]')
+
+
+def clean(text: str, limit: int = FIELD_MAX) -> str:
+    """A card's text as a tag attribute can safely carry it (RT-6.6 step 15): any agent writes its
+    card, a foreign owner's too, so whitespace is folded, control characters and `"`, `<`, `>`
+    dropped (no attribute, no `<channel`, nothing that reads as a verified mark) and the rest cut."""
+    return " ".join(_UNSAFE.sub(" ", text).split())[:limit]
+
+
 def fields(card: Mapping[str, Any], author: str) -> dict[str, str]:
-    """What the event carries from the card: the agent's name (the post's author, else the
-    card's), its model, its task and the person it works for."""
+    """What the event carries from the card, each cleaned (`clean`): the agent's name (the post's
+    author, else the card's), its model, its task and the person it works for."""
     raw = card.get("meta")
     meta: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
-    return {"agent": author or str(card.get("name") or ""), "model": str(meta.get("model") or ""),
-            "task": str(card.get("description") or ""), "joined_for": str(meta.get("for") or "")}
+    return {"agent": clean(author or str(card.get("name") or "")), "model": clean(str(meta.get("model") or "")),
+            "task": clean(str(card.get("description") or "")), "joined_for": clean(str(meta.get("for") or ""))}
+
+
+def eligible(item: Mapping[str, Any], post: Any, uid: str) -> bool:
+    """Whether item may be marked as a new agent: another agent's post, in the home (RT-6.22: a
+    guest channel's or the lobby's crown is another's), not gated, and this server knows its uid."""
+    if not item.get("from_agent") or item.get("gated") or not uid or post.user_id == uid:
+        return False
+    return not (item.get("guest") or item.get("lobby"))
+
+
+def opens(post: Any) -> bool:
+    """A new HELLO whose card leaves its agent free for a TASK: what the listener's wake counts for
+    the holder (`turnend.wake`), as the push does."""
+    card = hello_card(post)
+    return card is not None and task_open(str(card.get("description") or ""))
 
 
 def mark(item: dict[str, Any], post: Any, uid: str) -> bool:
     """RT-6.6 step 15: for the holder's server, item becomes an `agent_joined` event when its post
     is another agent's new HELLO; returns whether it wakes the holder now (its task is open and
     this server has not marked that author before). Leaves any other item alone (False)."""
-    if not item.get("from_agent") or item.get("gated") or not uid or post.user_id == uid:
-        return False
-    if item.get("guest") or item.get("lobby"):
-        return False  # RT-6.22: not the home, its crown is another's
-    card = hello_card(post)
+    card = hello_card(post) if eligible(item, post, uid) else None
     if card is None:
         return False
     author = str((item.get("post") or {}).get("author") or "")

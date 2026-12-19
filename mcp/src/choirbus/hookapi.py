@@ -107,7 +107,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, denials, files, gate, identity, lease, life, model, ownpost, release,
+    a2a, asks, attach, channel, denials, files, gate, identity, joined, lease, life, model, ownpost, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
@@ -850,6 +850,8 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         "quiet": post.kind in a2a.QUIET and post.user_id in agents,
         "gated": post.id in gated,
         "names_agent": bool(tasks.mentions(post.message)),
+        # RT-6.6 step 15: another agent's new HELLO that leaves it free for a TASK wakes the holder.
+        "joined_open": post.user_id in agents and joined.opens(post),
         # RT-6.6 step 5: a human's reply in another agent's thread, that agent's, not the 👑's.
         "agent_thread": post.id in agent_threads,
         "absent": post.id in absent,

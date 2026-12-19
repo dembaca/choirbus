@@ -702,7 +702,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1190 (0.130.0, RT-6.55): the console's key page is called "Your signing keys" in the instructions,
 # follow.py's reason and trust.py's warning.
 # RT-6.6 step 15 (0.130.0): coordinator.md and SKILL.md teach `agent_joined`, a new agent without a task.
-_MODEL_TEXT_SHA256 = "b9aaafd8a011ab43b95b6e41d9336df74a0b8099e57e8ef6752bb476c603f71e"
+# #1214 review (RT-6.6 step 15): wait_for_events names `agent_joined` and its fields.
+_MODEL_TEXT_SHA256 = "38b2cf0ee74cc6688a240c134283552130418f683f4627017a0f16b769e68ac4"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
