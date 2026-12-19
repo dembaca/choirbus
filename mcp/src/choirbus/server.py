@@ -1605,6 +1605,12 @@ async def bus_info() -> str:
     login: RT-6.34; its link and code, where given: in your reply, never on the bus.
     follow: RT-6.54, whether your human's follow of this home's crown counts.
     """
+    return _out("bus_info", await bus_info_dict())
+
+
+async def bus_info_dict() -> dict[str, Any]:
+    """What `bus_info` says, as a dict and uncounted: the tool counts it (RT-6.9), and the hook
+    API's `/v1/info` shows it to the person alone (RT-6.58), which no tool result is."""
     client: BusClient | None = None
     exc: RuntimeError | None = None
     try:
@@ -1615,10 +1621,10 @@ async def bus_info() -> str:
     # or holds connects and waits for it, RT-6.48 step 20) bus_info is the quick off-bus answer, with
     # the start stage's report in for_person, never a wait for the bus's reads.
     if client is not None and compose.all_channels_listed(client) and _on_the_bus(client):
-        return _out("bus_info", await _no_bot_info(client))
+        return await _no_bot_info(client)
     if exc is None:  # a client with no NATS side: it is not on the bus (ADR-032)
         exc = RuntimeError(NO_REGISTRATION)
-    return _out("bus_info", {
+    return {
         **_person_line(),
         "version": VERSION,
         "on_bus": False,
@@ -1634,7 +1640,7 @@ async def bus_info() -> str:
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
                           sandbox.old_host_warning(), attest.keys_warning()),
         **_own_home_reason(client),
-    })
+    }
 
 
 async def _guest_names(client: ChatPort) -> list[str]:

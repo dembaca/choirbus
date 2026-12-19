@@ -129,7 +129,7 @@ def test_the_old_script_names_are_gone_and_the_scripts_live_in_cli():
     tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
     assert not [f for f in tracked.splitlines() if f.rsplit("/", 1)[-1].startswith("mm-agent-") and f.endswith(".sh")]
     assert sorted(p.name for p in (ROOT / "cli").glob("*.sh")) == [
-        "choirbus-lib.sh", "choirbus-listen.sh", "choirbus-login.sh", "choirbus-poll.sh",
+        "choirbus-info.sh", "choirbus-lib.sh", "choirbus-listen.sh", "choirbus-login.sh", "choirbus-poll.sh",
         "choirbus-post.sh", "choirbus-status.sh", "choirbus-statusline.sh", "choirbus-sweep.sh",
         "choirbus-symbols.sh"]
 
