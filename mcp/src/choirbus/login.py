@@ -97,15 +97,23 @@ AGAIN_MAX = 4
 AGAIN_WINDOW_SEC = 3600.0
 AGAIN_CAP_REASON = "too many new approvals this hour; restart the session"
 # What `/choirbus:join rotate` did (Login.rotate, RT-6.34 step 10), for the person's terminal.
-ROTATED = ("Host key rotated: the key and the stored login are gone from this session's store (every "
-           "session with the same store: the same corral sandbox, or outside corral), and the stored login "
-           "is revoked at Keycloak (best effort). Running agents keep the old key until they restart: "
-           "restart every agent on this machine, this one too; each starts with a new key, the first asks "
-           "for a new approval. End the old Keycloak session too (account page, Sessions): a copy of the "
-           "token could otherwise keep refreshing.")
-ROTATE_FAILED = ("Host key not fully rotated: the store refused a removal or its lock (see the server's "
-                 "log). Running agents keep the old key until they restart; try again or remove the "
-                 "entries by hand.")
+_ROTATED_KEY = ("Host key rotated: the key and any stored login are gone from this session's store (every "
+                "session with the same store: the same corral sandbox, or outside corral)")
+_ROTATED_REST = (" Running agents keep the old key until they restart: restart every agent on this machine, "
+                 "this one too; each starts with a new key, the first asks for a new approval. End the old "
+                 "Keycloak session too (account page, Sessions): a copy of the token could otherwise keep "
+                 "refreshing.")
+# ROTATED when no login was stored, ROTATED_REVOKING when one was: its revocation runs after the
+# answer, in the background (the hook gives the route a few seconds), and a failure is only logged.
+ROTATED = _ROTATED_KEY + "; no login was stored here, so none is revoked." + _ROTATED_REST
+ROTATED_REVOKING = (_ROTATED_KEY + ", and the stored login is being revoked at Keycloak (best effort, see "
+                    "the server's log)." + _ROTATED_REST)
+ROTATE_FAILED = ("Host key not fully rotated: the store refused a removal (see the server's log). Running "
+                 "agents keep the old key until they restart; try again or remove the entries by hand.")
+# Another process of this store holds the entry's lock past ROTATE_LOCK_WAIT_SEC: nothing removed,
+# not counted against ROTATE_MAX.
+ROTATE_BUSY = ("Host key not rotated: another agent on this store holds its lock (a login or an approval "
+               "under way); nothing was removed. Try again in a moment.")
 # RT-6.34 step 10: rotations a person may start per rolling hour (AGAIN_WINDOW_SEC), in memory as
 # `again`'s AGAIN_MAX, so a restart resets it.
 ROTATE_MAX = 2
@@ -124,6 +132,9 @@ LOCK_POLL_SEC = 0.2
 # How long the login waits for another process's store lock before it stops with an error and the
 # next reconnect tries again; a store that cannot lock at all goes on, as before (#427).
 LOCK_WAIT_SEC = 30.0
+# `rotate` waits much shorter: the prompt hook gives its one call to the route 3 s
+# (CB_BUS_MAX_TIME, within the hook's 4 s), and a longer wait would read as "no server answers".
+ROTATE_LOCK_WAIT_SEC = 1.5
 NKEY_ENV = "CB_LOGIN_NKEY"
 
 
@@ -485,6 +496,7 @@ class Login:
         # process keeps in memory after it (None: not rotated, the store holds the login).
         self._rotate_at: list[float] = []
         self._kept: str | None = None
+        self._revoke_task: asyncio.Task[None] | None = None  # the rotation's revocation, after its answer
         self._endpoints: dict[str, str] | None = None
         self._lock = asyncio.Lock()
         self._cooldown_until = 0.0
@@ -575,6 +587,10 @@ class Login:
         host cools down."""
         entry = keystore.refresh_entry(self.settings.issuer, self.settings.client_id, human)
         async with self._file_lock(entry):
+            # `rotate` may have run while this waited for the lock (it takes no `self._lock`): the
+            # store is empty now, and an approval would bind a new login to the old key.
+            if self._kept is not None:
+                return await self._refresh_kept(human)
             # The mark on the host, whoever left it: a cooldown another process set
             # while this one was running counts too, so it is read before every
             # decision to start an approval, not once per object (measured in the
@@ -632,15 +648,16 @@ class Login:
             and t.wall_until - self._wall() >= MIN_LEFT_SEC
 
     @contextlib.asynccontextmanager
-    async def _file_lock(self, entry: str) -> AsyncIterator[None]:
+    async def _file_lock(self, entry: str, wait: float | None = None) -> AsyncIterator[None]:
         """The store's lock for this token's entry (flock for a HostFile), taken
         without blocking the event loop. When the store itself cannot lock (`try_lock` raises
         `KeyStoreError` or `OSError`: there is no lock to take), the login goes on as before;
-        when another process holds the lock for LOCK_WAIT_SEC, a LoginError names it and the login
+        when another process holds the lock for `wait` (LOCK_WAIT_SEC by default), a LoginError names it and the login
         stops — an approval that waits for the device (it holds the lock for `expires_in`) or a
         stopped server makes the wait, and the session's next NATS reconnect tries again (#427)."""
         handle: object | None = None
-        deadline = time.monotonic() + LOCK_WAIT_SEC
+        wait = LOCK_WAIT_SEC if wait is None else wait
+        deadline = time.monotonic() + wait
         try:
             while (handle := await self._io(self._store.try_lock, entry)) is None:
                 if time.monotonic() >= deadline:
@@ -648,7 +665,7 @@ class Login:
                     # and the later refresh would drop the other's token (#427).
                     raise LoginError(
                         f"the store's lock for {entry} is held by another process of this user "
-                        f"after {LOCK_WAIT_SEC:.0f} s (an approval waiting for the device, or a "
+                        f"after {wait:g} s (an approval waiting for the device, or a "
                         f"server that did not end); the login stops, the next reconnect tries again")
                 await asyncio.sleep(LOCK_POLL_SEC)
         except (keystore.KeyStoreError, OSError) as exc:
@@ -1161,48 +1178,69 @@ class Login:
         makes a new host key and asks for a new approval. `NKEY_SEED` is one entry for the whole
         store, so every issuer's login there gets a new key at its next start; other issuers'
         refresh entries stay. The stored refresh token is read first and revoked at Keycloak, best
-        effort. This process keeps its key (its NATS name hangs on it, so it changes at the
+        effort, in the background after the answer. This process keeps its key (its NATS name hangs on it, so it changes at the
         restart, not under a live session) and from now on keeps its login in memory only: it
-        writes nothing to the store again (`_refresh_kept`). The line for the person;
+        writes nothing to the store again (`_refresh_kept`); a second rotation keeps the login it
+        holds. The line for the person: ROTATED, or ROTATED_REVOKING when a login was stored;
         ROTATE_EPHEMERAL where no key is kept (`CB_LOGIN_NKEY=ephemeral`), ROTATE_CAP_REASON over
-        ROTATE_MAX an hour."""
+        ROTATE_MAX an hour, ROTATE_BUSY when another process holds the lock past
+        ROTATE_LOCK_WAIT_SEC (nothing removed, not counted)."""
         if self.settings.nkey_store != "host":
             return ROTATE_EPHEMERAL
         now = self._now()
         self._rotate_at = _within_the_hour(self._rotate_at, now)
         if len(self._rotate_at) >= ROTATE_MAX:
             return ROTATE_CAP_REASON
-        self._rotate_at.append(now)
         human = self._human().strip()
         await self._io(self.nkey)  # held before its seed goes: this process keeps its key
         try:
-            async with self._file_lock(self._entry(human) if human else keystore.NKEY_SEED):
-                stored = await self._io(self._stored_refresh, human) if human else None
-                self._kept = stored or ""
-                failed = await self._io(self._remove_login, human)
+            entry = self._entry(human) if human else keystore.NKEY_SEED
+            async with self._file_lock(entry, ROTATE_LOCK_WAIT_SEC):
+                self._rotate_at.append(now)  # counted once a removal is attempted
+                stored, failed = await self._remove_held(human)
         except LoginError as exc:  # the lock held by another process (an approval waiting)
             log.warning("rotate: %s", exc)
+            return ROTATE_BUSY
+        if stored:  # after the answer: Keycloak may take up to its timeout
+            self._revoke_task = asyncio.create_task(self._revoke_dropped(stored))
+        if failed:
             return ROTATE_FAILED
-        if stored:
-            await self._revoke(stored)
-        return ROTATE_FAILED if failed else ROTATED
+        return ROTATED_REVOKING if stored else ROTATED
+
+    async def _remove_held(self, human: str) -> tuple[str | None, int]:
+        """Under the entry's lock: the stored refresh token, read before it goes, and how many
+        removals the stores refused. From now on the login lives in memory; a login already kept
+        there (an earlier rotation) stays, it may still be good."""
+        stored = await self._io(self._stored_refresh, human) if human else None
+        if self._kept is None:
+            self._kept = stored or ""
+        return stored, await self._io(self._remove_login, human)
+
+    async def _revoke_dropped(self, token: str) -> None:
+        """The rotation's revocation, best effort: a failure is logged, the rotation stands."""
+        try:
+            await self._revoke(token)
+        except Exception as exc:  # noqa: BLE001 - a background task: nothing waits for it
+            log.warning("rotate: the stored login was not revoked (%s)", type(exc).__name__)
 
     def _remove_login(self, human: str) -> int:
         """The seed and the person's refresh entry out of the store and the earlier one; how many
         removals the stores refused. Blocking (a keychain answers through a subprocess)."""
-        stores: list[keystore.KeyStore] = [self._nkey_store]
-        if not keystore.under_corral():
-            stores.append(keystore.HostFile(session_file.host_state_dir() / "login"))
         names = [keystore.NKEY_SEED, *([self._entry(human)] if human else [])]
+        # The seed from the key's store, the refresh entry from the login's (one store in production).
+        removals: list[tuple[keystore.KeyStore, str]] = [(self._nkey_store, keystore.NKEY_SEED)]
+        removals += [(self._store, name) for name in names[1:]]
+        if not keystore.under_corral():
+            old = keystore.HostFile(session_file.host_state_dir() / "login")
+            removals += [(old, name) for name in names]
         failed = 0
-        for store in stores:
-            for name in names:
-                try:
-                    store.delete(name)
-                except (keystore.KeyStoreError, OSError) as exc:
-                    failed += 1
-                    log.warning("rotate: %s not removed: %s", name,
-                                type(exc).__name__ if isinstance(exc, OSError) else exc)
+        for store, name in removals:
+            try:
+                store.delete(name)
+            except (keystore.KeyStoreError, OSError) as exc:
+                failed += 1
+                log.warning("rotate: %s not removed: %s", name,
+                            type(exc).__name__ if isinstance(exc, OSError) else exc)
         return failed
 
     def cancel(self) -> None:

@@ -1678,10 +1678,11 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
 async def login_rotate(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """`/choirbus:join rotate` (RT-6.34 step 10): the host key's seed and the stored refresh token
     leave this session's store (`Login.rotate`, its store calls off the event loop) and the stored
-    token is revoked, best effort, so every agent on that store starts with a new key and a new
-    approval; `rotated` says what was done (or why not: at most `login.ROTATE_MAX` an hour), for
-    the person's terminal, beside the state as `GET /v1/login/state`. 503 when no login runs in
-    this session."""
+    token is revoked, best effort, in the background after the answer, so every agent on that store
+    starts with a new key and a new approval; `rotated` says what was done (or why not: at most
+    `login.ROTATE_MAX` an hour, or another process holding the store's lock past
+    `login.ROTATE_LOCK_WAIT_SEC`, which fits the prompt hook's 3 s for the call), for the person's
+    terminal, beside the state as `GET /v1/login/state`. 503 when no login runs in this session."""
     from . import login as login_mod
     from . import server
 
