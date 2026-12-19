@@ -30,7 +30,7 @@ from . import (
     hookapi,
     follow, hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission,
-    identity, natsbus, receipt, release, remind, session_file, slim, stall, startstage, stats, tasks, trust, unanswered, unread, usage,
+    identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, stats, tasks, trust, unanswered, unread, usage,
     workspace_project,
 )
 from .a2a import attachment_props, props_view, with_debug
@@ -4079,6 +4079,8 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
     # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
     # post wakes the first agent of its author's circle, the holder only where none comes first.
     wake = lease.plain_wake(uid, event.post.user_id if event is not None else "")
+    if wake == lease.WAKE_CROWN and event is not None and joined.mark(item, event.post, uid):
+        return True  # RT-6.6 step 15: a new agent without a task wakes the holder
     crown = bool(wake)
     why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
                               my_root=bool(root) and root in _my_roots,
@@ -4109,6 +4111,9 @@ async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
     # #618: the awaited taker marks it too
     wakes = [lease.plain_wake(uid, e.post.user_id) if uid and e.kind == "watched_channel" else ""
              for e in events]
+    for e, item, wake in zip(events, items, wakes, strict=False):
+        if wake == lease.WAKE_CROWN:
+            joined.mark(item, e.post, uid)  # RT-6.6 step 15: marked as the push marks it
     if not any(wakes):
         return
     try:

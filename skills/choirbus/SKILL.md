@@ -87,6 +87,7 @@ session dies. Its posts start with 👑. You never claim it by hand (RT-6.38); a
 agent (`crown_is`, RT-6.53): its TASKs are `foreign`; ask your human, not it. A waking post gets
 👀 once its agent has it, ⏳ in its turn (RT-6.12). A move without a handover: your event
 `crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
+`agent_joined`: a new agent without a task, give it a `TASK` (RT-6.6 step 15).
 
 When you wear the crown, or are about to take it, read
 [coordinator.md](coordinator.md) first: election, handover, routing, assignment table,

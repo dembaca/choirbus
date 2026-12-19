@@ -1,0 +1,73 @@
+"""A new agent in the home, for the crown (RT-6.6 step 15, since 0.130.0).
+
+An agent that comes onto the bus says so with a `HELLO` (RT-6.14 step 1): a status post, fyi,
+which wakes nobody and reached the 👑 only with its digest, so a new agent waited idle until
+the holder's next look. The holder's server now marks a new `HELLO` in its home as an
+`agent_joined` event with what the card states (name, model, task, owner): it wakes the holder
+when the task is still open (empty or `pending`, `OPEN_TASKS`), so the holder gives it a `TASK`
+or says nothing is free in its next turn (coordinator.md); one with a task goes into the digest.
+Another owner's agent is marked so (`foreign`, ADR-001). Only a new `HELLO` counts: a second
+`announce` of a session replies in its own `HELLO` thread (#688), a restarted server of the same
+session does too (ownpost's `HELLO` record), and an author this server marked once is not woken
+for again, so an own restart wakes nobody.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from . import a2a
+
+KIND = "agent_joined"
+# A card's task that leaves the agent free for a TASK: none stated, or a placeholder.
+OPEN_TASKS = frozenset({"", "pending", "none", "-", "–"})
+# The event's fields from the card, beside the post's author and `owner` (ADR-001's mark).
+FIELDS = ("agent", "model", "task", "joined_for")
+
+_seen: set[str] = set()  # authors whose new HELLO this server marked (RT-6.6 step 15)
+
+
+def task_open(task: str) -> bool:
+    """The card's task leaves the agent free: none, or a placeholder such as `pending`."""
+    return " ".join(task.split()).strip("*` ").lower() in OPEN_TASKS
+
+
+def hello_card(post: Any) -> dict[str, Any] | None:
+    """A new HELLO's card (a top-level post whose word is HELLO), else None. A reply in a HELLO
+    thread is an announce's change (#688), never a new agent."""
+    if post.root_id or a2a.word(post.message) != "HELLO":
+        return None
+    return a2a.card_of(post)
+
+
+def fields(card: Mapping[str, Any], author: str) -> dict[str, str]:
+    """What the event carries from the card: the agent's name (the post's author, else the
+    card's), its model, its task and the person it works for."""
+    raw = card.get("meta")
+    meta: Mapping[str, Any] = raw if isinstance(raw, Mapping) else {}
+    return {"agent": author or str(card.get("name") or ""), "model": str(meta.get("model") or ""),
+            "task": str(card.get("description") or ""), "joined_for": str(meta.get("for") or "")}
+
+
+def mark(item: dict[str, Any], post: Any, uid: str) -> bool:
+    """RT-6.6 step 15: for the holder's server, item becomes an `agent_joined` event when its post
+    is another agent's new HELLO; returns whether it wakes the holder now (its task is open and
+    this server has not marked that author before). Leaves any other item alone (False)."""
+    if not item.get("from_agent") or item.get("gated") or not uid or post.user_id == uid:
+        return False
+    if item.get("guest") or item.get("lobby"):
+        return False  # RT-6.22: not the home, its crown is another's
+    card = hello_card(post)
+    if card is None:
+        return False
+    author = str((item.get("post") or {}).get("author") or "")
+    item["kind"] = KIND
+    item.update({k: v for k, v in fields(card, author).items() if v})
+    first = post.user_id not in _seen
+    _seen.add(post.user_id)
+    return first and task_open(str(card.get("description") or ""))
+
+
+def forget() -> None:
+    """Tests: no author marked yet."""
+    _seen.clear()
