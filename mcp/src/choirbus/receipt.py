@@ -226,16 +226,17 @@ def _owe(client: ChatPort, post: Post, held: bool) -> None:
 
 
 async def crown_owes(client: ChatPort, post: Post, cls: str, holder_id: str, holder_name: str,
-                     home: str) -> bool:
+                     home: str, circle: bool = False) -> bool:
     """The post wakes the crown's holder (RT-6.6 step 5): `wakes_holder`, but not a human's reply
     in another agent's thread (`gate.other_agents_thread`), which is that agent's and wakes the
     crown only where it names the holder. One rule for the holder's own receipt and for the
-    peers' watch of it."""
+    peers' watch of it. `circle`: asked for the first agent of the author's circle (RT-6.53
+    step 6), whose thread rule counts any reachable peer that posted there."""
     if not wakes_holder(post, cls, holder_id, holder_name, home):
         return False
     if not post.root_id or cls in gate.AGENTS or unread.names_me(post.message, holder_id, holder_name):
         return True
-    return not await gate.other_agents_thread(client, post.root_id, holder_id)
+    return not await gate.other_agents_thread(client, post.root_id, holder_id, circle=circle)
 
 
 CROWN, ADDRESSED = "crown", "addressed"
@@ -262,7 +263,8 @@ async def _owes(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine:
     if await _names_me(client, post, kind):
         return ADDRESSED
     wake = await _plain_wake_here(client, post, uid)
-    if wake and await crown_owes(client, post, cls, uid, me, post.channel_id):
+    if wake and await crown_owes(client, post, cls, uid, me, post.channel_id,
+                                 circle=wake == lease.WAKE_CIRCLE):
         return CROWN if wake == lease.WAKE_CROWN else ADDRESSED
     return ADDRESSED if mine and await _thread_wakes(client, post, cls, uid, wake == lease.WAKE_CROWN) else ""
 

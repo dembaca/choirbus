@@ -38,7 +38,6 @@
   "mcp/src/choirbus/debug.py::attachment": [19],
   "mcp/src/choirbus/departed.py::gone": [36],
   "mcp/src/choirbus/departed.py::unreachable": [27],
-  "mcp/src/choirbus/gate.py::_read_root": [16],
   "mcp/src/choirbus/hookapi.py::_agent_threads": [18],
   "mcp/src/choirbus/hookapi.py::_long_poll": [20],
   "mcp/src/choirbus/hookapi.py::_respond": [26],
