@@ -1088,13 +1088,13 @@ async def _(a: Audit) -> None:
 @row("shell_login")
 async def _(a: Audit) -> None:
     """The join command's script (RT-6.34 step 10, #772) asks only the hook API: the join's
-    lines first, then the login's state."""
+    bus line first (✓ or ✗), then the join's lines, then the login's state."""
     out = await asyncio.to_thread(a.shell, "choirbus-login.sh", [])
     assert out.returncode == 0, out.stderr
     lines = out.stdout.decode().splitlines()
     state = next((i for i, line in enumerate(lines) if line.startswith("Login state: ")), -1)
     join = next((i for i, line in enumerate(lines) if line.startswith("Join: ")), -1)
-    # RT-6.58: the first line says whether the session is on the bus, the join's lines follow
+    # RT-6.34 step 10: the first line says whether the session is on the bus, the join's lines follow
     assert lines[0].startswith(("✓ ", "✗ ")) and 0 < join < state, lines
 
 
