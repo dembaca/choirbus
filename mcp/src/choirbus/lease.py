@@ -1061,12 +1061,27 @@ _beat_off = ""
 _beat_warned = False
 
 
+_left = False  # `session_end` took this session off the bus until `/choirbus:join` (RT-6.59)
+
+
+def set_left(left: bool) -> None:
+    """The session left the bus (session_end) or came back (rejoin): no status, crown or heartbeat while it is out."""
+    global _left
+    _left = left
+
+
+def has_left() -> bool:
+    return _left
+
+
 def _beats(client: ChatPort) -> bool:
     """The status, the crown and the heartbeat run for this session (RT-6.6 step 13): it holds
     its status is mirrored (status_mirrored, plan B piece 9: _set_status writes nothing to
     Mattermost and the bridge shows it). Not mirrored (the bridge's signal does not name it)
     nothing runs: logged once per start, bus_info shows it (beat_off)."""
     global _beat_off, _beat_warned
+    if _left:
+        return False  # left with /choirbus:leave: offline, nothing renewed (RT-6.59)
     home = str(client.work_channel_name or "").strip().lstrip("~").lower()
     if status_mirrored(home):
         _beat_off = ""

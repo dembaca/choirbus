@@ -1330,12 +1330,41 @@ NO_REGISTRATION = ("no Mattermost bot registers since 0.118.0 (ADR-032): a sessi
 
 @tool()
 async def session_end(name: str = "") -> str:
-    """Close this session's inbox; there is no bot to unregister since 0.118.0 (ADR-032)."""
+    """Close this session's inbox and take it off the bus: its NATS bus stops (the presence says
+    bye, the bridge shows it offline), no lease or crown is renewed; there is no bot to unregister
+    since 0.118.0 (ADR-032). `/choirbus:join` brings it back (RT-6.59)."""
     global _inbox
     if _inbox is not None:
         await _inbox.close()
         _inbox = None
+    await _leave_bus()
     return _out("session_end", {"ok": True, "ended": ""})
+
+
+_rejoining: asyncio.Task[None] | None = None
+
+
+async def _leave_bus() -> None:
+    """RT-6.59 step 2: the heartbeat stops and the NATS bus says bye in the presence. Never raises."""
+    lease.set_left(True)
+    if _client is None:
+        return
+    try:
+        await compose.stop_nats(_client)
+    except Exception as exc:  # noqa: BLE001 — leaving never fails the sign-off
+        log.info("leave: stopping the bus failed: %s", type(exc).__name__)
+
+
+async def rejoin() -> bool:
+    """RT-6.59 step 4: `/choirbus:join` after a leave starts the NATS bus and the heartbeat again.
+    False when the session had not left. The bus's start runs in the background, as at the
+    server's start (_nats_start)."""
+    global _rejoining
+    if not lease.has_left():
+        return False
+    lease.set_left(False)
+    _rejoining = asyncio.create_task(_nats_start())
+    return True
 
 
 def _anchor_of(uid: str) -> str:

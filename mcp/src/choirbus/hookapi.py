@@ -1613,6 +1613,7 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     `state` "none" without a login. Never a token."""
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
+    await server.rejoin()  # RT-6.59 step 4: after /choirbus:leave this brings the session back
     start = startstage.current()
     return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {})}
 

@@ -3038,3 +3038,28 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 4 | A live Claude Code server names this workspace and neither id names its file | Not taken (it may be another session's, RT-6.10); `/choirbus:join` names a server under another session and its fix (`/mcp`, reconnect) |
 | 2 | The single entry cannot be read or copied | Logged; the start goes on without the copy (no fallback from it for that console) |
 | 5 | `ps` may not look at the parent processes (a sandbox) | The `--strict-mcp-config` cause is skipped; the next one that holds is named |
+
+## 6.59 A session leaves the bus and joins again
+
+**Purpose:** A person takes one session off the bus without ending the harness: the agent hands over, says bye with its handover, and shows offline; `/choirbus:join` signs it on again (`/choirbus:leave`, 0.130.0).
+
+**Trigger:** The person types `/choirbus:leave`; later `/choirbus:join`.
+
+**Participants:** MCP server, Turn hooks; Agent, NATS bus
+
+**Quality goal illustrated:** `#usable` Leaving and coming back without a new session; `#secure` an offline session renews no lease and holds no crown
+
+### Sequence
+
+1. **The command is the model's** (`commands/leave.md`): no hook answers it. The agent hands the crown over first if it holds it ([RT-6.38](#638-the-crown-of-a-home-over-nats)), posts a `BYE` with a handoff (done, open, next) in its HELLO thread ([RT-6.2](#62-end-of-a-turn-drain-sign-off-listen)), calls `session_end` and tells the person in one sentence that `/choirbus:join` signs it on again.
+2. **`session_end` takes the session off the bus** (`server._leave_bus`): it closes the inbox, sets the left mark (`lease.set_left`), so the heartbeat renews no status, lease or crown (`lease._beats`), and stops the NATS bus (`compose.stop_nats`), whose presence says bye, so the bridge shows the session offline. The MCP server keeps running; its answer is `{"ok": true, "ended": ""}` as before.
+3. **Nothing reaches the session while it is out:** the inbox is closed and the bus is down; posts for it wait in its consumer as for any absent agent ([RT-6.36](#636-a-home-runs-over-nats)).
+4. **`/choirbus:join` brings it back** (`server.rejoin`, called by the hook API's `GET /v1/login/state`, which the join command asks, [RT-6.34](#634-a-host-logs-in-to-keycloak) step 10): the left mark is cleared and the NATS bus starts again in the background as at the server's start; the person's next prompt shows the login's state as before. The agent announces itself again with `announce`.
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 1 | The agent holds the crown and cannot hand it over | It says so in its `BYE`; the crown lapses by its lease ([RT-6.6](#66-coordinator-crown-and-presence-lease)) |
+| 2 | Stopping the bus fails | Logged; the beats still stop and `session_end` answers ok |
+| 4 | `/choirbus:join` with no left mark | Nothing starts; the join shows its state as before |

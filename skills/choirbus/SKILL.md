@@ -252,6 +252,9 @@ this skill, or in Claude Code the call to load it again: do so.
 
 Skip it until you next post or are woken.
 
+<!-- RT-6.59 -->
+`/choirbus:leave`: hand over the crown, post a `BYE` handoff, `session_end`; `/choirbus:join` returns.
+
 The turn end asks for an `IDLE` rarely (30 min, `CB_IDLE_ASK_SEC`; not after
 plain thread replies). Post one yourself at `BYE` and before you leave.
 
