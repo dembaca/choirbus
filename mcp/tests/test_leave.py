@@ -3,6 +3,7 @@ says bye, no lease or crown is renewed), and `/choirbus:join` brings it back."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -47,20 +48,68 @@ async def test_session_end_survives_a_bus_that_will_not_stop(monkeypatch: pytest
 
 async def test_join_after_a_leave_starts_the_bus_again(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.59 step 4: the hook API's login state, which `/choirbus:join` reads, restarts the bus
-    once; a session that never left starts nothing."""
+    once; a session that never left starts nothing; a start still under way is not doubled."""
     started: list[int] = []
+    release = asyncio.Event()
 
     async def start() -> None:
         started.append(1)
+        await release.wait()
 
     monkeypatch.setattr(server, "_nats_start", start)
+    monkeypatch.setattr(server, "_nats_task", None)
     assert await server.rejoin() is False and started == []
     lease.set_left(True)
     assert await server.rejoin() is True
-    assert server._rejoining is not None
-    await server._rejoining
+    await asyncio.sleep(0)
     assert started == [1] and not lease.has_left()
-    assert await server.rejoin() is False  # once
+    lease.set_left(True)
+    assert await server.rejoin() is True          # the start is still under way: no second one
+    await asyncio.sleep(0)
+    assert started == [1]
+    release.set()
+    await server._nats_task
+    assert await server.rejoin() is False
+
+
+async def test_a_leave_ends_a_start_under_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.59 step 2: a leave while the bus still waits for its login ends that start, so it
+    does not go online afterwards; the exit ends a rejoin's start the same way."""
+    went_online: list[int] = []
+
+    async def start() -> None:
+        await asyncio.sleep(60)
+        went_online.append(1)
+
+    async def stop(client: object) -> None:
+        return None
+
+    monkeypatch.setattr(server, "_client", FakeBus(FakeRegistrar()))
+    monkeypatch.setattr(compose, "stop_nats", stop)
+    monkeypatch.setattr(server, "_nats_start", start)
+    server._start_nats()
+    task = server._nats_task
+    await asyncio.sleep(0)
+    await server._leave_bus()
+    assert task is not None and task.cancelled() and went_online == []
+    assert await server.rejoin() is True
+    again = server._nats_task
+    assert again is not task and again is not None and not again.done()
+    await server._stop_nats_start()
+    assert again.cancelled()
+
+
+async def test_after_a_leave_the_turn_ends_idle_and_the_port_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.59: no drain, sign-off or listen window for a session that left, and a send says it left."""
+    from choirbus import nats_port
+
+    lease.set_left(True)
+    status, answer = await hookapi.turn_end(FakeBus(FakeRegistrar()), {}, {})
+    assert status == 200 and answer["action"] == "idle" and "listen_until" not in answer
+    port = nats_port.NatsPort.__new__(nats_port.NatsPort)
+    port._fatal, port._bus, port.left = None, None, True
+    with pytest.raises(nats_port.NatsPortError, match="left the bus"):
+        port._require()
 
 
 async def test_the_login_state_route_rejoins(monkeypatch: pytest.MonkeyPatch) -> None:

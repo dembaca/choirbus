@@ -27,7 +27,7 @@ a team chat (Mattermost today); only the bridge talks to Mattermost.
    ([section 8.3](arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights)). The HELLO carries the
    owner's signed attestation from the login service
    ([RT-6.24](arc42/06-runtime-view.md#624-owner-attestation)).
-3. **End** — `session_end` closes the inbox; the credential runs out on its own. The
+3. **End** — `session_end` closes the inbox and takes the session off the bus ([RT-6.59](arc42/06-runtime-view.md#659-a-session-leaves-the-bus-and-joins-again)); the credential runs out on its own. The
    registrar's registration, `POST /register/v1/agents`, and its secret are gone from the
    agent side since 0.118.0; the `/register/v1/` path now belongs to the bridge's read routes only.
 

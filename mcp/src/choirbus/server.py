@@ -244,7 +244,7 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     # client named itself (_login_after_name, RT-6.51 step 5).
     logging_in = _start_login()
     # A home that runs over NATS (CB_NATS_HOMES, RT-6.36): its bus starts when the login is ready.
-    nats = asyncio.create_task(_nats_start())
+    _start_nats()
     # The status line's file (RT-6.10 step 3): the bus at a glance, every 5 s when it changed.
     status = asyncio.create_task(statusfile.run(_status_fields, _status_file))
     api = await _start_hook_api()
@@ -255,8 +255,7 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
         # line shows "stopped" at once, not a green dot until the file is 90 s old (RT-6.10 step 3).
         status.cancel()
         _status_file.stopped()
-        nats.cancel()
-        await asyncio.gather(nats, return_exceptions=True)  # a start under way ends here, not later
+        await _stop_nats_start()  # a start under way ends here, not later
         await _bye_on_nats()
         await _final_stats_on_nats()
         await compose.stop_nats(_client)
@@ -1345,16 +1344,39 @@ async def session_end(name: str = "") -> str:
     return _out("session_end", {"ok": True, "ended": ""})
 
 
-_rejoining: asyncio.Task[None] | None = None
+# The one start of the NATS bus under way (the lifespan's, or a rejoin's): a leave ends it, a rejoin
+# starts none while it runs, the exit ends it (RT-6.59 steps 2 and 4).
+_nats_task: asyncio.Task[None] | None = None
+
+
+def _start_nats() -> None:
+    global _nats_task
+    _nats_task = asyncio.create_task(_nats_start())
+
+
+async def _stop_nats_start() -> None:
+    """End the start under way, if any, and wait for it."""
+    task = _nats_task
+    if task is not None and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+def _mark_port_left(left: bool) -> None:
+    port = compose.nats_port_of(_client) if _client is not None else None
+    if port is not None:
+        port.left = left
 
 
 async def _leave_bus() -> None:
-    """RT-6.59 step 2: the heartbeat stops and the NATS bus says bye in the presence. Never raises."""
+    """RT-6.59 step 2: a start under way ends, the heartbeat stops and the NATS bus says bye in
+    the presence. Never raises."""
     lease.set_left(True)
-    if _client is None:
-        return
+    _mark_port_left(True)
     try:
-        await compose.stop_nats(_client)
+        await _stop_nats_start()
+        if _client is not None:
+            await compose.stop_nats(_client)
     except Exception as exc:  # noqa: BLE001 — leaving never fails the sign-off
         log.info("leave: stopping the bus failed: %s", type(exc).__name__)
 
@@ -1362,12 +1384,13 @@ async def _leave_bus() -> None:
 async def rejoin() -> bool:
     """RT-6.59 step 4: `/choirbus:join` after a leave starts the NATS bus and the heartbeat again.
     False when the session had not left. The bus's start runs in the background, as at the
-    server's start (_nats_start)."""
-    global _rejoining
+    server's start (_nats_start), and only one runs at a time."""
     if not lease.has_left():
         return False
     lease.set_left(False)
-    _rejoining = asyncio.create_task(_nats_start())
+    _mark_port_left(False)
+    if _nats_task is None or _nats_task.done():
+        _start_nats()
     return True
 
 

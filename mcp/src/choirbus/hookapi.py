@@ -1405,6 +1405,8 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
     if not since.isdigit():
         raise BadRequest("listen_since: epoch s")
     asked, by_bus, push, ask_answer = (_flag(query, n) for n in ("signoff_asked", "by_bus", "push", "unanswered"))
+    if lease.has_left():
+        return 200, {"action": "idle"}  # RT-6.59: off the bus, nothing to drain, sign off or listen for
     if int(drains) < turnend.MAX_DRAIN:
         rows = await counted(client)
         count = sum(r.waiting for r in rows) + (1 if stall.waiting() else 0)  # as /v1/pending
@@ -1667,6 +1669,7 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
     from . import server
 
     startstage.reset_stops()  # #825: asked again, so a stopped start tries again (at the next start)
+    await server.rejoin()  # RT-6.59 step 4: `join again` signs a session that left on again too
     running = login_mod.current()
     if running is None:
         return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info()),
