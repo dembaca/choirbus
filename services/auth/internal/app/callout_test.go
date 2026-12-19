@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -77,8 +78,22 @@ func TestTheSameNetworksSetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g := s.Callout.SameNetworks; len(g) != 2 || len(g[0]) != 2 || len(g[1]) != 1 {
-		t.Fatalf("groups %v", g)
+	sizes := []int{}
+	for _, g := range s.Callout.SameNetworks {
+		sizes = append(sizes, len(g))
+	}
+	if !reflect.DeepEqual(sizes, []int{2, 1}) {
+		t.Fatalf("groups %v", s.Callout.SameNetworks)
+	}
+	for name, over := range map[string]map[string]string{
+		"by name":      {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.7.0.0/16,lab.example.org"},
+		"too wide":     {"CB_AUTH_CALLOUT_SAME_NETWORKS": "0.0.0.0/0"},
+		"overlap":      {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.7.0.0/16;10.7.1.0/24"},
+		"gateway part": {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.0.0.0/25", "CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.0/24"},
+	} {
+		if _, _, err := LoadSettings(env(over)); !errors.Is(err, ErrConfig) {
+			t.Errorf("same networks %s: %v", name, err)
+		}
 	}
 }
 
@@ -238,10 +253,6 @@ func TestSettings(t *testing.T) {
 		"callout burst, no number":    {"CB_AUTH_CALLOUT_BURST": "many"},
 		"callout gateway by name":     {"CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.1,gateway.example.org"},
 		"callout gateway with a port": {"CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.1:443"},
-		"same networks by name":       {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.7.0.0/16,lab.example.org"},
-		"same networks too wide":      {"CB_AUTH_CALLOUT_SAME_NETWORKS": "0.0.0.0/0"},
-		"same networks overlap":       {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.7.0.0/16;10.7.1.0/24"},
-		"same networks, gateway part": {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.0.0.0/25", "CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.0/24"},
 	} {
 		if _, _, err := LoadSettings(env(over)); !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: %v", name, err)

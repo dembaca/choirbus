@@ -3,6 +3,7 @@ package callout
 import (
 	"log/slog"
 	"net/netip"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -102,13 +103,20 @@ func TestParseSameNetworks(t *testing.T) {
 		{netip.MustParsePrefix("10.7.0.0/16"), netip.MustParsePrefix("62.226.242.135/32")},
 		{netip.MustParsePrefix("2001:db8::/48")},
 	}
-	if len(gs) != len(want) || len(gs[0]) != 2 || gs[0][1] != want[0][1] || gs[1][0] != want[1][0] {
+	if !reflect.DeepEqual(gs, want) {
 		t.Fatalf("%v, want %v", gs, want)
 	}
-	if gs, err := ParseSameNetworks("", nil); err != nil || gs != nil {
-		t.Fatalf("empty: %v, %v", gs, err)
+}
+
+// Empty means no group; a prefix is masked to its network.
+func TestParseSameNetworksEmptyAndMasked(t *testing.T) {
+	if gs, err := ParseSameNetworks("", nil); err != nil {
+		t.Fatal(err)
+	} else if gs != nil {
+		t.Fatalf("empty: %v", gs)
 	}
-	if gs, _ := ParseSameNetworks("10.7.3.9/16", nil); gs[0][0] != netip.MustParsePrefix("10.7.0.0/16") {
+	gs, _ := ParseSameNetworks("10.7.3.9/16", nil)
+	if want := (SameNetworks{{netip.MustParsePrefix("10.7.0.0/16")}}); !reflect.DeepEqual(gs, want) {
 		t.Fatalf("not masked: %v", gs)
 	}
 }

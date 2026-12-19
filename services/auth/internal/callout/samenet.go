@@ -112,15 +112,23 @@ func (gs SameNetworks) check(gateways []netip.Prefix) error {
 // apart says whether group i overlaps a later group.
 func (gs SameNetworks) apart(i int) error {
 	for j := i + 1; j < len(gs); j++ {
-		for _, p := range gs[i] {
-			for _, q := range gs[j] {
-				if p.Overlaps(q) {
-					return fmt.Errorf("groups %d and %d overlap (%s, %s): an address may be in one group only", i+1, j+1, p, q)
-				}
-			}
+		if p, q, ok := gs[i].overlap(gs[j]); ok {
+			return fmt.Errorf("groups %d and %d overlap (%s, %s): an address may be in one group only", i+1, j+1, p, q)
 		}
 	}
 	return nil
+}
+
+// overlap returns the first pair of prefixes of g and h that overlap.
+func (g SameNetwork) overlap(h SameNetwork) (netip.Prefix, netip.Prefix, bool) {
+	for _, p := range g {
+		for _, q := range h {
+			if p.Overlaps(q) {
+				return p, q, true
+			}
+		}
+	}
+	return netip.Prefix{}, netip.Prefix{}, false
 }
 
 func (g SameNetwork) withGateways(i int, gateways []netip.Prefix) error {
