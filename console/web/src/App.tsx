@@ -252,6 +252,18 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
       void loadNotices()
     }
   }, [api, fail, loadNotices])
+  // "Seen all" (RT-6.34): the server confirms its own open list; the page then reads it again.
+  const seeAllNotices = useCallback(async () => {
+    try {
+      await api.confirmAllNotices()
+      setNotices([])
+    } catch (error: unknown) {
+      fail("Seen all", error)
+      throw error
+    } finally {
+      void loadNotices()
+    }
+  }, [api, fail, loadNotices])
   // The per-agent numbers (#201, `GET /v1/agent-stats`): rows of own or
   // trusted agents only, read every 30 s like the asks; null until the first
   // answer, so a cell says "not read yet" rather than "another owner's".
@@ -483,7 +495,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
-              notices={<><Notices notices={notices} onSeen={seeNotice} /><PermissionPrompts prompts={prompts} /></>}
+              notices={<><Notices notices={notices} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
               prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} />}

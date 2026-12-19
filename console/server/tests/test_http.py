@@ -1390,6 +1390,115 @@ async def test_seen_takes_only_an_own_open_notice(console, monkeypatch) -> None:
     assert (await get(console, path, method="POST", origin=site))[0] == 429
 
 
+async def test_seen_all_confirms_the_views_own_open_notices(console, monkeypatch) -> None:
+    """RT-6.34, "Seen all": `POST /v1/notices/confirm-all` takes no id. GET is 405; no Origin or
+    another site 403; with nothing open 200 `none`; otherwise every open notice of the operator's
+    own anchor is published, oldest first, another owner's never, and the answer is 202 `sent`
+    until the records came back, then 200 `confirmed` with `n`; a connection that fails
+    part-way is 503 with what went out; it takes one slot of the confirm burst."""
+    from console_server import notices, nats_read
+    from console_server.nats_read import View
+
+    view = View("presence")
+    now = int(time.time())
+
+    def put(key: str, owner: str, state: str = "open", seq: int = 1, iat: int = now) -> None:
+        rec = {"v": 1, "key": key, "kind": "session", "verdict": "copied", "iat": iat,
+               "exp": iat + 86400, "state": state}
+        if state == "confirmed":
+            rec.update(confirmed_at=iat, confirmed_by="u" + "a" * 55)
+        ack = f"$JS.ACK.{notices.STREAM}.c.{seq}.{seq}.{seq}.{now * 10**9}.0"
+        assert view.fleet.on_notice(f"$KV.{notices.BUCKET}.{notices.anchor_key(owner)}.{key}",
+                                    json.dumps(rec).encode(), None, ack, "c")
+
+    class Reader:
+        anchor = "alice~example"
+        sent: list[str] = []
+        answer = False
+        fail_after: int | None = None
+
+        async def confirm(self, key: str) -> bool:
+            if self.fail_after is not None and len(self.sent) >= self.fail_after:
+                return False
+            self.sent.append(key)
+            if self.answer:
+                put(key, self.anchor, "confirmed", seq=50 + len(self.sent))
+                view.fire()
+            return True
+
+    reader = Reader()
+    view.reader = reader  # type: ignore[assignment]
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(nats_read, "CONFIRM_WAIT_SEC", 0.05)
+    site = "http://127.0.0.1:8747"
+    path = "/v1/notices/confirm-all"
+
+    assert (await get(console, path))[0] == 405
+    assert (await get(console, path, method="POST"))[0] == 403
+    assert (await get(console, path, method="POST", origin="https://evil.example"))[0] == 403
+    status, _h, body = await get(console, path, method="POST", origin=site)
+    assert status == 200 and json.loads(body) == {"state": "none", "n": 0} and reader.sent == []
+    put("a000000000000001", "alice~example", seq=1, iat=now - 20)
+    put("a000000000000002", "alice~example", seq=2, iat=now - 10)
+    put("b000000000000003", "bob", seq=3)
+    status, _h, body = await get(console, path, method="POST", origin=site)
+    assert status == 202 and json.loads(body) == {"state": "sent", "n": 2}
+    assert reader.sent == ["a000000000000001", "a000000000000002"]      # own, oldest first
+    reader.answer = True
+    status, _h, body = await get(console, path, method="POST", origin=site)
+    assert status == 200 and json.loads(body) == {"state": "confirmed", "n": 2}
+    assert view.notices() == []
+    reader.answer, reader.sent, reader.fail_after = False, [], 1
+    put("c000000000000004", "alice~example", seq=4, iat=now - 5)
+    put("c000000000000005", "alice~example", seq=5, iat=now - 4)
+    status, _h, body = await get(console, path, method="POST", origin=site)
+    assert status == 503 and json.loads(body) == {"state": "unavailable", "n": 1}
+    assert (await get(console, path, method="POST", origin=site))[0] == 503
+    assert (await get(console, path, method="POST", origin=site))[0] == 429   # the fifth in the window
+
+
+async def test_seen_all_paces_a_long_list_to_the_login_services_rate(console, monkeypatch) -> None:
+    """RT-6.34, "Seen all" over more notices than the login service takes at once (10, then 1 a
+    second; it drops the rest unanswered): the first burst goes out in the request, the rest
+    one at a time in a task of the view, oldest first; the request answers 202 `sent` with all
+    of them counted, and a second call while the task runs sends nothing."""
+    from console_server import notices, nats_read
+    from console_server.nats_read import View
+
+    view = View("presence")
+    now = int(time.time())
+    keys = [f"a00000000000000{i}" for i in range(1, 6)]
+    for i, key in enumerate(keys):
+        rec = {"v": 1, "key": key, "kind": "session", "verdict": "copied", "iat": now - 50 + i,
+               "exp": now + 86400, "state": "open"}
+        ack = f"$JS.ACK.{notices.STREAM}.c.{i + 1}.{i + 1}.{i + 1}.{now * 10**9}.0"
+        assert view.fleet.on_notice(f"$KV.{notices.BUCKET}.{notices.anchor_key('alice~example')}.{key}",
+                                    json.dumps(rec).encode(), None, ack, "c")
+
+    class Reader:
+        anchor = "alice~example"
+        sent: list[str] = []
+
+        async def confirm(self, key: str) -> bool:
+            self.sent.append(key)
+            return True
+
+    reader = Reader()
+    view.reader = reader  # type: ignore[assignment]
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(nats_read, "SEEN_ALL_BURST", 2)
+    monkeypatch.setattr(nats_read, "SEEN_ALL_GAP_SEC", 0.02)
+    site = "http://127.0.0.1:8747"
+    status, _h, body = await get(console, "/v1/notices/confirm-all", method="POST", origin=site)
+    assert status == 202 and json.loads(body) == {"state": "sent", "n": 5}
+    assert reader.sent == keys[:2]                                       # the burst, at once
+    status, _h, body = await get(console, "/v1/notices/confirm-all", method="POST", origin=site)
+    assert status == 202 and reader.sent == keys[:2]                    # still running: nothing sent
+    assert view._seen_all is not None
+    await view._seen_all
+    assert reader.sent == keys                                           # the rest, in order
+
+
 # --- #793: back to the page and the ask the login started from ---------------------------
 
 async def test_the_login_returns_to_the_page_and_the_ask_it_started_from(kc: Console) -> None:

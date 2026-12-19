@@ -110,6 +110,8 @@ MEMBER_FIRST_SEC = 120.0   # a member's reader refused before its first record: 
 RECORD_LEEWAY_SEC = 60.0   # an own record's iat may lie this far ahead
 RECORD_SPAN_MAX_SEC = 1200.0   # exp at most 20 minutes after iat
 SEEN_MAX = 512             # deliveries remembered to drop a renewal's repeats
+SEEN_ALL_BURST = 10        # "Seen all": the login service takes 10 of an owner's confirmations at once,
+SEEN_ALL_GAP_SEC = 1.1     # then 1 a second (RT-6.34); the rest of the list goes at this gap
 CONFIRM_WAIT_SEC = 5.0     # "Seen": how long the route waits for the confirmed record
 
 
@@ -289,6 +291,7 @@ class View:
     def __init__(self, presence_subject: str, stats_subject: str = "stats",
                  count: "Callable[[str], None] | None" = None) -> None:
         self.count = count if count is not None else (lambda _name: None)
+        self._seen_all: asyncio.Task[None] | None = None   # the paced rest of "Seen all"
         self.fleet = Fleet(presence_subject=presence_subject,
                            count=lambda: self.count("fleet_record_refused"))
         self.stats = StatsBook(stats_subject=stats_subject,
@@ -324,6 +327,8 @@ class View:
 
     def close(self) -> None:
         """The session ended: the reader stops and drops key and tokens."""
+        if self._seen_all is not None:
+            self._seen_all.cancel()
         if self.reader is not None:
             self.reader.stop()
         if self.sender is not None:
@@ -375,6 +380,61 @@ class View:
         self.wakes.add(wake)
         try:
             while self.fleet.notice_open(anchor, key):
+                left = deadline - loop.time()
+                if left <= 0:
+                    return "sent"
+                wake.clear()
+                try:
+                    await asyncio.wait_for(wake.wait(), left)
+                except asyncio.TimeoutError:
+                    pass
+            return "confirmed"
+        finally:
+            self.wakes.discard(wake)
+
+    async def confirm_all_notices(self, wait: float | None = None) -> tuple[str, int]:
+        """The owner's "Seen all" (RT-6.34): the confirmation of every open notice of the
+        operator's own anchor in this session's view, one `confirm` each, oldest first (the
+        keys are the view's own, never the request's). The login service takes an owner's
+        confirmations at 1 a second, 10 at once, and logs and drops the rest unanswered, so
+        the first SEEN_ALL_BURST go out at once and the others one every SEEN_ALL_GAP_SEC in a
+        task of this view. (`none`, 0) when nothing is open; (`unavailable`, n) when the
+        connection fails on the n-th; for up to SEEN_ALL_BURST notices (`confirmed`, n) once
+        every record came back or (`sent`, n) after `wait` seconds (CONFIRM_WAIT_SEC); for more
+        (`sent`, n) at once, the rest follows, and a second call while it runs sends nothing."""
+        wait = CONFIRM_WAIT_SEC if wait is None else wait
+        anchor = self.anchor()
+        keys = self.fleet.open_notice_keys(anchor)
+        if not keys:
+            return "none", 0
+        if self._seen_all is not None and not self._seen_all.done():
+            return "sent", len(keys)
+        for sent, key in enumerate(keys[:SEEN_ALL_BURST]):
+            if self.reader is None or not await self.reader.confirm(key):
+                return "unavailable", sent
+        if len(keys) > SEEN_ALL_BURST:
+            self._seen_all = asyncio.get_running_loop().create_task(
+                self._confirm_paced(keys[SEEN_ALL_BURST:]))
+            return "sent", len(keys)
+        state = await self._until_gone(anchor, keys, wait)
+        return state, len(keys)
+
+    async def _confirm_paced(self, keys: list[str]) -> None:
+        """The rest of "Seen all", one confirmation per SEEN_ALL_GAP_SEC; it stops at the first
+        one the connection does not take (the next "Seen all" starts again from the open list)."""
+        for key in keys:
+            await asyncio.sleep(SEEN_ALL_GAP_SEC)
+            if self.reader is None or not await self.reader.confirm(key):
+                return
+
+    async def _until_gone(self, anchor: str | None, keys: list[str], wait: float) -> str:
+        """`confirmed` once none of keys is open any more, `sent` after `wait` seconds."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait
+        wake = asyncio.Event()
+        self.wakes.add(wake)
+        try:
+            while any(self.fleet.notice_open(anchor, k) for k in keys):
                 left = deadline - loop.time()
                 if left <= 0:
                     return "sent"

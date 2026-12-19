@@ -670,6 +670,11 @@ class Fleet:
         """Whether key is an open notice of the operator's own anchor."""
         return key in self._own_notices(anchor)
 
+    def open_notice_keys(self, anchor: str | None) -> list[str]:
+        """The keys of the operator's open notices, oldest first (what "Seen all" confirms)."""
+        own = self._own_notices(anchor)
+        return [k for k, _r in sorted(own.items(), key=lambda kv: kv[1].iat)]
+
     def notices(self, anchor: str | None) -> list[dict[str, Any]]:
         """The theft notices for the operator (RT-6.34, the ADR-015 addition of 2026-11-29),
         newest first: the open records of the operator's own anchor (subject form, from the
