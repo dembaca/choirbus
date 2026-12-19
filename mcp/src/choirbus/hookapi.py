@@ -1681,7 +1681,8 @@ async def login_rotate(client: ChatPort, query: Mapping[str, str], body: Mapping
     token is revoked, best effort, in the background after the answer, so every agent on that store
     starts with a new key and a new approval; `rotated` says what was done (or why not: at most
     `login.ROTATE_MAX` an hour, or another process holding the store's lock past
-    `login.ROTATE_LOCK_WAIT_SEC`, which fits the prompt hook's 3 s for the call), for the person's
+    `login.ROTATE_LOCK_WAIT_SEC`, or a store slower than `login.ROTATE_ANSWER_SEC` in all, which fits the
+    prompt hook's 3 s for the call), for the person's
     terminal, beside the state as `GET /v1/login/state`. 503 when no login runs in this session.
     Only with the one-time `nonce` the prompt hook wrote when the person typed the command
     (`rotate_nonce.take`, taken first, so it is used up whatever follows); without it 403, nothing

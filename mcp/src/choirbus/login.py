@@ -52,7 +52,7 @@ import re
 import threading
 import time
 import unicodedata
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 from urllib.parse import SplitResult, unquote_plus, urlsplit
@@ -112,6 +112,9 @@ ROTATE_FAILED = ("Host key not fully rotated: the store refused a removal (see t
                  "agents keep the old key until they restart; try again or remove the entries by hand.")
 # Another process of this store holds the entry's lock past ROTATE_LOCK_WAIT_SEC: nothing removed,
 # not counted against ROTATE_MAX.
+ROTATE_SLOW = ("Host key rotation not finished within 2.5 s (the key store answers slowly): it goes on in "
+               "this server, whose log says how it ended. Then restart every agent on this machine, this one "
+               "too, and end the old Keycloak session (account page, Sessions).")
 ROTATE_BUSY = ("Host key not rotated: another agent on this store holds its lock (a login or an approval "
                "under way); nothing was removed. Try again in a moment.")
 # RT-6.34 step 10: rotations a person may start per rolling hour (AGAIN_WINDOW_SEC), in memory as
@@ -135,6 +138,10 @@ LOCK_WAIT_SEC = 30.0
 # `rotate` waits much shorter: the prompt hook gives its one call to the route 3 s
 # (CB_BUS_MAX_TIME, within the hook's 4 s), and a longer wait would read as "no server answers".
 ROTATE_LOCK_WAIT_SEC = 1.5
+# The route's whole answer: the lock wait above plus the store's own calls (the key, the stored
+# login, the removals; a keychain answers each through a subprocess). Past it the person gets
+# ROTATE_SLOW and the work goes on in this server, its end in the log.
+ROTATE_ANSWER_SEC = 2.5
 NKEY_ENV = "CB_LOGIN_NKEY"
 
 
@@ -436,6 +443,16 @@ class _Tokens:
         return "_Tokens(<hidden>)"
 
 
+def _log_late_rotation(task: asyncio.Task[str]) -> None:
+    """How a rotation that outlasted its answer (ROTATE_SLOW) ended, for the server's log."""
+    if task.cancelled():
+        log.warning("rotate: stopped with the server before it finished")
+    elif task.exception() is not None:
+        log.warning("rotate: failed after the answer: %s", type(task.exception()).__name__)
+    else:
+        log.warning("rotate: finished after the answer: %s", task.result().split(":")[0])
+
+
 def _within_the_hour(stamps: list[float], now: float) -> list[float]:
     """The times of the rolling hour (AGAIN_WINDOW_SEC): the bound of `again` and `rotate`."""
     return [t for t in stamps if now - t < AGAIN_WINDOW_SEC]
@@ -496,7 +513,9 @@ class Login:
         # process keeps in memory after it (None: not rotated, the store holds the login).
         self._rotate_at: list[float] = []
         self._kept: str | None = None
-        self._revoke_task: asyncio.Task[None] | None = None  # the rotation's revocation, after its answer
+        # The rotation's store work and its revocations, held strongly (asyncio keeps only a weak
+        # reference to a task), each dropped when done and cancelled with the login (`cancel`).
+        self._rotate_tasks: set[asyncio.Task[Any]] = set()
         self._endpoints: dict[str, str] | None = None
         self._lock = asyncio.Lock()
         self._cooldown_until = 0.0
@@ -1184,13 +1203,32 @@ class Login:
         holds. The line for the person: ROTATED, or ROTATED_REVOKING when a login was stored;
         ROTATE_EPHEMERAL where no key is kept (`CB_LOGIN_NKEY=ephemeral`), ROTATE_CAP_REASON over
         ROTATE_MAX an hour, ROTATE_BUSY when another process holds the lock past
-        ROTATE_LOCK_WAIT_SEC (nothing removed, not counted)."""
+        ROTATE_LOCK_WAIT_SEC (nothing removed, not counted). The store work runs as a task the answer
+        waits for at most ROTATE_ANSWER_SEC, within the prompt hook's 3 s: a slower store gets
+        ROTATE_SLOW, and the work finishes in the background, its end logged."""
         if self.settings.nkey_store != "host":
             return ROTATE_EPHEMERAL
         now = self._now()
         self._rotate_at = _within_the_hour(self._rotate_at, now)
         if len(self._rotate_at) >= ROTATE_MAX:
             return ROTATE_CAP_REASON
+        work = self._keep(self._rotate_store(now))
+        try:
+            return await asyncio.wait_for(asyncio.shield(work), ROTATE_ANSWER_SEC)
+        except TimeoutError:
+            work.add_done_callback(_log_late_rotation)
+            return ROTATE_SLOW
+
+    def _keep(self, coro: Coroutine[Any, Any, _T]) -> asyncio.Task[_T]:
+        """A task of the rotation, held in `_rotate_tasks` until it is done."""
+        task = asyncio.create_task(coro)
+        self._rotate_tasks.add(task)
+        task.add_done_callback(self._rotate_tasks.discard)
+        return task
+
+    async def _rotate_store(self, now: float) -> str:
+        """`rotate`'s store work and its line: the key held, the entry's lock, the removals, the
+        revocation started."""
         human = self._human().strip()
         await self._io(self.nkey)  # held before its seed goes: this process keeps its key
         try:
@@ -1202,7 +1240,7 @@ class Login:
             log.warning("rotate: %s", exc)
             return ROTATE_BUSY
         if stored:  # after the answer: Keycloak may take up to its timeout
-            self._revoke_task = asyncio.create_task(self._revoke_dropped(stored))
+            self._keep(self._revoke_dropped(stored))
         if failed:
             return ROTATE_FAILED
         return ROTATED_REVOKING if stored else ROTATED
@@ -1244,10 +1282,12 @@ class Login:
         return failed
 
     def cancel(self) -> None:
-        """The server stops: a request `again` started ends with it."""
+        """The server stops: a request `again` started ends with it, and so do a rotation's tasks."""
         if self._again_task is not None:
             self._again_task.cancel()
             self._again_task = None
+        for task in list(self._rotate_tasks):  # a rotation's store work or revocation still running
+            task.cancel()
 
     def carries(self, text: str) -> bool:
         """Whether `text` holds the waiting grant's user code or its verification link in

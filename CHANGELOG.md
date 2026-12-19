@@ -8,6 +8,7 @@ before 0.5.0 are described in the git history.
 ### Changed
 
 - **`/choirbus:join rotate` rotates only when the person typed it (RT-6.34 step 10):** the prompt hook writes a one-time nonce (32 random bytes as hex, 0600, beside the session's endpoint file as `rotate-nonce-<key>.env`) and sends it with the rotate call; `POST /v1/login/rotate` removes the file whether or not it matches, compares in constant time, refuses one older than 120 s, and without a matching nonce rotates nothing and answers `403` with a line saying why. `choirbus-login.sh` no longer offers `rotate`: the shell path was the one an agent could run, and the person has the slash command (`again` stays). The limit: the nonce stops an agent that calls the route or the script on its own, not a malicious process of the same user, which can write the file too. [RT-6.34 step 10](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak).
+- **`/choirbus:join rotate` answers within the hook's time even with a slow key store (RT-6.34 step 10):** the route waits for the whole store work at most 2.5 s, the lock wait included; past it the line says the rotation goes on in the server, whose log says how it ended. Every revocation is held until it is done (a second rotation no longer drops the first one's) and cancelled when the server stops.
 
 ## 0.130.0
 
