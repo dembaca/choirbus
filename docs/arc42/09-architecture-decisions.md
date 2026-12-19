@@ -47,7 +47,7 @@ code does today and point here where a decision will change them.
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is) | #1190, #1193 |
-| ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite nightly and before a release, a hotfix PR its full CI; tags, their check and publishing unchanged | Proposed 2026-12-19; not built | — |
+| ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release (nightly if question 1 says so), a hotfix PR its CI as every PR into `main`; tags, their check and publishing unchanged | Proposed 2026-12-19; not built | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -8010,8 +8010,9 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
   lies.
 - **The version is bumped early.** A release branch carries the next version from its first
   commits on (`chore: version 0.130.0`), and doc-check lets the chart name the version of the
-  newest CHANGELOG entry before the bump (`opening_version`). A host sums up the `Needs:` and
-  `Withdrawn:` lines of every entry between its version and the newest (`release.py`, `_between`).
+  newest CHANGELOG entry before the bump (`opening_version`). A host sums up the Breaking and
+  `Needs:` lines of every entry between its version and the newest (`release.py`, `_between`), and
+  reads the `Withdrawn:` lines of all entries as one set, asking only whether its own version is in it.
 - **The complexity ratchet and doc-check take a base** (`--base origin/release/<version>`; *Before
   you push* still says `--base origin/main` for doc-check). CodeScene leaves out PRs whose source
   branch matches `^release/` ([docs/codescene.md](../codescene.md)).
@@ -8028,15 +8029,17 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
    (*Releasing*). Nothing else reaches `main` but a hotfix (point 3). `main` stays the
    repository's default branch.
 3. **A hotfix starts from the last tag.** `hotfix/<x.y.z>` (`x.y.z` the hotfix's own version)
-   is cut from the last tag, which is `main`'s head. **A hotfix is a patch by definition:** a
+   is cut from the last tag (`main`'s head, where its last merge was tagged). **A hotfix is a patch by definition:** a
    fix with no new tool, argument or command and nothing breaking; what needs more waits for the
    next release from `dev`. Its PR targets `main`, carries the patch bump with its CHANGELOG
    entry (with `Needs:` and `Withdrawn:` lines where they apply), and merges as a merge commit.
    Then `main` is merged back into `dev` (point 6).
 4. **Tags only on a merge commit in `main`.** The owner tags the release's or the hotfix's merge
-   commit in `main`, never a `hotfix/*` head or a commit of `dev`. `publish.yml` is the one check
-   of that (a commit not in `main` is refused before anything is published); the console's pin
-   check would take a signed tag anywhere, so the rule is the owner's, written here.
+   commit in `main`, never a `hotfix/*` head or a commit of `dev`. `publish.yml` checks only
+   that the tagged commit lies in `main`'s history (`verify-release-tag.sh`, `merge-base
+   --is-ancestor`): once merged, a `hotfix/*` head and, after a release, every commit of `dev` lie
+   there too, and the console's pin check takes a signed tag anywhere. That it is the merge commit
+   is the owner's rule, written here.
 5. **CI.**
    - *A PR into `dev`* runs no CI by default, as a PR into a release branch today; the `ci` label
      still starts a run of its own. Its gate is the local checks (*Before you push*), the compose
@@ -8044,24 +8047,28 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
    - *`dev` itself* gets the whole suite (`checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`,
      `testrig.yml`) regularly, so a failure is found while its author still knows the change.
      Since a schedule runs only on the default branch, a small scheduled workflow on `main`
-     starts the five with `gh workflow run --ref dev` once a night when `dev`'s head moved since
+     (`permissions: actions: write`) starts the five with `gh workflow run --ref dev` once a night when `dev`'s head moved since
      the last such run (kept as that run's input or found from the last dispatched run), and
-     `testrig.yml`'s nightly 50-stop statistics move to `dev` the same way. The 👑 sends each
+     `testrig.yml`'s nightly 50-stop statistics move to `dev` the same way (its `schedule:` block
+     on `main` goes). The 👑 sends each
      failure to its PR's author. **Whether this nightly run comes is question 1;** without it the
      run is by hand only, as today.
    - *Before a release* the 👑 starts the run by hand on `dev`'s head (`testrig.yml` with `stops`
      at 5, at 50 for a change to the crown or presence timers); **`dev` merges into `main` only
      after that run passed completely on the head the release PR names**, and the release PR into
      `main` runs the full suite once more.
-   - *A hotfix PR into `main`* runs the full CI as every PR into `main`; nothing is deferred.
-   - *A back-merge PR from `main` into `dev`* (point 6) runs the full suite by the `ci` label,
-     since it is the one PR into `dev` that brings in code no PR into `dev` was checked with.
+   - *A hotfix PR into `main`* runs its CI as every PR into `main` (the areas it changes; the
+     workflows are path-filtered); nothing is deferred.
+   - *A back-merge PR from `main` into `dev`* (point 6) gets the `ci` label, which runs the areas
+     it changes, and the 👑 starts the five workflows by hand on its head, since it is the one PR
+     into `dev` that brings in code no PR into `dev` was checked with; `testrig.yml`'s run with
+     stops comes only by dispatch or schedule.
 6. **`main` back into `dev`.** After each release and each hotfix, a PR merges `main` into `dev`
    (a merge commit), so `dev` holds every tag; a hotfix's back-merge lands before the next release,
-   so that release's entry follows the hotfix's and a host sums both entries' `Needs:` and
-   `Withdrawn:` lines. A conflict is resolved by whole sides or by hand, never by a character-level
+   so that release's entry follows the hotfix's, a host sums both entries' Breaking and `Needs:`
+   lines, and the hotfix's `Withdrawn:` line is in the set. A conflict is resolved by whole sides or by hand, never by a character-level
    script (*Conflicts*): the version files take the higher version of the two, the CHANGELOG keeps
-   both entries, the newer on top; `scripts/complexity-baseline.json` takes each entry's lower
+   both entries, the newer on top, and a line one side struck stays struck; `scripts/complexity-baseline.json` takes each entry's lower
    number; `mcp/tests/older_hosts.py`'s `PROVEN` keeps the newer proof.
 7. **Who merges.** Into `dev`: the 👑 who coordinates the release gives the merge go, as for a
    release branch today, also for a PR in login, tokens, rights, NATS permissions, hook trust or
@@ -8115,9 +8122,11 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
   (or a merge that is never tagged) it still gets an untagged commit, unchecked as before
   (RISK-42 narrows, it does not close). A host on the console's marketplace follows the verified
   pin as before (RISK-33).
-- **Older readers:** hosts that run `dev` meet a bridge and a console of the last release; the
-  rows of `mcp/tests/older_hosts.py` cover older hosts against newer records, not the reverse, so a
-  record a `dev` host needs from a newer bridge is named in its entry's `Needs:` line as today.
+- **Older readers:** a host that runs `dev` reads the records of a bridge and a console of the
+  last release: a newer host with older data. The rows of `mcp/tests/older_hosts.py` test the other
+  direction (older hosts against newer records), so a `dev` host's reading of a release's records
+  is tested in the lab only, and what it needs from a newer bridge goes into its entry's `Needs:`
+  line as today.
 - **A release waits longer:** a fix the lab has may wait for the next release unless it is
   worth a hotfix; each hotfix brings one back-merge PR more.
 
