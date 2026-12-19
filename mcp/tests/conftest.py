@@ -96,6 +96,17 @@ def _forget_the_no_bot_decision():
 
 
 @pytest.fixture(autouse=True)
+def _session_not_left():
+    """A test that ends its session (`session_end`) must not take the next one off the bus: the
+    left mark is process-wide state (RT-6.59)."""
+    from choirbus import lease
+
+    lease.set_left(False)
+    yield
+    lease.set_left(False)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_bus_env(monkeypatch, tmp_path, request):
     """Start every test from a clean bus environment and a private state dir."""
     for name in _BUS_ENV:

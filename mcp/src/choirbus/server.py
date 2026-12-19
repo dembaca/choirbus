@@ -244,7 +244,7 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     # client named itself (_login_after_name, RT-6.51 step 5).
     logging_in = _start_login()
     # A home that runs over NATS (CB_NATS_HOMES, RT-6.36): its bus starts when the login is ready.
-    nats = asyncio.create_task(_nats_start())
+    _start_nats()
     # The status line's file (RT-6.10 step 3): the bus at a glance, every 5 s when it changed.
     status = asyncio.create_task(statusfile.run(_status_fields, _status_file))
     api = await _start_hook_api()
@@ -255,8 +255,7 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
         # line shows "stopped" at once, not a green dot until the file is 90 s old (RT-6.10 step 3).
         status.cancel()
         _status_file.stopped()
-        nats.cancel()
-        await asyncio.gather(nats, return_exceptions=True)  # a start under way ends here, not later
+        await _stop_nats_start()  # a start under way ends here, not later
         await _bye_on_nats()
         await _final_stats_on_nats()
         await compose.stop_nats(_client)
@@ -1337,12 +1336,80 @@ NO_REGISTRATION = ("no Mattermost bot registers since 0.118.0 (ADR-032): a sessi
 
 @tool()
 async def session_end(name: str = "") -> str:
-    """Close this session's inbox; there is no bot to unregister since 0.118.0 (ADR-032)."""
+    """Close the inbox and leave the bus: bus and heartbeat stop, /choirbus:join returns (RT-6.59)."""
     global _inbox
     if _inbox is not None:
         await _inbox.close()
         _inbox = None
+    await _leave_bus()
     return _out("session_end", {"ok": True, "ended": ""})
+
+
+# The one start of the NATS bus under way (the lifespan's, or a rejoin's): a leave ends it, a rejoin
+# starts none while it runs, the exit ends it (RT-6.59 steps 2 and 4).
+_nats_task: asyncio.Task[None] | None = None
+
+
+def _start_nats() -> None:
+    global _nats_task
+    _nats_task = asyncio.create_task(_nats_start())
+
+
+async def _stop_nats_start() -> None:
+    """End the start under way, if any, and wait for it."""
+    task = _nats_task
+    if task is not None and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+def _mark_port_left(left: bool) -> None:
+    port = compose.nats_port_of(_client) if _client is not None else None
+    if port is not None:
+        port.left = left
+
+
+_leave_lock: asyncio.Lock | None = None
+_leave_lock_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _leave_or_join() -> asyncio.Lock:
+    """The lock that makes a leave and a join run one after the other (RT-6.59): a join in the
+    middle of a leave would clear the mark, start nothing (the task still runs) and then be
+    stopped by the leave: no mark, no bus, no task."""
+    global _leave_lock, _leave_lock_loop
+    loop = asyncio.get_running_loop()
+    if _leave_lock is None or _leave_lock_loop is not loop:
+        _leave_lock, _leave_lock_loop = asyncio.Lock(), loop
+    return _leave_lock
+
+
+async def _leave_bus() -> None:
+    """RT-6.59 step 2: a start under way ends, the heartbeat stops and the NATS bus says bye in
+    the presence. Never raises."""
+    async with _leave_or_join():
+        lease.set_left(True)
+        _mark_port_left(True)
+        try:
+            await _stop_nats_start()
+            if _client is not None:
+                await compose.stop_nats(_client)
+        except Exception as exc:  # noqa: BLE001 — leaving never fails the sign-off
+            log.info("leave: stopping the bus failed: %s", type(exc).__name__)
+
+
+async def rejoin() -> bool:
+    """RT-6.59 step 4: `/choirbus:join` after a leave starts the NATS bus and the heartbeat again.
+    False when the session had not left. The bus's start runs in the background, as at the
+    server's start (_nats_start), and only one runs at a time."""
+    async with _leave_or_join():
+        if not lease.has_left():
+            return False
+        lease.set_left(False)
+        _mark_port_left(False)
+        if _nats_task is None or _nats_task.done():
+            _start_nats()
+        return True
 
 
 def _anchor_of(uid: str) -> str:
@@ -1572,6 +1639,8 @@ def _status_off_why() -> str:
 def _status_conn(client: BusClient) -> tuple[str, str | None]:
     """conn and why of a session with a client: online on the bus, else off for a home left
     out or a failed login, else connecting (why "login" while the login waits for a person)."""
+    if lease.has_left():
+        return "off", "left"  # RT-6.59: the session left with /choirbus:leave
     if _on_the_bus(client):
         return "online", None
     if lease.left_out_note():
@@ -1617,6 +1686,8 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     reason = str(exc)
     if client is None:
         return reason
+    if lease.has_left():
+        return "left with /choirbus:leave; /choirbus:join brings it back"  # RT-6.59
     if _nats_phase == "handshake":
         return HANDSHAKE_REASON
     if compose.all_channels_listed(client):

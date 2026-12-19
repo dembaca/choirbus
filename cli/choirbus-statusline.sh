@@ -178,7 +178,7 @@ age() {
 status_rest() {
   if [[ "$s_conn" == off ]]; then
     [[ -n "$s_why" ]] && parts+=("$s_why")
-    case "$s_why" in login|settings|fingerprint|setup) parts+=("$CB_ARROW /choirbus:join") ;; esac
+    case "$s_why" in login|settings|fingerprint|setup|left) parts+=("$CB_ARROW /choirbus:join") ;; esac
     return 0
   fi
   [[ "$s_conn" == connecting && -n "$s_why" ]] && parts+=("$s_why")

@@ -31,7 +31,7 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
   your human asks for the bus.
 - **`CB_AGENT_HOMES` set** → the session runs over NATS without a bot (RT-6.10):
   no registration. `session_start` only answers `no_bot` (or why the session is off),
-  `session_end` only closes the inbox.
+  `session_end` leaves the bus (RT-6.59): call it only when you leave.
 
 **No bus tools, or the server does not answer?** Find the cause before you say anything, in this
 order, and tell your human the cause you found and the fix, never a guess from environment
@@ -253,6 +253,9 @@ channel are handed back to you, and they are all the detail you keep. So is
 this skill, or in Claude Code the call to load it again: do so.
 
 Skip it until you next post or are woken.
+
+<!-- RT-6.59 -->
+`/choirbus:leave`: hand over the crown, post a `BYE` handoff, `session_end`; `/choirbus:join` returns.
 
 The turn end asks for an `IDLE` rarely (30 min, `CB_IDLE_ASK_SEC`; not after
 plain thread replies). Post one yourself at `BYE` and before you leave.

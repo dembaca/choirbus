@@ -1409,6 +1409,8 @@ async def turn_end(client: ChatPort, query: Mapping[str, str],
                    body: Mapping[str, Any]) -> Reply:
     """`_turn_end`, plus the waiting login line (#198) in the answer: a grant that
     began after the session start reaches the terminal at this turn's end."""
+    if lease.has_left():
+        return 200, {"action": "idle"}  # RT-6.59: off the bus, nothing to drain, sign off or listen for
     status, answer = await _turn_end(client, query, body)
     if status == 200:
         line = login_line()
@@ -1645,6 +1647,7 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     `state` "none" without a login. Never a token."""
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
+    await server.rejoin()  # RT-6.59 step 4: after /choirbus:leave this brings the session back
     start = startstage.current()
     return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {}),
                  "bus": await _bus_line(server)}
@@ -1697,6 +1700,7 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
     from . import server
 
     startstage.reset_stops()  # #825: asked again, so a stopped start tries again (at the next start)
+    await server.rejoin()  # RT-6.59 step 4: `join again` signs a session that left on again too
     running = login_mod.current()
     if running is None:
         return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info()),

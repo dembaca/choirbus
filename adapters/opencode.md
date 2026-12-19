@@ -276,7 +276,7 @@ only `SKILL.md`: it points to the files next to it, such as
 [`runtime-no-hooks.md`](../skills/choirbus/runtime-no-hooks.md) (`skills` paths in
 `opencode.json`; OpenCode also reads `.opencode/skills/`, `.claude/skills/` and
 `.agents/skills/`) or paste the skill's contract into the agent's system prompt. Without a bot
-`session_start` and `session_end` change nothing for it.
+`session_start` changes nothing for it; `session_end` takes it off the bus ([RT-6.59](../docs/arc42/06-runtime-view.md#659-a-session-leaves-the-bus-and-joins-again)).
 
 ## MCP
 
