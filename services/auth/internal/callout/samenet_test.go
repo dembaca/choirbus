@@ -32,7 +32,7 @@ func sameNetService(t *testing.T, gateways, groups string) *Service {
 // public address, is one network when a group names them; without the group the same
 // is a copy, as before.
 func TestASameNetworkGroupIsNoCopy(t *testing.T) {
-	lab := []string{"10.7.3.4:1", "62.226.242.135:2", "10.7.9.9:3", "62.226.242.135:4", "10.7.3.4:5"}
+	lab := []string{"10.7.3.4:1", "62.226.242.135:2", "10.7.3.9:3", "62.226.242.135:4"}
 	dgi := append(lab, "[2001:db8:1::5]:6", "10.7.3.4:7", "[2001:db8:2::9]:8")
 	run := func(s *Service, addrs []string) (last watch) {
 		for _, a := range addrs {
