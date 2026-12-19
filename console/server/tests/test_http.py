@@ -1506,8 +1506,8 @@ async def test_seen_all_paces_a_long_list_to_the_login_services_rate(console, mo
 async def test_seen_all_skips_what_is_no_longer_open_and_sends_a_dropped_one_again(
         console, monkeypatch) -> None:
     """RT-6.34: the rate is the owner's, shared with every login and "Seen": a notice confirmed
-    meanwhile (another login, a "Seen") costs no slot, and one the login service dropped (no
-    record came back) is sent once more after the run, never a third time."""
+    during the run (another login, a "Seen") costs no slot and is never sent, and one the login
+    service dropped (no record came back) is sent once more after the run, never a third time."""
     from console_server import nats_read
 
     view, put, reader, now = _notice_view(console, monkeypatch)
@@ -1517,10 +1517,56 @@ async def test_seen_all_skips_what_is_no_longer_open_and_sends_a_dropped_one_aga
     monkeypatch.setattr(nats_read, "SEEN_ALL_BURST", 1)
     monkeypatch.setattr(nats_read, "SEEN_ALL_GAP_SEC", 0.0)
     monkeypatch.setattr(nats_read, "CONFIRM_WAIT_SEC", 0.02)
-    put(keys[2], "alice~example", "confirmed", seq=20)                   # another login's "Seen"
-    assert await _seen_all(console) == (202, {"state": "sent", "n": 3})
+    sent = reader.confirm
+
+    async def confirm(key: str) -> bool:
+        if key == keys[0] and keys[0] not in reader.sent:                 # meanwhile, another login's "Seen"
+            put(keys[2], "alice~example", "confirmed", seq=20)
+        return await sent(key)
+
+    reader.confirm = confirm  # type: ignore[method-assign]
+    assert await _seen_all(console) == (202, {"state": "sent", "n": 4})
     await view._seen_all
     assert reader.sent == [keys[0], keys[1], keys[3], keys[0], keys[1], keys[3]]
+
+
+async def test_seen_all_twice_at_once_sends_each_key_once(console, monkeypatch) -> None:
+    """RT-6.34: two tabs of one session press "Seen all" together: the run is taken before its
+    first send, so the second call sends nothing and the one task stays the view's."""
+    from console_server import nats_read
+
+    view, put, reader, now = _notice_view(console, monkeypatch)
+    keys = [f"a00000000000000{i}" for i in range(1, 4)]
+    for i, key in enumerate(keys):
+        put(key, "alice~example", seq=i + 1, iat=now - 50 + i)
+    reader.answer = True
+    monkeypatch.setattr(nats_read, "SEEN_ALL_BURST", 2)
+    monkeypatch.setattr(nats_read, "SEEN_ALL_GAP_SEC", 0.0)
+    monkeypatch.setattr(nats_read, "CONFIRM_WAIT_SEC", 0.02)
+    first, second = await asyncio.gather(view.confirm_all_notices(), view.confirm_all_notices())
+    assert first == ("sent", 3) and second[0] == "sent"                 # the second: nothing sent
+    assert view._seen_all is not None
+    await view._seen_all
+    assert reader.sent == keys
+
+
+async def test_seen_all_starts_no_task_after_the_session_ended(console, monkeypatch) -> None:
+    """RT-6.34: a session that ends during the burst starts no paced rest afterwards."""
+    from console_server import nats_read
+
+    view, put, reader, now = _notice_view(console, monkeypatch)
+    for i in range(3):
+        put(f"a00000000000000{i}", "alice~example", seq=i + 1, iat=now - 50 + i)
+    monkeypatch.setattr(nats_read, "SEEN_ALL_BURST", 1)
+    sent = reader.confirm
+
+    async def confirm(key: str) -> bool:
+        view.close()                                                     # the session ends meanwhile
+        return await sent(key)
+
+    reader.confirm = confirm  # type: ignore[method-assign]
+    assert await view.confirm_all_notices() == ("sent", 3)
+    assert view._seen_all is None and reader.sent == ["a000000000000000"]
 
 
 async def test_seen_all_stops_with_the_session(console, monkeypatch) -> None:

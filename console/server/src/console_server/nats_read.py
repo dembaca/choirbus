@@ -292,6 +292,8 @@ class View:
                  count: "Callable[[str], None] | None" = None) -> None:
         self.count = count if count is not None else (lambda _name: None)
         self._seen_all: asyncio.Task[None] | None = None   # the paced rest of "Seen all"
+        self._seen_all_busy = False   # a "Seen all" request is sending its burst or waiting
+        self._closed = False          # the session ended: no paced task starts any more
         self.fleet = Fleet(presence_subject=presence_subject,
                            count=lambda: self.count("fleet_record_refused"))
         self.stats = StatsBook(stats_subject=stats_subject,
@@ -327,6 +329,7 @@ class View:
 
     def close(self) -> None:
         """The session ended: the reader stops and drops key and tokens."""
+        self._closed = True
         if self._seen_all is not None:
             self._seen_all.cancel()
         if self.reader is not None:
@@ -409,8 +412,16 @@ class View:
         keys = self.fleet.open_notice_keys(anchor)
         if not keys:
             return "none", 0
-        if self._seen_all is not None and not self._seen_all.done():
+        if self._seen_all_busy or (self._seen_all is not None and not self._seen_all.done()):
             return "sent", len(keys)
+        self._seen_all_busy = True   # taken before the first await: a second tab's call sends nothing
+        try:
+            return await self._confirm_all(anchor, keys, wait)
+        finally:
+            self._seen_all_busy = False
+
+    async def _confirm_all(self, anchor: str | None, keys: list[str], wait: float) -> tuple[str, int]:
+        """The burst of "Seen all", then the paced task or the wait (confirm_all_notices)."""
         sent = await self._send_burst(keys[:SEEN_ALL_BURST])
         if sent < min(len(keys), SEEN_ALL_BURST):
             return "unavailable", sent
@@ -430,6 +441,8 @@ class View:
         return len(keys)
 
     def _paced(self, anchor: str | None, keys: list[str], rest: list[str], settle: float) -> None:
+        if self._closed:   # the session ended during the burst
+            return
         self._seen_all = asyncio.get_running_loop().create_task(
             self._confirm_paced(anchor, keys, rest, settle))
 

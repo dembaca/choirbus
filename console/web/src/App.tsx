@@ -96,7 +96,6 @@ function OperatorsOnly({ on, children }: { on: boolean; children: ReactNode }) {
   return on ? <>{children}</> : null
 }
 
-/** `effect` only while `on`: the operators' reads start once `/v1/me` says so. */
 // The owner's "Seen" and "Seen all" (RT-6.34): taken off the list at once, then read again; a
 // refusal is said and the next read shows the notices again. "Seen all": the server confirms its
 // own open list.
@@ -121,6 +120,7 @@ function useNoticeSeen(api: ConsoleApi, fail: (what: string, error: unknown) => 
   return { seeNotice, seeAllNotices }
 }
 
+/** `effect` only while `on`: the operators' reads start once `/v1/me` says so. */
 function useWhile(on: boolean, effect: () => void | (() => void), deps: readonly unknown[]): void {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => (on ? effect() : undefined), [on, ...deps])
