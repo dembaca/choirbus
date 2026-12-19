@@ -30,7 +30,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, gate, lease, session_file, stats
+from . import a2a, gate, lease, stats, tasks
 from .ids import _ID
 from .model import Post
 from .natsbus import NAME_HASH_LEN, is_nats_user
@@ -42,7 +42,6 @@ log = logging.getLogger(__name__)
 
 # How far back the work channel is read for HELLO, BYE and last posts.
 RECENT = 200
-_MENTION = re.compile(r"(?<![\w.-])@([a-z0-9][a-z0-9._-]*)", re.I)
 
 
 @dataclass(frozen=True)
@@ -66,16 +65,11 @@ Absent = Departure | Elsewhere
 
 def mentioned(message: str, me: str, own: Collection[str] = ()) -> list[str]:
     """The bus agents a message @-mentions, not me nor one of my own names `own`
-    (identity.own_names): a bot of the registrar's prefix, and a name of a NATS agent
-    (#402): its NATS name or the bridge's bot of it, both of the NATS name's form
-    (is_nats_user: they end in its 25 characters of base32)."""
-    prefix, out = session_file.agent_prefix().lower(), []
+    (identity.own_names): any name of the bus's agents (tasks.is_agent_name, RT-6.6 step 5): a bot
+    of the registrar's prefix, a NATS name or the bridge's bot of it (#402), the bridge's bot
+    prefix, or a name the roster showed (a readable name)."""
     mine = {n.lower() for n in (me, *own) if n}
-    for m in _MENTION.findall(message or ""):
-        name = m.rstrip(".").lower()
-        if (name.startswith(prefix) or is_nats_user(name)) and name not in mine and name not in out:
-            out.append(name)
-    return out
+    return [n for n in tasks.mentions(message) if n not in mine]  # one rule (tasks.is_agent_name)
 
 
 async def answers(client: ChatPort, uid: str, name: str, own: Collection[str] = ()) -> bool:

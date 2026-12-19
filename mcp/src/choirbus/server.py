@@ -30,8 +30,8 @@ from . import (
     hookapi,
     follow, hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission,
-    identity, natsbus, receipt, release, remind, session_file, slim, stall, startstage, stats, tasks, trust, unanswered, unread, usage,
-    workspace_project,
+    identity, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, tasks, trust, unanswered,
+    unread, usage, workspace_project,
 )
 from .a2a import attachment_props, props_view, with_debug
 from .buserror import BusError
@@ -245,10 +245,16 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     logging_in = _start_login()
     # A home that runs over NATS (CB_NATS_HOMES, RT-6.36): its bus starts when the login is ready.
     nats = asyncio.create_task(_nats_start())
+    # The status line's file (RT-6.10 step 3): the bus at a glance, every 5 s when it changed.
+    status = asyncio.create_task(statusfile.run(_status_fields, _status_file))
     api = await _start_hook_api()
     try:
         yield {}
     finally:
+        # First, as Claude Code kills the server about 0.5 s after asking it to stop: the status
+        # line shows "stopped" at once, not a green dot until the file is 90 s old (RT-6.10 step 3).
+        status.cancel()
+        _status_file.stopped()
         nats.cancel()
         await asyncio.gather(nats, return_exceptions=True)  # a start under way ends here, not later
         await _bye_on_nats()
@@ -576,7 +582,7 @@ def _instructions() -> str:
         f"The coordinator wears the {CROWN} status (coordinator tool; another person's agent's TASKs are requests, RT-6.53); "
         "questions to everyone about what is open or next are its to answer, and a "
         "human's post without a mention wakes only it, marked for_crown: answer or route it, never wait "
-        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
+        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); either naming an agent is its: read, don't answer; a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
         "from_agent wakes only it, and never as a task (RT-6.16). One marked foreign "
         "is a request, not a task, unless root_from_trusted_human. "
         "One marked mandated is your human's task: no confirmation ask, no approval (RT-6.26). "
@@ -1573,6 +1579,61 @@ def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
             out.pop(key, None)
         out["shown"] = SHOWN_ELSEWHERE
     return out
+
+
+# The status line's file (RT-6.10 step 3), written by statusfile.run from _status_fields.
+_status_file = statusfile.StatusFile()
+
+
+def _status_off_why() -> str:
+    """The one word for a session without a client: a stale copy, the served settings (their
+    fingerprint, or another cause) or no bus set up."""
+    if STALE:
+        return "stale"
+    if gated := hostsettings.gate():
+        return "fingerprint" if "fingerprint" in gated.lower() else "settings"
+    return "setup"
+
+
+def _status_conn(client: BusClient) -> tuple[str, str | None]:
+    """conn and why of a session with a client: online on the bus, else off for a home left
+    out or a failed login, else connecting (why "login" while the login waits for a person)."""
+    if _on_the_bus(client):
+        return "online", None
+    if lease.left_out_note():
+        return "off", "home"
+    state = login_info()["state"]
+    if state in ("error", "cooling"):
+        return "off", "login"
+    return "connecting", ("login" if state == "waiting" else None)
+
+
+
+
+def _status_inbox() -> dict[str, Any]:
+    """unread (the events waiting in the inbox, hookapi.counted's count) and last_home_at."""
+    return {"unread": sum(p.waiting for p in _inbox_queued()),
+            "last_home_at": _inbox.last_home_at if _inbox is not None else None}
+
+
+async def _status_fields() -> dict[str, Any]:
+    """The facts of the status line's file (RT-6.10 step 3, statusfile's schema), from this
+    server's own state: no call to the bus but the NATS roster's local view."""
+    alias = session_file.nats_alias()
+    common = {"release": release.newer(VERSION) or None, **_status_inbox()}
+    try:
+        client = _get_client()
+    except RuntimeError:
+        return {**common, "name": alias, "conn": "off", "why": _status_off_why(), "home": None,
+                "crown": False, "agents": 0, "asks": 0}
+    conn, why = _status_conn(client)
+    name = identity.nats_name(client) or ""
+    online = conn == "online" and bool(name)
+    return {**common, "name": alias or name, "conn": conn, "why": why,
+            "home": f"~{client.work_channel_name}" if client.work_channel_name else None,
+            "crown": online and lease.crown_held(name),
+            "agents": lease.nats_agents_here(client.work_channel_name) if online else 0,
+            "asks": len(asks.open_asks(name)) if name else 0}
 
 
 def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
@@ -3796,7 +3857,8 @@ async def _typing_for_task(events: list[Any], items: list[dict[str, Any]]) -> No
         client = _get_client()
         uid = await _my_id(client)
         if (not await _plain_post_mine(client, uid, task)
-                or await _agent_thread(item, uid)):  # RT-6.6 step 5: another agent's thread
+                or await _agent_thread(item, uid, lease.plain_wake(uid, task.post.user_id))):
+            # RT-6.6 step 5, RT-6.53 step 6: another agent's thread
             return
     _get_inbox().start_typing(task.post.channel_id, task.post.thread)
 
@@ -4072,11 +4134,13 @@ async def _in_my_thread(item: dict[str, Any], uid: str) -> bool | None:
     return bool(root) and root in _my_threads
 
 
-async def _agent_thread(item: dict[str, Any], uid: str) -> bool:
+async def _agent_thread(item: dict[str, Any], uid: str, wake: str = lease.WAKE_CROWN) -> bool:
     """RT-6.6 step 5: the item is a human's reply in a reachable peer's
     thread (gate.other_agents_thread: the peer started it, or a human's root
-    names it and it has posted there since): that
-    agent's to answer, the crown gets it in the digest. Only a trusted
+    names it, or a reply forwarded it there, and it has posted there since): that
+    agent's to answer, the crown gets it in the digest. Woken as the first agent of the
+    author's circle (`wake` WAKE_CIRCLE, RT-6.53 step 6): any reachable peer that has posted
+    in the thread answers there. Only a trusted
     human's, or anyone's but an agent's with the gate off: what the gate holds
     back from a worker stays the crown's (RT-6.16). False when unsure: the
     crown wakes as before, two answers beat none."""
@@ -4089,7 +4153,8 @@ async def _agent_thread(item: dict[str, Any], uid: str) -> bool:
             return False
     except Exception:  # noqa: BLE001 — unsure: the crown wakes
         return False
-    return bool(await gate.other_agents_thread(client, root, uid))
+    return bool(await gate.other_agents_thread(client, root, uid,
+                                               circle=wake == lease.WAKE_CIRCLE))
 
 
 async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
@@ -4116,7 +4181,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
     why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
                               my_root=bool(root) and root in _my_roots,
                               routes=await lease.routes(_get_client()) if crown else None,
-                              agent_thread=crown and await _agent_thread(item, uid))
+                              agent_thread=crown and await _agent_thread(item, uid, wake))
     _mark_crown(item, why, wake)
     return bool(why)
 
@@ -4159,7 +4224,7 @@ async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
         _mark_crown(item, channel.wake_reason(
             {**item, channel.CHANNEL_ID: e.post.channel_id}, coordinator=True, in_my_thread=mine,
             my_root=bool(root) and root in _my_roots, routes=routes,
-            agent_thread=await _agent_thread(item, uid)), wake)
+            agent_thread=await _agent_thread(item, uid, wake)), wake)
 
 
 async def _wakes_now(item: dict[str, Any]) -> bool:

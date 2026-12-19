@@ -201,6 +201,8 @@ class WebSocketInbox:
     # Post ids already queued. Backfill and the live stream overlap around the
     # moment the socket opens, so without this a message can be delivered twice.
     _seen_ids: set[str] = field(default_factory=set, repr=False, init=False)
+    # Epoch s of the newest post seen in the home, for the status line (RT-6.10 step 3); None: none.
+    last_home_at: int | None = field(default=None, repr=False, init=False)
     # Post ids queued as a mention or DM (RT-6.12 step 3): an edit of one wakes
     # nobody again, a typo fix included. In memory: a new server knows none,
     # so an edit wakes only for a post less than a day old (unread.DAY_MS).
@@ -621,6 +623,7 @@ class WebSocketInbox:
         """A post from the stream, new or edited (RT-6.12 step 3):
         classified, dropped (RT-6.22), gated (RT-6.16) and queued alike."""
         post, edited = event.post, event.edited
+        self._saw(event)
         if edited and not self._edit_may_wake(post):
             return
         channel_type = event.channel_type
@@ -667,6 +670,19 @@ class WebSocketInbox:
         # like a new post (#892).
         await self._receipt(queued, kind, channel_type)
         await self._put(queued)
+
+    def _saw(self, event: PostEvent) -> None:
+        """A new post in the home (a watched channel, not a guest channel or the lobby) moves
+        last_home_at, whoever it is for (RT-6.10 step 3)."""
+        if event.edited or not self._home_channel(event.post.channel_id):
+            return
+        at = int(event.post.create_at) // 1000
+        self.last_home_at = max(self.last_home_at or 0, at) or None
+
+    def _home_channel(self, cid: str) -> bool:
+        """A watched channel that is neither a guest channel nor the lobby."""
+        others = self.guest_channel_ids | self.lobby_channel_ids
+        return cid in self.watched_channel_ids and cid not in others
 
     async def _receipt(self, queued: ClassifiedEvent, kind: str, channel_type: str | None) -> None:
         """The receipt this agent owes for a live post, or the watch of the holder's (#813)."""

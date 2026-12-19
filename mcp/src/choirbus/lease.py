@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import a2a, channel, crownlog, crownmove, identity, life, owners, ownpost, release, session_file, stats, usage
+from . import a2a, channel, crownlog, crownmove, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
 from . import config
 from .model import ChannelUser, Mark, Refused, RosterEntry, StatusMark
 
@@ -723,7 +723,8 @@ PERSON = "hu:"
 WAKE_CROWN, WAKE_CIRCLE = "crown", "circle"
 
 
-def plain_post_wakes(view: CrownView, author: str, follows: Mapping[str, str] | None = None) -> str:
+def plain_post_wakes(view: CrownView, author: str, follows: Mapping[str, str] | None = None,
+                     asleep: AbstractSet[str] = frozenset()) -> str:
     """RT-6.53 step 6 (ADR-030 point 5): the NATS name a person's plain post in the home wakes, the
     same on every server that reads the same login records (RT-6.41). The holder where its
     attested list (owner anchor and trusted anchors) holds the author; else the first claimant, in
@@ -733,14 +734,17 @@ def plain_post_wakes(view: CrownView, author: str, follows: Mapping[str, str] | 
     the awaited taker included (#618). An author that is no person (an agent) wakes the holder, as
     before. '' where there is no holder and no claimant of the author's circle.
     `follows` is the place of ADR-030 part D's follow (a person's anchor -> the agent it follows,
-    "the author follows the holder -> the holder"): not read until part D is built."""
+    "the author follows the holder -> the holder"): not read until part D is built. `asleep`: the
+    claimants that are not awake now (asleep_names: silent or 💤 idle), which are never the
+    author's circle agent, so the post goes on to the next one or the holder (RT-6.53 step 6)."""
     anchor = author[len(PERSON):] if author.startswith(PERSON) else ""
     if not anchor:
         return view.holder
     circles = dict(view.circles)
     if view.holder and anchor in circles.get(view.holder, frozenset()):
         return view.holder
-    return next((a for a in view.claimants if anchor in circles.get(a, frozenset())), view.holder)
+    return next((a for a in view.claimants if a not in asleep and anchor in circles.get(a, frozenset())),
+                view.holder)
 
 
 def _plain_view(author: str) -> CrownView | None:
@@ -770,7 +774,7 @@ def _circle_wake(author: str) -> str | None:
     the first agent of that circle, '' when another agent is woken instead; None where the
     crown's rule decides (an agent's post, a view not known, the holder's own circle)."""
     view = _plain_view(author)
-    woken = plain_post_wakes(view, author) if view is not None else ""
+    woken = plain_post_wakes(view, author, asleep=asleep_names()) if view is not None else ""
     if view is not None and woken != view.holder:
         return WAKE_CIRCLE if woken == view.me else ""
     return None
@@ -790,7 +794,7 @@ def my_owner_wakes(view: CrownView) -> str:
     wakes, 'you' for this one; '' without an own record (or where nobody is woken)."""
     if not view.my_anchor:
         return ""
-    woken = plain_post_wakes(view, PERSON + view.my_anchor)
+    woken = plain_post_wakes(view, PERSON + view.my_anchor, asleep=asleep_names())
     return "you" if woken == view.me else woken
 
 
@@ -1388,6 +1392,19 @@ def nats_roster_on(name: str) -> bool:
     return bool(name) and is_nats_home(name) and _nats_source is not None
 
 
+def nats_agents_here(name: str) -> int:
+    """The reachable agents of the home `name` but this one, from the NATS rows in memory alone
+    (NatsPort.roster_rows): no prime of the trusted humans, no crown mapping, no read of a chat;
+    guests and ambassadors (no home here) do not count. 0 off NATS. For the status line's file,
+    collected every 5 s (RT-6.10 step 3)."""
+    source = _nats_source
+    if source is None or not nats_roster_on(name):
+        return 0
+    me = source.own_name()
+    return sum(1 for r in source.roster_rows(_nats_home)
+               if r.get("reachable") and r.get("home") == name and r.get("id") != me)
+
+
 def own_name() -> str:
     """This session's NATS name, '' without a NATS side."""
     return _nats_source.own_name() if _nats_source is not None else ""
@@ -1425,7 +1442,9 @@ async def _rows(client: ChatPort, channel_id: str, name: str = "") -> list[dict[
     if nats_roster_on(name):
         # plan B piece 2: no Mattermost read at all (channel_users, status, owner)
         assert _nats_source is not None
-        return _nats_source.roster_rows(_nats_home)
+        rows = _nats_source.roster_rows(_nats_home)
+        _note_agent_names(rows)
+        return rows
     prefix = session_file.agent_prefix()
     users = sorted((u for u in await client.channel_users(channel_id)
                     if u.username.startswith(prefix) and not u.deleted),
@@ -1449,6 +1468,20 @@ async def _rows(client: ChatPort, channel_id: str, name: str = "") -> list[dict[
                      "until_ms": int(until.timestamp() * 1000) if until else 0,
                      "reachable": reachable, "crown": reachable and emoji == a2a.status_emoji(StatusMark.COORDINATOR)})
     return rows
+
+
+def _note_agent_names(rows: Sequence[Mapping[str, Any]]) -> None:
+    """RT-6.6 step 5: every name the NATS roster shows an agent by (its NATS name, the bridge's
+    bot of it, its readable name) and the bridge's bot prefix, for tasks.mentions: a person's
+    `@<bridge bot>` names that agent, not the 👑's to route. Never fails."""
+    try:
+        names = {str(n): str(r["id"]) for r in rows if r.get("id")
+                 for n in (r["id"], r.get("username"), *(r.get("names") or ())) if n}
+        prefix_of = getattr(_nats_source, "bot_prefix_of", None)
+        prefix = prefix_of(_nats_home) if callable(prefix_of) else ""
+        tasks.note_agents(names, [prefix] if isinstance(prefix, str) and prefix else [])
+    except Exception as exc:  # noqa: BLE001 — the forms alone still count
+        log.debug("agent names not noted: %s", type(exc).__name__)
 
 
 def _at_home(rows: list[dict[str, Any]], home: str) -> list[dict[str, Any]]:
@@ -1802,6 +1835,36 @@ def _awake(row: Mapping[str, Any]) -> bool:
     peer's row is reachable (its presence is `online` or gone), so the card's state word decides:
     an idle peer would gain the crown only to yield it again."""
     return bool(row["reachable"]) and not row.get("silent") and str(row.get("status") or "") != "idle"
+
+
+def asleep_names() -> frozenset[str]:
+    """The NATS names of the home's roster that are not awake now (_awake: silent, or their card
+    💤 `idle`), from the NATS roster alone, no read; empty off NATS or while it is not readable.
+    A sleeping agent is not the author's circle agent (RT-6.53 step 6)."""
+    if not (_nats_home and _nats_source is not None):
+        return frozenset()
+    try:
+        return frozenset(str(r["id"]) for r in _nats_source.roster_rows(_nats_home) if not _awake(r))
+    except Exception as exc:  # noqa: BLE001 — not known: nobody counts as asleep
+        log.debug("asleep names not read: %s", type(exc).__name__)
+        return frozenset()
+
+
+async def thread_agents(client: ChatPort) -> dict[str, frozenset[str]]:
+    """The agents in the home's channel that answer in their own thread now (RT-6.6 step 5):
+    home agents, guests and ambassadors alike (RT-6.22), each awake (_awake: reachable, not
+    silent, not 💤 `idle`), id -> every name it is mentioned by, lower case (its username, its id
+    and, over NATS, the bridge's bot of it and its readable name). A sleeping agent's thread is the
+    crown's again. {} when the channel cannot be read."""
+    if not _beats(client):
+        return {}
+    try:
+        rows = await _rows(client, await client.work_channel_id(), client.work_channel_name)
+    except Exception as exc:  # noqa: BLE001 — none known: the crown wakes as before
+        log.debug("thread agents: %s", exc)
+        return {}
+    return {str(r["id"]): frozenset(str(n).lower() for n in (r["id"], r.get("username"), *(r.get("names") or ())) if n)
+            for r in rows if r.get("id") and _awake(r)}
 
 
 def _awake_peers(uid: str, view: CrownView, rows: list[dict[str, Any]], links: Mapping[str, str]) -> set[str]:
