@@ -1377,6 +1377,19 @@ def nats_roster_on(name: str) -> bool:
     return bool(name) and is_nats_home(name) and _nats_source is not None
 
 
+def nats_agents_here(name: str) -> int:
+    """The reachable agents of the home `name` but this one, from the NATS rows in memory alone
+    (NatsPort.roster_rows): no prime of the trusted humans, no crown mapping, no read of a chat;
+    guests and ambassadors (no home here) do not count. 0 off NATS. For the status line's file,
+    collected every 5 s (RT-6.10 step 3)."""
+    source = _nats_source
+    if source is None or not nats_roster_on(name):
+        return 0
+    me = source.own_name()
+    return sum(1 for r in source.roster_rows(_nats_home)
+               if r.get("reachable") and r.get("home") == name and r.get("id") != me)
+
+
 def own_name() -> str:
     """This session's NATS name, '' without a NATS side."""
     return _nats_source.own_name() if _nats_source is not None else ""
