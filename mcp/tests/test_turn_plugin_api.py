@@ -193,7 +193,7 @@ async def test_the_wake_follows_the_circle_rule_through_the_hook_api(api, unread
     no_holder = lease.CrownView(me=UID, claimants=(UID,), circles=((UID, frozenset({"bob"})),))
     views = {"view": holder_view}
     monkeypatch.setattr(lease, "_plain_view", lambda author: views["view"] if author.startswith("hu:") else None)
-    monkeypatch.setattr(gate, "other_agents_thread", lambda client, root, uid: _true_for(root, "t"))
+    monkeypatch.setattr(gate, "other_agents_thread", lambda client, root, uid, **_: _true_for(root, "t"))
 
     async def woken(*posts):
         client.posts = [*posts, mine]
