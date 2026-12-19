@@ -480,7 +480,7 @@ def test_status_shows_the_pin_and_the_keys_as_words_not_json(tmp_path):
 
 @pytest.mark.parametrize(("seen", "line"), [
     ("on", "Status line: on"),
-    ("not_seen", "Status line: not seen yet; set it up: adapters/claude.md#status-line"),
+    ("not_seen", "Status line: not seen yet (it reports within a minute; if it stays, set it up: https://github.com/dembaca/choirbus/blob/main/adapters/claude.md#status-line)"),
     ("no_name", "Status line: not known yet (it reports once the session has its name on the bus)"),
     (None, None),  # not Claude Code: no status line to speak of
 ])

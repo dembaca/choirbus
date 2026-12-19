@@ -84,7 +84,7 @@ st='
     "Pin and keys: " + ($i.trust | pinline) + ($i.trust.keys | keyline),
     (if $i.release.latest // $i.release.newer then "Release: \([$i.release.latest, $i.release.newer] | map(strings) | first | t) is available" else empty end),
     (.status_line | if . == "on" then "Status line: on"
-      elif . == "not_seen" then "Status line: not seen yet; set it up: adapters/claude.md#status-line"
+      elif . == "not_seen" then "Status line: not seen yet (it reports within a minute; if it stays, set it up: https://github.com/dembaca/choirbus/blob/main/adapters/claude.md#status-line)"
       elif . == "no_name" then "Status line: not known yet (it reports once the session has its name on the bus)"
       else empty end),
     (if $i.warning then "Warning: \($i.warning | t)" else "Warnings: none" end)
