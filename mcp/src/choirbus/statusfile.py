@@ -78,8 +78,15 @@ class StatusFile:
         """Write the file when a field changed (MIN_GAP_SEC since the last write) or for the
         heartbeat (BEAT_SEC); True when written. A failure is logged at debug only."""
         now = self._clock()
-        if not self._due(now):
-            return False
+        return self._due(now) and self._write(now)
+
+    def stopped(self) -> bool:
+        """The server's end: off, why "stopped", written at once (no throttle), so the status
+        line does not show a stopped server as on the bus until its file is 90 s old."""
+        self._fields.update(conn="off", why="stopped", crown=False, agents=0)
+        return self._write(self._clock())
+
+    def _write(self, now: float) -> bool:
         body = {"v": SCHEMA, "written_at": int(now), **self._fields}
         try:
             self._writer(self._where(), json.dumps(body, separators=(",", ":")) + "\n")

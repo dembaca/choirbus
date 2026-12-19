@@ -9,7 +9,8 @@
 # writes when a fact changes and at least every 30 s (statusfile.py): crown, name, ● on the bus,
 # ◐ connecting, ○ off with why (and → /choirbus:join where joining fixes it), the home, the other
 # agents, what waits in the inbox, own open asks, the age of the home's last post and a newer
-# release; zeros are left out. A file older than 90 s, missing or unreadable shows the name and
+# release; zeros are left out; "○ stopped" once the server ended. A file older than 90 s (or as
+# far ahead), missing or unreadable shows the name and
 # "?" instead of the dot: never a false green. The name below is the fallback without a file.
 #
 # Claude Code runs one statusLine command and pipes the session JSON into it,
@@ -129,14 +130,29 @@ if [[ -n "$nats_key" && -z "${CB_BUS_MCP_ENDPOINT:-}" ]]; then
   [[ "$until_" =~ ^[0-9]+$ ]] && (( until_ > $(date +%s) )) && crown="$CB_CROWN "
 fi
 
-# The server's status file (RT-6.10 step 3, statusfile.py): status-sid-<key>.json, keyed like the
-# endpoint file. One jq read, every field checked for its form (no control character reaches the
+# The server's status file (RT-6.10 step 3, statusfile.py): beside the endpoint file and keyed
+# like it, found as the hooks find that one (cb_bus_file: the environment's session id, then the
+# input's, then the workspace's file with its tie, ADR-038 point 8), so after /clear or a resume,
+# whose new id the input names, the server's file is still found; endpoint-<key>.env gives
+# status-<key>.json. Without an endpoint file (the server ended and removed it) the input's id
+# names status-sid-<key>.json, where a stopped server's last word lies.
+status_path() {
+  local f
+  if f="$(CB_HOOK_SESSION_ID="$sid" cb_bus_file 2>/dev/null)" && [[ "${f##*/}" == endpoint-*.env ]]; then
+    f="${f%/*}/status-${f##*/endpoint-}"
+    f="${f%.env}.json"
+    [[ -f "$f" ]] && { printf '%s' "$f"; return 0; }
+  fi
+  [[ -n "$sid" ]] || return 1
+  cb_state_pick "status-sid-$(cb_key16 "$sid").json"
+}
+
+# One jq read, every field checked for its form (no control character reaches the
 # terminal); fields joined by the unit separator, so an empty one stays a field.
 status_read() {
-  [[ -n "$sid" ]] && command -v jq >/dev/null 2>&1 || return 1
-  local key f
-  key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
-  f="$(cb_state_pick "status-sid-${key}.json")" || return 1
+  command -v jq >/dev/null 2>&1 || return 1
+  local f
+  f="$(status_path)" || return 1
   head -c 4096 "$f" 2>/dev/null | jq -r '
     def count: if type == "number" and . >= 0 then floor else 0 end;
     def form(re): if type == "string" and test(re) then . else "" end;
@@ -179,8 +195,9 @@ now="$(date +%s)"
 s_at=0 s_name="" s_conn="" s_why="" s_home="" s_crown=0 s_agents=0 s_unread=0 s_asks=0 s_last=0 s_rel=""
 [[ -n "$st" ]] && IFS=$'\037' read -r s_at s_name s_conn s_why s_home s_crown s_agents s_unread s_asks s_last s_rel <<<"$st"
 show="${s_name:-$name}"
-if [[ -z "$st" || -z "$s_conn" ]] || (( now - s_at > 90 )); then
-  # No file, one that does not parse, or one its server stopped renewing (90 s): the name and
+if [[ -z "$st" || -z "$s_conn" ]] || (( now - s_at > 90 || s_at - now > 90 )); then
+  # No file, one that does not parse, one its server stopped renewing (90 s) or one written by a
+  # clock 90 s ahead: the name and
   # "?", never a false green. Without a file the crown of the old state file still shows.
   [[ -n "$show" ]] || exit 0
   [[ -z "$st" ]] || crown=""

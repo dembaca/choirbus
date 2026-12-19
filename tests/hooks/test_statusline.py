@@ -405,3 +405,30 @@ def test_the_usage_tap_is_unchanged_with_a_status_file(run, api):
     r = run(SCRIPT, "--usage-only", stdin=json.dumps(stdin), CB_MM_BOT_USERNAME="agent-x-1", **api.env)
     assert r.code == 0 and r.stdout == "" and r.stderr == ""
     assert api.wait(1)[0]["ctx"] == 33
+
+
+def test_the_file_is_found_like_the_endpoint_after_clear(run):
+    """After /clear or a resume the input names a new id; the server keeps the one of its start,
+    which the environment has (ADR-038 point 8): the file is found beside its endpoint file."""
+    _status_file(run, "sess-a", home="~choirbus")
+    key = hashlib.sha1(b"sess-a").hexdigest()[:16]
+    (run.state_dir / f"endpoint-sid-{key}.env").write_text(
+        f"CB_BUS_ENDPOINT=http://127.0.0.1:9\nCB_BUS_KEY=k\nCB_BUS_PID={os.getpid()}\n")
+    r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-b"}), CB_MM_BOT_USERNAME=None,
+            CB_MM_BOT_USER_ID=None, CLAUDE_CODE_SESSION_ID="sess-a")
+    assert r.code == 0 and r.stdout == "xkop ● ~choirbus"
+
+
+def test_without_an_endpoint_file_the_inputs_id_names_the_file(run):
+    """The server ended and removed its endpoint file: its last word is found by the input's id."""
+    _status_file(run, "sess-st", conn="off", why="stopped")
+    r = run(SCRIPT, stdin=json.dumps({"session_id": "sess-st"}), CB_MM_BOT_USERNAME=None,
+            CB_MM_BOT_USER_ID=None, CLAUDE_CODE_SESSION_ID="sess-other")
+    assert r.stdout == "xkop ○ stopped"  # no join hint: a restart fixes it
+
+
+def test_a_file_from_the_future_is_stale_too(run):
+    _status_file(run, "sess-st", written_at=int(time.time()) + 120)
+    assert _line(run) == "xkop ?"
+    _status_file(run, "sess-st", written_at=int(time.time()) + 30)
+    assert _line(run) == "xkop ●"

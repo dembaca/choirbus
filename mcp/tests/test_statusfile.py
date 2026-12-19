@@ -205,3 +205,56 @@ def test_the_release_shown_is_only_a_newer_one(monkeypatch):
     assert release.newer("0.131.0") == ""
     monkeypatch.setattr(release, "records_configured", lambda *a: False)
     assert release.newer("0.130.0") == ""
+
+
+def test_a_stopped_server_says_so_at_once(tmp_path):
+    """The server's end writes off/stopped without waiting for the 5 s throttle, so the status
+    line never shows a stopped server as on the bus (RT-6.10 step 3)."""
+    clock = Clock()
+    writes: list[str] = []
+    sf, _ = _file(tmp_path, clock, writer=lambda _p, text: writes.append(text))
+    sf.update(name="xkop", conn="online", crown=True, agents=3)
+    clock.now += 1
+    assert sf.stopped()
+    last = json.loads(writes[-1])
+    assert (last["conn"], last["why"], last["crown"], last["agents"], last["name"]) == ("off", "stopped", False, 0, "xkop")
+
+
+def test_a_failed_last_write_does_not_raise(tmp_path):
+    def broken(_path: Path, _text: str) -> None:
+        raise OSError("gone")
+
+    sf, _ = _file(tmp_path, Clock(), writer=broken)
+    assert not sf.stopped()
+
+
+def test_the_agents_are_counted_from_the_rows_alone(monkeypatch):
+    """No roster read, no prime of the trusted humans, no crown mapping every 5 s: only the
+    NATS rows in memory, without this agent, guests and the unreachable."""
+    from choirbus import lease
+
+    async def never(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("no roster read for the status line")
+
+    class Source:
+        def own_name(self) -> str:
+            return "me"
+
+        def roster_rows(self, home: str) -> list[dict[str, Any]]:
+            assert home == "dev"
+            return [{"id": "me", "home": "dev", "reachable": True},
+                    {"id": "a", "home": "dev", "reachable": True},
+                    {"id": "b", "home": "dev", "reachable": True},
+                    {"id": "away", "home": "dev", "reachable": False},
+                    {"id": "guest", "home": "", "reachable": True}]
+
+    monkeypatch.setattr(lease, "roster", never)
+    monkeypatch.setattr(lease, "_prime", never)
+    monkeypatch.setattr(lease, "_nats_crowned", never)
+    monkeypatch.setattr(lease, "_nats_source", Source())
+    monkeypatch.setattr(lease, "_nats_home", "dev")
+    monkeypatch.setattr(lease, "nats_roster_on", lambda name: name == "dev")
+    assert lease.nats_agents_here("dev") == 2
+    assert lease.nats_agents_here("other") == 0
+    monkeypatch.setattr(lease, "_nats_source", None)
+    assert lease.nats_agents_here("dev") == 0

@@ -251,13 +251,16 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     try:
         yield {}
     finally:
+        # First, as Claude Code kills the server about 0.5 s after asking it to stop: the status
+        # line shows "stopped" at once, not a green dot until the file is 90 s old (RT-6.10 step 3).
+        status.cancel()
+        _status_file.stopped()
         nats.cancel()
         await asyncio.gather(nats, return_exceptions=True)  # a start under way ends here, not later
         await _bye_on_nats()
         await _final_stats_on_nats()
         await compose.stop_nats(_client)
         task.cancel()
-        status.cancel()
         attested.cancel()
         checking.cancel()
         if logging_in is not None:
@@ -1578,12 +1581,6 @@ def _status_conn(client: BusClient) -> tuple[str, str | None]:
     return "connecting", ("login" if state == "waiting" else None)
 
 
-async def _status_agents(client: BusClient) -> int:
-    """The reachable agents of the home but this one, from the NATS roster alone (no chat read)."""
-    if not lease.nats_roster_on(client.work_channel_name):
-        return 0
-    me = lease.own_name()
-    return sum(1 for r in await lease.roster(client) if not r.crown_of and me not in (r.user_id, r.username))
 
 
 def _status_inbox() -> dict[str, Any]:
@@ -1608,7 +1605,7 @@ async def _status_fields() -> dict[str, Any]:
     return {**common, "name": alias or name, "conn": conn, "why": why,
             "home": f"~{client.work_channel_name}" if client.work_channel_name else None,
             "crown": online and lease.crown_held(name),
-            "agents": await _status_agents(client) if online else 0,
+            "agents": lease.nats_agents_here(client.work_channel_name) if online else 0,
             "asks": len(asks.open_asks(name)) if name else 0}
 
 
