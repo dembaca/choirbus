@@ -208,12 +208,13 @@ def test_any_other_prompt_is_a_turn_as_before(mm, run, typed):
     assert presence_of(run) == {"STATE": "working", "LABEL": "myproj"}
 
 
-@pytest.mark.parametrize("typed,what,line", [("/choirbus:me", "me", "Name: "), ("  /choirbus:status\n", "status", "Login: "),
-                                             ("/choirbus:roster", "roster", None)])
-def test_me_status_and_roster_are_answered_to_the_person_and_start_no_turn(mm, run, typed, what, line):
+@pytest.mark.parametrize("case", [("/choirbus:me", "me", "Name: "), ("  /choirbus:status\n", "status", "Login: "),
+                                  ("/choirbus:roster", "roster", None)])
+def test_me_status_and_roster_are_answered_to_the_person_and_start_no_turn(mm, run, case):
     """RT-6.58: a prompt that is exactly /choirbus:me, :status or :roster is blocked by the prompt
     hook with the lines of cli/choirbus-info.sh as the block's reason, as the join is (RT-6.34 step
     10): no turn starts, and the model never sees them."""
+    typed, what, line = case
     r = run(PROMPT, stdin=json.dumps({"prompt": typed}), CORRAL_WORKDIR="/x/myproj")
     assert r.blocked, (r.stdout, r.stderr)
     assert r.reason.startswith(f"Choirbus {what}: the answer below is not an error, only shown to you, never to the agent.\n")
