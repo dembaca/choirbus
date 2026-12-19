@@ -411,9 +411,9 @@ class View:
             return "none", 0
         if self._seen_all is not None and not self._seen_all.done():
             return "sent", len(keys)
-        for sent, key in enumerate(keys[:SEEN_ALL_BURST]):
-            if self.reader is None or not await self.reader.confirm(key):
-                return "unavailable", sent
+        sent = await self._send_burst(keys[:SEEN_ALL_BURST])
+        if sent < min(len(keys), SEEN_ALL_BURST):
+            return "unavailable", sent
         if len(keys) > SEEN_ALL_BURST:
             self._paced(anchor, keys, keys[SEEN_ALL_BURST:], CONFIRM_WAIT_SEC)
             return "sent", len(keys)
@@ -421,6 +421,13 @@ class View:
         if state == "sent":
             self._paced(anchor, keys, [], 0.0)
         return state, len(keys)
+
+    async def _send_burst(self, keys: list[str]) -> int:
+        """Confirm `keys` at once; how many the connection took before the first it did not."""
+        for sent, key in enumerate(keys):
+            if self.reader is None or not await self.reader.confirm(key):
+                return sent
+        return len(keys)
 
     def _paced(self, anchor: str | None, keys: list[str], rest: list[str], settle: float) -> None:
         self._seen_all = asyncio.get_running_loop().create_task(
