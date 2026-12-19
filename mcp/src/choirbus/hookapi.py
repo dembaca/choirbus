@@ -1380,6 +1380,8 @@ async def turn_end(client: ChatPort, query: Mapping[str, str],
                    body: Mapping[str, Any]) -> Reply:
     """`_turn_end`, plus the waiting login line (#198) in the answer: a grant that
     began after the session start reaches the terminal at this turn's end."""
+    if lease.has_left():
+        return 200, {"action": "idle"}  # RT-6.59: off the bus, nothing to drain, sign off or listen for
     status, answer = await _turn_end(client, query, body)
     if status == 200:
         line = login_line()
@@ -1407,8 +1409,6 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
     if not since.isdigit():
         raise BadRequest("listen_since: epoch s")
     asked, by_bus, push, ask_answer = (_flag(query, n) for n in ("signoff_asked", "by_bus", "push", "unanswered"))
-    if lease.has_left():
-        return 200, {"action": "idle"}  # RT-6.59: off the bus, nothing to drain, sign off or listen for
     if int(drains) < turnend.MAX_DRAIN:
         rows = await counted(client)
         count = sum(r.waiting for r in rows) + (1 if stall.waiting() else 0)  # as /v1/pending
