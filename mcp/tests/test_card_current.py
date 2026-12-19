@@ -25,6 +25,10 @@ def card(monkeypatch):
     async def card_changed(_client):
         changed.append(True)
     monkeypatch.setattr(server.lease, "card_changed", card_changed)
+
+    async def peer(_client, posts, *, at=None):  # the TASK's author is a peer agent
+        return [server.gate.AGENT for _ in posts]
+    monkeypatch.setattr(server.gate, "author_classes", peer)
     return fresh, kept, changed
 
 
@@ -155,3 +159,22 @@ def test_last_post_offers_the_reminder_until_the_hook_marks_it(monkeypatch):
     import asyncio
     assert asyncio.run(hookapi.card_reminded(None, {}, {})) == (200, {})
     assert hookapi.card_due("u" * 26) == ""
+
+
+@pytest.mark.asyncio
+async def test_only_a_trusted_or_peer_task_names_the_card(bus, card, monkeypatch):  # noqa: F811
+    """RT-6.14 step 1: the card goes into other agents' tags, so a TASK by a foreign agent or an
+    untrusted person never names its task; one the classes cannot be read for neither."""
+    from choirbus import gate
+
+    fresh, kept, _ = card
+    for verdict in ([gate.FOREIGN], [gate.OTHER], RuntimeError("down")):
+        async def classes(_client, posts, *, at=None, _v=verdict):
+            if isinstance(_v, Exception):
+                raise _v
+            return list(_v)
+        monkeypatch.setattr(gate, "author_classes", classes)
+        server._my_tasks.clear()
+        bus([P(T26, LEIT, TASK_TEXT, at=0), P("m1", ME, "ACK", root=T26, at=10)])
+        await server.reply_in_thread(root_id=T26, message="on it", kind="ACK")
+        assert "task" not in fresh and kept == [], verdict

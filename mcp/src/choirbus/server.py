@@ -2879,7 +2879,8 @@ async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
     if row["agent"] == names.get(uid):
         _my_tasks.add(root_id)
         if a2a.word(message) in CARD_TAKES:
-            await _card_task(client, uid, row.get("title", ""))
+            root_post = next((p for p in thread.posts if p.id == root), None)
+            await _card_task(client, uid, row.get("title", ""), root_post)
     else:
         result["taken_by"] = row["agent"]
     return result
@@ -2889,14 +2890,21 @@ async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
 CARD_TAKES = frozenset({"ACK", "PROGRESS"})
 
 
-async def _card_task(client: ChatPort, uid: str, title: str) -> None:
+# Whose TASK may name the card's task (RT-6.14 step 1): a trusted human's or a peer agent's,
+# never a foreign agent's or an untrusted person's, since the card goes into other agents' tags.
+CARD_AUTHORS = frozenset({gate.TRUSTED, gate.AGENT})
+
+
+async def _card_task(client: ChatPort, uid: str, title: str, root: Post | None) -> None:
     """RT-6.14 step 1: a TASK this agent took is its card's task, as an announce states it
     (_hello, ownpost.keep_hello, lease.card_changed), with no new HELLO; a later announce
-    wins. Never fails the post."""
+    wins. Only a TASK by a trusted human or a peer agent (CARD_AUTHORS). Never fails the post."""
     task = hellocard.task_of(title)
-    if not task or _hello.get("task") == task:
+    if not task or root is None or _hello.get("task") == task:
         return
     try:
+        if (await gate.author_classes(client, [root]))[0] not in CARD_AUTHORS:
+            return
         if not _hello:  # a restarted server: what the session kept, so nothing else is lost
             _hello.update(ownpost.hello_card(uid, await client.work_channel_id()))
         _hello["task"] = task

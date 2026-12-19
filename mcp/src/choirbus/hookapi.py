@@ -812,6 +812,15 @@ def card_due(uid: str) -> str:
     return hellocard.card_reminder(hellocard.CARD or ownpost.hello_card(uid))
 
 
+def _signoff(uid: str) -> dict[str, Any]:
+    """The sign-off a turn-end route asks for, with the card reminder after its words while due
+    (RT-6.14 step 1), which it then marks given."""
+    sign = turnend.signoff(card_due(uid))
+    if "card" in sign:
+        hellocard.card_reminded()
+    return sign
+
+
 async def card_reminded(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """The Stop hook gave the card reminder (RT-6.14 step 1): never again in this process."""
     hellocard.card_reminded()
@@ -1437,9 +1446,7 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
     due = unanswered.due(uid) if ask_answer else []  # marked by the caller once it blocks
     if turnend.needs_signoff(message, asked=asked, by_bus=by_bus, push=push,
                              signed_off=signed_off):
-        sign = turnend.signoff(card_due(uid))
-        if "card" in sign:
-            hellocard.card_reminded()
+        sign = _signoff(uid)
         ownpost.idle_asked(uid)  # the caller blocks with it: no second request for CB_IDLE_ASK_SEC
         return 200, turnend.combine(turnend.answer(due), sign) if due else sign
     if due:
