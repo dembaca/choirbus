@@ -870,4 +870,3 @@ async def test_the_info_route_is_bus_info_for_the_person_and_never_a_counted_too
     me = (await h.get("/v1/info", params={"what": "me"})).json()
     assert "info" in me and ("roster" in me or "roster_error" in me)
     assert (await h.get("/v1/info", params={"what": "nonsense"})).status_code == 400
-

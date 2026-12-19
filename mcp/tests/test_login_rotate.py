@@ -1,15 +1,25 @@
 """RT-6.34 step 10: a new host key on demand (`/choirbus:join rotate`, `POST /v1/login/rotate`,
-`Login.rotate`): the host key's seed and the stored refresh token leave this machine's store."""
-from test_login import ISSUER, mk
+`Login.rotate`): the host key's seed and the stored refresh token leave this session's store, the
+stored token is revoked, and the running process keeps its login in memory only."""
+import asyncio
+
+import httpx
+import pytest
+from test_login import ISSUER, Note, Script, mk, put, stored
 from test_login_command import api  # noqa: F401, F811 — the hook API fixture
 
-from choirbus import keystore, login
-
-def _host(store: keystore.KeyStore) -> login.Login:
-    return login.Login(login.Settings(ISSUER, "agent-bus", "host"), store=store, human=lambda: "alice")
+from choirbus import keystore, login, login_notice, natsbus
 
 
-def test_rotate_removes_the_host_key_and_the_stored_login_and_keeps_the_live_key(tmp_path, monkeypatch):
+def _host(store: keystore.KeyStore, transport: httpx.MockTransport | None = None,
+          clock: list[float] | None = None) -> login.Login:
+    clock = clock if clock is not None else [1000.0]
+    http = httpx.AsyncClient(transport=transport) if transport else None
+    return login.Login(login.Settings(ISSUER, "agent-bus", "host"), store=store, human=lambda: "alice",
+                       http=http, notifier=Note(), now=lambda: clock[0], sleep=lambda s: asyncio.sleep(0))
+
+
+async def test_rotate_removes_the_host_key_and_the_stored_login_and_keeps_the_live_key(tmp_path, monkeypatch):
     """RT-6.34 step 10: rotate removes the seed and the refresh token from the store and from the
     earlier store a start would take them over from; the running process keeps its key (its NATS
     name hangs on it), and the next start makes a new one."""
@@ -21,29 +31,93 @@ def test_rotate_removes_the_host_key_and_the_stored_login_and_keeps_the_live_key
     store.save(lg._entry("alice"), "refresh")
     old = keystore.HostFile(login.session_file.host_state_dir() / "login")
     old.save(keystore.NKEY_SEED, store.load(keystore.NKEY_SEED) or "")
-    assert lg.rotate() == login.ROTATED
+    assert await lg.rotate() == login.ROTATED
     assert store.load(keystore.NKEY_SEED) is None and store.load(lg._entry("alice")) is None
     assert old.load(keystore.NKEY_SEED) is None  # not taken over again at the next start
     assert lg.nkey().public_key == live
     assert _host(store).nkey().public_key != live
 
 
-def test_rotate_with_an_ephemeral_key_says_there_is_none(tmp_path):
+async def test_rotate_revokes_the_stored_token_and_the_login_lives_on_in_memory_only(tmp_path, monkeypatch):
+    """RT-6.34 step 10: the stored refresh token is read before the delete and revoked; at the
+    next NATS renew (natsbus.RENEW_SEC) the process refreshes the token it keeps in memory: no
+    second device request, and the store stays empty, the new refresh token too."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    script, store, clock = Script(), keystore.HostFile(tmp_path / "login"), [1000.0]
+    lg = _host(store, httpx.MockTransport(script), clock)
+    first = await lg.access_token()
+    assert script.device_requests == 1 and stored(store) == "refresh-secret-1"
+    assert await lg.rotate() == login.ROTATED
+    assert script.revoked == ["refresh-secret-1"]
+    clock[0] += natsbus.RENEW_SEC
+    assert await lg.access_token() != first
+    assert script.refreshed == ["refresh-secret-1"] and script.device_requests == 1
+    assert stored(store) is None and store.load(keystore.NKEY_SEED) is None
+    clock[0] += natsbus.RENEW_SEC
+    await lg.access_token()  # the token refreshed in memory is the one refreshed next
+    assert script.refreshed == ["refresh-secret-1", "refresh-secret-2"] and stored(store) is None
+
+
+async def test_after_rotate_an_ended_login_asks_for_a_restart_not_an_approval(tmp_path, monkeypatch):
+    """A kept token Keycloak no longer takes (the rotation revoked it) starts no approval: it
+    would bind a new login to the old key."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    script, store, clock = Script(), keystore.HostFile(tmp_path / "login"), [1000.0]
+    lg = _host(store, httpx.MockTransport(script), clock)
+    await lg.access_token()
+    await lg.rotate()
+    script.invalid_grant = True
+    clock[0] += natsbus.RENEW_SEC
+    with pytest.raises(login.LoginError, match="host key was rotated"):
+        await lg.access_token()
+    assert script.device_requests == 1 and stored(store) is None
+
+
+async def test_a_failing_revoke_still_rotates(tmp_path, monkeypatch):
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    script = Script()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/revoke"):
+            raise httpx.ConnectError("down")
+        return script(request)
+
+    store = keystore.HostFile(tmp_path / "login")
+    lg = _host(store, httpx.MockTransport(handler))
+    lg.nkey()
+    put(store, "refresh-old")
+    assert await lg.rotate() == login.ROTATED
+    assert stored(store) is None and store.load(keystore.NKEY_SEED) is None
+
+
+async def test_rotate_is_bounded_per_hour(tmp_path, monkeypatch):
+    """At most ROTATE_MAX an hour, counted in memory as `again`'s AGAIN_MAX."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    clock = [1000.0]
+    lg = _host(keystore.HostFile(tmp_path / "login"), clock=clock)
+    for _ in range(login.ROTATE_MAX):
+        assert await lg.rotate() == login.ROTATED
+    assert await lg.rotate() == login.ROTATE_CAP_REASON
+    clock[0] += login.AGAIN_WINDOW_SEC
+    assert await lg.rotate() == login.ROTATED
+
+
+async def test_rotate_with_an_ephemeral_key_says_there_is_none(tmp_path):
     store = keystore.HostFile(tmp_path / "login")
     lg = mk(store)
     lg.nkey()
     store.save(lg._entry("alice"), "refresh")
-    assert lg.rotate() == login.ROTATE_EPHEMERAL
+    assert await lg.rotate() == login.ROTATE_EPHEMERAL
     assert store.load(lg._entry("alice")) == "refresh"  # nothing removed
 
 
-def test_rotate_says_so_when_the_store_refuses(monkeypatch):
+async def test_rotate_says_so_when_the_store_refuses(monkeypatch):
     class Refusing(keystore.Ephemeral):
         def delete(self, name: str) -> None:
             raise keystore.KeyStoreError("locked")
 
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
-    assert _host(Refusing()).rotate() == login.ROTATE_FAILED
+    assert await _host(Refusing()).rotate() == login.ROTATE_FAILED
 
 
 async def test_the_rotate_route_answers_what_it_did_beside_the_state(api, monkeypatch):  # noqa: F811
@@ -55,3 +129,10 @@ async def test_the_rotate_route_answers_what_it_did_beside_the_state(api, monkey
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     got = (await h.post("/v1/login/rotate", json={})).json()
     assert got["rotated"] == login.ROTATED and got["state"] == "starting" and "bus" in got
+
+
+def test_the_texts_name_the_store_and_the_keycloak_session():
+    """RT-6.34 step 10: the rotation acts on this session's store; a copy of the token is ended
+    by ending the Keycloak session."""
+    for text in (login.ROTATED, login_notice.NOTICE_HOST_KEY):
+        assert "the same corral sandbox, or outside corral" in text and "account page, Sessions" in text

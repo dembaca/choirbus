@@ -6,8 +6,10 @@
 #                              # (and how), cooling, error, none
 #   choirbus-login.sh again    # a new approval now, unless one waits, a token is held or the
 #                              # cooldown runs (never shortened); at most 4 an hour
-#   choirbus-login.sh rotate   # the host key and the stored login leave this machine's store:
-#                              # every agent here starts with a new key and a new approval
+#   choirbus-login.sh rotate   # the host key and the stored login leave this session's store
+#                              # (the same corral sandbox, or outside corral) and the login is
+#                              # revoked: agents on it restart with a new key and a new approval;
+#                              # at most 2 an hour. The person's, never an agent's
 #
 # Claude Code's /choirbus:join runs it from its UserPromptSubmit hook, its lines shown to the
 # person only (hooks/join-command.sh, #772); the person may run it in their own shell too. It
