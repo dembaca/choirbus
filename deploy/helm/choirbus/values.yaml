@@ -116,7 +116,7 @@ auth:
   # For example CB_AUTH_CALLOUT_GATEWAYS (an HTTPS gateway's addresses, see nats.websocket) and,
   # from 0.131.0, CB_AUTH_CALLOUT_SAME_NETWORKS: groups of prefixes that are one place, each
   # group one network for the watch against a stolen token, such as a LAN behind a hairpin NAT
-  # and its public address ("10.7.0.0/16,62.226.242.135/32;10.20.0.0/16,2001:db8:40::/48"; the
+  # and its public address ("10.7.0.0/16,203.0.113.135/32;10.20.0.0/16,2001:db8:40::/48"; the
   # format and its limits: the operator guide, ADR-033 point 7, amended 2026-12-19).
   extraEnv: {}
 

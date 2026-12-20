@@ -940,11 +940,12 @@ console:
    Where agents reach the login service from several networks that are one place (a LAN behind a
    router with hairpin NAT and its public address; a VPN, a LAN and public addresses), name each
    such place as one group in `CB_AUTH_CALLOUT_SAME_NETWORKS` (from 0.131.0): groups separated by
-   `;`, entries by `,`, for example `10.7.0.0/16,62.226.242.135/32;10.20.0.0/16,2001:db8:40::/48`.
+   `;`, entries by `,`, for example `10.7.0.0/16,203.0.113.135/32;10.20.0.0/16,2001:db8:40::/48`.
    A change within a group is no move and no copy; the login limit is not changed by it. Name only
-   your own addresses there, never a NAT others share: within a group a thief is invisible. A
-   gateway prefix may lie wholly inside a group, or apart from all; a group that covers it in part,
-   a prefix wider than IPv4 /8 or IPv6 /32, more than 16 groups or 16 entries in one, or two groups
+   your own addresses there, never a NAT others share: within a group a thief is invisible.
+   **Never put the range under which the login service sees gateway or proxy clients (the pod
+   network) in a group**, listed in `CB_AUTH_CALLOUT_GATEWAYS` or not: every client behind the
+   gateway would count as that place. A group that overlaps a gateway prefix, a prefix wider than IPv4 /8 or IPv6 /32, more than 16 groups or 16 entries in one, or two groups
    that overlap refuse the start ([RT-6.34](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak),
    ADR-033 point 7, amended 2026-12-19).
 3. **Serve the URL.** `console.serve.natsUrl` takes `wss://` URLs from 0.129.0, all of one scheme;

@@ -6947,7 +6947,7 @@ again; the amendment of 2026-12-17 stands.
 - **`CB_AUTH_CALLOUT_SAME_NETWORKS`:** groups of prefixes, each group one network for the watch.
   Groups are separated by `;`, the entries of a group by `,`; an entry is an IP address (its /32 or
   /128) or a CIDR prefix, IPv4 and IPv6 mixed as needed, for example
-  `10.7.0.0/16,62.226.242.135/32;10.20.0.0/16,192.0.2.0/24,2001:db8:40::/48`. Blanks around an entry and
+  `10.7.0.0/16,203.0.113.135/32;10.20.0.0/16,192.0.2.0/24,2001:db8:40::/48`. Blanks around an entry and
   empty entries and groups are skipped. An address in a group counts as that group
   (`same-network group <n> (<its first prefix>)` in the login service's log, `n` counted from 1), so a
   change within the group is neither moved nor copied; a change into or out of a group counts as
@@ -6957,11 +6957,14 @@ again; the amendment of 2026-12-17 stands.
   in its IPv6 form (`::ffff:…`); a prefix wider than IPv4 /8 or IPv6 /32, since a wider one would hide
   a move across a large part of the Internet; more than 16 groups or more than 16 entries in a group;
   two groups that overlap, since an address may be in one group only.
-- **With `CB_AUTH_CALLOUT_GATEWAYS`:** a group wins for the watch. A gateway prefix that lies wholly
-  inside a group's prefix is that group's network (agents that come sometimes through the gateway,
-  sometimes directly from that LAN); a gateway prefix apart from all groups stays one network of its
-  own, as since 0.129.0; a group prefix that covers a gateway prefix only in part refuses the start,
-  since part of the gateway would be the group and part not. The limit per source reads no group: it
+- **With `CB_AUTH_CALLOUT_GATEWAYS`:** a group and a gateway prefix never overlap; one that does,
+  wholly or in part, refuses the start (corrected in review on 2026-12-20). Behind an HTTPS gateway
+  every client, a thief included, has the gateway pod's address, so a group holding it would count
+  every such client as the owner's place and the watch would see nothing there. A gateway prefix
+  stays one network of its own, as since 0.129.0. **A group must never hold the range under which
+  the login service sees gateway or proxy clients**, also where that range is not listed in
+  `CB_AUTH_CALLOUT_GATEWAYS`: the start can refuse only the overlap it is told of, so the operator
+  keeps the pod network out of every group. The limit per source reads no group: it
   counts by address as before, and only `CB_AUTH_CALLOUT_GATEWAYS` raises it.
 - **What it costs:** within a group the watch cannot tell a thief from the owner, as within one /24
   (the limits of [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) and RISK-26). A public

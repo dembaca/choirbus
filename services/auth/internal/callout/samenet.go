@@ -31,7 +31,7 @@ type SameNetworks []SameNetwork
 
 // ParseSameNetworks reads CB_AUTH_CALLOUT_SAME_NETWORKS: groups separated by `;`,
 // each a comma-separated list of IP addresses and CIDR prefixes, for example
-// `10.7.0.0/16,62.226.242.135/32;192.0.2.0/24,2001:db8::/48`. Blanks around an entry
+// `10.7.0.0/16,203.0.113.135/32;192.0.2.0/24,2001:db8::/48`. Blanks around an entry
 // and empty entries and groups are skipped; any other wrong entry is an error, never
 // skipped. gateways are CB_AUTH_CALLOUT_GATEWAYS, checked against the groups.
 func ParseSameNetworks(v string, gateways []netip.Prefix) (SameNetworks, error) {
@@ -74,23 +74,36 @@ func samePrefix(raw string) (netip.Prefix, error) {
 		}
 		p = netip.PrefixFrom(a, a.BitLen())
 	}
+	if err := checkPrefix(p, raw); err != nil {
+		return netip.Prefix{}, err
+	}
+	return p.Masked(), nil
+}
+
+// checkPrefix holds one prefix to the bounds: valid, in its IPv4 form for IPv4, and no
+// wider than /8 or /32. raw is how the setting wrote it, for the error.
+func checkPrefix(p netip.Prefix, raw string) error {
+	if !p.IsValid() {
+		return fmt.Errorf("%q is no IP address or CIDR prefix", raw)
+	}
 	if p.Addr().Is4In6() {
-		return netip.Prefix{}, fmt.Errorf("%q: write an IPv4 network in its IPv4 form", raw)
+		return fmt.Errorf("%q: write an IPv4 network in its IPv4 form", raw)
 	}
 	widest := MinSameNetworkBits6
 	if p.Addr().Is4() {
 		widest = MinSameNetworkBits4
 	}
 	if p.Bits() < widest {
-		return netip.Prefix{}, fmt.Errorf("%q is wider than /%d", raw, widest)
+		return fmt.Errorf("%q is wider than /%d", raw, widest)
 	}
-	return p.Masked(), nil
+	return nil
 }
 
-// check holds the bounds and refuses what would be ambiguous: a prefix in two groups
-// (overlapping), and a gateway prefix that a group covers only in part. A gateway
-// prefix inside one group's prefix is that group's; one apart from all groups stays a
-// network of its own.
+// check holds the bounds, also for groups set in a Config without the parser, and
+// refuses what would be ambiguous or blind: a prefix in two groups (overlapping), and a
+// group that overlaps a gateway prefix at all. Behind a gateway every client has the
+// gateway's address, so a group holding it would count a thief there as the owner's
+// network; a gateway prefix stays a network of its own, apart from all groups.
 func (gs SameNetworks) check(gateways []netip.Prefix) error {
 	if len(gs) > MaxSameNetworkGroups {
 		return fmt.Errorf("%d groups, at most %d", len(gs), MaxSameNetworkGroups)
@@ -98,6 +111,9 @@ func (gs SameNetworks) check(gateways []netip.Prefix) error {
 	for i, g := range gs {
 		if len(g) > MaxSameNetworkPrefixes {
 			return fmt.Errorf("group %d: %d prefixes, at most %d", i+1, len(g), MaxSameNetworkPrefixes)
+		}
+		if err := g.bounds(i); err != nil {
+			return err
 		}
 		if err := gs.apart(i); err != nil {
 			return err
@@ -131,20 +147,28 @@ func (g SameNetwork) overlap(h SameNetwork) (netip.Prefix, netip.Prefix, bool) {
 	return netip.Prefix{}, netip.Prefix{}, false
 }
 
-func (g SameNetwork) withGateways(i int, gateways []netip.Prefix) error {
+// bounds checks each prefix of group i as the parser does, and that it is masked.
+func (g SameNetwork) bounds(i int) error {
 	for _, p := range g {
-		for _, gw := range gateways {
-			if p.Overlaps(gw) && !covers(p, gw) {
-				return fmt.Errorf("group %d: %s covers the gateway %s (CB_AUTH_CALLOUT_GATEWAYS) only in part: list the whole gateway prefix in the group or none of it", i+1, p, gw)
-			}
+		if err := checkPrefix(p, p.String()); err != nil {
+			return fmt.Errorf("group %d: %w", i+1, err)
+		}
+		if p != p.Masked() {
+			return fmt.Errorf("group %d: %s has host bits set, write %s", i+1, p, p.Masked())
 		}
 	}
 	return nil
 }
 
-// covers says whether p holds all of q.
-func covers(p, q netip.Prefix) bool {
-	return p.Bits() <= q.Bits() && p.Contains(q.Addr())
+func (g SameNetwork) withGateways(i int, gateways []netip.Prefix) error {
+	for _, p := range g {
+		for _, gw := range gateways {
+			if p.Overlaps(gw) {
+				return fmt.Errorf("group %d: %s overlaps the gateway %s (CB_AUTH_CALLOUT_GATEWAYS): a group must never hold the addresses the login service sees gateway or proxy clients under, since every client behind them would count as the group", i+1, p, gw)
+			}
+		}
+	}
+	return nil
 }
 
 // network names the group that holds a (unmapped, without a zone): `same-network
