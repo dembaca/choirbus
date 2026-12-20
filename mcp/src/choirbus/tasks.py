@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
@@ -160,9 +160,10 @@ def build(
 
     tasks: dict[str, dict[str, Any]] = {}
     last_assignments = 0
+    alias, copies = _copied_roots(order)
     for p in order:
         kind = p.kind
-        if p.root_id:
+        if p.root_id or p.id in copies:
             continue
         if kind == "ASSIGNMENTS":
             last_assignments = p.create_at
@@ -177,9 +178,7 @@ def build(
                 "followed": followed.get(p.id),
                 "_candidates": [a for a in dict.fromkeys(map(agent_of, mentions(msg))) if a != who(p)],
             }
-    for p in order:
-        if p.root_id in tasks:
-            _apply(tasks[p.root_id], p, who(p), coordinators)
+    _follow(tasks, order, alias, who, coordinators)
 
     out = []
     for t in tasks.values():
@@ -193,6 +192,40 @@ def build(
         row["at"] = _when(t["updated"])
         out.append(row)
     return sorted(out, key=lambda r: tasks[r["task"]]["updated"])
+
+
+def _follow(tasks: dict[str, dict[str, Any]], order: Sequence[Post], alias: Mapping[str, str],
+            who: Callable[[Post], str], coordinators: Collection[str]) -> None:
+    """Move each task by the replies in its thread, a reply over NATS to a copied root's NATS
+    post included (`_copied_roots`). A closed task stays closed: a word after the DONE (the
+    assignee's ACK that nothing is open) reopens nothing, only a CANCEL still drops it (#1104)."""
+    for p in order:
+        t = tasks.get(alias.get(p.root_id, p.root_id))
+        if t is not None and (t["status"] != "done" or p.kind in _CLOSERS):
+            _apply(t, p, who(p), coordinators)
+
+
+def _nats_id(p: Post) -> str:
+    """The NATS post a bridge's copy mirrors (`mirrored`), else ""."""
+    return str(p.props.get(a2a.user_prefix() + ids.MIRROR_PROP, "")) if mirrored(p) else ""
+
+
+def _copied_roots(order: Sequence[Post]) -> tuple[dict[str, str], set[str]]:
+    """A root that is the bridge's copy of a NATS post this read lacks (the session never had
+    it in memory: a task older than the session, read back from Mattermost) stands for that
+    NATS post: its NATS id -> the copy's id, so a reply over NATS, which names the NATS root, moves
+    the task the copy lists (#1104, RT-6.14 step 3). Where the read holds the NATS post too, the
+    original is the task and the copy none: the second set, the copies to skip."""
+    have = {p.id for p in order}
+    alias: dict[str, str] = {}
+    copies: set[str] = set()
+    for p in order:
+        nats = "" if p.root_id else _nats_id(p)
+        if nats in have:
+            copies.add(p.id)
+        elif nats:
+            alias[nats] = p.id
+    return alias, copies
 
 
 # Bus status → A2A TaskState (a2a.WORDS, read the other way round).

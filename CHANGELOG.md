@@ -11,6 +11,10 @@ This entry is not released yet: it grows with the PRs merged into `dev` and is f
 
 - **`CB_AUTH_CALLOUT_SAME_NETWORKS`: networks that are one place count as one for the theft watch (ADR-033 point 7, amended 2026-12-19):** an installation reached from several networks at once (a LAN behind a hairpin NAT and its public address, a VPN, a LAN and a mobile network) had an agent's reconnects alternate between them, and two returns in 30 minutes read as a copied login. The login service's new variable takes groups of prefixes (`;` between groups, `,` within one, e.g. `10.7.0.0/16, 203.0.113.135; 192.168.0.0/16`), each group counted as one network, before a gateway prefix and the client's /24 or /64. A group that overlaps a gateway prefix (a group must never hold the range of gateway or proxy clients), overlapping groups, host names, ports, IPv4 wider than /8, IPv6 wider than /32 and more than 16 groups or 16 prefixes in a group refuse the start. Empty, nothing changes. [RT-6.34](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), [the limits in the rights matrix](docs/arc42/08-crosscutting-concepts.md#rights-matrix).
 
+### Fixed
+
+- **A `DONE` closes the task in `coordinator("tasks")` and the stall check (#1104, [RT-6.14](docs/arc42/06-runtime-view.md#614-agent-cards-and-task-states-a2a-shapes) step 3):** a task older than the session was read back as the bridge's copy, under its Mattermost id, while the replies over NATS named the NATS root, so its `DONE` never reached it and it stayed `active` or `open` for its 14 days; the copy now stands for its NATS post. And a word after the `DONE` (the assignee's `ACK` that nothing is open) no longer reopens the task.
+
 ## 0.130.0
 
 Needs: CB_JOIN_URL set per project, CB_OWNER_PIN for a fixed key set, CB_SETTINGS_FINGERPRINT where checked.

@@ -126,6 +126,35 @@ def test_a_done_closes_the_task_whatever_the_form_of_its_root(root):
         assert (row["task"], row["status"]) == (root, "done"), who
 
 
+def test_a_done_over_nats_closes_the_task_its_bridge_copy_lists():
+    """RT-6.14 step 3, #1104: a task older than the session is read back as the bridge's copy (a
+    Mattermost id, props naming its NATS post); a DONE over NATS names the NATS root and closes it.
+    With the NATS original in the read too, the original is the one task."""
+    copy = {"props": {"x_nats_id": "n1:dev:26077"}}
+    posts = [P("9ogkjye4wbrjubjpfu6ad8te6a", LEIT, "\U0001F451 `TASK` · #1192 · @agent-a", at=0, **copy),
+             P("n1:dev:26079", A, "`ACK` · on it", root="n1:dev:26077", at=1),
+             P("n1:dev:27003", LEIT, "\U0001F451 `DONE` · merged", root="n1:dev:26077", at=2)]
+    [row] = tasks.build(posts, NAMES, now_ms=NOW)
+    assert (row["task"], row["agent"], row["status"]) == ("9ogkjye4wbrjubjpfu6ad8te6a", "agent-a", "done")
+    posts.insert(0, P("n1:dev:26077", LEIT, "\U0001F451 `TASK` · #1192 · @agent-a", at=0))
+    [row] = tasks.build(posts, NAMES, now_ms=NOW)
+    assert (row["task"], row["status"]) == ("n1:dev:26077", "done")
+
+
+def test_a_word_after_the_done_reopens_nothing():
+    """RT-6.14 step 3, #1104: the assignee's ACK "nothing open from my side" after the starter's
+    DONE left the task `active`; a closed task stays closed, a CANCEL still drops it."""
+    posts = [P("t", LEIT, "TASK · x · @agent-a", at=0),
+             P("1", A, "`ACK`", root="t", at=1),
+             P("2", LEIT, "`DONE` · merged", root="t", at=2),
+             P("3", A, "`ACK` · nothing open from my side", root="t", at=3),
+             P("4", A, "`PROGRESS` · still here", root="t", at=4)]
+    [row] = tasks.build(posts, NAMES, now_ms=NOW)
+    assert row["status"] == "done"
+    posts.append(P("5", LEIT, "`CANCEL`", root="t", at=5))
+    assert tasks.build(posts, NAMES, now_ms=NOW) == []
+
+
 def test_the_mention_follows_the_registrar_prefix(monkeypatch):
     """RT-6.14 step 3, arc42 §7.1: with prefix bot- a @bot-… mention names the
     assignee, so another agent's ACK does not take the task."""
