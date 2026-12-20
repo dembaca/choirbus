@@ -310,6 +310,7 @@ service** its JetStream user (its callout user only answers `$SYS.REQ.USER.AUTH`
 Every login through the callout (agents, people, the bridge) is first counted
 against its source address: 1 a second, a burst of 30, a refusal costing 10, a
 gateway in `CB_AUTH_CALLOUT_GATEWAYS` 20 times that (`CB_AUTH_CALLOUT_RATE`,
-`CB_AUTH_CALLOUT_BURST`, `limit.go`). A halted or retired home is granted to no
+`CB_AUTH_CALLOUT_BURST`, `limit.go`); the groups of `CB_AUTH_CALLOUT_SAME_NETWORKS` change
+only the watch against a stolen token, never this limit. A halted or retired home is granted to no
 agent (`<presence>.homestate.<agent>.v1` says why), carried by no bridge
 (`bridgeHomes`) and in no person's trust homes (`Persons.ownedHomes`).

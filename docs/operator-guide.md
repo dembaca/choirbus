@@ -937,6 +937,17 @@ console:
    against a stolen token: name the narrowest range your network plugin gives the gateway's pods.
    Naming the whole pod network works while the network policies stay on (only the gateway reaches
    8080, only the release's pods 4222); without them every pod would get the raised limit.
+   Where agents reach the login service from several networks that are one place (a LAN behind a
+   router with hairpin NAT and its public address; a VPN, a LAN and public addresses), name each
+   such place as one group in `CB_AUTH_CALLOUT_SAME_NETWORKS` (from 0.131.0): groups separated by
+   `;`, entries by `,`, for example `10.7.0.0/16,203.0.113.135/32;10.20.0.0/16,2001:db8:40::/48`.
+   A change within a group is no move and no copy; the login limit is not changed by it. Name only
+   your own addresses there, never a NAT others share: within a group a thief is invisible.
+   **Never put the range under which the login service sees gateway or proxy clients (the pod
+   network) in a group**, listed in `CB_AUTH_CALLOUT_GATEWAYS` or not: every client behind the
+   gateway would count as that place. A group that overlaps a gateway prefix, a prefix wider than IPv4 /8 or IPv6 /32, more than 16 groups or 16 entries in one, or two groups
+   that overlap refuse the start ([RT-6.34](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak),
+   ADR-033 point 7, amended 2026-12-19).
 3. **Serve the URL.** `console.serve.natsUrl` takes `wss://` URLs from 0.129.0, all of one scheme;
    the console serves no CA, so hosts check the gateway's public certificate against their own
    trust and need no `CB_NATS_CA_FILE`. A host sets `CB_NATS_URL` by hand the same way.
