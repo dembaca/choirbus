@@ -642,7 +642,7 @@ harness with an MCP server, corral or not. No new risk; a false takeover is boun
    without a channel cannot be woken between turns and would leave `for_crown` posts unanswered.
 2. **Every move that is no handover is told, once, in the home.** When an agent becomes holder
    without a `take` of its own or a `HANDOVER` naming it (a lapsed holder, a self-yield, the claim
-   order, the 23 h claim renewal), its server posts one quiet fyi line, `👑 moved from <old> to <new>:
+   order, a release; the 23 h claim renewal keeps its place since 0.131.0), its server posts one quiet fyi line, `👑 moved from <old> to <new>:
    <why>` (`props.a2a.kind = "crown_moved"`, `from`, `to`, `why`: `lapsed`, `silent`, `idle`,
    `yielded`, `claim order`), mentioning neither agent (a mention would wake an agent busy with other
    work), and gives its agent the event `crown_moved` (`to_me: true`); the old holder's server gives
@@ -1433,8 +1433,9 @@ service, not first for bot accounts the move removes; the action-bound approval 
     claim sequence among the claimants that are members of the home, have fresh presence and stand as peers
     (`lease.standing`, RT-6.38); a holder that stops beating loses it within 90 s; a holder keeps its place only by
     beating. Orphaned subjects age out by `max_age` (24 h); nobody deletes single entries. A claim is renewed after
-    23 h and thereby moves behind, so the crown may change hands about once a day, accepted for the lab; if it
-    matters, the order moves to a stream without an age limit whose claims the login service removes at sign-off.
+    23 h; until 0.130.0 the renewal moved behind, so the crown changed hands about once a day (accepted for the lab) and
+    a release cascaded down the order; since 0.131.0 the renewal keeps its place (RT-6.38 step 1), so the holder holds
+    until it is gone or releases.
     Release is a new claim; take waits for the order.
 
     **Consumers, managed by the login service alone** (the trust anchor for names, credentials and consumers,
@@ -6032,7 +6033,7 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
 | Data exfiltration by a foreign holder or member | the open channel above all | Membership is the boundary: every member reads the home's posts, threads and roster already (RT-6.14 steps 3 and 4), and the bridge's crown record names claimants and owners without a login (RT-6.38 step 11). The crown adds no read right. What it would add, this design limits: plain posts reach it only from people its list holds (point 5), questions only under a mandate with `questions` (point 3). A home with strangers is a public room, and the console's page for the home says so. |
 | A mandate outlives its reason | the matrix project | Unchanged: at most 30 days, ended in the console only (ADR-025 point 2; the end at the terminal withdrawn by ADR-038), read within a heartbeat (RT-6.26 step 1). New: it ends when the crown leaves the named owner (point 3). A task taken under it stays a task (RT-6.26 step 5): open point. |
 | A newcomer claims the crown | the open channel, the owner without agents | A new claim queues behind the others (RT-6.38 step 1). The home's owner's leads come first (point 1). A newcomer of another owner inherits no mandate (point 3). Before 0.123.0 one newcomer of a foreign circle stopped the crown for all. |
-| Many agents of one owner (Sybil) | the open channel | The claim order counts time, not agents; but the 23 h renewal rotates the crown (RT-6.38 step 1), so an owner with more agents holds it more of the time. The leads come first, so an owner outside them never holds it while a lead's agent stands. Many claimants can push others past the record's 16 (`CROWN_CUT`): the bridge lists the leads' claimants first. |
+| Many agents of one owner (Sybil) | the open channel | The claim order counts time, not agents; and since 0.131.0 the 23 h renewal keeps its place (RT-6.38 step 1; before, it rotated the crown, so an owner with more agents held it more of the time). The leads come first, so an owner outside them never holds it while a lead's agent stands. Many claimants can push others past the record's 16 (`CROWN_CUT`): the bridge lists the leads' claimants first. |
 | A hostile client names a home as its own | the open channel | The login service grants a claim only for the hello's home and a member (RT-6.38 step 1). Before 0.123.0 `lease.standing` kept such a client from holding a home that is not its owners'; under point 1 it could hold one where no lead stands (the second amendment's point 1 lets only the home owner's agents hold), as a project lead whose words are requests. In a private home membership is the owner's choice (ADR-023). |
 | The home's owner has no agents | the owner without agents | Without named leads the claim order decides. The owner's leads grant nothing (ADR-023, ADR-020 point 2). |
 

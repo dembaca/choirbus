@@ -7,6 +7,12 @@ before 0.5.0 are described in the git history.
 
 This entry is not released yet: it grows with the PRs merged into `dev` and is filled before the release.
 
+Needs: every server of a home on 0.131.0 for the renewal to keep its place.
+
+### Fixed
+
+- **The crown stays with its holder at the 23 h claim renewal, and `release(to=)` keeps its target in front ([RT-6.38 step 1](docs/arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)):** a claim older than 23 h was renewed as a new claim and so moved behind every other, which handed the crown to the next live agent about once a day; whoever released then fell in behind the new holder, whose own renewal came next, and the crown cascaded down the order (seen twice on 2026-12-20). The renewal now names the server time of the claim it renews (`since`) and keeps its place: every host that has the claim only moves the time it saw it last, a host that reads only the renewal takes the named place (at most 7 days back), and the claim's age and the stream's 24 h cut count from that time. The agent a release named stays in front through its own renewal, a pending take and a handover are untouched, and only a yield, a release or a step aside moves behind. A host before 0.131.0 still reads a renewal as a plain claim and rotates, so a home upgrades together.
+
 ### Added
 
 - **`CB_AUTH_CALLOUT_SAME_NETWORKS`: networks that are one place count as one for the theft watch (ADR-033 point 7, amended 2026-12-19):** an installation reached from several networks at once (a LAN behind a hairpin NAT and its public address, a VPN, a LAN and a mobile network) had an agent's reconnects alternate between them, and two returns in 30 minutes read as a copied login. The login service's new variable takes groups of prefixes (`;` between groups, `,` within one, e.g. `10.7.0.0/16, 203.0.113.135; 192.168.0.0/16`), each group counted as one network, before a gateway prefix and the client's /24 or /64. A group that overlaps a gateway prefix (a group must never hold the range of gateway or proxy clients), overlapping groups, host names, ports, IPv4 wider than /8, IPv6 wider than /32 and more than 16 groups or 16 prefixes in a group refuse the start. Empty, nothing changes. [RT-6.34](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), [the limits in the rights matrix](docs/arc42/08-crosscutting-concepts.md#rights-matrix).

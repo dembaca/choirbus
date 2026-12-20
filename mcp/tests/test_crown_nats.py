@@ -174,6 +174,7 @@ async def test_a_member_claims_once_synced_and_again_at_23_hours_by_the_servers_
     w.fake.members.add((HOME, NAME_ME))
     await w.tick()
     assert w.fake.claimed_homes == [HOME]
+    seq0, at0 = w.fake.claims[HOME][NAME_ME]
     await w.tick()
     assert w.fake.claimed_homes == [HOME]  # a young claim stays
     w.fake.server_now += lease.CLAIM_RENEW_SEC - 10
@@ -182,9 +183,30 @@ async def test_a_member_claims_once_synced_and_again_at_23_hours_by_the_servers_
     w.fake.server_now += 20
     await w.tick()
     assert w.fake.claimed_homes == [HOME, HOME]  # older than 23 h: renewed
-    # the local clock never counts: a claim is aged by the server's time only
+    # the local clock never counts: a claim is aged by the server's time only; the renewal keeps
+    # the claim's place (RT-6.38 step 1, 0.131.0) and moves only the time it was seen
     seq, at = w.fake.claims[HOME][NAME_ME]
-    assert at == w.fake.server_now and seq > 100
+    assert (seq, at) == (seq0, at0) and w.fake.renewals == [at0]
+    assert w.fake.claim_seen(HOME)[NAME_ME] == w.fake.server_now
+    await w.tick()
+    assert w.fake.claimed_homes == [HOME, HOME]  # the renewal made the claim young again
+
+
+async def test_the_renewal_keeps_the_holders_place_and_a_yield_moves_it_behind(w: World) -> None:
+    """RT-6.38 step 1 (0.131.0): the holder's 23 h renewal does not hand the crown to the next
+    claim, it keeps its place in front of agent-a; a plain claim (a yield, a release) moves it
+    behind. Before, every renewal rotated the crown and a release cascaded down the order."""
+    await _two(w, me_first=True)
+    await w.tick()
+    assert w.view().holder == NAME_ME  # type: ignore[union-attr]
+    w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
+    w.fake.presence[NAME_ME] = w.fake.presence[NAME_A] = "online"
+    await w.tick()
+    await w.tick()
+    assert w.fake.renewals and w.view().holder == NAME_ME and lease.crown_held(NAME_ME)  # type: ignore[union-attr]
+    assert w.view().candidates[:2] == (NAME_ME, NAME_A)  # type: ignore[union-attr]
+    await lease._claim_again(w.port, HOME)  # type: ignore[arg-type]
+    assert w.view().holder == NAME_A  # type: ignore[union-attr]
 
 
 async def test_the_holder_is_the_lowest_claim_among_fresh_member_standing_peers(w: World) -> None:

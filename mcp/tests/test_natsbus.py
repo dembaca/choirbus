@@ -3241,6 +3241,71 @@ async def test_an_invalid_take_or_to_still_counts_as_a_claim() -> None:
     assert bus.handover("home") is None
 
 
+def test_a_renewal_claim_carries_its_place_and_older_agents_read_it_as_a_claim() -> None:
+    """RT-6.38 step 1 (0.131.0): a renewal names the server time of the claim whose place it keeps
+    (`since`); a value that is no positive number reads as absent, and an older agent reads any
+    claim object and ignores the key."""
+    assert encode_claim(since=T0) == b'{"v":1,"since":1800000000.0}'
+    assert natsbus.decode_claim_since(encode_claim(since=T0)) == T0
+    assert natsbus.decode_claim_since(b'{"v":1}') == 0.0 and encode_claim() == b'{"v":1}'
+    assert natsbus.decode_claim(encode_claim(since=T0)) == (False, "")
+    for bad in (b'{"v":1,"since":"1"}', b'{"v":1,"since":true}', b'{"v":1,"since":-5}', b'{"v":1,"since":0}',
+                b'{"v":1,"since":1e300}', b'{"v":1,"since":null}', b'{"v":1,"since":[1]}'):
+        assert natsbus.decode_claim_since(bad) == 0.0
+
+
+async def test_a_renewal_keeps_the_place_of_its_claim_and_moves_only_the_time_it_was_seen() -> None:
+    """RT-6.38 step 1 (0.131.0): the holder's 23 h renewal stays in front of the claims behind it,
+    so the crown does not go on to the next at each renewal; the claim's age counts from the
+    renewal, its place from the claim; a take and a handover stay as they were."""
+    bus = await _handover_world()
+    before = bus.claim_info("home")
+    later = T0 + natsbus.MAX_AGE_SEC * 0.9
+    await _presence(bus, "agent-h", 90, later)
+    await _crown_msg(bus, "crown", "agent-h", 91, later, encode_claim(since=before["agent-h"][1]))
+    assert bus.claim_info("home") == before and bus.candidates("home")[0] == "agent-h"
+    assert bus.claim_seen("home")["agent-h"] == later and bus.claim_seen("home")["agent-a"] == before["agent-a"][1]
+    await _crown_msg(bus, "crown", "agent-x", 92, later, encode_claim(since=before["agent-x"][1]))
+    assert bus.claim_flags("home")["agent-x"] == (True, "")  # its pending take is still its claim's
+    await _crown_msg(bus, "crown", "agent-h", 93, later + 1, encode_claim())  # a plain claim: behind
+    assert bus.candidates("home")[-1] == "agent-h"
+
+
+async def test_a_renewed_claim_outlives_the_streams_max_age_and_a_replay_reads_its_place() -> None:
+    """RT-6.38 step 1: the stream drops a claim after MAX_AGE_SEC, a renewal comes before; a host
+    that reads only the renewal (a start after the first claim aged out) gives it the place it
+    names, not the renewal's time, as long as `since` is no older than RENEW_SINCE_MAX_SEC and not
+    in the future; anything else is a plain claim at the renewal's time."""
+    bus, _ = _unit_bus()
+    now = T0 + 1000
+    for who, seq in (("agent-a", 1), ("agent-b", 3), ("agent-c", 5), ("agent-d", 7)):
+        await _presence(bus, who, seq, now)
+        await _crown_msg(bus, "member", who, seq + 1, now, encode_claim())
+    await _crown_msg(bus, "crown", "agent-a", 20, now - 60, encode_claim())  # a claim of a minute ago
+    await _crown_msg(bus, "crown", "agent-b", 21, now, encode_claim(since=now - 80_000))  # its first claim aged out
+    await _crown_msg(bus, "crown", "agent-c", 22, now, encode_claim(since=now + 5))  # from the future: plain
+    await _crown_msg(bus, "crown", "agent-d", 23, now, encode_claim(since=now - natsbus.RENEW_SINCE_MAX_SEC - 1))
+    assert bus.claim_info("home")["agent-b"] == (21, now - 80_000)
+    assert bus.claim_info("home")["agent-c"] == (22, now) and bus.claim_info("home")["agent-d"] == (23, now)
+    assert bus.candidates("home") == ["agent-b", "agent-a", "agent-c", "agent-d"]
+    assert bus.claim_seen("home")["agent-b"] == now
+
+
+async def test_a_handed_to_agent_that_renews_keeps_its_place_in_front() -> None:
+    """RT-6.38 steps 1 and 12 (0.131.0): once the claims ahead of the agent a release named have
+    stepped aside, its own 23 h renewal no longer sends it to the back: it stays in front."""
+    bus = await _handover_world()
+    await _crown_msg(bus, "crown", "agent-h", 30, T0 + 10, encode_claim(to="agent-x"))
+    await _crown_msg(bus, "crown", "agent-a", 31, T0 + 11, encode_claim())  # steps aside, as the taker's take is pending
+    await _crown_msg(bus, "crown", "agent-h", 32, T0 + 12, encode_claim())
+    assert bus.candidates("home")[0] == "agent-x"
+    x_at = bus.claim_info("home")["agent-x"][1]
+    for i, who in enumerate(("agent-h", "agent-a", "agent-x", "agent-m")):
+        await _presence(bus, who, 100 + i, T0 + 80_000)  # all still here
+    await _crown_msg(bus, "crown", "agent-x", 133, T0 + 80_000, encode_claim(since=x_at))
+    assert bus.candidates("home")[0] == "agent-x" and bus.claim_seen("home")["agent-x"] == T0 + 80_000
+
+
 async def _handover_world() -> NatsBus:
     """agent-h holds the crown of ~home, agent-a and agent-x follow in claim order (x's claim
     marks a pending take), agent-m last; all fresh members."""

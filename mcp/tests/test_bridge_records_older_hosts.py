@@ -87,8 +87,10 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1190/#1193 (0.130.0, ADR-038; again for the closed state of an old trust.json): trust.py, ownerkeys, pinning, joinfile, config and natsbus's trust
         # handler lost the host's commands, trust.json and the mark, which this walk reaches; no reader of a
-        # bridge record changed: the tags pass again
-        "1a3ce790be0353f6d413756ba2a48844fd448bbe680b26bc7b858d1877b5fbaa",
+        # bridge record changed: the tags pass again; #1240 (0.131.0): natsbus's crown claim gained the
+        # renewal's `since` (`encode_claim`, `decode_claim_since`, `_on_claim`, `_on_renewal`), which this walk reaches
+        # and no older reader needs (an older host reads any claim object and ignores the key): the tags pass again
+        "ca291425cc4da59aa941d0ba64d27bf9baf42c6386a974d7a74a8c7d04b9c6b1",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

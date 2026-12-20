@@ -476,7 +476,9 @@ class BusLike(Protocol):
 
     async def member(self, channel: str) -> None: ...
 
-    async def claim(self, channel: str, take: bool = False, to: str = "") -> None: ...
+    async def claim(self, channel: str, take: bool = False, to: str = "", since: float = 0.0) -> None: ...
+
+    def claim_seen(self, channel: str) -> dict[str, float]: ...
 
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]: ...
 
@@ -5049,7 +5051,7 @@ class NatsPort:
         shown, anchor, home_owner = _holder_owner(circle)
         return lease.CrownView(me=me, holder=holder, candidates=tuple(standing),
                                member=bus.is_member(home, me),
-                               claim_age=bus.server_now - mine[1] if mine is not None else None,
+                               claim_age=bus.server_now - bus.claim_seen(home)[me] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
                                why=why, take_pending=pending(me), handover=handover,
                                takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by,
@@ -5133,15 +5135,19 @@ class NatsPort:
         known = sorted((info[n][1], info[n][0], n) for n in names if n in info)
         return known[0][2] if known else ""
 
-    async def claim(self, home: str, take: bool = False, to: str = "") -> None:
+    async def claim(self, home: str, take: bool = False, to: str = "", renew: bool = False) -> None:
         """Claim the crown of `home` (again): the claim moves behind every other; take marks a
-        pending take, to names the agent this holder hands the crown to (RT-6.38 step 12). Waits
-        a moment for the claim's own copy to come back, so the view that follows has it."""
+        pending take, to names the agent this holder hands the crown to (RT-6.38 step 12);
+        renew keeps the place of the claim this agent has (step 1: it names its time as
+        `since`; a plain claim when it has none). Waits a moment for the claim's own copy to
+        come back, so the view that follows has it."""
         bus = self._require()
-        before = bus.claim_info(home).get(bus.name)
-        await bus.claim(home, take, to)
+        mine = bus.claim_info(home).get(bus.name)
+        since = mine[1] if renew and mine is not None else 0.0
+        before = (mine, bus.claim_seen(home).get(bus.name))
+        await bus.claim(home, take, to, since)
         for _ in range(int(CLAIM_ECHO_SEC / 0.05)):
-            if bus.claim_info(home).get(bus.name) != before:
+            if (bus.claim_info(home).get(bus.name), bus.claim_seen(home).get(bus.name)) != before:
                 return
             await asyncio.sleep(0.05)
 

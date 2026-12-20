@@ -95,6 +95,7 @@ OPEN_SYNC_SEC = 10
 # At most one reconnect per flush timeout within this interval: a server that answers
 # every agent slowly must not make every agent reconnect at once.
 FLUSH_RECONNECT_SEC = 30.0
+RENEW_SINCE_MAX_SEC = 7 * 86400.0  # how far back a renewal may name its claim's place (RT-6.38 step 1)
 MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presence are gone
 MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the stream keeps 24 h)
 MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
@@ -1448,11 +1449,14 @@ def _card_field(a: dict[str, Any], key: str, limit: int, *, lines: bool) -> str:
     return str(v)
 
 
-def encode_claim(take: bool = False, to: str = "") -> bytes:
-    """A crown claim or membership (RT-6.38): `{"v":1}`, with `"take": true` for a pending take
-    and `"to"` for the agent a holder's re-claim hands the crown to (step 12). Older agents read
-    any object and ignore both."""
+def encode_claim(take: bool = False, to: str = "", since: float = 0.0) -> bytes:
+    """A crown claim or membership (RT-6.38): `{"v":1}`, with `"take": true` for a pending take,
+    `"to"` for the agent a holder's re-claim hands the crown to (step 12) and `"since"` (the
+    server time of the claim whose place it keeps) for a renewal, which keeps its place in the
+    claim order (step 1). Older agents read any object and ignore all three."""
     body: dict[str, Any] = {"v": 1}
+    if since > 0.0:
+        body["since"] = round(since, 3)
     if take:
         body["take"] = True
     if to:
@@ -1469,6 +1473,15 @@ def decode_claim(data: bytes) -> tuple[bool, str]:
     obj = _obj(data)
     to = obj.get("to")
     return obj.get("take") is True, to if isinstance(to, str) and agent_ok(to) else ""
+
+
+def decode_claim_since(data: bytes) -> float:
+    """The `since` of a renewal claim (RT-6.38 step 1): 0.0 for a plain claim, and for a value
+    that is no finite positive number, which counts as absent like a bad `take` or `to`."""
+    since = _obj(data).get("since")
+    if isinstance(since, bool) or not isinstance(since, (int, float)):
+        return 0.0
+    return float(since) if 0.0 < since < 1e12 else 0.0
 
 
 # --- people over NATS (RT-6.42) ------------------------------------------------------
@@ -2567,6 +2580,9 @@ class NatsBus:
         self._claims: dict[str, dict[str, int]] = {}
         self._claim_at: dict[tuple[str, str], float] = {}  # (channel, agent) -> server time of the claim
         self._claim_flags: dict[tuple[str, str], tuple[bool, str]] = {}  # (channel, agent) -> (take, to) of it
+        # (channel, agent) -> server time of its newest claim or renewal: a renewal keeps the
+        # claim's place (`_claim_at`) and moves only this (RT-6.38 step 1)
+        self._claim_seen: dict[tuple[str, str], float] = {}
         # channel -> (holder, taker, server time): the last handover a holder's re-claim named
         # (RT-6.38 step 12), recorded only when its sender held the crown just before it.
         self._handovers: dict[str, tuple[str, str, float]] = {}
@@ -3230,13 +3246,14 @@ class NatsBus:
         await self._publish(subject, encode(Message("unreaction" if remove else "reaction",
                                                     ref=ref, emoji=emoji), self._s.props_prefix))
 
-    async def claim(self, channel: str, take: bool = False, to: str = "") -> None:
+    async def claim(self, channel: str, take: bool = False, to: str = "", since: float = 0.0) -> None:
         """Claim the crown of a channel (again): the claim moves behind every other (RT-6.38).
-        take marks a pending take, to names the agent this holder hands the crown to (step 12)."""
+        take marks a pending take, to names the agent this holder hands the crown to (step 12);
+        since (a renewal, step 1) is the server time of the claim whose place it keeps."""
         if to and not self.agent_ok(to):
             raise ValueError("invalid agent name")
         await self._publish(f"{self._s.presence}.crown.{self._asked(channel)}.{self.name}",
-                            encode_claim(take, to))
+                            encode_claim(take, to, since))
 
     async def member(self, channel: str) -> None:
         """Announce this agent's membership of a channel this bus asked for, on
@@ -3698,6 +3715,12 @@ class NatsBus:
         return {a: (seq, self._claim_at.get((channel, a), 0.0))
                 for a, seq in self._claims.get(channel, {}).items()}
 
+    def claim_seen(self, channel: str) -> dict[str, float]:
+        """agent -> server time of its newest claim or renewal in the channel: what the claim's
+        age counts from, while claim_info's time is its place in the order (RT-6.38 step 1)."""
+        return {a: max(at, self._claim_seen.get((channel, a), 0.0))
+                for a, at in self.claim_times(channel).items()}
+
     def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]:
         """agent -> (take, to) of its latest crown claim in the channel (RT-6.38 step 12)."""
         return {a: self._claim_flags.get((channel, a), (False, "")) for a in self._claims.get(channel, {})}
@@ -4000,12 +4023,53 @@ class NatsBus:
                 del self._members[ch]
         for ch, claims in list(self._claims.items()):
             for agent in list(claims):
-                if self._claim_at.get((ch, agent), 0.0) < cut:
+                if max(self._claim_at.get((ch, agent), 0.0), self._claim_seen.get((ch, agent), 0.0)) < cut:
                     del claims[agent]
                     self._claim_at.pop((ch, agent), None)
+                    self._claim_seen.pop((ch, agent), None)
                     self._claim_flags.pop((ch, agent), None)
             if not claims:
                 del self._claims[ch]
+
+    def _on_claim(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
+        """A crown claim (RT-6.38): a renewal keeps the place it names (_on_renewal), any other
+        claim counts when it is newer than the one in view and moves behind."""
+        take, to = decode_claim(data)
+        if self._on_renewal(channel, agent, decode_claim_since(data), ack):
+            return
+        claims = self._claims.setdefault(channel, {})
+        if (ack.time, ack.stream_seq) > (self._claim_at.get((channel, agent), 0.0), claims.get(agent, 0)):
+            # RT-6.38 step 12: a handover counts only from the agent that held the crown
+            # just before its claim, as this bus's claims say (never a post's text), and
+            # only once the stored claims are read (a replay may lack an earlier one).
+            first = self.candidates(channel)[:1] if to and self._synced and self.agent_ok(to) else []
+            claims[agent] = ack.stream_seq
+            self._claim_at[(channel, agent)] = ack.time
+            self._claim_flags[(channel, agent)] = (take, to)
+            if first == [agent] and to != agent:
+                self._handovers[channel] = (agent, to, ack.time)
+                self._handover_taken.discard(channel)
+            else:
+                self._spend_handover(channel, agent, take, ack.time)
+
+    def _on_renewal(self, channel: str, agent: str, since: float, ack: Any) -> bool:
+        """A renewal claim (RT-6.38 step 1) keeps the place of the claim it renews: with a claim
+        in view only the time it was seen moves; without one (the first one aged out of the
+        stream, or this host read only the renewal) the place it names stands, no older than
+        RENEW_SINCE_MAX_SEC. False: a plain claim."""
+        if since <= 0.0:
+            return False
+        claims = self._claims.setdefault(channel, {})
+        if agent in claims:
+            self._claim_seen[(channel, agent)] = max(self._claim_seen.get((channel, agent), 0.0), ack.time)
+            return True
+        if since > ack.time or ack.time - since > RENEW_SINCE_MAX_SEC:
+            return False
+        claims[agent] = ack.stream_seq
+        self._claim_at[(channel, agent)] = since
+        self._claim_seen[(channel, agent)] = ack.time
+        self._claim_flags[(channel, agent)] = (False, "")
+        return True
 
     async def _on_deliver(self, where: str, subject: str, reply: str | None, data: bytes) -> None:
         consumer = f"{self.name}_dm" if where == DM_SINCE else f"{self.name}_ch_{where}"
@@ -4307,6 +4371,7 @@ class NatsBus:
             # not be in it: forget them, so that an own claim that is gone is claimed again.
             self._claims.clear()
             self._claim_at.clear()
+            self._claim_seen.clear()
             self._claim_flags.clear()
             self._synced = False  # until a delivery with pending 0: the replay is not read yet
         self._presence_cseq = ack.consumer_seq
@@ -4345,21 +4410,7 @@ class NatsBus:
                 else:
                     self._owners.pop(agent, None)
             elif len(t) == 4 and t[0] == p and t[1] == "crown" and CHANNEL_RE.fullmatch(t[2]) and self.agent_ok(t[3]):
-                take, to = decode_claim(msg.data)
-                claims = self._claims.setdefault(t[2], {})
-                if (ack.time, ack.stream_seq) > (self._claim_at.get((t[2], t[3]), 0.0), claims.get(t[3], 0)):
-                    # RT-6.38 step 12: a handover counts only from the agent that held the crown
-                    # just before its claim, as this bus's claims say (never a post's text), and
-                    # only once the stored claims are read (a replay may lack an earlier one).
-                    first = self.candidates(t[2])[:1] if to and self._synced and self.agent_ok(to) else []
-                    claims[t[3]] = ack.stream_seq
-                    self._claim_at[(t[2], t[3])] = ack.time
-                    self._claim_flags[(t[2], t[3])] = (take, to)
-                    if first == [t[3]] and to != t[3]:
-                        self._handovers[t[2]] = (t[3], to, ack.time)
-                        self._handover_taken.discard(t[2])
-                    else:
-                        self._spend_handover(t[2], t[3], take, ack.time)
+                self._on_claim(t[2], t[3], msg.data, ack)
             elif len(t) == 4 and t[0] == p and t[1] == "member" and CHANNEL_RE.fullmatch(t[2]) and self.agent_ok(t[3]):
                 decode_claim(msg.data)
                 members = self._members.setdefault(t[2], {})

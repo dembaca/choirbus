@@ -245,11 +245,11 @@ async def test_a_late_wake_whose_own_echo_is_old_is_an_unknown_view_and_lapses_a
 
 # --- kept: the 23-h rotation, the missing receipt, silent, no channel ------------------------------------
 
-async def test_a_listening_holders_claim_renewal_after_23_hours_still_rotates_the_crown(
+async def test_a_listening_holders_claim_renewal_after_23_hours_keeps_the_crown(
         clock: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.38 step 1, kept by amendment 2: at the first tick after its claim is older than
-    CLAIM_RENEW_SEC (server time) the holder claims again and moves behind agent-a: a real move,
-    logged `lost nats` with no turn running (one candidate for the line of 2026-12-03)."""
+    """RT-6.38 step 1, since 0.131.0: at the first tick after its claim is older than
+    CLAIM_RENEW_SEC (server time) the holder renews it and keeps its place in front of agent-a:
+    no move, no line `lost nats` (before, the renewal moved behind and the crown went on)."""
     w = await _holder(monkeypatch)
     claims = len(w.fake.claimed_homes)
 
@@ -257,9 +257,9 @@ async def test_a_listening_holders_claim_renewal_after_23_hours_still_rotates_th
         if t >= 600:
             w.fake.server_now = 1_000_000.0 + lease.CLAIM_RENEW_SEC + 1
     await _run(w, clock, monkeypatch, 15 * 60, at=age)
-    assert len(w.fake.claimed_homes) == claims + 1
-    assert w.view().holder == NAME_A and not lease.crown_held(NAME_ME)  # type: ignore[union-attr]
-    assert _log() == [("gained", "nats"), ("lost", "nats")]
+    assert len(w.fake.claimed_homes) == claims + 1 and len(w.fake.renewals) == 1
+    assert w.view().holder == NAME_ME and lease.crown_held(NAME_ME)  # type: ignore[union-attr]
+    assert _log() == [("gained", "nats")]
 
 
 async def test_a_listening_holder_that_takes_up_no_post_still_yields_by_the_missing_receipt(
