@@ -2126,7 +2126,9 @@ async def _crown_alias(client: ChatPort, text: str) -> tuple[str, str]:
     so. Returns the text and a note for the result ('' when no alias stood)."""
     home = (client.work_channel_name or "").lower()
     alias = re.compile(rf"(?<![A-Za-z0-9@`])@crown-{re.escape(home)}(?![A-Za-z0-9_-])", re.I)
-    if not home or not any(not code and alias.search(p) for code, p in _prose_parts(text)):
+    if not home:
+        return text, ""
+    if not any(alias.search(p) for code, p in _prose_parts(text) if not code):
         return text, ""
     try:
         holder = await lease.command(client, "who")
