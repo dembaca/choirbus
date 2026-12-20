@@ -996,6 +996,14 @@ async def _(a: Audit) -> None:
     assert r.status_code in (200, 503) and "state" in r.json()
 
 
+@row("hook_login_rotate")
+async def _(a: Audit) -> None:
+    """A new host key on demand (RT-6.34 step 10): the login's own store, no Mattermost call
+    (503 without a login in the audit's session, else what was done beside the state)."""
+    r = await a.call("POST", "/v1/login/rotate", body={})
+    assert r.status_code in (200, 503) and "state" in r.json()
+
+
 @row("hook_notice_shown")
 async def _(a: Audit) -> None:
     """The theft warning's shown mark (RT-6.34): no chat client, no Mattermost call."""
@@ -1080,12 +1088,14 @@ async def _(a: Audit) -> None:
 @row("shell_login")
 async def _(a: Audit) -> None:
     """The join command's script (RT-6.34 step 10, #772) asks only the hook API: the join's
-    lines first, then the login's state."""
+    bus line first (✓, ✗, or ↻ after a leave), then the join's lines, then the login's state."""
     out = await asyncio.to_thread(a.shell, "choirbus-login.sh", [])
     assert out.returncode == 0, out.stderr
     lines = out.stdout.decode().splitlines()
     state = next((i for i, line in enumerate(lines) if line.startswith("Login state: ")), -1)
-    assert state > 0 and lines[0].startswith("Join: "), lines
+    join = next((i for i, line in enumerate(lines) if line.startswith("Join: ")), -1)
+    # RT-6.34 step 10: the first line says whether the session is on the bus, the join's lines follow
+    assert lines[0].startswith(("✓ ", "✗ ", "↻ ")) and 0 < join < state, lines
 
 
 @row("shell_statusline")

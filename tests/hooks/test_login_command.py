@@ -191,6 +191,17 @@ def test_again_posts_and_prints_the_state_after_it(tmp_path):
     assert not any(v in p.stdout for v in EXTRA.values())
 
 
+def test_rotate_posts_and_prints_what_it_did_first(tmp_path):
+    """RT-6.34 step 10: `rotate` asks the server's rotate route and prints its line before the state."""
+    answer = {"rotated": "Host key rotated: restart every agent on it.", "state": "token",
+              "reason": "a token is held", **EXTRA}
+    p, seen = _with(tmp_path, {("POST", "/v1/login/rotate"): (200, answer)}, "rotate")
+    assert p.returncode == 0, p.stderr
+    assert seen == [("POST", "/v1/login/rotate")]
+    assert p.stdout.splitlines()[:2] == ["Host key rotated: restart every agent on it.", "Login state: token"]
+    assert not any(v in p.stdout for v in EXTRA.values())
+
+
 def test_again_without_a_login_says_so_and_fails(tmp_path):
     answer = {"error": "no NATS login in this session", "state": "none",
               "reason": "no NATS login runs in this session"}
@@ -411,8 +422,9 @@ def test_status_names_connection_console_login_ask_mode_pin_and_warning_without_
     assert p.returncode == 0, p.stderr
     out = p.stdout
     assert "Connection: on the bus" in out and "Console: https://console.example" in out
-    assert "Fingerprint: matches (given)" in out and "Login: token (logged in)" in out
-    assert "Ask mode: coordinator (signed)" in out and "Pin and keys: pinned (ann)" in out
+    # RT-6.58: a token's reason is the model's text, so the person's line is the state alone
+    assert "Fingerprint: matches (given)" in out and "Login: token\n" in out and "logged in" not in out
+    assert "Ask mode: coordinator (signed)" in out and "Pin and keys: pinned (ann)\n" in out
     assert "Warning: a [31mred[0m warning" in out and "\x1b" not in out
     assert "BCDF-GHJK" not in out
 
@@ -453,6 +465,46 @@ def test_the_info_commands_run_nothing_and_the_skill_leaves_the_menu():
     assert "user-invocable: false" in skill
 
 
+def test_status_shows_the_pin_and_the_keys_as_words_not_json(tmp_path):
+    """RT-6.58 (dembaca's test of 0.130.0): `Pin and keys` names the pins, the keys and where they
+    come from, how old the record is and how many approve; a pin without names is `pinned`, never `pinned ()`."""
+    keys = {"source": "memory", "keys": ["1password"], "approvals": ["c1s8jZjq"], "record_age_sec": 40}
+    p, _ = _info(tmp_path, "status", {"what": "status", "info": {**BUS_INFO, "trust": {"pinned": True, "pins": [], "keys": keys}}})
+    assert p.returncode == 0, p.stderr
+    assert "Pin and keys: pinned · keys: 1password (from memory, 40 s old) · 1 approving key\n" in p.stdout
+    assert "{" not in p.stdout and "()" not in p.stdout
+    bad = {"source": "pin", "keys": [], "problem": "the fixed pin cannot be used"}
+    p, _ = _info(tmp_path, "status", {"what": "status", "info": {**BUS_INFO, "trust": {"pinned": False, "keys": bad}}})
+    assert "Pin and keys: no pin · keys: none (from pin) · the fixed pin cannot be used\n" in p.stdout
+
+
+@pytest.mark.parametrize(("seen", "line"), [
+    ("on", "Status line: on"),
+    ("not_seen", "Status line: not seen yet (it reports within a minute; if it stays, set it up: https://github.com/dembaca/choirbus/blob/main/adapters/claude.md#status-line)"),
+    ("no_name", "Status line: not known yet (it reports once the session has its name on the bus)"),
+    (None, None),  # not Claude Code: no status line to speak of
+])
+def test_status_says_whether_the_status_line_runs(tmp_path, seen, line):
+    """RT-6.58 (dembaca's test of 0.130.0): for Claude Code the server says whether the status
+    line's script reported to it (`status_line`); other clients get no such line."""
+    body = {"what": "status", "info": BUS_INFO, **({"status_line": seen} if seen else {})}
+    p, _ = _info(tmp_path, "status", body)
+    assert p.returncode == 0, p.stderr
+    shown = [x for x in p.stdout.splitlines() if x.startswith("Status line")]
+    assert shown == ([line] if line else [])
+
+
+def test_a_join_after_a_leave_says_the_bus_starts_again(tmp_path):
+    """RT-6.59 step 4 (dembaca's test of 0.130.0): the join that brought a session back after
+    /choirbus:leave starts its bus in the background; its first line says so, not ✗ waiting."""
+    token = {"state": "token", "reason": "the NATS login holds a token (whether the session is on the bus is bus_info's on_bus)"}
+    back = {**token, "bus": {"on_bus": False, "reason": "waiting for the NATS login", "joining": True}}
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, back)})
+    lines = p.stdout.splitlines()
+    assert lines[0] == "↻ Joining again: the bus starts; /choirbus:status shows when it is on", lines
+    assert "Login state: token" in lines and not any(line.startswith(("Reason:", "✗")) for line in lines)
+
+
 def test_the_join_starts_with_whether_the_session_is_on_the_bus_and_drops_the_reason_when_all_is_well(tmp_path):
     """RT-6.34 step 10 (dembaca's test of 0.130.0): the first line says `✓ On the bus: ~home as name` or `✗ Not
     on the bus: <cause>`, read from the server (`bus`); with a token held on the bus the `Reason:` line
@@ -464,7 +516,7 @@ def test_the_join_starts_with_whether_the_session_is_on_the_bus_and_drops_the_re
     off = {**token, "bus": {"on_bus": False, "reason": "the NATS bus is not up yet"}}
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, off)})
     assert p.stdout.splitlines()[0] == "✗ Not on the bus: the NATS bus is not up yet"
-    assert any(line.startswith("Reason: the NATS login holds a token") for line in p.stdout.splitlines())
+    assert not any(line.startswith("Reason:") for line in p.stdout.splitlines())  # a token's reason is the model's text
     waiting = {**WAITING, "bus": {"on_bus": False, "reason": "waiting for the login"}}
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, waiting)})
     lines = p.stdout.splitlines()

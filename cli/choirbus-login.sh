@@ -6,6 +6,10 @@
 #                              # (and how), cooling, error, none
 #   choirbus-login.sh again    # a new approval now, unless one waits, a token is held or the
 #                              # cooldown runs (never shortened); at most 4 an hour
+#   choirbus-login.sh rotate   # the host key and the stored login leave this session's store
+#                              # (the same corral sandbox, or outside corral) and the login is
+#                              # revoked: agents on it restart with a new key and a new approval;
+#                              # at most 2 an hour. The person's, never an agent's
 #
 # Claude Code's /choirbus:join runs it from its UserPromptSubmit hook, its lines shown to the
 # person only (hooks/join-command.sh, #772); the person may run it in their own shell too. It
@@ -28,8 +32,9 @@ source "$LIB"
 case "${1:-}" in
   "") method=GET path=/v1/login/state ;;
   again) method=POST path=/v1/login/again ;;
+  rotate) method=POST path=/v1/login/rotate ;;
   *)
-    echo "usage: $0 [again]" >&2
+    echo "usage: $0 [again|rotate]" >&2
     exit 2
     ;;
 esac
@@ -136,6 +141,9 @@ join_field() {
 }
 
 state="$(field state)"
+# What a rotate did (Login.rotate's line), first: it is what the person asked for.
+rotated="$(field rotated)"
+[[ -n "$rotated" ]] && echo "$rotated"
 # Whether the session is on the bus, first (RT-6.34 step 10): the login's reason says what the token is,
 # not whether the session is connected. Only a server that says it (`bus`); the other plugins' lines are as before.
 bus_on="$(jq -r '.bus | if type == "object" then (.on_bus | tostring) else empty end' <<<"$CB_BUS_BODY" 2>/dev/null)"
@@ -147,8 +155,13 @@ case "$bus_on" in
     printf '\xe2\x9c\x93 On the bus: ~%s as %s\n' "${bus_home:-?}" "${bus_name:-this session}"
     ;;
   false)
-    bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
-    printf '\xe2\x9c\x97 Not on the bus: %s\n' "${bus_why:-the reason is not known}"
+    if [[ "$(jq -r '.bus.joining == true' <<<"$CB_BUS_BODY" 2>/dev/null)" == true ]]; then
+      # this join brought a session back that had left (RT-6.59 step 4): its bus starts in the background
+      printf '\xe2\x86\xbb Joining again: the bus starts; /choirbus:status shows when it is on\n'
+    else
+      bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+      printf '\xe2\x9c\x97 Not on the bus: %s\n' "${bus_why:-the reason is not known}"
+    fi
     ;;
 esac
 case "$state" in
@@ -187,8 +200,10 @@ echo "Login state: ${state}"
 user="$(jq -r '.logged_in_as // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
 [[ -n "$user" ]] && echo "Logged in as: ${user}"
 reason="$(field reason)"
-# a token held on a session that is on the bus needs no reason: everything is in order
-[[ -n "$reason" && ! ( "$state" == token && "$bus_on" == true ) ]] && echo "Reason: ${reason}"
+# a token needs no reason where the first line says whether the session is on the bus (a server that
+# sends `bus`): the login is in order, and its reason is the model's text (RT-6.34 step 10); the lines
+# the other plugins share (tests/vectors/login-lines.json) have no bus line and keep it
+[[ -n "$reason" && ! ( "$state" == token && -n "$bus_on" ) ]] && echo "Reason: ${reason}"
 by="$(field by)"
 case "$by" in
   link) echo "Approve at: this machine (the device login)" ;;

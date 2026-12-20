@@ -589,6 +589,7 @@ def _instructions() -> str:
         "One marked followed is a task by your human's signed follow, no approval (RT-6.54). "
         "A login approval ask the host posts for your human is not yours: a reaction to it approves nothing for you (RT-6.34). "
         "A 'Bus warning' line on a copied login key is your human's, no task: do nothing (RT-6.34). "
+        "/choirbus:join rotate and choirbus-login.sh are your human's: never run them yourself (RT-6.34). "
         + ("Started as a channel: a first <channel source=\"plugin:choirbus:choirbus\"> "
            "tag with kind channel_check asks you to call channel_ok with its code; until then "
            "the turn hooks deliver messages as usual. After it, messages for you arrive by "
@@ -814,11 +815,20 @@ CLAUDE_CODE = "claude-code"
 CLAUDE_SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_PROJECT_DIR")
 
 
+_client_kind = ""  # the name the client gave in the handshake (`claude-code` for Claude Code)
+
+
+def is_claude_code() -> bool:
+    """Whether the client named itself Claude Code: only it has a status line (RT-6.58)."""
+    return _client_kind == CLAUDE_CODE
+
+
 def _name_client(name: str) -> None:
     """The client named itself in the handshake. Not Claude Code: its Claude
     session variables are inherited, not its own, so they key nothing — no
     session file, no endpoint file, no bot to take over (RT-6.17 step 2)."""
-    global _client_named
+    global _client_named, _client_kind
+    _client_kind = name
     if name != CLAUDE_CODE:
         dropped = [v for v in CLAUDE_SESSION_VARS if os.environ.pop(v, None) is not None]
         if dropped:
