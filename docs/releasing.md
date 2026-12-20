@@ -12,8 +12,8 @@ merge of a `hotfix/<x.y.z>` branch cut from the last tag; the owner tags that me
 `main`, and `main` is merged back into `dev` afterwards
 ([the `dev` branch (ADR-039)](arc42/09-architecture-decisions.md#adr-039-a-long-lived-dev-branch-for-the-lab-main-for-releases-only-and-hotfixes-from-the-last-tag);
 the rules in `CLAUDE.md`, *The `dev` branch and hotfixes*). Until 0.130.0 a release came from a
-branch `release/<version>`. The lab's services run images built from `dev` (tag `dev` in
-ghcr.io); a release's images come only from its tag, below.
+branch `release/<version>`. The lab's services will run images built from `dev` (tag `dev`
+in ghcr.io) once that build exists; a release's images come only from its tag, below.
 
 ## Publishing the packages (the repository's owner)
 

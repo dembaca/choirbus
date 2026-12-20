@@ -21,7 +21,7 @@ repository or the chat.
 3. **The PRs that matter are not filtered out.** Fix and feature PRs target the branch
    `dev`, not `main` (see *The `dev` branch and hotfixes* in CLAUDE.md, ADR-039); with
    "Ignore PR Stacks" on they are reviewed (first seen on #1135, on a release branch). The
-   source branch exclusion is `^dev$` (until 0.130.0 it was `^release/`): it leaves out the
+   source branch exclusion becomes `^dev$` (the owner sets it; until then it is `^release/`): it leaves out the
    release PR from `dev` into `main`, which only carries what its PRs were reviewed for, and a
    hotfix PR into `main` is reviewed.
 4. **The check.** After the next push to any open PR, the first `gh api` command in

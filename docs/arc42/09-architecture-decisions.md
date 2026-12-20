@@ -47,7 +47,7 @@ code does today and point here where a decision will change them.
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is) | #1190, #1193 |
-| ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release (nightly if question 1 says so), a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
+| ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -7990,8 +7990,9 @@ n1:ai-agent-bus-dev:27100, n1:ai-agent-bus-dev:27111 and n1:ai-agent-bus-dev:271
 `dev` is the 👑's cut, task n1:ai-agent-bus-dev:27133), now points 12 to 15. It replaces the
 release branches of 2026-12-02 (ask n1:ai-agent-bus-dev:5393 and the thread of
 n1:ai-agent-bus-dev:5633); CLAUDE.md's *The `dev` branch and hotfixes* holds the rules. The
-workflows (the gates, the nightly dispatcher, the `dev` images) and the branch ruleset are not
-built yet.
+workflows (the gates, the nightly dispatcher, the `dev` images), the branch ruleset, CodeScene's
+exclusion `^dev$` (the owner's setting) and the messages in `scripts/complexity.py` and
+`scripts/doc-check.py` are not done yet.
 
 **Context** (checked against the 0.130.0 release branch and the repository's settings):
 
@@ -8116,8 +8117,8 @@ built yet.
   definition), the *Basis rule* (for `main` now mostly hotfixes), *Complexity ratchet* (its line
   that `main` has no baseline is already out of date) and *Before you push* (`--base origin/dev`
   for doc-check and the ratchet); `docs/releasing.md` (where a release comes from, the hotfix and
-  the back-merge); [docs/codescene.md](../codescene.md) (`^dev$`); the comments and messages
-  naming `release/<version>` in `scripts/complexity.py` and `scripts/doc-check.py`.
+  the back-merge); [docs/codescene.md](../codescene.md) (`^dev$`). Still open: the comments and
+  messages naming a release branch in `scripts/complexity.py` and `scripts/doc-check.py`.
 - **Workflows to change:** the five gates' `startsWith(github.base_ref, 'release/')` become a
   test for `dev`; the scheduled dispatcher on `main` (point 5) and `testrig.yml`'s statistics
   onto `dev` (point 12); the `dev` images (point 13); `publish.yml` stays. GitHub's settings: the branch ruleset of
