@@ -3,9 +3,9 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
-## 0.131.0 (unreleased)
+## 0.131.0
 
-This entry grows with the PRs merged into `dev`; it is filled before the release.
+This entry is not released yet: it grows with the PRs merged into `dev` and is filled before the release.
 
 ## 0.130.0
 
