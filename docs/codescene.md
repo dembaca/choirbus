@@ -18,11 +18,12 @@ repository or the chat.
 2. **The pull request integration is on.** It uses the GitHub provider and posts
    annotations in the check run ("Post annotations in the Check Run"). It does not comment on
    every PR. The threshold is 80.
-3. **The PRs that matter are not filtered out.** Fix and feature PRs target a release
-   branch `release/<version>`, not `main` (see *Release branches* in CLAUDE.md); with
-   "Ignore PR Stacks" on they are reviewed (first seen on #1135). The source branch
-   exclusion `^release/` leaves out the release PR into `main`, which only carries what its
-   PRs were reviewed for.
+3. **The PRs that matter are not filtered out.** Fix and feature PRs target the branch
+   `dev`, not `main` (see *The `dev` branch and hotfixes* in CLAUDE.md, ADR-039); with
+   "Ignore PR Stacks" on they are reviewed (first seen on #1135, on a release branch). The
+   source branch exclusion is `^dev$` (until 0.130.0 it was `^release/`): it leaves out the
+   release PR from `dev` into `main`, which only carries what its PRs were reviewed for, and a
+   hotfix PR into `main` is reviewed.
 4. **The check.** After the next push to any open PR, the first `gh api` command in
    CLAUDE.md lists a check run whose app slug names CodeScene. If none comes, the
    integration does not reach this repository: check steps 1 to 3.

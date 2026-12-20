@@ -47,7 +47,7 @@ code does today and point here where a decision will change them.
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is) | #1190, #1193 |
-| ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release (nightly if question 1 says so), a hotfix PR its CI as every PR into `main`; tags, their check and publishing unchanged | Proposed 2026-12-19; not built | — |
+| ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release (nightly if question 1 says so), a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -7983,11 +7983,15 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
 
 ## ADR-039: A long-lived `dev` branch for the lab, `main` for releases only, and hotfixes from the last tag
 
-**Status:** Proposed 2026-12-19; not built. The content was decided by the owner on 2026-12-18 and
+**Status:** Decided 2026-12-20. The content was decided by the owner on 2026-12-18 and
 2026-12-19; written on the 👑's task (bus post n1:ai-agent-bus-dev:26478), reviewed in
-n1:ai-agent-bus-dev:26541. It replaces, once accepted, the release branches of 2026-12-02
-(CLAUDE.md, *Release branches*; ask n1:ai-agent-bus-dev:5393 and the thread of
-n1:ai-agent-bus-dev:5633). The questions at the end are open.
+n1:ai-agent-bus-dev:26541; the owner answered its four open questions on 2026-12-20 (asks
+n1:ai-agent-bus-dev:27100, n1:ai-agent-bus-dev:27111 and n1:ai-agent-bus-dev:27115; the first
+`dev` is the 👑's cut, task n1:ai-agent-bus-dev:27133), now points 12 to 15. It replaces the
+release branches of 2026-12-02 (ask n1:ai-agent-bus-dev:5393 and the thread of
+n1:ai-agent-bus-dev:5633); CLAUDE.md's *The `dev` branch and hotfixes* holds the rules. The
+workflows (the gates, the nightly dispatcher, the `dev` images) and the branch ruleset are not
+built yet.
 
 **Context** (checked against the 0.130.0 release branch and the repository's settings):
 
@@ -8057,8 +8061,7 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
      the last such run (kept as that run's input or found from the last dispatched run), and
      `testrig.yml`'s nightly 50-stop statistics move to `dev` the same way (its `schedule:` block
      on `main` goes). The 👑 sends each
-     failure to its PR's author. **Whether this nightly run comes is question 1;** without it the
-     run is by hand only, as today.
+     failure to its PR's author. The owner chose the nightly run (point 12).
    - *Before a release* the 👑 starts the run by hand on `dev`'s head (`testrig.yml` with `stops`
      at 5, at 50 for a change to the crown or presence timers); **`dev` merges into `main` only
      after that run passed completely on the head the release PR names**, and the release PR into
@@ -8076,8 +8079,8 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
    script (*Conflicts*): the version files take the higher version of the two, the CHANGELOG keeps
    both entries, the newer on top, and a line one side struck stays struck; `scripts/complexity-baseline.json` takes each entry's lower
    number; `mcp/tests/older_hosts.py`'s `PROVEN` keeps the newer proof.
-7. **Who merges.** Into `dev`: the 👑 who coordinates the release gives the merge go, as for a
-   release branch today, also for a PR in login, tokens, rights, NATS permissions, hook trust or
+7. **Who merges.** Into `dev`: the 👑 of ~masterplan gives the merge go (point 14), as for a
+   release branch before, also for a PR in login, tokens, rights, NATS permissions, hook trust or
    release and signing, which keeps the full way. Into `main`, a release, a hotfix: the owner's
    go only. Agents never tag, sign or publish (*Releasing*, unchanged).
 8. **`dev` carries the next version.** The release PR's merge is followed at once by a PR into
@@ -8107,7 +8110,7 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
 
 **Consequences:**
 
-- **Docs and rules to change** once accepted (not in this PR): CLAUDE.md's *Release branches*
+- **Docs and rules to change** (done with the decision, on 2026-12-20): CLAUDE.md's *Release branches*
   (becomes *The `dev` branch and hotfixes*), *Releasing* (a release is `dev` into `main`; the
   hotfix's tag; tags only on a merge commit in `main`), *Which number?* (a hotfix is a patch by
   definition), the *Basis rule* (for `main` now mostly hotfixes), *Complexity ratchet* (its line
@@ -8117,11 +8120,11 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
   naming `release/<version>` in `scripts/complexity.py` and `scripts/doc-check.py`.
 - **Workflows to change:** the five gates' `startsWith(github.base_ref, 'release/')` become a
   test for `dev`; the scheduled dispatcher on `main` (point 5) and `testrig.yml`'s statistics
-  onto `dev`, if question 1 says so; `publish.yml` stays. GitHub's settings: the branch ruleset of
+  onto `dev` (point 12); the `dev` images (point 13); `publish.yml` stays. GitHub's settings: the branch ruleset of
   point 9.
 - **`main` publishes only at a release or a hotfix.** The service images and the console's
-  `:main`, built on a push to `main`, are then release images; the lab's central services get
-  `dev`'s only if question 2 adds them. The website (`pages.yml`) goes out only with a release
+  `:main`, built on a push to `main`, are then release images; the lab's central services run
+  `dev`'s images (point 13). The website (`pages.yml`) goes out only with a release
   or a hotfix: a fix of the site alone waits for one.
 - **The marketplace follows released code, mostly:** `main`'s head is a release or a hotfix, so a
   host on Claude Code's marketplace no longer gets unreleased work; between a merge and its tag
@@ -8136,14 +8139,17 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
 - **A release waits longer:** a fix the lab has may wait for the next release unless it is
   worth a hotfix; each hotfix brings one back-merge PR more.
 
-**Open questions** (the owner's):
+**The owner's answers of 2026-12-20** (the questions the proposal left open):
 
-1. **The nightly run:** a dispatcher on `main` that runs the whole suite on `dev` every night
-   when it moved, with the testrig statistics, as proposed; or only by hand as today?
-2. **The lab's images:** build the login service's, the bridge's and the console's images from
-   `dev` too (a `dev` tag on ghcr.io), or does the lab run the central services of the last
-   release?
-3. **Which 👑 gives the go into `dev`:** the 👑 of ~masterplan, as for the release branches
-   today, or the 👑 of the home the PR comes from?
-4. **The first `dev`:** cut from `main` after 0.130.0's release, with `release/0.130.0`'s open PRs
-   retargeted to `dev` if they miss it?
+12. **The nightly run comes** (ask n1:ai-agent-bus-dev:27100): the dispatcher on `main` of
+    point 5 starts the whole suite on `dev` once a night, only when `dev`'s head moved since the
+    last such run, with `testrig.yml`'s 50-stop statistics; the run by hand before a release
+    stays.
+13. **The lab's images come from `dev`** (ask n1:ai-agent-bus-dev:27111): the login service's,
+    the bridge's and the console's images are also built from `dev` and pushed to ghcr.io with
+    the tag `dev`, for the lab; a release's images still come only from its signed tag
+    (`publish.yml`).
+14. **The go into `dev` is ~masterplan's 👑's** (ask n1:ai-agent-bus-dev:27115), as for the
+    release branches before, whichever home the PR comes from.
+15. **The first `dev`** is cut from `main` at 0.130.0's release merge (`fe621869f`); the PRs
+    meant for 0.131.0 are retargeted from `release/0.130.0` to `dev`.
