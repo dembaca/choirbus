@@ -1031,6 +1031,12 @@ async def _(a: Audit) -> None:
     assert (await a.call("POST", "/v1/denied/reminded", body={})).status_code == 200
 
 
+@row("hook_card_reminded")
+async def _(a: Audit) -> None:
+    """RT-6.14 step 1: the Stop hook gave the card reminder; a flag in memory, no chat call."""
+    assert (await a.call("POST", "/v1/card/reminded", body={})).status_code == 200
+
+
 @row("hook_idle_asked")
 async def _(a: Audit) -> None:
     """#869 (RT-6.2 step 2): the Stop hook marks that it asked for an IDLE; a file, no chat call."""
@@ -1082,12 +1088,14 @@ async def _(a: Audit) -> None:
 @row("shell_login")
 async def _(a: Audit) -> None:
     """The join command's script (RT-6.34 step 10, #772) asks only the hook API: the join's
-    lines first, then the login's state."""
+    bus line first (✓, ✗, or ↻ after a leave), then the join's lines, then the login's state."""
     out = await asyncio.to_thread(a.shell, "choirbus-login.sh", [])
     assert out.returncode == 0, out.stderr
     lines = out.stdout.decode().splitlines()
     state = next((i for i, line in enumerate(lines) if line.startswith("Login state: ")), -1)
-    assert state > 0 and lines[0].startswith("Join: "), lines
+    join = next((i for i, line in enumerate(lines) if line.startswith("Join: ")), -1)
+    # RT-6.34 step 10: the first line says whether the session is on the bus, the join's lines follow
+    assert lines[0].startswith(("✓ ", "✗ ", "↻ ")) and 0 < join < state, lines
 
 
 @row("shell_statusline")

@@ -8,7 +8,7 @@ instead, served next to the WebSocket inbox in the server's event loop:
     GET  /v1/me             {user_id, username, project, crown_until, channel, state_key?}
     GET  /v1/pending        {count[, stall: 1][, channels: [{id, type, pending, fyi}]]}
                             (?detail=1: up to 5 channels, with fyi counts)
-    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered]}: the own latest
+    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered][, card]}: the own latest
                             post in the work channel; release {newest, line}: the notice of a
                             release the bridge's signed record names (CB_RECORDS_URL), for
                             the turn-end banner (RT-6.30);
@@ -32,6 +32,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
                             (PermissionDenied hook, bounded again, RT-6.13 step 8)
     GET  /v1/denied         {denied: [{tool, preview, reason, at_ms}], asked_after} (RT-6.13 step 8)
     POST /v1/denied/reminded {} → {}: the Stop hook asked once, the list is empty now
+    POST /v1/card/reminded  {} → {}: the Stop hook gave last-post's `card` reminder (a card
+                            without a task, RT-6.14 step 1): none again in this process
     POST /v1/usage          {ctx?, ctx_size?, five_hour?: {used?, resets_at?},
                             seven_day?: {…}} → {ok} (the status line's numbers, RT-6.10
                             step 3, ADR-008: valid fields kept, the rest ignored)
@@ -107,7 +109,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, denials, files, gate, identity, joined, lease, life, model, ownpost, release,
+    a2a, asks, attach, channel, denials, files, gate, hellocard, identity, joined, lease, life, model, ownpost,
+    release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
@@ -790,12 +793,38 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
     last-<uid>.env (ownpost.py) without a request, else from the channel's last
     100 posts; at 0 when there is none. unanswered=1 (the Stop hook): the posts
     that wait for an answer in their thread, not reminded of yet; the hook marks
-    those it blocks for (POST /v1/reminded), so a dropped read marks nothing."""
+    those it blocks for (POST /v1/reminded), so a dropped read marks nothing.
+    card: the one reminder to announce while the card states no task (RT-6.14 step 1), until
+    the hook marks it given (POST /v1/card/reminded)."""
     at, message, signed_off = await _last(client, query, body)
     out: dict[str, Any] = {"at": at, "message": message, "signed_off": signed_off, **_release()}
-    if _flag(query, "unanswered") and (rows := unanswered.due(await _uid(client))):
+    uid = await _uid(client)
+    if _flag(query, "unanswered") and (rows := unanswered.due(uid)):
         out["unanswered"] = rows
+    if text := card_due(uid):
+        out["card"] = text
     return 200, out
+
+
+def card_due(uid: str) -> str:
+    """The reminder to announce while this session's card states no task (RT-6.14 step 1): the
+    card of this process's announce, else the one the session kept; '' once given."""
+    return hellocard.card_reminder(hellocard.CARD or ownpost.hello_card(uid))
+
+
+def _signoff(uid: str) -> dict[str, Any]:
+    """The sign-off a turn-end route asks for, with the card reminder after its words while due
+    (RT-6.14 step 1), which it then marks given."""
+    sign = turnend.signoff(card_due(uid))
+    if "card" in sign:
+        hellocard.card_reminded()
+    return sign
+
+
+async def card_reminded(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The Stop hook gave the card reminder (RT-6.14 step 1): never again in this process."""
+    hellocard.card_reminded()
+    return 200, {}
 
 
 def _release() -> dict[str, Any]:
@@ -1380,6 +1409,8 @@ async def turn_end(client: ChatPort, query: Mapping[str, str],
                    body: Mapping[str, Any]) -> Reply:
     """`_turn_end`, plus the waiting login line (#198) in the answer: a grant that
     began after the session start reaches the terminal at this turn's end."""
+    if lease.has_left():
+        return 200, {"action": "idle"}  # RT-6.59: off the bus, nothing to drain, sign off or listen for
     status, answer = await _turn_end(client, query, body)
     if status == 200:
         line = login_line()
@@ -1417,7 +1448,7 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
     due = unanswered.due(uid) if ask_answer else []  # marked by the caller once it blocks
     if turnend.needs_signoff(message, asked=asked, by_bus=by_bus, push=push,
                              signed_off=signed_off):
-        sign = turnend.signoff()
+        sign = _signoff(uid)
         ownpost.idle_asked(uid)  # the caller blocks with it: no second request for CB_IDLE_ASK_SEC
         return 200, turnend.combine(turnend.answer(due), sign) if due else sign
     if due:
@@ -1616,15 +1647,18 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     `state` "none" without a login. Never a token."""
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
+    back = await server.rejoin()  # RT-6.59 step 4: after /choirbus:leave this brings the session back
     start = startstage.current()
     return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {}),
-                 "bus": await _bus_line(server)}
+                 "bus": await _bus_line(server, joining=back)}
 
 
-async def _bus_line(server: Any) -> dict[str, Any]:
+async def _bus_line(server: Any, *, joining: bool = False) -> dict[str, Any]:
     """Whether the session is on the bus, for the line `/choirbus:join` starts with (the login's
     `reason` says only what the token is, not whether the session is connected): `on_bus`, the
-    home and the NATS name, else `reason`. Read from `bus_info`'s own answer; never fails."""
+    home and the NATS name, else `reason`, and `joining` when this join brought back a session
+    that had left (RT-6.59 step 4: its bus starts in the background, so it is not on yet). Read
+    from `bus_info`'s own answer; never fails."""
     try:
         got = await server.bus_info_dict()
     except Exception as exc:  # noqa: BLE001 — the line is told, the rest of the state still comes
@@ -1632,7 +1666,18 @@ async def _bus_line(server: Any) -> dict[str, Any]:
     on = bool(got.get("on_bus"))
     return {"on_bus": on, **({"home": got["home"]} if on and got.get("home") else {}),
             **({"name": got["nats_name"]} if on and got.get("nats_name") else {}),
-            **({"reason": str(got.get("reason", ""))[:300]} if not on else {})}
+            **({"reason": str(got.get("reason", ""))[:300]} if not on else {}),
+            **({"joining": True} if joining and not on else {})}
+
+
+def _status_line(got: Mapping[str, Any]) -> str:
+    """Whether Claude Code's status line runs in this session (RT-6.58): `on` once its script
+    reported the session's numbers (POST /v1/usage, ADR-008) to this server; `not_seen` when none
+    came, though the session has the name the script reports under; `no_name` before it has one
+    (the script sends nothing then). The settings are not read: the report is the proof."""
+    if usage.last() is not None:
+        return "on"
+    return "not_seen" if got.get("nats_name") else "no_name"
 
 
 async def info(client: ChatPort | None, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1649,6 +1694,8 @@ async def info(client: ChatPort | None, query: Mapping[str, str], body: Mapping[
     out: dict[str, Any] = {"what": what}
     if what != "roster":
         out["info"] = await server.bus_info_dict()
+    if what == "status" and server.is_claude_code():
+        out["status_line"] = _status_line(out["info"])
     if what != "status":
         try:
             bus = server._get_client()
@@ -1668,11 +1715,12 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
     from . import server
 
     startstage.reset_stops()  # #825: asked again, so a stopped start tries again (at the next start)
+    back = await server.rejoin()  # RT-6.59 step 4: `join again` signs a session that left on again too
     running = login_mod.current()
     if running is None:
         return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info()),
-                     "bus": await _bus_line(server)}
-    return 200, {**_for_the_person(server.login_info(running.again())), "bus": await _bus_line(server)}
+                     "bus": await _bus_line(server, joining=back)}
+    return 200, {**_for_the_person(server.login_info(running.again())), "bus": await _bus_line(server, joining=back)}
 
 
 async def login_rotate(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1778,6 +1826,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("POST", "/v1/denied"): denied_post,
     ("GET", "/v1/denied"): denied_get,
     ("POST", "/v1/denied/reminded"): denied_reminded,
+    ("POST", "/v1/card/reminded"): card_reminded,
 }
 # Routes that need no chat client: a session asks before its server is up or a bot is registered,
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).

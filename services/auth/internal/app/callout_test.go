@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -62,6 +63,38 @@ func TestTheCalloutLimitsSettings(t *testing.T) {
 	s, _, err = LoadSettings(env(map[string]string{"CB_AUTH_CALLOUT_RATE": "0"}))
 	if err != nil || !s.Callout.Limit.Off {
 		t.Fatalf("rate 0: %+v, %v", s.Callout.Limit, err)
+	}
+}
+
+// CB_AUTH_CALLOUT_SAME_NETWORKS (ADR-033 point 7, amended 2026-12-19; RT-6.34): none by
+// default, groups read in order, a gateway apart from them allowed.
+func TestTheSameNetworksSetting(t *testing.T) {
+	s, _, err := LoadSettings(env(nil))
+	if err != nil || s.Callout.SameNetworks != nil {
+		t.Fatalf("default: %v, %v", s.Callout.SameNetworks, err)
+	}
+	s, _, err = LoadSettings(env(map[string]string{"CB_AUTH_CALLOUT_GATEWAYS": "10.8.1.0/24",
+		"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.7.0.0/16, 203.0.113.135; 2001:db8::/48"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizes := []int{}
+	for _, g := range s.Callout.SameNetworks {
+		sizes = append(sizes, len(g))
+	}
+	if !reflect.DeepEqual(sizes, []int{2, 1}) {
+		t.Fatalf("groups %v", s.Callout.SameNetworks)
+	}
+	for name, over := range map[string]map[string]string{
+		"by name":      {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.7.0.0/16,lab.example.org"},
+		"too wide":     {"CB_AUTH_CALLOUT_SAME_NETWORKS": "0.0.0.0/0"},
+		"overlap":      {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.7.0.0/16;10.7.1.0/24"},
+		"gateway part": {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.0.0.0/25", "CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.0/24"},
+		"gateway in":   {"CB_AUTH_CALLOUT_SAME_NETWORKS": "10.0.0.0/16", "CB_AUTH_CALLOUT_GATEWAYS": "10.0.0.0/24"},
+	} {
+		if _, _, err := LoadSettings(env(over)); !errors.Is(err, ErrConfig) {
+			t.Errorf("same networks %s: %v", name, err)
+		}
 	}
 }
 

@@ -10,11 +10,30 @@ bundled NATS, the chart's configuration already holds them; with a NATS of your 
 with [`services/auth/nats-server.example.conf`](../../services/auth/nats-server.example.conf).
 Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 
-## Upgrading to 0.130.0: no command at the host
+## Upgrading to 0.130.0: the chart, and no command at the host
 
-From 0.130.0 nothing runs at a host and `~/.config/choirbus` holds nothing the server reads
-([ADR-038](../arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)).
-Nothing changes on the server side; these are the hosts' steps, best done before they update:
+**The servers,** in one `helm upgrade` of the chart 0.130.0:
+
+1. **`CB_AUTH_HOMES_BRIDGES` is the chart's:** remove it from `auth.extraEnv`, or the upgrade
+   fails with `auth.extraEnv: CB_AUTH_HOMES_BRIDGES is set by the chart`. `auth.homes.bridges`
+   sets it, `[mattermost]` by default; set `auth.homes.bridges: []` where homes are to stay on
+   NATS alone.
+2. **The console's Keycloak client,** after the upgrade, not before: the login service of 0.130.0
+   no longer asks the console's token for the realm role `offline_access`, so the client's
+   `roles` scope and, with *Full scope allowed* off, the role's scope mapping may go
+   ([preparing Keycloak](../operator-guide.md#prepare-keycloak)). An older login service still needs
+   them.
+3. **NATS's readiness probe** runs `wget` against `/healthz` on `127.0.0.1:8222` inside the
+   container; for a NATS image without `wget`, set `nats.probes.readiness.tcp: true`.
+4. **"Who is in the Mattermost channel"** on the Homes page needs the login service and the bridge
+   of 0.130.0; until both run it, the page says "not known yet".
+5. **`authd dir`** runs inside the login service's pod from now
+   (`kubectl exec … -c authd -- authd dir …`, [setting up the directory](../operator-guide.md#set-up-the-directory-and-the-first-home));
+   an installed directory needs no step.
+
+**The hosts.** From 0.130.0 nothing runs at a host and `~/.config/choirbus` holds nothing the
+server reads ([ADR-038](../arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)).
+These are the hosts' steps, best done before they update:
 
 1. **The join:** set `CB_JOIN_URL` (the line the console's "Add agent" drawer shows) in each
    project's environment, where the agent cannot write it. `join.json` is no longer read.

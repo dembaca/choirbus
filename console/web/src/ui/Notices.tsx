@@ -52,13 +52,17 @@ function stateChip(n: TheftNotice) {
 }
 
 /** The list with "Seen", on the Asks page under its heading. */
-export function Notices({ notices, onSeen, nowMs = Date.now() }: {
+export function Notices({ notices, onSeen, onSeenAll, nowMs = Date.now() }: {
   notices: readonly TheftNotice[]
   /** The owner's "Seen" (`POST /v1/notices/confirm`); rejects when it was not taken. */
   onSeen: (id: string) => Promise<void>
+  /** "Seen all" (`POST /v1/notices/confirm-all`): every open warning of the owner, never an ask;
+   * rejects when it was not taken. Without it the page shows no such button. */
+  onSeenAll?: () => Promise<void>
   nowMs?: number
 }) {
   const [sending, setSending] = useState<ReadonlySet<string>>(new Set())
+  const [sendingAll, setSendingAll] = useState(false)
   const rows = openNotices(notices, nowMs)
   if (rows.length === 0) return null
   const seen = (id: string) => {
@@ -66,8 +70,20 @@ export function Notices({ notices, onSeen, nowMs = Date.now() }: {
     onSeen(id).catch(() => { /* the app says why; the row stays until the next read */ })
       .finally(() => { setSending((was) => new Set([...was].filter((x) => x !== id))) })
   }
+  const seenAll = () => {
+    setSendingAll(true)
+    onSeenAll?.().catch(() => { /* the app says why; the rows stay until the next read */ })
+      .finally(() => { setSendingAll(false) })
+  }
   return (
     <section className="panel notices" aria-label="Login warnings">
+      {onSeenAll && rows.length > 1 && (
+        <div className="notices__all">
+          <button type="button" className="asks__thread" disabled={sendingAll}
+            title="You have seen all of these warnings: they go in every browser of yours"
+            onClick={seenAll}>Seen all ({rows.length})</button>
+        </div>
+      )}
       <ul className="asks__list">
         {rows.map((n) => (
           <li key={n.id} className="asks__item notices__item">
