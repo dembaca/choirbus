@@ -87,7 +87,7 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1190/#1193 (0.130.0, ADR-038; again for the closed state of an old trust.json): trust.py, ownerkeys, pinning, joinfile, config and natsbus's trust
         # handler lost the host's commands, trust.json and the mark, which this walk reaches; no reader of a
-        # bridge record changed: the tags pass again; #1240 (0.131.0): natsbus's crown claim gained the
+        # bridge record changed: the tags pass again; #1242 (0.131.0): natsbus's crown claim gained the
         # renewal's `since` (`encode_claim`, `decode_claim_since`, `_on_claim`, `_on_renewal`), which this walk reaches
         # and no older reader needs (an older host reads any claim object and ignores the key): the tags pass again
         "ca291425cc4da59aa941d0ba64d27bf9baf42c6386a974d7a74a8c7d04b9c6b1",
