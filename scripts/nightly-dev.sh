@@ -177,7 +177,7 @@ body=$(
   echo
   printf -- '- %s\n' "${failed[@]}"
   echo
-  echo "The 👑 sends each failure to its PR's author (ADR-039 point 5)."
+  echo "The coordinator sends each failure to its PR's author (ADR-039 point 5)."
 )
 reported=true
 report_failure "$body"
