@@ -84,8 +84,8 @@ def test_the_serve_settings_are_the_adr_table_by_the_hosts_names() -> None:
     # the host still reads the two old labels from a console before 0.122.0 (#815); this one
     # serves them no more
     assert tuple(h for h, _c in config.SERVE) == tuple(
-        n for n in host_served.SERVED if n not in host_served.OLD_LABELS)
-    assert not {h for h, _c in config.SERVE} & set(host_served.OLD_LABELS)
+        n for n in host_served.SERVED)
+    assert not {h for h, _c in config.SERVE} & {"CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL"}
     assert all(c.startswith("CB_CONSOLE_SERVE_") for _h, c in config.SERVE)
     assert set(GOOD) == {c for _h, c in config.SERVE}
 
@@ -164,7 +164,7 @@ async def test_all_served_in_the_tables_order_with_the_shape_and_headers(
         data = json.loads(body)
         assert list(data) == ["form", "settings", "pin", "pin_status"]
         assert data["form"] == 1
-        assert list(data["settings"]) == [n for n in host_served.SERVED if n not in host_served.OLD_LABELS]
+        assert list(data["settings"]) == list(host_served.SERVED)
         assert (data["pin"], data["pin_status"]) == (None, "no pin")
         assert len(body) <= config.SERVED_BODY_MAX
         # what a host reads from it, and the fingerprint over it
