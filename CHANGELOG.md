@@ -3,6 +3,10 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.131.0
+
+This entry is not released yet: it grows with the PRs merged into `dev` and is filled before the release.
+
 ## 0.130.0
 
 Needs: CB_JOIN_URL set per project, CB_OWNER_PIN for a fixed key set, CB_SETTINGS_FINGERPRINT where checked.
