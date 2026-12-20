@@ -1,0 +1,119 @@
+name: dev images
+
+# The lab's images of the login service, the bridge and the console, built from `dev`
+# (ADR-039, the owner's answer to its question 2, bus ask n1:ai-agent-bus-dev:27111).
+# A push to `dev` builds all three and pushes them to ghcr.io as `:dev` (moving) and
+# `:dev-<commit>`, with GitHub's build provenance. They are no release: no version tag,
+# no chart, no npm, and no environment to approve; the signed releases come only from
+# publish.yml on a `v*` tag. Nothing is tested first: `dev` runs its whole suite
+# nightly (nightly-dev.yml on main), so an image can be one a later night finds broken.
+# All three are built on every push, so `:dev` of each names the same commit.
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'services/auth/**'
+      - 'services/bridge/**'
+      - 'console/**'
+      # the console's image installs the MCP package from mcp/ and copies the skill
+      - 'mcp/**'
+      - 'skills/choirbus/SKILL.md'
+      # every image's version starts with the one of .claude-plugin/plugin.json
+      - '.claude-plugin/plugin.json'
+      - '.github/workflows/dev-images.yml'
+  # By hand, to build dev's head again; the job refuses any other branch.
+  workflow_dispatch:
+
+permissions: {}
+
+# One build at a time, in order: an older push must not move :dev back after a newer
+# one. A push that waits is replaced by a newer one, so the newest always builds.
+concurrency:
+  group: dev-images
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: ${{ matrix.name }} image from dev
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write        # push to ghcr.io with GITHUB_TOKEN, no PAT
+      id-token: write        # sign the build provenance (Sigstore, OIDC)
+      attestations: write    # store the provenance attestation
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: auth
+            context: services/auth
+            file: services/auth/Dockerfile
+          - name: bridge
+            context: services/bridge
+            file: services/bridge/Dockerfile
+          - name: console
+            context: .
+            file: console/server/Dockerfile
+    env:
+      IMAGE: ghcr.io/dembaca/choirbus-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+
+      # <plugin.json's version>-dev.<short commit> for all three: never a bare release
+      # number, so the console (#182) and the login service never show a dev build as a
+      # release.
+      - name: version
+        id: version
+        run: echo "version=$(jq -r .version .claude-plugin/plugin.json)-dev.${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: true
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            REVISION=${{ github.sha }}
+          # dev-<commit> names a build; :dev moves with each push. The lab deploys by digest.
+          tags: |
+            ${{ env.IMAGE }}:dev
+            ${{ env.IMAGE }}:dev-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: digest in the job summary
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          NAME: ${{ matrix.name }}
+        run: |
+          {
+            echo "### ${NAME} image from dev"
+            echo
+            echo '```'
+            echo "${IMAGE}@${DIGEST}"
+            echo '```'
+            echo
+            echo "Tags: \`dev\` (moving), \`dev-${GITHUB_SHA}\`."
+          } >> "$GITHUB_STEP_SUMMARY"

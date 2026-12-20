@@ -218,8 +218,9 @@ running from a release you checked.
    Then `helm show chart oci://ghcr.io/dembaca/charts/choirbus --version <version>`: its
    annotation `org.opencontainers.image.revision` is the commit `git rev-parse
    v<version>^{commit}` prints where `git verify-tag` accepted the tag. `--owner dembaca`
-   alone is not enough: it also accepts the builds on `main`, which push to the same packages
-   without anyone's approval.
+   alone is not enough: it also accepts the builds on `main` and the lab's builds from `dev`
+   (`:dev`, `.github/workflows/dev-images.yml`), which push to the same packages without
+   anyone's approval.
 2. **Write the values.** The required ones stop the render with a message naming them:
 
    | Value | What it is |
