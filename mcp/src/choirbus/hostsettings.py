@@ -36,6 +36,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
@@ -240,6 +241,16 @@ def _canon(name: str, value: str) -> str:
     return served.canonical_keys(value) if name == served.KEYS else value
 
 
+def _same(name: str, hand: str, console: str) -> bool:
+    """Whether a hand-set value names what the console serves. The NATS URLs compare as sets of
+    entries, the case and a closing `/` aside (#1280); the others as `_canon` reads them."""
+    if name == "CB_NATS_URL":
+        def key(v: str) -> frozenset[str]:
+            return frozenset(e.rstrip("/").lower() for e in re.split(r"[,\s]+", v) if e)
+        return key(hand) == key(console)
+    return _canon(name, hand) == _canon(name, console)
+
+
 def _moved(values: Mapping[str, str], confirmed: Mapping[str, Any]) -> tuple[str, ...] | None:
     """Which of the six differ from the last confirmed set; None without one. Only the text of a
     refusal names them (`_mismatch`): a console that moved one is not an override."""
@@ -264,7 +275,7 @@ def _overrides(values: Mapping[str, str], env: Mapping[str, str]) -> tuple[str, 
             continue
         console = values.get(name, "")
         try:
-            moved = bool(hand and console and _canon(name, hand) != _canon(name, console))
+            moved = bool(hand and console and not _same(name, hand, console))
         except served.Refused:  # a control character in the hand-set keys: its use refuses it, not this look
             continue
         if moved:
@@ -540,8 +551,27 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     return _state
 
 
+# What a failed start says when CB_NATS_URL in the environment differs from the console's (#1280): the
+# session then goes to another NATS, whose login service knows neither the home nor the token's issuer
+NATS_HINT = ("CB_NATS_URL in the environment names another NATS than the console's; if the start fails, that is the "
+             "likely cause: take it out of the environment (the console serves it) and restart")
+
+
+def nats_hint() -> str:
+    """NATS_HINT when this start's environment overrides the console's CB_NATS_URL, else '' (RT-6.48
+    step 13); never beside a refusal of the settings (`reason`), which is the cause then. The failed
+    stages `nats` and `home` and bus_info's `settings` carry it."""
+    differs = _state.differs or ()
+    return NATS_HINT if not _state.reason and any(d.split(" ", 1)[0] == "CB_NATS_URL" for d in differs) else ""
+
+
+def with_nats_hint(step: str) -> str:
+    """A failed start's next step, led by the hint where one holds."""
+    return f"{hint}; then: {step}" if (hint := nats_hint()) else step
+
+
 def info() -> dict[str, Any]:
-    """bus_info's `settings` (RT-6.48 step 12): where the values came from, the console,
+    """bus_info's `settings` (RT-6.48 step 13): where the values came from, the console,
     the computed and given fingerprints, which of the six a value set in the environment overrides (each with where it is set),
     which of the five others changed since the last start, the pin, and the reason."""
     s = _state
@@ -563,7 +593,7 @@ def info() -> dict[str, Any]:
         out |= {"cached_at": s.cached_at, "unanswered": s.unanswered}
     if s.reason:
         out["reason"] = s.reason
-    return out | join
+    return out | join | ({"hint": hint} if (hint := nats_hint()) else {})
 
 
 def console_address(environ: Mapping[str, str] | None = None) -> str:
