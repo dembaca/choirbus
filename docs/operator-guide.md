@@ -801,6 +801,7 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | `ask_mode.signed: false` | host's `bus_info` | the console serves no `recordsUrl`, or not the bridge's current key |
 | people's posts reach agents unnamed (`-`) | agents | the bridge has no admin token (*Prepare Mattermost*, step 4) |
 | a `Withdrawn:` list stops the bridge | bridge `bridge: stopped` | the log names the entry; fix and upgrade at once |
+| the console's top bar flips between "live" and "reconnecting" about every 15 s | browser, proxy log (`/v1/fleet` answered `200` and cut: `UT`, a 15 s timeout) | a proxy times the response out: see *The fleet stream needs a proxy that lets a response run long* |
 
 ## Reference
 
@@ -851,6 +852,26 @@ more: `/register/v1/` to `<release>-bridge` (8095), everything else to `<release
 (8747). Set both `trustedProxies` to the gateway's address (the chart refuses the route
 without them) and `networkPolicy.ingressController.from` to the gateway's pods. The gateway's
 listener must allow routes from the release's namespace (`allowedRoutes`).
+
+**The fleet stream needs a proxy that lets a response run long** (from 0.131.0, #1287): the page
+keeps `GET /v1/fleet`, a Server-Sent Events stream with a beat every 15 s, open for as long as it
+is shown. A proxy or gateway that ends a response after a timeout (Envoy's default for a route is
+15 s; kgateway uses Envoy) cuts it again and again, and the page flickers between "live" and
+"reconnecting". The console sends `X-Accel-Buffering: no` and `Cache-Control: no-store` with it;
+the proxy must also not time the response out:
+
+- **Gateway API (the chart's `console.route`):** the route has a rule of its own for
+  `PathPrefix /v1/fleet` with `timeouts.request: 0s` (`console.route.streamTimeout`, default
+  `0s`; empty leaves the field out for a gateway whose CRDs lack the field: it is standard from Gateway API 1.2, experimental before). A route of
+  your own needs the same rule, and a gateway-wide limit (an idle or stream timeout in the
+  gateway's policy) must not be shorter than a minute.
+- **nginx Ingress** (`console.ingress.annotations`): `nginx.ingress.kubernetes.io/proxy-read-timeout:
+  "3600"` and `nginx.ingress.kubernetes.io/proxy-buffering: "off"`.
+- **OpenShift Route:** the annotation `haproxy.router.openshift.io/timeout: 1h`.
+- **Another proxy:** no response timeout (a read timeout above the 15 s beat is enough), no
+  buffering of `text/event-stream`.
+
+The *Troubleshooting* row "the console's top bar flips between "live" and "reconnecting" about every 15 s" names the symptom.
 
 ### Certificates by cert-manager
 
