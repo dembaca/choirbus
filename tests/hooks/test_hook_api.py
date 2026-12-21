@@ -12,7 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import CHANNEL, ME, PROJECT, presence_of
+from conftest import CHANNEL, IN_PROJECT, ME, presence_of
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
@@ -64,7 +64,7 @@ def test_listener_and_prompt_hook_through_the_server(mm, run):
     assert presence_of(run) == {"STATE": "working", "LABEL": "myproj"}
     mm.unread_dm(1)
     r = run(LISTEN, "--until", str(int(time.time()) + 20), CB_LISTEN_POLL_SEC="1",
-            CB_MM_PROJECT_CHANNEL_ID=PROJECT)
+            **IN_PROJECT)
     assert "1 unread mention(s) or DM(s)" in r.stdout
     assert (run.state_dir / f"listen-{ME}.env").exists()
 
@@ -96,7 +96,6 @@ def test_the_bot_token_never_shows_in_curls_argv(mm, run, tmp_path):
 
 # --- a hook API that misbehaves (RT-6.17 error handling) ------------------------
 
-IN_PROJECT = {"CB_MM_PROJECT_CHANNEL_ID": PROJECT}
 HOOKS = (STOP, PROMPT, COMPACT)
 
 

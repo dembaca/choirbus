@@ -765,7 +765,7 @@ async def _uid(client: ChatPort) -> str:
 
 
 def _project(client: ChatPort) -> bool:
-    return bool(config.env("CB_MM_PROJECT_CHANNEL_ID") or client.project_channel_name)
+    return bool(client.project_channel_name)
 
 
 async def me(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:

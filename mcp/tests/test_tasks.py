@@ -794,7 +794,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1231 merged with dev after #1243: both texts.
 # RT-6.60 (0.131.0): SKILL.md's line on /clear; the hidden tool rebind_session's one-line docstring.
 # #1232 merged with dev after #1231 and #1243: both texts.
-_MODEL_TEXT_SHA256 = "0b74b824944e2a5ffc50600066d829c54d6b1e01feaf89090a79683754d4e4c1"
+# #1130 (0.131.0): runtime-claude-code.md no longer names CB_MM_CHANNEL_ID (read by nothing).
+# #1130 merged with dev after #1232: both texts.
+_MODEL_TEXT_SHA256 = "8345033e562e7966a9f214a5113fdc620bc876b650a7bc7d68e29ad8218e0a27"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

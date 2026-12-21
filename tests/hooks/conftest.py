@@ -65,6 +65,10 @@ VSEG = f" · {release.segment()}" if release.segment() else ""
 TEAM = "t" * 26
 CHANNEL = "c" * 26
 PROJECT = "p" * 26
+# A run in a project channel (the fake's project_channel_name and home): a test switch only this
+# fake reads, in lower case so that no CB_* name is read for it (#1130).
+IN_PROJECT_SWITCH = "cb_test_project"
+IN_PROJECT = {IN_PROJECT_SWITCH: "1"}
 GUEST = "g" * 26
 OWNER = "h" * 26          # the human the registration PAT belongs to
 PAT = "pat-for-tests"
@@ -360,9 +364,29 @@ class MmChat(FakeChat):
     def posts(self, _value: object) -> None:
         pass
 
+    @property
+    def channel_name(self) -> str:  # type: ignore[override]
+        """The lobby's name (CB_AGENT_LOBBY), as the port names it: the server watches the lobby
+        by name, never by CB_MM_CHANNEL_ID (read by nothing since 0.131.0, #1130)."""
+        return "agents"
+
+    @channel_name.setter
+    def channel_name(self, _value: str) -> None:
+        pass
+
+    @property
+    def project_channel_name(self) -> str:  # type: ignore[override]
+        """The project channel the port names, when the run is in one (IN_PROJECT: the test switch
+        cb_test_project, which only this fake reads)."""
+        return "proj-x" if os.environ.get(IN_PROJECT_SWITCH) else ""
+
+    @project_channel_name.setter
+    def project_channel_name(self, _value: str) -> None:
+        pass
+
     async def work_channel_id(self) -> str:
-        """The home: the project channel when the run names one (CB_MM_PROJECT_CHANNEL_ID), else the lobby."""
-        return os.environ.get("CB_MM_PROJECT_CHANNEL_ID") or CHANNEL
+        """The home: the project channel when the run is in one (IN_PROJECT), else the lobby."""
+        return PROJECT if os.environ.get(IN_PROJECT_SWITCH) else CHANNEL
 
     async def close(self) -> None:
         return None
@@ -604,7 +628,6 @@ def run(mm, tmp_path):
             "CB_MM_BOT_TOKEN": "bot-token-for-tests",
             "CB_MM_BOT_USER_ID": ME,
             "CB_MM_TEAM_ID": TEAM,
-            "CB_MM_CHANNEL_ID": CHANNEL,
         }
         base.update({k: v for k, v in env.items() if v is not None})
         for k, v in env.items():

@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from conftest import CHANNEL, GUEST, PROJECT, ROOT
+from conftest import CHANNEL, GUEST, IN_PROJECT, ROOT
 
 STATUS = "cli/choirbus-status.sh"
 STOP = "hooks/stop-inbox-check.sh"
@@ -40,9 +40,9 @@ def test_the_lobby_counts_only_what_wakes_there(mm, run):
     mm.channels.append({"id": CHANNEL, "type": "O", "total_msg_count": 1})
     mm.posts.insert(0, {"id": "o1", "user_id": "z" * 26, "root_id": "", "type": "",
                         "create_at": int(time.time() * 1000) + 2000, "message": "lunch anyone"})
-    assert run(STOP, CB_LISTEN_SEC="0", CB_MM_PROJECT_CHANNEL_ID=PROJECT).passed
+    assert run(STOP, CB_LISTEN_SEC="0", **IN_PROJECT).passed
     mm.posts[0]["message"] = "@channel deploy at 5"
-    r = run(STOP, CB_LISTEN_SEC="0", CB_MM_PROJECT_CHANNEL_ID=PROJECT)
+    r = run(STOP, CB_LISTEN_SEC="0", **IN_PROJECT)
     assert r.blocked and "1 unread message(s)" in r.reason
 
 
@@ -55,7 +55,7 @@ def test_the_shell_posts_in_a_guest_channel_by_name(mm, run):
     that does not exist is refused, exit 1, and nothing is posted or joined."""
     mm.members.append({"channel_id": GUEST, "msg_count": 0, "mention_count": 0, "last_viewed_at": 0})
     mm.channels.append({"id": GUEST, "type": "O", "total_msg_count": 0})
-    env = {"CB_AGENT_HOMES": "proj-x", "CB_MM_PROJECT_CHANNEL_ID": PROJECT}
+    env = {"CB_AGENT_HOMES": "proj-x", **IN_PROJECT}
     r = run(POST, "--channel", "guest-x", "PROGRESS · on it", **env)
     assert r.code == 0, r.stderr
     body = [b for m, p, b in mm.writes if (m, p) == ("POST", "/api/v4/posts")][-1]

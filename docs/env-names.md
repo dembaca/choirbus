@@ -282,8 +282,9 @@ reason for the rule and its tests name each of them:
   a host reads `CB_RELEASE_SIGNERS` or `CB_RELEASE_URL` either (`config.UNREAD`,
   `CB_ENV_UNREAD` in the shell lib, one set, which since 0.125.0 also holds
   `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD`, read by nothing since the bot went in
-  0.118.0, #828), the refusal for `MM_RELEASE_SIGNERS`, `MM_RELEASE_URL`,
-  `MM_TEAM_ID` and `MM_BOT_TOKEN_FD` reads `<OLD> is no longer read since 0.106.0, and nothing
+  0.118.0, #828, and since 0.131.0 `CB_MM_CHANNEL_ID` and `CB_MM_PROJECT_CHANNEL_ID`,
+  #1130), the refusal for `MM_RELEASE_SIGNERS`, `MM_RELEASE_URL`,
+  `MM_TEAM_ID`, `MM_BOT_TOKEN_FD`, `MM_CHANNEL_ID` and `MM_PROJECT_CHANNEL_ID` reads `<OLD> is no longer read since 0.106.0, and nothing
   on a host replaces it: remove it` instead of naming the new name. `MM_BOT_TOKEN_FD` was an
   internal value read quietly until 0.124.0, so its line says since 0.125.0
   (`config.REMOVED_SINCE`, `cb_env_removed_since`).
@@ -437,7 +438,7 @@ each component's pull request renames its own reads.
 | `MM_BUS_UNAVAILABLE` | `CB_BUS_UNAVAILABLE` | no | `sandbox.py` (the guard, RT-6.18 step 15); | internal |
 | `MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name; renamed in 0.118.0 (#815): `CB_MM_CHANNEL` was read with a notice from 0.118.0 to 0.121.x and is refused since 0.122.0 ([Renamed with a grace release](#renamed-with-a-grace-release)), `MM_CHANNEL` stays refused since 0.106.0; a console served it under both labels until 0.121.x |
 | `CB_MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the lobby: read with a notice from 0.118.0 to 0.121.x, refused since 0.122.0; the same setting as the row above |
-| `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | `homes.py`; `cli/choirbus-lib.sh` | |
+| `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | read by nothing since 0.131.0 (#1130); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | the lobby is known by its name and its channel record |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `cli/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
 | `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `compose.py`, `release.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
@@ -460,7 +461,7 @@ each component's pull request renames its own reads.
 | `MM_OWNER_USER_ID` | `CB_MM_OWNER_USER_ID` | yes | `owners.py`, `permission.py` | a Mattermost user id |
 | `MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `config.py`, `port.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh` | the session's homes, a list: the first entry is the home, the others are guest homes; renamed in 0.118.0 (#815): `CB_MM_PROJECT_CHANNEL` was read with a notice from 0.118.0 to 0.121.x and is refused since 0.122.0, `MM_PROJECT_CHANNEL` stays refused since 0.106.0; a console served it under both labels until 0.121.x |
 | `CB_MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the homes: read with a notice from 0.118.0 to 0.121.x, refused since 0.122.0; the same setting as the row above |
-| `MM_PROJECT_CHANNEL_ID` | `CB_MM_PROJECT_CHANNEL_ID` | yes | `homes.py`, `hookapi.py`; `cli/choirbus-lib.sh` | |
+| `MM_PROJECT_CHANNEL_ID` | `CB_MM_PROJECT_CHANNEL_ID` | yes | read by nothing since 0.131.0 (#1130); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | the home is the first `CB_AGENT_HOMES` entry |
 | `MM_PROPS_PREFIX` | `CB_PROPS_PREFIX` | no | `a2a.py`, `compose.py`, `nats_port.py`, `natsbus.py`, `server.py`; `services/bridge/internal/config/config.go`, `services/bridge/internal/message/message.go`, `services/bridge/internal/mirror/mirror.go`, `services/bridge/internal/reader/reader.go` | one setting of the whole bus: the NATS messages carry the same keys |
 | `MM_REMIND_MAX_SEC` | `CB_REMIND_MAX_SEC` | no | `remind.py`, `stall.py` | |
 | `MM_RESPONSIBLE_HUMAN` | `CB_RESPONSIBLE_HUMAN` | no | `attest.py`, `login.py`, `owners.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh` | |

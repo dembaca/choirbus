@@ -52,6 +52,13 @@ place only while every agent of the home with a claim or a membership shows 0.13
 until the last host is updated. No setting changes. One bound remains: a place is kept for 7 days at most,
 so the crown rotates once a week at the latest.
 
+**Two channel ids can leave the launchers** (#1130,
+[RT-6.22 step 7](../arc42/06-runtime-view.md#622-guest-channels)): a host reads neither
+`CB_MM_CHANNEL_ID` (the lobby's Mattermost id) nor `CB_MM_PROJECT_CHANNEL_ID` any more; it knows
+the lobby and its homes by name and the login service's channel record. Set, they do nothing;
+remove them from launchers and `.envrc` files when convenient. Their old names `MM_CHANNEL_ID` and
+`MM_PROJECT_CHANNEL_ID` already refused the start and still do, now with "remove it".
+
 ## Upgrading to 0.130.0: the chart, and no command at the host
 
 **The servers,** in one `helm upgrade` of the chart 0.130.0:
