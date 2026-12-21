@@ -364,6 +364,15 @@ def test_a_broken_session_says_why_and_what_fixes_it(run):
     assert _line(run) == "xkop ○ stale"
 
 
+def test_a_waiting_login_shows_a_key(run):
+    """#1260, RT-6.34 step 10: while an approval waits (this session's or another's on the store)
+    the line says so plainly; a failed login stays `○ login → /choirbus:join`."""
+    _status_file(run, "sess-st", conn="connecting", why="login")
+    assert _line(run) == "xkop ◐ 🔑 login waiting"
+    _status_file(run, "sess-st", conn="connecting", why="handshake")
+    assert _line(run) == "xkop ◐ handshake"
+
+
 def test_connecting_and_a_newer_release(run):
     _status_file(run, "sess-st", conn="connecting", home="~choirbus", release="0.131.0")
     assert _line(run) == "xkop ◐ ~choirbus ⬆0.131.0"

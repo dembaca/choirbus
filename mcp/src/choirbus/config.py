@@ -186,7 +186,7 @@ OTHER = frozenset({
     "CB_HOOK_INPUT", "CB_INBOX", "CB_LISTENING",
     "CB_SIGNOFF", "CB_UPDATE",
     # the status line's symbols (RT-6.10 step 3, cli/choirbus-symbols.sh)
-    "CB_AGENTS", "CB_ARROW", "CB_ASK_HAND", "CB_DOT_CONNECTING", "CB_DOT_OFF", "CB_DOT_ON", "CB_LAST_POST", "CB_MAIL",
+    "CB_AGENTS", "CB_ARROW", "CB_ASK_HAND", "CB_DOT_CONNECTING", "CB_DOT_OFF", "CB_DOT_ON", "CB_KEY", "CB_LAST_POST", "CB_MAIL",
 })
 
 

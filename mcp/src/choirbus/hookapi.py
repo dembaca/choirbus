@@ -1405,11 +1405,13 @@ def login_line() -> str:
     from . import login as login_mod
 
     running = login_mod.current()
-    line = running.pending_line() if running is not None else None
-    if line is None:
+    if running is None:
         return ""
+    line = running.pending_line()
+    if line is None:
+        return _other_text(running.other_waiting())
     link, code, expires_in = line
-    return _line_text(link, code, expires_in)
+    return _line_text(link, code, expires_in, running.browser_opened())
 
 
 def theft_fields(*, start: bool = False) -> dict[str, Any]:
@@ -1424,13 +1426,30 @@ def theft_fields(*, start: bool = False) -> dict[str, Any]:
     return {"theft": "\n".join(t.line() for t in due), "theft_keys": [t.key for t in due]}
 
 
-def _line_text(link: str, code: str, expires_in: int) -> str:
+def _line_text(link: str, code: str, expires_in: int, opened: bool | None = None) -> str:
     """The one wording of the terminal line (#198), for the turn end and for the
-    start hooks that ask `/v1/login`."""
+    start hooks that ask `/v1/login`; it says so when no browser could be opened (#1260: no
+    desktop, or a sandbox such as corral's that refuses it), so the person opens the link."""
     from . import login as login_mod
 
-    return (f"Bus login: open {link}, log in and type the code {code} shown here; "
+    text = (f"Bus login: open {link}, log in and type the code {code} shown here; "
             f"the code is good for {login_mod.span_text(expires_in)}.")
+    return text + NO_BROWSER if opened is False else text
+
+
+# #1260: appended to the line when the server could not open the desktop's browser.
+NO_BROWSER = " No browser could be opened here: open the link yourself."
+# #1260 (RT-6.34 step 10): this session waits for an approval another session on the same store
+# started; never a link or a code, which only that session holds.
+OTHER_LINE = ("Bus login: another agent's session on this machine waits for your login approval; "
+              "confirm it there with the code that session shows (its window, or /choirbus:join "
+              "in it). This agent takes the same login once it is approved, within {span}.")
+
+
+def _other_text(left: int) -> str:
+    from . import login as login_mod
+
+    return OTHER_LINE.format(span=login_mod.span_text(left)) if left > 0 else ""
 
 
 async def turn_end(client: ChatPort, query: Mapping[str, str],
@@ -1617,10 +1636,13 @@ async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[s
     # The theft warning (RT-6.34): `start=1` (a session start) every live one, else the new ones.
     extra = {**({"notes": notes} if notes else {}), **theft_fields(start=query.get("start") == "1")}
     if line is None:
-        return 200, extra
+        # #1260: another session's approval this one waits for: the line only, no link or code
+        other = _other_text(running.other_waiting()) if running is not None else ""
+        return 200, {**({"line": other, "other": True} if other else {}), **extra}
     link, code, expires_in = line
+    opened = running.browser_opened() if running is not None else None
     return 200, {"link": link, "user_code": code, "expires_in": expires_in,
-                 "line": _line_text(link, code, expires_in), **extra}
+                 "line": _line_text(link, code, expires_in, opened), **extra}
 
 
 async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:

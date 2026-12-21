@@ -798,7 +798,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1130 (0.131.0): runtime-claude-code.md no longer names CB_MM_CHANNEL_ID (read by nothing).
 # #1130 merged with dev after #1232: both texts.
 # #454 part 2 merged with dev after #1130: both texts.
-_MODEL_TEXT_SHA256 = "b0030565948f639d74968b2baca617f98a9f5e7898727eb25ba636fa917e73a1"
+# #1260 (0.131.0): hooks.json names the followed approval; the plugins' join lines show a waiting approval first.
+_MODEL_TEXT_SHA256 = "caef2ec2f17521c4cf64d169a5ddbadaaa99a550f5d57ebd44d9f4c3eeb5509d"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

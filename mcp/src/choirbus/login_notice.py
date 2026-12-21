@@ -63,7 +63,13 @@ BROWSER_TIMEOUT_SEC = 10.0
 def open_browser(url: str) -> bool:
     """Open `url` in the desktop's browser: an argument vector, no shell. False
     where there is no desktop browser; never a console one (lynx, w3m), which
-    would take this stdio server's terminal."""
+    would take this stdio server's terminal. Never inside a corral sandbox (#1260, the owner's
+    decision of 2026-12-21): its strict Mach lookup refuses `open` the services it needs, and no
+    service is opened for it; the terminal line says to open the link."""
+    from .keystore import under_corral
+
+    if under_corral():
+        return False
     if sys.platform == "win32":
         try:
             os.startfile(url)  # an https link the caller checked
@@ -88,7 +94,7 @@ def open_browser(url: str) -> bool:
 class _Notifier(Protocol):
     async def start(self) -> None: ...
 
-    async def waiting(self, grant: DeviceGrant) -> None: ...
+    async def waiting(self, grant: DeviceGrant) -> bool | None: ...
 
     async def settled(self, outcome: str) -> None: ...
 
@@ -120,7 +126,9 @@ class Shown:
     async def start(self) -> None:
         return None
 
-    async def waiting(self, grant: DeviceGrant) -> None:
+    async def waiting(self, grant: DeviceGrant) -> bool:
+        """The browser and stderr; whether a browser opened (#1260: the terminal line says
+        so when none did, as under corral, whose sandbox refuses `open` on macOS)."""
         from .login import NotifyError
         link = grant.verification_uri  # the plain link: the person types the code there
         opened = False
@@ -135,6 +143,7 @@ class Shown:
         except (OSError, ValueError):
             if not opened:
                 raise NotifyError("neither a browser nor stderr showed the approval") from None
+        return opened
 
     async def settled(self, outcome: str) -> None:
         return None

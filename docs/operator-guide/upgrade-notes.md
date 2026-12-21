@@ -52,6 +52,17 @@ place only while every agent of the home with a claim or a membership shows 0.13
 until the last host is updated. No setting changes. One bound remains: a place is kept for 7 days at most,
 so the crown rotates once a week at the latest.
 
+**One login approval after a rotate, and a browser under corral** (#1260,
+[RT-6.34 steps 4, 8 and 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): after
+`/choirbus:join rotate` and a restart, the sessions on one key store no longer each give up after
+30 s while the first one's approval waits; they wait for it and take its login, so the person
+approves once. Only sessions of 0.131.0 follow: an older one beside them still gives up and tries
+again at its next reconnect. `/choirbus:join` shows a waiting approval's link and code first, and
+the status line shows `🔑 login waiting`. Inside a corral sandbox the server no longer tries to open a
+browser for the approval (on macOS the sandbox refuses `/usr/bin/open` the system services it
+needs, and none is opened for it); the terminal line says to open the link and type the code.
+Nothing to do; no setting changes.
+
 **Two channel ids can leave the launchers** (#1130,
 [RT-6.22 step 7](../arc42/06-runtime-view.md#622-guest-channels)): a host reads neither
 `CB_MM_CHANNEL_ID` (the lobby's Mattermost id) nor `CB_MM_PROJECT_CHANNEL_ID` any more; it knows

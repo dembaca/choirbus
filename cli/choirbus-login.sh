@@ -150,6 +150,31 @@ join_field() {
 }
 
 state="$(field state)"
+# A waiting approval, before anything else (#1260): where to approve, the link and the code
+# together or neither (the person opens the link and types the code there), how long.
+waiting_lines() {
+  local by link code expires
+  by="$(field by)"
+  case "$by" in
+    link) echo "Approve at: this machine (the device login)" ;;
+    approval) echo "Approve at: the responsible human's direct message" ;;
+    other) echo "Approve at: another agent's session on this machine (its window shows the link and the code)" ;;
+  esac
+  link="$(field link)"
+  # Only an https link and a device-flow code, as the server checked them; anything else is left out.
+  [[ "$link" =~ ^https://[^[:space:]]+$ ]] || link=""
+  code="$(field code)"
+  [[ "$code" =~ ^[A-Za-z0-9]{4,10}(-[A-Za-z0-9]{4,10})?$ ]] || code=""
+  if [[ -n "$link" && -n "$code" ]]; then
+    echo "Link: ${link}"
+    echo "Code: ${code}"
+    echo "To approve: open the link, log in and type the code."
+  fi
+  expires="$(field expires_in)"
+  [[ "$expires" =~ ^[0-9]+$ ]] && echo "Good for: ${expires} s"
+  return 0
+}
+[[ "$state" == waiting ]] && waiting_lines
 # What a rotate did (Login.rotate's line), first: it is what the person asked for.
 rotated="$(field rotated)"
 [[ -n "$rotated" ]] && echo "$rotated"
@@ -213,24 +238,6 @@ reason="$(field reason)"
 # sends `bus`): the login is in order, and its reason is the model's text (RT-6.34 step 10); the lines
 # the other plugins share (tests/vectors/login-lines.json) have no bus line and keep it
 [[ -n "$reason" && ! ( "$state" == token && -n "$bus_on" ) ]] && echo "Reason: ${reason}"
-by="$(field by)"
-case "$by" in
-  link) echo "Approve at: this machine (the device login)" ;;
-  approval) echo "Approve at: the responsible human's direct message" ;;
-esac
-link="$(field link)"
-# Only an https link and a device-flow code, as the server checked them; anything else is left out.
-[[ "$link" =~ ^https://[^[:space:]]+$ ]] || link=""
-code="$(field code)"
-[[ "$code" =~ ^[A-Za-z0-9]{4,10}(-[A-Za-z0-9]{4,10})?$ ]] || code=""
-# The link and the code together, or neither: the person opens the link and types the code there.
-if [[ -n "$link" && -n "$code" ]]; then
-  echo "Link: ${link}"
-  echo "Code: ${code}"
-  echo "To approve: open the link, log in and type the code."
-fi
-expires="$(field expires_in)"
-[[ "$expires" =~ ^[0-9]+$ ]] && echo "Good for: ${expires} s"
 again="$(field again_in)"
 [[ "$again" =~ ^[0-9]+$ ]] && echo "New approval possible in: ${again} s"
 case "$state" in

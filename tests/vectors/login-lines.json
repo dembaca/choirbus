@@ -1,5 +1,5 @@
 {
-  "about": "The join command's lines (RT-6.34 step 10, #772: /choirbus:join, the old /choirbus:login): for each answer of GET /v1/login/state, the lines cli/choirbus-login.sh prints and the OpenCode plugin's and the pi extension's loginLines() return (null: no login state, an error). A case with `status` is answered with that HTTP status; the plugins read a 503's body for the login routes, as the script does. Read by tests/hooks/test_login_command.py, opencode/test/plugin.test.ts and pi/test/extension.test.ts, so the three cannot drift. The join's lines (`join`, hostjoin.info) come first, after the state is known good; `logged_in_as` follows the state.",
+  "about": "The join command's lines (RT-6.34 step 10, #772: /choirbus:join, the old /choirbus:login): for each answer of GET /v1/login/state, the lines cli/choirbus-login.sh prints and the OpenCode plugin's and the pi extension's loginLines() return (null: no login state, an error). A case with `status` is answered with that HTTP status; the plugins read a 503's body for the login routes, as the script does. Read by tests/hooks/test_login_command.py, opencode/test/plugin.test.ts and pi/test/extension.test.ts, so the three cannot drift. A waiting approval's lines (where to approve, the link and the code, how long) come first (#1260), then the join's lines (`join`, hostjoin.info), after the state is known good; `logged_in_as` follows the state.",
   "cases": [
     {
       "name": "a waiting device login: only the named fields, never a token",
@@ -15,13 +15,13 @@
         "device_code": "dev-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
       },
       "lines": [
-        "Login state: waiting",
-        "Reason: waiting for the device login: the link and the code are at this machine",
         "Approve at: this machine (the device login)",
         "Link: https://kc.example/realms/bus/device",
         "Code: BCDF-GHJK",
         "To approve: open the link, log in and type the code.",
-        "Good for: 500 s"
+        "Good for: 500 s",
+        "Login state: waiting",
+        "Reason: waiting for the device login: the link and the code are at this machine"
       ]
     },
     {
@@ -33,10 +33,10 @@
         "expires_in": 600
       },
       "lines": [
-        "Login state: waiting",
-        "Reason: waiting for dembaca's approval",
         "Approve at: the responsible human's direct message",
-        "Good for: 600 s"
+        "Good for: 600 s",
+        "Login state: waiting",
+        "Reason: waiting for dembaca's approval"
       ]
     },
     {
@@ -73,9 +73,9 @@
         "expires_in": 300
       },
       "lines": [
-        "Login state: waiting",
         "Approve at: this machine (the device login)",
-        "Good for: 300 s"
+        "Good for: 300 s",
+        "Login state: waiting"
       ]
     },
     {
@@ -193,15 +193,15 @@
         }
       },
       "lines": [
-        "Join: from CB_JOIN_URL",
-        "Console: https://console.example",
-        "Home: bus",
-        "Login state: waiting",
         "Approve at: this machine (the device login)",
         "Link: https://kc.example/realms/bus/device",
         "Code: BCDF-GHJK",
         "To approve: open the link, log in and type the code.",
-        "Good for: 300 s"
+        "Good for: 300 s",
+        "Join: from CB_JOIN_URL",
+        "Console: https://console.example",
+        "Home: bus",
+        "Login state: waiting"
       ]
     },
     {
@@ -246,6 +246,21 @@
       },
       "lines": [
         "Login state: token"
+      ]
+    },
+    {
+      "name": "an approval another agent's session on this machine started (#1260): where, no link or code",
+      "body": {
+        "state": "waiting",
+        "by": "other",
+        "reason": "waiting for the device login another agent's session on this machine started",
+        "expires_in": 420
+      },
+      "lines": [
+        "Approve at: another agent's session on this machine (its window shows the link and the code)",
+        "Good for: 420 s",
+        "Login state: waiting",
+        "Reason: waiting for the device login another agent's session on this machine started"
       ]
     }
   ]
