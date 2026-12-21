@@ -281,3 +281,20 @@ def test_a_local_sessions_turn_end_keeps_the_line_from_the_model(tmp_path):
     out = json.loads(p.stdout.strip().splitlines()[-1])
     assert "decision" not in out and WAITING["line"] in out["systemMessage"]
     assert ("/v1/login/shown", "{}") in posts
+
+
+def test_the_prompt_hook_shows_the_login_line_to_the_person_only(tmp_path):
+    """ADR-040, RT-6.34 step 3: while the session has no token, the UserPromptSubmit hook shows
+    the server's line as a systemMessage (never additionalContext, which the model reads)."""
+    line = "choirbus: not on the bus · type /choirbus:join"
+    p, gets, posts = _stubbed(tmp_path, "hooks/turn-status.sh", {"line": line})
+    assert p.returncode == 0, p.stderr[:300]
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert out == {"systemMessage": line, "suppressOutput": True}
+    assert "/v1/login/prompt" in gets
+    assert all(path != "/v1/login/shown" for path, _ in posts)  # it reads only
+
+
+def test_the_prompt_hook_is_quiet_with_a_token(tmp_path):
+    p, gets, _ = _stubbed(tmp_path, "hooks/turn-status.sh", {})
+    assert p.returncode == 0 and p.stdout.strip() == "", p.stdout

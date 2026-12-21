@@ -34,6 +34,7 @@ ALLOWED = {
                     "back, no Mattermost carrier (RT-6.36)",
     "login.py": "Keycloak's device flow and token endpoint over HTTP: no chat carrier (RT-6.34)",
     "served.py": "the console's served settings over HTTP, no chat carrier (RT-6.48)",
+    "pendingpost.py": "the console's join pending over HTTP, no chat carrier (RT-6.34 step 3, ADR-040)",
 }
 # Keys that are a carrier wherever they appear.
 CARRIERS = {

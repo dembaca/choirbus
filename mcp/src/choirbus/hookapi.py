@@ -1645,6 +1645,32 @@ async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[s
                  "line": _line_text(link, code, expires_in, opened), **extra}
 
 
+PROMPT_JOIN = "choirbus: not on the bus \u00b7 type /choirbus:join"
+PROMPT_CODE = "choirbus: sign in at {link} with code {code}, or open your console"
+
+
+async def login_prompt(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The line Claude Code shows the person at every prompt while this session has no token
+    (ADR-040, RT-6.34 step 3), as the hook's `systemMessage`, which never reaches the model: with the
+    harness's dialog offered, to type `/choirbus:join`; else the waiting device login's link and
+    code. `{}` with a token, without a login, or with nothing to say. Reads only: it marks nothing
+    shown and starts nothing."""
+    from . import jointool
+    from . import login as login_mod
+
+    running = login_mod.current()
+    if running is None:
+        return 200, {}
+    now = running.state()
+    if now.state == "token":
+        return 200, {}
+    if jointool.offered(stats.client_name() or ""):
+        return 200, {"line": PROMPT_JOIN}
+    if now.state == "waiting" and now.link and now.code:
+        return 200, {"line": PROMPT_CODE.format(link=now.link, code=now.code)}
+    return 200, {}
+
+
 async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """The harness put the line into its terminal: no second one this login (#198)."""
     from . import login as login_mod
@@ -1881,6 +1907,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/instructions"): instructions,
     ("GET", "/v1/login"): login_link,
     ("POST", "/v1/login/shown"): login_shown,
+    ("GET", "/v1/login/prompt"): login_prompt,
     ("POST", "/v1/client/ui"): client_ui,
     ("GET", "/v1/login/state"): login_state,
     ("POST", "/v1/login/again"): login_again,

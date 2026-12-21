@@ -1,0 +1,191 @@
+"""The waiting device login announced to the console (ADR-040, RT-6.51 step 12)."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+
+from choirbus import pendingpost
+from choirbus.pendingpost import Announced, Announcer, body
+
+CONSOLE = "https://console.example"
+URL = CONSOLE + "/join/v1/pending"
+ID = "0123456789abcdef0123456789abcdef"
+
+
+@pytest.fixture(autouse=True)
+def _fresh() -> None:
+    pendingpost._no_route.clear()
+
+
+class Console:
+    def __init__(self, *answers: tuple[int, dict[str, Any], float]) -> None:
+        self.answers = list(answers)
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def __call__(self, url: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any], float]:
+        self.calls.append((url, payload))
+        return self.answers.pop(0) if self.answers else (200, {}, 0.0)
+
+
+class Sleeps:
+    def __init__(self, stop_after: int) -> None:
+        self.waited: list[float] = []
+        self.stop_after = stop_after
+
+    async def __call__(self, sec: float) -> None:
+        self.waited.append(sec)
+        if len(self.waited) > self.stop_after:
+            raise asyncio.CancelledError
+
+
+CREATE = body("Alice", "~Dev", "laptop", "proj", "claude-code")
+
+
+def test_the_body_has_no_link_or_code_and_lowercases_the_owner_and_home() -> None:
+    assert CREATE == {"v": 1, "owner": "alice", "home": "dev", "host": "laptop", "project": "proj",
+                      "harness": "claude-code"}
+    assert body("a", "dev", "h‮evil​", "p", "emacs")["host"] == "hevil"  # type: ignore[index]
+    assert body("a", "dev", "h", "p", "emacs")["harness"] == "other"  # type: ignore[index]
+    assert body("", "dev", "h", "p", "pi") is None and body("a", "", "h", "p", "pi") is None
+    assert body("a b", "dev", "h", "p", "pi") is None
+    assert body(".alice", "dev", "h", "p", "pi") is None and body("a", "_dev", "h", "p", "pi") is None
+
+
+async def test_create_renew_and_end_on_cancel() -> None:
+    console = Console((200, {"id": ID, "renew_sec": 120, "ttl_sec": 600}, 0), (200, {"ttl_sec": 600}, 0))
+    sleeps = Sleeps(stop_after=1)
+    with pytest.raises(asyncio.CancelledError):
+        await Announcer(CONSOLE, dict(CREATE or {}), console, sleeps).run()
+    assert [c[1] for c in console.calls] == [CREATE, {"v": 1, "id": ID}, {"v": 1, "id": ID, "end": True}]
+    assert all(c[0] == URL for c in console.calls) and sleeps.waited == [120, 120]
+
+
+async def test_gone_creates_once_more() -> None:
+    other = "f" * 32
+    console = Console((200, {"id": ID, "renew_sec": 60}, 0), (410, {"error": "gone"}, 0),
+                      (200, {"id": other, "renew_sec": 60}, 0))
+    with pytest.raises(asyncio.CancelledError):
+        await Announcer(CONSOLE, dict(CREATE or {}), console, Sleeps(stop_after=1)).run()
+    assert console.calls[2][1] == CREATE and console.calls[-1][1] == {"v": 1, "id": other, "end": True}
+
+
+async def test_no_route_asks_no_more_in_this_process() -> None:
+    console = Console((404, {}, 0))
+    await Announcer(CONSOLE, dict(CREATE or {}), console, Sleeps(stop_after=5)).run()
+    await Announcer(CONSOLE, dict(CREATE or {}), console, Sleeps(stop_after=5)).run()
+    assert len(console.calls) == 1
+
+
+async def test_a_limit_waits_its_retry_after_once() -> None:
+    console = Console((429, {"error": "limit"}, 30), (429, {"error": "limit"}, 30))
+    sleeps = Sleeps(stop_after=5)
+    await Announcer(CONSOLE, dict(CREATE or {}), console, sleeps).run()
+    assert len(console.calls) == 2 and sleeps.waited == [30]
+
+
+@pytest.mark.parametrize("answer", [(500, {}, 0), (200, {"id": "nope"}, 0), (400, {"error": "bad_request"}, 0)])
+async def test_any_other_answer_ends_it_quietly(answer: tuple[int, dict[str, Any], float]) -> None:
+    console = Console(answer)
+    await Announcer(CONSOLE, dict(CREATE or {}), console, Sleeps(stop_after=5)).run()
+    assert len(console.calls) == 1
+
+
+async def test_an_error_never_reaches_the_login() -> None:
+    async def broken(url: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any], float]:
+        raise OSError("down")
+    await Announcer(CONSOLE, dict(CREATE or {}), broken, Sleeps(stop_after=5)).run()
+
+
+class Inner:
+    def __init__(self) -> None:
+        self.seen: list[str] = []
+
+    async def start(self) -> None:
+        self.seen.append("start")
+
+    async def waiting(self, grant: Any) -> bool:
+        self.seen.append("waiting")
+        return True
+
+    async def settled(self, outcome: str) -> None:
+        self.seen.append(outcome)
+
+    async def refused(self) -> None:
+        self.seen.append("refused")
+
+
+async def test_the_notifier_announces_while_the_approval_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pendingpost, "create_body", lambda env: (CONSOLE, dict(CREATE or {})))
+    console = Console((200, {"id": ID, "renew_sec": 120}, 0))
+    inner = Inner()
+    notifier = Announced(inner, {}, console)
+    assert await notifier.waiting(object()) is True
+    await asyncio.sleep(0.01)
+    await notifier.settled("approved")
+    assert inner.seen == ["waiting", "approved"]
+    assert [c[1] for c in console.calls] == [CREATE, {"v": 1, "id": ID, "end": True}]
+
+
+async def test_without_a_body_nothing_is_posted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pendingpost, "create_body", lambda env: None)
+    console = Console()
+    notifier = Announced(Inner(), {}, console)
+    await notifier.waiting(object())
+    await notifier.settled("expired")
+    assert console.calls == []
+
+
+# --- the line at every prompt (GET /v1/login/prompt, RT-6.34 step 3) ---------------------------
+
+def _login_now(monkeypatch: pytest.MonkeyPatch, state: str, offered: bool, link: str = "", code: str = "") -> None:
+    from choirbus import jointool, login
+
+    class Running:
+        def state(self) -> login.LoginState:
+            return login.LoginState(state, link=link, code=code)
+    monkeypatch.setattr(login, "current", lambda: Running())
+    monkeypatch.setattr(jointool, "offered", lambda client, environ=None: offered)
+
+
+@pytest.mark.parametrize(("state", "offered", "line"), [
+    ("token", True, None),
+    ("waiting", True, "choirbus: not on the bus · type /choirbus:join"),
+    ("cooling", True, "choirbus: not on the bus · type /choirbus:join"),
+    ("waiting", False, "choirbus: sign in at https://kc.example/realms/r/device with code BCDF-GHJK, "
+                       "or open your console"),
+    ("starting", False, None),
+])
+async def test_the_prompt_line(monkeypatch: pytest.MonkeyPatch, state: str, offered: bool,
+                               line: str | None) -> None:
+    from choirbus import hookapi
+    _login_now(monkeypatch, state, offered, "https://kc.example/realms/r/device", "BCDF-GHJK")
+    status, answer = await hookapi.login_prompt(None, {}, {})  # type: ignore[arg-type]
+    assert status == 200 and answer.get("line") == line
+
+
+async def test_no_login_no_prompt_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    from choirbus import hookapi, login
+    monkeypatch.setattr(login, "current", lambda: None)
+    assert await hookapi.login_prompt(None, {}, {}) == (200, {})  # type: ignore[arg-type]
+
+
+def test_the_body_from_the_join_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    from choirbus import hostjoin, natsbus, owners, stats
+    from choirbus.joinfile import JoinURL
+
+    class State:
+        url = JoinURL(url="https://console.example/dev/join?owner=Alice", console="https://console.example",
+                      home="dev", owner="Alice")
+    monkeypatch.setattr(hostjoin, "state", lambda: State())
+    monkeypatch.setattr(natsbus, "project_word", lambda: "proj")
+    monkeypatch.setattr(stats, "harness", lambda name=None: "claude-code")
+    monkeypatch.setattr(owners, "responsible_human", lambda: "bob")
+    console, made = pendingpost.create_body({"CB_AGENT_HOMES": "~Lab, guests"}) or ("", {})
+    assert console == "https://console.example"
+    assert (made["owner"], made["home"], made["project"], made["harness"]) == ("alice", "lab", "proj", "claude-code")
+    State.url = JoinURL(url="https://console.example/join", console="https://console.example")
+    assert pendingpost.create_body({})is None  # no home
+    assert pendingpost.create_body({"CB_AGENT_HOMES": "lab"})[1]["owner"] == "bob"  # type: ignore[index]
