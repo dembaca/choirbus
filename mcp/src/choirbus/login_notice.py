@@ -167,7 +167,8 @@ NOTICE_HOST_KEY = (
     "`/choirbus:join rotate` in a session of the same console on that machine, in the same corral "
     "sandbox (or outside corral, as it ran); then restart that console's agents there "
     "and end the Keycloak session (account page, Sessions): a copy of the token could otherwise "
-    "keep refreshing."
+    "keep refreshing. Rotate every other console's key on that machine as well: the store keeps the "
+    "old shared key for hosts before 0.131.0 and for a console that has no key of its own yet."
 )
 
 

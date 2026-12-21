@@ -16,5 +16,6 @@ Run nothing: no tool, no script, no bus tool that shows the login. Tell the pers
 sentence that `/choirbus:join` got no answer from the bus here (typed as `/join`, it should
 be typed in full), and that they can run
 `choirbus-login.sh` (with `again` for a new approval) in their own shell, from the folder
-`cli/` beside this plugin. A new host key only comes from `/choirbus:join rotate` typed by the person,
+`cli/` beside this plugin. A new host key only comes from `/choirbus:join rotate` typed by the person, for this console only (a
+copied key needs a rotate in every console's session on the machine: the store keeps the old shared key),
 answered by the hook: the script makes none (RT-6.34 step 10). Never ask for, repeat or post a login link or code.

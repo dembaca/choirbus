@@ -8027,7 +8027,11 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    entry instead of a seed, so the next start makes a new key and never takes the shared one over
    again, and the other installations run on. *Consequences:* installations no longer see one
    public key for one device until each was rotated once; a theft alarm or a revoked key in one
-   touches the others only while they still share the taken-over key. The sequence is
+   touches the others only while they still share the taken-over key. A copied key
+   needs a rotate in each console on the machine (the answer and the theft alarm say so): the
+   shared seed stays for older hosts and for a console without its own entry, and once every
+   console has its own, no host of 0.131.0 or later reads it; removing it is the owner's decision.
+   The sequence is
    [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) steps 7 and 10 and
    [RT-6.57](06-runtime-view.md#657-one-host-several-consoles) step 3.
 7. **`/choirbus:join` in the session shows the login.** It shows the console, the login's link
