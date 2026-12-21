@@ -129,14 +129,18 @@ export function HostKeyPick({ pick }: { pick: Picker }) {
   )
 }
 
-/** What a yes signs, beside the buttons: the fields the signed approval holds, as it holds them. */
+/** What a yes signs, beside the buttons: the fields the signed approval holds, as it holds them, under a closed
+ * "Details" (dembaca, 2026-12-21): the line "This counts as your approval of" and the hint above stay in view. */
 export function SignedWhat({ ask }: { ask: Ask }) {
   const fields = signedFields(ask)
   if (fields.length === 0) return null
   return (
-    <dl className="ask__signed" aria-label="What a yes signs">
-      {fields.map(([k, v]) => <div key={k}><dt>{cap(k)}</dt><dd>{v === "" ? "—" : v}</dd></div>)}
-    </dl>
+    <details className="ask__details">
+      <summary>Details</summary>
+      <dl className="ask__signed" aria-label="What a yes signs">
+        {fields.map(([k, v]) => <div key={k}><dt>{cap(k)}</dt><dd>{v === "" ? "—" : v}</dd></div>)}
+      </dl>
+    </details>
   )
 }
 

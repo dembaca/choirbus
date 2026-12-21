@@ -8,6 +8,7 @@ import { DEFAULT_PREFS } from "../prefs"
 import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
 import css from "./Asks.css?raw"
+import { AskSigns } from "./AskSign"
 import { PostRow } from "./Detail"
 import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
 
@@ -530,10 +531,13 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     expect(html).toContain(">Send<")
   })
 
-  it("the steps name the operator the answer goes out as; the outcome region is there from the start", () => {
+  it("the result names the operator the answer goes out as; the confirm step is only the question; the outcome region is there from the start", () => {
     const html = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} who="ann"
       state={answerStep(ANSWER_START, { type: "pick", at: 0 })} onPick={noop} onSend={noop} onCancel={noop} />)
-    expect(html).toContain("It goes out as ann")
+    expect(html).toContain("Send “go”?")
+    // dembaca, 2026-12-21: the sentence was wrong once a signing key is active
+    expect(html).not.toContain("It goes out as")
+    expect(html).not.toContain("counts like your reaction")
     const sent = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} who="ann"
       state={{ ...ANSWER_START, outcome: { kind: "sent" } }} onPick={noop} onSend={noop} onCancel={noop} />)
     expect(sent).toContain("Sent as ann.")
@@ -673,5 +677,18 @@ describe("An unsigned answer in the chat (#1265, RT-6.11 step 11)", () => {
     expect(unsignedMark("+1")).toBe("👍")
     expect(unsignedMark("-1")).toBe("👎")
     expect(unsignedMark("")).toBe("A reply")
+  })
+})
+
+describe("The details under an approval's signing hint (dembaca, 2026-12-21)", () => {
+  it("class, action, object, scope and agent sit under a closed Details; the hint stays in view", () => {
+    const typed = { ...base, typed: { class: "effect" as const, action: "merge", object: "o/r#1", scope: "PR 1", agent: "a" } }
+    const html = renderToStaticMarkup(<AskSigns ask={typed} pick={null} />)
+    expect(html).toContain("A yes here is signed by your session key")
+    expect(html.indexOf("A yes here")).toBeLessThan(html.indexOf("<details"))
+    expect(html).toMatch(/<details class="ask__details"><summary>Details<\/summary><dl class="ask__signed"/)
+    expect(html).not.toMatch(/<details[^>]*\sopen/)     // closed by default
+    for (const v of ["Action", "merge", "o/r#1", "PR 1"]) expect(html).toContain(v)
+    expect(renderToStaticMarkup(<AskSigns ask={base} pick={null} />)).not.toContain("<details")
   })
 })
