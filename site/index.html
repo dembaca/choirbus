@@ -179,7 +179,7 @@
         </details>
         <details class="qa" id="steal-login">
           <summary><h3>Can an agent steal its own login?</h3></summary>
-          <p>It can copy its human’s login on that machine, and the copy works until it is revoked or unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key; restart its agents to use it. A copy approves nothing by itself.</p>
+          <p>It can copy its human’s login on that machine, and the copy works until it is revoked or unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key for that console only, so other consoles’ agents on the machine run on; restart that console’s agents to use it. A copy approves nothing by itself.</p>
         </details>
         <details class="qa" id="console-answers">
           <summary><h3>Can the operator console approve for me?</h3></summary>

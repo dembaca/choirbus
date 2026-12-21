@@ -453,10 +453,11 @@ def test_choose_writes_a_probe_of_its_own_name_only_when_there_is_nothing_to_rea
     s = keystore.choose({}, runner=cli, **MAC)
     assert isinstance(s, keystore.MacKeychain)
     assert cli.calls[1][0][1:] == ["find-generic-password", "-s", keystore.SERVICE, "-a", "nkey_seed"]
+    assert cli.calls[2][0][1:] == ["find-generic-password", "-s", keystore.SERVICE, "-a", "nkey_seeds"]
     assert cli.items == {}  # the probe entry is gone
     probes = {argv[argv.index("-a") + 1] for argv, _, _ in cli.calls if "-a" in argv}
     probes |= {stdin.decode().split()[5] for argv, stdin, _ in cli.calls if argv[-1] == "-i"}
-    probes.discard("nkey_seed")
+    probes -= {"nkey_seed", "nkey_seeds"}
     (probe,) = probes
     assert keystore._NAME_RE.fullmatch(probe) and probe.startswith("probe_") and len(probe) == 22
 
@@ -467,8 +468,8 @@ def test_two_first_starts_never_share_a_probe_name(state, tmp_path, monkeypatch)
     keystore.choose({}, runner=c1, **MAC)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "b"))
     keystore.choose({}, runner=c2, **MAC)
-    n1 = {a[a.index("-a") + 1] for a, _, _ in c1.calls if "-a" in a} - {"nkey_seed"}
-    n2 = {a[a.index("-a") + 1] for a, _, _ in c2.calls if "-a" in a} - {"nkey_seed"}
+    n1 = {a[a.index("-a") + 1] for a, _, _ in c1.calls if "-a" in a} - {"nkey_seed", "nkey_seeds"}
+    n2 = {a[a.index("-a") + 1] for a, _, _ in c2.calls if "-a" in a} - {"nkey_seed", "nkey_seeds"}
     assert n1 and n2 and not n1 & n2
 
 
@@ -659,11 +660,14 @@ def test_a_marker_the_store_refuses_to_write_means_the_file_and_no_probe(state, 
         s.load("refresh_a")
 
 
-def _answering(code, out=b"", err=b"", raises=None, seed=False):
-    """FakeCli, with `security default-keychain` answering as given."""
+def _answering(code, out=b"", err=b"", raises=None, seed=False, seeds=False):
+    """FakeCli, with `security default-keychain` answering as given; `seed`: the shared seed of a
+    release before 0.131.0 is there, `seeds`: the mark a later host writes beside its own (#1266)."""
     cli = FakeCli()
     if seed:
         cli.items[(keystore.SERVICE, keystore.NKEY_SEED)] = _encoded("SUAMKEYSEED").encode()
+    if seeds:
+        cli.items[(keystore.SERVICE, keystore.NKEY_SEEDS)] = _encoded("1").encode()
 
     def runner(argv, stdin, timeout):
         if list(argv)[1:] == ["default-keychain"]:
@@ -702,14 +706,17 @@ def test_an_unclear_default_keychain_answer_records_nothing_and_writes_no_probe(
     recorded from it, so the next start asks again."""
     runner = _answering(**answer)
     assert isinstance(keystore.choose({}, runner=runner, **MAC), keystore.HostFile)
-    assert [c[0][1] for c in runner.cli.calls] == ["default-keychain", "find-generic-password"]
+    assert [c[0][1] for c in runner.cli.calls] == ["default-keychain", "find-generic-password", "find-generic-password"]
     assert not state.joinpath(*MARKER).exists()
     again = _answering(0, b'    "/Users/u/Library/Keychains/login.keychain-db"\n')
     assert isinstance(keystore.choose({}, runner=again, **MAC), keystore.MacKeychain)
 
 
-def test_an_unclear_default_keychain_answer_still_takes_a_keychain_that_holds_the_seed(state):
-    runner = _answering(0, raises="security: timed out", seed=True)
+@pytest.mark.parametrize("held", [dict(seed=True), dict(seeds=True)])
+def test_an_unclear_default_keychain_answer_still_takes_a_keychain_that_holds_the_seed(state, held):
+    """Also a host from 0.131.0 on, which keeps its seed under its installation's own name and the
+    mark `nkey_seeds` beside it (#1266): it never wrote the shared entry."""
+    runner = _answering(0, raises="security: timed out", **held)
     assert isinstance(keystore.choose({}, runner=runner, **MAC), keystore.MacKeychain)
     assert state.joinpath(*MARKER).read_text() == "keychain"
     assert not any(c[0][1:] == ["-i"] for c in runner.cli.calls)
@@ -1011,3 +1018,33 @@ def test_the_keystore_suite_leaves_the_real_login_stores_alone():
     state base's login stores hold the same files as when the module was loaded. A test that
     reached the real home with a store's choice would leave a marker there."""
     assert _snapshot(_REAL_BASE) == _BEFORE
+
+
+def test_a_host_seed_marks_the_keychain_once(tmp_path):
+    """#1266: device_seed writes NKEY_SEEDS beside the installation's own seed, once."""
+    s = keystore.HostFile(tmp_path / "login")
+    n = iter(range(10))
+    seed = keystore.device_seed(s, "nkey_seed_abc", lambda v: v.startswith("S"), lambda: f"S{next(n)}")
+    assert s.load("nkey_seed_abc") == seed and s.load(keystore.NKEY_SEEDS) == "1"
+    keystore.device_seed(s, "nkey_seed_abd", lambda v: v.startswith("S"), lambda: f"S{next(n)}")
+    assert s.load(keystore.NKEY_SEEDS) == "1" and s.load(keystore.NKEY_SEED) is None
+
+
+def test_a_rotate_waits_for_a_start_that_takes_the_shared_seed_over(tmp_path):
+    """#1266: the rotate's mark goes in under the seed entry's lock, after a concurrent start's
+    takeover, never under it: the mark is what stays."""
+    import threading
+    s = keystore.HostFile(tmp_path / "login")
+    s.save(keystore.NKEY_SEED, "SHARED")
+    handle = s.try_lock("nkey_seed_abc")  # a first start, in the middle of its takeover
+
+    def finish() -> None:
+        s.save("nkey_seed_abc", "SHARED")
+        s.unlock(handle)
+    timer = threading.Timer(0.3, finish)
+    timer.start()
+    try:
+        keystore.rotate_device_seed(s, "nkey_seed_abc")
+    finally:
+        timer.join()
+    assert s.load("nkey_seed_abc") == keystore.NKEY_ROTATED

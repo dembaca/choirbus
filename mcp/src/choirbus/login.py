@@ -97,10 +97,11 @@ AGAIN_MAX = 4
 AGAIN_WINDOW_SEC = 3600.0
 AGAIN_CAP_REASON = "too many new approvals this hour; restart the session"
 # What `/choirbus:join rotate` did (Login.rotate, RT-6.34 step 10), for the person's terminal.
-_ROTATED_KEY = ("Host key rotated: the key and any stored login are gone from this session's store (every "
-                "session with the same store: the same corral sandbox, or outside corral)")
-_ROTATED_REST = (" Running agents keep the old key until they restart: restart every agent on this machine, "
-                 "this one too; each starts with a new key, the first asks for a new approval. End the old "
+_ROTATED_KEY = ("Host key rotated for this console only: its key and any stored login are gone from this "
+                "session's store (every session of this console with the same store: the same corral sandbox, "
+                "or outside corral); other consoles' keys on this machine stay")
+_ROTATED_REST = (" Running agents keep the old key until they restart: restart every agent of this console on "
+                 "this machine, this one too; each starts with a new key, the first asks for a new approval. End the old "
                  "Keycloak session too (account page, Sessions): a copy of the token could otherwise keep "
                  "refreshing.")
 # ROTATED when no login was stored, ROTATED_REVOKING when one was: its revocation runs after the
@@ -478,6 +479,20 @@ def payload_of(token: str) -> dict[str, Any]:
     return data
 
 
+def _valid_seed(seed: str) -> bool:
+    """Whether a stored seed is a user nkey seed this host can use."""
+    try:
+        nkeys.from_seed(seed.encode("ascii"))
+    except (nkeys.NkeysError, UnicodeEncodeError, ValueError):
+        log.warning("stored nkey seed is not valid: a new one is made")
+        return False
+    return True
+
+
+def _new_seed() -> str:
+    return bytes(nkeys.encode_seed(os.urandom(32), nkeys.PREFIX_BYTE_USER)).decode("ascii")
+
+
 class Login:
     def __init__(self, settings: Settings, *, store: keystore.KeyStore | None = None,
                  nkey_store: keystore.KeyStore | None = None,
@@ -548,30 +563,26 @@ class Login:
                 f"token={'held' if self._tokens.access else 'none'})")
 
     # --- the user nkey --------------------------------------------------------
+    def _seed_entry(self) -> str:
+        return keystore.nkey_seed_entry(self.settings.issuer, self.settings.client_id)
+
+    def _device_seed(self) -> str:
+        """The seed of `nkey`: this installation's own (keystore.device_seed, RT-6.34 step 4),
+        which takes the shared seed of a release before 0.131.0 over once; a store that cannot be
+        read gives a new seed, kept in memory only."""
+        try:
+            return keystore.device_seed(self._nkey_store, self._seed_entry(), _valid_seed, _new_seed)
+        except (keystore.KeyStoreError, OSError) as exc:
+            log.warning("stored nkey not used: %s", type(exc).__name__ if isinstance(exc, OSError) else exc)
+            return _new_seed()
+
     def nkey(self) -> NKey:
-        """The host's NATS user key: loaded from its store (`CB_LOGIN_NKEY=host`)
-        or new for this process. The seed stays here."""
+        """The host's NATS user key: loaded from this installation's own entry in its store
+        (`CB_LOGIN_NKEY=host`; #1266, ADR-038 point 6 as amended) or new for this process. The
+        seed stays here."""
         with self._nkey_guard:  # one key, whichever thread asks first
             if self._nkey is None:
-                seed: str | None = None
-                try:
-                    seed = self._nkey_store.load(keystore.NKEY_SEED)
-                except (keystore.KeyStoreError, OSError) as exc:
-                    log.warning("stored nkey not used: %s", type(exc).__name__ if isinstance(exc, OSError) else exc)
-                kp = None
-                if seed:
-                    try:
-                        kp = nkeys.from_seed(seed.encode("ascii"))
-                    except (nkeys.NkeysError, UnicodeEncodeError, ValueError):
-                        log.warning("stored nkey seed is not valid: a new one is made")
-                if kp is None:
-                    new_seed = nkeys.encode_seed(os.urandom(32), nkeys.PREFIX_BYTE_USER)
-                    kp = nkeys.from_seed(new_seed)
-                    try:
-                        self._nkey_store.save(keystore.NKEY_SEED, bytes(new_seed).decode("ascii"))
-                    except (keystore.KeyStoreError, OSError) as exc:
-                        log.warning("nkey seed not stored: %s", type(exc).__name__)
-                self._nkey = kp
+                self._nkey = nkeys.from_seed(self._device_seed().encode("ascii"))
         kp = self._nkey
 
         def sign(nonce: bytes) -> bytes:
@@ -1307,10 +1318,11 @@ class Login:
     async def rotate(self) -> str:
         """`/choirbus:join rotate` (RT-6.34 step 10): the host key's seed and the stored refresh
         token leave this session's store, and the earlier store a start would take them over from
-        (`_migrate_old`), under the entry's lock, so the next start of every agent on that store
-        makes a new host key and asks for a new approval. `NKEY_SEED` is one entry for the whole
-        store, so every issuer's login there gets a new key at its next start; other issuers'
-        refresh entries stay. The stored refresh token is read first and revoked at Keycloak, best
+        (`_migrate_old`), under the entry's lock, so the next start of this installation's agents on
+        that store makes a new host key and asks for a new approval. Only this installation's
+        (#1266): its own seed entry keeps the rotate's mark (`keystore.rotate_device_seed`), so no
+        start takes the shared seed of a release before 0.131.0 over again; other issuers' and
+        clients' seeds and refresh entries, and the shared seed, stay. The stored refresh token is read first and revoked at Keycloak, best
         effort, in the background after the answer. This process keeps its key (its NATS name hangs on it, so it changes at the
         restart, not under a live session) and from now on keeps its login in memory only: it
         writes nothing to the store again (`_refresh_kept`); a second rotation keeps the login it
@@ -1346,8 +1358,11 @@ class Login:
         human = self._human().strip()
         await self._io(self.nkey)  # held before its seed goes: this process keeps its key
         try:
-            entry = self._entry(human) if human else keystore.NKEY_SEED
-            async with self._file_lock(entry, ROTATE_LOCK_WAIT_SEC):
+            # The refresh entry's lock; the seed's own is taken by rotate_device_seed (#1266), so
+            # without a person there is none to hold here (a second flock of the same file in this
+            # process would only wait for itself).
+            lock = self._file_lock(self._entry(human), ROTATE_LOCK_WAIT_SEC) if human else contextlib.nullcontext()
+            async with lock:
                 self._rotate_at.append(now)  # counted once a removal is attempted
                 stored, failed = await self._remove_held(human)
         except LoginError as exc:  # the lock held by another process (an approval waiting)
@@ -1376,16 +1391,22 @@ class Login:
             log.warning("rotate: the stored login was not revoked (%s)", type(exc).__name__)
 
     def _remove_login(self, human: str) -> int:
-        """The seed and the person's refresh entry out of the store and the earlier one; how many
-        removals the stores refused. Blocking (a keychain answers through a subprocess)."""
-        names = [keystore.NKEY_SEED, *([self._entry(human)] if human else [])]
-        # The seed from the key's store, the refresh entry from the login's (one store in production).
-        removals: list[tuple[keystore.KeyStore, str]] = [(self._nkey_store, keystore.NKEY_SEED)]
-        removals += [(self._store, name) for name in names[1:]]
+        """This installation's seed marked rotated, the person's refresh entry out of the store and
+        the earlier one; how many removals the stores refused. Blocking (a keychain answers through a subprocess)."""
+        # Only this installation's (#1266): its seed gets the rotate's mark, its refresh entry goes.
+        # The shared seed of a release before 0.131.0 stays, another installation may run on it.
+        failed = 0
+        try:
+            keystore.rotate_device_seed(self._nkey_store, self._seed_entry())
+        except (keystore.KeyStoreError, OSError) as exc:
+            failed += 1
+            log.warning("rotate: the nkey seed not removed: %s",
+                        type(exc).__name__ if isinstance(exc, OSError) else exc)
+        names = [self._entry(human)] if human else []
+        removals: list[tuple[keystore.KeyStore, str]] = [(self._store, name) for name in names]
         if not keystore.under_corral():
             old = keystore.HostFile(session_file.host_state_dir() / "login")
             removals += [(old, name) for name in names]
-        failed = 0
         for store, name in removals:
             try:
                 store.delete(name)

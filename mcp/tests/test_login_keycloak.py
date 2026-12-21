@@ -371,5 +371,5 @@ async def test_both_nkey_stores_with_a_real_login(issuer, tmp_path, nkey):
     public = lg.nkey().public_key
     again = make(issuer, files, "alice", Human("alice", answer=False), nkey=nkey)
     assert (again.nkey().public_key == public) is (nkey == "host")
-    assert (files.load(keystore.NKEY_SEED) is not None) is (nkey == "host")
+    assert (files.load(keystore.nkey_seed_entry(issuer, CLIENT)) is not None) is (nkey == "host")
     assert stored(files, issuer)  # the refresh token persists either way

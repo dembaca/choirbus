@@ -10,7 +10,7 @@ import time
 import httpx
 from collections.abc import Awaitable, Callable
 import pytest
-from test_login import ISSUER, Note, Script, mk, put, stored
+from test_login import ISSUER, SEED, Note, Script, mk, put, stored
 from test_login_command import api  # noqa: F401, F811 — the hook API fixture
 
 from choirbus import keystore, login, login_notice, natsbus, rotate_nonce, session_file
@@ -31,9 +31,10 @@ async def _settled(lg: login.Login) -> None:
         await asyncio.sleep(0)  # the done callbacks that drop them run next
 
 async def test_rotate_removes_the_host_key_and_the_stored_login_and_keeps_the_live_key(tmp_path, monkeypatch):
-    """RT-6.34 step 10: rotate removes the seed and the refresh token from the store and from the
-    earlier store a start would take them over from; the running process keeps its key (its NATS
-    name hangs on it), and the next start makes a new one."""
+    """RT-6.34 step 10: rotate marks this installation's seed rotated (#1266) and removes the
+    refresh token from the store and from the earlier store a start would take it over from; the
+    shared seed of a release before 0.131.0 stays, in either store, and no start takes it back. The
+    running process keeps its key (its NATS name hangs on it), and the next start makes a new one."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.delenv("CORRAL_SANDBOX", raising=False)
     store = keystore.HostFile(tmp_path / "login")
@@ -41,12 +42,16 @@ async def test_rotate_removes_the_host_key_and_the_stored_login_and_keeps_the_li
     live = lg.nkey().public_key
     store.save(lg._entry("alice"), "refresh")
     old = keystore.HostFile(login.session_file.host_state_dir() / "login")
-    old.save(keystore.NKEY_SEED, store.load(keystore.NKEY_SEED) or "")
+    old.save(lg._entry("alice"), "refresh")
+    old.save(keystore.NKEY_SEED, store.load(SEED) or "")  # as a release before 0.131.0 left it
     assert await lg.rotate() == login.ROTATED
-    assert store.load(keystore.NKEY_SEED) is None and store.load(lg._entry("alice")) is None
-    assert old.load(keystore.NKEY_SEED) is None  # not taken over again at the next start
+    assert store.load(SEED) == keystore.NKEY_ROTATED and store.load(lg._entry("alice")) is None
+    assert old.load(lg._entry("alice")) is None
+    assert old.load(keystore.NKEY_SEED)  # the shared seed stays for an older host
     assert lg.nkey().public_key == live
-    assert _host(store).nkey().public_key != live
+    nxt = _host(store)
+    nxt._migrate_old("alice")  # the next start moves the earlier store's entries over
+    assert store.load(keystore.NKEY_SEED) and nxt.nkey().public_key != live  # never taken over again
 
 
 async def test_rotate_revokes_the_stored_token_and_the_login_lives_on_in_memory_only(tmp_path, monkeypatch):
@@ -64,7 +69,7 @@ async def test_rotate_revokes_the_stored_token_and_the_login_lives_on_in_memory_
     clock[0] += natsbus.RENEW_SEC
     assert await lg.access_token() != first
     assert script.refreshed == ["refresh-secret-1"] and script.device_requests == 1
-    assert stored(store) is None and store.load(keystore.NKEY_SEED) is None
+    assert stored(store) is None and store.load(SEED) == keystore.NKEY_ROTATED
     clock[0] += natsbus.RENEW_SEC
     await lg.access_token()  # the token refreshed in memory is the one refreshed next
     assert script.refreshed == ["refresh-secret-1", "refresh-secret-2"] and stored(store) is None
@@ -100,7 +105,7 @@ async def test_a_failing_revoke_still_rotates(tmp_path, monkeypatch):
     put(store, "refresh-old")
     assert await lg.rotate() == login.ROTATED_REVOKING
     await _settled(lg)  # logged, never raised
-    assert stored(store) is None and store.load(keystore.NKEY_SEED) is None
+    assert stored(store) is None and store.load(SEED) == keystore.NKEY_ROTATED
 
 
 async def test_rotate_is_bounded_per_hour(tmp_path, monkeypatch):
@@ -231,7 +236,9 @@ def test_the_texts_name_the_store_and_the_keycloak_session():
     """RT-6.34 step 10: the rotation acts on this session's store; a copy of the token is ended
     by ending the Keycloak session."""
     for text in (login.ROTATED, login.ROTATED_REVOKING, login_notice.NOTICE_HOST_KEY):
-        assert "the same corral sandbox, or outside corral" in text and "account page, Sessions" in text
+        assert "same corral sandbox" in text and "outside corral" in text and "account page, Sessions" in text
+        assert "console" in text  # only this console's key (#1266)
+    assert "choirbus-login.sh rotate" not in login_notice.NOTICE_HOST_KEY  # it needs the one-time code
     # the revocation is named only where a login was stored
     assert "revoked at Keycloak" in login.ROTATED_REVOKING and "none is revoked" in login.ROTATED
 
@@ -309,7 +316,7 @@ async def test_rotate_with_the_lock_held_elsewhere_is_busy_removes_nothing_and_i
     assert other is not None
     for _ in range(login.ROTATE_MAX + 1):
         assert await lg.rotate() == login.ROTATE_BUSY
-    assert stored(store) == "refresh-old" and store.load(keystore.NKEY_SEED) is not None
+    assert stored(store) == "refresh-old" and store.load(SEED) not in (None, keystore.NKEY_ROTATED)
     assert lg._kept is None  # the login still lives in the store
     store.unlock(other)
     assert await lg.rotate() == login.ROTATED_REVOKING
@@ -358,7 +365,7 @@ async def test_rotate_removes_the_refresh_entry_from_the_login_store_and_the_see
     lg._revoke = lambda token: asyncio.sleep(0)  # type: ignore[method-assign]
     assert await lg.rotate() == login.ROTATED_REVOKING
     await _settled(lg)
-    assert stored(tokens) is None and keys.load(keystore.NKEY_SEED) is None
+    assert stored(tokens) is None and keys.load(SEED) == keystore.NKEY_ROTATED
 
 
 def _stalled_revoke(script: Script, gate: asyncio.Event) -> Callable[[httpx.Request], Awaitable[httpx.Response]]:
