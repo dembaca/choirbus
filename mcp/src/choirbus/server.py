@@ -294,7 +294,8 @@ UI_WAIT_SEC = 20.0
 # #1275: what the login stage says while a ?owner= join's login waits for the client's name
 NAME_WAIT_WHY = ("the client has not named itself yet (the MCP handshake), so the NATS login waits: "
                  "with the owner from the join URL alone it starts once the client is known (RT-6.51 step 5)")
-NAME_WAIT_STEP = "reconnect the server: /mcp, choose choirbus, reconnect; the login starts when the client names itself"
+NAME_WAIT_STEP = ("reconnect the server: /mcp, choose choirbus, reconnect; or set CB_RESPONSIBLE_HUMAN=<owner> beside "
+                  "CB_JOIN_URL, then the login does not wait for the name; it starts when the client names itself")
 NAME_POLL_SEC = 0.5  # after SETTLE_SEC: how often the waiting login looks for the name
 
 
@@ -303,8 +304,12 @@ async def _login_after_name(timeout: float | None = None) -> None:
     (#1275). Until then no login runs (the gate needs the name: fail closed); after `timeout`
     (SETTLE_SEC) the start stage `login` says why, for bus_info, the status line and /choirbus:join."""
     wait = SETTLE_SEC if timeout is None else timeout
-    if await _wait_for_name(wait):
-        startstage.clear("login")  # the wait is over; login.start reports its own refusals
+    reported = await _wait_for_name(wait)
+    # The wait is no refused start (review of #1276): its row goes once the name is here, also one an
+    # earlier server left (a /mcp reconnect ends it without a clear), so its count never stops this
+    # login; login.start reports its own refusals.
+    if reported or startstage.refusals("login", NAME_WAIT_WHY):
+        startstage.clear("login")
     # #788: OpenCode and pi show the login only with a UI, which their plugin reports over the
     # hook API; the decision waits for it a while, then fails closed
     name = stats.client_name()

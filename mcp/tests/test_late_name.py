@@ -76,3 +76,25 @@ def test_with_no_login_running_the_reason_is_the_login_stage(monkeypatch):
     monkeypatch.setattr(startstage, "current", lambda: [
         {"stage": "login", "why": "the login is off: x", "step": "fix y", "at": 0, "count": 1}])
     assert server._login_wait_reason() == "the login is off: x; next: fix y"
+
+
+def test_three_servers_that_ended_waiting_never_stop_the_fourths_login(tmp_path, monkeypatch):
+    """Review of #1276: each /mcp reconnect ends a waiting server without clearing its stage; three
+    such in 5 minutes counted as three refused starts and stopped the login of a fourth server
+    whose client named itself at once. The wait is no refusal: the fourth one's login starts."""
+    import asyncio
+
+    from choirbus import startstage
+    boot({"CB_JOIN_URL": URL}, tmp_path)
+    for _ in range(3):  # three servers, each a process of its own that ended waiting
+        monkeypatch.setattr(startstage, "_entries", {})
+        startstage.report("login", server.NAME_WAIT_WHY, server.NAME_WAIT_STEP)
+    monkeypatch.setattr(startstage, "_entries", {})  # the fourth server's own process
+    assert startstage.stopped("login")  # what login.start would have refused on
+    seen: list[str] = []
+    monkeypatch.setattr(login, "start", lambda get_client: seen.append(startstage.stopped("login")) or None)
+    monkeypatch.setattr(server, "_client_named", True)  # named at once
+    monkeypatch.setattr(stats, "_client_name", "claude-code")
+    server._join_client("claude-code")
+    asyncio.run(server._login_after_name(timeout=0.1))
+    assert seen == [""]  # login.start ran and found no stop
