@@ -5137,6 +5137,13 @@ class NatsPort:
         known = sorted((info[n][1], info[n][0], n) for n in names if n in info)
         return known[0][2] if known else ""
 
+    def _renewal_since(self, bus: Any, home: str, mine: tuple[int, float] | None) -> float:
+        """The `since` a renewal names: its claim's place, or 0.0 (a plain claim) with no claim of
+        its own or where _renews_everywhere says a renewal would not keep its place on every host."""
+        if mine is None:
+            return 0.0
+        return mine[1] if self._renews_everywhere(bus, home, mine[1]) else 0.0
+
     @staticmethod
     def _renews_everywhere(bus: Any, home: str, place: float) -> bool:
         """Whether a renewal that keeps its place may go out (RT-6.38 step 1): the claim is no
@@ -5159,7 +5166,7 @@ class NatsPort:
         come back, so the view that follows has it."""
         bus = self._require()
         mine = bus.claim_info(home).get(bus.name)
-        since = mine[1] if renew and mine is not None and self._renews_everywhere(bus, home, mine[1]) else 0.0
+        since = self._renewal_since(bus, home, mine) if renew else 0.0
         before = (mine, bus.claim_seen(home).get(bus.name))
         await bus.claim(home, take, to, since)
         for _ in range(int(CLAIM_ECHO_SEC / 0.05)):
