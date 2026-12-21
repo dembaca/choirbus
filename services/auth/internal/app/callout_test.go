@@ -120,7 +120,7 @@ func TestRealmSettings(t *testing.T) {
 // value refusing the start with its variable's name.
 func TestHomesSettings(t *testing.T) {
 	s, _, err := LoadSettings(env(nil))
-	if err != nil || s.HomesPerPerson != 3 || s.HomesRetiredTerm != 720*time.Hour || s.HomesBridges != nil {
+	if err != nil || s.HomesPerPerson != 3 || s.HomesRetiredTerm != 48*time.Hour || s.HomesBridges != nil {
 		t.Fatalf("default: %+v, %v", s, err)
 	}
 	s, _, err = LoadSettings(env(map[string]string{"CB_AUTH_HOMES_PER_PERSON": "0", "CB_AUTH_HOMES_RETIRED_TERM": "1h30m",

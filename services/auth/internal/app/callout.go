@@ -90,7 +90,7 @@ type Settings struct {
 	// refuse a token without it.
 	MemberGroup string
 	// A person's own homes (ADR-023): CB_AUTH_HOMES_PER_PERSON (default 3, 0:
-	// off), CB_AUTH_HOMES_RETIRED_TERM (default 720h) and CB_AUTH_HOMES_BRIDGES.
+	// off), CB_AUTH_HOMES_RETIRED_TERM (default 48h since 0.131.0, #1264; 720h before) and CB_AUTH_HOMES_BRIDGES.
 	HomesPerPerson   int
 	HomesRetiredTerm time.Duration
 	HomesBridges     []string
@@ -383,7 +383,7 @@ func newRealm(s Settings) (*realm.Client, error) {
 // homesSettings reads the settings of a person's own homes (ADR-023); a bad
 // value refuses the start and names its variable.
 func homesSettings(get func(string) string, s *Settings) error {
-	s.HomesPerPerson, s.HomesRetiredTerm = 3, 720*time.Hour
+	s.HomesPerPerson, s.HomesRetiredTerm = 3, 48*time.Hour
 	if v := get("CB_AUTH_HOMES_PER_PERSON"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
@@ -394,7 +394,7 @@ func homesSettings(get func(string) string, s *Settings) error {
 	if v := get("CB_AUTH_HOMES_RETIRED_TERM"); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d < 0 {
-			return fmt.Errorf("%w: CB_AUTH_HOMES_RETIRED_TERM: a duration from 0, such as 720h, got %q", ErrConfig, v)
+			return fmt.Errorf("%w: CB_AUTH_HOMES_RETIRED_TERM: a duration from 0, such as 48h, got %q", ErrConfig, v)
 		}
 		s.HomesRetiredTerm = d
 	}

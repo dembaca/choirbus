@@ -63,6 +63,13 @@ browser for the approval (on macOS the sandbox refuses `/usr/bin/open` the syste
 needs, and none is opened for it); the terminal line says to open the link and type the code.
 Nothing to do; no setting changes.
 
+**A retired home counts against the limit for 48 hours, not 30 days** (#1264,
+[RT-6.50 steps 3 and 4](../arc42/06-runtime-view.md#650-a-persons-own-homes)): the default of
+`CB_AUTH_HOMES_RETIRED_TERM` drops from `720h` to `48h`, so a person who retires a home can make
+a new one two days later, and the retired home leaves their list then. An installation that sets
+the variable keeps its value; set `720h` in `auth.extraEnv` to keep the old rule. The console's
+Manage page now folds retired homes under "Retired" and says until when each counts.
+
 **Two channel ids can leave the launchers** (#1130,
 [RT-6.22 step 7](../arc42/06-runtime-view.md#622-guest-channels)): a host reads neither
 `CB_MM_CHANNEL_ID` (the lobby's Mattermost id) nor `CB_MM_PROJECT_CHANNEL_ID` any more; it knows
