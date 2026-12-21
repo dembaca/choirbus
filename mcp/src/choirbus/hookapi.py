@@ -1700,10 +1700,14 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     `state` "none" without a login. Never a token."""
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
+    from . import jointool, stats
+
     back = await server.rejoin()  # RT-6.59 step 4: after /choirbus:leave this brings the session back
     start = startstage.current()
+    # ADR-040: the hook hands `/choirbus:join` to the tool `join` and its dialog
+    dialog = jointool.offered(stats.client_name() or "")
     return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {}),
-                 "bus": await _bus_line(server, joining=back)}
+                 **({"dialog": True} if dialog else {}), "bus": await _bus_line(server, joining=back)}
 
 
 async def _bus_line(server: Any, *, joining: bool = False) -> dict[str, Any]:

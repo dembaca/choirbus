@@ -801,7 +801,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #454 part 2 merged with dev after #1130: both texts.
 # #1260 (0.131.0): hooks.json names the followed approval; the plugins' join lines show a waiting approval first.
 # #1265 (0.131.0): UNSIGNED_HINT, the instructions and SKILL.md: not again where the bridge's link already stands (RT-6.11 step 11).
-_MODEL_TEXT_SHA256 = "89c252aa3496f7891cf2605567bf58e0648279db27b8d65eddfa42328e4a0881"
+# ADR-040 (0.131.0): the tool `join`'s docstring and commands/join.md (call it when the hook offers the dialog).
+_MODEL_TEXT_SHA256 = "0c5375e3308718892969ca1fc1843b587e884f796fde3a6f76338d9374fa324f"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

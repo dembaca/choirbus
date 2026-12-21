@@ -572,3 +572,48 @@ def test_the_join_starts_with_whether_the_session_is_on_the_bus_and_drops_the_re
     assert lines[:3] == ["Approve at: this machine (the device login)",
                          "Link: https://kc.example/realms/bus/device", "Code: BCDF-GHJK"]
     assert lines[5].startswith("✗ Not on the bus"), lines
+
+
+# --- ADR-040: the sign-in dialog offered (RT-6.34 step 3) ------------------------------------
+
+HOOK = ROOT / "hooks" / "join-command.sh"
+
+
+def test_the_script_says_a_dialog_opens_and_exits_10_when_the_server_offers_it(tmp_path):
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, {**WAITING, "dialog": True})})
+    assert p.returncode == 10
+    assert p.stdout.splitlines()[-1].startswith("Sign-in: a dialog opens for it now")
+    assert "Code: BCDF-GHJK" in p.stdout  # the device login stays the other way, for the person
+
+
+def test_again_never_offers_the_dialog(tmp_path):
+    p, _ = _with(tmp_path, {("POST", "/v1/login/again"): (200, {**WAITING, "dialog": True})}, "again")
+    assert p.returncode == 0 and "Sign-in:" not in p.stdout
+
+
+def _hook(tmp_path: Path, answer: dict) -> dict:
+    seen: list[tuple[str, str]] = []
+    srv = _serve({("GET", "/v1/login/state"): (200, answer)}, seen)
+    try:
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+               "CB_BUS_ENDPOINT": f"http://127.0.0.1:{srv.server_port}", "CB_BUS_KEY": "k" * 32}
+        p = subprocess.run(["bash", str(HOOK), "/choirbus:join"], env=env, capture_output=True, text=True,
+                           timeout=30)
+    finally:
+        srv.shutdown()
+    return json.loads(p.stdout)
+
+
+def test_the_join_hook_hands_the_command_to_the_tool_and_the_code_to_the_person_alone(tmp_path):
+    out = _hook(tmp_path, {**WAITING, "dialog": True})
+    assert "decision" not in out  # the prompt goes on to the model
+    context = out["hookSpecificOutput"]["additionalContext"]
+    assert "call the tool `join`" in context
+    assert "BCDF-GHJK" not in context and "https://" not in context
+    assert "BCDF-GHJK" in out["systemMessage"]  # the person's alone (ADR-040 point 3.1)
+
+
+def test_without_the_dialog_the_join_hook_answers_as_before(tmp_path):
+    out = _hook(tmp_path, WAITING)
+    assert out["decision"] == "block" and "BCDF-GHJK" in out["reason"]
+    assert "additionalContext" not in out["hookSpecificOutput"]

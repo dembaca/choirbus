@@ -48,8 +48,18 @@ if [[ "$arg" == rotate ]]; then
 else
   # shellcheck disable=SC2086 # arg is "" or "again", one word
   lines="$(bash "$here/../cli/choirbus-login.sh" $arg 2>&1)"
+  dialog=$?
 fi
 [[ -n "$lines" ]] || lines="The bus gave no answer."
+# ADR-040: the server offers the sign-in dialog (Claude Code on this machine, a login without a
+# token). The prompt goes on to the model with one instruction, to call the tool `join`, which
+# opens the harness's dialog; the lines, the device login's link and code among them, go to the
+# person alone as the hook's systemMessage, which Claude Code never adds to the model's context.
+if [[ "${dialog:-0}" == 10 ]]; then
+  jq -nc --arg m "Choirbus join:"$'\n'"$lines" '{systemMessage: $m, hookSpecificOutput:
+    {hookEventName: "UserPromptSubmit", additionalContext: "The person typed /choirbus:join and the bus offers its sign-in dialog: call the tool `join` once, with no arguments, and tell the person its outcome in one sentence. Never ask for, repeat or post a link or a code."}}'
+  exit 0
+fi
 # Claude Code frames a block as "operation blocked by hook": the first line says it is an answer, not an error,
 # and `suppressOriginalPrompt` leaves the typed command out of the frame.
 jq -nc --arg r "Choirbus join: the answer below is not an error, only shown to you, never to the agent."$'\n'"$lines" \

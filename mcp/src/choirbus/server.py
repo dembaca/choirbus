@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver import Context, Image, MCPServer
+from mcp_types import InputRequiredResult
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase
 from pydantic import ValidationError
@@ -43,7 +44,7 @@ from .model import Answer, Mark, Post, Refused
 from .nats_port import NatsPortError
 from .natsbus import NatsBusError
 from .port import ChatPort
-from . import sandbox, secret_scan
+from . import jointool, sandbox, secret_scan
 from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, WebSocketInbox, channel_type
 
@@ -1871,6 +1872,15 @@ def _nats_proxy_line() -> dict[str, list[str]]:
     through, host and port only; nothing without one."""
     proxy = compose.nats_proxy_info()
     return {"nats_proxy": proxy} if proxy else {}
+
+
+@tool()
+async def join(ctx: Context) -> str | InputRequiredResult:
+    """Only when your human typed /choirbus:join: opens their sign-in dialog. The answer is the
+    outcome only; never call it on your own (RT-6.34 step 3, ADR-040)."""
+    session = ctx.session
+    return await jointool.run(ctx.protocol_version, getattr(session, "client_capabilities", None),
+                              ctx.input_responses, ctx.request_state)
 
 
 @tool()

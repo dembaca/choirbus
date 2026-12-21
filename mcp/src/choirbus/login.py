@@ -549,6 +549,11 @@ class Login:
         # reference to a task), each dropped when done and cancelled with the login (`cancel`).
         self._rotate_tasks: set[asyncio.Task[Any]] = set()
         self._endpoints: dict[str, str] | None = None
+        # ADR-040: a token response of the sign-in through the harness's dialog (`take_code`),
+        # waiting for the token request that takes it in (an approval's poll, or `_from_store`),
+        # and the event that wakes a poll for it.
+        self._handoff: tuple[dict[str, Any], tuple[float, float]] | None = None
+        self._woken = asyncio.Event()
         self._lock = asyncio.Lock()
         self._cooldown_until = 0.0
         self._cooldown_why = ""
@@ -641,6 +646,8 @@ class Login:
             # store is empty now, and an approval would bind a new login to the old key.
             if self._kept is not None:
                 return await self._refresh_kept(human)
+            if self._handoff is not None:  # ADR-040: the person signed in through the dialog
+                return await self._take_handoff(human)
             # The mark on the host, whoever left it: a cooldown another process set
             # while this one was running counts too, so it is read before every
             # decision to start an approval, not once per object (measured in the
@@ -846,10 +853,14 @@ class Login:
             if not isinstance(doc, dict) or str(doc.get("issuer", "")).rstrip("/") != self.settings.issuer:
                 raise LoginError("Keycloak's discovery document names another issuer")
             found: dict[str, str] = {}
-            for key in ("device_authorization_endpoint", "token_endpoint", "revocation_endpoint"):
+            for key in ("device_authorization_endpoint", "token_endpoint", "revocation_endpoint",
+                        "authorization_endpoint"):
                 value = doc.get(key)
-                if value is None and key == "revocation_endpoint":
-                    continue  # optional: without it a wrong person's token is only dropped here
+                if value is None and key in ("revocation_endpoint", "authorization_endpoint"):
+                    # optional: without a revocation endpoint a wrong person's token is only
+                    # dropped here; without an authorization endpoint there is no sign-in through
+                    # the dialog (ADR-040), the device login stays
+                    continue
                 if not isinstance(value, str):
                     raise LoginError(f"Keycloak's discovery document has no {key}")
                 found[key] = self._same_site(check_url(value, key), key)
@@ -1121,7 +1132,10 @@ class Login:
                     human: str) -> str:
         delay = interval
         while True:
-            await self._sleep(delay)
+            await self._nap(delay)
+            if self._handoff is not None:  # ADR-040: the dialog's sign-in ends this approval
+                await self._take_handoff(human)
+                return "approved"
             if self._now() > deadline:
                 raise ApprovalExpired("the device code expired")
             try:
@@ -1168,6 +1182,63 @@ class Login:
         if body.get("error") == "invalid_grant":
             raise _InvalidGrant
         raise LoginError(f"the refresh failed ({_error_of(body, resp)})")
+
+    # --- the sign-in through the harness's dialog (ADR-040, RT-6.34 step 3) ---------------------
+    async def authorization_endpoint(self) -> str:
+        """The issuer's authorization endpoint, checked as every endpoint is; '' when the issuer
+        names none (no sign-in through the dialog then). LoginError when the issuer is not read."""
+        return (await self._discover()).get("authorization_endpoint", "")
+
+    async def take_code(self, code: str, redirect: str, verifier: str) -> str:
+        """The code of the dialog's sign-in, exchanged with its PKCE verifier; the token response
+        goes through the same checks and store as a device approval's (`_accept`: the person, the
+        issuer, the client, the realm role), taken in by the approval that waits in this process
+        (its poll is woken), else by a token request of its own, which no cooldown holds back:
+        the person signed in themselves. The username on success; LoginError (WrongHuman,
+        NoRole, ...) when the token is refused, or when this process keeps its login in memory
+        after a rotate (a new login would bind to the old key)."""
+        token_url = (await self._discover())["token_endpoint"]
+        sent = (self._now(), self._wall())
+        resp = await self._post(token_url, {"grant_type": "authorization_code", "code": code,
+                                            "redirect_uri": redirect, "code_verifier": verifier,
+                                            "client_id": self.settings.client_id})
+        body = _json(resp)
+        if resp.status_code != 200:
+            raise LoginError(f"the sign-in's code was refused ({_error_of(body, resp)})")
+        self._handoff = (body, sent)
+        self._woken.set()
+        try:
+            await self.access_token()
+        finally:
+            left, self._handoff = self._handoff, None
+            if left is not None:  # not taken in (a fresh token was held, or a rotate): never kept
+                refresh = left[0].get("refresh_token")
+                if isinstance(refresh, str) and refresh:
+                    await self._revoke(refresh)
+        if left is not None:
+            raise LoginError(ROTATED_RESTART if self._kept is not None else "already signed in")
+        return self._user
+
+    async def _take_handoff(self, human: str) -> str:
+        """The dialog's token response, taken in under the token request's locks."""
+        assert self._handoff is not None
+        (body, sent), self._handoff = self._handoff, None
+        await self._accept(body, human, sent)
+        await self._io(self._clear_cooldown, human)
+        return self._tokens.access
+
+    async def _nap(self, delay: float) -> None:
+        """The poll's wait, cut short by the dialog's sign-in (`take_code`)."""
+        if self._handoff is not None:
+            return
+        self._woken.clear()
+        nap = asyncio.ensure_future(self._sleep(delay))
+        woken = asyncio.ensure_future(self._woken.wait())
+        try:
+            await asyncio.wait({nap, woken}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for t in (nap, woken):
+                t.cancel()
 
     async def _accept(self, body: dict[str, Any], human: str, sent: tuple[float, float]) -> None:
         """A token response: the token's issuer, client and person are checked
