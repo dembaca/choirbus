@@ -540,6 +540,24 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     return _state
 
 
+# What a failed start says when CB_NATS_URL in the environment differs from the console's (#1280): the
+# session then goes to another NATS, whose login service knows neither the home nor the token's issuer
+NATS_HINT = ("CB_NATS_URL in the environment names another NATS than the console's, the likely cause: "
+             "take it out of the environment (the console serves it) and restart")
+
+
+def nats_hint() -> str:
+    """NATS_HINT when this start's environment overrides the console's CB_NATS_URL, else ''
+    (RT-6.48 step 13); the failed stages `nats` and `home` and bus_info's `settings` carry it."""
+    differs = _state.differs or ()
+    return NATS_HINT if any(d.split(" ", 1)[0] == "CB_NATS_URL" for d in differs) else ""
+
+
+def with_nats_hint(step: str) -> str:
+    """A failed start's next step, led by the hint where one holds."""
+    return f"{hint}; then: {step}" if (hint := nats_hint()) else step
+
+
 def info() -> dict[str, Any]:
     """bus_info's `settings` (RT-6.48 step 12): where the values came from, the console,
     the computed and given fingerprints, which of the six a value set in the environment overrides (each with where it is set),
@@ -563,6 +581,8 @@ def info() -> dict[str, Any]:
         out |= {"cached_at": s.cached_at, "unanswered": s.unanswered}
     if s.reason:
         out["reason"] = s.reason
+    if hint := nats_hint():
+        out["hint"] = hint
     return out | join
 
 

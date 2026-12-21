@@ -352,8 +352,13 @@ def test_a_value_set_in_the_environment_that_the_console_serves_otherwise_is_an_
     assert state.reason == "" and state.differs == ("CB_NATS_URL (set in the environment)",)
     assert env["CB_NATS_URL"] == "tls://mine.example.org:4222"
     assert hostsettings.info()["differs"] == ["CB_NATS_URL (set in the environment)"]
+    assert hostsettings.info()["hint"] == hostsettings.NATS_HINT  # #1280: the likely cause of a failed start, with the fix
+    assert hostsettings.with_nats_hint("restart").startswith(hostsettings.NATS_HINT) and "restart" in hostsettings.with_nats_hint("restart")
     quiet = run(given(CB_NATS_URL="tls://mine.example.org:4222"), store, answering(body({**ALL, "CB_NATS_URL": ""})))
     assert quiet.differs == ()  # the console serves none for it: nothing is overridden
+    assert "hint" not in hostsettings.info() and hostsettings.with_nats_hint("restart") == "restart"
+    only_urls = run(given(CB_RECORDS_URL="https://other.example.org/records"), store, answering())
+    assert only_urls.differs == ("CB_RECORDS_URL (set in the environment)",) and hostsettings.nats_hint() == ""  # another one: no NATS hint
 
 
 def test_under_tls_only_a_console_that_moved_since_the_confirmed_set_is_shown(store):

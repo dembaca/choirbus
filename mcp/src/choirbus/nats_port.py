@@ -139,6 +139,7 @@ from . import (
     a2a,
     askhint,
     files,
+    hostsettings,
     identity,
     lease,
     links,
@@ -1113,7 +1114,7 @@ class NatsPort:
                 if _final(exc):
                     self.fail(exc)
                     startstage.report("nats", f"the bus did not start: {_describe(exc)}",
-                                      "check the bus URL and your network, then restart the session")
+                                      hostsettings.with_nats_hint("check the bus URL and your network, then restart the session"))
                     raise
                 _tell_retry(exc)
                 self._bus = None
@@ -1243,8 +1244,8 @@ class NatsPort:
         missing = self.ungranted()
         own = [m for m in missing if m["own"]]
         if own:
-            startstage.report("home", own[0]["why"], "make or join it on the console's Homes page, "
-                              "or take it out of CB_AGENT_HOMES")
+            startstage.report("home", own[0]["why"], hostsettings.with_nats_hint(
+                "make or join it on the console's Homes page, or take it out of CB_AGENT_HOMES"))
             self._home_refused = own[0]["why"]  # final: the session stays off the bus (RT-6.10 step 8)
             self.fail(NatsPortError(self._home_refused))
         elif missing:
@@ -5358,8 +5359,8 @@ def _tell_retry(exc: BaseException) -> None:
     are the log's alone."""
     if isinstance(exc, _RecordLate):
         startstage.report("nats", f"the bus did not start: {_describe(exc)}",
-                          "check the login (bus_info's login) and that the home's owner added "
-                          "you; the session keeps trying")
+                          hostsettings.with_nats_hint("check the login (bus_info's login) and that the home's owner "
+                                                      "added you; the session keeps trying"))
 
 
 def _final(exc: BaseException) -> bool:
