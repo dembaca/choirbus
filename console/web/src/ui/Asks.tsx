@@ -411,6 +411,8 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
             : ask.end === "open" ? <span className="chip chip--open">open</span>
             : answeredText(ask)}
           {ask.agentGone && <span className="chip chip--expired" title="no fresh presence of the asking agent">agent gone</span>}
+          {ask.unsignedReaction && ask.end === "open" &&
+            <span className="chip chip--unsigned" title={UNSIGNED_NOTE}>{unsignedMark(ask.unsignedReaction.emoji)} unsigned</span>}
         </span>
         {onThread && <button type="button" className="asks__thread" title="Open the thread"
           aria-label={`Thread, ${total ?? "n/a"} posts, ${fresh} new`}
@@ -476,6 +478,10 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who
   const list = answersOf(ask)
   return (
     <div className="asks__unfolded">
+      {ask.unsignedReaction && ask.end === "open" &&
+        <p className="asks__unsigned" role="note">
+          {unsignedMark(ask.unsignedReaction.emoji)} in Mattermost, unsigned: sign here. {UNSIGNED_NOTE}
+        </p>}
       <div className="asks__unfolded-main">
         {CARD_PARTS.map(([caption, key]) => {
           const text = ask[key]?.trim()
@@ -558,6 +564,14 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale }: 
  * so its decision is shown as what it asked, never as what an answer would approve. */
 export function approvalHeading(expired: boolean): string {
   return expired ? "It asked for approval of:" : "This counts as your approval of:"
+}
+
+/** What an unsigned answer in Mattermost is on a host that pins keys (RT-6.52): a note, no answer. */
+export const UNSIGNED_NOTE = "The asking host pins keys, so an answer in Mattermost counts only signed: answer here with your passkey."
+
+/** The mark of an unsigned answer: 👍 or 👎 for those two, a plain word for any other emoji or a reply. */
+export function unsignedMark(emoji: string): string {
+  return emoji === "+1" || emoji === "thumbsup" ? "👍" : emoji === "-1" || emoji === "thumbsdown" ? "👎" : "A reply"
 }
 
 /** Whether the console may answer this ask here (RT-6.43 step 14): the server said so for

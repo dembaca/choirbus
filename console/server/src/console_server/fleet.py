@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection, Iterable
 
-from choirbus import ids, natsbus, release, usage
+from choirbus import askhint, ids, natsbus, release, usage
 from choirbus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
     AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim,
@@ -147,6 +147,8 @@ class Fleet:
     _claim_at: dict[tuple[str, str], float] = field(default_factory=dict)
     # agent -> (stream sequence, server time, home, record) of its open asks (RT-6.43 step 6)
     _asks: dict[str, tuple[int, float, str, AskRecord]] = field(default_factory=dict)
+    # #1265: the hint records, by agent: (stream seq, server time, exp, hints); a note, no state of an ask
+    _hints: dict[str, tuple[int, float, float, list[askhint.AskHint]]] = field(default_factory=dict)
     # agent -> Attestation (the login service's record, RT-6.41)
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
     # notice key -> (the owner's anchor key of its subject, the open record) (RT-6.34)
@@ -206,6 +208,7 @@ class Fleet:
             self._claims.clear()
             self._claim_at.clear()
             self._asks.clear()
+            self._hints.clear()
             self.synced = False
         self._presence_cseq = ack.consumer_seq
         if ack.pending == 0:
@@ -275,6 +278,9 @@ class Fleet:
                     self._asks[t[3]] = (ack.stream_seq, ack.time, t[2], record)
                     return True
                 return False
+            if (len(t) == 4 and t[0] == p and t[1] == "askhint"
+                    and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
+                return self._on_hint(t[3], data, ack)
             if (len(t) == 4 and t[0] == p and t[1] == "attest"
                     and t[3] == "v1" and agent_ok(t[2])):
                 att = decode_attestation(data, t[2])
@@ -315,6 +321,7 @@ class Fleet:
         self._attests = {a: row for a, row in self._attests.items()
                          if row[1] >= edge}
         self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(row) > self.server_now}
+        self._hints = {a: row for a, row in self._hints.items() if row[2] > self.server_now}
         self._notices = {k: row for k, row in self._notices.items()
                          if row[1].exp > self.server_now}
         for ch in list(self._members):
@@ -591,6 +598,35 @@ class Fleet:
 
     # --- the asks (RT-6.43 step 6; ADR-015 addition of 2026-11-25, points 8 to 11) --------
 
+    def _on_hint(self, agent: str, data: bytes, ack: Any) -> bool:
+        """A hint record (#1265, RT-6.11 step 9): which asks of `agent` got an unsigned 👍/👎 its
+        host dropped. A note for people: it changes no ask and approves nothing. Dropped whole
+        when it is off the form, counted like any record outside the rules."""
+        try:
+            hints, _iat, exp = askhint.decode(data)
+        except askhint.HintError:
+            if self.count is not None:
+                self.count()
+            log.warning("console: an ask hint record of %s dropped: not format v1 or past its bounds", agent)
+            return False
+        seq0, at0, _exp0, _h = self._hints.get(agent, (0, 0.0, 0.0, []))
+        if (ack.time, ack.stream_seq) <= (at0, seq0):
+            return False
+        # as the ask record: never later than ASK_VALID_SEC after the server stored it
+        self._hints[agent] = (ack.stream_seq, ack.time, min(exp, ack.time + askhint.HINT_VALID_SEC), hints)
+        return True
+
+    def _unsigned_reaction(self, agent: str, ask_id: str) -> dict[str, Any] | None:
+        """The unsigned 👍/👎 the asking host dropped on this ask, as the card shows it
+        (`emoji`, `at` in ms), or None."""
+        row = self._hints.get(agent)
+        if row is None or row[2] <= self.server_now:
+            return None
+        for h in row[3]:
+            if h.ask == ask_id:
+                return {"emoji": h.emoji, "at": h.at * 1000}
+        return None
+
     @staticmethod
     def _ask_exp(row: tuple[int, float, str, AskRecord]) -> float:
         """When a record runs out: its `exp`, but never later than ASK_VALID_SEC after the
@@ -823,6 +859,8 @@ class Fleet:
                     "agent_gone": gone,
                     "thread_id": ask.mm,
                 })
+                if hint := self._unsigned_reaction(agent, ask.mm):  # #1265: only where there is one
+                    rows[-1]["unsigned_reaction"] = hint
                 # The card only for the asked human and those the asking agent trusts (the
                 # owner's decision of 2026-11-28, ADR-015): both need the operator's own
                 # anchor named by the agent's attestation; everyone else, and every reader

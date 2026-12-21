@@ -1106,3 +1106,31 @@ def test_24h_with_every_line_carrying_hours_says_so_and_with_none_is_na() -> Non
     assert act["hours"] == {"lines": 1, "of": 1} and len(act["bars"]) == 24
     empty = StatsBook().reports("24h")[0]["activity"]
     assert empty["bars"] == [] and empty["unavailable"] == "no hourly data yet" and "hours" not in empty
+
+
+def test_an_ask_row_carries_the_unsigned_reaction_its_host_dropped_and_nothing_else_changes() -> None:
+    """#1265, RT-6.11 step 9: the hint record of an agent marks its ask's row with `unsigned_reaction`
+    (the emoji and the time in ms); it is a note: the row's end, `for_me` and `may_answer` stay as
+    the ask record states them. A hint off the form is dropped whole and counted, a hint past its
+    `exp` shows nothing, and a hint names only asks the record holds."""
+    from choirbus import askhint
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60),
+                             OpenAsk(mm(2), "approval", "dion", "Deploy?", int(NOW) - 50)], int(NOW))
+    f = fleet_with((A, "dev", rec, NOW))
+    before = f.asks("dion")
+    assert all("unsigned_reaction" not in r for r in before)
+    counted: list[int] = []
+    f.count = lambda: counted.append(1)
+    body = askhint.encode([askhint.AskHint(mm(1), "+1", int(NOW) - 5)], int(NOW))
+    f.on_delivery(f"presence.askhint.dev.{A}", body, ack("PRESENCE", "console", 90, NOW), "PRESENCE", "console")
+    rows = {r["id"]: r for r in f.asks("dion")}
+    assert rows[mm(1)]["unsigned_reaction"] == {"emoji": "+1", "at": (int(NOW) - 5) * 1000}
+    assert "unsigned_reaction" not in rows[mm(2)]
+    for key in ("end", "for_me", "may_answer"):
+        assert rows[mm(1)][key] == {r["id"]: r for r in before}[mm(1)][key]
+    f.on_delivery(f"presence.askhint.dev.{A}", b'{"v":1,"hints":[],"iat":1,"exp":2,"x":1}',
+                  ack("PRESENCE", "console", 91, NOW + 1), "PRESENCE", "console")
+    assert counted == [1] and "unsigned_reaction" in {k for r in f.asks("dion") for k in r}   # the old one stands
+    f.on_delivery(f"presence.askhint.dev.{A}", askhint.encode([], int(NOW)), ack("PRESENCE", "console", 92, NOW + 2),
+                  "PRESENCE", "console")
+    assert all("unsigned_reaction" not in r for r in f.asks("dion"))   # an empty one replaces it
