@@ -26,9 +26,23 @@ once at its first start; that is harmless.
 for a lab, never for an installation that runs a release. Releases keep their signed tags and
 `v<x.y.z>` images as before.
 
+**Claude Code 2.1.118 or later** on every host whose agents run in Claude Code (`Needs: claude
+code 2.1.118 or later.`, #1232). The plugin's hooks now include `mcp_tool` hooks, with which the
+MCP server follows its session across `/clear`, a resume and `--continue`
+([RT-6.60](../arc42/06-runtime-view.md#660-the-server-follows-its-session-across-clear-and-a-resume));
+Claude Code knows that hook type from 2.1.118 on, and 2.1.117 drops every hook of the plugin,
+the turn hooks too. Update Claude Code before the plugin. OpenCode and pi are not affected.
+
+**A new host key only by the person** (#1231,
+[RT-6.34 step 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): `/choirbus:join
+rotate` rotates only when the person typed it in Claude Code; the prompt hook hands the server a
+one-time nonce, and a call without it is refused. `choirbus-login.sh` no longer offers `rotate`,
+and OpenCode and pi have no way to rotate: there the person removes the store's entries by hand,
+or types the command in Claude Code on that machine. Where a runbook or a person's notes name
+`choirbus-login.sh rotate`, point them to the slash command.
+
 <!-- To fill once merged: what #1242 (the crown keeps its place at the 23-hour renewal, in a fleet
-of mixed versions) and #1231 (`/choirbus:join rotate` only when the person typed it) mean for an
-operator, by their authors. -->
+of mixed versions) means for an operator, by its author. -->
 
 ## Upgrading to 0.130.0: the chart, and no command at the host
 
