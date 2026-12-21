@@ -119,6 +119,23 @@ async def test_the_line_says_when_no_browser_opened():
     assert hookapi.NO_BROWSER not in hookapi._line_text(f"{ISSUER}/device", "BCDF-GHJK", 600)
 
 
+def test_inside_corral_no_browser_is_tried(monkeypatch):
+    """RT-6.34 step 4 (#1260, the owner's decision of 2026-12-21): under corral `open` is refused
+    its Mach services and none is opened for it, so the server does not start it at all."""
+    started = []
+    class Done:
+        returncode = 0
+
+    monkeypatch.setattr(login_notice.subprocess, "run", lambda *a, **kw: started.append(a) or Done())
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    assert login_notice.open_browser(f"{ISSUER}/device") is False
+    assert started == []
+    monkeypatch.delenv("CORRAL_SANDBOX")
+    monkeypatch.setattr(login_notice.sys, "platform", "darwin")
+    login_notice.open_browser(f"{ISSUER}/device")
+    assert started and started[0][0] == ["/usr/bin/open", f"{ISSUER}/device"]
+
+
 def test_the_waiting_state_of_another_sessions_approval_is_described():
     snap = login.LoginState("waiting", by="other", left=300)
     out = login.describe(snap)

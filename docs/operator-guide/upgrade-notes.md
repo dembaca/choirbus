@@ -58,12 +58,10 @@ so the crown rotates once a week at the latest.
 30 s while the first one's approval waits; they wait for it and take its login, so the person
 approves once. Only sessions of 0.131.0 follow: an older one beside them still gives up and tries
 again at its next reconnect. `/choirbus:join` shows a waiting approval's link and code first, and
-the status line shows `🔑 login waiting`. Inside a corral sandbox on macOS no browser opens for the
-approval (the sandbox refuses `/usr/bin/open` the system services it needs); the terminal line now
-says so. To have the browser open, allow those Mach services in the person's corral settings
-(`sandbox.seatbelt.mach.allow`); which ones, the person's macOS log names right after an attempt
-(`log show --last 2m --predicate 'eventMessage CONTAINS "corral-mach"'`, at the host). Nothing to
-do otherwise; no setting changes.
+the status line shows `🔑 login waiting`. Inside a corral sandbox the server no longer tries to open a
+browser for the approval (on macOS the sandbox refuses `/usr/bin/open` the system services it
+needs, and none is opened for it); the terminal line says to open the link and type the code.
+Nothing to do; no setting changes.
 
 **Two channel ids can leave the launchers** (#1130,
 [RT-6.22 step 7](../arc42/06-runtime-view.md#622-guest-channels)): a host reads neither

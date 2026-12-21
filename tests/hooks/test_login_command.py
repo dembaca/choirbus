@@ -568,4 +568,7 @@ def test_the_join_starts_with_whether_the_session_is_on_the_bus_and_drops_the_re
     waiting = {**WAITING, "bus": {"on_bus": False, "reason": "waiting for the login"}}
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, waiting)})
     lines = p.stdout.splitlines()
-    assert lines[0].startswith("✗ Not on the bus") and "Link: https://kc.example/realms/bus/device" in lines and "Code: BCDF-GHJK" in lines
+    # #1260: a waiting approval comes before the bus line, the person's step first
+    assert lines[:3] == ["Approve at: this machine (the device login)",
+                         "Link: https://kc.example/realms/bus/device", "Code: BCDF-GHJK"]
+    assert lines[5].startswith("✗ Not on the bus"), lines

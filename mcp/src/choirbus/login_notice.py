@@ -63,7 +63,13 @@ BROWSER_TIMEOUT_SEC = 10.0
 def open_browser(url: str) -> bool:
     """Open `url` in the desktop's browser: an argument vector, no shell. False
     where there is no desktop browser; never a console one (lynx, w3m), which
-    would take this stdio server's terminal."""
+    would take this stdio server's terminal. Never inside a corral sandbox (#1260, the owner's
+    decision of 2026-12-21): its strict Mach lookup refuses `open` the services it needs, and no
+    service is opened for it; the terminal line says to open the link."""
+    from .keystore import under_corral
+
+    if under_corral():
+        return False
     if sys.platform == "win32":
         try:
             os.startfile(url)  # an https link the caller checked
