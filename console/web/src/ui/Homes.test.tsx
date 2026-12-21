@@ -485,7 +485,23 @@ describe("an ended mandate stays on the card, marked (#1264, RT-6.26 step 3)", (
     expect(html).toContain(">ops until 2020-01-01<")             // the record stays as it is
     ;(button(tree, `Remove the mandate of ${h.name}`).props.onClick as () => void)()
     expect(sent).toEqual([{ act: "agents", home: h.name, mandate: null }])
-    expect(() => button(tree, `Renew the mandate of ${h.name}`)).not.toThrow()
+    let edits = 0
+    const opened = <HomeRow home={h} names={names} open={true} onEdit={() => { edits++ }} onAct={noop} confirm={() => true} />
+    ;(button(opened, `Renew the mandate of ${h.name}`).props.onClick as () => void)()
+    expect(edits).toBe(0)                                         // open already: Renew keeps it open
+    const closed = <HomeRow home={h} names={names} open={false} onEdit={() => { edits++ }} onAct={noop} confirm={() => true} />
+    ;(button(closed, `Renew the mandate of ${h.name}`).props.onClick as () => void)()
+    expect(edits).toBe(1)                                         // closed: Renew opens it
+  })
+
+  it("turns the mark with the page's clock", () => {
+    const h = home({ agents: { mandate: m({ until: "2026-12-20", at: "2026-12-10T00:00:00Z" }) } })
+    const at = (now: number) => renderToStaticMarkup(
+      <HomeRow home={h} names={names} open={false} onEdit={noop} onAct={noop} confirm={() => true} now={now} />)
+    const end = Date.parse("2026-12-20T00:00:00Z")
+    expect(at(end - 2 * DAY)).not.toContain("homes-mandate")
+    expect(at(end - 3_600_000 - 1)).toContain("expires in 1 h")
+    expect(at(end + 1)).toContain("expired 2026-12-20")
   })
 
   it("shows no mark and no buttons for a mandate that holds", () => {

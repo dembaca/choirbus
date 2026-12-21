@@ -3,6 +3,7 @@ import type { AgentCard, AgentsBy, ChatGapWhy, ChatPeopleRow, ConsoleApi, HomeAc
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
 import { OtherHomes } from "./TrustFollow"
+import { useNow } from "./TrustParts"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
@@ -103,9 +104,10 @@ export function mandateLook(m: NonNullable<HomeAgents["mandate"]>, now: number):
   return { text: `expires in ${hours > 0 ? `${hours} h` : `${Math.max(1, Math.ceil(left / 60_000))} min`}`, tone: "soon" }
 }
 
-/** The mark beside a mandate (#1264): red when it ended, yellow within its last 24 h. */
-function MandateMark({ m }: { m?: HomeAgents["mandate"] }) {
-  const look = m ? mandateLook(m, Date.now()) : null
+/** The mark beside a mandate (#1264): red when it ended, yellow within its last 24 h. `now` is the
+ * page's clock, renewed each minute (`useNow` in HomesPage), so an open page turns it by itself. */
+function MandateMark({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
+  const look = m ? mandateLook(m, now) : null
   if (look === null) return null
   return <span className={`homes-mandate homes-mandate--${look.tone}`} role="status">{look.text}</span>
 }
@@ -128,7 +130,17 @@ function AskModeSetting({ h, a, d, set, onAct }: SettingProps) {
   )
 }
 
-function MandateSetting({ h, a, d, set, onAct }: SettingProps) {
+/** The mandate as it stands, with its mark (#1264). */
+function MandateNow({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
+  return (
+    <>
+      <span className="homes-setting__now">Mandate: {m ? `${mandateText(m)} (${setBy(m)})` : "none"}</span>
+      <MandateMark m={m} now={now} />
+    </>
+  )
+}
+
+function MandateSetting({ h, a, d, set, onAct, now }: SettingProps & { now: number }) {
   const typed = d.mHome ?? a?.mandate?.home ?? ""
   const mHome = typed.trim()
   const until = d.until ?? a?.mandate?.until ?? ""
@@ -142,10 +154,7 @@ function MandateSetting({ h, a, d, set, onAct }: SettingProps) {
   }
   return (
     <div className="homes-setting">
-      <span className="homes-setting__now">
-        Mandate: {a?.mandate ? `${mandateText(a.mandate)} (${setBy(a.mandate)})` : "none"}
-      </span>
-      <MandateMark m={a?.mandate} />
+      <MandateNow m={a?.mandate} now={now} />
       <div className="homes-field">
         <input type="text" aria-label={`Home whose crown gives tasks in ${h}`} placeholder="home" value={typed}
           aria-invalid={mHome !== "" && !HOME_NAME.test(mHome)} onChange={(e) => { set({ mHome: e.target.value }) }} />
@@ -203,7 +212,7 @@ export function AgentsSection({ home, draft, setDraft, onAct, now = Date.now() }
       <h3 className="homes-add__title">Agents</h3>
       <p className="homes-note">{AGENTS_BIND_TEXT}</p>
       <AskModeSetting {...p} />
-      <MandateSetting {...p} />
+      <MandateSetting {...p} now={now} />
       <DebugSetting {...p} now={now} />
     </section>
   )
@@ -376,43 +385,60 @@ function ChatNote({ chat, names, hide }: { chat?: ChatPeopleRow; names: Record<s
   return <span className={`home-row__note${line.warn ? " home-row__note--warn" : ""}`} role="status">{line.text}</span>
 }
 
+type CellProps = { home: HomeRecord; open: boolean; now: number; onEdit: () => void; onAct: Act }
+
+/** The chat mirror cell: the bound chat with a dot, or "no chat channel", and who is in it. */
+function MirrorCell({ home, names, chat }: { home: HomeRecord; names: Record<string, string>; chat?: ChatPeopleRow }) {
+  return (
+    <div className="home-row__cell">
+      <span className="home-row__label">Chat mirror</span>
+      <span className="home-row__value">
+        <span className={`homes-dot${Object.keys(home.bindings ?? {}).length > 0 ? " homes-dot--on" : ""}`} aria-hidden="true" />
+        {mirrorText(home)}
+      </span>
+      <ChatNote chat={chat} names={names} hide={false} />
+    </div>
+  )
+}
+
+/** Renew and Remove beside an ended mandate (#1264): Renew opens the row's forms (never closes
+ * them), Remove ends the record. */
+function MandateActs({ home, open, now, onEdit, onAct }: CellProps) {
+  const m = home.agents?.mandate
+  if (!m || mandateLook(m, now)?.tone !== "expired") return null
+  return (
+    <span className="home-row__mandate-acts">
+      <button type="button" aria-label={`Renew the mandate of ${home.name}`}
+        onClick={() => { if (!open) onEdit() }}>Renew</button>
+      <button type="button" aria-label={`Remove the mandate of ${home.name}`}
+        onClick={() => { onAct({ act: "agents", home: home.name, mandate: null }) }}>Remove</button>
+    </span>
+  )
+}
+
+function MandateCell(p: CellProps) {
+  const m = p.home.agents?.mandate
+  return (
+    <div className="home-row__cell">
+      <span className="home-row__label">Mandate</span>
+      <span className="home-row__value">{m ? mandateText(m) : "off"}</span>
+      <MandateMark m={m} now={p.now} />
+      <MandateActs {...p} />
+    </div>
+  )
+}
+
 /** The three summary cells of a home that is not retired: chat mirror, ask mode, mandate (an ended
  * mandate marked, with Renew and Remove, #1264). */
-function SummaryCells({ home, names, chat, onEdit, onAct }: {
-  home: HomeRecord
-  names: Record<string, string>
-  chat?: ChatPeopleRow
-  onEdit: () => void
-  onAct: Act
-}) {
-  const h = home.name
-  const a = home.agents
+function SummaryCells({ names, chat, ...p }: CellProps & { names: Record<string, string>; chat?: ChatPeopleRow }) {
   return (
     <>
-      <div className="home-row__cell">
-        <span className="home-row__label">Chat mirror</span>
-        <span className="home-row__value">
-          <span className={`homes-dot${Object.keys(home.bindings ?? {}).length > 0 ? " homes-dot--on" : ""}`} aria-hidden="true" />
-          {mirrorText(home)}
-        </span>
-        <ChatNote chat={chat} names={names} hide={false} />
-      </div>
+      <MirrorCell home={p.home} names={names} chat={chat} />
       <div className="home-row__cell">
         <span className="home-row__label">Ask mode</span>
-        <span className="home-row__value">{a?.ask_mode ?? "not set"}</span>
+        <span className="home-row__value">{p.home.agents?.ask_mode ?? "not set"}</span>
       </div>
-      <div className="home-row__cell">
-        <span className="home-row__label">Mandate</span>
-        <span className="home-row__value">{a?.mandate ? mandateText(a.mandate) : "off"}</span>
-        <MandateMark m={a?.mandate} />
-        {a?.mandate && mandateLook(a.mandate, Date.now())?.tone === "expired" && (
-          <span className="home-row__mandate-acts">
-            <button type="button" aria-label={`Renew the mandate of ${h}`} onClick={onEdit}>Renew</button>
-            <button type="button" aria-label={`Remove the mandate of ${h}`}
-              onClick={() => { onAct({ act: "agents", home: h, mandate: null }) }}>Remove</button>
-          </span>
-        )}
-      </div>
+      <MandateCell {...p} />
     </>
   )
 }
@@ -439,8 +465,10 @@ function RetiredCell({ home, termSec }: { home: HomeRecord; termSec?: number }) 
 
 /** One own home as the canvas's compact row: name, state and agents, the three summary cells
  * (chat mirror, ask mode, mandate), Edit and Remove; its forms open below on Edit. No hooks. */
-export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, children }: {
+export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, now = Date.now(), children }: {
   home: HomeRecord
+  /** The page's clock for the mandate's mark (#1264); now when left out. */
+  now?: number
   /** The login service's term for a retired home (`retired_term_sec`, #1264). */
   retiredTermSec?: number
   names: Record<string, string>
@@ -474,7 +502,7 @@ export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confir
             {home.offer && <span>offered to {personName(names, home.offer.to)}</span>}
           </span>
         </div>
-        {retired ? <RetiredCell home={home} termSec={retiredTermSec} /> : <SummaryCells home={home} names={names} chat={chat} onEdit={onEdit} onAct={onAct} />}
+        {retired ? <RetiredCell home={home} termSec={retiredTermSec} /> : <SummaryCells home={home} names={names} chat={chat} open={open} now={now} onEdit={onEdit} onAct={onAct} />}
         {!retired && (
           <div className="home-row__acts">
             {onAddAgent && <button type="button" aria-label={`Add agent to ${h}`} onClick={() => { onAddAgent(h) }}>Add agent</button>}
@@ -739,6 +767,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   const [error, setError] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [agentsDrafts, setAgentsDrafts] = useState<Record<string, AgentsDraft>>({})
+  const now = useNow(60_000) // the mandates' marks turn by themselves on an open page (#1264)
   const [name, setName] = useState("")
   const [mattermost, setMattermost] = useState(false)
   const [purpose, setPurpose] = useState("")
@@ -807,12 +836,12 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
             <OwnedRows data={data} row={(home, d) => (
               <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} chat={d.chat_people?.[home.name]}
                 open={editing === home.name} onEdit={() => { setEditing(editing === home.name ? null : home.name) }}
-                onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec}>
+                onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}>
                 <PurposeSetting home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }} />
                 <HomeActions home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }} />
-                <AgentsSection home={home} names={d.names} draft={agentsDrafts[home.name]} onAct={act}
+                <AgentsSection home={home} names={d.names} draft={agentsDrafts[home.name]} onAct={act} now={now}
                   setDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
               </HomeRow>
             )} />
