@@ -23,6 +23,12 @@ Needs: a console of 0.118.0 or later.
 
 - **A `DONE` closes the task in `coordinator("tasks")` and the stall check (#1104, [RT-6.14](docs/arc42/06-runtime-view.md#614-agent-cards-and-task-states-a2a-shapes) step 3):** a task older than the session was read back as the bridge's copy, under its Mattermost id, while the replies over NATS named the NATS root, so its `DONE` never reached it and it stayed `active` or `open` for its 14 days; the copy now stands for its NATS post. And a word after the `DONE` (the assignee's `ACK` that nothing is open) no longer reopens the task.
 
+### Changed
+
+- **`/choirbus:join rotate` rotates only when the person typed it (RT-6.34 step 10):** the prompt hook writes a one-time nonce (32 random bytes as hex, 0600, beside the session's endpoint file as `rotate-nonce-<key>.env`) and sends it with the rotate call; `POST /v1/login/rotate` removes the file whether or not it matches, compares in constant time, refuses one older than 120 s, and without a matching nonce rotates nothing and answers `403` with a line saying why. `choirbus-login.sh` no longer offers `rotate`: the shell path was the one an agent could run, and the person has the slash command (`again` stays). Before writing the nonce the hook checks that Claude Code's `UserPromptSubmit` input names the typed command and that the session's transcript does not end in the agent's own pending tool call, so an agent that runs the hook script from its own Bash rotates nothing; the nonce goes to curl from a private file, not its command line. The limit: this stops an agent that runs the route, the script or the hook in its turn, not a process of the same user that forges the hook input and a transcript on purpose. [RT-6.34 step 10](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak).
+- **`/choirbus:join rotate` answers within the hook's time even with a slow key store (RT-6.34 step 10):** the route waits for the whole store work at most 2.5 s, the lock wait included; past it the line says the rotation goes on in the server, whose log says how it ended. Every revocation is held until it is done (a second rotation no longer drops the first one's) and cancelled when the server stops.
+
+
 ## 0.130.0
 
 Needs: CB_JOIN_URL set per project, CB_OWNER_PIN for a fixed key set, CB_SETTINGS_FINGERPRINT where checked.

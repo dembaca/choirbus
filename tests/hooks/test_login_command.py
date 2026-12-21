@@ -5,10 +5,12 @@ answer itself, so a token or a device code the answer might carry never reaches 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 import threading
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -27,7 +29,8 @@ EXTRA = {"access_token": "acc-" + "x" * 40, "refresh_token": "ref-" + "y" * 40,
          "device_code": "dev-" + "z" * 40, "token": "tok-" + "w" * 40}
 
 
-def _serve(answers: dict[tuple[str, str], tuple[int, dict]], seen: list[tuple[str, str]]) -> HTTPServer:
+def _serve(answers: dict[tuple[str, str], tuple[int, dict]], seen: list[tuple[str, str]],
+           on_post: Callable[[bytes], None] | None = None) -> HTTPServer:
     class Stub(BaseHTTPRequestHandler):
         def _answer(self) -> None:
             seen.append((self.command, self.path))
@@ -44,7 +47,9 @@ def _serve(answers: dict[tuple[str, str], tuple[int, dict]], seen: list[tuple[st
 
         def do_POST(self) -> None:  # noqa: N802
             length = int(self.headers.get("Content-Length") or 0)
-            self.rfile.read(length)
+            raw = self.rfile.read(length)
+            if on_post:
+                on_post(raw)
             self._answer()
 
         def log_message(self, *_args: object) -> None:
@@ -130,7 +135,6 @@ def test_without_uv_the_cause_is_uv(tmp_path):
 
 def test_a_server_of_this_workspace_under_another_session_is_named(tmp_path):
     """RT-6.57: after /clear or a resume the workspace's server serves another session's tie."""
-    import hashlib
 
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -191,15 +195,59 @@ def test_again_posts_and_prints_the_state_after_it(tmp_path):
     assert not any(v in p.stdout for v in EXTRA.values())
 
 
-def test_rotate_posts_and_prints_what_it_did_first(tmp_path):
-    """RT-6.34 step 10: `rotate` asks the server's rotate route and prints its line before the state."""
+NONCE = "ab" * 32
+
+
+def test_rotate_posts_the_nonce_and_prints_what_it_did_first(tmp_path):
+    """RT-6.34 step 10: `rotate`, as join-command.sh runs it with the nonce it wrote, asks the
+    server's rotate route with that nonce and prints its line before the state."""
     answer = {"rotated": "Host key rotated: restart every agent on it.", "state": "token",
               "reason": "a token is held", **EXTRA}
-    p, seen = _with(tmp_path, {("POST", "/v1/login/rotate"): (200, answer)}, "rotate")
+    seen: list[tuple[str, str]] = []
+    bodies: list[bytes] = []
+    srv = _serve({("POST", "/v1/login/rotate"): (200, answer)}, seen, bodies.append)
+    try:
+        p = _run(tmp_path, f"http://127.0.0.1:{srv.server_port}", "rotate", CB_LOGIN_ROTATE_NONCE=NONCE)
+    finally:
+        srv.shutdown()
     assert p.returncode == 0, p.stderr
-    assert seen == [("POST", "/v1/login/rotate")]
+    assert seen == [("POST", "/v1/login/rotate")] and json.loads(bodies[0]) == {"nonce": NONCE}
     assert p.stdout.splitlines()[:2] == ["Host key rotated: restart every agent on it.", "Login state: token"]
     assert not any(v in p.stdout for v in EXTRA.values())
+
+
+@pytest.mark.parametrize("nonce", [None, "", "x" * 64, NONCE[:-2]])
+def test_the_script_offers_no_rotate_of_its_own(tmp_path, nonce):
+    """RT-6.34 step 10: a new host key is the person's typed /choirbus:join rotate; the script
+    with `rotate` and no nonce from the prompt hook asks nothing and says so, and its usage line
+    names no rotate."""
+    extra = {} if nonce is None else {"CB_LOGIN_ROTATE_NONCE": nonce}
+    seen: list[tuple[str, str]] = []
+    srv = _serve({}, seen)
+    try:
+        p = _run(tmp_path, f"http://127.0.0.1:{srv.server_port}", "rotate", **extra)
+    finally:
+        srv.shutdown()
+    assert p.returncode == 2 and seen == []
+    assert "/choirbus:join rotate" in p.stderr
+    usage = _run(tmp_path, "", "nope")
+    assert usage.returncode == 2 and usage.stderr.rstrip().endswith("choirbus-login.sh [again]")
+    assert "choirbus-login.sh rotate" not in SCRIPT.read_text()
+
+
+def test_a_refused_rotation_prints_why_and_fails(tmp_path):
+    """RT-6.34 step 10: the server's 403 for a missing or wrong nonce is printed as the state is,
+    its `rotated` line first, and the script exits 1."""
+    answer = {"error": "rotate needs the person's /choirbus:join rotate", "state": "token",
+              "rotated": "Host key not rotated: no proof (wrong)."}
+    seen: list[tuple[str, str]] = []
+    srv = _serve({("POST", "/v1/login/rotate"): (403, answer)}, seen)
+    try:
+        p = _run(tmp_path, f"http://127.0.0.1:{srv.server_port}", "rotate", CB_LOGIN_ROTATE_NONCE=NONCE)
+    finally:
+        srv.shutdown()
+    assert p.returncode == 1
+    assert p.stdout.splitlines()[:2] == ["Host key not rotated: no proof (wrong).", "Login state: token"]
 
 
 def test_again_without_a_login_says_so_and_fails(tmp_path):
@@ -277,7 +325,6 @@ def test_the_script_prints_the_shared_lines(tmp_path, case):
 
 
 def _start_file(tmp_path: Path, rows: list[dict], sid: str = "") -> None:
-    import hashlib
     import json as _json
 
     d = tmp_path / "state" / "choirbus"

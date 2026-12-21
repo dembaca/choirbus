@@ -785,9 +785,14 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1222 review (RT-6.34 step 10): the instructions and SKILL.md say rotate and choirbus-login.sh are the human's.
 # RT-6.14 step 1 (0.130.0): the card kept current: announce's docstring and hint, SKILL.md step 2, the card reminder.
 # #1222 merged with release/0.130.0 after #1217 and #1227: both texts.
+# RT-6.34 step 10 (0.131.0): hooks.json says rotate needs the one-time nonce the prompt hook writes for the typed command.
+# #1231 merged with dev after #1233 and #1234: both texts.
+# #1231 review: the instructions name hooks/join-command.sh among the scripts never to run.
 # RT-6.14 step 12, RT-6.22 step 9 (0.131.0): SKILL.md step 2 names the auto-HELLO; channels.md the guest lines.
-_MODEL_TEXT_SHA256 = "f8b3434750f7838a4dbd527afe6b77f66a69b1901d1ef2084328f30572416d46"
+# #1231 merged with dev after #1241: both texts.
 # RT-6.6 step 5 (0.131.0): `@crown-<home>` in SKILL.md and the instructions; a foreign crown stays a request (crown_alias names crown_is).
+# #1231 merged with dev after #1243: both texts.
+_MODEL_TEXT_SHA256 = "a7896ae305942ae6bacccce2d2c80e185c75a90483083edc39f60af32878cdcc"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
