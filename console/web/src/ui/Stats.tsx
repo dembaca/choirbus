@@ -178,7 +178,7 @@ export function AsksCard({ now, before }: { now: Report; before?: Report }) {
       <h2 className="stats-card__title">{cap(now.title)}</h2>
       <Unavailable report={now} />
       {before?.unavailable && (
-        <p className="stats-card__note" role="status">{before.window}: n/a, {before.unavailable}</p>
+        <p className="stats-card__note" role="status">{cap(before.window)}: n/a, {before.unavailable}</p>
       )}
       <div className="stats-asks-wrap">
       <table className="stats-asks">
@@ -254,7 +254,7 @@ function FigureCard({ report }: { report: Report }) {
       <h2 className="stats-card__title">{cap(report.title)}</h2>
       <Unavailable report={report} />
       <Facts items={report.fields.map((f) => ({
-        label: f.label,
+        label: cap(f.label),
         text: f.unit === "s" ? wait(f.value) : f.unit === "%" ? percent(f.value) : count(f.value),
       }))} />
       {report.note && <p className="stats-card__note">{report.note}</p>}

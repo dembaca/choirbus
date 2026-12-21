@@ -281,7 +281,7 @@ describe("the agents list (#283)", () => {
     expect(html).not.toContain("chip--pr")
     expect(html).not.toContain("n/a")
     expect(html).toContain('title="a long task that the row cuts to one line"')
-    expect(html).toContain(`<span title="${NO_LAST_POST}">last post ${EMPTY}</span>`)
+    expect(html).toContain(`<span title="${NO_LAST_POST}">Last post ${EMPTY}</span>`)
   })
 
   it("shows the context bar, the tokens of today and the PR when present", async () => {

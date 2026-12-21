@@ -425,8 +425,8 @@ export function Inbox({ offered, names, onAct }: { offered: HomeRecord[]; names:
                 <div className="home-row__id">
                   <span className="home__name">{home.name}</span>
                   <span className="home-row__sub">
-                    <span>owner {personName(names, home.owner)}</span>
-                    <span>offered by {home.offer ? personName(names, home.offer.by) : "someone"}</span>
+                    <span>Owner {personName(names, home.owner)}</span>
+                    <span>Offered by {home.offer ? personName(names, home.offer.by) : "someone"}</span>
                   </span>
                 </div>
                 <div className="home-row__acts">

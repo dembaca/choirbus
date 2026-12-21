@@ -128,7 +128,7 @@ function Tile({ label, mine, flock, hot = false, working = false, title }: {
     <div className={"tile" + (lit ? " tile--hot" : "") + (working ? " tile--working" : "")} title={title}>
       <span className="tile__label">{label}</span>
       <span className="tile__mine" title="yours">{mine ?? "–"}</span>
-      <span className="tile__flock muted small" title="the whole flock">flock {flock ?? "–"}</span>
+      <span className="tile__flock muted small" title="the whole flock">Flock {flock ?? "–"}</span>
     </div>
   )
 }
