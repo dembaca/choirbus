@@ -244,8 +244,8 @@ async def test_the_prompt_line_needs_no_chat_client(monkeypatch: pytest.MonkeyPa
 
 
 async def test_an_approval_settled_while_the_create_runs_still_ends_the_entry(monkeypatch: pytest.MonkeyPatch) -> None:
-    """pczx's nit on #1284: the approval ends before the create's answer came; the entry's id
-    comes after the cancel, and its end goes out at once, not after the console's 10 minutes."""
+    """The approval ends before the create's answer came: the entry's id comes after the cancel,
+    and its end goes out at once, not after the console's 10 minutes."""
     monkeypatch.setattr(pendingpost, "create_body", lambda env: (CONSOLE, dict(CREATE or {})))
     sent: list[dict[str, Any]] = []
     release = asyncio.Event()
@@ -263,3 +263,51 @@ async def test_an_approval_settled_while_the_create_runs_still_ends_the_entry(mo
     release.set()
     await asyncio.gather(*pendingpost._ending, return_exceptions=True)
     assert sent == [CREATE, {"v": 1, "id": ID, "end": True}]
+
+
+async def test_an_approval_settled_while_a_gone_entry_is_made_again_ends_the_new_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #1290: entry a, renewal 410, the new create (b) still runs when the approval ends:
+    the end goes to b, never to the gone a."""
+    other = "b" * 32
+    sent: list[dict[str, Any]] = []
+    release = asyncio.Event()
+    creates = [(200, {"id": ID, "renew_sec": 30}, 0.0), (200, {"id": other, "renew_sec": 30}, 0.0)]
+
+    async def console(url: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any], float]:
+        sent.append(payload)
+        if "owner" in payload:
+            if len(creates) == 1:
+                await release.wait()
+            return creates.pop(0)
+        return (410, {"error": "gone"}, 0.0) if "end" not in payload else (200, {}, 0.0)
+
+    async def no_wait(sec: float) -> None:
+        return None
+    task = asyncio.create_task(Announcer(CONSOLE, dict(CREATE or {}), console, no_wait).run())
+    for _ in range(100):
+        if len(sent) == 3:
+            break
+        await asyncio.sleep(0.01)
+    task.cancel()  # the approval is settled while the second create waits
+    release.set()
+    await asyncio.gather(task, return_exceptions=True)
+    assert sent[-1] == {"v": 1, "id": other, "end": True}
+    assert {"v": 1, "id": ID, "end": True} not in sent
+
+
+async def test_stop_gives_up_an_end_that_waits_for_its_create(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pendingpost, "create_body", lambda env: (CONSOLE, dict(CREATE or {})))
+    never = asyncio.Event()
+
+    async def stuck(url: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any], float]:
+        await never.wait()
+        return (200, {}, 0.0)
+    notifier = Announced(Inner(), {}, stuck)
+    await notifier.waiting(object())
+    await asyncio.sleep(0.01)
+    await notifier.settled("approved")
+    ending = list(pendingpost._ending)
+    assert ending
+    pendingpost.stop()
+    await asyncio.gather(*ending, return_exceptions=True)
+    assert all(t.done() for t in ending)

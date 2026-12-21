@@ -144,7 +144,10 @@ class Announcer:
                 log.info("join pending: the renewal got HTTP %s", status)
 
     async def _open(self, again: bool = False) -> float:
-        """Create the entry; the renewal interval, 0 when there is none to renew."""
+        """Create the entry; the renewal interval, 0 when there is none to renew. An entry the
+        console answered 410 for is gone: its id is dropped first, so an end while the new create
+        runs goes to the new entry (`_late_id`), never to the old one."""
+        self._id = ""
         if self._console in _no_route:
             return 0
         status, answer = await self._create_once(wait=not again)
