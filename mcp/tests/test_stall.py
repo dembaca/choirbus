@@ -1160,3 +1160,15 @@ async def test_the_channel_decides_whether_an_old_ask_is_left_out(monkeypatch):
     assert await lease.channel_over_nats(Port({"g1"}), "mm-guest") is False
     assert await lease.channel_over_nats(Port(fails=True), "g1") is False
     assert await lease.channel_over_nats(object(), "g1") is False
+
+
+def test_the_stall_check_keeps_a_held_ask_open():
+    """#1293, RT-6.52: the checking host's own approval that no counted answer settled
+    (asks.held_asks) stays among the open items, though its human's 👍 shows in the chat."""
+    names = {BOB: "agent-bob", HUMAN: "dembaca"}
+    ask = post(1, BOB, "\U0001F64B @dembaca — **Merge?**", 30, kind=a2a.ASK,
+               metadata={"reactions": [{"user_id": HUMAN, "emoji_name": "+1"}]})
+    now = int(time.time() * 1000)
+    assert stall.items([ask], names, ["agent"], [], set(), now, {HUMAN}) == []
+    assert [i["id"] for i in stall.items([ask], names, ["agent"], [], set(), now, {HUMAN},
+                                         held={pid(1): True})] == [pid(1)]

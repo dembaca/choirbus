@@ -154,8 +154,8 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
           rows: Sequence[Mapping[str, Any]], reachable: set[str], now_ms: int,
           trusted: Collection[str] = (), me: str = "",
           foreign: Collection[str] = (), unapproved: Collection[tuple[str, ...]] = (),
-          over_nats: bool = False) -> list[dict[str, Any]]:
-    """The open items, longest quiet first: {what, id, title, next, last, at}.
+          over_nats: bool = False, held: Mapping[str, bool] = tasks.NO_HELD) -> list[dict[str, Any]]:
+    """The open items, longest quiet first: {what, id, title, next, last, at}; `held`: tasks.open_asks.
     An ask still within its 24 h by `me` (the crown holder) or by an agent in
     `reachable` is marked reminded: that agent's server reminds the human
     (remind.py), so it is listed but wakes nobody (RT-6.19 step 2). So is a
@@ -171,7 +171,7 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
     out: list[dict[str, Any]] = []
     on_human: dict[str, dict[str, Any]] = {}  # agent → its reminded ask
     by_id = {p.id: p for p in live}
-    for a in tasks.actionable(tasks.open_asks(live, names, trusted, foreign, unapproved), by_id, reachable,
+    for a in tasks.actionable(tasks.open_asks(live, names, trusted, foreign, unapproved, held), by_id, reachable,
                               me, now_ms, over_nats):
         post = by_id.get(a["ask"])
         asked = _at(post) if post else 0
@@ -379,7 +379,8 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     foreign = await owners.foreign(client, tasks.ask_closers(posts)) if gated else {}
     found = items(posts, names, classes, rows, _reachable(roster), now_ms, trusted,
                   me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved,
-                  over_nats=await lease.channel_over_nats(client, chan))
+                  over_nats=await lease.channel_over_nats(client, chan),
+                  held=asks.held_asks(uid))
     if chan:
         for i in found:
             i["channel"] = name
