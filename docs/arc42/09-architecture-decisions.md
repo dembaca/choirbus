@@ -2822,7 +2822,9 @@ that neither a person nor another agent can hold in mind.
    record no longer states stays until the record states it again or an
    admin disables it, and the sweep never touches a username that is not the
    agent's own form. No rename sweep of the older hash-named bots (the
-   owner's word: less effort is fine). People mention
+   owner's word: less effort is fine). A readable bot shows the readable name
+   as its display name too (#1286, 0.131.0), set again where an older one
+   still shows the NATS name; its username stays. People mention
    `@<prefix><readable name>`; the roster, `bus_info`, the status line and
    the console show the readable name first with the NATS name beside it,
    which stays addressable (RT-6.43 step 11).

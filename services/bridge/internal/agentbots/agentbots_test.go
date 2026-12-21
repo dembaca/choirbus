@@ -120,7 +120,8 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		id := fmt.Sprintf("bot%d", f.seq)
 		f.created++
 		f.users[id] = map[string]any{"id": id, "username": body["username"], "is_bot": true, "roles": "system_user"}
-		f.bots[id] = map[string]any{"user_id": id, "username": body["username"], "description": body["description"], "owner_id": caller}
+		f.bots[id] = map[string]any{"user_id": id, "username": body["username"], "display_name": body["display_name"],
+			"description": body["description"], "owner_id": caller}
 		out(f.bots[id])
 	case r.Method == "GET" && len(p) == 2 && p[0] == "bots":
 		if b, ok := f.bots[p[1]]; ok && (b["delete_at"] == nil || r.URL.Query().Get("include_deleted") == "true") {
@@ -134,7 +135,11 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		b["description"] = body["description"]
+		for _, k := range []string{"description", "display_name"} { // a patch: the keys sent
+			if v, ok := body[k]; ok {
+				b[k] = v
+			}
+		}
 		out(b)
 	case key == "GET bots":
 		// the enabled bots, by user id, one page (the sweep, RT-6.44 step 8)
@@ -1294,5 +1299,87 @@ func TestAPendingOwnerIsAskedAgainAndAnUnboundOneIsFinal(t *testing.T) {
 	_, err = b.Client(context.Background(), "agent-a", "home")
 	if err == nil || errors.As(err, &pend) || !strings.Contains(err.Error(), "binding") {
 		t.Fatalf("unbound owner: %v", err)
+	}
+}
+
+// #1286: a bot under the readable name shows it, not the NATS name, where
+// Mattermost shows full names; without one the NATS name, as before.
+func TestANewBotShowsItsReadableName(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	b.Aliases = fakeAliases{"agent-a": "alice-shop-a1b2"}
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("no bot")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if got := f.bots["bot1"]["display_name"]; got != "alice-shop-a1b2" {
+		t.Fatalf("display name %v, want the readable name", got)
+	}
+}
+
+func TestWithoutAReadableNameTheBotShowsTheNATSName(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("no bot")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if got := f.bots["bot1"]["display_name"]; got != "agent-a" {
+		t.Fatalf("display name %v, want the NATS name", got)
+	}
+}
+
+// #1286: a readable bot made before it (its display name the NATS name) gets
+// the readable name shown at its next set-up; its username stays (#413).
+func TestAnOlderReadableBotGetsItsReadableNameShown(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	b.Aliases = fakeAliases{"agent-a": "alice-shop-a1b2"}
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("no bot")
+	}
+	f.mu.Lock()
+	f.bots["bot1"]["display_name"] = "agent-a" // as 0.130.0 made it
+	f.mu.Unlock()
+	b2 := newBots(t, f, aliceAgent()) // a restarted bridge
+	b2.Aliases = fakeAliases{"agent-a": "alice-shop-a1b2"}
+	if b2.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("no bot after the restart")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if got := f.bots["bot1"]["display_name"]; got != "alice-shop-a1b2" {
+		t.Fatalf("display name %v, want the readable name", got)
+	}
+	if got := f.bots["bot1"]["username"]; got != "bb-alice-shop-a1b2" {
+		t.Fatalf("the username changed to %v", got)
+	}
+	if f.created != 1 {
+		t.Fatalf("%d bots made, want the one", f.created)
+	}
+}
+
+// A display name Mattermost refuses to change leaves the bot working.
+func TestARefusedDisplayNameKeepsTheBot(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	b := newBots(t, f, aliceAgent())
+	b.Aliases = fakeAliases{"agent-a": "alice-shop-a1b2"}
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("no bot")
+	}
+	f.mu.Lock()
+	f.bots["bot1"]["display_name"] = "agent-a"
+	f.failPatch = "bot1"
+	f.mu.Unlock()
+	b2 := newBots(t, f, aliceAgent())
+	b2.Aliases = fakeAliases{"agent-a": "alice-shop-a1b2"}
+	if b2.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("a refused display name cost the bot")
 	}
 }
