@@ -81,14 +81,14 @@ func nextBackoff(prev time.Duration) time.Duration {
 // that doubles up to a minute.
 func (r *Reader) pause(ctx context.Context, err error) {
 	r.backoff = nextBackoff(r.backoff)
-	wait := r.backoff
-	if errors.Is(err, errStale) {
+	wait, level := r.backoff, slog.LevelError
+	if errors.Is(err, errStale) { // a restart within the threshold: no fault, it goes by itself
 		hb, in := r.beats()
-		wait = in + hb
+		wait, level = in+hb, slog.LevelWarn
 	}
 	if r.logged.IsZero() || time.Since(r.logged) >= time.Minute {
 		r.logged = time.Now()
-		r.Log.Error("askhint: the hint records cannot be read, so no link to the signing page is posted; trying again (logged at most once a minute)",
+		r.Log.Log(ctx, level, "askhint: the hint records cannot be read, so no link to the signing page is posted; trying again (logged at most once a minute)",
 			"wait", wait.String(), "error", err)
 	}
 	select {

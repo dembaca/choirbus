@@ -84,16 +84,28 @@ func Decode(data []byte) (Record, error) {
 	return Record{Hints: hints, Iat: t.Iat, Exp: t.Exp}, nil
 }
 
-// fourKeys is nil when the record is small, json and holds exactly four keys.
-func fourKeys(data []byte) error {
-	if err := check(len(data) <= RecordMax, "record too big"); err != nil {
-		return err
-	}
+// exactKeys is nil when data is a json object whose keys are exactly names, spelled so: the
+// struct decoding below matches a key in any case, the host's decoder does not.
+func exactKeys(data []byte, names ...string) error {
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(data, &keys); err != nil {
 		return fmt.Errorf("askhint: not json: %w", err)
 	}
-	return check(len(keys) == 4, "keys")
+	found := 0
+	for _, n := range names {
+		if _, ok := keys[n]; ok {
+			found++
+		}
+	}
+	return check(len(keys) == len(names) && found == len(names), "keys")
+}
+
+// fourKeys is nil when the record is small, json and holds exactly its four keys.
+func fourKeys(data []byte) error {
+	if err := check(len(data) <= RecordMax, "record too big"); err != nil {
+		return err
+	}
+	return exactKeys(data, "v", "iat", "exp", "hints")
 }
 
 func decodeTop(data []byte) (top, error) {
@@ -132,6 +144,9 @@ func decodeHints(raw []json.RawMessage) ([]Hint, error) {
 
 func decodeHint(raw json.RawMessage, seen map[string]bool) (Hint, error) {
 	var h rawHint
+	if err := exactKeys(raw, "ask", "emoji", "at"); err != nil {
+		return Hint{}, err
+	}
 	if err := strictUnmarshal(raw, &h); err != nil {
 		return Hint{}, fmt.Errorf("askhint: hint keys: %w", err)
 	}
