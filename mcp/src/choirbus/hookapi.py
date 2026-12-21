@@ -112,7 +112,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import config
 from . import (
     a2a, asks, attach, channel, denials, files, gate, hellocard, identity, joined, lease, life, model, ownpost,
-    release,
+    rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
@@ -547,6 +547,10 @@ class HookAPI:
         if why := client_session_refusal(sent, unnamed_ok=route is waiting):
             log.warning("hook API %s %s refused: %s", method, url.path, why)
             return 403, {"error": why, "client_session": "refused"}
+        if route is not rebind_arm:
+            # A hook or script found this server under its session id (RT-6.60 step 4): the
+            # first prompt's rebind call then moves nothing, only `--continue` stays unbound.
+            rebind.note_bound()
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
         payload, refused = _body(route, method, raw, query)
         if refused is not None:
@@ -1758,8 +1762,6 @@ async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping
 async def rebind_arm(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """The SessionEnd hook saw `/clear` or `/resume` under this server's session id (RT-6.60): the
     hidden tool `rebind` may take the conversation's new id once, within rebind.ARM_SEC."""
-    from . import rebind
-
     rebind.arm()
     return 200, {"armed": rebind.ARM_SEC}
 

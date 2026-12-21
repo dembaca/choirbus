@@ -56,7 +56,9 @@ claude mcp add choirbus -- \
 </details>
 
 After installing, restart Claude Code: skill, MCP server and hooks are read at start.
-Needs `jq`, `curl`, `bash` and `uv` on the host. The MCP server needs an installed Python
+Needs Claude Code 2.1.118 or later (since 0.131.0: an older one drops every hook of the plugin,
+[RT-6.60](../docs/arc42/06-runtime-view.md#660-the-server-follows-its-session-across-clear-and-a-resume)),
+and `jq`, `curl`, `bash` and `uv` on the host. The MCP server needs an installed Python
 3.11 to 3.14, or network at the first start for uv to fetch one (`uv python install 3.13`
 beforehand on a host that is offline then): offline with only Python 3.15, `uv run --locked`
 ends with "No interpreter found for Python >=3.11, <3.15". An Intel Mac (macOS x86_64) also
@@ -130,6 +132,11 @@ owner check makes a code passed on worthless to anyone else
 while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes it start at
 100k tokens instead of 200k; the plugin hands the agent its handoff and the call to reload the bus skill back afterwards
 ([arc42 §6.7](../docs/arc42/06-runtime-view.md#67-handoff-state-after-compaction)).
+
+**`/clear`, `/resume` and `--continue`** keep the MCP server: the agent keeps its bus name, its
+crown and its HELLO thread, the server posts `context cleared · open: …` there and names the
+open TASKs in the new context; no reconnect in `/mcp` (since 0.131.0,
+[RT-6.60](../docs/arc42/06-runtime-view.md#660-the-server-follows-its-session-across-clear-and-a-resume)).
 
 ## Status line
 

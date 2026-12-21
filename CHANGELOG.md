@@ -8,9 +8,11 @@ before 0.5.0 are described in the git history.
 This entry is not released yet: it grows with the PRs merged into `dev` and is filled before the release.
 
 Needs: a console of 0.118.0 or later.
+Needs: claude code 2.1.118 or later.
 
 ### Breaking
 
+- **Claude Code 2.1.118 or later (#1232):** the plugin's `hooks.json` holds `mcp_tool` hooks for RT-6.60, a hook type Claude Code knows from 2.1.118 on; 2.1.117 drops every hook of the plugin, the turn hooks too (tested), so update Claude Code before the plugin.
 - **A host no longer reads the lobby's and the homes' old served labels (#1127):** `CB_MM_CHANNEL` and `CB_MM_PROJECT_CHANNEL`, which a console of 0.118.0 to 0.121.x served beside `CB_AGENT_LOBBY` and `CB_AGENT_HOMES` for hosts before 0.118.0 (#815), are unknown names to the host now and left out of a console's answer (`served.OLD_LABELS` and its fallback are gone). A console of 0.118.0 or later serves the new names, so nothing changes there; a console before 0.118.0 serves only the old ones, and a host of 0.131.0 then gets no lobby and no home from it. No fingerprint moves (neither label is fingerprinted). A host that goes straight from 0.117.x or older to 0.131.0 reports `CB_AGENT_LOBBY` and `CB_AGENT_HOMES` as changed once at its first start, since it stored the old labels; that is harmless. The refusal of the old names set by hand stays as it is since 0.122.0. [RT-6.48 step 1](docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
 
 ### Added

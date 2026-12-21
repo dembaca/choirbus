@@ -57,9 +57,17 @@ def bound() -> bool:
     return _bound
 
 
-def check(new: str, source: str, now: float | None = None) -> str:
+CLAUDE_CODE = "claude-code"
+
+
+def check(new: str, source: str, client: str, now: float | None = None) -> str:
     """Why the server may not take `new` from a call with `source`: "" when it may, "same" when
-    it already serves that id. Pure but for the clock and the environment's session id."""
+    it already serves that id. `client`: the name the MCP client gave in its handshake; only
+    Claude Code hides the tool from its model, so a call through any other client (Codex,
+    Cursor, Vibe, which list it to theirs) moves nothing. Pure but for the clock and the
+    environment's session id."""
+    if client != CLAUDE_CODE:
+        return "not Claude Code"
     if session_file.session_tie()[0] != "claude":
         return "not a Claude Code session"
     if not _SID.fullmatch(new):
@@ -113,7 +121,8 @@ def move(new: str, *, rekey: Callable[[], None] | None = None,
 
 
 def note_bound() -> None:
-    """A call with the server's own id: from now on a prompt's call with another id is refused."""
+    """A call with the server's own id, or a hook API request that found the server under it
+    (hookapi): from now on a prompt's call with another id is refused."""
     global _bound
     _bound = True
 

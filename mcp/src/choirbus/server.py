@@ -880,7 +880,7 @@ def _adopt(client: BusClient) -> None:
         log.info("took over %s from %s", info.username, session_file.session_file_path())
 
 
-CLAUDE_CODE = "claude-code"
+CLAUDE_CODE = rebind.CLAUDE_CODE
 # Claude Code's session variables: a harness started from a Claude Code shell
 # inherits them, and with them the session's files (RT-6.10, RT-6.17).
 CLAUDE_SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_PROJECT_DIR")
@@ -3630,7 +3630,7 @@ async def _rebind(new: str, source: str) -> dict[str, Any]:
     """RT-6.60: Claude Code's `mcp_tool` hook gave this server its conversation's session id
     (rebind.py). Refused or already this id: {} and nothing moves. Moved after /clear or
     /resume: a line in the HELLO thread and the new conversation's context."""
-    why = rebind.check(new, source)
+    why = rebind.check(new, source, _client_kind)
     if why == "same":
         rebind.note_bound()
         return {}

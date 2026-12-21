@@ -16,6 +16,7 @@ import pytest
 
 from choirbus import hookapi, lease, rebind, server, session_file, startstage, statusfile
 
+C = rebind.CLAUDE_CODE
 OLD = "11111111-1111-4111-8111-111111111111"
 NEW = "22222222-2222-4222-8222-222222222222"
 VARS = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_PROJECT_DIR", "CB_WORKSPACE",
@@ -30,6 +31,7 @@ def _clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", OLD)
     monkeypatch.setattr(session_file, "_nonce_fds", {})
     monkeypatch.setattr(server, "_hook_api", None)
+    monkeypatch.setattr(server, "_client_kind", rebind.CLAUDE_CODE)
     rebind.reset()
     yield
     rebind.reset()
@@ -38,28 +40,28 @@ def _clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 # --- whether it may move -----------------------------------------------------------------
 
 def test_a_call_with_the_own_id_binds_and_moves_nothing():
-    assert rebind.check(OLD, rebind.PROMPT) == "same"
+    assert rebind.check(OLD, rebind.PROMPT, C) == "same"
 
 
 def test_the_first_prompt_with_another_id_may_move_an_unbound_server():
     """--continue: the server started under the launch's id, the hooks carry the continued one."""
-    assert rebind.check(NEW, rebind.PROMPT) == ""
+    assert rebind.check(NEW, rebind.PROMPT, C) == ""
     rebind.note_bound()
-    assert rebind.check(NEW, rebind.PROMPT) == "already bound"
+    assert rebind.check(NEW, rebind.PROMPT, C) == "already bound"
 
 
 @pytest.mark.parametrize("source", ["clear", "resume"])
 def test_clear_and_resume_move_only_while_armed(source: str):
-    assert rebind.check(NEW, source, now=100.0) == "not armed"
+    assert rebind.check(NEW, source, C, now=100.0) == "not armed"
     rebind.arm(now=100.0)
-    assert rebind.check(NEW, source, now=100.0 + rebind.ARM_SEC) == ""
-    assert rebind.check(NEW, source, now=100.0 + rebind.ARM_SEC + 0.1) == "not armed"
+    assert rebind.check(NEW, source, C, now=100.0 + rebind.ARM_SEC) == ""
+    assert rebind.check(NEW, source, C, now=100.0 + rebind.ARM_SEC + 0.1) == "not armed"
 
 
 def test_a_bound_server_still_moves_when_armed():
     rebind.note_bound()
     rebind.arm(now=5.0)
-    assert rebind.check(NEW, "clear", now=6.0) == ""
+    assert rebind.check(NEW, "clear", C, now=6.0) == ""
 
 
 @pytest.mark.parametrize(("sid", "source", "why"), [
@@ -69,14 +71,47 @@ def test_a_bound_server_still_moves_when_armed():
     (NEW, "", "unknown source"),
 ])
 def test_what_is_no_call_to_move(sid: str, source: str, why: str):
-    assert rebind.check(sid, source) == why
+    assert rebind.check(sid, source, C) == why
 
 
 def test_a_session_other_than_claude_codes_never_moves(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
     monkeypatch.setenv("OPENCODE_SESSION_ID", "ses_1")
     rebind.arm()
-    assert rebind.check(NEW, "clear") == "not a Claude Code session"
+    assert rebind.check(NEW, "clear", C) == "not a Claude Code session"
+
+
+@pytest.mark.parametrize("client", ["codex-mcp-client", "cursor", ""])
+def test_a_call_through_another_client_never_moves(client: str):
+    """Review of #1232: only Claude Code hides the tool from its model; Codex, Cursor or Vibe,
+    started with Claude Code's inherited session id, list it to theirs."""
+    rebind.arm()
+    assert rebind.check(NEW, rebind.PROMPT, client) == "not Claude Code"
+    assert rebind.check(NEW, "clear", client) == "not Claude Code"
+
+
+async def test_a_hook_api_request_binds_the_server():
+    """RT-6.60 step 4: a hook that found the server under its id (an ordinary start's
+    SessionStart hook) binds it, so only `--continue`'s server stays unbound; arming does not."""
+    import httpx
+
+    async def no_client() -> None:
+        return None
+
+    a = hookapi.HookAPI(no_client)
+    await a.start(write_file=False)
+    try:
+        async with httpx.AsyncClient(base_url=a.endpoint, headers={"Authorization": f"Bearer {a.key}"}) as h:
+            assert (await h.post("/v1/rebind/arm", json={})).status_code == 200
+            assert not rebind.bound()
+            async with httpx.AsyncClient(base_url=a.endpoint) as anon:
+                assert (await anon.get("/v1/info")).status_code == 401
+            assert not rebind.bound()
+            await h.get("/v1/info")
+            assert rebind.bound()
+            assert rebind.check(NEW, rebind.PROMPT, C) == "already bound"
+    finally:
+        await a.close()
 
 
 def test_never_onto_a_live_servers_id(tmp_path: Path):
@@ -115,7 +150,7 @@ def test_the_move_carries_the_name_and_moves_the_keyed_files():
     assert session_file._nonce_in(session_file.keyed_path("nonce", OLD)) == "a" * 26
     assert calls == [("rekey", NEW), ("status", session_file.keyed_path("status", OLD).with_suffix(".json"))]
     assert not old_stage.exists() and startstage.path().read_text() == "{}"
-    assert rebind.bound() and rebind.check(NEW, "clear") == "same"
+    assert rebind.bound() and rebind.check(NEW, "clear", C) == "same"
 
 
 def test_a_session_without_a_kept_part_carries_none():
@@ -135,10 +170,10 @@ def test_the_status_file_is_written_new_and_the_old_one_goes():
 
 async def test_the_arm_route_arms_one_rebind():
     """RT-6.60 step 2: the SessionEnd hook's POST /v1/rebind/arm; it needs no bus session."""
-    assert rebind.check(NEW, "clear") == "not armed"
+    assert rebind.check(NEW, "clear", C) == "not armed"
     code, body = await hookapi.rebind_arm(None, {}, {})
     assert code == 200 and body == {"armed": rebind.ARM_SEC}
-    assert rebind.check(NEW, "clear") == ""
+    assert rebind.check(NEW, "clear", C) == ""
     assert hookapi._ROUTES[("POST", "/v1/rebind/arm")] is hookapi.rebind_arm
     assert hookapi.rebind_arm in hookapi._NO_CLIENT_ROUTES
 

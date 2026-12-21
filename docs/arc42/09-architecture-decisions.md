@@ -8034,14 +8034,20 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
      listed to no model and asks no permission; the model sees only "hook success". A tool
      result that is a JSON hook output reaches the new conversation as `additionalContext`.
      When the named server is not connected, Claude Code shows "hook failed: MCP server … not
-     connected" for that hook.
+     connected" for that hook. `mcp_tool` came with Claude Code 2.1.118 (its CHANGELOG); 2.1.117
+     drops every hook of a plugin whose `hooks.json` holds one, its command hooks too (tested).
+   - Only Claude Code reads `_meta.ui.visibility`: Codex, Cursor and Vibe list a hidden tool to
+     their models, and a client started from a Claude Code shell inherits its
+     `CLAUDE_CODE_SESSION_ID` (review of #1232).
 
    *Decision:*
    1. **The proof is the connection, not a file or a process id.** A call that arrives on the
       server's own stdio connection comes from the Claude Code process that started it; another
       session in the same checkout has its own connection and cannot reach this one. A hidden,
       hook-only tool, `rebind_session(session_id, source)`, takes the id; no lookup by workspace
-      is involved, so the tie check of RT-6.57 is not weakened.
+      is involved, so the tie check of RT-6.57 is not weakened. A call through any other MCP
+      client (the handshake's name is not `claude-code`) moves nothing: those list the tool to
+      their models.
    2. **After `/clear` or `/resume`: armed by the old id.** The `SessionEnd` hook (`reason` `clear`
       or `resume`) finds the server under its old id exactly as today (`cb_bus_file`, no
       workspace fallback) and calls `POST /v1/rebind/arm` on the hook API; the server accepts one
@@ -8050,8 +8056,11 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    3. **`--continue` and `--resume` without an id: bound at the first prompt** (the owner's
       decision 2). A `UserPromptSubmit` `mcp_tool` hook calls the tool with `source` `prompt` at
       every prompt. Unarmed, it moves only a server that is not bound yet: a call with the
-      server's own id binds it (the first prompt of an ordinary start), and while it is unbound a
-      call with another id moves it once. A bound server ignores it.
+      server's own id binds it, and so does any authenticated hook API request but the arming (a
+      hook that found the server under its id: an ordinary start's `SessionStart` hook already),
+      so only a `--continue` launch's server stays unbound; while it is unbound a call with
+      another id moves it once. A bound server ignores it. The prompt hook beside that first call
+      waits up to 0.6 s for the move.
    4. **Never another live server's id.** The server refuses a new id whose
       `endpoint-sid-<key>.env` names a live server (`CB_BUS_PID`), as `hookapi` already refuses to
       overwrite one, or whose nonce file's lock another live process holds.
@@ -8062,7 +8071,9 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
       process's** (the owner's decision 1, variant a): crown, TASKs and the HELLO thread stay with
       the agent; `nonce-sid-<new key>.env` gets its part, the old nonce file stays for a later
       `--resume` of the old conversation, and its lock stays held to the exit, so that resume
-      gets a name of its own while this server runs (RT-6.36). The kept state and the turn files
+      gets a name of its own while this server runs (RT-6.36). A part kept for the new id before
+      is overwritten, so a later `--resume` of that conversation in a new process comes back under
+      this server's name: the name follows the process. The kept state and the turn files
       are keyed by the NATS name (`cb_state_key`) and do not move. The takeover marker
       (`copied-<name>.env`) keeps the old tie; the carried nonce file names the agent on a
       restart.
@@ -8071,9 +8082,10 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
       move after `/clear` or `/resume`, `context cleared · open: <TASK ids>`, and the tool's answer
       to the `SessionStart` hook carries the new conversation's `additionalContext`: the kept
       session, the HELLO thread and the open TASKs this agent took, each with its thread.
-   7. **Fails to today.** No arming, no hook run, a refusal, or an `mcp_tool` hook not run (an
-      older Claude Code): nothing moves, and point 8's line with `/mcp`, reconnect stays the
-      answer. The hook API keeps its key across a move, so a client that read the old endpoint
+   7. **Fails to today, and a minimum Claude Code.** No arming, no hook run, a refusal, or an
+      `mcp_tool` hook not run: nothing moves, and point 8's line with `/mcp`, reconnect stays the
+      answer. Claude Code before 2.1.118 drops every hook of the plugin, so 0.131.0 needs 2.1.118
+      or later (its `Needs:` line). The hook API keeps its key across a move, so a client that read the old endpoint
       file during the move still reaches it.
    8. **Out of scope.** `fork` is a new session and never rebinds. OpenCode and pi pass their own
       session ids through their adapters (`OPENCODE_SESSION_ID`, `PI_SESSION_ID`) and are not
