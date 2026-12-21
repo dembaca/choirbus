@@ -16,12 +16,16 @@ func fresh(snap *Snapshot, at time.Time, names ...string) {
 
 func TestClaimsHolderIsTheFirstFreshClaimant(t *testing.T) {
 	c := &Claims{Clock: func() time.Time { return t0 }}
+	holder := func(channel string, snap *Snapshot, member func(ch, name string) bool, want string) {
+		t.Helper()
+		if got := c.Holder(channel, snap, 90*time.Second, member); got != want {
+			t.Fatalf("holder %q, want %q", got, want)
+		}
+	}
 	if c.Read() {
 		t.Fatal("claims read before they were")
 	}
-	if got := c.Holder("home", New(), time.Minute, nil); got != "" {
-		t.Fatalf("holder %q before the claims were read", got)
-	}
+	holder("home", New(), nil, "") // no claims read yet
 	if !c.Now().IsZero() {
 		t.Fatal("a time known before the claims were read")
 	}
@@ -43,12 +47,6 @@ func TestClaimsHolderIsTheFirstFreshClaimant(t *testing.T) {
 	}
 	snap := New()
 	fresh(snap, t0, "a", "b", "old")
-	holder := func(channel string, snap *Snapshot, member func(ch, name string) bool, want string) {
-		t.Helper()
-		if got := c.Holder(channel, snap, 90*time.Second, member); got != want {
-			t.Fatalf("holder %q, want %q", got, want)
-		}
-	}
 	holder("home", snap, nil, "a")
 	// the first claimant not fresh: the next one
 	snap.Observed("a", "owner", "", Online, t0.Add(-time.Hour))
