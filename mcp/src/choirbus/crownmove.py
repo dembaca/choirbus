@@ -13,7 +13,8 @@ like the server's other own events.
   for `release` without `to` (point 3: the hand-back), until this agent loses the crown.
 - `lost`: the view names another holder after this agent held it. Not told when this agent
   gave the crown up itself (`left`: a `release`, a step aside for a handover); a self-yield
-  of its server (not reachable, a missing receipt) and the 23 h claim renewal are moves. The
+  of its server (not reachable, a missing receipt) is a move; the 23 h claim renewal is none
+  (it keeps its place since 0.131.0). The
   agent it moved to is kept: a hand-back recorded by that agent's release is taken (a take
   over NATS, the take of RT-6.6 step 4 on Mattermost), once.
 """

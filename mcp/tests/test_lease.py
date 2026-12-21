@@ -65,7 +65,6 @@ def _the_session_has_its_name(monkeypatch):
 @pytest.fixture
 def mm(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    monkeypatch.setenv("CB_MM_CHANNEL_ID", CHANNEL)
     monkeypatch.setenv("CORRAL_WORKDIR", "/work/proj")
     for var in ("CB_MM_PROJECT_CHANNEL_ID", "MM_AGENT_PREFIX", "CB_MM_BOT_USERNAME", "MM_REG_BOT_NAME",
                 "CB_LEASE_SEC"):

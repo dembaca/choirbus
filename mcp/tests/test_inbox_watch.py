@@ -89,14 +89,13 @@ async def test_missing_project_channel_does_not_lose_the_default():
 
 
 @pytest.mark.asyncio
-async def test_a_channel_given_only_by_id_is_watched_and_counted(monkeypatch):
-    """RT-6.2 step 1: with only MM_PROJECT_CHANNEL_ID set (no project channel
-    name), the inbox watches that channel, and the hook API counts from the
-    same list: what the Stop hook counts is what wait_for_events delivers."""
+async def test_the_home_without_a_project_channel_name_is_watched_and_counted():
+    """RT-6.2 step 1: the home the port gives (work_channel_id) is watched even when no project
+    channel name resolves to it, and the hook API counts from the same list: what the Stop hook
+    counts is what wait_for_events delivers."""
     from choirbus import hookapi
 
     proj = "p" * 26
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", proj)
     client = _FakeClient()
     client.work_channel_id = lambda: _const(proj)
     inbox = WebSocketInbox(client=client)

@@ -41,8 +41,23 @@ and OpenCode and pi have no way to rotate: there the person removes the store's 
 or types the command in Claude Code on that machine. Where a runbook or a person's notes name
 `choirbus-login.sh rotate`, point them to the slash command.
 
-<!-- To fill once merged: what #1242 (the crown keeps its place at the 23-hour renewal, in a fleet
-of mixed versions) means for an operator, by its author. -->
+**The crown keeps its place at the 23-hour renewal** (#1242,
+[RT-6.38 step 1](../arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)): before, a crown holder's
+claim was renewed as a new claim every 23 hours, so the crown moved behind the agents that stood behind it
+and a home rotated its coordinator once a day. Now the renewal names the place it keeps (`since`) and the
+holder stays; a handover (`release(to=…)`) keeps its target in front. **Update every server of a home
+to 0.131.0:** a host of 0.130.0 or older reads the renewal as a plain claim, and the sender sends the
+place only while every agent of the home with a claim or a membership shows 0.131.0 on its presence card
+(one without a card counts as older), so in a mixed fleet the crown still rotates once a day, as before,
+until the last host is updated. No setting changes. One bound remains: a place is kept for 7 days at most,
+so the crown rotates once a week at the latest.
+
+**Two channel ids can leave the launchers** (#1130,
+[RT-6.22 step 7](../arc42/06-runtime-view.md#622-guest-channels)): a host reads neither
+`CB_MM_CHANNEL_ID` (the lobby's Mattermost id) nor `CB_MM_PROJECT_CHANNEL_ID` any more; it knows
+the lobby and its homes by name and the login service's channel record. Set, they do nothing;
+remove them from launchers and `.envrc` files when convenient. Their old names `MM_CHANNEL_ID` and
+`MM_PROJECT_CHANNEL_ID` already refused the start and still do, now with "remove it".
 
 ## Upgrading to 0.130.0: the chart, and no command at the host
 

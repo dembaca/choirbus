@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-
 if TYPE_CHECKING:
     from .port import ChatPort
 
@@ -28,8 +27,7 @@ async def watched_channel_ids(client: ChatPort) -> set[str]:
     what the Stop hook counts is what wait_for_events can hand over. A
     channel that does not resolve is left out, the others still count."""
     ids: set[str] = set()
-    names = dict.fromkeys(n for n in (client.channel_name, client.project_channel_name) if n)
-    for name in names:
+    for name in dict.fromkeys(n for n in (client.channel_name, client.project_channel_name) if n):
         try:
             ids.add(await client.get_channel_id(name))
         except Exception as exc:  # noqa: BLE001 — a channel that is not there

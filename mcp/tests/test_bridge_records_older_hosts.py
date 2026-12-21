@@ -87,10 +87,12 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1190/#1193 (0.130.0, ADR-038; again for the closed state of an old trust.json): trust.py, ownerkeys, pinning, joinfile, config and natsbus's trust
         # handler lost the host's commands, trust.json and the mark, which this walk reaches; no reader of a
-        # bridge record changed: the tags pass again
+        # bridge record changed: the tags pass again; #1242 (0.131.0): natsbus's crown claim gained the
+        # renewal's `since` (`encode_claim`, `decode_claim_since`, `_on_claim`, `_on_renewal`; again after the review: one rule on both paths), which this walk reaches
+        # and no older reader needs (an older host reads any claim object and ignores the key): the tags pass again
         # #1130 (0.131.0): config's `UNREAD` gained CB_MM_CHANNEL_ID and CB_MM_PROJECT_CHANNEL_ID, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "7da777bd69a6e7b4beeafbb531cc7bfe27e03b782a075a2ffe1e83112fe4b31a",
+        "45d5259ceb92807fe6db839e06301d666f36fc620e4de96d195d79107e8312d6",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -332,4 +334,18 @@ def test_the_signed_settings_are_read_since_0_115_and_the_crown_by_every_host(
     rec, why = at.verify_crown(_jws("bridge-crown.jws"), keys, channel_id=HOME, now=NOW)
     assert why == "" and rec is not None
     assert [c.name for c in rec.candidates][:2] == ["agent-x", "agent-a"] and rec.candidates[0].owner == "carol"
+    check_proven(from_tag, _digests, PROVEN)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_every_host_reads_a_renewal_claim_as_a_claim_that_moves_behind(
+        host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 1 (0.131.0): a renewal keeps its place only where it is read as one. A host
+    before 0.131.0 reads the same bytes as a plain claim (no take, no `to`; `since` ignored), which
+    moves behind in its own order, so a renewal goes out only when every claimant of the home runs
+    0.131.0 or newer (`NatsPort._renews_everywhere`): the two orders then never differ."""
+    mods, from_tag = _readers(host, monkeypatch)
+    nb = mods["natsbus"]
+    assert nb.decode_claim(natsbus.encode_claim(since=1_800_000_000.0)) == (False, "")
+    assert nb.decode_claim(natsbus.encode_claim(True, "agent-x", 1_800_000_000.0)) == (True, "agent-x")
     check_proven(from_tag, _digests, PROVEN)
