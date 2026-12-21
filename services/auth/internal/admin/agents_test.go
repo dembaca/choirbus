@@ -10,6 +10,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 )
 
@@ -271,5 +272,29 @@ func TestAgentsTheMandateEndsWhenTheHomeItNamesIsHaltedOrRetired(t *testing.T) {
 	set("ops")
 	if a := e.home(t, "mine").Agents; a == nil || a.Mandate == nil || a.Mandate.Home != "ops" {
 		t.Fatalf("a mandate naming a home that is not closed stays: %+v", a)
+	}
+}
+
+// #1134: a halt that comes between the check of the named home and the write
+// of the mandate is seen by the setter after its write: the mandate is ended
+// and the answer is 409.
+func TestAgentsAMandateWrittenWhileTheNamedHomeIsHaltedIsEnded(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 10})
+	e.create(t, e.carol, "mine")
+	e.create(t, e.carol, "ops")
+	t.Cleanup(func() { afterMandateCheck = func() {} })
+	afterMandateCheck = func() { // the halt's write lands here, its scan found no mandate yet
+		c, rev, _, err := e.store.Channel(ctx(t), "ops")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Halt = &directory.Halt{By: "sub-carol", At: time.Now()}
+		if _, err := e.store.PutChannel(ctx(t), c, rev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.send(t, "PUT", agentsPath, e.carol, `{"mandate":{"home":"ops"}}`, 409)
+	if a := e.home(t, "mine").Agents; a != nil && a.Mandate != nil {
+		t.Fatalf("the mandate stands: %+v", a)
 	}
 }

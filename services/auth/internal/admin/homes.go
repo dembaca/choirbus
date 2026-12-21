@@ -62,6 +62,14 @@ func (h *handler) writeHome(w http.ResponseWriter, r *http.Request, id token.Ide
 // RT-6.50 step 8): a halt or a retirement must not wait for the consumers'
 // inactive threshold. Never set for a lifted halt.
 func (h *handler) writeHomeSweeping(w http.ResponseWriter, r *http.Request, id token.Identity, name, event string, change any, step homeStep, sweep bool) {
+	h.writeHomeThen(w, r, id, name, event, change, step, sweep, nil)
+}
+
+// writeHomeThen is writeHomeSweeping with a check after the write went
+// through: a deny from it answers instead of the home (the write stays; the
+// check has undone what it must). The agents route uses it to look at the
+// home a mandate names once the mandate is written (#1134).
+func (h *handler) writeHomeThen(w http.ResponseWriter, r *http.Request, id token.Identity, name, event string, change any, step homeStep, sweep bool, after func(context.Context) *deny) {
 	ctx := r.Context()
 	for range writeRetries {
 		c, rev, found, err := h.store.Channel(ctx, name)
@@ -90,7 +98,13 @@ func (h *handler) writeHomeSweeping(w http.ResponseWriter, r *http.Request, id t
 		h.logWrite(id, event, name, change)
 		if sweep {
 			h.sweepHome(r, name)
-			h.dropMandatesNaming(ctx, name)
+			h.dropMandatesNaming(context.WithoutCancel(ctx), name)
+		}
+		if after != nil {
+			if d := after(ctx); d != nil {
+				h.denied(w, r, id, d)
+				return
+			}
 		}
 		w.Header().Set("ETag", etag(n))
 		code := http.StatusOK
@@ -109,8 +123,8 @@ func (h *handler) writeHomeSweeping(w http.ResponseWriter, r *http.Request, id t
 // does not reach it, and its lift would bring the mandate back. Each entry is
 // written on its own with its revision; one that changed meanwhile is read
 // again, a failure is logged (the scan is not part of the request's answer).
-// A mandate set in the instant between mandateAllowed's check and this scan
-// stays until the next halt or its own end date.
+// A mandate set at the same moment is caught by the setter's own look at the
+// named home after its write (homeAgents), so one side sees the other.
 func (h *handler) dropMandatesNaming(ctx context.Context, name string) {
 	chs, err := h.store.ListChannels(ctx)
 	if err != nil {

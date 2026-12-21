@@ -197,10 +197,12 @@ func (h *handler) homeAgents(w http.ResponseWriter, r *http.Request, id token.Id
 	if h.isAdmin(id) {
 		event = "home agents set by an administrator"
 	}
-	h.writeHome(w, r, id, r.PathValue("name"), event, p.changed(), h.agentsRole(id, func(ctx context.Context, c *directory.Channel, _ bool) (*deny, error) {
+	name := r.PathValue("name")
+	h.writeHomeThen(w, r, id, name, event, p.changed(), h.agentsRole(id, func(ctx context.Context, c *directory.Channel, _ bool) (*deny, error) {
 		if d, err := h.mandateAllowed(ctx, id, c, p); d != nil || err != nil {
 			return d, err
 		}
+		afterMandateCheck()
 		who := directory.Setter{By: id.Owner, At: h.cfg.Now()}
 		if p.sets() {
 			anchor, d, err := h.anchorOf(ctx, id)
@@ -211,7 +213,32 @@ func (h *handler) homeAgents(w http.ResponseWriter, r *http.Request, id token.Id
 		}
 		p.apply(c, who)
 		return nil, nil
-	}))
+	}), false, func(ctx context.Context) *deny { return h.mandateStillOpen(ctx, name, p) })
+}
+
+// afterMandateCheck is a test's seam between the named home's check and the
+// write of the mandate; nothing in production.
+var afterMandateCheck = func() {}
+
+// mandateStillOpen looks at the home a mandate names once the mandate is
+// written: a halt or retirement that came between mandateAllowed's check and
+// the write was scanned before the mandate stood, so this side ends the
+// mandate itself and answers 409 (#1134). With the halt side's scan after its
+// write and this look after ours, one of them sees the other.
+func (h *handler) mandateStillOpen(ctx context.Context, home string, p agentsPlan) *deny {
+	if p.mandate == nil {
+		return nil
+	}
+	ctx = context.WithoutCancel(ctx)
+	target, _, found, err := h.store.Channel(ctx, p.mandate.Home)
+	if err == nil && found && target.Halt == nil && target.Retired == nil {
+		return nil
+	}
+	h.dropMandate(ctx, home, p.mandate.Home)
+	if err != nil {
+		return &deny{http.StatusServiceUnavailable, "mandate: the named home could not be read, the mandate is not kept"}
+	}
+	return &deny{http.StatusConflict, "mandate: that home is halted or retired"}
 }
 
 // mandateAllowed refuses a mandate set while the home is halted (a lift
