@@ -24,7 +24,7 @@ from choirbus import keystore, login
 TEST = "mcp/tests/test_nkey_older_hosts.py"
 HOST = "v0.130.0"  # the last release with the one shared seed entry
 WRITERS = ("device_seed", "rotate_device_seed", "nkey_seed_entry")
-PROVEN = {"keystore": "ec8cce7bac146b687fa0b803dcf2531500aefbc5180bf159e639d1af8076d2f9"}
+PROVEN = {"keystore": "87b793b38842b93f8b28db3d7c1a84bd360129bc4aeedf7b80a32a64ebd353b1"}
 
 
 def _digests() -> dict[str, str]:

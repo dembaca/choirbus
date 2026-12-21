@@ -1358,8 +1358,11 @@ class Login:
         human = self._human().strip()
         await self._io(self.nkey)  # held before its seed goes: this process keeps its key
         try:
-            entry = self._entry(human) if human else self._seed_entry()
-            async with self._file_lock(entry, ROTATE_LOCK_WAIT_SEC):
+            # The refresh entry's lock; the seed's own is taken by rotate_device_seed (#1266), so
+            # without a person there is none to hold here (a second flock of the same file in this
+            # process would only wait for itself).
+            lock = self._file_lock(self._entry(human), ROTATE_LOCK_WAIT_SEC) if human else contextlib.nullcontext()
+            async with lock:
                 self._rotate_at.append(now)  # counted once a removal is attempted
                 stored, failed = await self._remove_held(human)
         except LoginError as exc:  # the lock held by another process (an approval waiting)

@@ -27,7 +27,8 @@ keeps its NATS user key per console (issuer and client) instead of one per store
 its first start each installation takes the store's shared key over, so no agent asks for a new
 approval. From then on `/choirbus:join rotate` gives only its own installation a new key; the
 others run on. The shared entry `nkey_seed` stays in the store, only read, so a host before 0.131.0
-on the same laptop keeps its key; a later release that serves no such host removes it.
+on the same laptop keeps its key; a later release that serves no such host removes it. Until an
+installation's first rotate, installations that took the shared key over still share one public key.
 
 **Images tagged `:dev`** come from the `dev` branch on every push, before any test
 ([ADR-039](../arc42/09-architecture-decisions.md#adr-039-a-long-lived-dev-branch-for-the-lab-main-for-releases-only-and-hotfixes-from-the-last-tag)):

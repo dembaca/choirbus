@@ -236,7 +236,9 @@ def test_the_texts_name_the_store_and_the_keycloak_session():
     """RT-6.34 step 10: the rotation acts on this session's store; a copy of the token is ended
     by ending the Keycloak session."""
     for text in (login.ROTATED, login.ROTATED_REVOKING, login_notice.NOTICE_HOST_KEY):
-        assert "the same corral sandbox, or outside corral" in text and "account page, Sessions" in text
+        assert "same corral sandbox" in text and "outside corral" in text and "account page, Sessions" in text
+        assert "console" in text  # only this console's key (#1266)
+    assert "choirbus-login.sh rotate" not in login_notice.NOTICE_HOST_KEY  # it needs the one-time code
     # the revocation is named only where a login was stored
     assert "revoked at Keycloak" in login.ROTATED_REVOKING and "none is revoked" in login.ROTATED
 

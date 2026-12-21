@@ -8015,10 +8015,12 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    `/choirbus:join rotate` for the lab gave the pilot's and production's sessions on the same
    laptop a new key too, and each needed a new approval. *Decision:* the seed lives in an entry
    per issuer and client (`keystore.nkey_seed_entry`, a hash spelled as `refresh_entry`'s, without
-   the person: the key is the device's in that installation). The first start of 0.131.0 takes
+   the person: the key is the device's in that installation; two consoles with the same issuer and client
+   share one key). The first start of 0.131.0 takes
    the shared `nkey_seed` over into its own entry, under that entry's lock, so every installation
-   keeps the public key it was approved with and no new approval is asked. The shared entry is
-   only read from then on: no release writes or deletes it, so a host before 0.131.0 on the same
+   keeps the public key it was approved with and no new approval is asked. A host never makes,
+   changes or deletes the shared entry from then on (its one write left is the move of an earlier
+   state directory's seed into a store that has none), so a host before 0.131.0 on the same
    store keeps its key (`mcp/tests/test_nkey_older_hosts.py`, proven with 0.130.0's own code); it
    goes with the release that serves no host before 0.131.0. A rotate leaves `rotated` in its own
    entry instead of a seed, so the next start makes a new key and never takes the shared one over
