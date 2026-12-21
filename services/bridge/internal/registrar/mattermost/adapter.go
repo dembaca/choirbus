@@ -591,6 +591,13 @@ func (m *Adapter) UpdateBotDescription(ctx context.Context, id, description stri
 	return m.do(ctx, http.MethodPut, "/api/v4/bots/"+url.PathEscape(id), map[string]string{"description": description}, m.Cfg.Token, nil)
 }
 
+// UpdateBotDisplayName sets the bot's display name (PUT /api/v4/bots/<id>, a
+// patch; the username stays, #413): a bot made with its NATS name shown gets
+// the readable name its record states (#1286).
+func (m *Adapter) UpdateBotDisplayName(ctx context.Context, id, display string) error {
+	return m.do(ctx, http.MethodPut, "/api/v4/bots/"+url.PathEscape(id), map[string]string{"display_name": display}, m.Cfg.Token, nil)
+}
+
 // EnableBot enables the disabled bot with user id id again.
 func (m *Adapter) EnableBot(ctx context.Context, id string) error {
 	return m.do(ctx, http.MethodPost, "/api/v4/bots/"+url.PathEscape(id)+"/enable", nil, m.Cfg.Token, nil)

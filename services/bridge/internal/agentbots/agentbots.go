@@ -639,6 +639,31 @@ func (b *Bots) botName(name string) string {
 	return b.Prefix + name
 }
 
+// displayName is what Mattermost shows for the agent's bot user where it
+// shows full names (#1286): taken from the username itself, so the two never
+// differ — the readable name when the bot is under it, else the NATS name.
+func (b *Bots) displayName(user, name string) string {
+	if user != b.Prefix+name {
+		return strings.TrimPrefix(user, b.Prefix)
+	}
+	return name
+}
+
+// showAlias gives a bot made with the NATS name as its display name the
+// readable one (#1286), once the record states it; the username is never
+// renamed (#413). Best effort: the bot works either way.
+func (b *Bots) showAlias(ctx context.Context, found core.Agent, shown, name string) {
+	display := b.displayName(found.Username, name)
+	if shown != name || display == name {
+		return
+	}
+	if err := b.Admin.UpdateBotDisplayName(ctx, found.ID, display); err != nil {
+		b.Log.Warn("agentbots: the display name stays the NATS name", "agent", name, "err", err)
+		return
+	}
+	b.Log.Info("agentbots: display name set to the readable name", "agent", name, "display", display)
+}
+
 // aliasUsernameRE is the readable name's form (ADR-018): lower-case, a
 // hyphen held, at most 32 characters — the bridge's own username shape.
 var aliasUsernameRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{1,31}$`)
@@ -728,7 +753,7 @@ func (b *Bots) createBot(ctx context.Context, user, name string, owner *core.Hum
 	if !b.recordKnown(name) {
 		return core.Agent{}, ErrNoRecordYet
 	}
-	a, err := b.Admin.CreateAgent(ctx, user, name, Marker+name)
+	a, err := b.Admin.CreateAgent(ctx, user, b.displayName(user, name), Marker+name)
 	if err != nil {
 		return core.Agent{}, fmt.Errorf("create: %w", err)
 	}
@@ -852,6 +877,7 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 			return core.Agent{}, fmt.Errorf("restore the mark: %w", err)
 		}
 	}
+	b.showAlias(ctx, *found, bot.DisplayName, name)
 	b.remember(ctx, name, user) // #525: a readable bot made before the list
 	return *found, nil
 }
