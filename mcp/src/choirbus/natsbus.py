@@ -50,7 +50,7 @@ from typing import AbstractSet, Any, Protocol, cast
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 
-from . import a2a, ids
+from . import a2a, askhint, ids
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -2563,6 +2563,10 @@ class NatsBus:
         # The open asks for the ask record (RT-6.43 step 5): the MCP server sets it; `human` is the asked human's username, mapped here through
         # the own attestation. None publishes no record.
         self.ask_source: Callable[[], Iterable[OpenAsk]] | None = None
+        # #1265: the unsigned answers this host dropped, for the hint record; None: no record.
+        self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
+        self._hint_sent: tuple[askhint.AskHint, ...] | None = None  # the hints of the last record
+        self._hint_sent_at = 0.0  # monotonic
         self._ask_now = asyncio.Event()
         self._ask_sent: tuple[OpenAsk, ...] | None = None  # the asks of the last record published
         self._ask_sent_at = 0.0  # monotonic
@@ -3411,6 +3415,12 @@ class NatsBus:
                 raise
             except Exception as exc:  # noqa: BLE001 — the next check tries again
                 log.info("nats bus: the ask record was not published: %s", type(exc).__name__)
+            try:  # #1265: after the record, the hint record, only when there is a hint to say
+                await self.publish_hints()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — a note for people, never a reason to stop
+                log.info("nats bus: the ask hint record was not published: %s", type(exc).__name__)
             try:  # #667 part 2: after the record, the full cards it may cut
                 await self.publish_cards()
             except asyncio.CancelledError:
@@ -3444,6 +3454,30 @@ class NatsBus:
         self._ask_failed = None
         self._ask_sent, self._ask_sent_at = asks, now
         self._ask_cut = record_cuts(body)
+        return True
+
+    @property
+    def _hint_subject(self) -> str:
+        """`<presence>.askhint.<home>.<name>`: the one subject the login service grants this agent
+        for its hints (#1265), in its home alone."""
+        return f"{self._s.presence}.askhint.{self._channel(self._s.home)}.{self.name}"
+
+    async def publish_hints(self) -> bool:
+        """The hint record, when the hints changed or it is due for renewal while there is a hint
+        (an empty list publishes only to replace one that was sent: an old record runs out by its
+        exp anyway); True when one went out. A host that never dropped an unsigned answer sends
+        none at all, so a console or bridge before 0.131.0 never sees the subject (#1265)."""
+        source = self.hint_source
+        if source is None:
+            return False
+        hints = tuple(source())
+        now = time.monotonic()
+        sent = self._hint_sent
+        due = sent is not None and bool(hints) and now - self._hint_sent_at >= ASK_RENEW_SEC
+        if (sent is None and not hints) or (hints == sent and not due):
+            return False
+        await self._publish(self._hint_subject, askhint.encode(list(hints), self._iat()))
+        self._hint_sent, self._hint_sent_at = hints, now
         return True
 
     def card_cut(self, ask: str) -> bool:

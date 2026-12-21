@@ -137,6 +137,7 @@ from typing import Any, NamedTuple, Protocol, cast
 
 from . import (
     a2a,
+    askhint,
     files,
     identity,
     lease,
@@ -897,6 +898,9 @@ class NatsPort:
         # The open asks for the ask record on `<presence>.ask.<home>.<name>` (RT-6.43 step 5);
         # set like card_source, read at every check of the bus. None: no record.
         self.ask_source: Callable[[], list[natsbus.OpenAsk]] | None = None
+        # The unsigned answers this host dropped, for the hint record on
+        # `<presence>.askhint.<home>.<name>` (#1265, RT-6.11 step 9); None: no record.
+        self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
         # Plan B piece 6: the server's mention check (text -> text), run with the Mattermost
         # adapter on a post that goes to Mattermost while asks go over NATS (_for_mattermost).
         self.unmention: Callable[[Any, str], Awaitable[str]] | None = None
@@ -1085,6 +1089,7 @@ class NatsPort:
                 bus.trust_source = self._trust_flags  # RT-6.54 step 8
                 bus.shown_source = lease.presence_shown  # plan B piece 9: None while it is off
                 bus.ask_source = self._asks
+                bus.hint_source = self.hint_source
                 await bus.start()
                 try:  # a start that fails from here stops its bus: the retry starts the only one
                     self._up = True

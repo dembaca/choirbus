@@ -27,7 +27,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, arrival, askclass, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, files, gate,
+    __version__, a2a, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, files, gate,
     hookapi,
     follow, hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, rebind,
@@ -491,6 +491,8 @@ def wire_nats(port: Any) -> None:
     port.unmention = _unmention_text  # plan B piece 6: a post that goes on to Mattermost (RT-6.11)
     port.on_permission = _permission_answer  # plan B piece 10: the verdict over NATS (RT-6.13)
     asks.on_change = port.asks_changed
+    port.hint_source = askhint.BOOK.items  # #1265, RT-6.11 step 9
+    askhint.BOOK.on_change = port.asks_changed
     stats.nats_publish = port.publish_stats
 
 
@@ -4057,6 +4059,7 @@ def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any
         item["not_approver"] = True
         item["unsigned"] = True
         item["unsigned_hint"] = UNSIGNED_HINT
+        askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
 
 
 def _human_task(event: Any, item: dict[str, Any]) -> bool:
