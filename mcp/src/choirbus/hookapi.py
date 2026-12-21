@@ -789,9 +789,12 @@ async def pending(client: ChatPort, query: Mapping[str, str], body: Mapping[str,
     rows = await counted(client)
     # A stall the server noticed waits in the inbox like a message (RT-6.19).
     waits = 1 if stall.waiting() else 0
-    result: dict[str, Any] = {"count": sum(r.waiting for r in rows) + waits}
+    ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
+    result: dict[str, Any] = {"count": sum(r.waiting for r in rows) + waits + ctx_waits}
     if waits:
         result["stall"] = waits
+    if ctx_waits:
+        result["crown_ctx"] = ctx_waits
     if rows and query.get("detail") == "1":
         result["channels"] = await unread.detail(client, rows)
     return 200, result
@@ -1537,10 +1540,13 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
         return 200, turnend.no_wake()
     count = sum(r.waiting for r in await counted(client))
     waits = 1 if stall.waiting() else 0  # a stall event for the coordinator (RT-6.19)
+    ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
     if count > 0:
-        return 200, turnend.wake_pending(count + waits)
+        return 200, turnend.wake_pending(count + waits + ctx_waits)
     if waits:
         return 200, turnend.wake_stall()
+    if ctx_waits:
+        return 200, turnend.wake_crown_ctx()
     _, fresh = await ask_reactions(client, query, body)
     if fresh["fresh"] > 0:
         return 200, turnend.wake_reactions(fresh["fresh"])

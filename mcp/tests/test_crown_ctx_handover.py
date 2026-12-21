@@ -95,8 +95,8 @@ async def test_the_pause_blocks_neither_a_release_to_nor_a_takeover(w: World) ->
     assert out.startswith(f"released, handed to {PREFIX}{NAME_B}: ")
 
 
-async def test_no_roster_keeps_the_reminder_due(w: World, told: list[dict[str, Any]],
-                                                monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_an_unreadable_roster_still_gives_the_event_once(w: World, told: list[dict[str, Any]],
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
     async def none(client: Any) -> list[RosterEntry]:
         return []
 
@@ -105,4 +105,25 @@ async def test_no_roster_keeps_the_reminder_due(w: World, told: list[dict[str, A
     await w.tick()
     monkeypatch.setattr(crownmove, "_gained_at", time.monotonic() - ctxhandover.PAUSE_SEC - 1)
     await lease.ctx_handover(w.port)  # type: ignore[arg-type]
-    assert told == [] and usage.handover_due(ctxhandover.AT, ctxhandover.REARM_BELOW)
+    await lease.ctx_handover(w.port)  # type: ignore[arg-type]
+    assert len(told) == 1 and told[0]["candidate"] is None and "fresh session" in told[0]["text"]
+
+
+async def test_a_hooks_only_session_hears_it_and_the_push_carries_its_fields(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The count and the wake of the hooks (`/v1/pending`, `/v1/wake`) and the channel push:
+    the event is waiting, like a stall, and its `ctx` and `candidate` reach the tag."""
+    from choirbus import channel, hookapi, turnend
+
+    monkeypatch.setattr(ctxhandover, "waiting", lambda: True)
+
+    async def counted(client: Any) -> list[Any]:
+        return []
+
+    monkeypatch.setattr(hookapi, "counted", counted)
+    code, out = await hookapi.pending(None, {}, {})  # type: ignore[arg-type]
+    assert code == 200 and out["count"] == 1 and out["crown_ctx"] == 1
+    assert turnend.wake_crown_ctx()["reason"] == "crown_ctx"
+    meta = channel.notification({"kind": ctxhandover.KIND, "post": {"message": "m"}, "ctx": 80,
+                                 "candidate": "agent-b"})["meta"]
+    assert meta["ctx"] == "80" and meta["candidate"] == "agent-b"

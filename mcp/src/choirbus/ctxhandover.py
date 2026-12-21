@@ -36,6 +36,14 @@ PAUSE_SEC = 1800  # after the crown came to this agent, no reminder for this lon
 # Set by server.py: the event for this agent, `(text, fields)`.
 sink: Callable[[str, dict[str, Any]], None] = lambda text, fields: None  # noqa: E731
 
+
+def _none_waits() -> bool:
+    return False
+
+
+# Set by server.py: whether the event waits in the inbox, uncollected (the hooks' counts, RT-6.2).
+waiting: Callable[[], bool] = _none_waits
+
 # The model families in the order of their strength; a model no word names counts for nothing.
 _TIERS = (("fable", 4), ("opus", 3), ("sonnet", 2), ("haiku", 1))
 
@@ -46,20 +54,24 @@ def tier(model: str) -> int:
     return next((rank for word, rank in _TIERS if word in low), 0)
 
 
+def _room(r: RosterEntry) -> tuple[int, float] | None:
+    """(model strength, context) of a row that may take the crown over; None for the others:
+    the coordinator, a guest, an unknown or weak model, no context reported, too little room."""
+    ctx = r.usage.get("ctx")
+    rank = tier(r.stated.get("model", ""))
+    if r.coordinator or r.crown or r.crown_of or rank < MIN_TIER:
+        return None
+    return (rank, float(ctx)) if isinstance(ctx, (int, float)) and ctx < CANDIDATE_BELOW else None
+
+
 def pick(rows: Sequence[RosterEntry]) -> RosterEntry | None:
-    """The reachable agent that is not the coordinator, reports a context below
-    `CANDIDATE_BELOW` and has the strongest known model (at least `MIN_TIER`), the one with the most room among
-    equals; None when no row qualifies."""
+    """The reachable agent that may take the crown over (`_room`) with the strongest known
+    model, the one with the most room among equals; None when no row qualifies."""
     best: tuple[int, float, RosterEntry] | None = None
     for r in rows:
-        ctx = r.usage.get("ctx")
-        rank = tier(r.stated.get("model", ""))
-        if r.coordinator or r.crown or r.crown_of or rank < MIN_TIER or not isinstance(ctx, (int, float)):
-            continue
-        if ctx >= CANDIDATE_BELOW:
-            continue
-        if best is None or (rank, -ctx) > (best[0], -best[1]):
-            best = (rank, ctx, r)
+        room = _room(r)
+        if room and (best is None or (room[0], -room[1]) > (best[0], -best[1])):
+            best = (*room, r)
     return best[2] if best else None
 
 

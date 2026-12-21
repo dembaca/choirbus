@@ -2748,22 +2748,23 @@ async def ctx_line(client: ChatPort) -> None:
         log.info("ctx line not posted: %s", exc)
 
 
+async def _reminder_wanted(client: ChatPort) -> bool:
+    """The agent holds the crown, and not since less than ctxhandover.PAUSE_SEC."""
+    return (_beats(client) and crown_held(await _user_id(client))
+            and crownmove.held_age() >= ctxhandover.PAUSE_SEC)
+
+
 async def ctx_handover(client: ChatPort) -> None:
     """The crown holder's context reached ctxhandover.AT (#454, RT-6.6 step 16): one event of
-    its own per context window naming a candidate. Not a holder, or the crown came to it
-    within ctxhandover.PAUSE_SEC: nothing, and the reminder stays due. Never raises."""
+    its own per context window naming a candidate, or none when the roster holds none (also an
+    unreadable one: it is not read again at every report). Not a holder, or the crown came to
+    it within ctxhandover.PAUSE_SEC: nothing, and the reminder stays due. Never raises."""
     try:
-        if not _beats(client):
+        if not await _reminder_wanted(client):
             return
-        uid = await _user_id(client)
-        if not crown_held(uid) or crownmove.held_age() < ctxhandover.PAUSE_SEC:
-            return
-        rows = await roster(client)
-        if not rows:
-            return  # the roster could not be read: the reminder stays due
         ctx = usage.take_handover(ctxhandover.AT, ctxhandover.REARM_BELOW)
         if ctx is not None:
-            ctxhandover.tell(ctx, rows)
+            ctxhandover.tell(ctx, await roster(client))
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001
