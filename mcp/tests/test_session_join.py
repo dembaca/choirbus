@@ -113,6 +113,8 @@ def test_hooks_launch_under_bash():
     for entries in hooks.values():
         for entry in entries:
             for hook in entry["hooks"]:
+                if hook["type"] == "mcp_tool":  # a call to the plugin's server (RT-6.60), no shell
+                    continue
                 assert hook["command"].startswith("bash "), hook["command"]
 
 

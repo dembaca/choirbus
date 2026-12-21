@@ -825,6 +825,7 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
    | `POST /v1/denied` | `{tool, preview, reason}` (strings, else `400`) → `{}`: auto mode refused a tool call; kept for the turn, bounded again (RT-6.13 step 8) | `hooks/permission-denied.sh` |
    | `GET /v1/denied` | `{denied: [{tool, preview, reason, at_ms}], asked_after}`: this turn's refusals not yet asked about (at most 10), and whether this session opened an ask after the newest (RT-6.13 step 8) | Stop hook |
    | `POST /v1/denied/reminded` | `{}` → `{}`: the Stop hook asked once this turn, `GET /v1/denied` is empty until the next turn begins (RT-6.13 step 8) | Stop hook |
+   | `POST /v1/rebind/arm` | `{}` → `{armed}`: the `SessionEnd` hook saw `/clear` or `/resume` under this server's id; the hidden tool `rebind_session` may take the new id once within 30 s, needs no bus session ([RT-6.60](#660-the-server-follows-its-session-across-clear-and-a-resume)) |
    | `POST /v1/card/reminded` | `{}` → `{}`: the Stop hook gave `card`, the reminder to announce; none again in this server process (RT-6.14 step 1) |
    | `POST /v1/notice/shown` | `{"keys": [...]}` (or `{"key": ...}`) → `marked`: the theft warning went out, so no second one at a turn end of this process; served without a chat client, like `/v1/login/shown` (RT-6.34) | the same |
    | `GET /v1/wake` | `wake`, `reason` (`dm`, `stall`, `reaction`, `addressed`, `digest`), `count`, `text`: the listener's checks (RT-6.2 step 4) since `?since=MS`, inside the listen window ending at `?until=S` and its gates, else `400`; only looks. With `?wait=S` (whole seconds, at most 55) a long poll: held until those checks wake the agent or `S` is over, then `{wake: false}`, with `reason` `replaced` when a newer request of the session took over; `until` may be left out (step 7) | OpenCode plugin (RT-6.20) and pi extension (RT-6.27), with `wait` (step 7) |
@@ -3100,3 +3101,33 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 4 | `/choirbus:join` with no left mark | Nothing starts; the join shows its state as before |
 | 2, 4 | A join while a leave still runs | It waits for the leave, then signs on again |
 | 2, 4 | A leave while the bus still waits for its login, or a join while a start runs | The leave ends that start (no late going online); the join starts none besides it |
+
+## 6.60 The server follows its session across /clear and a resume
+
+**Purpose:** After `/clear`, an interactive `/resume` or a launch with `--continue`, the Claude Code conversation keeps the MCP server it runs with: the agent keeps its name, its crown status and its HELLO thread, and the hooks, the status line and `/choirbus:join` find the server again, without a reconnect in `/mcp` (ADR-038 point 8 as amended on 2026-12-21, #1232).
+
+**Trigger:** `/clear` or `/resume` in a running Claude Code session; the first prompt after `claude --continue` or `--resume` without an id.
+
+**Participants:** MCP server, Turn hooks; Claude Code, Agent, NATS bus
+
+**Quality goal illustrated:** `#usable` A cleared context keeps its place on the bus; `#secure` only the Claude Code process that started the server can move it, and never onto another live server's session
+
+### Sequence
+
+1. **What Claude Code does** (checked with 2.1.345 for #1232): `/clear` and an interactive `/resume` keep the MCP server process, but give the conversation a new session id, which the server's environment (`CLAUDE_CODE_SESSION_ID`) does not learn; `SessionEnd` runs first with the old id and `reason` `clear` or `resume`, then `SessionStart` with the new id and `source` `clear` or `resume`. After `claude --continue` the server may start under the launch's own id while the hooks carry the continued one. Until the server learns the new id, the hooks find no endpoint file under theirs ([RT-6.57](#657-one-host-several-consoles)).
+2. **Armed by the old id** (`hooks/session-end-arm.sh`): the `SessionEnd` hook, for `reason` `clear` or `resume` only, finds the server under the old id as every hook does (`cb_bus_file`) and calls `POST /v1/rebind/arm` (RT-6.17): one rebind may follow within `rebind.ARM_SEC` (30 s).
+3. **The new id over Claude Code's own connection** (`hooks.json`): an `mcp_tool` hook calls the tool `rebind_session` on `plugin:choirbus:choirbus` with `{"session_id": "${session_id}", "source": …}`, at `SessionStart` (`clear|resume`, `source` from the input) and at every prompt (`UserPromptSubmit`, `source` `prompt`). The call comes over the server's stdio connection, which only the Claude Code process that started it holds; another session in the same checkout has a connection of its own. The tool is hidden from the model (`_meta.ui.visibility` `["app"]`): Claude Code lists it to no model and asks no permission for the hook's call (checked with 2.1.345). Claude Code runs no `mcp_tool` hook at a launch, `--continue` included (no MCP connection yet), so the first prompt's call is the first.
+4. **Whether it may move** (`rebind.check`, `rebind.taken`): nothing moves for a session other than Claude Code's, an id that is no id, or one equal to the server's own (that call marks the server bound); for `clear` and `resume` only while armed (step 2), which the move uses up; for `prompt` only while the server is not bound yet: the first prompt's call with the server's own id binds it, so later prompts move nothing, and a first call with another id (`--continue`) moves it once without arming. Never onto an id whose endpoint file names another live process (`CB_BUS_PID`), or whose nonce file's lock another live process holds.
+5. **What moves** (`rebind.move`): only the files keyed by the session id. The kept part of the agent's name (`nonce-sid-<key>.env`) is copied to the new id, so the agent keeps its NATS name (the name follows the process, the owner's decision of 2026-12-21); the old id's file and its lock stay with this process until it exits, so a later `--resume` of the old conversation gets a name of its own while this server runs ([RT-6.36](#636-a-home-runs-over-nats)). Then the environment's `CLAUDE_CODE_SESSION_ID` becomes the new id, the endpoint file is written under it and the old one removed (`HookAPI.rekey`, new first, so a hook never finds neither; its `CB_TIE` names the new id), the status line's file is written under it and the old one removed (`StatusFile.moved`), and the start report moves (`start-stage-sid-…`). The kept state and the turn files are keyed by the NATS name and do not move. The hook API's key stays.
+6. **The handover without the model** (for `clear` and `resume`): a `/clear` the person types gives the model no turn to post an `IDLE`, so the server posts one fyi line in the agent's HELLO thread, `context cleared · open: <TASK ids>` (`conversation resumed · …` after `/resume`; `lease.hello_line`, not before the agent announced), and answers the hook with the new conversation's `additionalContext`: that it kept the bus session, its HELLO thread, the open TASKs this agent took (`tasks.build`'s `agent`, not completed) with their titles and state, each a thread root to read with `get_thread`, and to load the bus skill again. A move at a prompt (`--continue`) adds nothing: the conversation is the one it continues.
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 2 | No server under the old id, no `jq`, or the call fails | Nothing is armed; the `clear` or `resume` call moves nothing and point 8's fallback stays: `/mcp`, reconnect |
+| 3 | The plugin's server is not connected (`--strict-mcp-config`, a failed start) | Claude Code shows "hook failed: MCP server not connected" for the `mcp_tool` hooks, at every prompt; nothing else happens |
+| 3 | An older Claude Code without `mcp_tool` hooks, or one that skips them | Nothing moves; `/mcp`, reconnect, as before 0.131.0 |
+| 4 | The call is not armed, the server is bound, or the id belongs to another live server | Logged; nothing moves and the tool answers `{}` |
+| 5 | A file cannot be written | The endpoint file falls back as `rekey` does; the move of the others is logged |
+| 6 | The tasks cannot be read, or the agent has not announced | The context goes without the tasks; no line is posted |

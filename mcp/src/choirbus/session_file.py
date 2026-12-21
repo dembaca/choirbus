@@ -327,11 +327,11 @@ def session_id() -> str:
     return os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
 
 
-def keyed_path(prefix: str) -> Path:
+def keyed_path(prefix: str, sid: str | None = None) -> Path:
     """A file of this session in the state dir: <prefix>-sid-<key>.env keyed on
-    the session id, else <prefix>-<key>.env keyed on the workspace.
-    Must match cb_bus_file in cli/choirbus-lib.sh."""
-    sid = session_id()
+    the session id (`sid`, else the environment's), else <prefix>-<key>.env keyed on the
+    workspace. Must match cb_bus_file in cli/choirbus-lib.sh."""
+    sid = session_id() if sid is None else sid.strip()
     if sid:
         return state_dir() / f"{prefix}-sid-{hashlib.sha1(sid.encode()).hexdigest()[:16]}.env"
     key = hashlib.sha1(project_dir().encode()).hexdigest()[:16]

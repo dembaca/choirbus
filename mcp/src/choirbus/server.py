@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import inspect
+import hashlib
 import json
 import logging
 import os
@@ -29,7 +30,7 @@ from . import (
     __version__, a2a, arrival, askclass, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
     hookapi,
     follow, hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
-    owners, ownpost, permission,
+    owners, ownpost, permission, rebind,
     identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, tasks, trust,
     unanswered, unread, usage, workspace_project,
 )
@@ -3613,6 +3614,61 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
                                 # #651: another agent's ask, closed by the ✅ (tasks.resolved)
                                 **({} if own else {"own": False}),
                                 **({"mark_not_set": mark_not_set} if mark_not_set else {})})
+
+
+@tool(meta={"ui": {"visibility": ["app"]}})
+async def rebind_session(session_id: str = "", source: str = "") -> str:
+    """Only for the bus's own hooks; never call it (RT-6.60)."""
+    try:
+        return json.dumps(await _rebind(session_id, source))
+    except Exception as exc:  # noqa: BLE001 — a hook's call never fails the conversation
+        log.warning("rebind failed: %s", exc)
+        return "{}"
+
+
+async def _rebind(new: str, source: str) -> dict[str, Any]:
+    """RT-6.60: Claude Code's `mcp_tool` hook gave this server its conversation's session id
+    (rebind.py). Refused or already this id: {} and nothing moves. Moved after /clear or
+    /resume: a line in the HELLO thread and the new conversation's context."""
+    why = rebind.check(new, source)
+    if why == "same":
+        rebind.note_bound()
+        return {}
+    if not why:
+        why = rebind.taken(new)
+    if why:
+        log.info("rebind (%s) refused: %s", source, why)
+        return {}
+    old = session_file.session_id()
+    rebind.move(new, rekey=_hook_api.rekey if _hook_api else None, status_moved=_status_file.moved)
+    log.info("rebound (%s): session %s → %s", source, _key16(old), _key16(new))
+    if source not in rebind.ARMED:
+        return {}
+    client = await _bus_client()
+    if client is None:
+        return {}
+    hello, rows = await _rebind_state(client)
+    await lease.hello_line(client, rebind.line(source, [str(r.get("task")) for r in rows]))
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart",
+                                   "additionalContext": rebind.context(source, hello, rows)}}
+
+
+def _key16(sid: str) -> str:
+    return hashlib.sha1(sid.encode()).hexdigest()[:16] if sid else "-"
+
+
+async def _rebind_state(client: ChatPort) -> tuple[str, list[dict[str, Any]]]:
+    """The HELLO thread's root and the open TASKs this agent took (tasks.build's `agent`)."""
+    try:
+        me = await identity.self_me(client)
+        posts, names = await _work_posts(client)
+        mine = {me.id, me.username}
+        rows = [r for r in await _tasks(client, posts, names)
+                if r.get("agent") in mine and r.get("state") != "completed"]
+        return str(ownpost.read(me.id).get("HELLO") or ""), rows
+    except Exception as exc:  # noqa: BLE001 — the line and the context go without the tasks
+        log.info("rebind: open tasks not read: %s", exc)
+        return "", []
 
 
 @tool()
