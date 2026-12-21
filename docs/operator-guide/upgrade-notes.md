@@ -21,6 +21,15 @@ home from it. No settings fingerprint moves: neither label is among the fingerpr
 host that goes straight from 0.117.x or older to 0.131.0 reports the lobby and the homes as changed
 once at its first start; that is harmless.
 
+**The bus's client takes the standard flow** (ADR-040,
+[the client's settings](../operator-guide.md#prepare-keycloak)): in Keycloak, on the bus's client
+(`agent-bus`), turn on *Standard flow* and set *Valid redirect URIs* to exactly
+`http://127.0.0.1/*`; leave the device grant on and the PKCE method empty. A host of 0.131.0 then
+joins through its harness's sign-in dialog, the authorization code coming back to its own loopback;
+without the change it refuses nothing and falls back to the device login as before. Do not set the
+PKCE method to `S256`: Keycloak would demand PKCE of the device grant too and refuse every host
+before 0.131.0.
+
 **One device key per installation** (#1266,
 [RT-6.34 steps 7 and 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): a host
 keeps its NATS user key per console (issuer and client) instead of one per store. Nothing to do: at

@@ -2,16 +2,20 @@
 human by driving Keycloak's own HTML forms. Needs docker: skipped unless MM_TEST_KEYCLOAK=1 (keycloak.yml
 sets it), and with it, no docker or a container that does not start is a failure, not a skip.
 
-Image pinned exactly, realm from tests/keycloak/realm.json (public client `agent-bus`, device
-grant only, consent required, audience and group mappers; users alice and mallory; device code
+Image pinned exactly, realm from tests/keycloak/realm.json (public client `agent-bus`, the device
+grant and, since ADR-040, the authorization code to a loopback redirect (PKCE optional at the client,
+the host always sends S256), consent required, audience and group mappers; users alice and mallory; device code
 lifespan 10 s). Run: `uv run --directory mcp pytest -q -m keycloak`.
 """
 
 import asyncio
+import base64
+import hashlib
 import html
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
@@ -19,6 +23,7 @@ import uuid
 from collections.abc import Iterator
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import pytest
@@ -105,7 +110,10 @@ class _Browser:
         self.client = client
         self.cookies: dict[str, str] = {}
 
-    async def go(self, method: str, url: str, data: dict | None = None) -> httpx.Response:
+    async def go(self, method: str, url: str, data: dict | None = None, *,
+                 stop_at: str = "") -> httpx.Response:
+        """Follow redirects, but return the one whose target starts with `stop_at` unfollowed:
+        the loopback redirect of the authorization code (ADR-040), where no listener runs."""
         for _ in range(10):
             # A browser's Accept: Keycloak answers a POST to /device as a client's device request
             # (invalid_client) unless HTML is asked for, as on its code page's form.
@@ -122,6 +130,8 @@ class _Browser:
                     self.cookies.pop(name.strip(), None)
             if resp.status_code in (301, 302, 303, 307, 308) and "location" in resp.headers:
                 url = str(resp.url.join(resp.headers["location"]))
+                if stop_at and url.startswith(stop_at):
+                    return resp
                 method, data = ("GET", None) if resp.status_code in (301, 302, 303) else (method, data)
                 continue
             return resp
@@ -373,3 +383,112 @@ async def test_both_nkey_stores_with_a_real_login(issuer, tmp_path, nkey):
     assert (again.nkey().public_key == public) is (nkey == "host")
     assert (files.load(keystore.nkey_seed_entry(issuer, CLIENT)) is not None) is (nkey == "host")
     assert stored(files, issuer)  # the refresh token persists either way
+
+
+# The authorization code with PKCE to the host's loopback (ADR-040 points 5 and 6): the realm's
+# client `agent-bus` takes a redirect to 127.0.0.1 on any port and no other host, and its code is
+# worth nothing without the verifier.
+
+
+def _pkce() -> tuple[str, str]:
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    return verifier, challenge
+
+
+def _authorize_url(issuer: str, redirect: str, challenge: str, state: str) -> str:
+    query = urlencode({"client_id": CLIENT, "response_type": "code", "scope": "openid offline_access",
+                       "redirect_uri": redirect, "state": state, "code_challenge": challenge,
+                       "code_challenge_method": "S256"})
+    return f"{issuer}/protocol/openid-connect/auth?{query}"
+
+
+async def _sign_in(issuer: str, redirect: str, challenge: str, state: str, user: str) -> httpx.Response:
+    """Log in and consent as a person in a browser; the answer is the redirect to `redirect`,
+    unfollowed, or the page Keycloak stopped on."""
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as client:
+        browser = _Browser(client)
+        page = await browser.go("GET", _authorize_url(issuer, redirect, challenge, state), stop_at=redirect)
+        for _ in range(6):
+            if page.status_code in (301, 302, 303, 307, 308):
+                return page
+            parser = _Form()
+            parser.feed(page.text)
+            if not parser.forms:
+                return page
+            form = parser.forms[0]
+            data = dict(form["fields"])
+            if "username" in data or "password" in data:
+                data["username"], data["password"] = user, PASSWORDS[user]
+            elif "accept" in form["buttons"]:
+                data["accept"] = form["buttons"]["accept"] or "Yes"
+            page = await browser.go("POST", str(page.url.join(form["action"])), data=data, stop_at=redirect)
+        raise AssertionError("Keycloak's forms did not end")
+
+
+async def _exchange(issuer: str, code: str, redirect: str, verifier: str | None) -> httpx.Response:
+    form = {"grant_type": "authorization_code", "client_id": CLIENT, "code": code, "redirect_uri": redirect}
+    if verifier is not None:
+        form["code_verifier"] = verifier
+    async with httpx.AsyncClient(timeout=30) as client:
+        return await client.post(f"{issuer}/protocol/openid-connect/token", data=form)
+
+
+@pytest.mark.parametrize("port", [49152, 61999])
+async def test_the_loopback_redirect_takes_any_port_and_its_code_needs_the_verifier(issuer, port):
+    redirect = f"http://127.0.0.1:{port}/callback"
+    verifier, challenge = _pkce()
+    state = secrets.token_urlsafe(16)
+    back = await _sign_in(issuer, redirect, challenge, state, "alice")
+    assert back.status_code in (302, 303), back.text[:300]
+    target = urlsplit(back.headers["location"])
+    assert f"{target.scheme}://{target.netloc}{target.path}" == redirect
+    query = parse_qs(target.query)
+    assert query["state"] == [state]
+    ok = await _exchange(issuer, query["code"][0], redirect, verifier)
+    assert ok.status_code == 200, ok.text
+    tokens = ok.json()
+    claims = login.payload_of(tokens["access_token"])
+    assert claims["preferred_username"] == "alice" and claims["azp"] == CLIENT
+    assert CLIENT in (claims["aud"] if isinstance(claims["aud"], list) else [claims["aud"]])
+    assert sorted(claims["groups"]) == ["approvers", "members"]
+    assert tokens["refresh_token"] and "offline_access" in tokens.get("scope", "").split()
+
+
+@pytest.mark.parametrize("verifier", [None, "another"])
+async def test_a_code_without_its_verifier_buys_nothing_and_is_spent(issuer, verifier):
+    # RFC 7636: whoever reads the redirect (another process on the machine) gets no token without
+    # the verifier, which never leaves the MCP server; Keycloak spends the code on the failed try,
+    # so the host's own exchange after it fails too and the host starts over (ADR-040 point 5).
+    redirect = "http://127.0.0.1:50002/callback"
+    right, challenge = _pkce()
+    back = await _sign_in(issuer, redirect, challenge, "s", "alice")
+    code = parse_qs(urlsplit(back.headers["location"]).query)["code"][0]
+    wrong = _pkce()[0] if verifier == "another" else None
+    assert (await _exchange(issuer, code, redirect, wrong)).status_code == 400
+    assert (await _exchange(issuer, code, redirect, right)).status_code == 400
+
+
+@pytest.mark.parametrize("redirect", [
+    "http://evil.example/callback",
+    "http://127.0.0.1.evil.example/callback",
+    "https://127.0.0.1:8443/callback",
+    "http://localhost:50000/callback",
+])
+async def test_a_redirect_to_any_other_host_is_refused(issuer, redirect):
+    _, challenge = _pkce()
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as client:
+        resp = await client.get(_authorize_url(issuer, redirect, challenge, "s"))
+    # Keycloak shows its own error page and sends nobody to the redirect.
+    assert resp.status_code == 400 and "location" not in resp.headers, (resp.status_code, resp.headers)
+    assert "redirect_uri" in resp.text
+
+
+async def test_the_device_login_stays_without_pkce(issuer):
+    # A host before ADR-040 asks for its device code without PKCE. Keycloak 26 applies a client's
+    # "PKCE required" to the device grant too and would refuse every such host (invalid_request),
+    # so the client leaves PKCE optional and the host sends S256 itself (ADR-040 point 6).
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.post(f"{issuer}/protocol/openid-connect/auth/device",
+                                 data={"client_id": CLIENT, "scope": "openid offline_access"})
+    assert resp.status_code == 200 and resp.json()["device_code"], resp.text

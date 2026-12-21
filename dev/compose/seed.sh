@@ -398,6 +398,13 @@ JSON
     kc update "clients/$cid" -r bus \
         -s "redirectUris=[\"$plain/callback\",\"$tls/callback\"]" \
         -s "attributes.\"post.logout.redirect.uris\"=$plain/##$tls/"
+    # The bus's client takes the authorization code to the host's loopback beside the device grant
+    # (ADR-040 point 6), set on every run, so a realm imported before it gets it too; PKCE stays
+    # optional at the client, since Keycloak would demand it of the device grant as well.
+    local bid
+    bid=$(kc get clients -r bus -q clientId=agent-bus --fields id | jq -r '.[0].id')
+    kc update "clients/$bid" -r bus -s standardFlowEnabled=true \
+        -s 'redirectUris=["http://127.0.0.1/*"]'
     # The device grant's life: the test realm's 30 s, or 600 s in the quick start profile,
     # where a person approves from a chat message (#634).
     if quickstart; then life=600; fi

@@ -8467,7 +8467,9 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      expects, so a sign-in for the wrong realm shows.
    - **The owner check** stays (`preferred_username` against the expected owner, RT-6.34).
 6. **The Keycloak client `agent-bus`** gets the standard flow beside the device grant: "Standard
-   flow" on, PKCE S256 required (`pkce.code.challenge.method`), the valid redirect URI
+   flow" on, PKCE left optional at the client (the host always sends S256 and its verifier;
+   Keycloak 26 applies a client's "PKCE required" to the device grant too and would refuse every
+   host before this ADR, as the realm's test showed on 2026-12-21), the valid redirect URI
    `http://127.0.0.1/*` (Keycloak lets a loopback redirect take any port), consent required as
    today, `offline_access` optional as today, implicit flow and direct access grants off. The
    device grant stays on for the fallback. It is a change in the operator's Keycloak at the

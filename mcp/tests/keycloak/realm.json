@@ -23,7 +23,7 @@
       "name": "AI agent bus",
       "enabled": true,
       "publicClient": true,
-      "standardFlowEnabled": false,
+      "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
@@ -78,7 +78,11 @@
             "userinfo.token.claim": "false"
           }
         }
-      ]
+      ],
+      "redirectUris": [
+        "http://127.0.0.1/*"
+      ],
+      "webOrigins": []
     },
     {
       "clientId": "agent-bus-short",
