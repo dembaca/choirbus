@@ -1175,3 +1175,21 @@ def test_the_stall_check_keeps_a_held_ask_open():
     assert stall.items([ask], names, ["agent"], [], set(), now, {HUMAN}) == []
     assert [i["id"] for i in stall.items([ask], names, ["agent"], [], set(), now, {HUMAN},
                                          held={pid(1): True})] == [pid(1)]
+
+
+async def test_the_stall_check_keeps_another_agents_held_ask(bus):
+    """#1295, RT-6.52 step 8: another agent's ask that its own fresh record holds open
+    (ChatPort.held_by_askers) is still an open item though a trusted 👍 shows in the chat."""
+    thumbs = {"reactions": [{"user_id": HUMAN, "emoji_name": "+1", "post_id": pid(1)}]}
+    bus.posts += [post(1, BOB, "\U0001F64B @dembaca — **Merge PR #4?**", 25 * 60, kind=a2a.ASK, metadata=thumbs)]
+    await look(bus)
+    assert not any("ask expired" in w for w in bus.woken)  # the chat alone: answered
+    bus.held_by_askers = _held_for({pid(1): True})
+    await look(bus, 60)
+    assert any("ask expired" in w for w in bus.woken)
+
+
+def _held_for(held):
+    async def held_by_askers(posts):
+        return dict(held)
+    return held_by_askers

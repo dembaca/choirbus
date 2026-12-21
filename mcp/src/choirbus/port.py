@@ -199,7 +199,8 @@ class ChatPort(Protocol):
         """#1295, RT-6.52 step 8: of these posts the asks for an approval that the fresh ask record
         of the agent that posted each states unanswered, as asks.held_asks maps its own: post id ->
         whether a plain 👎 refuses it. Only the asking agent's record counts for its ask: one that
-        names another agent's post is passed over. Empty where nothing comes over NATS (the
+        names another agent's post is passed over. Empty on a host that pins no keys (as
+        asks.held_asks: there the chat decides) and where nothing comes over NATS (the
         Mattermost adapter always)."""
         ...
 

@@ -3654,16 +3654,12 @@ class NatsPort:
             _remember(self._unapproved, key)
 
     async def held_by_askers(self, posts: Sequence[Post]) -> dict[str, bool]:
+        # Only on a pinned host, as asks.held_asks: unpinned the asker's `answered` (only
+        # what its server noted) can lag what the chat shows, and the chat decides as before.
         bus = self._live()
-        records = bus.ask_records() if bus is not None else {}
-        if not records:
+        if bus is None or not trust.pinned():
             return {}
-        me, bot = bus.name if bus is not None else "", self.bot_id
-
-        def asker(p: Post) -> str:
-            return me if bot and p.user_id == bot else p.user_id
-
-        return held_in_records(posts, records, asker)
+        return held_in_records(posts, bus.ask_records(), lambda p: p.user_id)  # an agent's post: its name
 
     async def unapproved(self, posts: Sequence[Post]) -> set[tuple[str, ...]]:
         """What of these came over NATS from a person without a fresh approver record, as

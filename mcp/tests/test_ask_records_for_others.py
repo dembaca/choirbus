@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from test_natsbus import T0, FakeMsg, _presence_reply, _unit_bus
 
-from choirbus import a2a, natsbus, tasks
+from choirbus import a2a, asks, natsbus, server, tasks, trust
 from choirbus.model import Post
 from choirbus.nats_port import held_in_records
 from choirbus.natsbus import ASK_VALID_SEC, AskRecord, OpenAsk, encode_ask_record
@@ -103,6 +103,45 @@ def test_a_held_ask_of_another_agent_stays_in_the_open_asks() -> None:
 def test_the_record_carries_only_what_the_asks_post_shows() -> None:
     """8.3's ground for the read right (#1295): every key of a record is the ask's own post's
     (its id, kind, asked human, headline, card and answers) or its state; nothing more."""
-    body = json.loads(_record(_open(ASK_B, context="why", decision="merge #44", answers=("go", "no-go"))))
+    full = _open(ASK_B, context="why", recommendation="go", decision="merge #44", where="o/r#44",
+                 answers=("go", "no-go"), chosen="go", answered=True)
+    body = json.loads(_record(full))
     assert set(body) == {"v", "asks", "more", "iat", "exp"}
-    assert set(body["asks"][0]) <= natsbus._ASK_KEYS | natsbus._ASK_CARD_KEYS
+    # written out, not taken from the decoder's own sets: a new key must be judged here first
+    assert set(body["asks"][0]) == {"mm", "kind", "human", "title", "asked", "answered",
+                                    "context", "recommendation", "decision", "where", "answers", "chosen"}
+    assert natsbus._ASK_KEYS | natsbus._ASK_CARD_KEYS == {
+        "mm", "kind", "human", "title", "asked", "answered",
+        "context", "recommendation", "decision", "where", "answers", "chosen", "cut"}
+
+
+class _Bus:
+    def __init__(self, records: dict[str, AskRecord]) -> None:
+        self.records = records
+
+    def ask_records(self) -> dict[str, AskRecord]:
+        return self.records
+
+
+@pytest.mark.asyncio
+async def test_the_port_holds_by_the_askers_record_only_on_a_pinned_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """NatsPort.held_by_askers: an agent's post maps to its own name's record; a host that
+    pins no keys holds nothing (its asker's `answered` may lag the chat, the chat decides)."""
+    from test_nats_port import make
+    port, _inner, _fake = make()
+    port._bus = _Bus({B: AskRecord(asks=(_open(ASK_B),), more=0, iat=1, exp=2)})  # type: ignore[assignment]
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    assert await port.held_by_askers([_post(ASK_B, B), _post(ASK_A, A)]) == {ASK_B: True}
+    monkeypatch.setattr(trust, "pinned", lambda: False)
+    assert await port.held_by_askers([_post(ASK_B, B)]) == {}
+
+
+@pytest.mark.asyncio
+async def test_the_sessions_own_file_wins_over_its_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """server._held: this session's own ask file (asks.held_asks) wins over what any record says."""
+    class Client:
+        async def held_by_askers(self, posts: Any) -> dict[str, bool]:
+            return {ASK_A: True, ASK_B: True}
+
+    monkeypatch.setattr(asks, "held_asks", lambda uid: {ASK_A: False})
+    assert await server._held(Client(), [], "me") == {ASK_A: False, ASK_B: True}
