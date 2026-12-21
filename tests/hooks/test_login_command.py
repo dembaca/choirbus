@@ -257,8 +257,9 @@ def _typed(tmp_path, last=None, prompt="/choirbus:join rotate", event="UserPromp
     transcript whose last message is `last` (by default the previous turn's closing text)."""
     tp = tmp_path / "transcript.jsonl"
     last = last or {"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}}
-    tp.write_text(json.dumps({"type": "user", "message": {"content": "hi"}}) + "\n"
-                  + json.dumps(last) + "\n" + json.dumps({"type": "system", "subtype": "turn_duration"}) + "\n")
+    lines = [{"type": "user", "message": {"content": "hi"}}, *(last if isinstance(last, list) else [last]),
+             {"type": "system", "subtype": "turn_duration"}]
+    tp.write_text("".join(json.dumps(x) + "\n" for x in lines))
     return json.dumps({"hook_event_name": event, "prompt": prompt, "transcript_path": str(tp),
                        "session_id": "s"})
 
@@ -308,6 +309,12 @@ def test_the_join_hook_writes_a_one_time_nonce_and_sends_it(tmp_path):
 @pytest.mark.parametrize("last", [
     {"type": "user", "message": {"content": "/choirbus:join rotate"}},
     {"type": "user", "message": {"content": [{"type": "text", "text": " /choirbus:join rotate\n"}]}},
+    # as Claude Code writes a typed slash command (seen in a real session's transcript); its
+    # expanded text follows as an isMeta line, which is skipped
+    [{"type": "user", "message": {"content": "<command-message>choirbus:join</command-message>\n"
+                                             "<command-name>/choirbus:join</command-name>\n"
+                                             "<command-args>rotate</command-args>"}},
+     {"type": "user", "isMeta": True, "message": {"content": [{"type": "text", "text": "This command is answered"}]}}],
 ])
 def test_the_typed_command_as_the_last_message_rotates(tmp_path, last):
     """RT-6.34 step 10: where Claude Code writes the typed prompt before the hook runs, the last
@@ -361,6 +368,8 @@ AGENTS_OWN_CALL = {"type": "assistant", "message": {"content": [
     ("a parallel call's result while the other runs", {"last": {"type": "user", "message": {"content": [
         {"type": "tool_result", "tool_use_id": "a", "content": "ls output"}]}}}),
     ("another typed prompt", {"last": {"type": "user", "message": {"content": "please run the rotate"}}}),
+    ("another slash command", {"last": {"type": "user", "message": {"content":
+        "<command-name>/choirbus:join</command-name>\n<command-args>again</command-args>"}}}),
     ("no transcript", {"no_transcript": True}),
 ])
 def test_the_join_hook_rotates_only_for_a_prompt_the_person_typed(tmp_path, case):

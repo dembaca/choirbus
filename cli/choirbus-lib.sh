@@ -521,7 +521,9 @@ cb_rotate_nonce() {
 # typed, not from an agent that runs the hook script from its own Bash (RT-6.34 step 10): the hook
 # input in CB_HOOK_INPUT (turn-status.sh's) names the event UserPromptSubmit and exactly that
 # prompt, and its transcript_path names this session's transcript, whose last message is the
-# assistant's closing words (no tool_use) or the typed command. An agent that runs the script in
+# assistant's closing words (no tool_use) or the typed command, plain or in Claude Code's
+# <command-name>/<command-args> form (the command's expanded text after it is isMeta and
+# skipped). An agent that runs the script in
 # its turn has a tool_use of its own pending there, or a tool_result of a parallel call; a
 # person's prompt comes between turns. Deliberate forging stays possible: a
 # process of the same user can build the input and a transcript file, or time a call after its
@@ -533,16 +535,20 @@ cb_typed_by_person() {
   [[ "$(jq -r '.prompt // "" | strings | gsub("^[[:space:]]+|[[:space:]]+$"; "")' <<<"$in" 2>/dev/null)" == "$1" ]] || return 1
   tp="$(jq -r '.transcript_path // "" | strings' <<<"$in" 2>/dev/null)"
   [[ -n "$tp" && -f "$tp" && ! -L "$tp" ]] || return 1
-  last="$(tail -n 200 "$tp" 2>/dev/null | jq -c 'select(.type == "user" or .type == "assistant")' 2>/dev/null | tail -n 1)"
+  last="$(tail -n 200 "$tp" 2>/dev/null | jq -c 'select((.type == "user" or .type == "assistant") and (.isMeta | not))' 2>/dev/null | tail -n 1)"
   [[ -n "$last" ]] || return 0  # a new session: nothing of the agent's yet
   # Between turns the last message is the assistant's closing words or the typed prompt itself;
   # an assistant's tool_use, or a user line with a tool_result (one of parallel calls came
   # back while another runs), means a turn is running.
   jq -e --arg cmd "$1" '
     def t: gsub("^[[:space:]]+|[[:space:]]+$"; "");
+    # a slash command as Claude Code writes it: <command-name>/x</command-name> … <command-args>a</command-args>
+    def typed: [(capture("<command-name>(?<n>[^<]*)</command-name>").n // ""),
+                ((capture("<command-args>(?<a>[^<]*)</command-args>").a // "") | t)]
+               | map(t) | map(select(. != "")) | join(" ");
     (.message.content // "") as $c
     | if .type == "assistant" then ($c | type) != "array" or ($c | all(.[]; .type? != "tool_use"))
-      elif ($c | type) == "string" then ($c | t) == $cmd
+      elif ($c | type) == "string" then ($c | t) == $cmd or ($c | typed) == $cmd
       else ($c | type) == "array" and ($c | length) > 0 and ($c | all(.[]; .type? == "text"))
         and ([$c[].text] | join("") | t) == $cmd
       end' <<<"$last" >/dev/null 2>&1
