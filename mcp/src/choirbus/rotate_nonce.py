@@ -8,8 +8,8 @@ is removed before it is compared, whether or not it matches, and one older than 
 none. Without a nonce that matches, nothing rotates.
 
 Before it writes the nonce the hook checks that it runs as Claude Code's hook for a prompt the
-person typed (cb_typed_by_person: the hook input's event and prompt, and a transcript that does
-not end in the agent's own pending tool call). The limit: together they stop an agent that calls
+person typed (cb_typed_by_person: the hook input's event and prompt, and a transcript that ends in the
+assistant's closing words or the typed command, never in a running turn's tool call or result). The limit: together they stop an agent that calls
 the route, the script or the hook in its turn (by mistake, or told to by a post). They do not stop
 a process of the same user that forges the hook input and a transcript on purpose.
 """

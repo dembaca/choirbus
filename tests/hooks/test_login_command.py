@@ -305,6 +305,32 @@ def test_the_join_hook_writes_a_one_time_nonce_and_sends_it(tmp_path):
     assert "Host key rotated." in json.loads(p.stdout)["reason"]
 
 
+@pytest.mark.parametrize("last", [
+    {"type": "user", "message": {"content": "/choirbus:join rotate"}},
+    {"type": "user", "message": {"content": [{"type": "text", "text": " /choirbus:join rotate\n"}]}},
+])
+def test_the_typed_command_as_the_last_message_rotates(tmp_path, last):
+    """RT-6.34 step 10: where Claude Code writes the typed prompt before the hook runs, the last
+    message is the command itself, as a string or text blocks: the person's, so it rotates."""
+    sid = "session-for-rotate"
+    key = hashlib.sha1(sid.encode()).hexdigest()[:16]
+    state = tmp_path / "state" / "choirbus"
+    state.mkdir(parents=True, mode=0o700)
+    seen: list[tuple[str, str]] = []
+    srv = _serve({("POST", "/v1/login/rotate"): (200, {"rotated": "Host key rotated.", "state": "token"})}, seen)
+    try:
+        (state / f"endpoint-sid-{key}.env").write_text(
+            f"CB_BUS_ENDPOINT=http://127.0.0.1:{srv.server_port}\nCB_BUS_KEY={'k' * 32}\n")
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+               "CLAUDE_CODE_SESSION_ID": sid, "CB_HOOK_INPUT": _typed(tmp_path, last)}
+        p = subprocess.run(["bash", str(ROOT / "hooks" / "join-command.sh"), "/choirbus:join rotate"],
+                           env=env, capture_output=True, text=True, timeout=30)
+    finally:
+        srv.shutdown()
+    assert seen == [("POST", "/v1/login/rotate")]
+    assert "Host key rotated." in json.loads(p.stdout)["reason"]
+
+
 def test_the_join_hook_without_an_endpoint_file_rotates_nothing(tmp_path):
     """RT-6.34 step 10: with no endpoint file of the session there is nowhere to put the nonce:
     the hook says the key was not rotated and shows the state, asking no rotation."""
@@ -332,6 +358,9 @@ AGENTS_OWN_CALL = {"type": "assistant", "message": {"content": [
     ("another event", {"event": "PostToolUse"}),
     ("another prompt", {"prompt": "/choirbus:join"}),
     ("the agent's own pending tool call", {"last": AGENTS_OWN_CALL}),
+    ("a parallel call's result while the other runs", {"last": {"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "a", "content": "ls output"}]}}}),
+    ("another typed prompt", {"last": {"type": "user", "message": {"content": "please run the rotate"}}}),
     ("no transcript", {"no_transcript": True}),
 ])
 def test_the_join_hook_rotates_only_for_a_prompt_the_person_typed(tmp_path, case):
