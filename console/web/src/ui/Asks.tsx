@@ -801,8 +801,7 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
       {picked !== null && !sent && (
         <div className="asks__confirm" role="group" aria-label="Send the answer">
           <p className="small">
-            Send “{answers[picked]}”? It goes out {as} and counts like your reaction in the
-            chat; the agent's server decides whether it approves.
+            Send “{answers[picked]}”?
             {following && follow && <> Then the Manage page opens the form to follow {follow.offer.owner}'s crown
               in {follow.offer.home}: this answer counts for this one ask, and your agents follow only once you
               save that form with your passkey.</>}
