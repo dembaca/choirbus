@@ -2526,6 +2526,13 @@ def _hello_lock() -> asyncio.Lock:
     return _hello_lock_obj
 
 
+async def _hello_in_home(client: ChatPort) -> bool:
+    """The session's own post record holds a HELLO in this home (its announce, or a resumed
+    session's earlier server)."""
+    rec = ownpost.read((await identity.self_me(client)).id)
+    return bool(rec.get("HELLO")) and rec.get("CHANNEL") == await client.work_channel_id()
+
+
 async def _auto_hello(client: ChatPort, delay: float = arrival.AUTO_HELLO_SEC) -> str:
     """RT-6.14 step 12: `delay` after the bus came up, a HELLO with the task `pending` for a
     session that has not announced, in announce's format: the harness and the model as far as
@@ -2538,9 +2545,7 @@ async def _auto_hello(client: ChatPort, delay: float = arrival.AUTO_HELLO_SEC) -
         if _announce_called:
             return "announced"
         async with _hello_lock():
-            me = await identity.self_me(client)
-            rec = ownpost.read(me.id)
-            if _announce_called or (rec.get("HELLO") and rec.get("CHANNEL") == await client.work_channel_id()):
+            if _announce_called or await _hello_in_home(client):
                 return "announced"
             model = " · ".join(x for x in (stats.harness(), hellocard.CARD.get("model", "")) if x)
             await _announce(client, "", arrival.PENDING, model, "", "", "member")
