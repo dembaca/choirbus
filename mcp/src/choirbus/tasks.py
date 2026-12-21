@@ -302,6 +302,10 @@ def answering(reactions: Collection[Reaction], names: Mapping[str, str],
             and ((bool(human) and names.get(r.user_id, "").lower() == human) or r.user_id in trusted)]
 
 
+# No ask held open (asks.held_asks): the default of open_asks.
+NO_HELD: Mapping[str, bool] = MappingProxyType({})
+
+
 def said_no(reactions: Collection[Reaction], names: Mapping[str, str], human: str,
             trusted: Collection[str] = (), unapproved: Collection[tuple[str, ...]] = ()) -> bool:
     """A 👎 among the reactions that answer the ask (answering): a refusal, which needs no
@@ -405,7 +409,7 @@ def _replied(p: Post, order: Sequence[Post], trusted: Collection[str]) -> bool:
 def open_asks(posts: Sequence[Post], names: Mapping[str, str],
               trusted: Collection[str] = (), foreign: Collection[str] = (),
               unapproved: Collection[tuple[str, ...]] = (),
-              held: Mapping[str, bool] | None = None) -> list[dict[str, Any]]:
+              held: Mapping[str, bool] = NO_HELD) -> list[dict[str, Any]]:
     """Asks to humans still waiting: not answered by the human asked or a
     trusted human (ask_answered; an answer in `unapproved`, RT-6.42, answers
     nothing; nor any chat answer to an ask in `held`, which its own host keeps
@@ -420,7 +424,7 @@ def open_asks(posts: Sequence[Post], names: Mapping[str, str],
         # ❓ @<agent>: a question to the home's 👑 (RT-6.25), which answers it.
         human = a2a.ask_head(msg)
         question = human is not None and human[0] == "question"
-        if _closed(p, order, names, human[1] if human else "", question, trusted, foreign, unapproved, held or {}):
+        if _closed(p, order, names, human[1] if human else "", question, trusted, foreign, unapproved, held):
             continue
         row = {"ask": p.id, "by": names.get(p.user_id, ""),
                "human": human[1] if human else None,

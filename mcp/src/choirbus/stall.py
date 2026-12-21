@@ -154,7 +154,7 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
           rows: Sequence[Mapping[str, Any]], reachable: set[str], now_ms: int,
           trusted: Collection[str] = (), me: str = "",
           foreign: Collection[str] = (), unapproved: Collection[tuple[str, ...]] = (),
-          over_nats: bool = False, held: Mapping[str, bool] | None = None) -> list[dict[str, Any]]:
+          over_nats: bool = False, held: Mapping[str, bool] = tasks.NO_HELD) -> list[dict[str, Any]]:
     """The open items, longest quiet first: {what, id, title, next, last, at}; `held`: tasks.open_asks.
     An ask still within its 24 h by `me` (the crown holder) or by an agent in
     `reachable` is marked reminded: that agent's server reminds the human
