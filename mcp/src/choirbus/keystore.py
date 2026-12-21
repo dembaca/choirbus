@@ -48,7 +48,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol, Self
+from typing import Any, Protocol, Self, TypeGuard
 
 from . import session_file
 
@@ -115,7 +115,7 @@ def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make:
     handle = _seed_lock(store, entry)
     try:
         own = store.load(entry)
-        if own and own != NKEY_ROTATED and valid(own):
+        if _usable_seed(own, valid):
             return own
         seed = None
         if own is None:
@@ -132,6 +132,13 @@ def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make:
     finally:
         if handle is not None:
             store.unlock(handle)
+
+
+def _usable_seed(value: str | None, valid: Callable[[str], bool]) -> TypeGuard[str]:
+    """An installation's own entry that holds a seed to use: neither empty nor the rotate's mark."""
+    if not value or value == NKEY_ROTATED:
+        return False
+    return valid(value)
 
 
 def rotate_device_seed(store: KeyStore, entry: str) -> None:
