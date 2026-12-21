@@ -28,13 +28,13 @@ import fcntl
 import logging
 import os
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import a2a, askroute, asks, lease, session_file, stats, tasks
 from . import config
-from .model import Answer, Mark
+from .model import Answer, Mark, Post, Reaction
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -130,6 +130,14 @@ async def _answered(client: ChatPort, uid: str, pid: str, root: str,
     ask = next((p for p in posts if p.id == pid), None)
     if ask is None or ask.delete_at:
         return True, ""
+    if not asks.held(uid, pid) and await _chat_answered(client, uid, ask, posts, reactions, human):
+        return True, ""
+    return False, ask.title[:TITLE]
+
+
+async def _chat_answered(client: ChatPort, uid: str, ask: Post, posts: Sequence[Post],
+                         reactions: list[Reaction], human: str) -> bool:
+    """Whether the chat shows an answer to the ask (tasks.ask_answered)."""
     ids = {p.user_id for p in posts} | {r.user_id for r in reactions}
     names = await client.usernames(ids - {"", uid})
     try:
@@ -137,10 +145,7 @@ async def _answered(client: ChatPort, uid: str, pid: str, root: str,
         unapproved = await client.unapproved([dataclasses.replace(ask, reactions=tuple(reactions)), *posts])
     except Exception:  # noqa: BLE001 — unknown: as before
         unapproved = set()
-    if not asks.held(uid, pid) and tasks.ask_answered(ask, posts, reactions, names, human,
-                                                      await client.trusted_humans(), unapproved):
-        return True, ""
-    return False, ask.title[:TITLE]
+    return tasks.ask_answered(ask, posts, reactions, names, human, await client.trusted_humans(), unapproved)
 
 
 async def tick(client: ChatPort, uid: str, now: float | None = None) -> float | None:

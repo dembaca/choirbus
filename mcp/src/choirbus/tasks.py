@@ -378,8 +378,13 @@ def _closed(p: Post, order: Sequence[Post], names: Mapping[str, str], human: str
     human's reply in its thread."""
     return ((p.id not in held and ask_answered(p, order, p.reactions, names, human, trusted, unapproved))
             or resolved(p.reactions, names, foreign, asker=p.user_id)
-            or (question and any(q.thread == p.id and q.create_at > p.create_at
-                                 and not q.delete_at and q.user_id in trusted for q in order)))
+            or (question and _replied(p, order, trusted)))
+
+
+def _replied(p: Post, order: Sequence[Post], trusted: Collection[str]) -> bool:
+    """A trusted human's reply in the ask's thread after it."""
+    return any(q.thread == p.id and q.create_at > p.create_at and not q.delete_at and q.user_id in trusted
+               for q in order)
 
 
 def open_asks(posts: Sequence[Post], names: Mapping[str, str],

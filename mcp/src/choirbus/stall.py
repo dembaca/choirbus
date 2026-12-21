@@ -155,9 +155,7 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
           trusted: Collection[str] = (), me: str = "",
           foreign: Collection[str] = (), unapproved: Collection[tuple[str, ...]] = (),
           over_nats: bool = False, held: Collection[str] = ()) -> list[dict[str, Any]]:
-    """The open items, longest quiet first: {what, id, title, next, last, at}.
-    An ask in `held` (the checking host's own approvals that no counted answer
-    settled, #1293) stays open whatever 👍 the chat shows: it may be unsigned.
+    """The open items, longest quiet first: {what, id, title, next, last, at}; `held`: tasks.open_asks.
     An ask still within its 24 h by `me` (the crown holder) or by an agent in
     `reachable` is marked reminded: that agent's server reminds the human
     (remind.py), so it is listed but wakes nobody (RT-6.19 step 2). So is a
