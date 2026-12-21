@@ -3320,7 +3320,7 @@ anchors stay and have to be named, not denied.
      the SHA-256 of the bytes as its WebAuthn challenge; the session key signs
      the bytes themselves. Since #1117 the file's `keys` part holds a `first-key` and
      a `key-added` made by the console's own code with a software authenticator
-     (`console/web/src/trust/softPasskey.ts`), which the login service's Go takes in
+     (`console/web/src/trust/softPasskey.ts`, imported by test files only: `softPasskey.test.ts` fails on any other importer), which the login service's Go takes in
      (`services/auth/internal/passkeys`, RT-6.55 steps 4 and 5).
    - **The signed approval:**
      - `v: 1` and `kind: "signed-approval"` (not `approval`, an ask's kind);
