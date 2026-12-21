@@ -48,7 +48,7 @@ code does today and point here where a decision will change them.
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-21 to point 8 (the server follows its session across `/clear`, a resume and `--continue`) accepted and built for 0.131.0 | #1190, #1193, #1232 |
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
-| ADR-040 | A join that waits for its person's approval in the console: the host asks with a join key from "Add agent", the person compares a code and approves with a passkey, the login service keeps an approval bound to the device key; beside the device login | Proposed 2026-12-21; not built | — |
+| ADR-040 | The waiting login is announced in the console: the host posts "join pending" (no link, no code) to the console of its join URL, whose owner signs in from there with Keycloak's device page and the code from their terminal; the device login stays as it is | Proposed 2026-12-21; not built | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -8351,175 +8351,101 @@ exclusion `^dev$` (the owner's setting) and the messages in `scripts/complexity.
 15. **The first `dev`** is cut from `main` at 0.130.0's release merge (`fe621869f`); the PRs
     meant for 0.131.0 are retargeted from `release/0.130.0` to `dev`.
 
-## ADR-040: A join that waits for its person's approval in the console
+## ADR-040: The waiting login is announced in the console, the device login stays as it is
 
 **Status:** Proposed 2026-12-21; not built. Asked for by the owner (bus post
-1yst7jo8pbbkpb5mw6mfrmf8hh: the join is not self-explaining enough for the rollout at DG-i;
-a "join pending" closed by the owner's approval in the console), the way chosen in ask
-n1:ai-agent-bus-dev:28733 (the 👑's draft n1:ai-agent-bus-dev:28730, way 1), written on the 👑's
-task n1:ai-agent-bus-dev:28801. Nothing is built before the owner's go on this ADR; the open
-questions at the end are the owner's. Would amend ADR-014 point 9, ADR-028 point 5 and RT-6.34,
-RT-6.51 and RT-6.55 once built.
+1yst7jo8pbbkpb5mw6mfrmf8hh: the join is not self-explaining enough for the rollout at DG-i; a
+"join pending" shown in the console), the shape set by the owner in the thread of ask
+n1:ai-agent-bus-dev:28838 (posts 83aau459mbn9dxn9mxerumuc8y, z8zsyopemir47xfb5wb7qbo6fe and
+e56mxada7jdjbj9fmrd95mxp5w: the login itself stays Keycloak's device login; no join key, the
+same `CB_JOIN_URL` everywhere; no credential of the bus's own), written on the 👑's task
+n1:ai-agent-bus-dev:28906 from the 👑's draft n1:ai-agent-bus-dev:28866. Nothing is built before
+the owner's go on this ADR. Point 5 (how the terminal shows the code) waits for cvho's test of
+how Claude Code shows a hook's text. Would amend RT-6.34 and RT-6.51 once built.
 
 **Context** (checked against `dev` at 0.131.0):
 
-- **Today's join is a device login.** A host with `CB_JOIN_URL` fetches the console's served
-  settings under the DNS fingerprint (RT-6.48), then runs Keycloak's device flow itself
-  (ADR-014, RT-6.34 steps 1 to 3): a link and a code the person opens and types elsewhere. The
-  link and the code must stay out of the model (ADR-028 point 5, #784, #788), so they show only
-  in the status line and in `/choirbus:join`'s hook answer; a client that cannot keep them out
-  (a cloud session, OpenCode or pi without a UI) needs `CB_RESPONSIBLE_HUMAN` set by hand. Under
-  corral no browser opens (the owner's decision of 2026-12-21). People have to find the line,
-  open a URL and read it as "sign in", not as "let this agent join".
-- **The device code is phishable within the realm** (RISK-29): any client of the realm can send
-  the person a link and a code that look like the bus's.
-- **What a host holds:** a Keycloak refresh token (offline, 30 days idle) and one device key per
-  installation (ADR-038 point 6 as amended, #1266). At CONNECT it presents a fresh access token
-  and signs the server's nonce with the device key; the callout checks the token (issuer, client,
-  member group) and issues a 15-minute user JWT bound to that key. The host, not the callout,
-  compares `preferred_username` with the expected owner.
-- **What the console already has:** the person's passkeys, kept by the login service as their key
-  list (RT-6.55), and signed objects the login service can check (`auth/signedobj`, the key
-  list's `key-added`). The console talks to the login service over its admin API with the
-  person's own token.
+- **The login is Keycloak's device login** (ADR-014, RT-6.34 steps 1 to 3). The host runs it
+  itself and gets a link (`verification_uri`, the plain one, never the one with the code in it:
+  RISK-29, the owner's decision of 2026-12-04) and a code. The person opens the link, types the
+  code and signs in; the host keeps the refresh token.
+- **Where the person sees it today.** The link and the code must stay out of the model (ADR-028
+  point 5, #784, #788); they show in the status line and in the hook's answer to
+  `/choirbus:join`, which Claude Code shows as "UserPromptSubmit operation blocked by hook", read
+  as an error. Under corral no browser opens (the owner's decision of 2026-12-21). The person has
+  to find the line, and on 2026-12-21 it did not appear at all where no login ran (#1275, fixed
+  in 0.131.0).
+- **The console** is the person's own, opened from their bookmark, and knows the realm: it serves
+  `CB_LOGIN_ISSUER` to the hosts (RT-6.48). Its public routes are `/settings/v1` and `/join`, each
+  rate-bound (`served.Bound`) and granting nothing (RT-6.48 step 3, RT-6.51 step 11).
 
 **Decision** (proposed):
 
-1. **Approval in the console instead of a device code, for a join.** A host that joins asks the
-   login service for a *join*; the person approves it in their console with a passkey; the login
-   service then keeps an *approval* bound to the host's device key. No link is opened at the host
-   and no code is typed anywhere.
-2. **The flow.**
-   1. The host checks the console as today (served settings under the DNS fingerprint, RT-6.48).
-   2. It connects to NATS with a *join hello* in place of the token: `{"join": {"key": <join
-      key>, "host": <host name>, "project": <project>, "harness": <client name>}}`, the device
-      key's signature over the nonce as for every CONNECT.
-   3. The callout checks the join key (point 3) and the rate limits (point 4), records a
-      *pending join* (host key, host, project, harness, the source network, the join key's person
-      and home, a random comparison code, created, expires) and issues a user JWT of 10 minutes
-      whose only right is to subscribe to `deliver.join.<pending id>`. On that subject the login
-      service sends the comparison code at once and the outcome later.
-   4. The host shows "choirbus: waiting for your approval in the console · code K7Q-4MX" where
-      the harness itself shows it to the person: the status line, `/choirbus:join`'s hook answer,
-      a dialog (point 9). **Never to the model:** `bus_info`, a tool's answer and every other text
-      the model reads say only "waiting for your approval in the console" (point 8). No link.
-   5. The person opens their console as always (their bookmark). Under "Agents" a banner says
-      "1 join waits"; the row shows the code, host, project, harness, the source address and its
-      network, and when it was asked, and says plainly when more than one join of the same join
-      key is open ("3 joins with this key are open: approve only the one in your terminal"). The person
-      compares the code with the one in their terminal and approves with a passkey: the console
-      sends a signed object `join-approval` (pending id, host key, code, the person's `sub`, home,
-      `iat`, `exp` at most 10 minutes later, nonce) to `POST /v1/me/joins/{id}/approve`. The login
-      service checks it against the person's key list (RT-6.55), as it checks `key-added`, and
-      that the person is the join key's. Refusing is one click, no passkey.
-   6. The login service stores the approval and sends "approved" on `deliver.join.<pending id>`;
-      the host reconnects with an *approval hello* `{"approved": true}` and its signature, and the
-      callout admits it as today's token path does, from the stored approval.
-3. **The join key** (against strangers' pending joins). "Add agent" makes a join key for the
-   person and the home (`POST /v1/me/join-keys`, console token only): 128 random bits, kept only
-   as a hash, valid 7 days, usable by several hosts, revocable in the console. Whoever has it can
-   only *ask*; approving stays the person's, with a passkey. A join key that leaks (a checked-in
-   `.claude/settings.json` or `.envrc`, a shared screen) lets others put joins in the person's
-   list up to the limits of point 4, each with its own code; it approves nothing, and the console
-   shows the open joins of that key (step 5) and can revoke it. The drawer's step 2 gains one line,
-   `export CB_JOIN_KEY='<key>'`, beside `CB_JOIN_URL`: a key in the URL would make every host
-   before 0.131.0 refuse the URL (`joinfile.parse_url` takes only `owner=`), and the URL stays
-   without authority (ADR-028 point 3). The expected owner becomes the join key's person; a
-   hand-set `CB_RESPONSIBLE_HUMAN` or `?owner=` that differs keeps the session off, as today.
-4. **Limits.** At most 5 open pending joins per join key and 20 per person; one per host key (a
-   second replaces the first and gets a new code); a pending join expires after 10 minutes and
-   the host asks again after a pause that doubles up to 10 minutes; at most 10 join hellos a
-   minute per source network. The comparison code is 6 characters of the Crockford alphabet (30
-   bits), chosen by the login service, never derived from the key, so a stranger cannot make a
-   request that shows the person's code.
-5. **The approval as the credential.** The device key is the credential: no refresh token and no
-   bearer secret leave the host's key store. An approval holds the host key, the person's `sub`
-   and username, the home, host, project, harness, approved and last used. It ends at whichever
-   comes first: 30 days without an admitted CONNECT, or 90 days after the approval, used or not.
-   Use moves only the first of the two; after the 90 days the host asks for a new join, one
-   passkey gesture. The member group the token path checks at
-   every CONNECT is checked at the approval (the console's token), and again whenever the person
-   logs in to the console; the emergency brake and the directory's grants are checked at every
-   CONNECT as today. Revoking: the person in the console ("My devices": each approval with host,
-   project, last used, Revoke), an administrator (`authd`, all of a person's approvals), and the
-   host's own rotate (point 7). A revoked approval takes effect at the user JWT's end, within 15
-   minutes.
-6. **Beside the device flow, not instead of it.** A host with a usable refresh token keeps the
-   device login until that token ends; a host without `CB_JOIN_KEY` uses the device login as
-   today; a host whose join hello the login service does not know (before this ADR) falls back to
-   the device login and names the reason in its start stage. Whether and when the device login
-   goes for hosts is the owner's later decision.
-7. **Rotate, theft and the per-installation key.** `/choirbus:join rotate` makes a new device key
-   as today and also revokes the old key's approval (a request signed by the old key); the new key
-   needs a new join. One approval per installation key (#1266): two consoles' sessions of one
-   installation share it. **A copied device key is the whole credential** on this path. Today it
-   is so in practice too: the seed and the refresh token sit in the same store, and whoever
-   copies one copies both. The protection is the theft watch (ADR-033): the same approval used
-   from two sources at once, or from a network it left within 30 minutes, is reported to the
-   person as today, and the notice names "Revoke in My devices" as the step. The watch for a
-   copied Keycloak session does not apply to this path.
-8. **The code never goes through the model.** The code grants nothing by itself, but the person
-   approves the join whose code matches what they see; if the model showed it, a prompt
-   injection could tell the person "approve code X in the console", X being the code of an
-   attacker who holds the join key (point 3). So the code is shown only where the harness itself
-   shows it (step 4), and the check that keeps the device code out of the model
-   (`hostjoin.keeps_code_out`, #784, #788) stays and decides where it goes. A client with no such
-   place (a cloud session, OpenCode or pi without a UI) gets no code: the person approves by host,
-   project, harness and time, and the console says in that row that no code could be compared and
-   to approve only a join they just started.
-9. **A dialog where the client has one.** Where the client supports MCP elicitation in form mode,
-   the server may show the same line as a dialog during a tool call (cvho's research,
-   n1:ai-agent-bus-dev:28739: shown during a tool call in Claude Code, not proven at the server's
-   start). It is a display only, never the way to approve, and comes after the rest.
-10. **NATS resources and rights** (draft for section 8.3, built with the login service's part):
-    `deliver.join.<pending id>`: published by the login service, read by the join connection of
-    that pending join only; the join connection publishes nothing. No new stream: pending joins,
-    approvals and join keys live in `KV_BUS_DIRECTORY` (`join.<id>`, `approval.<host key>`,
-    `joinkey.<hash>`). New admin API routes, console token only: `POST /v1/me/join-keys`,
-    `GET /v1/me/joins`, `POST /v1/me/joins/{id}/approve`, `POST /v1/me/joins/{id}/refuse`,
-    `GET /v1/me/devices`, `DELETE /v1/me/devices/{host key}`; for administrators
-    `DELETE /v1/admin/persons/{sub}/devices`.
-11. **Pull requests.** This ADR fixes the join hello, the approval hello, the subject, the signed
-    object `join-approval` and the admin API's JSON, so three PRs can run in parallel against
-    fakes: the login service (callout paths, store, routes, rights, section 8.3), the console
-    ("Add agent" with the join key, the pending list with approve and refuse, "My devices") and
-    the host (join client, display, fallback, rotate). They meet in the compose smoke test.
-    **The least for 0.131.0:** the pending join, the approval with a passkey, the display without a
-    link and revoking; "My devices" may be a plain list with Revoke, the limit per network a
-    plain count, and the dialog waits. The device login stays beside it.
+1. **The device login stays unchanged.** Keycloak, the login service, the callout, the tokens,
+   the refresh token per installation, rotate and the theft watch are as today. No credential of
+   the bus's own, no join key; `CB_JOIN_URL` is the same for everyone.
+2. **The host announces a waiting login to its console.** When the host starts a device login
+   and its served settings are checked (the gate is open, RT-6.48 step 11), it sends a *join
+   pending* to the console of its join URL: `POST <console>/join/v1/pending` with
+   `{"owner": <expected owner>, "home": <home>, "host": <host name>, "project": <project>,
+   "harness": <client name>}`, the owner being the join URL's `?owner=` or the hand-set
+   responsible human. **It sends no link and no code.** The console answers with an entry id (128
+   random bits); while the login waits the host renews the entry with that id every 2 minutes,
+   and ends it with that id when the login is done, refused or given up. A console that does not
+   know the route (before this ADR) answers 404 and the host goes on as today.
+3. **The console shows it to the owner.** A logged-in person whose username is the entry's owner
+   sees on the Agents page "1 agent waits to join": host, project, harness, home, the source
+   address and when it asked. Its button "Sign in" opens Keycloak's device page,
+   `<CB_LOGIN_ISSUER>/device`, built from the console's own configuration, never from anything
+   the host sent, with the line "Type the code from your terminal." The entry goes when the host
+   ends it, after 10 minutes without a renewal, or when the person dismisses it.
+4. **Why a stranger's entry can approve nothing** (the route needs no login). The entry carries
+   neither a link nor a code: the link is the console's own, the code the person types is always
+   the one in their own terminal. A stranger who posts an entry in someone's name gets at most a
+   row with a wrong host name; to sign in they would still need the person to type the stranger's
+   code, which the console never shows. What stays is today's RISK-29: a code from another client
+   of the realm, sent by other means. The route is guarded like `/settings/v1` and `/join`:
+   - **Bounds:** at most 3 open entries per owner and 10 per source network, 30 posts a minute per
+     source network, a body of at most 1 KiB, every field a bounded plain string (host and project
+     at most 64 characters, harness from a fixed list, owner and home in their username and
+     channel forms); anything else is refused with 400 and counted.
+   - **Seen only by the owner:** no other person, operator or administrator sees an entry; it is
+     never sent to NATS, to a host or to the model.
+   - **Nothing follows from it:** the console never acts on an entry, and an entry id is only a
+     handle to renew or end the entry.
+   - **The host's side:** it posts only after the served settings' check passed, so a console it
+     has not checked learns nothing; what it sends is no secret (names it already shows in the
+     agent's card once on the bus).
+5. **How the terminal shows the code** (open: cvho tests how Claude Code shows each of these,
+   also under corral; this point is written once that result is in). Candidates, all outside the
+   model:
+   - a line for the person at every prompt while a login waits (the hook's `systemMessage`), the
+     prompt going through;
+   - `/choirbus:join` answered through `continue: false` with `stopReason` instead of a block, if
+     that does not read as an error;
+   - the status line, where it is set up.
+   The console's entry says where to look: "The code is in your terminal; type anything there if
+   you do not see it."
+6. **Pull requests.** One for the console (the route with its bounds, the entry store in memory,
+   the Agents page's row and its button), one for the host (post, renew, end, the start stage,
+   point 5's display). They can run in parallel against this ADR's JSON; they meet in the compose
+   smoke test.
 
 **Alternatives:**
 
-- **A dialog for Keycloak's own login (MCP elicitation in URL mode).** Keeps a link to open, so
-  the fake URL stays; Claude Code's "needs authentication" is for remote HTTP servers only.
-- **Better texts for today's line.** Not enough by the owner's judgement.
-- **The join key in the URL.** One line instead of two, but every host before 0.131.0 refuses
-  the URL, and a URL that grants a request is no longer without authority.
-- **No join key, only rate limits.** Anyone who reaches NATS could put joins in a person's list;
-  a person who approves by habit would let a stranger in.
-- **A Keycloak token for the approval.** The login service would have to mint or exchange tokens
-  at Keycloak, which it holds no right for (ADR-014 point 9).
+- **A credential of the bus's own, approved with a passkey** (this ADR's first draft): left out by
+  the owner (e56mxada7jdjbj9fmrd95mxp5w).
+- **The host sends its link and code to the console:** a stranger could put their own device code
+  in the person's console, where the person would type it at Keycloak in a familiar window; it
+  would need a secret per join to prevent, which the owner does not want.
+- **A dialog from the MCP server (elicitation):** shown only during a tool call where it is
+  proven (n1:ai-agent-bus-dev:28739); may come later as one more display of point 5.
+- **Only better texts:** not enough by the owner's judgement.
 
 **Consequences:**
 
-- The person never opens a link from the terminal; the approval happens in their own console
-  with a passkey, which also answers RISK-29 for this path.
-- The login service becomes the issuer of host credentials for this path: its store and its
-  revocation matter as much as Keycloak's do for the device login.
-- A cloud session without a place to show the code approves without comparing one; the console
-  warns, and the join key limits who can ask.
-- Removing a person from the member group no longer ends their hosts at once on this path; it
-  ends them at the next console login or at the 90 days, unless an administrator revokes.
-- A copied device key is enough to act as the host until revoked; the theft watch reports it.
-- Two ways to join exist side by side until the owner retires the device login for hosts.
-
-**Open questions for the owner:**
-
-1. The join key as a separate `CB_JOIN_KEY` (recommended), or in the join URL with a `Needs:`
-   line that every host must be on 0.131.0 first.
-2. The approval's lifetime: 30 days without use and 90 days at most (recommended), or no maximum
-   as for today's refresh token.
-3. The member group checked only at approval and console login (recommended), or a re-check that
-   needs a Keycloak admin right for the login service.
-4. Whether the device login for hosts goes later, and in which release.
-5. 0.131.0 with the least of point 11, or 0.132.0 with all of it.
+- The person finds the waiting login where they look anyway, in their console, and signs in from
+  there; the code still comes from the terminal, so point 5 decides how smooth it is.
+- The console gets one more public route; its bounds are point 4's.
+- Nothing changes for the login service, Keycloak, older hosts or older bridges; a host of this
+  ADR with an older console works as today.
