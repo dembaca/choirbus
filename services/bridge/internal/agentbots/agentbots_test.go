@@ -129,8 +129,7 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		id := fmt.Sprintf("bot%d", f.seq)
 		f.created++
 		f.users[id] = map[string]any{"id": id, "username": body["username"], "is_bot": true, "roles": "system_user"}
-		f.bots[id] = map[string]any{"user_id": id, "username": body["username"], "display_name": body["display_name"],
-			"description": body["description"], "owner_id": caller}
+		f.bots[id] = map[string]any{"user_id": id, "username": body["username"], "display_name": body["display_name"], "description": body["description"], "owner_id": caller}
 		out(f.bots[id])
 	case r.Method == "GET" && len(p) == 2 && p[0] == "bots":
 		if b, ok := f.bots[p[1]]; ok && (b["delete_at"] == nil || r.URL.Query().Get("include_deleted") == "true") {
