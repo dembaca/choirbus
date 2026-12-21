@@ -484,17 +484,34 @@ class Fleet:
         the operator's anchor in subject form (the login's own record); the
         last post's time goes only on the cards of own or trusted agents
         (``own_or_trusted``, the owner's decision of 2026-11-27, #201), null
-        on every other card and on all of them without the anchor."""
+        on every other card and on all of them without the anchor. `asksForOperator`: the
+        agent's open asks whose `for_me` is true on the Asks page (`asks`, the one rule; #201),
+        null without the anchor."""
         out = []
         mine = self.own_or_trusted(anchor)
+        for_operator = self._asks_for_operator(anchor)
         crowns: dict[str, str] = {}
         for channel in self._claims:
             holder = self.holder_of(channel)
             if holder:
                 crowns[holder] = channel
         for agent in self.agents():
-            out.append(self._card_row(agent, mine=mine, crowns=crowns))
+            row = self._card_row(agent, mine=mine, crowns=crowns)
+            if for_operator is not None:
+                row["asksForOperator"] = for_operator.get(agent, 0)
+            out.append(row)
         return out
+
+    def _asks_for_operator(self, anchor: str | None) -> dict[str, int] | None:
+        """Per agent, its open asks the Asks page marks `for_me` for this anchor: the same rows
+        and the same rule (`asks`), counted; None without the anchor (unknown, not 0)."""
+        if not anchor:
+            return None
+        counts: dict[str, int] = {}
+        for row in self.asks(anchor):
+            if row["for_me"] is True and row["end"] == "open":
+                counts[row["by"]] = counts.get(row["by"], 0) + 1
+        return counts
 
     def _card_row(self, agent: str, *, mine: set[str],
                   crowns: dict[str, str]) -> dict[str, Any]:

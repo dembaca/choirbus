@@ -115,6 +115,26 @@ def test_with_the_operators_anchor_for_me_and_may_answer_compare_anchors() -> No
     assert not any(r["for_me"] or r["may_answer"] for r in f.asks("carol"))
 
 
+def test_a_card_counts_the_open_asks_for_the_operator_by_the_asks_pages_rule() -> None:
+    """#201: `asksForOperator` counts the agent's open asks that the Asks page marks `for_me` for
+    the operator's anchor (the one rule, `asks`): an ask to another operator, an answered or an
+    expired one does not count; without the anchor it is unknown (None), not 0."""
+    rec_a = encode_ask_record([
+        OpenAsk(mm(1), "approval", "carol~x", "to carol", int(NOW) - 60),
+        OpenAsk(mm(2), "approval", "dion", "to dion", int(NOW) - 50),
+        OpenAsk(mm(3), "approval", "carol~x", "answered", int(NOW) - 40, answered=True),
+        OpenAsk(mm(4), "approval", "carol~x", "expired", int(NOW - ASK_EXPIRED_SEC) - 10),
+    ], int(NOW))
+    rec_b = encode_ask_record([OpenAsk(mm(5), "approval", "eve", "to eve", int(NOW) - 10)], int(NOW))
+    f = fleet_with((A, "dev", rec_a, NOW), (B, "ops", rec_b, NOW))
+    for_me = {r["id"] for r in f.asks("carol~x") if r["for_me"] is True and r["end"] == "open"}
+    assert for_me == {mm(1)}
+    cards = {c["name"]: c["asksForOperator"] for c in f.cards("carol~x")}
+    assert cards == {A: 1, B: 0}  # dion's and eve's asks are other operators'
+    assert {c["name"]: c["asksForOperator"] for c in f.cards("dion")} == {A: 1, B: 0}
+    assert all(c["asksForOperator"] is None for c in f.cards())
+
+
 CARD = {"context": "Two PRs touch the same file.\nMine is smaller.", "recommendation": "Merge mine first.",
         "where": "PR 118", "decision": "Merge PR 118 into main", "answers": ("go", "no-go"),
         "chosen": "go"}
