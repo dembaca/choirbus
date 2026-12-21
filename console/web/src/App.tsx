@@ -8,6 +8,7 @@ import { SignedOutError, Unavailable, signedOutState, startLogin, watchSignedOut
 import { TopBar, type View } from "./ui/TopBar"
 import { Footer } from "./ui/Footer"
 import { AgentList } from "./ui/AgentList"
+import { JoinPending } from "./ui/JoinPending"
 import { Asks } from "./ui/Asks"
 import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
 import { PermissionPrompts, openPrompts } from "./ui/PermissionPrompts"
@@ -479,6 +480,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                   onFold={(folded) => setPrefs({ panel: folded ? "folded" : "open" })}
                   onShowAsk={showAsk} />
                 <div className="agents-page__list">
+                  <JoinPending api={api} />
                   <AgentList answer={answer} cards={cards} asks={asks} stats={agentStats}
                     prefs={prefs} onPrefs={setPrefs} query={listQuery} onQuery={setListQuery}
                     selected={agent?.name ?? null} panelFolded={panelFolded}
