@@ -49,6 +49,9 @@ func TestDecodeRefusesWholeWhatTheHostsDecoderRefuses(t *testing.T) {
 		"a repeat":        rec(`[{"ask":"n1:home:1","emoji":"+1","at":1},{"ask":"n1:home:1","emoji":"","at":2}]`, 1, 2),
 		"negative time":   rec(`[{"ask":"n1:home:1","emoji":"+1","at":-1}]`, 1, 2),
 		"not json":        []byte("nope"),
+		"upper case keys": []byte(`{"V":1,"IAT":1,"Exp":2,"Hints":[]}`),
+		"a key twice":     []byte(`{"v":1,"V":1,"iat":1,"exp":2}`),
+		"upper case hint": rec(`[{"Ask":"n1:home:1","emoji":"+1","at":1}]`, 1, 2),
 	} {
 		_, err := Decode(bad)
 		if err == nil {

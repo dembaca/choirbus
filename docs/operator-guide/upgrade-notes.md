@@ -35,6 +35,27 @@ key, and a console that has no key of its own yet takes it over at its first sta
 0.131.0 or later reads the shared entry only for a console without an entry of its own; once every
 console on the store has rotated, no such host needs it. Removing it is not automated.
 
+**A note on an unsigned yes: the login service and the bridge before the hosts** (#1265,
+[RT-6.11 step 11](../arc42/06-runtime-view.md#611-asking-a-human)): a host that pins keys now writes
+`presence.askhint.<home>.<agent>` when it drops a person's unsigned 👍 or 👎, and the console and the
+bridge show it. Update in this order: the login service (it grants the host its own subject and the
+bridge its consumer `bridge_askhint`), then the bridge and the console, then the hosts; with a NATS of
+your own, add the two rights from
+[Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights) first. Out of order
+nothing breaks and no approval changes, since the hint approves nothing:
+- *A host of 0.131.0 before the login service:* the server refuses its publish. The host writes the
+  record only after it dropped such an answer, and then retries at each heartbeat (every 30 s) while
+  the hint stands, up to 24 h, with one line `the ask hint record was not published: NatsBusError` at
+  info level each time. Nothing else on the host is affected; once the login service is updated the
+  next try goes through.
+- *A bridge of 0.131.0 before the login service:* it cannot make its consumer, logs the error at most
+  once a minute and tries again with a wait that grows to a minute; the rest of the bridge runs.
+- *A login service before the bridge or the console, or an older console or bridge:* nobody reads
+  the record, so the person sees no link in the thread and no "sign here" on the ask. Older consoles
+  and bridges ignore the subject without a line; the ask record is unchanged.
+
+No `Needs:` line: every order degrades to "no note", never to a wrong answer.
+
 **Images tagged `:dev`** come from the `dev` branch on every push, before any test
 ([ADR-039](../arc42/09-architecture-decisions.md#adr-039-a-long-lived-dev-branch-for-the-lab-main-for-releases-only-and-hotfixes-from-the-last-tag)):
 for a lab, never for an installation that runs a release. Releases keep their signed tags and
