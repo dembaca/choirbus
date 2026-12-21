@@ -243,7 +243,8 @@ spec:
 {{- end }}
 {{- if $route.enabled }}
 ---
-# The Ingress's route as a Gateway API HTTPRoute (console.route): the same two paths, no more.
+# The Ingress's route as a Gateway API HTTPRoute (console.route): the same two paths, and the fleet
+# stream's own rule with its timeout (#1287).
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -266,6 +267,18 @@ spec:
         - path: {type: PathPrefix, value: /register/v1/}
       backendRefs:
         - {name: {{ include "choirbus.name" (dict "root" . "component" "bridge") }}, port: 8095}
+    # The fleet stream (/v1/fleet) runs as long as a page is open; a gateway that ends a response
+    # after its request timeout (Envoy: 15 s) would cut it and the page would say "reconnecting"
+    # (#1287). console.route.streamTimeout is that rule's request timeout, "0s" for none; empty
+    # leaves the field out, for a gateway whose CRDs predate it.
+    - matches:
+        - path: {type: PathPrefix, value: /v1/fleet}
+      {{- with $route.streamTimeout }}
+      timeouts:
+        request: {{ . | quote }}
+      {{- end }}
+      backendRefs:
+        - {name: {{ $name }}, port: 8747}
     - matches:
         - path: {type: PathPrefix, value: /}
       backendRefs:

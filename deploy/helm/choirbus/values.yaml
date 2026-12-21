@@ -388,6 +388,10 @@ console:
     parentRefs: []
     hostnames: []
     annotations: {}
+    # The request timeout of the rule for /v1/fleet, the stream a page keeps open (#1287): "0s" for
+    # none, so a gateway does not cut it (Envoy ends a response after 15 s by default); empty
+    # leaves the field out, for a gateway whose CRDs predate HTTPRoute timeouts (Gateway API 1.1).
+    streamTimeout: "0s"
 
 # --- NetworkPolicies (ADR-033) ---------------------------------------------------------
 # Default on: deny all ingress and egress of the chart's pods, then allow what each component

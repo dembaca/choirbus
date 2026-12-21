@@ -472,7 +472,20 @@ def test_the_console_route_is_off_by_default_and_takes_the_ingress_paths_only():
     ing = of_kind(docs, "Ingress", "console")
     ingress = {p["path"]: (p["backend"]["service"]["name"], p["backend"]["service"]["port"]["number"])
                for p in ing["spec"]["rules"][0]["http"]["paths"]}
-    assert _paths_of_route(route) == ingress == {"/register/v1/": ("t-bridge", 8095), "/": ("t-console", 8747)}
+    fleet = {"/v1/fleet": ("t-console", 8747)}  # #1287: the stream's own rule, below
+    assert _paths_of_route(route) == ingress | fleet == {"/register/v1/": ("t-bridge", 8095), "/": ("t-console", 8747)} | fleet
+
+
+def test_the_fleet_stream_has_its_own_rule_without_a_request_timeout():
+    """#1287: a gateway that ends a response after its request timeout cuts /v1/fleet; the route's
+    rule for it carries console.route.streamTimeout (default 0s), left out when empty."""
+    def rule(*extra: str) -> dict:
+        route = of_kind(render(*CONSOLE, *PROXIES, *ROUTE, *extra), "HTTPRoute", "console")
+        (found,) = [r for r in route["spec"]["rules"] if r["matches"][0]["path"]["value"] == "/v1/fleet"]
+        return found
+    assert rule()["timeouts"] == {"request": "0s"}
+    assert rule("--set", "console.route.streamTimeout=1h")["timeouts"] == {"request": "1h"}
+    assert "timeouts" not in rule("--set", "console.route.streamTimeout=")
 
 
 def test_the_console_route_needs_its_gateway_its_host_and_the_proxies():
