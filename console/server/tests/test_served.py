@@ -81,10 +81,9 @@ def no_cors(headers: dict[str, Any]) -> bool:
 # --- the settings ---------------------------------------------------------------
 
 def test_the_serve_settings_are_the_adr_table_by_the_hosts_names() -> None:
-    # the host still reads the two old labels from a console before 0.122.0 (#815); this one
-    # serves them no more
-    assert tuple(h for h, _c in config.SERVE) == tuple(
-        n for n in host_served.SERVED)
+    # no host reads the old labels since 0.131.0 (#1127); this console serves them no more since
+    # 0.122.0
+    assert tuple(h for h, _c in config.SERVE) == host_served.SERVED
     assert not {h for h, _c in config.SERVE} & {"CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL"}
     assert all(c.startswith("CB_CONSOLE_SERVE_") for _h, c in config.SERVE)
     assert set(GOOD) == {c for _h, c in config.SERVE}
