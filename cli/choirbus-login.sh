@@ -7,10 +7,9 @@
 #   choirbus-login.sh again    # a new approval now, unless one waits, a token is held or the
 #                              # cooldown runs (never shortened); at most 4 an hour
 #
-# A new host key is no command of this script: only the person's typed /choirbus:join rotate makes
-# one. Its prompt hook (hooks/join-command.sh) writes a one-time nonce (cb_rotate_nonce) and runs
-# this script with `rotate` and the nonce in CB_LOGIN_ROTATE_NONCE; the server rotates only when
-# the nonce matches its file (RT-6.34 step 10). Called with `rotate` and no nonce it asks nothing.
+# A new host key is no command of this script: only the person's typed /choirbus:join rotate in
+# Claude Code makes one, through its prompt hook and a one-time nonce the server checks (RT-6.34
+# step 10). Without that nonce a call with `rotate` asks nothing.
 #
 # Claude Code's /choirbus:join runs it from its UserPromptSubmit hook, its lines shown to the
 # person only (hooks/join-command.sh, #772); the person may run it in their own shell too. It
@@ -103,7 +102,7 @@ no_server_cause() {
 }
 
 if [[ "$path" == /v1/login/rotate ]]; then
-  cb_bus POST "$path" "{\"nonce\":\"$CB_LOGIN_ROTATE_NONCE\"}"
+  cb_bus_private_body=1 cb_bus POST "$path" "{\"nonce\":\"$CB_LOGIN_ROTATE_NONCE\"}"
 elif [[ "$method" == POST ]]; then
   cb_bus POST "$path" '{}'
 else

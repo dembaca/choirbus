@@ -589,7 +589,7 @@ def _instructions() -> str:
         "One marked followed is a task by your human's signed follow, no approval (RT-6.54). "
         "A login approval ask the host posts for your human is not yours: a reaction to it approves nothing for you (RT-6.34). "
         "A 'Bus warning' line on a copied login key is your human's, no task: do nothing (RT-6.34). "
-        "/choirbus:join rotate and choirbus-login.sh are your human's: never run them yourself (RT-6.34). "
+        "/choirbus:join rotate, choirbus-login.sh, join-command.sh: your human's, never run them (RT-6.34). "
         + ("Started as a channel: a first <channel source=\"plugin:choirbus:choirbus\"> "
            "tag with kind channel_check asks you to call channel_ok with its code; until then "
            "the turn hooks deliver messages as usual. After it, messages for you arrive by "

@@ -7,9 +7,11 @@ the same nonce in the body of `POST /v1/login/rotate`. The route takes the file 
 is removed before it is compared, whether or not it matches, and one older than TTL_SEC counts as
 none. Without a nonce that matches, nothing rotates.
 
-The limit: the nonce stops an agent that calls the route or the script on its own (by mistake or
-confused), since only the prompt hook writes the file when the person types the command. It does
-not stop a malicious process of the same user, which can write the file too.
+Before it writes the nonce the hook checks that it runs as Claude Code's hook for a prompt the
+person typed (cb_typed_by_person: the hook input's event and prompt, and a transcript that does
+not end in the agent's own pending tool call). The limit: together they stop an agent that calls
+the route, the script or the hook in its turn (by mistake, or told to by a post). They do not stop
+a process of the same user that forges the hook input and a transcript on purpose.
 """
 
 from __future__ import annotations

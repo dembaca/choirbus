@@ -716,7 +716,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1222 merged with release/0.130.0 after #1217 and #1227: both texts.
 # RT-6.34 step 10 (0.131.0): hooks.json says rotate needs the one-time nonce the prompt hook writes for the typed command.
 # #1231 merged with dev after #1233 and #1234: both texts.
-_MODEL_TEXT_SHA256 = "392a6460c09e4e8d2745248a75a8f7eaeaf0dedd6a121ae5403fae10fd6f71ad"
+# #1231 review: the instructions name hooks/join-command.sh among the scripts never to run.
+_MODEL_TEXT_SHA256 = "a49db73864cfbf4b04e5fa1647b842d69f32763625958bf3f1dfb7ba43dbfffb"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

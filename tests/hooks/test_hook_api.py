@@ -194,8 +194,9 @@ def test_the_join_command_is_answered_to_the_person_and_starts_no_turn(mm, run, 
     # the typed command stays out of the block's frame (Claude Code's hookSpecificOutput)
     assert r.decision["hookSpecificOutput"] == {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}
     lines = r.reason.splitlines()[1:]
-    if typed.endswith("rotate"):  # RT-6.34 step 10: no endpoint file here, so no nonce and no rotation, said first
-        assert lines.pop(0) == "Host key not rotated: the one-time proof could not be written beside this session's MCP server."
+    if typed.endswith("rotate"):  # RT-6.34 step 10: this input names no UserPromptSubmit nor a transcript: no nonce, said first
+        assert lines.pop(0) == ("Host key not rotated: only /choirbus:join rotate typed by the person in Claude Code"
+                                " rotates it, never a call from an agent's turn.")
     assert "✗ Not on the bus: " in lines[0]  # the first line of the answer: the session is not on the bus
     assert presence_of(run) == {}
 

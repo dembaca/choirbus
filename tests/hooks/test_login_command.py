@@ -252,6 +252,17 @@ def test_a_refused_rotation_prints_why_and_fails(tmp_path):
     assert p.stdout.splitlines()[:2] == ["Host key not rotated: no proof (wrong).", "Login state: token"]
 
 
+def _typed(tmp_path, last=None, prompt="/choirbus:join rotate", event="UserPromptSubmit"):
+    """Claude Code's hook input for a typed prompt (RT-6.34 step 10): the event, the prompt and a
+    transcript whose last message is `last` (by default the previous turn's closing text)."""
+    tp = tmp_path / "transcript.jsonl"
+    last = last or {"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}}
+    tp.write_text(json.dumps({"type": "user", "message": {"content": "hi"}}) + "\n"
+                  + json.dumps(last) + "\n" + json.dumps({"type": "system", "subtype": "turn_duration"}) + "\n")
+    return json.dumps({"hook_event_name": event, "prompt": prompt, "transcript_path": str(tp),
+                       "session_id": "s"})
+
+
 def test_the_join_hook_writes_a_one_time_nonce_and_sends_it(tmp_path):
     """RT-6.34 step 10: for `/choirbus:join rotate` the prompt hook writes a random 64-hex nonce,
     0600, beside the session's endpoint file and keyed as it is (rotate-nonce-sid-<key>.env), sends
@@ -279,7 +290,7 @@ def test_the_join_hook_writes_a_one_time_nonce_and_sends_it(tmp_path):
         (state / f"endpoint-sid-{key}.env").write_text(
             f"CB_BUS_ENDPOINT=http://127.0.0.1:{srv.server_port}\nCB_BUS_KEY={'k' * 32}\n")
         env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
-               "CLAUDE_CODE_SESSION_ID": sid}
+               "CLAUDE_CODE_SESSION_ID": sid, "CB_HOOK_INPUT": _typed(tmp_path)}
         p = subprocess.run(["bash", str(ROOT / "hooks" / "join-command.sh"), "/choirbus:join rotate"],
                            env=env, capture_output=True, text=True, timeout=30)
     finally:
@@ -290,6 +301,7 @@ def test_the_join_hook_writes_a_one_time_nonce_and_sends_it(tmp_path):
     assert re.fullmatch(r"[0-9a-f]{64}", sent)
     assert at_call == [(sent, 0o600)]
     assert not nonce_file.exists() and not list(state.glob(".rotate-nonce.*"))
+    assert not list(state.glob(".cb-body.*"))  # the body's file, never curl's argv, is gone too
     assert "Host key rotated." in json.loads(p.stdout)["reason"]
 
 
@@ -300,7 +312,8 @@ def test_the_join_hook_without_an_endpoint_file_rotates_nothing(tmp_path):
     srv = _serve({("GET", "/v1/login/state"): (200, {"state": "none"})}, seen)
     try:
         env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
-               "CB_BUS_ENDPOINT": f"http://127.0.0.1:{srv.server_port}", "CB_BUS_KEY": "k" * 32}
+               "CB_BUS_ENDPOINT": f"http://127.0.0.1:{srv.server_port}", "CB_BUS_KEY": "k" * 32,
+               "CB_HOOK_INPUT": _typed(tmp_path)}
         p = subprocess.run(["bash", str(ROOT / "hooks" / "join-command.sh"), "/choirbus:join rotate"],
                            env=env, capture_output=True, text=True, timeout=30)
     finally:
@@ -308,6 +321,50 @@ def test_the_join_hook_without_an_endpoint_file_rotates_nothing(tmp_path):
     reason = json.loads(p.stdout)["reason"]
     assert seen == [("GET", "/v1/login/state")]
     assert "Host key not rotated" in reason and "Login state: none" in reason
+
+
+AGENTS_OWN_CALL = {"type": "assistant", "message": {"content": [
+    {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "hooks/join-command.sh ..."}}]}}
+
+
+@pytest.mark.parametrize("case", [
+    ("no hook input", None),
+    ("another event", {"event": "PostToolUse"}),
+    ("another prompt", {"prompt": "/choirbus:join"}),
+    ("the agent's own pending tool call", {"last": AGENTS_OWN_CALL}),
+    ("no transcript", {"no_transcript": True}),
+])
+def test_the_join_hook_rotates_only_for_a_prompt_the_person_typed(tmp_path, case):
+    """RT-6.34 step 10, the review of #1231: an agent that runs join-command.sh from its own Bash
+    (no hook input, a built one, or with its own tool call pending in the transcript) gets no nonce:
+    nothing is written, no rotation is asked, the line says why and shows the state."""
+    _name, how = case
+    sid = "session-for-rotate"
+    key = hashlib.sha1(sid.encode()).hexdigest()[:16]
+    state = tmp_path / "state" / "choirbus"
+    state.mkdir(parents=True, mode=0o700)
+    seen: list[tuple[str, str]] = []
+    srv = _serve({("GET", "/v1/login/state"): (200, {"state": "token"}),
+                  ("POST", "/v1/login/rotate"): (200, {"rotated": "Host key rotated.", "state": "token"})}, seen)
+    try:
+        (state / f"endpoint-sid-{key}.env").write_text(
+            f"CB_BUS_ENDPOINT=http://127.0.0.1:{srv.server_port}\nCB_BUS_KEY={'k' * 32}\n")
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+               "CLAUDE_CODE_SESSION_ID": sid}
+        if how is not None:
+            got = json.loads(_typed(tmp_path, how.get("last"), how.get("prompt", "/choirbus:join rotate"),
+                                    how.get("event", "UserPromptSubmit")))
+            if how.get("no_transcript"):
+                got.pop("transcript_path")
+            env["CB_HOOK_INPUT"] = json.dumps(got)
+        p = subprocess.run(["bash", str(ROOT / "hooks" / "join-command.sh"), "/choirbus:join rotate"],
+                           env=env, capture_output=True, text=True, timeout=30)
+    finally:
+        srv.shutdown()
+    reason = json.loads(p.stdout)["reason"]
+    assert ("POST", "/v1/login/rotate") not in seen
+    assert not list(state.glob("rotate-nonce-*")) and not list(state.glob(".rotate-nonce.*"))
+    assert "Host key not rotated: only /choirbus:join rotate typed by the person" in reason
 
 
 def test_again_without_a_login_says_so_and_fails(tmp_path):

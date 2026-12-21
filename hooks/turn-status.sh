@@ -25,7 +25,7 @@ cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 4 ))"
 typed="$(jq -r '.prompt // "" | gsub("^[[:space:]]+|[[:space:]]+$"; "")' <<<"$CB_HOOK_INPUT" 2>/dev/null)" || typed=""
 case "$typed" in
   /choirbus:join | "/choirbus:join again" | "/choirbus:join rotate" | /choirbus:login | "/choirbus:login again")
-    out="$(bash "$(dirname "$0")/join-command.sh" "$typed")"
+    out="$(CB_HOOK_INPUT="$CB_HOOK_INPUT" bash "$(dirname "$0")/join-command.sh" "$typed")"
     if [[ -n "$out" ]]; then
       printf '%s\n' "$out"
       exit 0
