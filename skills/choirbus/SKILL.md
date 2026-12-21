@@ -89,7 +89,7 @@ agent (`crown_is`, RT-6.53): its TASKs are `foreign`; ask your human, not it. A 
 👀 once its agent has it, ⏳ in its turn (RT-6.12). A move without a handover: your event
 `crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
 `agent_joined`: a new agent without a task, give it a `TASK` (RT-6.6 step 15).
-`@crown-<home>` in your post names whoever wears the 👑 when it is sent; use it for the coordinator, never a name you looked up earlier (RT-6.6 step 5).
+`@crown-<home>` in your post names whoever wears the 👑 when it is sent; use it for the coordinator, never a name you looked up earlier; a foreign 👑 stays a request (`crown_alias` names `crown_is`; RT-6.6 step 5).
 
 When you wear the crown, or are about to take it, read
 [coordinator.md](coordinator.md) first: election, handover, routing, assignment table,

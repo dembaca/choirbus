@@ -2120,12 +2120,14 @@ async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
 async def _crown_alias(client: ChatPort, text: str) -> tuple[str, str]:
     """`@crown-<home>` in a post, <home> this session's home channel, becomes `@<the holder>` as
     the roster names it (RT-6.6 step 5): whoever wears the 👑 at the moment of sending, so the
-    post is its task or question without the writer looking the holder up. Code is left as
-    written. With no holder, or one that cannot be read, the alias stays plain words (the
-    post then names no agent, so it wakes the holder as any plain post does) and the note says
-    so. Returns the text and a note for the result ('' when no alias stood)."""
+    post is its task or question without the writer looking the holder up (a holder that is
+    another person's agent stays a request: the note names `crown_is`, RT-6.53). Code and URLs
+    are left as written. With no holder, or one that cannot be read, the alias stays plain
+    words: the post then names no agent and is woken as a plain post is (RT-6.6 step 5,
+    RT-6.53 step 6), which wakes no coordinator for an fyi (RT-6.14), and the note says so.
+    Returns the text and a note for the result ('' when no alias stood)."""
     home = (client.work_channel_name or "").lower()
-    alias = re.compile(rf"(?<![A-Za-z0-9@`])@crown-{re.escape(home)}(?![A-Za-z0-9_-])", re.I)
+    alias = re.compile(rf"(?<![A-Za-z0-9@`/])@crown-{re.escape(home)}(?![A-Za-z0-9_-])", re.I)
     if not home:
         return text, ""
     if not any(alias.search(p) for code, p in _prose_parts(text) if not code):
@@ -2138,14 +2140,14 @@ async def _crown_alias(client: ChatPort, text: str) -> tuple[str, str]:
     if not holder:
         return _in_prose(text, lambda p: alias.sub(lambda m: m.group(0)[1:], p)), \
             f"@crown-{home}: no crown holder known now, left as plain words"
-    return _in_prose(text, lambda p: alias.sub(f"@{holder}", p)), f"@crown-{home} is @{holder}"
+    is_ = lease.crown_of(home).get("crown_is", "")  # RT-6.53 step 2: a peer, you, or another person's agent
+    return (_in_prose(text, lambda p: alias.sub(f"@{holder}", p)),
+            f"@crown-{home} is @{holder}" + (f" ({is_})" if is_ else ""))
 
 
-async def _aliased(client: ChatPort, text: str, notes: list[str]) -> str:
-    """_crown_alias's text, its note added to the call's notes."""
-    text, note = await _crown_alias(client, text)
-    notes += [note] if note else []
-    return text
+def _with_alias(result: dict[str, Any], note: str) -> dict[str, Any]:
+    """The note of _crown_alias in the tool's result, when an alias stood."""
+    return result | {"crown_alias": note} if note else result
 
 
 async def _unmention_text(client: Any, text: str) -> str:
@@ -2657,7 +2659,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
             return _refusal(str(exc))
     elif nats_dm:
         channel_id = ""  # a DM has no channel: nothing below reads one
-    message = await _aliased(client, message, notes)
+    message, alias_note = await _crown_alias(client, message)
     message, removed = await _unmention(client, message)
     uid = await _my_id(client)
     if (not root_id and not channel_id and not nats_dm and a2a.word(message) == "ASSIGNMENTS"
@@ -2756,7 +2758,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         _in_background(_task_closed(client, post.root_id))  # RT-6.9
     await _handover_named(client, message, post)
     return await _claimed(client, post.root_id or root_id, message, uid, _with_unreachable(
-        _with_unmentioned(_with_copy(await slim.post(client, post), post), removed,
+        _with_unmentioned(_with_alias(_with_copy(await slim.post(client, post), post), alias_note), removed,
                           await _unasked(client, message, uid), word),
         await _unreachable(client, message, post),
         word))
@@ -2816,7 +2818,7 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
     everyone = to.strip().lower() == a2a.ALL
     if to.strip() and not everyone:
         return _refusal('to must be "all" or empty: a reply stays in its thread')
-    message = await _aliased(client, message, notes)
+    message, alias_note = await _crown_alias(client, message)
     message, removed = await _unmention(client, message)
     uid = await _my_id(client)
     guest = await _guest_target(client, channel_id, root_id)
@@ -2853,7 +2855,7 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
         _in_background(_task_closed(client, post.root_id))  # RT-6.9
     await _handover_named(client, message, post)
     return await _claimed(client, post.root_id or root_id, message, uid, _with_unreachable(
-        _with_unmentioned(_with_copy(await slim.post(client, post), post), removed,
+        _with_unmentioned(_with_alias(_with_copy(await slim.post(client, post), post), alias_note), removed,
                           await _unasked(client, message, uid), word),
         await _unreachable(client, message, post), word))
 
