@@ -15,6 +15,9 @@ var afterMandateCheck = func() {}
 // open says the home is neither halted nor retired.
 func open(c directory.Channel) bool { return c.Halt == nil && c.Retired == nil }
 
+// stands says the named home was found and is open.
+func stands(c directory.Channel, found bool) bool { return found && open(c) }
+
 // names says the entry's mandate names the home.
 func names(c directory.Channel, home string) bool {
 	return c.Agents != nil && c.Agents.Mandate != nil && c.Agents.Mandate.Home == home
@@ -46,22 +49,33 @@ func (h *handler) dropMandatesNaming(ctx context.Context, name string) {
 // an error says it stands.
 func (h *handler) dropMandate(ctx context.Context, of, named string) error {
 	for range writeRetries {
-		c, rev, found, err := h.store.Channel(ctx, of)
-		if err != nil {
-			return err
-		}
-		if !found || !names(c, named) {
-			return nil
-		}
-		c.Agents = c.Agents.WithoutMandate()
-		if _, err = h.store.PutChannel(ctx, c, rev); !errors.Is(err, directory.ErrConflict) {
-			if err == nil {
-				h.cfg.Log.Info("mandate ended: the home it names is closed", "channel", of, "named", named)
-			}
+		done, err := h.dropOnce(ctx, of, named)
+		if done || err != nil {
 			return err
 		}
 	}
 	return directory.ErrConflict
+}
+
+// dropOnce is one try of dropMandate: done when there is nothing left to end
+// or it is ended, not done (no error) when the entry changed meanwhile.
+func (h *handler) dropOnce(ctx context.Context, of, named string) (bool, error) {
+	c, rev, found, err := h.store.Channel(ctx, of)
+	if err != nil {
+		return false, err
+	}
+	if !found || !names(c, named) {
+		return true, nil
+	}
+	c.Agents = c.Agents.WithoutMandate()
+	_, err = h.store.PutChannel(ctx, c, rev)
+	if errors.Is(err, directory.ErrConflict) {
+		return false, nil
+	}
+	if err == nil {
+		h.cfg.Log.Info("mandate ended: the home it names is closed", "channel", of, "named", named)
+	}
+	return err == nil, err
 }
 
 // mandateStillOpen looks at the home a mandate names once the mandate is
@@ -76,7 +90,7 @@ func (h *handler) mandateStillOpen(ctx context.Context, home string, p agentsPla
 	}
 	ctx = context.WithoutCancel(ctx)
 	target, _, found, err := h.store.Channel(ctx, p.mandate.Home)
-	if err == nil && found && open(target) {
+	if err == nil && stands(target, found) {
 		return nil
 	}
 	if derr := h.dropMandate(ctx, home, p.mandate.Home); derr != nil || err != nil {
