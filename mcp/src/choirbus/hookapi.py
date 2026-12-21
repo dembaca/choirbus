@@ -208,6 +208,9 @@ class Forbidden(ValueError):
 
 # How long another server's hook API may take to show it is alive.
 PROBE_TIMEOUT_SEC = 1.0
+# Marks the start check of another server (_answers): it found this one through the workspace's
+# file, not under its own session id, so it binds nothing (RT-6.60 step 4, review of #1232).
+PROBE_HEADER = "x-bus-probe"
 
 
 def _answers(endpoint: str, key: str) -> bool:
@@ -220,7 +223,7 @@ def _answers(endpoint: str, key: str) -> bool:
         return False
     conn = http.client.HTTPConnection(host, int(port), timeout=PROBE_TIMEOUT_SEC)
     try:
-        conn.request("GET", "/v1/me", headers={"Authorization": f"Bearer {key}"})
+        conn.request("GET", "/v1/me", headers={"Authorization": f"Bearer {key}", PROBE_HEADER: "1"})
         return conn.getresponse().status in (200, 403)
     except (OSError, http.client.HTTPException):
         return False
@@ -549,7 +552,8 @@ class HookAPI:
             return 403, {"error": why, "client_session": "refused"}
         # A hook or script found this server under its session id (RT-6.60 step 4): the first
         # prompt's rebind call then moves nothing, only `--continue`'s server stays unbound.
-        rebind.note_bound()
+        # Another server's start check (PROBE_HEADER) found it through the workspace: no binding.
+        rebind.note_bound(probe=bool(headers.get(PROBE_HEADER)))
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
         payload, refused = _body(route, method, raw, query)
         if refused is not None:

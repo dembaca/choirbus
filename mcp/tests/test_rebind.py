@@ -114,6 +114,25 @@ async def test_a_hook_api_request_binds_the_server():
         await a.close()
 
 
+async def test_another_servers_start_check_binds_nothing():
+    """Review of #1232: a second server in the checkout checks the first through the workspace's
+    endpoint file (hookapi._answers, GET /v1/me); that must not bind a `--continue` server, or its
+    first prompt's call could never move it."""
+    import asyncio
+
+    async def no_client() -> None:
+        return None
+
+    a = hookapi.HookAPI(no_client)
+    await a.start(write_file=False)
+    try:
+        assert await asyncio.to_thread(hookapi._answers, a.endpoint, a.key) in (True, False)
+        assert not rebind.bound()
+        assert rebind.check(NEW, rebind.PROMPT, C) == ""
+    finally:
+        await a.close()
+
+
 def test_never_onto_a_live_servers_id(tmp_path: Path):
     endpoint = session_file.keyed_path("endpoint", NEW)
     endpoint.parent.mkdir(parents=True, exist_ok=True)

@@ -8058,7 +8058,9 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
       decision 2). A `UserPromptSubmit` `mcp_tool` hook calls the tool with `source` `prompt` at
       every prompt. Unarmed, it moves only a server that is not bound yet: a call with the
       server's own id binds it, and so does any authenticated hook API request (the arming too; a
-      hook that found the server under its id: an ordinary start's `SessionStart` hook already),
+      hook that found the server under its id: an ordinary start's `SessionStart` hook already;
+      not another server's start check, marked `X-Bus-Probe`, which found it through the
+      workspace's file),
       so only a `--continue` launch's server stays unbound; while it is unbound a call with
       another id moves it once. A bound server ignores it. The prompt hook beside that first call
       waits up to 0.6 s for the move.

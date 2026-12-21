@@ -120,11 +120,14 @@ def move(new: str, *, rekey: Callable[[], None] | None = None,
     _bound, _armed_until = True, 0.0
 
 
-def note_bound() -> None:
+def note_bound(*, probe: bool = False) -> None:
     """A call with the server's own id, or a hook API request that found the server under it
-    (hookapi): from now on a prompt's call with another id is refused."""
+    (hookapi): from now on a prompt's call with another id is refused. `probe`: the request was
+    another server's start check (hookapi.PROBE_HEADER), which found this one through the
+    workspace's file, so it binds nothing: a `--continue` server stays unbound."""
     global _bound
-    _bound = True
+    if not probe:
+        _bound = True
 
 
 def _move_file(old: Path, new: Path) -> None:
