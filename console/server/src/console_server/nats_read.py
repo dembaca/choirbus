@@ -117,6 +117,10 @@ CONFIRM_WAIT_SEC = 5.0     # "Seen": how long the route waits for the confirmed 
 
 # nats-py's text of the server's -ERR, lower-cased (#628)
 _PUB_DENIED = re.compile(r'permissions violation for publish to "([^"]*)"')
+# A subscription the credential does not hold: the callout denies deliver.person.<login>.goals,
+# .askcards and .prompts unless the login service made the login's consumer (RT-6.46 step 4,
+# #667, RT-6.43), which it does not without the stream or an anchor (#1109)
+_OPTIONAL_DENIED = re.compile(r'permissions violation for subscription to "deliver\.person\.[^."]+\.(goals|askcards|prompts)"')
 
 
 class Ended(Exception):
@@ -710,6 +714,7 @@ class _Publisher:
         self.public_key: str = self._key.public_key.decode()
         # publishes NATS refused, as (sequence, subject): an answer's own is told by them
         self._denials: deque[tuple[int, str]] = deque(maxlen=DENIALS_MAX)
+        self._optional_said: set[str] = set()
         self._denial_seq = 0
         # one answer at a time: no other answer's refusal is read as this one's
         self._answering = asyncio.Lock()
@@ -728,7 +733,8 @@ class _Publisher:
 
         async def error(exc: Exception) -> None:
             self._note_error(str(exc))
-            log.warning("console: NATS %s", connect_reason(exc))
+            if not self._optional_denied(str(exc)):
+                log.warning("console: NATS %s", connect_reason(exc))
 
         kw: dict[str, Any] = {}
         if self.connect_name:
@@ -749,6 +755,20 @@ class _Publisher:
                 pass
             raise
         return nc
+
+    def _optional_denied(self, text: str) -> bool:
+        """The server's refusal of a subscription to a deliver subject this login holds no consumer
+        for (goals, askcards, prompts; #1109): expected where the login service made none (its
+        stream is off, or the login has no anchor), so one info line a kind, not a NATS error at
+        each login; the reading goes on without that part. True when `text` is such a refusal."""
+        m = _OPTIONAL_DENIED.search(text.lower())
+        if m is None:
+            return False
+        if m.group(1) not in self._optional_said:
+            self._optional_said.add(m.group(1))
+            log.info("console: no %s consumer for this login (the login service made none): not shown",
+                     m.group(1))
+        return True
 
     def _note_error(self, text: str) -> None:
         """A publish NATS refused (its -ERR, which nats-py hands to the error callback

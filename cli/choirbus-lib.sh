@@ -607,6 +607,24 @@ cb_bus_moved_server() {
   printf '%s' "$found"
 }
 
+# cb_wait_rebind: at the first prompt after `--continue` the prompt's mcp_tool hook hands the
+# server this session's id while the prompt hook runs beside it (RT-6.60 step 3): when no file
+# names this session but a live Claude Code server of this workspace runs under another id,
+# wait up to 0.6 s for the move. A session with its server, or with none in the workspace,
+# waits not at all; one beside another session's server waits 0.6 s per prompt.
+cb_wait_rebind() {
+  local ws _
+  cb_bus_file >/dev/null 2>&1 && return 0
+  [[ -n "${CLAUDE_CODE_SESSION_ID:-}${CB_HOOK_SESSION_ID:-}" ]] || return 1
+  ws="$(cb_workspace_key)" || return 1
+  cb_bus_moved_server "$ws" >/dev/null 2>&1 || return 1
+  for _ in 1 2 3; do
+    sleep 0.2
+    cb_bus_file >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
 # Without a Claude Code session id (RT-6.17 step 2): the workspace named by a variable,
 # exactly, else the walk up from $PWD, each with its tie check unless ANY.
 cb_bus_workspace_file() {

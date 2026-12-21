@@ -28,6 +28,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
     POST /v1/presence       {state: working|idle|listening|bus, label?, until?} → {ok}
                             (idle, listening: the turn ended, open permission
                             prompts close, RT-6.13)
+    POST /v1/rebind/arm     {} → {armed}: /clear or /resume under this server's id; the hidden
+                            tool `rebind` may take the new id once (RT-6.60)
     POST /v1/denied         {tool, preview, reason} → {}: auto mode refused a tool call
                             (PermissionDenied hook, bounded again, RT-6.13 step 8)
     GET  /v1/denied         {denied: [{tool, preview, reason, at_ms}], asked_after} (RT-6.13 step 8)
@@ -110,7 +112,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import config
 from . import (
     a2a, asks, attach, channel, denials, files, gate, hellocard, identity, joined, lease, life, model, owners, ownpost,
-    release,
+    rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
@@ -206,6 +208,9 @@ class Forbidden(ValueError):
 
 # How long another server's hook API may take to show it is alive.
 PROBE_TIMEOUT_SEC = 1.0
+# Marks the start check of another server (_answers): it found this one through the workspace's
+# file, not under its own session id, so it binds nothing (RT-6.60 step 4, review of #1232).
+PROBE_HEADER = "x-bus-probe"
 
 
 def _answers(endpoint: str, key: str) -> bool:
@@ -218,7 +223,7 @@ def _answers(endpoint: str, key: str) -> bool:
         return False
     conn = http.client.HTTPConnection(host, int(port), timeout=PROBE_TIMEOUT_SEC)
     try:
-        conn.request("GET", "/v1/me", headers={"Authorization": f"Bearer {key}"})
+        conn.request("GET", "/v1/me", headers={"Authorization": f"Bearer {key}", PROBE_HEADER: "1"})
         return conn.getresponse().status in (200, 403)
     except (OSError, http.client.HTTPException):
         return False
@@ -545,6 +550,10 @@ class HookAPI:
         if why := client_session_refusal(sent, unnamed_ok=route is waiting):
             log.warning("hook API %s %s refused: %s", method, url.path, why)
             return 403, {"error": why, "client_session": "refused"}
+        # A hook or script found this server under its session id (RT-6.60 step 4): the first
+        # prompt's rebind call then moves nothing, only `--continue`'s server stays unbound.
+        # Another server's start check (PROBE_HEADER) found it through the workspace: no binding.
+        rebind.note_bound(probe=bool(headers.get(PROBE_HEADER)))
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
         payload, refused = _body(route, method, raw, query)
         if refused is not None:
@@ -1776,6 +1785,13 @@ async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping
     return 200, {"marked": sum(login_notice.theft_shown(k) for k in keys)}
 
 
+async def rebind_arm(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The SessionEnd hook saw `/clear` or `/resume` under this server's session id (RT-6.60): the
+    hidden tool `rebind` may take the conversation's new id once, within rebind.ARM_SEC."""
+    rebind.arm()
+    return 200, {"armed": rebind.ARM_SEC}
+
+
 async def denied_post(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """Auto mode refused a tool call (#650, RT-6.13 step 8): kept for this turn, bounded."""
     if not all(isinstance(body.get(k), str) for k in ("tool", "preview", "reason")):
@@ -1811,6 +1827,7 @@ CLIENT_HEADER = "x-bus-client-session"
 
 _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/me"): me,
+    ("POST", "/v1/rebind/arm"): rebind_arm,
     ("GET", "/v1/pending"): pending,
     ("GET", "/v1/last-post"): last_post,
     ("GET", "/v1/posts"): posts,
@@ -1845,7 +1862,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
 # Routes that need no chat client: a session asks before its server is up or a bot is registered,
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).
 _NO_CLIENT_ROUTES = frozenset({instructions, login_link, login_shown, notice_shown, login_state,
-                               login_again, login_rotate, client_ui, info})
+                               login_again, login_rotate, client_ui, info, rebind_arm})
 # The login's own routes, which the outbound check of RT-6.34 step 11 leaves alone.
 _LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again, login_rotate})
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.

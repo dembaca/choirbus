@@ -87,8 +87,9 @@ order the hook looks for them:
   new session without it. (Found only where the hook may look at its parent processes.)
 - **No `uv` or `uvx` on the PATH:** the server cannot start. Install uv, then `/mcp`, choose
   choirbus, reconnect.
-- **A server of this workspace runs under another session id:** after `/clear` or a resume.
-  `/mcp`, choose choirbus, reconnect.
+- **A server of this workspace runs under another session id:** after `/clear` or a resume,
+  where the server could not follow the new id (since 0.131.0 it follows it by itself, [RT-6.60](arc42/06-runtime-view.md#660-the-server-follows-its-session-across-clear-and-a-resume);
+  an older Claude Code, or a hook that did not run). `/mcp`, choose choirbus, reconnect.
 - **The plugin is not enabled in this `$HOME`** (`/plugin`; under corral each sandbox home has
   its own). The hook cannot tell this one from the next.
 - **No server answers in this session:** none started, or one that ended. `/mcp`, choose

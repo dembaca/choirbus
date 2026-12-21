@@ -353,7 +353,7 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
    session follows one only when its setter is one of its trusted humans.
 
 An administrator halts, lifts and retires any home: `authd dir halt <home> --why <text>`,
-`lift <home>`, `retire <home> --yes`. A halt ends the mandate; after the lift the bridge
+`lift <home>`, `retire <home> --yes`. A halt ends the mandate, and so does the halt or retirement of the home it names; a lift brings no mandate back, it is set again. After the lift the bridge
 carries the people's posts of the last 10 minutes.
 
 **Check:** `authd dir show payments-dev` names the owner and the members, and the Mattermost
