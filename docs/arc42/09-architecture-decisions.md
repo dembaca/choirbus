@@ -48,6 +48,7 @@ code does today and point here where a decision will change them.
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-21 to point 8 (the server follows its session across `/clear`, a resume and `--continue`) accepted and built for 0.131.0 | #1190, #1193, #1232 |
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
+| ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; not built yet | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -8349,3 +8350,168 @@ exclusion `^dev$` (the owner's setting) and the messages in `scripts/complexity.
     release branches before, whichever home the PR comes from.
 15. **The first `dev`** is cut from `main` at 0.130.0's release merge (`fe621869f`); the PRs
     meant for 0.131.0 are retargeted from `release/0.130.0` to `dev`.
+
+## ADR-040: A join through the harness's sign-in dialog, the console showing a waiting device login
+
+**Status:** Accepted 2026-12-21 (owner, ask n1:ai-agent-bus-dev:29004); not built yet. Asked for
+by the owner (bus post 1yst7jo8pbbkpb5mw6mfrmf8hh: the join is not self-explaining enough for the rollout at DG-i), the
+shape set by the owner in the thread of ask n1:ai-agent-bus-dev:28838 (posts
+83aau459mbn9dxn9mxerumuc8y, z8zsyopemir47xfb5wb7qbo6fe, e56mxada7jdjbj9fmrd95mxp5w: no join key,
+the same `CB_JOIN_URL` everywhere, no credential of the bus's own) and in post
+n1:ai-agent-bus-dev:28917 (a dialog of the harness as solid as a remote MCP server's
+"Authenticate"), written on the 👑's tasks n1:ai-agent-bus-dev:28906 and
+n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). Will amend RT-6.34 and RT-6.51 once built.
+
+**Context** (checked against `dev` at 0.131.0):
+
+- **Today's login is Keycloak's device login** (ADR-014, RT-6.34 steps 1 to 3): the host gets a
+  link (`verification_uri`, the plain one: RISK-29) and a code, the person opens the link, types
+  the code and signs in, the host keeps the refresh token. The link and the code stay out of the
+  model (ADR-028 point 5, #784, #788): they show in the status line and in the hook's answer to
+  `/choirbus:join`, which Claude Code shows as "UserPromptSubmit operation blocked by hook", read
+  as an error. The person has to find the line; on 2026-12-21 it did not appear at all where no
+  login ran (#1275, fixed in 0.131.0).
+- **What cvho's test showed** (Claude Code 2.1.345, under corral, the owner at the keyboard):
+  - An MCP server's elicitation in URL mode, sent from inside a tool call (`input_required`,
+    MCP SDK 2.x, protocol 2026-07-28), shows a real dialog: "MCP server … wants to open a URL",
+    the server's text, the URL and the buttons "Open in browser", "I'm done, continue" and
+    "Decline". The model gets only the result.
+  - Under corral "Open in browser" opens nothing; a ⌘-click on the URL opens the host's browser.
+  - A listener on `127.0.0.1` inside the corral session is reached by the host's browser: the
+    loopback is shared, so a port is taken from the system (port 0), never a fixed one.
+  - A hook's `systemMessage` shows the person a line and does not reach the model
+    (n1:ai-agent-bus-dev:28936).
+  - Elicitation in URL mode is proven only inside a tool call, not at a session's start.
+- **The console** is the person's own and serves the realm to the hosts: `CB_LOGIN_ISSUER` and
+  `CB_LOGIN_CLIENT_ID` among the settings the DNS fingerprint pins (RT-6.48). Its public routes are
+  `/settings/v1` and `/join`, each rate-bound (`served.Bound`) and granting nothing.
+
+**Decision:**
+
+1. **The credential stays.** Keycloak's token for the bus's client `agent-bus`, the refresh token
+   per installation, the login service, the callout, the NATS rights, rotate and the theft watch
+   are as today; no credential of the bus's own, no join key, `CB_JOIN_URL` the same for everyone.
+   What changes is how the host gets the first token: by the authorization code with PKCE, its
+   redirect to the host's own loopback (RFC 8252), instead of the device login where it can.
+2. **The main way: a tool `join` and the harness's dialog.**
+   1. `/choirbus:join` no longer answers in the hook; it hands the model one instruction: call the
+      tool `join`. The model sees no link and no code, ever; the tool's answer to it is only the
+      outcome ("joined as nats-…", "waiting: the fallback runs", "declined").
+   2. The tool takes a loopback port from the system (`127.0.0.1:0`), makes a `state` and a PKCE
+      verifier (S256), and builds the authorization URL from the issuer and the client of the
+      served settings (the issuer's discovery document), with the scope `openid offline_access` and
+      the redirect `http://127.0.0.1:<port>/callback`.
+   3. It sends an elicitation in URL mode with that URL and a text that names the console and the
+      expected owner: "Sign in to the agent bus of <console host> as <owner>. Under a sandbox
+      without a browser: ⌘-click the link." The person signs in at Keycloak (one consent; with a
+      Keycloak session in the browser, from the console, only the consent).
+   4. Keycloak redirects to the loopback; the listener takes exactly one request, checks `state`,
+      answers the browser "You can close this tab" and closes the port. The tool exchanges the code
+      with the verifier at the token endpoint and checks `preferred_username` against the expected
+      owner as today (RT-6.34 step 3); then the login goes on as today.
+   5. One login at a time, as today: a second `join` while one waits joins the waiting one. The
+      dialog waits at most 5 minutes for the redirect.
+   6. While no token is there, the hook's `systemMessage` tells the person at every prompt:
+      "choirbus: not on the bus · type /choirbus:join". It never reaches the model.
+3. **The fallback: the device login, shown in the console.** It runs when the client offers no
+   elicitation in URL mode (OpenCode and pi without it, `claude -p`), in a remote or cloud session
+   (`CLAUDE_CODE_REMOTE`: a browser elsewhere never reaches that loopback), when the loopback
+   cannot be bound, when the redirect does not come within the 5 minutes, and at once after
+   "Decline" (the owner's decision).
+   1. The device login runs as today. Its link and code show where the harness shows them, never
+      to the model: the hook's `systemMessage` at every prompt ("choirbus: sign in at <link> with
+      code ABCD-EFGH, or open your console"), the status line, and, where the client has a dialog,
+      the text of an elicitation in URL mode with the device link (the dialog does not go to the
+      model).
+   2. **The host announces the waiting login to its console.** Once its served settings are
+      checked (RT-6.48 step 11) it sends `POST <console>/join/v1/pending` with `{"owner", "home",
+      "host", "project", "harness"}`, the owner being the join URL's `?owner=` or the hand-set
+      responsible human. **No link and no code.** The console answers with an entry id (128 random
+      bits); the host renews the entry every 2 minutes while the login waits and ends it when the
+      login is done, refused or given up. A console without the route answers 404, and the host
+      goes on as today.
+   3. **The console shows it to the owner.** A logged-in person whose username is the entry's
+      owner sees on the Agents page "1 agent waits to join": host, project, harness, home, source
+      address and time. Its button "Sign in" opens `<CB_LOGIN_ISSUER>/device`, built from the
+      console's own configuration, never from anything the host sent, with the line "Type the code
+      from your terminal; type anything there if you do not see it." The entry goes when the host
+      ends it, after 10 minutes without a renewal, or when the person dismisses it.
+4. **Why the console's unauthenticated route is safe.** The route takes an owner from the post,
+   with no login. An entry carries neither a link nor a code: the link is the console's own, the
+   code the person types always comes from their own terminal. A stranger who posts in someone's
+   name gets at most a row with a wrong host name and cannot make the person sign in their device;
+   what stays is today's RISK-29 (a device code of another client sent by other means). Guarded
+   like `/settings/v1` and `/join`:
+   - **Bounds:** at most 3 open entries per owner and 10 per source network, 30 posts a minute per
+     source network, a body of at most 1 KiB, each field a bounded plain string (host and project
+     at most 64 characters, harness from a fixed list, owner and home in their username and channel
+     forms); anything else gets 400 and is counted.
+   - **Seen only by the owner:** no other person, operator or administrator sees an entry; it goes
+     to no NATS subject, no host and no model.
+   - **Nothing follows from it:** the console never acts on an entry; the entry id only renews or
+     ends it.
+   - **The host's side:** it posts only after its settings check passed, and sends nothing secret
+     (names its card shows once it is on the bus).
+5. **Security of the main way.**
+   - **The code in the redirect is worth nothing alone:** the token endpoint wants the PKCE
+     verifier, which never leaves the MCP server. Another process on the same machine that reads
+     the redirect, or a page that sends a forged one, gets nothing; a forged one fails `state`. A
+     process that could read the verifier could read the stored refresh token today as well.
+   - **The redirect is checked exactly by Keycloak** against the registered loopback URI, any port
+     (RFC 8252 section 7.3); the port is the system's, so no other process holds it first.
+   - **The model sees neither the URL nor a code,** and the tool's answer names only the outcome.
+     A model made to call `join` by a prompt injection opens one more dialog for the person, which
+     signs in only the person's own host.
+   - **The authorization URL** is built from the issuer the console's fingerprint covers, never
+     from a post, the model or anything a host sent; the dialog names the console and owner it
+     expects, so a sign-in for the wrong realm shows.
+   - **The owner check** stays (`preferred_username` against the expected owner, RT-6.34).
+6. **The Keycloak client `agent-bus`** gets the standard flow beside the device grant: "Standard
+   flow" on, PKCE S256 required (`pkce.code.challenge.method`), the valid redirect URI
+   `http://127.0.0.1/*` (Keycloak lets a loopback redirect take any port), consent required as
+   today, `offline_access` optional as today, implicit flow and direct access grants off. The
+   device grant stays on for the fallback. It is a change in the operator's Keycloak at the
+   rollout, a note in section 7 (the login service's row) and in the operator guide's upgrade
+   notes; the Helm chart makes no Keycloak client and does not change. The test realm
+   (`mcp/tests/keycloak/realm.json`) and the compose seed (`dev/compose/seed.sh`) get the same;
+   `keycloak.yml` proves the loopback redirect on a random port and its refusal for any other
+   host. A realm without the standard flow refuses the authorization request: the host then
+   falls back to the device login, with one line in its start report.
+7. **Pull requests**, against this ADR:
+   - **The host:** the tool `join`, the loopback listener and PKCE, the elicitation in URL mode,
+     the choice of the fallback, the `systemMessage` line, `/choirbus:join` handing over to the
+     tool, the start stage's reasons; RT-6.34 and RT-6.51.
+   - **The console:** the route `/join/v1/pending` with its bounds, the entries in memory, the
+     Agents page's row and its button.
+   - **The realm:** the test realm, the compose seed, the `keycloak.yml` test, section 7 and the
+     operator guide.
+   They meet in the compose smoke test. **The least for 0.131.0:** the main way with its
+   `systemMessage` line, the fallback with the code in the `systemMessage` line, the realm's change;
+   the console's entry, lean (no dismiss, one bound per owner and one per network), in 0.131.0 too
+   (the owner's decision).
+
+**Alternatives:**
+
+- **A credential of the bus's own, approved with a passkey** (this ADR's first draft): left out by
+  the owner (e56mxada7jdjbj9fmrd95mxp5w).
+- **The device login alone, with the console's entry** (this ADR's second draft, `b1a6bfb66`):
+  kept as the fallback; as the main way it still makes the person type a code.
+- **The host sends its device link and code to the console:** a stranger could put their own
+  device code in the person's console, typed at Keycloak in a familiar window; preventing it
+  would need a secret per join, which the owner does not want.
+- **The dialog at the session's start, without a tool call:** not proven in Claude Code; the
+  `systemMessage` line points to `/choirbus:join` instead.
+- **A fixed loopback port:** the loopback is shared under corral and between sessions; a fixed
+  port collides and could be held by another process first.
+
+**Consequences:**
+
+- In Claude Code the join is one command, one dialog and one sign-in in the browser, without a
+  code to type; under corral the person ⌘-clicks the link.
+- Clients without the dialog keep the device login, now with the code in a line at every prompt
+  and the waiting login in the console.
+- The bus's Keycloak client allows the standard flow too; the operator changes it at the rollout,
+  and a realm without it keeps the device login.
+- The console gets one more public route, bounded as in point 4.
+- No change to the login service, the callout, the NATS rights, older bridges or the stored
+  credential; an older console works, without the entry.
