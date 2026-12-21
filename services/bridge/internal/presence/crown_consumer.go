@@ -142,21 +142,10 @@ func (r *ClaimsReader) consume(ctx context.Context, nc *nats.Conn) error {
 			close(r.Ready)
 		}
 	}
-	prefix := "$JS.ACK." + r.Stream + "." + ClaimsConsumer + "."
 	heartbeat, _ := r.beats()
 	silence := time.NewTimer(3 * heartbeat)
 	defer silence.Stop()
-	var last uint64
-	caught := func() {
-		r.Into.Commit()
-		if r.CaughtUp != nil {
-			select {
-			case <-r.CaughtUp:
-			default:
-				close(r.CaughtUp)
-			}
-		}
-	}
+	rd := &claimsRead{r: r, prefix: "$JS.ACK." + r.Stream + "." + ClaimsConsumer + "."}
 	for {
 		select {
 		case <-ctx.Done():
@@ -167,32 +156,59 @@ func (r *ClaimsReader) consume(ctx context.Context, nc *nats.Conn) error {
 			return nil
 		case m := <-ch:
 			silence.Reset(3 * heartbeat)
-			if isIdleHeartbeat(m) {
-				if idleNamesALostClaim(m, last) {
-					r.lost(lostClaim)
-					return nil
-				}
-				caught()
-				continue
-			}
-			if m.Header.Get("Status") != "" || !strings.HasPrefix(m.Reply, prefix) {
-				continue
-			}
-			md, err := m.Metadata()
-			if err != nil {
-				continue
-			}
-			if md.Sequence.Consumer != last+1 {
-				r.lost(lostClaim)
+			if rd.handle(m) {
 				return nil
-			}
-			last = md.Sequence.Consumer
-			r.one(m, md.Sequence.Stream, md.Timestamp)
-			if md.NumPending == 0 {
-				caught()
 			}
 		}
 	}
+}
+
+// claimsRead is the state of one consumer's read: the last consumer sequence seen.
+type claimsRead struct {
+	r      *ClaimsReader
+	prefix string // the reply prefix of this consumer's deliveries
+	last   uint64
+}
+
+// caught commits the claims and closes CaughtUp once.
+func (c *claimsRead) caught() {
+	c.r.Into.Commit()
+	if c.r.CaughtUp != nil {
+		select {
+		case <-c.r.CaughtUp:
+		default:
+			close(c.r.CaughtUp)
+		}
+	}
+}
+
+// handle reads one message; true: the consumer is given up (a claim was lost).
+func (c *claimsRead) handle(m *nats.Msg) (giveUp bool) {
+	if isIdleHeartbeat(m) {
+		if idleNamesALostClaim(m, c.last) {
+			c.r.lost(lostClaim)
+			return true
+		}
+		c.caught()
+		return false
+	}
+	if m.Header.Get("Status") != "" || !strings.HasPrefix(m.Reply, c.prefix) {
+		return false
+	}
+	md, err := m.Metadata()
+	if err != nil {
+		return false
+	}
+	if md.Sequence.Consumer != c.last+1 {
+		c.r.lost(lostClaim)
+		return true
+	}
+	c.last = md.Sequence.Consumer
+	c.r.one(m, md.Sequence.Stream, md.Timestamp)
+	if md.NumPending == 0 {
+		c.caught()
+	}
+	return false
 }
 
 const lostClaim = "crown claims: a claim was lost on the way; making a new consumer"

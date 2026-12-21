@@ -388,7 +388,7 @@ func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.
 	if e.client != nil && e.owner != owner {
 		b.Log.Warn("agentbots: the owner's account record changed; the bot is checked again", "agent", name)
 		e.client, e.joined = nil, map[string]bool{}
-		b.announce(name, nil, "") // the record of the earlier owner's bot must not stay
+		b.announce(name, noLink) // the record of the earlier owner's bot must not stay
 	}
 	if e.client != nil && join && e.joined[channel] {
 		return e.client, nil
@@ -409,7 +409,7 @@ func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.
 		e.noRecord = false
 		if errors.Is(err, errAdminDisabled) {
 			e.failed = b.now()
-			b.announce(name, nil, "") // no bot to link: the record says so
+			b.announce(name, noLink) // no bot to link: the record says so
 			b.once(&e.off, "agentbots: bot disabled by an admin, posting as the bridge bot", name)
 			return nil, err
 		}
@@ -422,7 +422,7 @@ func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.
 			return nil, b.fail(e, name, err)
 		}
 		e.agent, e.owner, e.client = a, owner, mm.New(b.URL, tok).As(a.ID)
-		b.announce(name, &a, owner)
+		b.announce(name, botLink{&a, owner})
 	}
 	if join {
 		// The same record holds for the posting path: a person's removal stands

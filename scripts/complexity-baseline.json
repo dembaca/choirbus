@@ -175,7 +175,6 @@
   "services/bridge/internal/permission/poll.go::pollOne": [17],
   "services/bridge/internal/presence/attest.go::DecodeAttestation": [20],
   "services/bridge/internal/presence/attest_consumer.go::consume": [20],
-  "services/bridge/internal/presence/crown_consumer.go::consume": [18],
   "services/bridge/internal/presence/crownview.go::Of": [16],
   "services/bridge/internal/presence/members_consumer.go::consume": [20],
   "services/bridge/internal/registrar/core/command.go::create": [29],
