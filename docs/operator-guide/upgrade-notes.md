@@ -26,8 +26,9 @@ once at its first start; that is harmless.
 of the bus:
 
 1. *Authentication* → the *browser* flow → *Duplicate*, named for example `agent-bus browser`; in
-   the copy delete the *Cookie* step and the *Identity Provider Redirector*, and keep *Username
-   Password Form* (and your second factor's step) as *Required*.
+   the copy delete the *Cookie* step, the *Identity Provider Redirector* and every other step that
+   signs a person in without a page (*Kerberos*/SPNEGO, *X509/Validate Username Form*), and keep
+   *Username Password Form* (and your second factor's step) as *Required*.
 2. *Clients* → `agent-bus` → *Settings* → *Capability config*: *Standard flow* on, *OAuth 2.0
    Device Authorization Grant* on (as before), *Direct access grants* and *Implicit flow* off.
 3. Same page, *Access settings*: *Valid redirect URIs* exactly `http://127.0.0.1/*`, nothing else.

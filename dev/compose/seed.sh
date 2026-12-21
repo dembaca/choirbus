@@ -142,8 +142,11 @@ done
 # the generated ones of .env (approve.py reads them there); Keycloak imports it at
 # its first start on an empty volume.
 if [ ! -f "$SECRETS/realm.json" ]; then
+    # Without `agent-bus-sso`: the tests' client that shows the silent sign-in ADR-040 point 6
+    # closes, a public client with exactly that gap, never part of a stack.
     jq --arg alice "$DEV_KC_ALICE_PASSWORD" --arg mallory "$DEV_KC_MALLORY_PASSWORD" '
-        .users |= map(if .username == "alice" then .credentials = [{type: "password", value: $alice, temporary: false}]
+        .clients |= map(select(.clientId != "agent-bus-sso"))
+        | .users |= map(if .username == "alice" then .credentials = [{type: "password", value: $alice, temporary: false}]
                       elif .username == "mallory" then .credentials = [{type: "password", value: $mallory, temporary: false}]
                       else . end)' ../../mcp/tests/keycloak/realm.json > "$SECRETS/realm.json"
     # Read by Keycloak's user in its container.
@@ -414,13 +417,20 @@ JSON
     if [ -z "$fid" ]; then
         kc create authentication/flows -r bus -s 'alias=agent-bus browser' -s providerId=basic-flow \
             -s topLevel=true -s builtIn=false >/dev/null
-        kc create 'authentication/flows/agent-bus%20browser/executions/execution' -r bus \
-            -s provider=auth-username-password-form >/dev/null
-        eid=$(kc get 'authentication/flows/agent-bus%20browser/executions' -r bus | jq -r '.[0].id')
-        kc update 'authentication/flows/agent-bus%20browser/executions' -r bus \
-            -b "{\"id\": \"$eid\", \"requirement\": \"REQUIRED\"}"
         fid=$(kc get authentication/flows -r bus | jq -r '.[] | select(.alias == "agent-bus browser") | .id')
     fi
+    # The password form, also where an earlier run stopped between the flow and its step: a flow
+    # without it would let the person in with nothing asked.
+    eid=$(kc get 'authentication/flows/agent-bus%20browser/executions' -r bus |
+        jq -r '.[] | select(.providerId == "auth-username-password-form") | .id')
+    if [ -z "$eid" ]; then
+        kc create 'authentication/flows/agent-bus%20browser/executions/execution' -r bus \
+            -s provider=auth-username-password-form >/dev/null
+        eid=$(kc get 'authentication/flows/agent-bus%20browser/executions' -r bus |
+            jq -r '.[] | select(.providerId == "auth-username-password-form") | .id')
+    fi
+    kc update 'authentication/flows/agent-bus%20browser/executions' -r bus \
+        -b "{\"id\": \"$eid\", \"requirement\": \"REQUIRED\"}"
     kc update "clients/$bid" -r bus -s "authenticationFlowBindingOverrides.browser=$fid"
     # The device grant's life: the test realm's 30 s, or 600 s in the quick start profile,
     # where a person approves from a chat message (#634).

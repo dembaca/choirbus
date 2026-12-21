@@ -134,11 +134,16 @@ class _Browser:
         for _ in range(10):
             resp = await self.step(method, url, data)
             target = _redirect_of(resp)
-            if not target or (stop_at and target.startswith(stop_at)):
+            if _stops(target, stop_at):
                 return resp
             url = target
             method, data = ("GET", None) if resp.status_code in (301, 302, 303) else (method, data)
         raise AssertionError("too many redirects")
+
+
+def _stops(target: str, stop_at: str) -> bool:
+    """No redirect, or the one to leave unfollowed."""
+    return not target or bool(stop_at) and target.startswith(stop_at)
 
 
 def _redirect_of(resp: httpx.Response) -> str:
@@ -496,6 +501,39 @@ async def test_a_second_sign_in_in_the_same_browser_asks_again_only_with_the_ove
     if client != CLIENT:  # the silent code is real: it buys the person's offline token
         ok = await _exchange(issuer, _code_of(back), redirect, mallory_verifier, client=client)
         assert ok.status_code == 200 and ok.json()["refresh_token"]
+
+
+async def test_a_sign_in_without_a_page_is_refused_by_the_override(issuer):
+    # `prompt=none` asks Keycloak to sign in from the session alone; the overridden flow has no
+    # cookie step, so even with alice's session in the browser the answer is login_required.
+    redirect = "http://127.0.0.1:50005/callback"
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser = _Browser(http)
+        await _sign_in(browser, _authorize_url(issuer, redirect, _pkce()[1], "a"), redirect, "alice")
+        back = await browser.go("GET", _authorize_url(issuer, redirect, _pkce()[1], "b") + "&prompt=none",
+                                stop_at=redirect)
+    assert "error=login_required" in back.headers["location"] and "code=" not in back.headers["location"]
+
+
+async def test_the_device_page_asks_for_the_password_again_with_a_session(issuer):
+    # The device login's page runs the same overridden flow: a Keycloak session in the browser
+    # never approves a device code by itself.
+    redirect = "http://127.0.0.1:50006/callback"
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser = _Browser(http)
+        await _sign_in(browser, _authorize_url(issuer, redirect, _pkce()[1], "a"), redirect, "alice")
+        async with httpx.AsyncClient(timeout=30) as api:
+            grant = (await api.post(f"{issuer}/protocol/openid-connect/auth/device",
+                                    data={"client_id": CLIENT, "scope": "openid offline_access"})).json()
+        page = await browser.go("GET", grant["verification_uri"])
+        parser = _Form()
+        parser.feed(page.text)
+        form = parser.forms[0]
+        data = dict(form["fields"]) | {"device_user_code": grant["user_code"]}
+        page = await browser.go("POST", str(page.url.join(form["action"])), data=data)
+    parser = _Form()
+    parser.feed(page.text)
+    assert parser.forms and "password" in parser.forms[0]["fields"], page.text[:300]
 
 
 @pytest.mark.parametrize("verifier", [None, "another"])
