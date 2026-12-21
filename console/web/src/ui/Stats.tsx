@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react"
 import type { Activity, ConsoleApi, RangeKey, Report, ReportStack, TokenCategory } from "../api/types"
 import "./Stats.css"
 import { WaitHistogram } from "./WaitHistogram"
+import { cap } from "./text"
 
 type Fail = (what: string, error: unknown) => void
 
@@ -66,8 +67,8 @@ export function Cards({ reports }: { reports: Report[] }) {
       {reports.map((report) => {
         if (report.activity) {
           return (
-            <section key={report.id} className="stats-card stats-card--wide" aria-label={report.title}>
-              <h2 className="stats-card__title">{report.title}</h2>
+            <section key={report.id} className="stats-card stats-card--wide" aria-label={cap(report.title)}>
+              <h2 className="stats-card__title">{cap(report.title)}</h2>
               <ActivityChart activity={report.activity} />
             </section>
           )
@@ -118,7 +119,7 @@ function Facts({ items }: { items: { label: string; text: string }[] }) {
 }
 
 const age = (report: Report): { label: string; text: string } =>
-  ({ label: "oldest line", text: ageText(value(report, "age of the oldest line")) })
+  ({ label: "Oldest line", text: ageText(value(report, "age of the oldest line")) })
 const ageText = (s: number | null): string => s === null ? "n/a" : s >= 86400 ? `${Math.floor(s / 86400)} d` : wait(s)
 
 /** The share of the bus overhead in all tokens, per version (RT-6.9 step 3): a thin bar
@@ -126,8 +127,8 @@ const ageText = (s: number | null): string => s === null ? "n/a" : s >= 86400 ? 
 export function ShareCard({ report }: { report: Report }) {
   const rows = report.fields.filter((f) => f.label.startsWith("version "))
   return (
-    <section className="stats-card" aria-label={report.title}>
-      <h2 className="stats-card__title">{report.title}</h2>
+    <section className="stats-card" aria-label={cap(report.title)}>
+      <h2 className="stats-card__title">{cap(report.title)}</h2>
       <Unavailable report={report} />
       <div className="stats-bars stats-bars--share">
         {rows.map((row) => {
@@ -147,7 +148,7 @@ export function ShareCard({ report }: { report: Report }) {
         })}
       </div>
       {rows.length === 0 && !report.unavailable && <p className="stats-card__note" role="status">n/a: no version sent token counts</p>}
-      <Facts items={[{ label: "lines", text: count(value(report, "lines")) }, age(report)]} />
+      <Facts items={[{ label: "Lines", text: count(value(report, "lines")) }, age(report)]} />
       <p className="stats-card__note">
         The bar's full width is 20%. Sessions that sent no token counts are left out, not counted as zero.
       </p>
@@ -163,7 +164,7 @@ export function AsksCard({ now, before }: { now: Report; before?: Report }) {
     const share = value(r, "answered share")
     return (
       <tr key={r.id} className={muted ? "stats-asks__row stats-asks__row--before" : "stats-asks__row"}>
-        <th scope="row">{r.window}</th>
+        <th scope="row">{cap(r.window)}</th>
         <td data-label="Asked">{count(asked)}</td>
         <td data-label="Answered">{count(answered)}{answered !== null && share !== null ? ` · ${share}%` : ""}</td>
         <td data-label="Open">{count(value(r, "still open at the part's end"))}</td>
@@ -173,8 +174,8 @@ export function AsksCard({ now, before }: { now: Report; before?: Report }) {
     )
   }
   return (
-    <section className="stats-card" aria-label={now.title}>
-      <h2 className="stats-card__title">{now.title}</h2>
+    <section className="stats-card" aria-label={cap(now.title)}>
+      <h2 className="stats-card__title">{cap(now.title)}</h2>
       <Unavailable report={now} />
       {before?.unavailable && (
         <p className="stats-card__note" role="status">{before.window}: n/a, {before.unavailable}</p>
@@ -220,25 +221,25 @@ export function TrafficCard({ report }: { report: Report }) {
     )
   }
   return (
-    <section className="stats-card" aria-label={report.title}>
-      <h2 className="stats-card__title">{report.title}</h2>
+    <section className="stats-card" aria-label={cap(report.title)}>
+      <h2 className="stats-card__title">{cap(report.title)}</h2>
       <Unavailable report={report} />
       <h3 className="stats-card__sub">Items</h3>
       {group("Items", [
-        { label: "bus overhead", v: value(report, "bus overhead, items") },
-        { label: "coordination", v: value(report, "coordination, items") },
+        { label: "Bus overhead", v: value(report, "bus overhead, items") },
+        { label: "Coordination", v: value(report, "coordination, items") },
       ])}
       <h3 className="stats-card__sub">Characters</h3>
       {group("Characters", [
-        { label: "bus overhead", v: value(report, "bus overhead, characters") },
-        { label: "coordination", v: value(report, "coordination, characters") },
+        { label: "Bus overhead", v: value(report, "bus overhead, characters") },
+        { label: "Coordination", v: value(report, "coordination, characters") },
       ])}
       <Facts items={[
-        { label: "overhead share of characters", text: percent(value(report, "bus overhead share of characters")) },
-        { label: "polls", text: count(value(report, "polls")) },
-        { label: "empty polls", text: percent(value(report, "empty polls share")) },
-        { label: "lines with these counts", text: count(value(report, "lines with these counts")) },
-        { label: "lines", text: count(value(report, "lines")) },
+        { label: "Overhead share of characters", text: percent(value(report, "bus overhead share of characters")) },
+        { label: "Polls", text: count(value(report, "polls")) },
+        { label: "Empty polls", text: percent(value(report, "empty polls share")) },
+        { label: "Lines with these counts", text: count(value(report, "lines with these counts")) },
+        { label: "Lines", text: count(value(report, "lines")) },
         age(report),
       ]} />
       <p className="stats-card__note">Counted from the STATS lines every session publishes.</p>
@@ -249,8 +250,8 @@ export function TrafficCard({ report }: { report: Report }) {
 /** A card the design has no place for: its figures as facts, in the same shell. */
 function FigureCard({ report }: { report: Report }) {
   return (
-    <section className="stats-card" aria-label={report.title}>
-      <h2 className="stats-card__title">{report.title}</h2>
+    <section className="stats-card" aria-label={cap(report.title)}>
+      <h2 className="stats-card__title">{cap(report.title)}</h2>
       <Unavailable report={report} />
       <Facts items={report.fields.map((f) => ({
         label: f.label,
@@ -356,10 +357,10 @@ export function TokensCard({ report }: { report: Report }) {
   const stacks: ReportStack[] = report.stacks ?? []
   const estimated = stacks.some((s) => s.estimated)
   return (
-    <section className="stats-card" aria-label={report.title}>
+    <section className="stats-card" aria-label={cap(report.title)}>
       <div className="stats-card__head">
         <h2 className="stats-card__title">
-          {report.title}
+          {cap(report.title)}
           {estimated && <span className="stats-chip">estimated</span>}
         </h2>
         <div className="stats-range stats-range--small" role="group" aria-label="Unit">
@@ -398,9 +399,9 @@ export function TokensCard({ report }: { report: Report }) {
         ))}
       </span>
       <Facts items={[
-        { label: "lines with the split", text: `${count(value(report, "lines with the split"))} of ${count(value(report, "lines"))}` },
-        { label: "requests driven by the bus alone", text: count(value(report, "requests driven by the bus alone")) },
-        { label: "requests driven by coordination", text: count(value(report, "requests driven by coordination")) },
+        { label: "Lines with the split", text: `${count(value(report, "lines with the split"))} of ${count(value(report, "lines"))}` },
+        { label: "Requests driven by the bus alone", text: count(value(report, "requests driven by the bus alone")) },
+        { label: "Requests driven by coordination", text: count(value(report, "requests driven by coordination")) },
         age(report),
       ]} />
       <p className="stats-card__note">

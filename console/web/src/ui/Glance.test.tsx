@@ -78,7 +78,7 @@ describe("the panel At a glance (#283)", () => {
     const html = await panel(true)
     expect(html).toContain("glance--rail")
     expect(html).not.toContain("tile__mine")
-    for (const label of ["for you", "reachable", "working"]) expect(html).toContain(`>${label}<`)
+    for (const label of ["For you", "Reachable", "Working"]) expect(html).toContain(`>${label}<`)
     expect((html.match(/class="rail__n"/g) ?? []).length).toBe(3)
   })
 

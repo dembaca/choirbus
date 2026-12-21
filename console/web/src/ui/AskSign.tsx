@@ -4,6 +4,7 @@
 // `approach` ask and a refusal ask for nothing: no gesture, no proof, the answer goes as before.
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { AnswerChoice, Ask, ConsoleApi, Operator, PersonKey } from "../api/types"
+import { cap } from "./text"
 import { needsProof, proofFor, signedFields, type Signing } from "../trust/approve"
 import { browserSessionStore, type SessionStore } from "../trust/sessionStore"
 
@@ -134,7 +135,7 @@ export function SignedWhat({ ask }: { ask: Ask }) {
   if (fields.length === 0) return null
   return (
     <dl className="ask__signed" aria-label="What a yes signs">
-      {fields.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v === "" ? "—" : v}</dd></div>)}
+      {fields.map(([k, v]) => <div key={k}><dt>{cap(k)}</dt><dd>{v === "" ? "—" : v}</dd></div>)}
     </dl>
   )
 }

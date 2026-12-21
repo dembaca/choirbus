@@ -38,9 +38,9 @@ export function Glance({ answer, asks, cards, folded, onFold, onShowAsk }: {
           title="Unfold the panel" onClick={() => onFold(false)}>
           <ChevronRight size={14} aria-hidden="true" />
         </button>
-        <Rail value={asksNow?.forYou} label="for you" hot />
-        <Rail value={mine?.reachable} label="reachable" />
-        <Rail value={mine?.working} label="working" working />
+        <Rail value={asksNow?.forYou} label="For you" hot />
+        <Rail value={mine?.reachable} label="Reachable" />
+        <Rail value={mine?.working} label="Working" working />
       </aside>
     )
   }
