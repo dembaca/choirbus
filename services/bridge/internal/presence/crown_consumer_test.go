@@ -60,6 +60,7 @@ func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
 		NoAck: true, MaxMsgsPerSubject: 1, Storage: jetstream.MemoryStorage})
 	mustPublish(t, nc, "presence.crown.home.agent-a", `{"v":1}`)
 	claims := &Claims{}
+	watch := readWatch{t, claims}
 	r := &ClaimsReader{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Deliver: "deliver.bridge.crown",
 		Stream: "PRESENCE", Into: claims, Ready: make(chan struct{}), CaughtUp: make(chan struct{}),
 		Heartbeat: 100 * time.Millisecond, Inactive: 500 * time.Millisecond}
@@ -75,12 +76,12 @@ func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
 	// a dropped connection: the handler marks the claims unread; the next idle heartbeat
 	// with nothing lost commits them again
 	claims.Unread()
-	waitRead(t, claims, true, 5*time.Second, "after the connection dropped")
+	watch.until(true, 5*time.Second, "after the connection dropped")
 	// a claim lost on the way: an idle heartbeat that names a later consumer sequence than read
 	publishLostHeartbeat(t, nc)
 	// the old consumer is still there, so the new one cannot be made for a while: unread stays
-	waitRead(t, claims, false, 2*time.Second, "after a claim was lost")
-	waitRead(t, claims, true, 10*time.Second, "after the new consumer's replay")
+	watch.until(false, 2*time.Second, "after a claim was lost")
+	watch.until(true, 10*time.Second, "after the new consumer's replay")
 	// a half-open connection: the consumer is gone and nothing arrives, no disconnect is raised
 	// the new consumer is made at once, so the unread stretch is short: sample it closely
 	sawUnread, stopSampling := sampleUnread(claims)
@@ -91,7 +92,7 @@ func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the claims never counted as unread after the consumer went silent")
 	}
-	waitRead(t, claims, true, 10*time.Second, "after the replay of the consumer made after the silence")
+	watch.until(true, 10*time.Second, "after the replay of the consumer made after the silence")
 	cancel()
 	<-done
 }
@@ -113,15 +114,21 @@ func sampleUnread(claims *Claims) (<-chan struct{}, func()) {
 	return saw, func() { close(stop) }
 }
 
-// waitRead waits until claims.Read() is want.
-func waitRead(t *testing.T, claims *Claims, want bool, within time.Duration, what string) {
-	t.Helper()
+// readWatch watches a Claims' Read() in a test.
+type readWatch struct {
+	t      *testing.T
+	claims *Claims
+}
+
+// until waits until Read() is want.
+func (w readWatch) until(want bool, within time.Duration, what string) {
+	w.t.Helper()
 	for end := time.Now().Add(within); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-		if claims.Read() == want {
+		if w.claims.Read() == want {
 			return
 		}
 	}
-	t.Fatalf("%s: Read() never became %v", what, want)
+	w.t.Fatalf("%s: Read() never became %v", what, want)
 }
 
 // publishLostHeartbeat sends the reader's consumer an idle heartbeat that names a later

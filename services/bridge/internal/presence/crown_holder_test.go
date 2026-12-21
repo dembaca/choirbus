@@ -14,20 +14,14 @@ func fresh(snap *Snapshot, at time.Time, names ...string) {
 	}
 }
 
-// holderIs checks the holder of channel against want.
-func holderIs(t *testing.T, c *Claims, channel string, snap *Snapshot, window time.Duration, member func(ch, name string) bool, want string) {
-	t.Helper()
-	if got := c.Holder(channel, snap, window, member); got != want {
-		t.Fatalf("holder %q, want %q", got, want)
-	}
-}
-
 func TestClaimsHolderIsTheFirstFreshClaimant(t *testing.T) {
 	c := &Claims{Clock: func() time.Time { return t0 }}
 	if c.Read() {
 		t.Fatal("claims read before they were")
 	}
-	holderIs(t, c, "home", New(), time.Minute, nil, "")
+	if got := c.Holder("home", New(), time.Minute, nil); got != "" {
+		t.Fatalf("holder %q before the claims were read", got)
+	}
 	if !c.Now().IsZero() {
 		t.Fatal("a time known before the claims were read")
 	}
@@ -49,17 +43,25 @@ func TestClaimsHolderIsTheFirstFreshClaimant(t *testing.T) {
 	}
 	snap := New()
 	fresh(snap, t0, "a", "b", "old")
-	holderIs(t, c, "home", snap, 90*time.Second, nil, "a")
+	holder := func(snap *Snapshot, member func(ch, name string) bool, want string) {
+		t.Helper()
+		if got := c.Holder("home", snap, 90*time.Second, member); got != want {
+			t.Fatalf("holder %q, want %q", got, want)
+		}
+	}
+	holder(snap, nil, "a")
 	// the first claimant not fresh: the next one
 	snap.Observed("a", "owner", "", Online, t0.Add(-time.Hour))
-	holderIs(t, c, "home", snap, 90*time.Second, nil, "b")
+	holder(snap, nil, "b")
 	snap.Observed("a", "owner", "", Bye, t0)
-	holderIs(t, c, "home", snap, 90*time.Second, nil, "b")
+	holder(snap, nil, "b")
 	// membership
 	fresh(snap, t0, "a")
 	member := func(ch, name string) bool { return name != "a" }
-	holderIs(t, c, "home", snap, 90*time.Second, member, "b")
-	holderIs(t, c, "none", snap, 90*time.Second, nil, "")
+	holder(snap, member, "b")
+	if got := c.Holder("none", snap, 90*time.Second, nil); got != "" {
+		t.Fatalf("holder %q", got)
+	}
 }
 
 func TestClaimsOrderByTimeThenSequenceAndNewestWins(t *testing.T) {
