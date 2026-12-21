@@ -117,6 +117,8 @@ class Announcer:
         self._post = post
         self._sleep = sleep
         self._id = ""
+        # The create request under way: an approval settled meanwhile still ends its entry.
+        self._creating: asyncio.Future[tuple[int, dict[str, Any], float]] | None = None
 
     async def run(self) -> None:
         try:
@@ -142,7 +144,10 @@ class Announcer:
                 log.info("join pending: the renewal got HTTP %s", status)
 
     async def _open(self, again: bool = False) -> float:
-        """Create the entry; the renewal interval, 0 when there is none to renew."""
+        """Create the entry; the renewal interval, 0 when there is none to renew. An entry the
+        console answered 410 for is gone: its id is dropped first, so an end while the new create
+        runs goes to the new entry (`_late_id`), never to the old one."""
+        self._id = ""
         if self._console in _no_route:
             return 0
         status, answer = await self._create_once(wait=not again)
@@ -160,13 +165,33 @@ class Announcer:
 
     async def _create_once(self, wait: bool) -> tuple[int, dict[str, Any]]:
         """The create request; with `wait`, a 429 waits its Retry-After and asks once more."""
-        status, answer, retry = await self._post(self._url, self._create)
+        status, answer, retry = await self._send_create()
         if status == 429 and wait:
             await self._sleep(min(max(retry, 1.0), RETRY_MAX_SEC))
-            status, answer, _ = await self._post(self._url, self._create)
+            status, answer, _ = await self._send_create()
         return status, answer
 
+    async def _send_create(self) -> tuple[int, dict[str, Any], float]:
+        """One create request, shielded: a cancel (the approval settled) leaves it running, so
+        `_end` can still learn its id."""
+        self._creating = asyncio.ensure_future(self._post(self._url, self._create))
+        return await asyncio.shield(self._creating)
+
+    async def _late_id(self) -> str:
+        """The id of a create that was still under way when the approval was settled, '' when it
+        made none or does not answer in time."""
+        if self._creating is None:
+            return ""
+        try:
+            status, answer, _ = await asyncio.wait_for(asyncio.shield(self._creating), TIMEOUT_SEC)
+        except Exception as exc:  # noqa: BLE001 - no id, no end: the console lets it expire
+            log.info("join pending: the create did not answer (%s)", type(exc).__name__)
+            return ""
+        return _entry_id(status, answer)
+
     async def _end(self) -> None:
+        if not self._id:
+            self._id = await self._late_id()
         if not self._id:
             return
         try:

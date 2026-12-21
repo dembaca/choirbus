@@ -1989,9 +1989,9 @@ def stop() -> None:
     global _current, _task
     from . import pendingpost
 
-    pendingpost.stop()
     if isinstance(_current, Login):
         _current.cancel()
     if _task is not None:
         _task.cancel()
     _current, _task = None, None
+    pendingpost.stop()  # last: the ends still being sent are given up
