@@ -241,3 +241,25 @@ async def test_the_prompt_line_needs_no_chat_client(monkeypatch: pytest.MonkeyPa
     finally:
         await api.close()
     assert got.status_code == 200 and got.json() == {"line": "choirbus: not on the bus \u00b7 type /choirbus:join"}
+
+
+async def test_an_approval_settled_while_the_create_runs_still_ends_the_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """pczx's nit on #1284: the approval ends before the create's answer came; the entry's id
+    comes after the cancel, and its end goes out at once, not after the console's 10 minutes."""
+    monkeypatch.setattr(pendingpost, "create_body", lambda env: (CONSOLE, dict(CREATE or {})))
+    sent: list[dict[str, Any]] = []
+    release = asyncio.Event()
+
+    async def slow_create(url: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any], float]:
+        sent.append(payload)
+        if "owner" in payload:
+            await release.wait()
+            return (200, {"id": ID, "renew_sec": 120}, 0.0)
+        return (200, {}, 0.0)
+    notifier = Announced(Inner(), {}, slow_create)
+    await notifier.waiting(object())
+    await asyncio.sleep(0.01)
+    await notifier.settled("approved")  # the create still waits for its answer
+    release.set()
+    await asyncio.gather(*pendingpost._ending, return_exceptions=True)
+    assert sent == [CREATE, {"v": 1, "id": ID, "end": True}]
