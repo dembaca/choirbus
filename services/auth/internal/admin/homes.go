@@ -90,6 +90,7 @@ func (h *handler) writeHomeSweeping(w http.ResponseWriter, r *http.Request, id t
 		h.logWrite(id, event, name, change)
 		if sweep {
 			h.sweepHome(r, name)
+			h.dropMandatesNaming(ctx, name)
 		}
 		w.Header().Set("ETag", etag(n))
 		code := http.StatusOK
@@ -100,6 +101,52 @@ func (h *handler) writeHomeSweeping(w http.ResponseWriter, r *http.Request, id t
 		return
 	}
 	fail(w, http.StatusConflict, "changed meanwhile; read again")
+}
+
+// dropMandatesNaming ends every mandate that names the home just halted or
+// retired (ADR-023 point 6, #1134): a mandate lives in the entry of the home it
+// binds and names another home whose 👑 holds it, so the halt of the named home
+// does not reach it, and its lift would bring the mandate back. Each entry is
+// written on its own with its revision; one that changed meanwhile is read
+// again, a failure is logged (the scan is not part of the request's answer).
+// A mandate set in the instant between mandateAllowed's check and this scan
+// stays until the next halt or its own end date.
+func (h *handler) dropMandatesNaming(ctx context.Context, name string) {
+	chs, err := h.store.ListChannels(ctx)
+	if err != nil {
+		h.cfg.Log.Warn("mandates naming a closed home not ended", "channel", name, "reason", err.Error())
+		return
+	}
+	for _, c := range chs {
+		if c.Agents == nil || c.Agents.Mandate == nil || c.Agents.Mandate.Home != name {
+			continue
+		}
+		h.dropMandate(ctx, c.Name, name)
+	}
+}
+
+// dropMandate ends the mandate of the home `of` when it still names `named`.
+func (h *handler) dropMandate(ctx context.Context, of, named string) {
+	for range writeRetries {
+		c, rev, found, err := h.store.Channel(ctx, of)
+		if err != nil || !found || c.Agents == nil || c.Agents.Mandate == nil || c.Agents.Mandate.Home != named {
+			if err != nil {
+				h.cfg.Log.Warn("mandate naming a closed home not ended", "channel", of, "named", named, "reason", err.Error())
+			}
+			return
+		}
+		c.Agents = c.Agents.WithoutMandate()
+		_, err = h.store.PutChannel(ctx, c, rev)
+		if errors.Is(err, directory.ErrConflict) {
+			continue
+		}
+		if err != nil {
+			h.cfg.Log.Warn("mandate naming a closed home not ended", "channel", of, "named", named, "reason", err.Error())
+			return
+		}
+		h.cfg.Log.Info("mandate ended: the home it names is closed", "channel", of, "named", named)
+		return
+	}
 }
 
 // sweepHome removes the home's consumers in the background: the record is

@@ -239,3 +239,37 @@ func TestAgentsTheMandateEndsOnUnbindAndOnANewOwner(t *testing.T) {
 		t.Fatalf("after the handover: %+v", a)
 	}
 }
+
+// ADR-023 point 6, #1134: the halt or the retirement of the home a mandate
+// names ends that mandate too, in the entry of the home it binds, and a lift
+// brings none back; the settings beside it stay.
+func TestAgentsTheMandateEndsWhenTheHomeItNamesIsHaltedOrRetired(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 10})
+	for _, n := range []string{"mine", "ops", "ops2", "ops3"} {
+		e.create(t, e.carol, n)
+	}
+	set := func(named string) {
+		e.send(t, "PUT", agentsPath, e.carol, `{"ask_mode":"coordinator","mandate":{"home":"`+named+`"}}`, 200)
+	}
+	gone := func(when string) {
+		t.Helper()
+		if a := e.home(t, "mine").Agents; a == nil || a.Mandate != nil || a.AskMode != "coordinator" {
+			t.Fatalf("%s: %+v", when, a)
+		}
+	}
+	set("ops")
+	e.send(t, "POST", "/v1/homes/ops/halt", e.carol, `{}`, 200)
+	gone("the named home halted")
+	e.send(t, "DELETE", "/v1/homes/ops/halt", e.carol, "", 200)
+	gone("and lifted again")
+	set("ops2")
+	e.send(t, "POST", "/v1/homes/ops2/retire", e.carol, "", 200)
+	gone("the named home retired")
+	set("ops3")
+	e.send(t, "POST", "/v1/admin/homes/ops3/halt", e.admin, `{}`, 200)
+	gone("the named home halted by an administrator")
+	set("ops")
+	if a := e.home(t, "mine").Agents; a == nil || a.Mandate == nil || a.Mandate.Home != "ops" {
+		t.Fatalf("a mandate naming a home that is not closed stays: %+v", a)
+	}
+}

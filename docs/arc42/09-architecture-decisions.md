@@ -5722,7 +5722,11 @@ The scenarios: [ask routing modes (RT-6.25)](06-runtime-view.md#625-ask-routing-
   for the settings to count.
 - **A mandate ends in the directory** (ADR-023 point 6): with a halt or retirement of the home,
   when its bridge binding goes, and when the home changes owner, which replaces "its setter is no
-  longer a member", since only the owner or an administrator sets one. A lift brings none back,
+  longer a member", since only the owner or an administrator sets one. Also with the halt or
+  retirement of the home it names (#1134: the login service ends every mandate naming a home right
+  after that home's halt or retirement is written, in each entry on its own with its revision; a
+  mandate set in the instant between the setter's check and that scan stays until its end date, 30
+  days at most). A lift brings none back,
   and a halted home takes no new mandate until the lift. The bridge serves no record for a home
   it does not carry.
 - **The named home** (whose 👑) must be one the setter can see (public, theirs, or one they are a
