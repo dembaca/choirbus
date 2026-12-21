@@ -311,7 +311,11 @@ HOOK_WRITTEN = frozenset({
 # CB_ENV_UNREAD in cli/choirbus-lib.sh is the same set; a test holds both to it.
 # CB_MM_TEAM_ID and CB_MM_BOT_TOKEN_FD joined them in 0.125.0 (#828): the bot, its team and its
 # token file descriptor went with ADR-032 (0.118.0), and nothing reads either name.
-UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD"})
+# CB_MM_CHANNEL_ID and CB_MM_PROJECT_CHANNEL_ID joined them in 0.131.0 (#1130): the host knows
+# its home, the lobby and the guests by name and the login service's channel record, never by a
+# Mattermost id.
+UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD",
+                    "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID"})
 
 
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:

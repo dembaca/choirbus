@@ -792,7 +792,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1231 merged with dev after #1241: both texts.
 # RT-6.6 step 5 (0.131.0): `@crown-<home>` in SKILL.md and the instructions; a foreign crown stays a request (crown_alias names crown_is).
 # #1231 merged with dev after #1243: both texts.
-_MODEL_TEXT_SHA256 = "a7896ae305942ae6bacccce2d2c80e185c75a90483083edc39f60af32878cdcc"
+# #1130 (0.131.0): runtime-claude-code.md no longer names CB_MM_CHANNEL_ID (read by nothing).
+_MODEL_TEXT_SHA256 = "2f92c131e99a33703c07f4ab7d50d9f58f8b4477f623faa6c97a6e622f597b7c"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

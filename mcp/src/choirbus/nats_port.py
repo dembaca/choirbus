@@ -137,7 +137,6 @@ from typing import Any, NamedTuple, Protocol, cast
 
 from . import (
     a2a,
-    config,
     files,
     identity,
     lease,
@@ -796,11 +795,11 @@ class NatsPort:
         self._ids: dict[str, str] | None = None  # channel name -> Mattermost id
         self._ids_shut: frozenset[str] = frozenset()  # the closed homes left out of _ids (RT-6.50 step 8)
         # Plan B piece 12 (RT-6.22 step 7): the guests and the lobby switched to NATS whose id the
-        # channel record does not name, latched with _ids: not reachable, never Mattermost; and
-        # the Mattermost ids those are known by (the bot's memberships), whose events are dropped.
+        # channel record does not name, latched with _ids: not reachable, never Mattermost. No
+        # Mattermost id of theirs is known (no bot; the lobby's CB_MM_CHANNEL_ID is read by
+        # nothing since 0.131.0, #1130): a read or a post naming one is none of the session's.
         self._closed12: frozenset[str] = frozenset()
         self._closed_read: frozenset[str] = frozenset()
-        self._closed_ids: set[str] = set()
         self._resolving = asyncio.Lock()
         self._history_lock = asyncio.Lock()  # one history request at a time: the bridge answers busy to two
         self._no_newest_at: float | None = None  # when an older bridge refused the newest read (#457)
@@ -1094,8 +1093,6 @@ class NatsPort:
                     raise
                 await self._announce_membership(bus)
                 await self._theft_load()
-                if self._closed12:
-                    await self._closed_by_name()  # their Mattermost ids, whose events are dropped
                 self._guests_moved()
                 self._watch = asyncio.create_task(self._watch_people())
                 startstage.clear("nats")
@@ -1547,23 +1544,6 @@ class NatsPort:
 
     def forget_guests(self) -> None:
         """The guests are read from the directory's ids at every call: nothing is kept."""
-
-    async def _closed_by_name(self) -> None:
-        """The Mattermost id of the lobby when it is switched on but not reachable
-        (CB_MM_CHANNEL_ID): its events are dropped."""
-        lobby_id = config.env("CB_MM_CHANNEL_ID")
-        if self._s.lobby and self._s.lobby_channel in self._closed12 and _ID.fullmatch(lobby_id):
-            self._closed_ids.add(lobby_id)
-
-    async def _closed_channel(self, channel_id: str | None) -> bool:
-        """Whether this Mattermost channel id is the lobby's, switched on to NATS but not
-        reachable (piece 12): its reads are empty, Mattermost is not asked (fail closed). Only the
-        lobby has such an id (`CB_MM_CHANNEL_ID`): no session holds a bot, so a guest's Mattermost
-        id is known to none, and a post naming it is refused as none of the session's channels."""
-        if not channel_id or not self._closed12:
-            return False
-        await self._closed_by_name()
-        return channel_id in self._closed_ids
 
     async def _people_read(self, name: str | None,
                            read: Callable[[], Awaitable[list[Post]]]) -> list[Post]:
@@ -2135,13 +2115,7 @@ class NatsPort:
 
     async def skip(self, event: ChatEvent) -> bool:
         """A Mattermost event that is the bridge's copy, or a person's that comes over NATS
-        or came already (RT-6.42): the port drops it. So is every event in a guest or the
-        lobby switched to NATS but not reachable (plan B piece 12): no fallback to Mattermost."""
-        if self._closed_ids:
-            where = event.post.channel_id if isinstance(event, PostEvent) else (
-                event.channel_id if isinstance(event, ReactionEvent) else "")
-            if where in self._closed_ids:
-                return True
+        or came already (RT-6.42): the port drops it."""
         if await self._copy_event(event):
             return True
         if await self._person_on_mattermost(event):
@@ -2310,9 +2284,6 @@ class NatsPort:
                     "~name of the post's channel; nothing sent")
             if where != name:
                 name, cid = where, (self._ids or {})[where]
-        if cid in self._closed_ids:
-            raise NatsPortRefusal("this channel runs over NATS (plan B piece 12), but the channel record of "
-                                "the login service holds no id for it: not reachable, nothing sent")
         if name is None:
             if root_id and parse_post_id(root_id):
                 raise NatsPortRefusal("a reply to a NATS post goes into its own NATS home, "
@@ -4441,8 +4412,6 @@ class NatsPort:
 
     async def channel_posts(self, channel_id: str, *, per_page: int | None = None,
                             since_ms: int | None = None) -> list[Post]:
-        if await self._closed_channel(channel_id):
-            return []
         name = await self.nats_name(channel_id)
         if name is None:
             return []  # no NATS home: no Mattermost to read
@@ -4459,8 +4428,6 @@ class NatsPort:
                           since_ms: int | None = None) -> list[Post]:
         self.partial_read = False  # set again when `_history_recent` ran out of time
         cid = await self._home_or(channel_id)
-        if await self._closed_channel(cid):
-            return []
         name = await self.nats_name(cid)
         if name is None:
             return []  # no NATS home: no Mattermost to read
@@ -4477,8 +4444,6 @@ class NatsPort:
     async def posts_after(self, since_ms: int, *, channel_id: str | None = None,
                           max_pages: int = 25) -> list[Post]:
         cid = await self._home_or(channel_id)
-        if await self._closed_channel(cid):
-            return []
         name = await self.nats_name(cid)
         if name is None:
             return []  # no NATS home: no Mattermost to read
@@ -4544,11 +4509,11 @@ class NatsPort:
                   for ch, mem in self._posts.items() if ch in ids}
         homes = set(ids.values())
         out = [dataclasses.replace(r, nats=True, nats_last_post_at=newest.get(r.channel_id, 0))
-               if r.channel_id in homes else r for r in rows if r.channel_id not in self._closed_ids]
+               if r.channel_id in homes else r for r in rows]
         # A guest or the lobby over NATS (plan B piece 12) the bot is no Mattermost member of:
         # a row of its own, so the count and the backfill read its NATS lane (RT-6.22 step 7).
         have = {r.channel_id for r in rows}
-        more = {ch: cid for ch, cid in ids.items() if cid not in self._closed_ids}
+        more = dict(ids)
         # Without a bot no Mattermost read dates a row's Mattermost lane, where a person's posts
         # are (their Mattermost id): the newest one delivered over NATS does, or a person's post
         # that came before the first wait_for_events is never read (#450, RT-6.36 step 4).

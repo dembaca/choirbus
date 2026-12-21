@@ -10,8 +10,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from .config import env
-from .ids import _ID
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -21,16 +19,15 @@ log = logging.getLogger(__name__)
 
 async def watched_channel_ids(client: ChatPort) -> set[str]:
     """The channels the bus watches (RT-6.2 step 1): the work channel (the
-    home), the project channel and the default channel (the lobby), by the
-    ids the host passed (CB_MM_CHANNEL_ID; CB_MM_PROJECT_CHANNEL_ID only as
-    work_channel_id takes it: while it is the project channel's, #258) and by name,
+    home), the project channel and the default channel (the lobby), by name (no
+    Mattermost id the host passes is read since 0.131.0, #1130),
     and the guest channels (RT-6.22: the bot's other team channels, where
     only a mention or a reply in its own thread wakes it). Never a DM or
     group channel. The one list for both sides: the inbox delivers their
     posts (websocket_inbox), the hook API counts and reads them (hookapi), so
     what the Stop hook counts is what wait_for_events can hand over. A
     channel that does not resolve is left out, the others still count."""
-    ids = {v for v in (env("CB_MM_CHANNEL_ID"),) if _ID.fullmatch(v)}
+    ids: set[str] = set()
     names = dict.fromkeys(n for n in (client.channel_name, client.project_channel_name) if n)
     for name in names:
         try:

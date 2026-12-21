@@ -360,6 +360,26 @@ class MmChat(FakeChat):
     def posts(self, _value: object) -> None:
         pass
 
+    @property
+    def channel_name(self) -> str:  # type: ignore[override]
+        """The lobby's name (CB_AGENT_LOBBY), as the port names it: the server watches the lobby
+        by name, never by CB_MM_CHANNEL_ID (read by nothing since 0.131.0, #1130)."""
+        return "agents"
+
+    @channel_name.setter
+    def channel_name(self, _value: str) -> None:
+        pass
+
+    @property
+    def project_channel_name(self) -> str:  # type: ignore[override]
+        """The project channel the port names, as a run that sets CB_MM_PROJECT_CHANNEL_ID means it:
+        only this fake reads that name (the server reads it no more since 0.131.0, #1130)."""
+        return "proj-x" if os.environ.get("CB_MM_PROJECT_CHANNEL_ID") else ""
+
+    @project_channel_name.setter
+    def project_channel_name(self, _value: str) -> None:
+        pass
+
     async def work_channel_id(self) -> str:
         """The home: the project channel when the run names one (CB_MM_PROJECT_CHANNEL_ID), else the lobby."""
         return os.environ.get("CB_MM_PROJECT_CHANNEL_ID") or CHANNEL
