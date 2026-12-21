@@ -394,6 +394,19 @@ def _poll_failed(code: Any, body: dict[str, Any], resp: httpx.Response) -> NoRet
     raise LoginError(f"the token request failed ({_error_of(body, resp)})")
 
 
+def _not_theirs(claims: dict[str, Any], human: str) -> LoginError | None:
+    """Why a token's claims are not the responsible human's with the realm role, None when they are."""
+    who = claims.get("preferred_username")
+    theirs = isinstance(who, str) and bool(human) and who.casefold() == human.casefold()
+    if not theirs:
+        return WrongHuman("the person who signed in is not the responsible human")
+    realm = claims.get("realm_access")
+    roles = realm.get("roles") if isinstance(realm, dict) else None
+    if not isinstance(roles, list) or ROLE not in roles:
+        return NoRole(f"the access token does not carry the realm role {ROLE}")
+    return None
+
+
 class Notifier(Protocol):
     """Tells the responsible human; the DM and ask texts are in login_notice."""
 
@@ -1236,13 +1249,7 @@ class Login:
         cooldown (the person may still approve it). `_accept` checks everything again."""
         access, refresh = body.get("access_token"), body.get("refresh_token")
         claims = payload_of(access) if isinstance(access, str) and access else {}
-        who, human = claims.get("preferred_username"), self._human().strip()
-        roles = (claims.get("realm_access") or {}).get("roles") if isinstance(claims.get("realm_access"), dict) else None
-        refused: LoginError | None = None
-        if not human or not isinstance(who, str) or who.casefold() != human.casefold():
-            refused = WrongHuman("the person who signed in is not the responsible human")
-        elif not isinstance(roles, list) or ROLE not in roles:
-            refused = NoRole(f"the access token does not carry the realm role {ROLE}")
+        refused = _not_theirs(claims, self._human().strip())
         if refused is None:
             return
         if isinstance(refresh, str) and refresh:

@@ -154,9 +154,10 @@ class Caps:
         url = object()
 
 
-async def _run(protocol="2026-07-28", caps=Caps, answer=None, state=None, env=None):
+async def _run(protocol="2026-07-28", caps=Caps, answer=None, state=None, **env):
+    """One round; `env` the environment's variables by name."""
     responses = {jointool.KEY: {"action": answer}} if answer else None
-    return await jointool.run(jointool.Round(protocol, caps, responses, state), environ=env or {})
+    return await jointool.run(jointool.Round(protocol, caps, responses, state), environ=env)
 
 
 @pytest.fixture(autouse=True)
@@ -217,13 +218,14 @@ async def test_decline_closes_the_listener_and_leaves_the_device_login(running):
         await asyncio.open_connection("127.0.0.1", port)
 
 
-@pytest.mark.parametrize("protocol,caps,env,why", [
+@pytest.mark.parametrize("case", [
     ("2025-11-25", Caps, {}, "the dialog needs 2026-07-28"),
     ("2026-07-28", None, {}, "no dialog in URL mode"),
     ("2026-07-28", Caps, {"CLAUDE_CODE_REMOTE": "true"}, "a remote session"),
 ])
-async def test_no_dialog_where_it_cannot_work(running, protocol, caps, env, why):
-    out = await _run(protocol, caps, env=env)
+async def test_no_dialog_where_it_cannot_work(running, case):
+    protocol, caps, env, why = case
+    out = await _run(protocol, caps, **env)
     assert isinstance(out, str) and why in out and "device login" in out
 
 
@@ -262,14 +264,14 @@ async def test_through_the_sdks_client_the_model_gets_the_outcome_only(running, 
     assert seen and seen[0] not in text and lg.state().state == "token"
 
 
-@pytest.mark.parametrize("client,env,held,want", [
+@pytest.mark.parametrize("case", [
     ("claude-code", {}, False, True),
     ("claude-code", {"CLAUDE_CODE_REMOTE": "true"}, False, False),
     ("opencode", {}, False, False),
     ("claude-code", {}, True, False),
 ])
-def test_the_hook_is_offered_the_dialog_only_for_claude_code_here_without_a_token(running, client, env, held,
-                                                                                 want):
+def test_the_hook_is_offered_the_dialog_only_for_claude_code_here_without_a_token(running, case):
+    client, env, held, want = case
     lg, _ = running
     if held:
         lg._tokens = login._Tokens(access=jwt("alice"), expires_at=1e18, wall_until=1e18)

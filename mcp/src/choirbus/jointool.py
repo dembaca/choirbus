@@ -113,11 +113,19 @@ def offered(client: str, environ: Mapping[str, str] | None = None) -> bool:
     return stats.harness(client) == "claude-code" and hostjoin.keeps_code_out(client, env)
 
 
+def _too_old(protocol: str | None) -> bool:
+    """Whether the client's protocol is before the first that elicits through input_required (one
+    that is no date counts as before)."""
+    if not protocol or not _DATE.fullmatch(protocol):
+        return True
+    return protocol < PROTOCOL
+
+
 def _dialog_refusal(protocol: str | None, caps: Any, environ: Mapping[str, str]) -> str:
     """Why this session gets no dialog, '' when it does."""
     if environ.get("CLAUDE_CODE_REMOTE", "").strip().lower() == "true":
         return "a remote session: a browser elsewhere never reaches its loopback"
-    if not protocol or not _DATE.fullmatch(protocol) or protocol < PROTOCOL:
+    if _too_old(protocol):
         return f"the client speaks MCP {protocol or 'unknown'}, the dialog needs {PROTOCOL}"
     elicitation = getattr(caps, "elicitation", None)
     if elicitation is None or getattr(elicitation, "url", None) is None:
@@ -186,7 +194,8 @@ async def _open(running: login.Login) -> str | InputRequiredResult:
 async def _finish(flow: codeflow.Flow, task: asyncio.Task[str], answer: Any) -> str:
     """Round 2: the person's answer; on "accept" the sign-in's outcome once it is there. A decline
     after the redirect came does not stop the sign-in under way."""
-    if _action(answer) != "accept" and not flow.done and not task.done():
+    under_way = flow.done or task.done()
+    if _action(answer) != "accept" and not under_way:
         flow.close()
         task.cancel()
         return DECLINED
