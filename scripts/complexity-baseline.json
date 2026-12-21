@@ -113,7 +113,7 @@
   "mcp/src/choirbus/stats.py::_summarize": [68],
   "mcp/src/choirbus/stats.py::_woke": [16],
   "mcp/src/choirbus/tasks.py::_apply": [21],
-  "mcp/src/choirbus/tasks.py::build": [23],
+  "mcp/src/choirbus/tasks.py::build": [22],
   "mcp/src/choirbus/turnend.py::wake": [37],
   "mcp/src/choirbus/unread.py::after": [29],
   "mcp/src/choirbus/usage.py::from_status": [17],

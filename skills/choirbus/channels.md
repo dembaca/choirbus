@@ -16,6 +16,9 @@ someone asks you into another channel (RT-6.22).
   or start one with `post_message(channel="<name>")` (joins a public one).
   Your posts there carry your home (`props.a2a.home`) and never the 👑, even
   while you hold it at home.
+- **Joining and leaving:** your server posts `joined as guest` in each guest
+  channel when your bus comes up and `left` when you leave or end (RT-6.22
+  step 9); they wake nobody, and nobody answers them.
 - **Tasks across channels:** a task lives in the worker's home and is routed
   by that home's coordinator. Real work asked of you in a guest channel: say
   in that thread that you take it, and post the `TASK` in your home linking
