@@ -29,6 +29,11 @@ approval. From then on `/choirbus:join rotate` gives only its own installation a
 others run on. The shared entry `nkey_seed` stays in the store, only read, so a host before 0.131.0
 on the same laptop keeps its key; a later release that serves no such host removes it. Until an
 installation's first rotate, installations that took the shared key over still share one public key.
+**A copied host key needs a rotate in every console's session on that machine,** one per console:
+a rotate leaves the shared `nkey_seed` in the store, so a host before 0.131.0 runs on with the old
+key, and a console that has no key of its own yet takes it over at its first start. A host of
+0.131.0 or later reads the shared entry only for a console without an entry of its own; once every
+console on the store has rotated, no such host needs it. Removing it is not automated.
 
 **Images tagged `:dev`** come from the `dev` branch on every push, before any test
 ([ADR-039](../arc42/09-architecture-decisions.md#adr-039-a-long-lived-dev-branch-for-the-lab-main-for-releases-only-and-hotfixes-from-the-last-tag)):

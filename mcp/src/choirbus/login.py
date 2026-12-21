@@ -103,7 +103,9 @@ _ROTATED_KEY = ("Host key rotated for this console only: its key and any stored 
 _ROTATED_REST = (" Running agents keep the old key until they restart: restart every agent of this console on "
                  "this machine, this one too; each starts with a new key, the first asks for a new approval. End the old "
                  "Keycloak session too (account page, Sessions): a copy of the token could otherwise keep "
-                 "refreshing.")
+                 "refreshing. A copied key: rotate in a session of every other console on this machine too; "
+                 "the store keeps the old shared key for hosts before 0.131.0 and for a console that has no "
+                 "key of its own yet.")
 # ROTATED when no login was stored, ROTATED_REVOKING when one was: its revocation runs after the
 # answer, in the background (the hook gives the route a few seconds), and a failure is only logged.
 ROTATED = _ROTATED_KEY + "; no login was stored here, so none is revoked." + _ROTATED_REST
