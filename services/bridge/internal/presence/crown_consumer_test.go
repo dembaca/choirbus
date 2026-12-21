@@ -67,15 +67,6 @@ func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx, nc) }()
-	waitRead := func(want bool, within time.Duration, what string) {
-		t.Helper()
-		for end := time.Now().Add(within); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-			if claims.Read() == want {
-				return
-			}
-		}
-		t.Fatalf("%s: Read() never became %v", what, want)
-	}
 	select {
 	case <-r.CaughtUp:
 	case <-time.After(10 * time.Second):
@@ -84,44 +75,23 @@ func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
 	// a dropped connection: the handler marks the claims unread; the next idle heartbeat
 	// with nothing lost commits them again
 	claims.Unread()
-	waitRead(true, 5*time.Second, "after the connection dropped")
+	waitRead(t, claims, true, 5*time.Second, "after the connection dropped")
 	// a claim lost on the way: an idle heartbeat that names a later consumer sequence than read
-	legacy, err := nc.JetStream()
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := legacy.ConsumerInfo("PRESENCE", ClaimsConsumer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	deliver := info.Config.DeliverSubject
-	hb := &nats.Msg{Subject: deliver, Header: nats.Header{}}
-	hb.Header.Set("Status", "100")
-	hb.Header.Set("Description", "Idle Heartbeat")
-	hb.Header.Set("Nats-Last-Consumer", "7") // the consumer sent seven, the reader read none
-	if err := nc.PublishMsg(hb); err != nil {
-		t.Fatal(err)
-	}
+	publishLostHeartbeat(t, nc)
 	// the old consumer is still there, so the new one cannot be made for a while: unread stays
-	waitRead(false, 2*time.Second, "after a claim was lost")
-	waitRead(true, 10*time.Second, "after the new consumer's replay")
+	waitRead(t, claims, false, 2*time.Second, "after a claim was lost")
+	waitRead(t, claims, true, 10*time.Second, "after the new consumer's replay")
 	// a half-open connection: the consumer is gone and nothing arrives, no disconnect is raised
 	// the new consumer is made at once, so the unread stretch is short: sample it closely
 	sawUnread, stopSampling := sampleUnread(claims)
 	defer stopSampling()
-	legacy2, err := nc.JetStream()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := legacy2.DeleteConsumer("PRESENCE", ClaimsConsumer); err != nil {
-		t.Fatal(err)
-	}
+	deleteClaimsConsumer(t, nc)
 	select {
 	case <-sawUnread:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the claims never counted as unread after the consumer went silent")
 	}
-	waitRead(true, 10*time.Second, "after the replay of the consumer made after the silence")
+	waitRead(t, claims, true, 10*time.Second, "after the replay of the consumer made after the silence")
 	cancel()
 	<-done
 }
@@ -141,4 +111,49 @@ func sampleUnread(claims *Claims) (<-chan struct{}, func()) {
 		close(saw)
 	}()
 	return saw, func() { close(stop) }
+}
+
+// waitRead waits until claims.Read() is want.
+func waitRead(t *testing.T, claims *Claims, want bool, within time.Duration, what string) {
+	t.Helper()
+	for end := time.Now().Add(within); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if claims.Read() == want {
+			return
+		}
+	}
+	t.Fatalf("%s: Read() never became %v", what, want)
+}
+
+// publishLostHeartbeat sends the reader's consumer an idle heartbeat that names a later
+// consumer sequence than it read (a claim lost on the way).
+func publishLostHeartbeat(t *testing.T, nc *nats.Conn) {
+	t.Helper()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := js.ConsumerInfo("PRESENCE", ClaimsConsumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hb := &nats.Msg{Subject: info.Config.DeliverSubject, Header: nats.Header{}}
+	hb.Header.Set("Status", "100")
+	hb.Header.Set("Description", "Idle Heartbeat")
+	hb.Header.Set("Nats-Last-Consumer", "7") // the consumer sent seven, the reader read none
+	if err := nc.PublishMsg(hb); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// deleteClaimsConsumer deletes the reader's consumer: nothing arrives any more and no
+// disconnect is raised (a half-open connection).
+func deleteClaimsConsumer(t *testing.T, nc *nats.Conn) {
+	t.Helper()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := js.DeleteConsumer("PRESENCE", ClaimsConsumer); err != nil {
+		t.Fatal(err)
+	}
 }

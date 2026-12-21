@@ -14,10 +14,22 @@ func fresh(snap *Snapshot, at time.Time, names ...string) {
 	}
 }
 
+// holderIs checks the holder of channel against want.
+func holderIs(t *testing.T, c *Claims, channel string, snap *Snapshot, window time.Duration, member func(ch, name string) bool, want string) {
+	t.Helper()
+	if got := c.Holder(channel, snap, window, member); got != want {
+		t.Fatalf("holder %q, want %q", got, want)
+	}
+}
+
 func TestClaimsHolderIsTheFirstFreshClaimant(t *testing.T) {
 	c := &Claims{Clock: func() time.Time { return t0 }}
-	if c.Read() || c.Holder("home", New(), time.Minute, nil) != "" || !c.Now().IsZero() {
-		t.Fatal("claims known before they were read")
+	if c.Read() {
+		t.Fatal("claims read before they were")
+	}
+	holderIs(t, c, "home", New(), time.Minute, nil, "")
+	if !c.Now().IsZero() {
+		t.Fatal("a time known before the claims were read")
 	}
 	c.Begin()
 	c.Observed("home", "b", 2, t0.Add(-2*time.Hour))
@@ -37,27 +49,17 @@ func TestClaimsHolderIsTheFirstFreshClaimant(t *testing.T) {
 	}
 	snap := New()
 	fresh(snap, t0, "a", "b", "old")
-	if got := c.Holder("home", snap, 90*time.Second, nil); got != "a" {
-		t.Fatalf("holder %q", got)
-	}
+	holderIs(t, c, "home", snap, 90*time.Second, nil, "a")
 	// the first claimant not fresh: the next one
 	snap.Observed("a", "owner", "", Online, t0.Add(-time.Hour))
-	if got := c.Holder("home", snap, 90*time.Second, nil); got != "b" {
-		t.Fatalf("holder %q", got)
-	}
+	holderIs(t, c, "home", snap, 90*time.Second, nil, "b")
 	snap.Observed("a", "owner", "", Bye, t0)
-	if got := c.Holder("home", snap, 90*time.Second, nil); got != "b" {
-		t.Fatalf("holder %q", got)
-	}
+	holderIs(t, c, "home", snap, 90*time.Second, nil, "b")
 	// membership
 	fresh(snap, t0, "a")
 	member := func(ch, name string) bool { return name != "a" }
-	if got := c.Holder("home", snap, 90*time.Second, member); got != "b" {
-		t.Fatalf("holder %q", got)
-	}
-	if got := c.Holder("none", snap, 90*time.Second, nil); got != "" {
-		t.Fatalf("holder %q", got)
-	}
+	holderIs(t, c, "home", snap, 90*time.Second, member, "b")
+	holderIs(t, c, "none", snap, 90*time.Second, nil, "")
 }
 
 func TestClaimsOrderByTimeThenSequenceAndNewestWins(t *testing.T) {

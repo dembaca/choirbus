@@ -4,10 +4,16 @@ import (
 	"testing"
 )
 
+// claimSubject is what ClaimSubject answers, to compare as one value.
+type claimSubject struct {
+	channel, name string
+	ok            bool
+}
+
 func TestClaimSubject(t *testing.T) {
 	ch, name, ok := ClaimSubject("presence.crown.home.agent-a")
-	if !ok || ch != "home" || name != "agent-a" {
-		t.Fatalf("got %q %q %v", ch, name, ok)
+	if got := (claimSubject{ch, name, ok}); got != (claimSubject{"home", "agent-a", true}) {
+		t.Fatalf("got %+v", got)
 	}
 	for _, s := range []string{"presence.crown.home", "presence.crown.home.a.b", "presence.alice.agent-a",
 		"presence.crown.Home.a", "presence.crown.home.-a", "presence.crown..a", "x.crown.home.a"} {
