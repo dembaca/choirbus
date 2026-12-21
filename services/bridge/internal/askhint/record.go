@@ -100,6 +100,17 @@ func exactKeys(data []byte, names ...string) error {
 	return check(len(keys) == len(names) && found == len(names), "keys")
 }
 
+// readExact decodes an object into dst when its keys are exactly names and no other.
+func readExact(raw []byte, dst any, names ...string) error {
+	if err := exactKeys(raw, names...); err != nil {
+		return err
+	}
+	if err := strictUnmarshal(raw, dst); err != nil {
+		return fmt.Errorf("askhint: keys: %w", err)
+	}
+	return nil
+}
+
 // fourKeys is nil when the record is small, json and holds exactly its four keys.
 func fourKeys(data []byte) error {
 	if err := check(len(data) <= RecordMax, "record too big"); err != nil {
@@ -144,11 +155,8 @@ func decodeHints(raw []json.RawMessage) ([]Hint, error) {
 
 func decodeHint(raw json.RawMessage, seen map[string]bool) (Hint, error) {
 	var h rawHint
-	if err := exactKeys(raw, "ask", "emoji", "at"); err != nil {
+	if err := readExact(raw, &h, "ask", "emoji", "at"); err != nil {
 		return Hint{}, err
-	}
-	if err := strictUnmarshal(raw, &h); err != nil {
-		return Hint{}, fmt.Errorf("askhint: hint keys: %w", err)
 	}
 	complete := h.Ask != nil && h.Emoji != nil && h.At != nil
 	if err := check(complete, "hint keys"); err != nil {
