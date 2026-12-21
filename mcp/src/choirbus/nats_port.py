@@ -373,9 +373,13 @@ def held_in_records(posts: Sequence[Post], records: Mapping[str, natsbus.AskReco
     for p in posts:
         rec = records.get(asker(p)) if p.kind == a2a.ASK else None
         ask = next((a for a in rec.asks if a.mm == p.id), None) if rec is not None else None
-        if ask is not None and ask.kind == "approval" and not ask.answered:
+        if ask is not None and _waiting_approval(ask):
             out[p.id] = _plain_no(ask)
     return out
+
+
+def _waiting_approval(ask: natsbus.OpenAsk) -> bool:
+    return ask.kind == "approval" and not ask.answered
 
 
 def _plain_no(ask: natsbus.OpenAsk) -> bool:
