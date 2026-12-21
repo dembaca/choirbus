@@ -1048,3 +1048,51 @@ def test_a_rotate_waits_for_a_start_that_takes_the_shared_seed_over(tmp_path):
     finally:
         timer.join()
     assert s.load("nkey_seed_abc") == keystore.NKEY_ROTATED
+
+
+# --- the seed's lock past its wait (#1271) -------------------------------------------------------
+
+class _Racing(keystore.HostFile):
+    """A store where another process writes `entry` right after its first read: the start that read
+    it went on without the lock."""
+
+    def __init__(self, directory, entry, value):
+        super().__init__(directory)
+        self._race = (entry, value)
+
+    def load(self, name):
+        got = super().load(name)
+        if self._race and name == self._race[0]:
+            entry, value = self._race
+            self._race = None
+            super().save(entry, value)
+        return got
+
+
+def test_a_rotate_waits_no_longer_than_the_lock_allows_and_writes_nothing(tmp_path, monkeypatch):
+    """#1271: another holder past SEED_LOCK_WAIT_SEC: SeedLockBusy, the entry unchanged."""
+    monkeypatch.setattr(keystore, "SEED_LOCK_WAIT_SEC", 0.1)
+    s = keystore.HostFile(tmp_path / "login")
+    s.save("nkey_seed_abc", "SOLD")
+    handle = s.try_lock("nkey_seed_abc")
+    try:
+        with pytest.raises(keystore.SeedLockBusy):
+            keystore.rotate_device_seed(s, "nkey_seed_abc")
+    finally:
+        s.unlock(handle)
+    assert s.load("nkey_seed_abc") == "SOLD"
+
+
+def test_a_start_never_writes_the_shared_seed_over_a_rotate_mark(tmp_path):
+    """#1271: the entry read empty, then a rotate marked it: the start makes a new key."""
+    s = _Racing(tmp_path / "login", "nkey_seed_abc", keystore.NKEY_ROTATED)
+    keystore.HostFile(tmp_path / "login").save(keystore.NKEY_SEED, "SSHARED")
+    seed = keystore.device_seed(s, "nkey_seed_abc", lambda v: v.startswith("S"), lambda: "SNEW")
+    assert seed == "SNEW" and keystore.HostFile(tmp_path / "login").load("nkey_seed_abc") == "SNEW"
+
+
+def test_a_start_takes_the_seed_another_start_stored_meanwhile(tmp_path):
+    """#1271: the entry read empty, then another start stored its seed: that one is taken."""
+    s = _Racing(tmp_path / "login", "nkey_seed_abc", "SOTHER")
+    seed = keystore.device_seed(s, "nkey_seed_abc", lambda v: v.startswith("S"), lambda: "SNEW")
+    assert seed == "SOTHER" and keystore.HostFile(tmp_path / "login").load("nkey_seed_abc") == "SOTHER"

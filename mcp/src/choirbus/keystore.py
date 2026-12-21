@@ -109,29 +109,53 @@ def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make:
     """The installation's seed from its own entry (#1266, RT-6.34 step 4), under that entry's lock.
     An entry never written takes the shared `NKEY_SEED` over once, so an installation keeps the
     public key it was approved with; one that holds `NKEY_ROTATED` (a rotate) or no valid seed
-    gets a new one from `make`, never the shared one. The shared entry is only read. A save that
+    gets a new one from `make`, never the shared one. The shared entry is only read. A lock another
+    process holds past SEED_LOCK_WAIT_SEC does not stop the start (#1271): it goes on without, and
+    the entry read again before the save keeps it from writing over a rotate's mark. A save that
     fails is logged and the seed still returned (it lives in memory until the next start); a load
     that fails raises KeyStoreError or OSError to the caller."""
-    handle = _seed_lock(store, entry)
+    try:
+        handle = _seed_lock(store, entry)
+    except SeedLockBusy as exc:
+        log.warning("nkey seed: %s; going on without", exc)
+        handle = None
     try:
         own = store.load(entry)
         if _usable_seed(own, valid):
             return own
-        seed = None
-        if own is None:
-            shared = store.load(NKEY_SEED)
-            seed = shared if shared and valid(shared) else None
-        seed = seed or make()
-        try:
-            store.save(entry, seed)
-            if store.load(NKEY_SEEDS) is None:
-                store.save(NKEY_SEEDS, "1")
-        except (KeyStoreError, OSError) as exc:
-            log.warning("nkey seed not stored: %s", type(exc).__name__ if isinstance(exc, OSError) else exc)
-        return seed
+        return _store_seed(store, entry, own, _first_seed(store, own, valid, make), valid, make)
     finally:
         if handle is not None:
             store.unlock(handle)
+
+
+def _first_seed(store: KeyStore, own: str | None, valid: Callable[[str], bool], make: Callable[[], str]) -> str:
+    """The seed for an entry without one to use: the shared seed for an entry never written, else new."""
+    if own is None:
+        shared = store.load(NKEY_SEED)
+        if shared and valid(shared):
+            return shared
+    return make()
+
+
+def _store_seed(store: KeyStore, entry: str, own: str | None, seed: str, valid: Callable[[str], bool],
+                make: Callable[[], str]) -> str:
+    """The seed saved, after the entry is read once more (#1271): what another process wrote since
+    `own` was read wins over a seed taken from the shared entry. A seed it stored is taken; a
+    rotate's mark gets a new key, never the shared one, so a start that went on without the lock
+    cannot undo a rotation."""
+    again = store.load(entry)
+    if again != own:
+        if _usable_seed(again, valid):
+            return again
+        seed = make()
+    try:
+        store.save(entry, seed)
+        if store.load(NKEY_SEEDS) is None:
+            store.save(NKEY_SEEDS, "1")
+    except (KeyStoreError, OSError) as exc:
+        log.warning("nkey seed not stored: %s", type(exc).__name__ if isinstance(exc, OSError) else exc)
+    return seed
 
 
 def _usable_seed(value: str | None, valid: Callable[[str], bool]) -> TypeGuard[str]:
@@ -146,7 +170,8 @@ def rotate_device_seed(store: KeyStore, entry: str) -> None:
     and the next start makes a new key instead of taking the shared one over again. Under the
     entry's lock, as device_seed takes it, so a start that takes the shared seed over at the same
     time cannot write it over the mark. The shared `NKEY_SEED` stays: another installation, or a
-    host before 0.131.0, may run on it."""
+    host before 0.131.0, may run on it. A lock another process holds past SEED_LOCK_WAIT_SEC raises
+    SeedLockBusy and writes nothing (#1271): the rotate is said to have failed, never made unlocked."""
     handle = _seed_lock(store, entry)
     try:
         store.save(entry, NKEY_ROTATED)
@@ -162,8 +187,9 @@ def _seeded(store: _Keychain) -> bool:
 
 
 def _seed_lock(store: KeyStore, entry: str) -> object | None:
-    """The seed entry's lock, waited for at most SEED_LOCK_WAIT_SEC; None without one (a store that
-    cannot lock, or another holder past the wait: the start goes on, as a login does)."""
+    """The seed entry's lock, waited for at most SEED_LOCK_WAIT_SEC; None for a store that cannot
+    lock (there is no lock to take). Another holder past the wait raises SeedLockBusy (#1271): the
+    caller decides whether to go on without (a start) or to stop (a rotate)."""
     deadline = time.monotonic() + SEED_LOCK_WAIT_SEC
     while True:
         try:
@@ -173,8 +199,7 @@ def _seed_lock(store: KeyStore, entry: str) -> object | None:
         if handle is not None:
             return handle
         if time.monotonic() >= deadline:
-            log.warning("nkey seed: the lock of %s is held by another process; going on without", entry)
-            return None
+            raise SeedLockBusy(f"the lock of {entry} is held by another process")
         time.sleep(SEED_LOCK_POLL_SEC)
 
 
@@ -198,6 +223,10 @@ def approval_entry(issuer: str, client_id: str, human: str) -> str:
 class KeyStoreError(Exception):
     """A stored value that must not be read or written; the message names the
     entry and the reason, never a value."""
+
+
+class SeedLockBusy(KeyStoreError):
+    """The seed entry's lock held by another process past SEED_LOCK_WAIT_SEC (#1271)."""
 
 
 class KeyStore(Protocol):

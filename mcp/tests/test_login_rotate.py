@@ -438,3 +438,20 @@ def test_the_answer_fits_the_hooks_call():
     """The lock wait and the store's calls together stay inside the prompt hook's 3 s."""
     assert login.ROTATE_LOCK_WAIT_SEC < login.ROTATE_ANSWER_SEC < 3.0
     assert "2.5 s" in login.ROTATE_SLOW
+
+
+async def test_a_rotate_whose_seed_lock_stays_held_fails_and_marks_nothing(tmp_path, monkeypatch):
+    """#1271: the seed entry's lock held by another process past its wait: ROTATE_FAILED, the seed
+    as it was; never a mark written without the lock."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    monkeypatch.setattr(keystore, "SEED_LOCK_WAIT_SEC", 0.1)
+    store = keystore.HostFile(tmp_path / "login")
+    lg = _host(store)
+    lg.nkey()
+    seed = store.load(SEED)
+    other = keystore.HostFile(tmp_path / "login").try_lock(SEED)
+    try:
+        assert await lg.rotate() == login.ROTATE_FAILED
+    finally:
+        store.unlock(other)
+    assert store.load(SEED) == seed
