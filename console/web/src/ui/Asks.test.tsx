@@ -322,6 +322,19 @@ describe("answering from the console (RT-6.43 step 14)", () => {
     expect(whyNotHere({ ...here, consoleAnswer: false, cut: true, full: true })).not.toContain("whole wording")
   })
 
+  it("an expired approval says it approves nothing and never 'counts as your approval' (#311 point 8)", () => {
+    const expired = { ...here, end: "expired" as const }
+    const html = unfolded(expired)
+    expect(html).not.toContain("This counts as your approval of:")
+    expect(html).toContain("It asked for approval of:")
+    expect(html).toContain("an answer approves nothing")
+    expect(html).not.toMatch(/<button type="button">/)  // no answer button at all
+    // the logic is unchanged: an expired ask cannot be answered here, an open one still can
+    expect(canAnswer(expired)).toBe(false)
+    expect(canAnswer(here)).toBe(true)
+    expect(unfolded(here)).toContain("This counts as your approval of:")
+  })
+
   it("says where to answer instead, by the reason", () => {
     expect(whyNotHere({ ...here, id: "8xqk3b1zwtrd5mfy6nqpe4hc1o" })).toContain("answered in the chat")
     expect(whyNotHere({ ...here, consoleAnswer: undefined })).toBe(ANSWER_IN_MATTERMOST)

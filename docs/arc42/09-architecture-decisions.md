@@ -1829,7 +1829,9 @@ that front end: it is the operators' view of the bus itself.
    - **The server counts** (`GET /v1/groups`, point 10): every count of the groups and the panel comes from it, the
      browser counts nothing over the cards. A token sum covers only the agents the operator may see numbers of (own
      or trusted) that state a count, says how many those are, and is n/a, never 0, when none does; it is shown in
-     input-token equivalents as the Stats page counts them, the raw count in the tooltip.
+     input-token equivalents as the Stats page counts them, the raw count in the tooltip. A card's own
+     `asksForOperator` counts the same way (from 0.131.0, #201): the agent's open asks that `/v1/asks` marks
+     `for_me` for the operator (one rule, `Fleet.asks`), null until the login's own record gives the anchor.
    - **Grouped by home,** a guest of a channel is listed there too, after its own agents, with a door-and-arrow mark
      and never counted (the owner's choice of 2026-12-14).
    - **In Everyone,** groups start folded except those that need the operator, and, grouped by home, repo or

@@ -15,7 +15,7 @@ itself: SKILL.md (*Coordinator*).
   which waits until the crown is free. The old coordinator calls
   `coordinator("release")` as soon as it sees the `ACK`. Idle or signed off,
   you lose the crown in 2.5 min: hand over first if you go.
-  At about 75 % context hand over to a reachable agent with a strong model
+  At about 75 % context (`crown_ctx` names one, RT-6.6 step 16; a hint) hand over to a reachable agent with a strong model
   and clearly more room (under 50 %), never during a merge or with an ask of
   yours open; the HANDOVER carries the state: assignments, merge queue, open
   asks, the hourly check. No such agent: ask your human for a fresh session.

@@ -162,13 +162,14 @@ func (r *ClaimsReader) consume(ctx context.Context, nc *nats.Conn) error {
 		case <-ctx.Done():
 			return nil
 		case <-silence.C:
-			r.Log.Warn("crown claims: the consumer went silent; making a new one")
+			// a half-open connection raises no disconnect
+			r.lost("crown claims: the consumer went silent; making a new one")
 			return nil
 		case m := <-ch:
 			silence.Reset(3 * heartbeat)
-			if m.Header.Get("Status") == "100" && strings.Contains(m.Header.Get("Description"), "Idle") {
-				if seen, err := strconv.ParseUint(m.Header.Get("Nats-Last-Consumer"), 10, 64); err == nil && seen != last {
-					r.Log.Warn("crown claims: a claim was lost on the way; making a new consumer")
+			if isIdleHeartbeat(m) {
+				if idleNamesALostClaim(m, last) {
+					r.lost(lostClaim)
 					return nil
 				}
 				caught()
@@ -182,7 +183,7 @@ func (r *ClaimsReader) consume(ctx context.Context, nc *nats.Conn) error {
 				continue
 			}
 			if md.Sequence.Consumer != last+1 {
-				r.Log.Warn("crown claims: a claim was lost on the way; making a new consumer")
+				r.lost(lostClaim)
 				return nil
 			}
 			last = md.Sequence.Consumer
@@ -192,6 +193,25 @@ func (r *ClaimsReader) consume(ctx context.Context, nc *nats.Conn) error {
 			}
 		}
 	}
+}
+
+const lostClaim = "crown claims: a claim was lost on the way; making a new consumer"
+
+// lost says why this consumer is given up and marks the claims unread until the next
+// replay's end (#390): they may be stale, and nothing else will tell the readers.
+func (r *ClaimsReader) lost(why string) {
+	r.Log.Warn(why)
+	r.Into.Unread()
+}
+
+func isIdleHeartbeat(m *nats.Msg) bool {
+	return m.Header.Get("Status") == "100" && strings.Contains(m.Header.Get("Description"), "Idle")
+}
+
+// idleNamesALostClaim: the heartbeat's last consumer sequence is not the last one read.
+func idleNamesALostClaim(m *nats.Msg, last uint64) bool {
+	seen, err := strconv.ParseUint(m.Header.Get("Nats-Last-Consumer"), 10, 64)
+	return err == nil && seen != last
 }
 
 func (r *ClaimsReader) one(m *nats.Msg, seq uint64, at time.Time) {
