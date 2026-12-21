@@ -216,31 +216,6 @@ func (h *handler) homeAgents(w http.ResponseWriter, r *http.Request, id token.Id
 	}), false, func(ctx context.Context) *deny { return h.mandateStillOpen(ctx, name, p) })
 }
 
-// afterMandateCheck is a test's seam between the named home's check and the
-// write of the mandate; nothing in production.
-var afterMandateCheck = func() {}
-
-// mandateStillOpen looks at the home a mandate names once the mandate is
-// written: a halt or retirement that came between mandateAllowed's check and
-// the write was scanned before the mandate stood, so this side ends the
-// mandate itself and answers 409 (#1134). With the halt side's scan after its
-// write and this look after ours, one of them sees the other.
-func (h *handler) mandateStillOpen(ctx context.Context, home string, p agentsPlan) *deny {
-	if p.mandate == nil {
-		return nil
-	}
-	ctx = context.WithoutCancel(ctx)
-	target, _, found, err := h.store.Channel(ctx, p.mandate.Home)
-	if err == nil && found && target.Halt == nil && target.Retired == nil {
-		return nil
-	}
-	h.dropMandate(ctx, home, p.mandate.Home)
-	if err != nil {
-		return &deny{http.StatusServiceUnavailable, "mandate: the named home could not be read, the mandate is not kept"}
-	}
-	return &deny{http.StatusConflict, "mandate: that home is halted or retired"}
-}
-
 // mandateAllowed refuses a mandate set while the home is halted (a lift
 // brings no mandate back, ADR-023 point 6) and one naming a home the setter
 // cannot see or that is halted or retired: the bridge's open record would

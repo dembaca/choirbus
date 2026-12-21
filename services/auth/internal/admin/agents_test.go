@@ -241,6 +241,11 @@ func TestAgentsTheMandateEndsOnUnbindAndOnANewOwner(t *testing.T) {
 	}
 }
 
+// onlyTheMode says the settings hold the ask mode and no mandate.
+func onlyTheMode(a *directory.Agents) bool {
+	return a != nil && a.Mandate == nil && a.AskMode == "coordinator"
+}
+
 // ADR-023 point 6, #1134: the halt or the retirement of the home a mandate
 // names ends that mandate too, in the entry of the home it binds, and a lift
 // brings none back; the settings beside it stay.
@@ -254,8 +259,8 @@ func TestAgentsTheMandateEndsWhenTheHomeItNamesIsHaltedOrRetired(t *testing.T) {
 	}
 	gone := func(when string) {
 		t.Helper()
-		if a := e.home(t, "mine").Agents; a == nil || a.Mandate != nil || a.AskMode != "coordinator" {
-			t.Fatalf("%s: %+v", when, a)
+		if !onlyTheMode(e.home(t, "mine").Agents) {
+			t.Fatalf("%s: %+v", when, e.home(t, "mine").Agents)
 		}
 	}
 	set("ops")
@@ -270,7 +275,7 @@ func TestAgentsTheMandateEndsWhenTheHomeItNamesIsHaltedOrRetired(t *testing.T) {
 	e.send(t, "POST", "/v1/admin/homes/ops3/halt", e.admin, `{}`, 200)
 	gone("the named home halted by an administrator")
 	set("ops")
-	if a := e.home(t, "mine").Agents; a == nil || a.Mandate == nil || a.Mandate.Home != "ops" {
+	if a := e.home(t, "mine").Agents; !names(directory.Channel{Agents: a}, "ops") {
 		t.Fatalf("a mandate naming a home that is not closed stays: %+v", a)
 	}
 }

@@ -65,6 +65,24 @@ func (h *handler) writeHomeSweeping(w http.ResponseWriter, r *http.Request, id t
 	h.writeHomeThen(w, r, id, name, event, change, step, sweep, nil)
 }
 
+// afterPut is what follows a home's write: the sweep of its consumers and the
+// mandates naming it, then the caller's check; true when the check's deny has
+// answered.
+func (h *handler) afterPut(w http.ResponseWriter, r *http.Request, id token.Identity, name string, sweep bool, after func(context.Context) *deny) bool {
+	if sweep {
+		h.sweepHome(r, name)
+		h.dropMandatesNaming(context.WithoutCancel(r.Context()), name)
+	}
+	if after == nil {
+		return false
+	}
+	d := after(r.Context())
+	if d != nil {
+		h.denied(w, r, id, d)
+	}
+	return d != nil
+}
+
 // writeHomeThen is writeHomeSweeping with a check after the write went
 // through: a deny from it answers instead of the home (the write stays; the
 // check has undone what it must). The agents route uses it to look at the
@@ -96,15 +114,8 @@ func (h *handler) writeHomeThen(w http.ResponseWriter, r *http.Request, id token
 			return
 		}
 		h.logWrite(id, event, name, change)
-		if sweep {
-			h.sweepHome(r, name)
-			h.dropMandatesNaming(context.WithoutCancel(ctx), name)
-		}
-		if after != nil {
-			if d := after(ctx); d != nil {
-				h.denied(w, r, id, d)
-				return
-			}
+		if h.afterPut(w, r, id, name, sweep, after) {
+			return
 		}
 		w.Header().Set("ETag", etag(n))
 		code := http.StatusOK
@@ -115,52 +126,6 @@ func (h *handler) writeHomeThen(w http.ResponseWriter, r *http.Request, id token
 		return
 	}
 	fail(w, http.StatusConflict, "changed meanwhile; read again")
-}
-
-// dropMandatesNaming ends every mandate that names the home just halted or
-// retired (ADR-023 point 6, #1134): a mandate lives in the entry of the home it
-// binds and names another home whose 👑 holds it, so the halt of the named home
-// does not reach it, and its lift would bring the mandate back. Each entry is
-// written on its own with its revision; one that changed meanwhile is read
-// again, a failure is logged (the scan is not part of the request's answer).
-// A mandate set at the same moment is caught by the setter's own look at the
-// named home after its write (homeAgents), so one side sees the other.
-func (h *handler) dropMandatesNaming(ctx context.Context, name string) {
-	chs, err := h.store.ListChannels(ctx)
-	if err != nil {
-		h.cfg.Log.Warn("mandates naming a closed home not ended", "channel", name, "reason", err.Error())
-		return
-	}
-	for _, c := range chs {
-		if c.Agents == nil || c.Agents.Mandate == nil || c.Agents.Mandate.Home != name {
-			continue
-		}
-		h.dropMandate(ctx, c.Name, name)
-	}
-}
-
-// dropMandate ends the mandate of the home `of` when it still names `named`.
-func (h *handler) dropMandate(ctx context.Context, of, named string) {
-	for range writeRetries {
-		c, rev, found, err := h.store.Channel(ctx, of)
-		if err != nil || !found || c.Agents == nil || c.Agents.Mandate == nil || c.Agents.Mandate.Home != named {
-			if err != nil {
-				h.cfg.Log.Warn("mandate naming a closed home not ended", "channel", of, "named", named, "reason", err.Error())
-			}
-			return
-		}
-		c.Agents = c.Agents.WithoutMandate()
-		_, err = h.store.PutChannel(ctx, c, rev)
-		if errors.Is(err, directory.ErrConflict) {
-			continue
-		}
-		if err != nil {
-			h.cfg.Log.Warn("mandate naming a closed home not ended", "channel", of, "named", named, "reason", err.Error())
-			return
-		}
-		h.cfg.Log.Info("mandate ended: the home it names is closed", "channel", of, "named", named)
-		return
-	}
 }
 
 // sweepHome removes the home's consumers in the background: the record is
