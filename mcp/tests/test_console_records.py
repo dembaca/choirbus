@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from choirbus import asks, natsbus, overhead, server, stats
+from choirbus import asks, askstate, natsbus, overhead, server, stats
 from choirbus.natsbus import (
     ASK_BODY_MAX, ASK_MAX, ASK_RECORD_MAX, ASK_RENEW_SEC, ASK_TITLE_MAX, ASK_VALID_SEC, Attestation, MessageError,
     OpenAsk, decode_ask_record, encode_ask_record,
@@ -162,7 +162,8 @@ def _bus_with_capture() -> tuple[Any, list[tuple[str, bytes]]]:
     sent: list[tuple[str, bytes]] = []
 
     async def publish(subject: str, body: bytes) -> None:
-        sent.append((subject, body))
+        if ".askstate." not in subject:  # the state record beside it (#1295): test_ask_records_for_others
+            sent.append((subject, body))
     bus._publish = publish  # type: ignore[method-assign]
     bus._server_now, bus._server_now_mono = 1764061800.0, natsbus.time.monotonic()
     bus._attest[bus.name] = deque([(1, 1.0, Attestation(
@@ -329,9 +330,11 @@ def test_at_its_bye_the_bus_publishes_an_empty_list_once() -> None:
     bus.ask_source = lambda: [OpenAsk(_id(1), "approval", "dembaca", "t", 1)]
     asyncio.run(bus.stop())
     subjects = [s for s, _ in nc.sent]
-    assert subjects[0] == f"presence.ask.home.{bus.name}" and subjects[1].endswith(bus.name)
+    # the ask record, its state record (#1295), then the presence's bye
+    assert subjects[0] == f"presence.ask.home.{bus.name}" and subjects[1] == f"presence.askstate.home.{bus.name}"
+    assert subjects[2].endswith(bus.name) and json.loads(nc.sent[2][1])["status"] == "bye"
     assert decode_ask_record(nc.sent[0][1]).asks == ()
-    assert json.loads(nc.sent[1][1])["status"] == "bye"
+    assert askstate.decode(nc.sent[1][1], "home")[0] == []
     # without a source (an older wiring) no record at all
     bus2, _ = _unit_bus()
     nc2 = _Nc()
@@ -355,8 +358,10 @@ def test_the_largest_record_goes_out_without_headers_within_the_streams_limit() 
     assert subject == f"presence.ask.home.{bus.name}" and len(body) <= ASK_BODY_MAX
     line = stats.nats_body(LINE | {"tools": {n: [10**12, 10**12] for n in stats.TOOL_NAMES}})
     assert line is not None and len(line) <= stats.NATS_BODY_MAX
+    assert nc.sent[1][0] == f"presence.askstate.home.{bus.name}"  # #1295: ids and flags, within its bound
+    assert len(nc.sent[1][1]) <= askstate.STATE_RECORD_MAX
     asyncio.run(bus.publish_stats(line))
-    assert nc.sent[1] == (f"stats.{bus.name}", line)
+    assert nc.sent[2] == (f"stats.{bus.name}", line)
 
 
 def test_the_stats_prefix_is_checked_like_the_others() -> None:

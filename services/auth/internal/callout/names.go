@@ -28,7 +28,7 @@ var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 // refused (checkName). A hash never is one; a configured prefix could make one.
 // The MCP server's natsbus.RESERVED_NAMES is the same list.
 var reservedNames = []string{
-	"account", "accounts", "anchor", "ask", "askhint", "attest", "bot", "bridge", "bus", "ch",
+	"account", "accounts", "anchor", "ask", "askhint", "askstate", "attest", "bot", "bridge", "bus", "ch",
 	"console-metrics", "copied", "crown", "deliver", "directory", "dm", "hu",
 	"identity", "import", "mattermost", "member", "metrics", "moved", "notice", "person",
 	"planb", "presence", "req", "stats", "v1", "x",

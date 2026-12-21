@@ -620,3 +620,24 @@ async def test_a_plain_no_in_the_chat_still_closes_a_held_ask(bus, monkeypatch, 
     bus.reacts[first["ask"]] = [{"user_id": HUMAN, "emoji_name": "-1"}]
     await remind.tick(bus, BOT)
     assert (len(bus.posted) == 2) == refuses
+
+
+@pytest.mark.asyncio
+async def test_another_agents_held_ask_stays_in_tasks(bus):
+    """#1295, RT-6.52 step 8: another agent's ask its fresh ask record states open
+    (ChatPort.held_by_askers) stays in `tasks` and `asks_by_human` though a 👍 shows in the chat."""
+    pid = "o" * 26
+    bus.posts.append({"id": pid, "message": "\U0001F64B @dembaca — **Merge #61?**", "user_id": COORD,
+                      "channel_id": WORK, "root_id": "", "create_at": int(time.time() * 1000) - 1000,
+                      "props": {"a2a": {"v": 1, "kind": "ask"}},
+                      "metadata": {"reactions": [{"user_id": HUMAN, "emoji_name": "+1", "post_id": pid}]}})
+
+    async def listed():
+        out = json.loads(await server.coordinator("tasks"))
+        rows = await server._overview(bus, "tasks")
+        return (pid in [a["ask"] for a in out["asks"]],
+                pid in [a["ask"] for a in rows["asks_by_human"].get("dembaca", [])])
+
+    assert await listed() == (False, False)  # the chat alone: answered
+    bus.held_records = {pid: True}
+    assert await listed() == (True, True)

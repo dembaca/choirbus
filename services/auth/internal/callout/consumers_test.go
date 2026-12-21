@@ -287,7 +287,7 @@ func TestALoginMakesTheConsumers(t *testing.T) {
 		{"BUS", "_hu_home", "hu.home", []string{"bus.hu.home.*", "bus.ans.home.*", "bus.remark.home.*"}},
 		{"BUS", "_hu_secret", "hu.secret", []string{"bus.hu.secret.*", "bus.ans.secret.*", "bus.remark.secret.*"}},
 		{"KEYS", "_keys", "keys", []string{"presence_keys.*.v1"}},
-		{"PRESENCE", "_presence", "presence", []string{"presence.*.*", "presence.attest.*.v1", "presence.anchor.*.v1", "presence.bot.*.v1", "presence.notice.bob.copied.v1", "presence.notice.bob.moved.v1", "presence.crown.home.*", "presence.member.home.*", "presence.bridge.home.v1", "presence.crown.secret.*", "presence.member.secret.*", "presence.bridge.secret.v1", "presence.directory." + bob.name + ".v1", "presence.homestate." + bob.name + ".v1"}},
+		{"PRESENCE", "_presence", "presence", []string{"presence.*.*", "presence.attest.*.v1", "presence.anchor.*.v1", "presence.bot.*.v1", "presence.notice.bob.copied.v1", "presence.notice.bob.moved.v1", "presence.crown.home.*", "presence.member.home.*", "presence.bridge.home.v1", "presence.askstate.home.*", "presence.crown.secret.*", "presence.member.secret.*", "presence.bridge.secret.v1", "presence.askstate.secret.*", "presence.directory." + bob.name + ".v1", "presence.homestate." + bob.name + ".v1"}},
 	} {
 		ci := c.info(w.stream, bob.name+w.name)
 		if ci == nil {
