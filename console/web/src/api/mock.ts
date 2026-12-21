@@ -136,7 +136,7 @@ const asks = (): AskWire[] => [
   },
   {
     id: "p4n8c2vxk7mq1zr6d3wy5ehb9t", by: "agent-mac-payments-dev-3b92c9", home: "payments-dev",
-    kind: "approval", human: "somebody-else",
+    kind: "approval", human: "mira",
     need: "Does the pilot console show the guest channels read-only, or only the homes?",
     at: now() - 31 * 60 * minute, end: "expired", forMe: false, mayAnswer: true, agentGone: true,
     threadId: "p4n8c2vxk7mq1zr6d3wy5ehb9t", answers: [], chosen: null,

@@ -167,6 +167,15 @@ One replica of each central service is a rule of the code, not a sizing choice (
 
 **Worth changing:** only NATS, since it is the one service whose loss stops everything and whose data a clustered server would not hold today: a value for the streams' and buckets' replica count (and the chart's cluster routes). The login service's locks, the bridge's election and the console's sessions each need more than they would give for a restart (its length not measured).
 
+**The console's memory (#311):** each login's reader holds its own copy of the STATS lines it
+reads, at most `MAX_LINES` (100,000, `console/server/src/console_server/stats_view.py`), not
+shared between logins, so the console's memory grows with the logins at once. The chart sets no
+limit (`console.resources: {}`); an operator who sets one sizes it for the logins expected at
+once. Per login at the cap the owner's follow-up of #291 states up to about 170 MB
+([issue comment](https://github.com/dembaca/choirbus/issues/311#issuecomment-7237552484));
+that figure is not measured in this repository, and neither is the console's base memory
+without logins, so no limit or login count is given here (not measured).
+
 ### Software-to-Infrastructure Mapping
 
 | Building Block (Section 5) | Deployed On | Instances | Notes |
