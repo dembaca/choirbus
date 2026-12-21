@@ -201,8 +201,13 @@ def _follow(tasks: dict[str, dict[str, Any]], order: Sequence[Post], alias: Mapp
     assignee's ACK that nothing is open) reopens nothing, only a CANCEL still drops it (#1104)."""
     for p in order:
         t = tasks.get(alias.get(p.root_id, p.root_id))
-        if t is not None and (t["status"] != "done" or p.kind in _CLOSERS):
+        if t is not None and _moves(t, p):
             _apply(t, p, who(p), coordinators)
+
+
+def _moves(t: Mapping[str, Any], p: Post) -> bool:
+    """Whether reply `p` may move task `t`: an open one by any word, a done one only by a close."""
+    return t["status"] != "done" or p.kind in _CLOSERS
 
 
 def _nats_id(p: Post) -> str:
