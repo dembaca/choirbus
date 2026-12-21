@@ -620,6 +620,38 @@ func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
 	// the old consumer is still there, so the new one cannot be made for a while: unread stays
 	waitRead(false, 2*time.Second, "after a claim was lost")
 	waitRead(true, 10*time.Second, "after the new consumer's replay")
+	// a half-open connection: the consumer is gone and nothing arrives, no disconnect is raised
+	// the new consumer is made at once, so the unread stretch is short: sample it closely
+	sawUnread := make(chan struct{})
+	stopSampling := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stopSampling:
+				return
+			default:
+			}
+			if !claims.Read() {
+				close(sawUnread)
+				return
+			}
+			time.Sleep(20 * time.Microsecond)
+		}
+	}()
+	defer close(stopSampling)
+	legacy2, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy2.DeleteConsumer("PRESENCE", ClaimsConsumer); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sawUnread:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the claims never counted as unread after the consumer went silent")
+	}
+	waitRead(true, 10*time.Second, "after the replay of the consumer made after the silence")
 	cancel()
 	<-done
 }
