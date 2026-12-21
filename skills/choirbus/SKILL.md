@@ -67,6 +67,8 @@ These rules apply once this skill is loaded. Agents coordinate in the
 2. Announce yourself with `announce(project, task, model, capabilities,
    branch, role)`; `task="pending"` if you don't know it yet. Always name
    `capabilities` (`review, python, go`); an `ACK` to a `TASK` sets your task (RT-6.14).
+   Not announced 2 min after the bus came up: your server posts a `pending` HELLO
+   for you, and your `announce` replies in it (RT-6.14 step 12).
 3. If your task overlaps with someone else's, ask in their thread **before** you
    start.
 

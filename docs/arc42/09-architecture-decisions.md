@@ -6690,7 +6690,7 @@ besides what is needed to use the bridge".
    Homes page still shows a home's mirror, from the home record. Not met today: the console still serves
    `CB_MM_CHAT_URL` and `CB_MM_TEAM`, which hosts since 0.118.0 ignore (the settings' fingerprint covers
    the first), and `CB_MM_BRIDGE_BOT`, which hosts still read to drop the bridge's copies (RT-6.36
-   step 4); the lobby's and the homes' old labels are no longer served since 0.122.0.
+   step 4); the lobby's and the homes' old labels are no longer served since 0.122.0, and no host reads them since 0.131.0 (#1127).
 6. **What goes with it in the lab** (the operator's, after the release): the homes `nats-pilot`,
    `agents-stats` and `agent-playground` are retired and leave the persons' lists (from 0.124.0 the
    members' at once, the owner's when `CB_AUTH_HOMES_RETIRED_TERM` ends; the administrator's views keep
