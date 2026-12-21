@@ -245,6 +245,11 @@ class NatsBusError(Exception):
     """A bus operation failed. The text never holds a token or a seed."""
 
 
+class PublishRefused(NatsBusError):
+    """The server refused a publish: the credential holds no right on the subject (a login
+    service of an older release, RT-6.37). Not a timeout and not a lost connection."""
+
+
 class RedirectRefused(NatsBusError):
     """The WebSocket server answered the upgrade with a redirect: refused, because the
     CONNECT carries the access token (Fable's review of #51). Its text is ours and fixed,
@@ -3137,7 +3142,7 @@ class NatsBus:
             raise NatsBusError(f"publish failed: {type(exc).__name__}") from None
         if subject in self._denied:
             self._denied = [d for d in self._denied if d != subject]
-            raise NatsBusError("publish refused by the server: no permission for it")
+            raise PublishRefused("publish refused by the server: no permission for it")
 
     def _give_up(self, nc: NatsClient) -> None:
         """A flush that cannot be matched any more (timed out or cancelled): the connection is
@@ -3477,17 +3482,20 @@ class NatsBus:
         each ask's id, kind, whether it was answered, whether its card is cut and whether a plain
         👎 refuses it, from its whole answers; no title, no card. Never fails the ask record: a
         refused publish (a login service before 0.131.0 grants no such subject) is logged once
-        and tried again after CARD_RETRY_SEC, as a refused card."""
+        and tried again after CARD_RETRY_SEC; any other failure (a timeout, a lost connection) is
+        logged and tried again at the next publish, as the ask record."""
         if time.monotonic() < self._states_refused_until:
             return
         states = [askstate.AskState(a.mm, a.kind, a.answered, not a.full, askstate.plain_no(a.answers))
                   for a in asks if ask_id_ok(a.mm, self._channel(self._s.home))]
         try:
             await self._publish(self._state_subject, askstate.encode(states, self._iat()))
-        except NatsBusError as exc:
+        except PublishRefused as exc:
             if self._states_refused_until == 0.0:
                 log.info("nats bus: the ask state record was not published: %s", exc)
             self._states_refused_until = time.monotonic() + CARD_RETRY_SEC
+        except NatsBusError as exc:
+            log.info("nats bus: the ask state record was not published: %s", exc)
 
     @property
     def _hint_subject(self) -> str:

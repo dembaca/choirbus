@@ -189,7 +189,7 @@ async def test_a_refused_state_record_never_fails_the_ask_record(monkeypatch: py
     async def publish(subject: str, body: bytes) -> None:
         sent.append(subject.split(".")[1])
         if subject.split(".")[1] == "askstate":
-            raise natsbus.NatsBusError("publish refused by the server: no permission for it")
+            raise natsbus.PublishRefused("publish refused by the server: no permission for it")
 
     clock = [1000.0]
     monkeypatch.setattr(natsbus.time, "monotonic", lambda: clock[0])
@@ -213,3 +213,25 @@ def test_the_largest_state_record_fits_the_stream() -> None:
     body = askstate.encode(states, int(T0))
     assert len(body) <= askstate.STATE_RECORD_MAX
     assert len(askstate.decode(body, home)[0]) == askstate.STATE_MAX
+
+
+@pytest.mark.asyncio
+async def test_a_failed_state_publish_that_is_no_refusal_is_tried_at_the_next_publish() -> None:
+    """A timeout or lost connection is no reason to wait ten minutes: the next publish tries again."""
+    from choirbus import natsbus
+    bus, _ = _unit_bus()
+    sent: list[str] = []
+    fail = [True]
+
+    async def publish(subject: str, body: bytes) -> None:
+        sent.append(subject.split(".")[1])
+        if subject.split(".")[1] == "askstate" and fail[0]:
+            raise natsbus.NatsBusError("the connection stopped answering; the post may have arrived")
+
+    bus._publish = publish  # type: ignore[method-assign]
+    bus.ask_source = lambda: [OpenAsk(mm=ASK_A, kind="approval", human="dembaca", title="Merge?", asked=1)]
+    assert await bus.publish_asks()
+    fail[0] = False
+    bus.ask_source = lambda: []
+    assert await bus.publish_asks()
+    assert sent == ["ask", "askstate", "ask", "askstate"]
