@@ -899,7 +899,7 @@ class NatsPort:
         # set like card_source, read at every check of the bus. None: no record.
         self.ask_source: Callable[[], list[natsbus.OpenAsk]] | None = None
         # The unsigned answers this host dropped, for the hint record on
-        # `<presence>.askhint.<home>.<name>` (#1265, RT-6.11 step 9); None: no record.
+        # `<presence>.askhint.<home>.<name>` (#1265, RT-6.11 step 11); None: no record.
         self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
         # Plan B piece 6: the server's mention check (text -> text), run with the Mattermost
         # adapter on a post that goes to Mattermost while asks go over NATS (_for_mattermost).

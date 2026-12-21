@@ -1,4 +1,4 @@
-// Package askhint carries the ask hint record (#1265, RT-6.11 step 9) to Mattermost: a host that
+// Package askhint carries the ask hint record (#1265, RT-6.11 step 11) to Mattermost: a host that
 // pins keys drops a trusted human's unsigned 👍/👎 on an ask (RT-6.52) and says so on
 // presence.askhint.<home>.<agent>; the bridge answers once, in the ask's thread, with the link to
 // that ask on the console's Asks page. A note for people: nothing here approves an ask, answers it

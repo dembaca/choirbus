@@ -477,10 +477,7 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who
   const list = answersOf(ask)
   return (
     <div className="asks__unfolded">
-      {ask.unsignedReaction && ask.end === "open" &&
-        <p className="asks__unsigned" role="note">
-          {unsignedMark(ask.unsignedReaction.emoji)} in Mattermost, unsigned: sign here. {UNSIGNED_NOTE}
-        </p>}
+      <UnsignedNote ask={ask} />
       <div className="asks__unfolded-main">
         {CARD_PARTS.map(([caption, key]) => {
           const text = ask[key]?.trim()
@@ -569,6 +566,16 @@ export function approvalHeading(expired: boolean): string {
 function UnsignedChip({ ask }: { ask: Ask }) {
   if (!ask.unsignedReaction || ask.end !== "open") return null
   return <span className="chip chip--unsigned" title={UNSIGNED_NOTE}>{unsignedMark(ask.unsignedReaction.emoji)} unsigned</span>
+}
+
+/** The note on the unfolded card of an open ask whose host dropped an unsigned answer (#1265). */
+function UnsignedNote({ ask }: { ask: Ask }) {
+  if (!ask.unsignedReaction || ask.end !== "open") return null
+  return (
+    <p className="asks__unsigned" role="note">
+      {unsignedMark(ask.unsignedReaction.emoji)} in Mattermost, unsigned: sign here. {UNSIGNED_NOTE}
+    </p>
+  )
 }
 
 /** What an unsigned answer in Mattermost is on a host that pins keys (RT-6.52): a note, no answer. */

@@ -18,7 +18,7 @@ import (
 //	crown claim       <presence>.crown.<channel>.<sender>
 //	membership        <presence>.member.<channel>.<sender>   (an agent's channel, apart from the crown)
 //	ask record        <presence>.ask.<home>.<sender>         (its open asks, one record, only in its home; RT-6.43)
-//	ask hint          <presence>.askhint.<home>.<sender>     (its unsigned 👍/👎 on its asks, one record, only in its home; #1265, RT-6.11 step 9)
+//	ask hint          <presence>.askhint.<home>.<sender>     (its unsigned 👍/👎 on its asks, one record, only in its home; #1265, RT-6.11 step 11)
 //	bot record        <presence>.bot.<agent>.v1              (the bridge's alone, RT-6.44 step 3: no agent may publish it)
 //	stats line        <stats>.<sender>                       (a part of its STATS line, stream STATS; RT-6.43)
 //	goal record       <goals>.<home>.v1                       (its home's, stream GOALS, read only; RT-6.46)

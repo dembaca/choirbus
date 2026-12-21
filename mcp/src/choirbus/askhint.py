@@ -1,4 +1,4 @@
-"""The ask hint record (#1265, RT-6.11 step 9): which asks got an unsigned 👍/👎 that this host
+"""The ask hint record (#1265, RT-6.11 step 11): which asks got an unsigned 👍/👎 that this host
 dropped because it pins keys (RT-6.52), as one record on `<presence>.askhint.<home>.<name>`.
 
 A hint is a note for people and never an approval: nothing reads it to decide whether an ask is
@@ -17,13 +17,14 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 HINT_MAX = 20  # hints in one record; the newest per ask, the oldest give way
 HINT_KEEP_SEC = 86400  # a hint older than the ask's 24 h (RT-6.11) is dropped
 HINT_VALID_SEC = 1800  # `exp` - `iat`, as the ask record's
 HINT_RECORD_MAX = 4096
 EMOJI_RE = re.compile(r"^[a-z0-9_+-]{1,64}$")
+EMOJI_OR_NONE_RE = re.compile(r"^(?:[a-z0-9_+-]{1,64})?$")  # "" for a reply
 ASK_RE = re.compile(r"^(?:[a-z0-9]{26}|n1:[a-z0-9_-]{1,64}:[0-9]{1,18})$")
 _KEYS = {"v", "hints", "iat", "exp"}
 _HINT_KEYS = {"ask", "emoji", "at"}
@@ -46,42 +47,49 @@ def encode(hints: list[AskHint], iat: int) -> bytes:
     return json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
 
 
+def _check(ok: bool, what: str) -> None:
+    if not ok:
+        raise HintError(what)
+
+
+def _text(v: object, rx: re.Pattern[str]) -> bool:
+    return isinstance(v, str) and rx.fullmatch(v) is not None
+
+
 def _int(v: object, what: str) -> int:
-    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
-        raise HintError(f"hint {what}")
-    return v
+    _check(type(v) is int and v >= 0, f"hint {what}")  # type(): a bool is no number here
+    return cast(int, v)
 
 
 def _one(h: Any, seen: set[str]) -> AskHint:
     """One hint of the list: exactly its three keys, an ask id not named before, an emoji or none."""
-    if not isinstance(h, dict) or set(h) != _HINT_KEYS:
-        raise HintError("hint keys")
-    ask, emoji = h["ask"], h["emoji"]
-    if not isinstance(ask, str) or not ASK_RE.fullmatch(ask) or ask in seen:
-        raise HintError("hint ask")
-    if not isinstance(emoji, str) or (emoji and not EMOJI_RE.fullmatch(emoji)):
-        raise HintError("hint emoji")
-    return AskHint(ask, emoji, _int(h["at"], "at"))
+    _check(isinstance(h, dict) and set(h) == _HINT_KEYS, "hint keys")
+    _check(_text(h["ask"], ASK_RE) and h["ask"] not in seen, "hint ask")
+    _check(_text(h["emoji"], EMOJI_OR_NONE_RE), "hint emoji")
+    return AskHint(h["ask"], h["emoji"], _int(h["at"], "at"))
+
+
+def _parse(data: bytes) -> dict[str, Any]:
+    """The record's outer shape: small, json, exactly its four keys, version 1."""
+    _check(len(data) <= HINT_RECORD_MAX, "hint record too big")
+    try:
+        obj: Any = json.loads(data)
+    except ValueError as exc:
+        raise HintError("hint record is no json") from exc
+    _check(isinstance(obj, dict) and set(obj) == _KEYS, "hint record keys")
+    _check(type(obj["v"]) is int and obj["v"] == 1, "hint record version")
+    return obj  # type: ignore[no-any-return]
 
 
 def decode(data: bytes) -> tuple[list[AskHint], int, int]:
     """Strict, as the other records: unknown, missing or repeated keys, a malformed ask id or
     emoji, more than HINT_MAX hints or a validity over HINT_VALID_SEC raise HintError.
     Returns (hints, iat, exp)."""
-    if len(data) > HINT_RECORD_MAX:
-        raise HintError("hint record too big")
-    try:
-        obj: Any = json.loads(data)
-    except ValueError as exc:
-        raise HintError("hint record is no json") from exc
-    if not isinstance(obj, dict) or set(obj) != _KEYS or obj["v"] != 1 or isinstance(obj["v"], bool):
-        raise HintError("hint record keys")
+    obj = _parse(data)
     raw = obj["hints"]
-    if not isinstance(raw, list) or len(raw) > HINT_MAX:
-        raise HintError("hint list")
+    _check(isinstance(raw, list) and len(raw) <= HINT_MAX, "hint list")
     iat, exp = _int(obj["iat"], "iat"), _int(obj["exp"], "exp")
-    if not iat < exp <= iat + HINT_VALID_SEC:
-        raise HintError("hint validity")
+    _check(iat < exp <= iat + HINT_VALID_SEC, "hint validity")
     out: list[AskHint] = []
     for h in raw:
         out.append(_one(h, {x.ask for x in out}))
@@ -100,7 +108,7 @@ class HintBook:
 
     def add(self, ask: str, emoji: str, at: float | None = None) -> None:
         """Note an unsigned answer to `ask`; an ask id off the form is not noted."""
-        if not ASK_RE.fullmatch(ask) or (emoji and not EMOJI_RE.fullmatch(emoji)):
+        if not all((_text(ask, ASK_RE), _text(emoji, EMOJI_OR_NONE_RE))):
             return
         hint = AskHint(ask, emoji, int(self._clock() if at is None else at))
         with self._lock:

@@ -651,7 +651,7 @@ describe("the Asks page's filter (open / answered / all)", () => {
   })
 })
 
-describe("An unsigned answer in the chat (#1265, RT-6.11 step 9)", () => {
+describe("An unsigned answer in the chat (#1265, RT-6.11 step 11)", () => {
   const hinted: Ask = { ...base, unsignedReaction: { emoji: "+1", at: Date.now() - 30_000 } }
 
   it("says on the row and on the unfolded card that the 👍 counts only signed, and still offers the signed answer", () => {

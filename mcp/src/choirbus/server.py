@@ -491,7 +491,7 @@ def wire_nats(port: Any) -> None:
     port.unmention = _unmention_text  # plan B piece 6: a post that goes on to Mattermost (RT-6.11)
     port.on_permission = _permission_answer  # plan B piece 10: the verdict over NATS (RT-6.13)
     asks.on_change = port.asks_changed
-    port.hint_source = askhint.BOOK.items  # #1265, RT-6.11 step 9
+    port.hint_source = askhint.BOOK.items  # #1265, RT-6.11 step 11
     askhint.BOOK.on_change = port.asks_changed
     stats.nats_publish = port.publish_stats
 

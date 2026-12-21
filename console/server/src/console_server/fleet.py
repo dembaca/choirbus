@@ -602,7 +602,7 @@ class Fleet:
         return False
 
     def _on_hint(self, agent: str, data: bytes, ack: Any) -> bool:
-        """A hint record (#1265, RT-6.11 step 9): which asks of `agent` got an unsigned 👍/👎 its
+        """A hint record (#1265, RT-6.11 step 11): which asks of `agent` got an unsigned 👍/👎 its
         host dropped. A note for people: it changes no ask and approves nothing. Dropped whole
         when it is off the form, counted like any record outside the rules."""
         try:

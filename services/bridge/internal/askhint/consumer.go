@@ -56,31 +56,31 @@ func (r *Reader) beats() (time.Duration, time.Duration) {
 
 // Run makes consumers and reads them until ctx ends.
 func (r *Reader) Run(ctx context.Context, nc *nats.Conn) error {
-	backoff, logged := time.Second, time.Time{}
 	for ctx.Err() == nil {
-		err := r.consume(ctx, nc)
-		if err == nil || ctx.Err() != nil {
-			backoff = time.Second
-			continue
-		}
-		wait := backoff
-		backoff = min(2*backoff, time.Minute)
-		if errors.Is(err, errStale) {
-			hb, in := r.beats()
-			wait = in + hb
-		} else if logged.IsZero() || time.Since(logged) >= time.Minute {
-			logged = time.Now()
-			r.Log.Error("askhint: the hint records cannot be read, so no link to the signing page is posted; trying again "+
-				"(logged at most once a minute)", "wait", wait.String(), "error", err)
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(wait):
+		if err := r.consume(ctx, nc); err != nil && ctx.Err() == nil {
+			r.pause(ctx, err)
 		}
 	}
 	return nil
 }
 
+// pause waits after a failed consumer: the threshold of one of an earlier start, else a second.
+func (r *Reader) pause(ctx context.Context, err error) {
+	wait := time.Second
+	if errors.Is(err, errStale) {
+		hb, in := r.beats()
+		wait = in + hb
+		r.Log.Warn("askhint: the consumer of an earlier start is still there; waiting for it to go", "wait", wait.String())
+	} else {
+		r.Log.Error("askhint: the hint records cannot be read, so no link to the signing page is posted; trying again", "error", err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(wait):
+	}
+}
+
+// consume makes one consumer and reads it until it goes silent or ctx ends.
 func (r *Reader) consume(ctx context.Context, nc *nats.Conn) error {
 	nonce := make([]byte, 8)
 	if _, err := rand.Read(nonce); err != nil {
@@ -99,16 +99,22 @@ func (r *Reader) consume(ctx context.Context, nc *nats.Conn) error {
 	if err := r.create(ctx, nc, deliver); err != nil {
 		return err
 	}
+	r.read(ctx, ch)
+	return nil
+}
+
+// read hands the records on until ctx ends or the consumer is silent for three heartbeats.
+func (r *Reader) read(ctx context.Context, ch <-chan *nats.Msg) {
 	hb, _ := r.beats()
 	silence := time.NewTimer(3 * hb)
 	defer silence.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		case <-silence.C:
 			r.Log.Warn("askhint: the consumer went silent; making a new one")
-			return nil
+			return
 		case m := <-ch:
 			silence.Reset(3 * hb)
 			r.one(ctx, m)
@@ -153,6 +159,12 @@ func (r *Reader) create(ctx context.Context, nc *nats.Conn, deliver string) erro
 	if err != nil {
 		return fmt.Errorf("askhint: create %s: %w", Consumer, err)
 	}
+	return judge(m.Data, deliver)
+}
+
+// judge reads the server's answer to the create: a consumer of an earlier start (the name in
+// use, or one that delivered before) is stale, any other error is the server's.
+func judge(data []byte, deliver string) error {
 	var resp struct {
 		Config *struct {
 			DeliverSubject string `json:"deliver_subject"`
@@ -166,7 +178,7 @@ func (r *Reader) create(ctx context.Context, nc *nats.Conn, deliver string) erro
 			Desc    string `json:"description"`
 		} `json:"error"`
 	}
-	if err := json.Unmarshal(m.Data, &resp); err != nil {
+	if err := json.Unmarshal(data, &resp); err != nil {
 		return fmt.Errorf("askhint: create %s: %w", Consumer, err)
 	}
 	switch {

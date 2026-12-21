@@ -1,4 +1,4 @@
-"""RT-6.11 step 9 (#1265): the host notes an unsigned answer it dropped as a hint record on its own
+"""RT-6.11 step 11 (#1265): the host notes an unsigned answer it dropped as a hint record on its own
 subject. A note for people: the record names the ask, the emoji and the time, never decides whether
 an ask is answered, and the ask record, whose decoder is strict, is not touched."""
 from __future__ import annotations

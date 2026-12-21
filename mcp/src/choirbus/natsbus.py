@@ -3474,7 +3474,9 @@ class NatsBus:
         now = time.monotonic()
         sent = self._hint_sent
         due = sent is not None and bool(hints) and now - self._hint_sent_at >= ASK_RENEW_SEC
-        if (sent is None and not hints) or (hints == sent and not due):
+        silent = sent is None and not hints  # never sent one and has none: say nothing
+        unchanged = hints == sent and not due
+        if silent or unchanged:
             return False
         await self._publish(self._hint_subject, askhint.encode(list(hints), self._iat()))
         self._hint_sent, self._hint_sent_at = hints, now
