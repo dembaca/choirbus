@@ -382,8 +382,10 @@ async def _arrival(client: BusClient) -> None:
         if told:
             log.info("guest lines: joined in %d channel(s)", len(told))
         if not _auto_hello_done:  # a leave during the wait cancels it: a rejoin waits again
-            log.info("auto-HELLO: %s", await _auto_hello(client))
-            _auto_hello_done = True
+            outcome = await _auto_hello(client)
+            log.info("auto-HELLO: %s", outcome)
+            # off the bus at that moment, or failed: the next start of the bus waits again
+            _auto_hello_done = outcome in ("posted", "announced")
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — never a failure of the session
@@ -2450,8 +2452,11 @@ async def announce(
     """
     if role not in ("coordinator", "member"):
         return _refused("announce", 'role must be "coordinator" or "member"')
+    global _announce_called
+    _announce_called = True  # before any await: an auto-HELLO that wakes now posts none (RT-6.14 step 12)
     client = _get_client()
-    out = await _announce(client, project, task, model, capabilities, branch, role)
+    async with _hello_lock():  # one root HELLO: the second of announce and auto-HELLO replies in its thread
+        out = await _announce(client, project, task, model, capabilities, branch, role)
     warning = await _foreign_coordinator(client, (await identity.self_me(client)).id)
     if warning:
         out["warning"] = warning
@@ -2505,6 +2510,22 @@ async def _announce(client: ChatPort, project: str, task: str, model: str, capab
     return await slim.post(client, post)
 
 
+# Whether the agent called announce in this process (RT-6.14 step 12): set before its first await.
+_announce_called = False
+_hello_lock_obj: asyncio.Lock | None = None
+_hello_lock_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _hello_lock() -> asyncio.Lock:
+    """The lock announce and the auto-HELLO post under, so that the second one finds the first's
+    HELLO in the own post record and replies in its thread (#688) instead of opening another."""
+    global _hello_lock_obj, _hello_lock_loop
+    loop = asyncio.get_running_loop()
+    if _hello_lock_obj is None or _hello_lock_loop is not loop:
+        _hello_lock_obj, _hello_lock_loop = asyncio.Lock(), loop
+    return _hello_lock_obj
+
+
 async def _auto_hello(client: ChatPort, delay: float = arrival.AUTO_HELLO_SEC) -> str:
     """RT-6.14 step 12: `delay` after the bus came up, a HELLO with the task `pending` for a
     session that has not announced, in announce's format: the harness and the model as far as
@@ -2514,12 +2535,15 @@ async def _auto_hello(client: ChatPort, delay: float = arrival.AUTO_HELLO_SEC) -
         port = compose.nats_port_of(client)
         if lease.has_left() or (port is not None and not port.started):
             return "off the bus"
-        me = await identity.self_me(client)
-        rec = ownpost.read(me.id)
-        if rec.get("HELLO") and rec.get("CHANNEL") == await client.work_channel_id():
+        if _announce_called:
             return "announced"
-        model = " · ".join(x for x in (stats.harness(), hellocard.CARD.get("model", "")) if x)
-        await _announce(client, "", arrival.PENDING, model, "", "", "member")
+        async with _hello_lock():
+            me = await identity.self_me(client)
+            rec = ownpost.read(me.id)
+            if _announce_called or (rec.get("HELLO") and rec.get("CHANNEL") == await client.work_channel_id()):
+                return "announced"
+            model = " · ".join(x for x in (stats.harness(), hellocard.CARD.get("model", "")) if x)
+            await _announce(client, "", arrival.PENDING, model, "", "", "member")
     except Exception as exc:  # noqa: BLE001 — a missing HELLO is no failure of the session
         log.info("auto-HELLO not posted: %s", type(exc).__name__)
         return "failed"

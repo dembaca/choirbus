@@ -27,6 +27,8 @@ def _clean(monkeypatch: pytest.MonkeyPatch) -> Any:
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
     monkeypatch.setattr(server, "_hello", server.hellocard.CARD)
+    monkeypatch.setattr(server, "_announce_called", False)
+    monkeypatch.setattr(server, "_auto_hello_done", False)
     server.hellocard.CARD.clear()
     yield
     arrival.reset()
@@ -146,3 +148,62 @@ async def test_no_auto_hello_after_an_announce_or_off_the_bus(monkeypatch: pytes
     lease.set_left(True)
     assert await server._auto_hello(c, delay=0) == "off the bus"
     assert c.posted == []
+
+
+def _recording(c: FakeChat, record: dict[str, str], home: str) -> None:
+    """The own post's record as compose.Remembered keeps it: a root HELLO in the home."""
+    sent = c.post
+
+    async def post(message: str, **kw: Any) -> Any:
+        await asyncio.sleep(0.01)  # the post's round trip, where the other side may come in
+        got = await sent(message, **kw)
+        if kw.get("root_id") is None and "HELLO" in message.split("\n")[0]:
+            record.update(HELLO=f"root-{len(c.posted)}", CHANNEL=home)
+        return got
+
+    c.post = post  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("auto_first", [True, False])
+async def test_an_announce_and_the_auto_hello_at_once_make_one_root(
+        monkeypatch: pytest.MonkeyPatch, auto_first: bool) -> None:
+    """RT-6.14 step 12 with #688 (the review of #1241): whichever comes first, one root HELLO; an
+    announce that starts while the auto-HELLO posts replies in its thread, and an auto-HELLO that
+    wakes after an announce started posts none."""
+    c = _chat()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    record: dict[str, str] = {}
+    monkeypatch.setattr(server.ownpost, "read", lambda uid: record)
+    _recording(c, record, await c.work_channel_id())
+    def agent() -> Any:
+        return server.announce(project="bus", task="the task", model="Opus 5.5", capabilities="python")
+
+    if auto_first:  # the announce comes while the auto-HELLO's post is on its way
+        auto = asyncio.create_task(server._auto_hello(c, delay=0))
+        await asyncio.sleep(0.005)
+        assert server._hello_lock().locked()
+        await agent()
+        assert await auto == "posted"
+        assert c.posted[1]["root_id"] == "root-1"
+    else:  # the auto-HELLO wakes while the announce is on its way
+        outcomes = await asyncio.gather(agent(), server._auto_hello(c, delay=0))
+        assert outcomes[1] == "announced" and len(c.posted) == 1
+    assert len([p for p in c.posted if p["root_id"] is None]) == 1
+
+
+async def test_a_bus_gap_at_the_moment_leaves_the_auto_hello_to_the_next_start(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.14 step 12 (the review of #1241): off the bus when the wait runs out, the auto-HELLO
+    is not given up: the next start of the bus waits again."""
+    c = _chat()
+    outcomes = iter(["off the bus", "posted"])
+
+    async def auto(client: Any, delay: float = 0) -> str:
+        return next(outcomes)
+
+    monkeypatch.setattr(server, "_auto_hello", auto)
+    monkeypatch.setattr(server, "_bus_up", lambda client, timeout=0: asyncio.sleep(0, True))
+    await server._arrival(c)
+    assert server._auto_hello_done is False
+    await server._arrival(c)
+    assert server._auto_hello_done is True
