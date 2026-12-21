@@ -342,7 +342,7 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
 4. **Limits for people's own homes.** Every person may make homes of their own on the
    console's Manage page ([RT-6.50](arc42/06-runtime-view.md#650-a-persons-own-homes)):
    `CB_AUTH_HOMES_PER_PERSON` (default `3`, `0` turns it off), `CB_AUTH_HOMES_RETIRED_TERM`
-   (default `720h`) through `auth.extraEnv`; `auth.homes.bridges` (`CB_AUTH_HOMES_BRIDGES`,
+   (default `48h` since 0.131.0, `720h` before) through `auth.extraEnv`; `auth.homes.bridges` (`CB_AUTH_HOMES_BRIDGES`,
    from 0.130.0 `[mattermost]` by default) lets them bind a home to the bridge. Emptied, a home
    with a binding is refused (400) and people's homes live on NATS alone.
 5. **A home's agent settings** (ask mode, mandate, debug categories,

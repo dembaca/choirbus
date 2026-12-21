@@ -57,6 +57,11 @@
 .home-row__note--warn { color: var(--warn, #9a6700); }
 .home-row__value { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .home-row__acts { display: flex; gap: 8px; margin-left: auto; }
+/* #1264: a mandate that ended (red) or ends within 24 h (yellow); the record stays */
+.homes-mandate { font-size: 12px; font-weight: 500; }
+.homes-mandate--expired { color: var(--danger); }
+.homes-mandate--soon { color: var(--warn, #9a6700); }
+.home-row__mandate-acts { display: flex; gap: 6px; }
 .home-row__edit { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 16px; min-width: 0; }
 
 .homes-chip {
@@ -131,3 +136,6 @@
 .keys-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .keys-list__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .keys-console-only { font-weight: 600; }
+/* #1264: retired homes folded under "Retired" at the end of the list */
+.homes-retired { list-style: none; padding: 8px 16px; border-top: 1px solid var(--line); }
+.homes-retired summary { cursor: pointer; color: var(--muted, #667); font-size: 13px; }
