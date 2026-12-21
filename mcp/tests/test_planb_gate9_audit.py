@@ -963,6 +963,13 @@ async def _(a: Audit) -> None:
     assert r.status_code == 200
 
 
+@row("hook_login_prompt")
+async def _(a: Audit) -> None:
+    # ADR-040: the line at every prompt while no token is there; reads only
+    r = await a.call("GET", "/v1/login/prompt")
+    assert r.status_code == 200
+
+
 @row("hook_client_ui")
 async def _(a: Audit) -> None:
     # #788: the plugin's word whether a UI shows the login; no chat client needed

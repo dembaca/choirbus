@@ -17,6 +17,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fakes import FakeChat
 
+from choirbus.pendingpost import Announced
 from choirbus import identity, keystore, login, login_notice
 
 ISSUER = "https://kc.example.test/realms/bus"
@@ -764,7 +765,8 @@ def _check_current():
     assert isinstance(lg._store, login.Deferred)          # chosen off the event loop, on first use
     assert lg._store.resolve() is keystore.default()     # the store keystore chose
     assert lg._migrate                                   # outside corral: the old store moves once
-    assert isinstance(lg._notifier, login_notice.Shown)  # the machine only: no DM since 0.118.0
+    # the machine only: no DM since 0.118.0; announced to the console without link or code (ADR-040)
+    assert isinstance(lg._notifier, Announced) and isinstance(lg._notifier._inner, login_notice.Shown)
 
 
 async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeypatch, tmp_path):
@@ -777,7 +779,7 @@ async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeyp
         assert isinstance(lg, asyncio.Task)
         current = login.current()
         assert isinstance(current, login.Login)
-        assert isinstance(current._notifier, login_notice.Shown)
+        assert isinstance(current._notifier, Announced) and isinstance(current._notifier._inner, login_notice.Shown)
     finally:
         login.stop()
         identity.reset()

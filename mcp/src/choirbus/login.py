@@ -1973,9 +1973,11 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
             startstage.note_stop(stage, f"login not started: {stop}")
             return None
     from .login_notice import Shown
+    from .pendingpost import Announced
 
     # The approval is at this machine only: no DM and no ask in the home (RT-6.34, ADR-032).
-    notifier = Shown(settings.issuer)
+    # While it waits, the console's "join pending" row names it, never a link or a code (ADR-040).
+    notifier = Announced(Shown(settings.issuer), os.environ)
     # Outside corral an earlier version's token and key move over once (#154);
     # under corral the host's state directory is not reachable.
     _current = Login(settings, store=default_store(), notifier=notifier, migrate=not corral_sandbox())
@@ -1985,6 +1987,9 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
 
 def stop() -> None:
     global _current, _task
+    from . import pendingpost
+
+    pendingpost.stop()
     if isinstance(_current, Login):
         _current.cancel()
     if _task is not None:

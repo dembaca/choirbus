@@ -177,8 +177,9 @@ def test_the_prompt_and_the_stop_hook_name_the_same_files(tmp_path, me_names_it)
 
 
 def test_the_hooks_preambles_are_the_ones_tested():
-    # Without a bus session the prompt hook still prints the join's hand-over (ADR-040), then exits 0.
-    assert (_PROMPT_START.removesuffix(" || exit 1") + " || { handed_over; exit 0; }"
+    # Without a bus session the prompt hook still prints the join's hand-over or the login's line
+    # (ADR-040), then exits 0.
+    assert (_PROMPT_START.removesuffix(" || exit 1") + " || { person_line; exit 0; }"
             in (ROOT / "hooks" / "turn-status.sh").read_text())
     # The Stop hook still exits 0 without a bus session, after it showed the login and theft lines
     # (RT-6.34): the branch for a failing cb_bus_me ends in `exit 0` and never blocks the turn.
