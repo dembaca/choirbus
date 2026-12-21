@@ -46,7 +46,7 @@ TEXT_MAX = 64                   # the longest host or project text (_TEXT)
 _OWNER = re.compile(r"[a-z0-9][a-z0-9._@-]{0,63}")      # a username as Keycloak keeps it: lowercase
 _HOME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _ID = re.compile(r"[0-9a-f]{32}")
-_TEXT = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,64}")     # 1 to TEXT_MAX characters, no control character
+_TEXT = re.compile(r".{1,64}")       # 1 to TEXT_MAX characters; _matching also wants them printable
 _CREATE = frozenset({"v", "owner", "home", "host", "project", "harness"})
 _RENEW = frozenset({"v", "id"})
 _END = frozenset({"v", "id", "end"})
@@ -94,6 +94,10 @@ def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 def _matching(doc: dict[str, Any], key: str, rule: re.Pattern[str]) -> str:
     value = doc[key]
     if not isinstance(value, str) or not rule.fullmatch(value):
+        raise BadRequest(key)
+    if not value.isprintable():
+        # no control, bidi or zero-width character, no lone surrogate: a host name that only
+        # looks like the person's own is what the page's note asks them to compare
         raise BadRequest(key)
     return value
 

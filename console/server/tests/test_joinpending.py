@@ -48,7 +48,8 @@ def test_the_three_forms_decode() -> None:
     (create(owner=""), "owner"), (create(owner="a b"), "owner"), (create(owner="Alice"), "owner"), (create(owner="x" * 65), "owner"),
     (create(owner=1), "owner"),
     (create(home="Dev"), "home"), (create(home=""), "home"), (create(home="a/b"), "home"),
-    (create(host=""), "host"), (create(host="x" * 65), "host"), (create(host="a\nb"), "host"),
+    (create(host=""), "host"), (create(host="host\u202eevil"), "host"), (create(host="a\u200bb"), "host"),
+    (create(project="x\ud800"), "project"), (create(project="a\u2028b"), "project"), (create(host="x" * 65), "host"), (create(host="a\nb"), "host"),
     (create(project="a\x00b"), "project"), (create(project=3), "project"),
     (create(harness="emacs"), "harness"), (create(harness=None), "harness"),
     ({"v": 1, "id": "ABC"}, "id"), ({"v": 1, "id": ID.upper()}, "id"), ({"v": 1, "id": 5}, "id"),
@@ -206,11 +207,11 @@ async def request(c: Console, line: str, body: bytes = b"", head: str = JSON
     reader, writer = await asyncio.open_connection("127.0.0.1", c._http.bound_port)  # type: ignore[union-attr]
     length = f"Content-Length: {len(body)}\r\n" if line.startswith("POST") else ""
     writer.write(f"{line} HTTP/1.1\r\nHost: x\r\n{head}{length}\r\n".encode() + body)
-    data = await asyncio.wait_for(reader.read(65536), 5.0)
-    writer.close()
-    first, _, rest = data.partition(b"\r\n\r\n")
-    lines = first.decode().split("\r\n")
+    head_bytes = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)
+    lines = head_bytes[:-4].decode().split("\r\n")
     headers = {k.lower(): v for k, v in (ln.split(": ", 1) for ln in lines[1:])}
+    rest = await asyncio.wait_for(reader.readexactly(int(headers.get("content-length", "0"))), 5.0)
+    writer.close()
     try:
         doc = json.loads(rest) if rest else {}
     except ValueError:
