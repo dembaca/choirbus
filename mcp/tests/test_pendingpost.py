@@ -273,13 +273,16 @@ async def test_an_approval_settled_while_a_gone_entry_is_made_again_ends_the_new
     release = asyncio.Event()
     creates = [(200, {"id": ID, "renew_sec": 30}, 0.0), (200, {"id": other, "renew_sec": 30}, 0.0)]
 
+    async def create() -> tuple[int, dict[str, Any], float]:
+        if len(creates) == 1:  # the second create waits until the approval was settled
+            await release.wait()
+        return creates.pop(0)
+
     async def console(url: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any], float]:
         sent.append(payload)
         if "owner" in payload:
-            if len(creates) == 1:
-                await release.wait()
-            return creates.pop(0)
-        return (410, {"error": "gone"}, 0.0) if "end" not in payload else (200, {}, 0.0)
+            return await create()
+        return (200, {}, 0.0) if "end" in payload else (410, {"error": "gone"}, 0.0)
 
     async def no_wait(sec: float) -> None:
         return None
