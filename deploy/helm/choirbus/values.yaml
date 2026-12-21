@@ -379,7 +379,7 @@ console:
     annotations: {}
   # The same route as a Gateway API HTTPRoute, for a cluster with a gateway instead of an
   # Ingress controller (#1075): the same two paths, /register/v1/ to the bridge and the rest to
-  # the console, nothing more. parentRefs: [{name, namespace, sectionName}] of the gateway's HTTPS
+  # the console, nothing more but the fleet stream's own rule for /v1/fleet (#1287). parentRefs: [{name, namespace, sectionName}] of the gateway's HTTPS
   # listener; hostnames: the console's host name (the gateway's certificate must cover it). Both
   # required while route.enabled, and the two trustedProxies as for the Ingress. Point
   # networkPolicy.ingressController.from at the gateway's pods.
@@ -390,7 +390,7 @@ console:
     annotations: {}
     # The request timeout of the rule for /v1/fleet, the stream a page keeps open (#1287): "0s" for
     # none, so a gateway does not cut it (Envoy ends a response after 15 s by default); empty
-    # leaves the field out, for a gateway whose CRDs predate HTTPRoute timeouts (Gateway API 1.1).
+    # leaves the field out, for a gateway whose CRDs lack HTTPRoute timeouts (standard channel from Gateway API 1.2, experimental before).
     streamTimeout: "0s"
 
 # --- NetworkPolicies (ADR-033) ---------------------------------------------------------

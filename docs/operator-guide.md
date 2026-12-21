@@ -862,7 +862,7 @@ the proxy must also not time the response out:
 
 - **Gateway API (the chart's `console.route`):** the route has a rule of its own for
   `PathPrefix /v1/fleet` with `timeouts.request: 0s` (`console.route.streamTimeout`, default
-  `0s`; empty leaves the field out for a gateway whose CRDs predate Gateway API 1.1). A route of
+  `0s`; empty leaves the field out for a gateway whose CRDs lack the field: it is standard from Gateway API 1.2, experimental before). A route of
   your own needs the same rule, and a gateway-wide limit (an idle or stream timeout in the
   gateway's policy) must not be shorter than a minute.
 - **nginx Ingress** (`console.ingress.annotations`): `nginx.ingress.kubernetes.io/proxy-read-timeout:
@@ -871,7 +871,7 @@ the proxy must also not time the response out:
 - **Another proxy:** no response timeout (a read timeout above the 15 s beat is enough), no
   buffering of `text/event-stream`.
 
-The row "reconnecting every 15 s" in *Troubleshooting* names the symptom.
+The *Troubleshooting* row "the console's top bar flips between "live" and "reconnecting" about every 15 s" names the symptom.
 
 ### Certificates by cert-manager
 
