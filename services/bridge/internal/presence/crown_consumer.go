@@ -163,12 +163,14 @@ func (r *ClaimsReader) consume(ctx context.Context, nc *nats.Conn) error {
 			return nil
 		case <-silence.C:
 			r.Log.Warn("crown claims: the consumer went silent; making a new one")
+			r.Into.Unread() // a half-open connection raises no disconnect: the claims are stale until the next replay's end
 			return nil
 		case m := <-ch:
 			silence.Reset(3 * heartbeat)
 			if m.Header.Get("Status") == "100" && strings.Contains(m.Header.Get("Description"), "Idle") {
 				if seen, err := strconv.ParseUint(m.Header.Get("Nats-Last-Consumer"), 10, 64); err == nil && seen != last {
 					r.Log.Warn("crown claims: a claim was lost on the way; making a new consumer")
+					r.Into.Unread()
 					return nil
 				}
 				caught()
@@ -183,6 +185,7 @@ func (r *ClaimsReader) consume(ctx context.Context, nc *nats.Conn) error {
 			}
 			if md.Sequence.Consumer != last+1 {
 				r.Log.Warn("crown claims: a claim was lost on the way; making a new consumer")
+				r.Into.Unread()
 				return nil
 			}
 			last = md.Sequence.Consumer

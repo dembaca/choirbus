@@ -214,3 +214,21 @@ func TestRT644ABotOfAnotherOwnerGetsNull(t *testing.T) {
 		t.Fatalf("Bot after the owner changed: %d, %v", n, m.body)
 	}
 }
+
+// RT-6.44 step 3 (#390): the find pass looks up no name that can have no bot of its own
+// (an upper-case one: Mattermost finds usernames regardless of case), also when an account
+// of that exact name exists.
+func TestRT644TheFindPassSkipsANameThatCanHaveNoBot(t *testing.T) {
+	f := newFake(t)
+	f.addBot("b1", "bb-Agent-A", Marker+"Agent-A")
+	f.set("b1", "owner_id", "alice")
+	snap := presence.New()
+	snap.Observed("Agent-A", "alice~x", "", presence.Online, time.Now())
+	b := newBots(t, f, snap)
+	p := &pubs{}
+	b.NATS = p
+	b.AnnounceFound(context.Background())
+	if m, n := p.last(); n != 0 {
+		t.Fatalf("published %d for a name that can have no bot: %v", n, m)
+	}
+}

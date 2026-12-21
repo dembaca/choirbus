@@ -130,7 +130,7 @@ func (b *Bots) AnnounceFound(ctx context.Context) {
 
 func (b *Bots) announceFound(ctx context.Context, name string) {
 	owner := b.owner(name)
-	if owner == "" {
+	if owner == "" || !b.CanHave(name) { // a name that can have no bot is looked up nowhere (#390)
 		return
 	}
 	// #413 (the crown's read of #524, 4): the bot may be under the readable

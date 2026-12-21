@@ -566,3 +566,60 @@ func TestThePresencesAreReadOneCrownWindowAfterTheSubscription(t *testing.T) {
 		t.Fatal("not read after CrownWindow")
 	}
 }
+
+// RT-6.38 step 11 (#390): a claim lost on the way marks the claims unread until the next
+// replay's end, and the real reader commits again by itself, also after the bridge's
+// connection dropped (the disconnect handler's Unread) with nothing lost.
+func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
+	nc, _ := natsJS(t, jetstream.StreamConfig{Name: "PRESENCE", Subjects: []string{"presence.>"},
+		NoAck: true, MaxMsgsPerSubject: 1, Storage: jetstream.MemoryStorage})
+	mustPublish(t, nc, "presence.crown.home.agent-a", `{"v":1}`)
+	claims := &Claims{}
+	r := &ClaimsReader{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Deliver: "deliver.bridge.crown",
+		Stream: "PRESENCE", Into: claims, Ready: make(chan struct{}), CaughtUp: make(chan struct{}),
+		Heartbeat: 100 * time.Millisecond, Inactive: 500 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx, nc) }()
+	waitRead := func(want bool, within time.Duration, what string) {
+		t.Helper()
+		for end := time.Now().Add(within); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if claims.Read() == want {
+				return
+			}
+		}
+		t.Fatalf("%s: Read() never became %v", what, want)
+	}
+	select {
+	case <-r.CaughtUp:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the claims were not read")
+	}
+	// a dropped connection: the handler marks the claims unread; the next idle heartbeat
+	// with nothing lost commits them again
+	claims.Unread()
+	waitRead(true, 5*time.Second, "after the connection dropped")
+	// a claim lost on the way: an idle heartbeat that names a later consumer sequence than read
+	legacy, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := legacy.ConsumerInfo("PRESENCE", ClaimsConsumer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliver := info.Config.DeliverSubject
+	hb := &nats.Msg{Subject: deliver, Header: nats.Header{}}
+	hb.Header.Set("Status", "100")
+	hb.Header.Set("Description", "Idle Heartbeat")
+	hb.Header.Set("Nats-Last-Consumer", "7") // the consumer sent seven, the reader read none
+	if err := nc.PublishMsg(hb); err != nil {
+		t.Fatal(err)
+	}
+	// the old consumer is still there, so the new one cannot be made for a while: unread stays
+	waitRead(false, 2*time.Second, "after a claim was lost")
+	waitRead(true, 10*time.Second, "after the new consumer's replay")
+	cancel()
+	<-done
+}
