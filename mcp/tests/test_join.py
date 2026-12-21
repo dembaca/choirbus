@@ -730,3 +730,4 @@ def test_a_late_true_after_a_closed_decision_reopens_nothing(tmp_path):
     reason = hostjoin.client_named("opencode", {})
     hostjoin.ui_reported(True)
     assert hostsettings.gate() == reason and not hostjoin.keeps_code_out("opencode", {})
+

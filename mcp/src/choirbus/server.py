@@ -291,16 +291,25 @@ def _start_login() -> asyncio.Task[None] | None:
 UI_WAIT_SEC = 20.0
 
 
+# #1275: what the login stage says while a ?owner= join's login waits for the client's name
+NAME_WAIT_WHY = ("the client has not named itself yet (the MCP handshake), so the NATS login waits: "
+                 "with the owner from the join URL alone it starts once the client is known (RT-6.51 step 5)")
+NAME_WAIT_STEP = ("reconnect the server: /mcp, choose choirbus, reconnect; or set CB_RESPONSIBLE_HUMAN=<owner> beside "
+                  "CB_JOIN_URL, then the login does not wait for the name; it starts when the client names itself")
+NAME_POLL_SEC = 0.5  # after SETTLE_SEC: how often the waiting login looks for the name
+
+
 async def _login_after_name(timeout: float | None = None) -> None:
-    """The deferred login.start: after the initialize handshake named the client; none when it
-    named itself in no time (the gate stays as it is, and no login runs)."""
+    """The deferred login.start: after the initialize handshake named the client, however late
+    (#1275). Until then no login runs (the gate needs the name: fail closed); after `timeout`
+    (SETTLE_SEC) the start stage `login` says why, for bus_info, the status line and /choirbus:join."""
     wait = SETTLE_SEC if timeout is None else timeout
-    deadline = time.monotonic() + wait
-    while not _client_named:
-        if time.monotonic() >= deadline:
-            log.warning("join: the client did not name itself in %.0f s: no login starts", wait)
-            return
-        await asyncio.sleep(0.05)
+    reported = await _wait_for_name(wait)
+    # The wait is no refused start (review of #1276): its row goes once the name is here, also one an
+    # earlier server left (a /mcp reconnect ends it without a clear), so its count never stops this
+    # login; login.start reports its own refusals.
+    if reported or startstage.refusals("login", NAME_WAIT_WHY):
+        startstage.clear("login")
     # #788: OpenCode and pi show the login only with a UI, which their plugin reports over the
     # hook API; the decision waits for it a while, then fails closed
     name = stats.client_name()
@@ -310,6 +319,29 @@ async def _login_after_name(timeout: float | None = None) -> None:
     if why := hostjoin.client_named(name):
         log.warning("join: %s", why)
     login.start(_bus_client)  # reads the gate: closed above, it starts nothing
+
+
+async def _wait_for_name(wait: float) -> bool:
+    """Until the client named itself: `wait` seconds quietly, then the stage, then on (#1275).
+    True when it reported the stage."""
+    deadline = time.monotonic() + wait
+    while not _client_named and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+    if _client_named:
+        return False
+    log.warning("join: the client did not name itself in %.0f s: the login waits for it", wait)
+    reported = not startstage.stopped("login")  # a stop of earlier starts stays as it is
+    if reported:
+        startstage.report("login", NAME_WAIT_WHY, NAME_WAIT_STEP, log_it=False)
+    while not _client_named:
+        await asyncio.sleep(NAME_POLL_SEC)
+    log.info("join: the client named itself: the login starts")
+    return reported
+
+
+def _awaits_name() -> bool:
+    """A ?owner= join's login still waits for the client's name (#1275)."""
+    return _deferred_login is not None and not _deferred_login.done() and not _client_named
 
 
 async def _nats_start() -> None:
@@ -1697,6 +1729,14 @@ SHOWN_ELSEWHERE = ("your human sees the link and the code outside this session (
                    "login line, /choirbus:join, the browser); they are not yours to show")
 
 
+def _no_login_reason() -> str:
+    """Why no login runs, where the server knows it: the closed gate (RT-6.48 step 11; the detail
+    stays in `settings`), or a ?owner= join's login waiting for the client's name (#1275); else ''."""
+    if hostsettings.gate():
+        return GATED_LOGIN
+    return NAME_WAIT_WHY if _awaits_name() else ""
+
+
 def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
     """The NATS login's state (RT-6.34 step 9) for `bus_info.login` and the hook API's login
     routes alike: `login.describe` with this server's cause rule, so an error shows as a tool's
@@ -1705,8 +1745,8 @@ def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
     the person (hostjoin.keeps_code_out fails closed); the hook API's routes, the harness's own
     way, keep them."""
     running = login.current()
-    if running is None and not reason and hostsettings.gate():
-        reason = GATED_LOGIN  # RT-6.48 step 11: no login starts; the detail stays in `settings`
+    if running is None and not reason:
+        reason = _no_login_reason()
     out = login.describe(running.state() if running is not None else None, _cause_text, reason)
     if for_model and "code" in out and hostjoin.keeps_code_out(stats.client_name()):
         for key in ("link", "code", "tell_human"):
@@ -1774,8 +1814,8 @@ async def _status_fields() -> dict[str, Any]:
 
 def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     """Why a session is not on the bus (#427, #527 row 9): the MCP handshake the NATS bus's
-    start waits for, the NATS login it waits for, or a home left out of CB_NATS_HOMES; without
-    a client, the error's own text."""
+    start waits for, the NATS login it waits for (or why none runs, #1275), or a home left out
+    of CB_NATS_HOMES; without a client, the error's own text."""
     reason = str(exc)
     if client is None:
         return reason
@@ -1784,10 +1824,28 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     if _nats_phase == "handshake":
         return HANDSHAKE_REASON
     if compose.all_channels_listed(client):
-        return "waiting for the NATS login (the bus and its records are still being read)"
+        return _login_wait_reason()
     if left_out := lease.left_out_note():
         return left_out  # the home is not in CB_NATS_HOMES: no NATS login starts (#261)
     return reason
+
+
+LOGIN_WAIT_REASON = "waiting for the NATS login (the bus and its records are still being read)"
+
+
+def _login_wait_reason() -> str:
+    """What the bus waits for, once its homes are listed (#1275): the NATS login while one runs;
+    while a ?owner= join waits for the client's name, that; with none running, the login stage's
+    reason (login.start's refusal), else that no login runs. Never "waiting for the NATS login"
+    with no login to wait for."""
+    if login.current() is not None:
+        return LOGIN_WAIT_REASON
+    if _awaits_name():
+        return NAME_WAIT_WHY  # also the stage's text, once SETTLE_SEC passed
+    stage = next((e for e in startstage.current() if e["stage"] == "login"), None)
+    if stage is not None:
+        return f"{stage['why']}; next: {stage['step']}"
+    return str(login_info()["reason"])
 
 
 def _closed_line() -> dict[str, Any]:
