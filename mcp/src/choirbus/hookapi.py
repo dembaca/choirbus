@@ -1673,9 +1673,9 @@ async def login_prompt(client: ChatPort, query: Mapping[str, str], body: Mapping
 def _code_line(now: Any) -> str:
     """The waiting device login's line (its checked link and code), '' when none waits. Never
     marked shown: it comes at every prompt while the approval waits."""
-    if now.state != "waiting" or not (now.link and now.code):
+    if now.state != "waiting":
         return ""
-    return PROMPT_CODE.format(link=now.link, code=now.code)
+    return PROMPT_CODE.format(link=now.link, code=now.code) if now.link and now.code else ""
 
 
 async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
