@@ -183,6 +183,7 @@ func TestTheBridgePermissionsArePinned(t *testing.T) {
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_crown.presence.crown.*.*",
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_identity.presence.identity.*.v1",
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_members.presence.member.*.*",
+			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_askhint.presence.askhint.*.*",
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_attest.presence.attest.*.v1",
 			"$JS.API.CONSUMER.CREATE.PRESENCE.bridge_homes.presence.home.*.v1"}, r) {
 			t.Errorf("the bridge may create consumers by %s", r)
