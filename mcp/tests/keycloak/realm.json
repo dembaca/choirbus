@@ -82,7 +82,10 @@
       "redirectUris": [
         "http://127.0.0.1/*"
       ],
-      "webOrigins": []
+      "webOrigins": [],
+      "authenticationFlowBindingOverrides": {
+        "browser": "5d7a1e0e-0b1c-4c2d-9e3f-a9b5c0de0401"
+      }
     },
     {
       "clientId": "agent-bus-short",
@@ -146,6 +149,72 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "agent-bus-sso",
+      "name": "SSO probe (test only)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "consentRequired": true,
+      "fullScopeAllowed": false,
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "true"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "roles"
+      ],
+      "optionalClientScopes": [
+        "offline_access"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audience agent-bus",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "agent-bus-sso",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "preferred_username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ],
+      "redirectUris": [
+        "http://127.0.0.1/*"
+      ],
+      "webOrigins": []
     }
   ],
   "users": [
@@ -190,6 +259,25 @@
       ],
       "groups": [
         "members"
+      ]
+    }
+  ],
+  "authenticationFlows": [
+    {
+      "id": "5d7a1e0e-0b1c-4c2d-9e3f-a9b5c0de0401",
+      "alias": "agent-bus browser",
+      "description": "The bus's client: username and password every time, no SSO cookie (ADR-040 point 6)",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-username-password-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        }
       ]
     }
   ]

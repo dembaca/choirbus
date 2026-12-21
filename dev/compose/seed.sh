@@ -405,6 +405,23 @@ JSON
     bid=$(kc get clients -r bus -q clientId=agent-bus --fields id | jq -r '.[0].id')
     kc update "clients/$bid" -r bus -s standardFlowEnabled=true \
         -s 'redirectUris=["http://127.0.0.1/*"]'
+    # Its browser flow asks for the password every time: with the console's Keycloak session in
+    # the browser and the stored consent, the realm's own browser flow would hand a code to anyone
+    # on this machine who starts a sign-in to a loopback of their own (ADR-040 point 6). A realm
+    # imported from the test realm has the flow; an older one gets it here.
+    local fid eid
+    fid=$(kc get authentication/flows -r bus | jq -r '.[] | select(.alias == "agent-bus browser") | .id')
+    if [ -z "$fid" ]; then
+        kc create authentication/flows -r bus -s 'alias=agent-bus browser' -s providerId=basic-flow \
+            -s topLevel=true -s builtIn=false >/dev/null
+        kc create 'authentication/flows/agent-bus%20browser/executions/execution' -r bus \
+            -s provider=auth-username-password-form >/dev/null
+        eid=$(kc get 'authentication/flows/agent-bus%20browser/executions' -r bus | jq -r '.[0].id')
+        kc update 'authentication/flows/agent-bus%20browser/executions' -r bus \
+            -b "{\"id\": \"$eid\", \"requirement\": \"REQUIRED\"}"
+        fid=$(kc get authentication/flows -r bus | jq -r '.[] | select(.alias == "agent-bus browser") | .id')
+    fi
+    kc update "clients/$bid" -r bus -s "authenticationFlowBindingOverrides.browser=$fid"
     # The device grant's life: the test realm's 30 s, or 600 s in the quick start profile,
     # where a person approves from a chat message (#634).
     if quickstart; then life=600; fi

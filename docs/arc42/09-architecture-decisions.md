@@ -8453,15 +8453,28 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    - **The host's side:** it posts only after its settings check passed, and sends nothing secret
      (names its card shows once it is on the bus).
 5. **Security of the main way.**
-   - **The code in the redirect is worth nothing alone:** the token endpoint wants the PKCE
-     verifier, which never leaves the MCP server. Another process on the same machine that reads
-     the redirect, or a page that sends a forged one, gets nothing; a forged one fails `state`. A
-     process that could read the verifier could read the stored refresh token today as well.
+   - **The code of the host's own sign-in is worth nothing alone:** the host asks with a challenge,
+     and the token endpoint then wants the PKCE verifier, which never leaves the MCP server.
+     Another process on the same machine that reads that redirect, or a page that sends a forged
+     one, gets nothing; a forged one fails `state`. A process that could read the verifier could
+     read the stored refresh token today as well. PKCE does not help against a sign-in **someone
+     else starts**: a process on the machine (an agent's shell, which holds no token, RT-6.17, or
+     another user) can open the authorization URL with a loopback and a verifier of its own.
+   - **The password every time** (corrected 2026-12-21 after the review of #1281): with the
+     console's Keycloak session in the browser and the consent stored after the first join,
+     Keycloak's own browser flow sends such a stranger's sign-in its code at once, without a page,
+     and the code buys the person's offline token (the realm's test shows it). So the bus's
+     client has its browser flow overridden to one that asks for the password (and the realm's
+     second factor, where it has one) every time, never taking the session's cookie (point 6): a
+     sign-in nobody asked for then stops at Keycloak's password page. The host also sends
+     `prompt=login`, so the person signs in knowingly even in a realm still without the override;
+     that alone does not stop a stranger, who leaves it out.
    - **The redirect is checked exactly by Keycloak** against the registered loopback URI, any port
      (RFC 8252 section 7.3); the port is the system's, so no other process holds it first.
    - **The model sees neither the URL nor a code,** and the tool's answer names only the outcome.
      A model made to call `join` by a prompt injection opens one more dialog for the person, which
-     signs in only the person's own host.
+     signs in only the person's own host; a process that starts a sign-in itself is the case
+     above, stopped by the password page.
    - **The authorization URL** is built from the issuer the console's fingerprint covers, never
      from a post, the model or anything a host sent; the dialog names the console and owner it
      expects, so a sign-in for the wrong realm shows.
@@ -8471,8 +8484,13 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    Keycloak 26 applies a client's "PKCE required" to the device grant too and would refuse every
    host before this ADR, as the realm's test showed on 2026-12-21), the valid redirect URI
    `http://127.0.0.1/*` (Keycloak lets a loopback redirect take any port), consent required as
-   today, `offline_access` optional as today, implicit flow and direct access grants off. The
-   device grant stays on for the fallback. It is a change in the operator's Keycloak at the
+   today, `offline_access` optional as today, implicit flow and direct access grants off, and
+   **its browser flow overridden** ("Authentication flow overrides", Browser flow) by a flow of its
+   own that asks for the username and password every time, without the realm's cookie step (and
+   with the realm's second factor where it has one): the Keycloak session of the same browser
+   never signs the bus's client in by itself (point 5). The device login's page uses the same
+   flow, so it asks for the password every time too. The device grant stays on for the
+   fallback. It is a change in the operator's Keycloak at the
    rollout, a note in section 7 (the login service's row) and in the operator guide's upgrade
    notes; the Helm chart makes no Keycloak client and does not change. The test realm
    (`mcp/tests/keycloak/realm.json`) and the compose seed (`dev/compose/seed.sh`) get the same;
