@@ -182,11 +182,6 @@ func (m *Mirror) askKind(msg message.Msg) string {
 	return ""
 }
 
-// askAnswers are an ask's own alternatives (ask_answers, a JSON list of texts) for its
-// Store entry (#654): two to four, each neutralised for the bridge's own note before it
-// is kept (one line, links checked, no sender mark, no mention: a sender's text must not
-// forge a second note line, a misleading link or the mark) and cut to maxAnswerText
-// characters; none for any other post or a list that is not one.
 // askerOf names the sender of an ask (#1265, Post.Asker); none for any other post.
 func (m *Mirror) askerOf(msg message.Msg, sender string) string {
 	if m.askKind(msg) != "ask" {
@@ -195,6 +190,11 @@ func (m *Mirror) askerOf(msg message.Msg, sender string) string {
 	return sender
 }
 
+// askAnswers are an ask's own alternatives (ask_answers, a JSON list of texts) for its
+// Store entry (#654): two to four, each neutralised for the bridge's own note before it
+// is kept (one line, links checked, no sender mark, no mention: a sender's text must not
+// forge a second note line, a misleading link or the mark) and cut to maxAnswerText
+// characters; none for any other post or a list that is not one.
 func (m *Mirror) askAnswers(msg message.Msg) []string {
 	raw, ok := msg.Props[m.Prefix+askAnswers].(string)
 	if !ok || m.askKind(msg) != "ask" {
