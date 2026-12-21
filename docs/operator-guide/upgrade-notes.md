@@ -10,6 +10,26 @@ bundled NATS, the chart's configuration already holds them; with a NATS of your 
 with [`services/auth/nats-server.example.conf`](../../services/auth/nats-server.example.conf).
 Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 
+## Upgrading to 0.131.0: a console of 0.118.0 or later
+
+**The console first.** A host of 0.131.0 takes its lobby and its homes from a console's answer only
+under `CB_AGENT_LOBBY` and `CB_AGENT_HOMES`; the old labels `CB_MM_CHANNEL` and
+`CB_MM_PROJECT_CHANNEL`, which consoles of 0.118.0 to 0.121.x served beside them, are left out
+(#1127). Every console of 0.118.0 or later serves the new names, so with such a console there is
+nothing to do; a console before 0.118.0 is updated before the hosts, or they get no lobby and no
+home from it. No settings fingerprint moves: neither label is among the fingerprinted values. A
+host that goes straight from 0.117.x or older to 0.131.0 reports the lobby and the homes as changed
+once at its first start; that is harmless.
+
+**Images tagged `:dev`** come from the `dev` branch on every push, before any test
+([ADR-039](../arc42/09-architecture-decisions.md#adr-039-a-long-lived-dev-branch-for-the-lab-main-for-releases-only-and-hotfixes-from-the-last-tag)):
+for a lab, never for an installation that runs a release. Releases keep their signed tags and
+`v<x.y.z>` images as before.
+
+<!-- To fill once merged: what #1242 (the crown keeps its place at the 23-hour renewal, in a fleet
+of mixed versions) and #1231 (`/choirbus:join rotate` only when the person typed it) mean for an
+operator, by their authors. -->
+
 ## Upgrading to 0.130.0: the chart, and no command at the host
 
 **The servers,** in one `helm upgrade` of the chart 0.130.0:
