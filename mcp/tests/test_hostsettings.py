@@ -509,8 +509,7 @@ def test_the_served_keys_fill_the_new_host_name_and_the_fingerprint_stays(tmp_pa
     was before the rename (pinned here); the host applies the value as CB_RECORD_SIGNERS and
     never under the old name."""
     assert served.KEYS == "MM_REGISTRAR_KEYS" and served.HOST_NAME == {
-        "MM_REGISTRAR_KEYS": "CB_RECORD_SIGNERS", "CB_MM_CHANNEL": "CB_AGENT_LOBBY",
-        "CB_MM_PROJECT_CHANNEL": "CB_AGENT_HOMES"}
+        "MM_REGISTRAR_KEYS": "CB_RECORD_SIGNERS"}
     assert served.canonical(SIX).endswith(f"MM_REGISTRAR_KEYS={KEY}\n".encode())
     assert served.fingerprint(SIX) == PINNED_FINGERPRINT
     env: dict[str, str] = {}
@@ -529,40 +528,29 @@ def test_keys_set_by_hand_win(monkeypatch, caplog, by_hand):
     assert env == {by_hand: "mine", **{n: v for n, v in SIX.items() if n != "MM_REGISTRAR_KEYS"}}
 
 
-def test_a_console_before_0_118_0_serves_the_old_labels_and_the_host_fills_the_new_names(store):
-    """#815: the labels CB_MM_CHANNEL and CB_MM_PROJECT_CHANNEL of a console of 0.117.x fill the
-    host's CB_AGENT_LOBBY and CB_AGENT_HOMES; nothing is applied under the old names; and they
-    are no "other" value of their own. A console of 0.122.0 serves them no more; a host still
-    reads them from an older one."""
-    assert served.OLD_LABELS == ("CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL")
-    assert not set(served.OLD_LABELS) & set(hostsettings.OTHERS)
-    old = {k: v for k, v in ALL.items() if k not in ("CB_AGENT_LOBBY", "CB_AGENT_HOMES")}
-    old |= {"CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app"}
-    state = run(given(served.fingerprint(old)), store, answering(body(old)))
-    assert state.reason == ""
+def test_the_old_labels_are_no_longer_read(store):
+    """#1127 (0.131.0): the labels CB_MM_CHANNEL and CB_MM_PROJECT_CHANNEL, which a console served
+    beside the new ones from 0.118.0 to 0.121.x (#815), are unknown names: an answer that still
+    carries them is read, the old labels are left out and nothing is applied under them or their
+    new names; a console of 0.118.0 or later serves the new names, which are applied."""
+    assert not {"CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL"} & set(served.SERVED)
+    both = {**ALL, "CB_MM_CHANNEL": "old-lobby", "CB_MM_PROJECT_CHANNEL": "old-home"}
+    assert set(served.parse_answer(body(both)).settings) == set(ALL)
+    only_old = {k: v for k, v in ALL.items() if k not in ("CB_AGENT_LOBBY", "CB_AGENT_HOMES")}
     env: dict[str, str] = {}
-    hostsettings._apply(old, env)
-    assert env["CB_AGENT_LOBBY"] == "lobby" and env["CB_AGENT_HOMES"] == "web-app"
-    assert "CB_MM_CHANNEL" not in env and "CB_MM_PROJECT_CHANNEL" not in env
-    # the old name set by hand never gets here: config.check refuses it at the start since 0.122.0
-    both = {**old, "CB_AGENT_HOMES": "web-app"}   # a console of 0.118.0 serves both: no conflict
+    hostsettings._apply({**only_old, "CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app"}, env)
+    assert not {"CB_AGENT_LOBBY", "CB_AGENT_HOMES", "CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL"} & set(env)
     env2: dict[str, str] = {}
     hostsettings._apply(both, env2)
-    assert env2["CB_AGENT_HOMES"] == "web-app"
+    assert env2["CB_AGENT_LOBBY"] == ALL["CB_AGENT_LOBBY"] and env2["CB_AGENT_HOMES"] == ALL["CB_AGENT_HOMES"]
 
 
-def test_changed_compares_by_the_host_setting_whichever_label_carried_it():
-    """#815: a host of 0.117 stored the old labels; the first start on 0.118 reads the new ones from a
-    console of 0.118, or still the old ones from a console of 0.117: nothing changed, and a real change
-    shows either way."""
-    before = {"CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app", "CB_NATS_HOMES": "web-app"}
+def test_changed_compares_the_host_settings():
+    """The five others are compared by name; a real change shows."""
     names = hostsettings.OTHERS
     new = {"CB_AGENT_LOBBY": "lobby", "CB_AGENT_HOMES": "web-app", "CB_NATS_HOMES": "web-app"}
-    old = {"CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app", "CB_NATS_HOMES": "web-app"}
-    assert hostsettings._changed(new, before, names) == ()
-    assert hostsettings._changed(old, before, names) == ()
-    assert hostsettings._changed({**old, "CB_MM_PROJECT_CHANNEL": "other"}, before, names) == ("CB_AGENT_HOMES",)
-    assert hostsettings._changed({**new, "CB_AGENT_LOBBY": "other"}, before, names) == ("CB_AGENT_LOBBY",)
+    assert hostsettings._changed(new, dict(new), names) == ()
+    assert hostsettings._changed({**new, "CB_AGENT_LOBBY": "other"}, new, names) == ("CB_AGENT_LOBBY",)
     assert hostsettings._changed(new, {**new, "CB_AGENT_HOMES": "x"}, names) == ("CB_AGENT_HOMES",)
 
 

@@ -2603,6 +2603,12 @@ async def model_line(client: ChatPort, line: str) -> None:
     """One fyi line in the agent's HELLO thread for a model switch its harness reported (#688,
     hellocard.reported decides when), as ctx_line posts its line. Not before the agent announced
     itself. Never raises."""
+    await hello_line(client, line)
+
+
+async def hello_line(client: ChatPort, line: str) -> None:
+    """One fyi line of the server's own in the agent's HELLO thread (a model switch, a rebind
+    after /clear, RT-6.60). Not before the agent announced itself. Never raises."""
     try:
         if not _beats(client):
             return
@@ -2617,7 +2623,7 @@ async def model_line(client: ChatPort, line: str) -> None:
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001
-        log.info("model line not posted: %s", exc)
+        log.info("HELLO thread line not posted: %s", exc)
 
 
 async def background_changed(client: ChatPort) -> None:

@@ -90,7 +90,7 @@ PROVEN = {
         # bridge record changed: the tags pass again; #1242 (0.131.0): natsbus's crown claim gained the
         # renewal's `since` (`encode_claim`, `decode_claim_since`, `_on_claim`, `_on_renewal`; again after the review: one rule on both paths), which this walk reaches
         # and no older reader needs (an older host reads any claim object and ignores the key): the tags pass again
-        "99de8bacdfaa7ad0bd5cecd5966072c4035698237877af3c739534b33a3b5944",
+        "89ac54880608d189bd1d4fa7089020972637a25cb9cf9311199b4d749de900d2",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -98,7 +98,7 @@ PROVEN = {
         # changed (two dead names), no reader of a bridge record: the tags pass again; #1200 (0.130.0,
         # RT-6.57): config knows CB_HOOK_SESSION_ID and CB_WORKSPACE_KEY, no reader of a bridge record
         # changed: the tags pass again
-        "e3b8800397bd5db0b9dec0fb67a828e4d70eeb7104c6b537342c1c75fdf13013",
+        "80e501c7f064f4ca399e95baabadc0ea2fba60556e79021801796276a3cdb6c2",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

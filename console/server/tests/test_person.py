@@ -1142,3 +1142,27 @@ def test_the_members_kind_is_the_login_services() -> None:
     kind = re.search(r'\nconst MemberReadKind = "([^"]+)"\n', go)
     assert kind, "person.go: MemberReadKind not found"
     assert kind.group(1) == nats_read.MEMBER_READ_KIND
+
+
+async def test_a_subscription_to_a_deliver_subject_without_a_consumer_is_one_info_line_not_an_error(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """#1109: the callout denies `deliver.person.<login>.prompts`, `.askcards` and `.goals` unless the
+    login service made the login's consumer (RT-6.43, RT-6.46 step 4, 08 section 8.3); NATS answers the
+    console's subscription with a permissions violation that nats-py hands to the error callback, so
+    the console says once per kind, at info, that the part is not shown; any other violation, a
+    refusal of another subject or of a publish stays what it was."""
+    import logging
+    r, _view = reader_with(Dialer(), renew=None)
+    caplog.set_level(logging.INFO)
+    for _ in range(2):
+        assert r._optional_denied('nats: permissions violation for subscription to "deliver.person.abc123.prompts"')
+    assert r._optional_denied('nats: Permissions Violation for Subscription to "deliver.person.abc123.askcards"')
+    said = [m for m in caplog.messages if "consumer for this login" in m]
+    assert len(said) == 2 and "prompts" in said[0] and "askcards" in said[1]
+    assert all(rec.levelno == logging.INFO for rec in caplog.records if "consumer for this login" in rec.message)
+    for other in ('nats: permissions violation for subscription to "deliver.person.abc123.stats"',
+                  'nats: permissions violation for subscription to "deliver.person.abc123.prompts.x"',
+                  'nats: permissions violation for subscription to "deliver.person.abc123"',
+                  'nats: permissions violation for publish to "deliver.person.abc123.prompts"',
+                  "nats: Authorization Violation"):
+        assert not r._optional_denied(other)

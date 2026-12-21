@@ -18,6 +18,9 @@ it in ``last-<uid>.env`` in the state directory (``cb_bot_state_file last``):
                            (RT-6.2 step 2, since 0.119.0)
     IDLE_ASKED=<epoch s>   when a turn end last asked it for an IDLE (the 30-minute rule,
                            CB_IDLE_ASK_SEC)
+    TOOK=<root id> …       the task threads this session took (RT-6.14 step 3), the latest
+                           last, at most TOOK_MAX: a restarted server's next claim there
+                           leaves the card alone, as the first server's did (since 0.131.0)
     DELIVERED=1            an addressed event (a mention, a DM, a human's task,
                            a trusted human's answer on an ask) reached the
                            agent after this post: a sign-off no longer covers
@@ -103,7 +106,7 @@ def _carried(prev: dict[str, str], post: Post, message: str, channel_id: str) ->
     dirty = "0" if _SIGNED_OFF.match(message) else (prev.get("DIRTY", "1") if reply and same else "1")
     lines = [f"DIRTY={dirty}"]
     if same:
-        lines += [f"{k}={prev[k]}" for k in (*HELLO_KEYS.values(), "IDLE_ASKED") if prev.get(k)]
+        lines += [f"{k}={prev[k]}" for k in (*HELLO_KEYS.values(), "IDLE_ASKED", "TOOK") if prev.get(k)]
     return lines
 
 
@@ -129,6 +132,36 @@ def keep_hello(uid: str, **stated: str) -> None:
         session_file.write_private(path(uid), "".join(f"{k}={v}\n" for k, v in rec.items()))
     except OSError as exc:
         log.info("announce data not remembered: %s", exc)
+
+
+TOOK_MAX = 32  # task threads kept: the oldest falls out
+
+
+def took(uid: str) -> list[str]:
+    """The task threads this session took, as `keep_took` kept them (RT-6.14 step 3)."""
+    return read(uid).get("TOOK", "").split()
+
+
+def _keepable(uid: str, root_id: str) -> bool:
+    """A bot and a thread id that fits the record's space-separated TOOK line."""
+    return bool(uid and root_id) and not any(c.isspace() for c in root_id)
+
+
+def keep_took(uid: str, root_id: str) -> None:
+    """Keep that this session took the task in thread root_id, so a server restarted in the same
+    session knows it (the card's task stays the later announce's, RT-6.14 step 1); never raises.
+    Needs no lock: every writer of the record (`record`, `keep_hello`, `delivered`, `idle_asked`
+    and this) runs in this server, synchronously, on its one event loop (the hook API included),
+    so no two read-and-writes interleave; the cli scripts post through this server."""
+    if not _keepable(uid, root_id):
+        return
+    rec = read(uid)
+    ids = [r for r in rec.get("TOOK", "").split() if r != root_id][-(TOOK_MAX - 1):]
+    rec["TOOK"] = " ".join([*ids, root_id])
+    try:
+        session_file.write_private(path(uid), "".join(f"{k}={v}\n" for k, v in rec.items()))
+    except OSError as exc:
+        log.info("taken task not remembered: %s", exc)
 
 
 def hello_card(uid: str, home: str = "") -> dict[str, str]:

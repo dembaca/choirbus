@@ -7,10 +7,16 @@
 # prompt to the model's context (checked with Claude Code 2.1.332, #772); it does keep both
 # in the session's transcript file, which the agent can read (named under the limits that
 # stay in ADR-028).
+# Its argument is the typed prompt: the join, `again` (a new approval now) or `rotate` (a new
+# host key for this machine, RT-6.34 step 10). Only turn-status.sh runs it, never an agent.
 #
-#   join-command.sh "/choirbus:join"          # the join and the login's state
-#   join-command.sh "/choirbus:join again"    # a new approval now, as the login command's again
-#   join-command.sh "/choirbus:join rotate"   # a new host key for this machine (RT-6.34 step 10)
+# For `rotate` it first checks that the hook input (CB_HOOK_INPUT, turn-status.sh's) is Claude
+# Code's for a prompt the person typed, not a call from an agent's own Bash (cb_typed_by_person),
+# then writes a one-time nonce beside the session's endpoint file (cb_rotate_nonce) and hands it
+# to the script, which sends it: the server rotates only with it. Together they stop an agent that
+# runs the route, the script or this hook in its turn, by mistake or told to by a post; a process
+# of the same user that forges the hook input and a transcript on purpose is not stopped
+# (RT-6.34 step 10).
 #
 # /choirbus:login [again] is the old name, an alias for one release. Never writes the join:
 # that is the join line in the person's own shell. Without jq nothing is printed and
@@ -26,8 +32,23 @@ esac
 command -v jq >/dev/null 2>&1 || exit 0
 
 here="$(cd "$(dirname "$0")" && pwd)"
-# shellcheck disable=SC2086 # arg is "", "again" or "rotate", one word
-lines="$(bash "$here/../cli/choirbus-login.sh" $arg 2>&1)"
+if [[ "$arg" == rotate ]]; then
+  # shellcheck source=../cli/choirbus-lib.sh
+  CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$here/../cli/choirbus-lib.sh"
+  if ! cb_typed_by_person "/choirbus:join rotate"; then
+    lines="Host key not rotated: only /choirbus:join rotate typed by the person in Claude Code rotates it, never a call from an agent's turn."$'\n'
+    lines+="$(bash "$here/../cli/choirbus-login.sh" 2>&1)"
+  elif cb_rotate_nonce; then
+    lines="$(CB_LOGIN_ROTATE_NONCE="$cb_rotate_nonce_value" bash "$here/../cli/choirbus-login.sh" rotate 2>&1)"
+    rm -f "$cb_rotate_nonce_file"  # the server took it; left only when none answered
+  else
+    lines="Host key not rotated: the one-time proof could not be written beside this session's MCP server."$'\n'
+    lines+="$(bash "$here/../cli/choirbus-login.sh" 2>&1)"
+  fi
+else
+  # shellcheck disable=SC2086 # arg is "" or "again", one word
+  lines="$(bash "$here/../cli/choirbus-login.sh" $arg 2>&1)"
+fi
 [[ -n "$lines" ]] || lines="The bus gave no answer."
 # Claude Code frames a block as "operation blocked by hook": the first line says it is an answer, not an error,
 # and `suppressOriginalPrompt` leaves the typed command out of the frame.

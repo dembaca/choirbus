@@ -504,7 +504,7 @@ Mattermost. Once a home can exist without Mattermost, the two channel
 settings need a `CB_` name that is not about Mattermost; that is a change of
 its own, not part of this rename.
 
-### Hooks and scripts (13)
+### Hooks and scripts (14)
 
 These live in `cli/` and `hooks/`. The scripts also read most names of the table
 above; those are renamed there (the corral host hooks' rows went with the hooks, plan B
@@ -513,6 +513,7 @@ piece 14d step 4a).
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CB_HOOK_SESSION_ID` | `CB_HOOK_SESSION_ID` | no | `cli/choirbus-lib.sh` | new with release 0.130.0, no old spelling; internal: the hook input's `session_id`, kept beside `CLAUDE_CODE_SESSION_ID` by `cb_read_hook_input`, so `cb_bus_file` tries both (RT-6.57) |
+| `CB_LOGIN_ROTATE_NONCE` | `CB_LOGIN_ROTATE_NONCE` | no | `cli/choirbus-login.sh` | new with release 0.131.0, no old spelling; internal: the one-time nonce `hooks/join-command.sh` wrote for the person's typed `/choirbus:join rotate`, handed to the script, which sends it to `POST /v1/login/rotate`; without it the script makes no rotation (RT-6.34 step 10) |
 | `CB_WORKSPACE_KEY` | `CB_WORKSPACE_KEY` | no | `hookapi.py`, `session_file.py`; `cli/choirbus-lib.sh` | new with release 0.130.0, no old spelling; in the endpoint file, the first 16 hex of sha1 of the workspace the server serves, as `keyed_path` hashes it: a hook whose session ids name no file finds a live Claude Code server of its workspace by it, for the cause line only, never to speak through it (RT-6.57) |
 | `MM_AGENT_SESSION_FILE` | `CB_AGENT_SESSION_FILE` | no | `cli/choirbus-lib.sh` | |
 | `MM_BOT_TOKEN_FD` | `CB_MM_BOT_TOKEN_FD` | yes | read by nothing since 0.118.0 (ADR-032); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | was internal: handed the token to a helper on a file descriptor |

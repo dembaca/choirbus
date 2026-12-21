@@ -277,8 +277,8 @@ SERVE: tuple[tuple[str, str], ...] = (
     ("CB_AGENT_HOMES", "CB_CONSOLE_SERVE_AGENT_HOMES"),
     ("CB_NATS_HOMES", "CB_CONSOLE_SERVE_NATS_HOMES"),
     ("CB_MM_BRIDGE_BOT", "CB_CONSOLE_SERVE_MM_BRIDGE_BOT"),
-    # the old labels of the two renamed in 0.118.0 (CB_MM_CHANNEL, CB_MM_PROJECT_CHANNEL,
-    # served.OLD_LABELS) were served beside the new ones until 0.121.x (#815): not since 0.122.0
+    # the old labels of the two renamed in 0.118.0 (CB_MM_CHANNEL, CB_MM_PROJECT_CHANNEL) were
+    # served beside the new ones until 0.121.x (#815); no host reads them since 0.131.0 (#1127)
 )
 SERVED_VALUE_MAX = 4096        # one served value
 SERVED_BODY_MAX = 16 * 1024    # the whole answer, pin included; the fetch's bound

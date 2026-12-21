@@ -110,10 +110,10 @@ def test_hooks_find_the_file_the_server_names():
 def test_hooks_launch_under_bash():
     """Regression: `sh` is dash on Debian; the scripts use <<< and [[ ]]."""
     hooks = json.loads((REPO / "hooks/hooks.json").read_text())["hooks"]
-    for entries in hooks.values():
-        for entry in entries:
-            for hook in entry["hooks"]:
-                assert hook["command"].startswith("bash "), hook["command"]
+    every = [hook for entries in hooks.values() for entry in entries for hook in entry["hooks"]]
+    # An mcp_tool hook is a call to the plugin's server (RT-6.60), no shell.
+    commands = [hook["command"] for hook in every if hook["type"] != "mcp_tool"]
+    assert commands and all(c.startswith("bash ") for c in commands), commands
 
 
 def test_stop_hook_without_bus_exits_zero():

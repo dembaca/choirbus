@@ -10,6 +10,48 @@ bundled NATS, the chart's configuration already holds them; with a NATS of your 
 with [`services/auth/nats-server.example.conf`](../../services/auth/nats-server.example.conf).
 Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 
+## Upgrading to 0.131.0: a console of 0.118.0 or later
+
+**The console first.** A host of 0.131.0 takes its lobby and its homes from a console's answer only
+under `CB_AGENT_LOBBY` and `CB_AGENT_HOMES`; the old labels `CB_MM_CHANNEL` and
+`CB_MM_PROJECT_CHANNEL`, which consoles of 0.118.0 to 0.121.x served beside them, are left out
+(#1127). Every console of 0.118.0 or later serves the new names, so with such a console there is
+nothing to do; a console before 0.118.0 is updated before the hosts, or they get no lobby and no
+home from it. No settings fingerprint moves: neither label is among the fingerprinted values. A
+host that goes straight from 0.117.x or older to 0.131.0 reports the lobby and the homes as changed
+once at its first start; that is harmless.
+
+**Images tagged `:dev`** come from the `dev` branch on every push, before any test
+([ADR-039](../arc42/09-architecture-decisions.md#adr-039-a-long-lived-dev-branch-for-the-lab-main-for-releases-only-and-hotfixes-from-the-last-tag)):
+for a lab, never for an installation that runs a release. Releases keep their signed tags and
+`v<x.y.z>` images as before.
+
+**Claude Code 2.1.118 or later** on every host whose agents run in Claude Code (`Needs: claude
+code 2.1.118 or later.`, #1232). The plugin's hooks now include `mcp_tool` hooks, with which the
+MCP server follows its session across `/clear`, a resume and `--continue`
+([RT-6.60](../arc42/06-runtime-view.md#660-the-server-follows-its-session-across-clear-and-a-resume));
+Claude Code knows that hook type from 2.1.118 on, and 2.1.117 drops every hook of the plugin,
+the turn hooks too. Update Claude Code before the plugin. OpenCode and pi are not affected.
+
+**A new host key only by the person** (#1231,
+[RT-6.34 step 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): `/choirbus:join
+rotate` rotates only when the person typed it in Claude Code; the prompt hook hands the server a
+one-time nonce, and a call without it is refused. `choirbus-login.sh` no longer offers `rotate`,
+and OpenCode and pi have no way to rotate: there the person removes the store's entries by hand,
+or types the command in Claude Code on that machine. Where a runbook or a person's notes name
+`choirbus-login.sh rotate`, point them to the slash command.
+
+**The crown keeps its place at the 23-hour renewal** (#1242,
+[RT-6.38 step 1](../arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)): before, a crown holder's
+claim was renewed as a new claim every 23 hours, so the crown moved behind the agents that stood behind it
+and a home rotated its coordinator once a day. Now the renewal names the place it keeps (`since`) and the
+holder stays; a handover (`release(to=…)`) keeps its target in front. **Update every server of a home
+to 0.131.0:** a host of 0.130.0 or older reads the renewal as a plain claim, and the sender sends the
+place only while every agent of the home with a claim or a membership shows 0.131.0 on its presence card
+(one without a card counts as older), so in a mixed fleet the crown still rotates once a day, as before,
+until the last host is updated. No setting changes. One bound remains: a place is kept for 7 days at most,
+so the crown rotates once a week at the latest.
+
 ## Upgrading to 0.130.0: the chart, and no command at the host
 
 **The servers,** in one `helm upgrade` of the chart 0.130.0:

@@ -3,14 +3,17 @@
 stored token is revoked, and the running process keeps its login in memory only."""
 import asyncio
 import contextlib
+import os
 import threading
+import time
 
 import httpx
+from collections.abc import Awaitable, Callable
 import pytest
 from test_login import ISSUER, Note, Script, mk, put, stored
 from test_login_command import api  # noqa: F401, F811 — the hook API fixture
 
-from choirbus import keystore, login, login_notice, natsbus
+from choirbus import keystore, login, login_notice, natsbus, rotate_nonce, session_file
 
 
 def _host(store: keystore.KeyStore, transport: httpx.MockTransport | None = None,
@@ -20,6 +23,12 @@ def _host(store: keystore.KeyStore, transport: httpx.MockTransport | None = None
     return login.Login(login.Settings(ISSUER, "agent-bus", "host"), store=store, human=lambda: "alice",
                        http=http, notifier=Note(), now=lambda: clock[0], sleep=lambda s: asyncio.sleep(0))
 
+
+async def _settled(lg: login.Login) -> None:
+    """The rotation's tasks (store work, revocations) run to their end, each logged, never raised."""
+    while lg._rotate_tasks:
+        await asyncio.gather(*lg._rotate_tasks, return_exceptions=True)
+        await asyncio.sleep(0)  # the done callbacks that drop them run next
 
 async def test_rotate_removes_the_host_key_and_the_stored_login_and_keeps_the_live_key(tmp_path, monkeypatch):
     """RT-6.34 step 10: rotate removes the seed and the refresh token from the store and from the
@@ -50,8 +59,7 @@ async def test_rotate_revokes_the_stored_token_and_the_login_lives_on_in_memory_
     first = await lg.access_token()
     assert script.device_requests == 1 and stored(store) == "refresh-secret-1"
     assert await lg.rotate() == login.ROTATED_REVOKING
-    assert lg._revoke_task is not None
-    await lg._revoke_task
+    await _settled(lg)
     assert script.revoked == ["refresh-secret-1"]
     clock[0] += natsbus.RENEW_SEC
     assert await lg.access_token() != first
@@ -91,8 +99,7 @@ async def test_a_failing_revoke_still_rotates(tmp_path, monkeypatch):
     lg.nkey()
     put(store, "refresh-old")
     assert await lg.rotate() == login.ROTATED_REVOKING
-    assert lg._revoke_task is not None
-    await lg._revoke_task  # logged, never raised
+    await _settled(lg)  # logged, never raised
     assert stored(store) is None and store.load(keystore.NKEY_SEED) is None
 
 
@@ -126,15 +133,98 @@ async def test_rotate_says_so_when_the_store_refuses(monkeypatch):
     assert await _host(Refusing()).rotate() == login.ROTATE_FAILED
 
 
+NONCE = "0123456789abcdef" * 4
+
+
+def _nonce(text: str = NONCE, age: float = 0.0) -> None:
+    """The prompt hook's nonce file, as cb_rotate_nonce writes it, `age` seconds old."""
+    p = rotate_nonce.path()
+    session_file.write_private(p, text + "\n")
+    t = time.time() - age
+    os.utime(p, (t, t))
+
+
 async def test_the_rotate_route_answers_what_it_did_beside_the_state(api, monkeypatch):  # noqa: F811
     h = await api()
-    r = await h.post("/v1/login/rotate", json={})
+    _nonce()
+    r = await h.post("/v1/login/rotate", json={"nonce": NONCE})
     assert r.status_code == 503 and r.json()["state"] == "none" and "rotated" not in r.json()
+    assert not rotate_nonce.path().exists()  # taken even so
     lg = _host(keystore.Ephemeral())
     monkeypatch.setattr(login, "current", lambda: lg)
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
-    got = (await h.post("/v1/login/rotate", json={})).json()
+    _nonce()
+    got = (await h.post("/v1/login/rotate", json={"nonce": NONCE})).json()
     assert got["rotated"] == login.ROTATED and got["state"] == "starting" and "bus" in got
+
+
+async def test_the_rotate_route_takes_a_valid_nonce_once(api, monkeypatch):  # noqa: F811
+    """RT-6.34 step 10: the person's nonce rotates once; the same nonce again is refused, since
+    the file is gone."""
+    h = await api()
+    lg = _host(keystore.Ephemeral())
+    monkeypatch.setattr(login, "current", lambda: lg)
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    _nonce()
+    first = await h.post("/v1/login/rotate", json={"nonce": NONCE})
+    assert first.status_code == 200 and first.json()["rotated"] == login.ROTATED
+    again = await h.post("/v1/login/rotate", json={"nonce": NONCE})
+    assert again.status_code == 403 and again.json()["rotated"] == rotate_nonce.refusal("missing")
+
+
+@pytest.mark.parametrize("case", [
+    (None, NONCE, "missing"),            # no file: the person typed nothing
+    (NONCE, None, "wrong"),              # the call carries none
+    (NONCE, "f" * 64, "wrong"),          # another nonce
+    (NONCE, 12345, "wrong"),             # not a string
+    ("", "", "missing"),                 # an empty file never matches an empty nonce
+    ("not-hex", "not-hex", "missing"),   # only the hook's form counts
+])
+async def test_the_rotate_route_refuses_without_the_persons_nonce(api, monkeypatch, case):  # noqa: F811
+    """RT-6.34 step 10: without the nonce the prompt hook wrote, nothing rotates: 403, `rotated`
+    says why without the nonce, and the file is gone whether or not it matched.
+    `case` is (written, sent, why)."""
+    written, sent, why = case
+    h = await api()
+    rotated: list[bool] = []
+
+    async def rotate() -> str:
+        rotated.append(True)
+        return login.ROTATED
+
+    lg = _host(keystore.Ephemeral())
+    monkeypatch.setattr(lg, "rotate", rotate)
+    monkeypatch.setattr(login, "current", lambda: lg)
+    if written is not None:
+        _nonce(written)
+    r = await h.post("/v1/login/rotate", json={} if sent is None else {"nonce": sent})
+    assert r.status_code == 403 and rotated == []
+    assert r.json()["rotated"] == rotate_nonce.refusal(why) and NONCE not in r.text
+    assert not rotate_nonce.path().exists()
+
+
+async def test_the_rotate_route_refuses_an_expired_nonce(api, monkeypatch):  # noqa: F811
+    """RT-6.34 step 10: a nonce older than rotate_nonce.TTL_SEC counts as none, and is removed."""
+    h = await api()
+    monkeypatch.setattr(login, "current", lambda: _host(keystore.Ephemeral()))
+    _nonce(age=rotate_nonce.TTL_SEC + 5)
+    r = await h.post("/v1/login/rotate", json={"nonce": NONCE})
+    assert r.status_code == 403 and r.json()["rotated"] == rotate_nonce.refusal("expired")
+    assert not rotate_nonce.path().exists()
+
+
+def test_a_nonce_file_open_to_others_or_a_link_counts_as_none(tmp_path):
+    """RT-6.34 step 10: only a regular file of this user, closed to group and world, holds the
+    nonce; a link in its place is removed, never followed."""
+    _nonce()
+    rotate_nonce.path().chmod(0o644)
+    assert rotate_nonce.take(NONCE) == "missing" and not rotate_nonce.path().exists()
+    target = tmp_path / "elsewhere"
+    target.write_text(NONCE)
+    target.chmod(0o600)
+    rotate_nonce.path().symlink_to(target)
+    assert rotate_nonce.take(NONCE) == "missing"
+    assert not rotate_nonce.path().is_symlink() and target.exists()
 
 
 def test_the_texts_name_the_store_and_the_keycloak_session():
@@ -179,8 +269,7 @@ async def test_a_renewal_waiting_on_the_file_lock_while_rotate_runs_asks_no_appr
     store.release.set()
     with contextlib.suppress(login.LoginError):  # the kept token, or a restart once revoked
         await renewal
-    assert lg._revoke_task is not None
-    await lg._revoke_task
+    await _settled(lg)
     assert script.device_requests == 1 and stored(store) is None
     assert store.load(keystore.cooldown_entry(ISSUER, "agent-bus", "alice")) is None
 
@@ -202,8 +291,7 @@ async def test_rotate_answers_before_the_revocation(tmp_path, monkeypatch):
     assert await lg.rotate() == login.ROTATED_REVOKING
     assert script.revoked == [] and stored(store) is None
     go.set()
-    assert lg._revoke_task is not None
-    await lg._revoke_task
+    await _settled(lg)
     assert script.revoked == ["refresh-old"]
 
 
@@ -225,8 +313,7 @@ async def test_rotate_with_the_lock_held_elsewhere_is_busy_removes_nothing_and_i
     assert lg._kept is None  # the login still lives in the store
     store.unlock(other)
     assert await lg.rotate() == login.ROTATED_REVOKING
-    assert lg._revoke_task is not None
-    await lg._revoke_task
+    await _settled(lg)
 
 
 def test_the_rotate_lock_wait_fits_the_hook():
@@ -250,8 +337,7 @@ async def test_a_second_rotate_keeps_the_login_held_in_memory(tmp_path, monkeypa
     lg = _host(store, httpx.MockTransport(handler), clock)
     await lg.access_token()
     assert await lg.rotate() == login.ROTATED_REVOKING
-    assert lg._revoke_task is not None
-    await lg._revoke_task
+    await _settled(lg)
     assert lg._kept == "refresh-secret-1"
     assert await lg.rotate() == login.ROTATED  # nothing stored any more
     assert lg._kept == "refresh-secret-1"
@@ -271,6 +357,77 @@ async def test_rotate_removes_the_refresh_entry_from_the_login_store_and_the_see
     put(tokens, "refresh-old")
     lg._revoke = lambda token: asyncio.sleep(0)  # type: ignore[method-assign]
     assert await lg.rotate() == login.ROTATED_REVOKING
-    assert lg._revoke_task is not None
-    await lg._revoke_task
+    await _settled(lg)
     assert stored(tokens) is None and keys.load(keystore.NKEY_SEED) is None
+
+
+def _stalled_revoke(script: Script, gate: asyncio.Event) -> Callable[[httpx.Request], Awaitable[httpx.Response]]:
+    """Keycloak's revoke endpoint held until `gate` opens; every other call as `script` answers."""
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/revoke"):
+            await gate.wait()
+        return script(request)
+    return handler
+
+
+async def test_every_revocation_is_held_until_done(tmp_path, monkeypatch):
+    """Review of #1222: asyncio holds a task weakly, and a second rotation overwrote the first
+    one's revocation. Each one is held in `_rotate_tasks` and dropped once done."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    script, store, gate = Script(), keystore.HostFile(tmp_path / "login"), asyncio.Event()
+    lg = _host(store, httpx.MockTransport(_stalled_revoke(script, gate)))
+    lg.nkey()
+    put(store, "refresh-a")
+    assert await lg.rotate() == login.ROTATED_REVOKING
+    put(store, "refresh-b")
+    assert await lg.rotate() == login.ROTATED_REVOKING
+    assert len(lg._rotate_tasks) == 2  # both revocations, neither lost
+    gate.set()
+    await _settled(lg)
+    assert sorted(script.revoked) == ["refresh-a", "refresh-b"] and lg._rotate_tasks == set()
+
+
+async def test_the_rotation_tasks_end_with_the_login(tmp_path, monkeypatch):
+    """Review of #1222: `cancel` (the server stops) cancels a revocation still running, as it
+    cancels `again`'s request."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    script, store = Script(), keystore.HostFile(tmp_path / "login")
+    lg = _host(store, httpx.MockTransport(_stalled_revoke(script, asyncio.Event())))
+    lg.nkey()
+    put(store, "refresh-a")
+    assert await lg.rotate() == login.ROTATED_REVOKING
+    (task,) = lg._rotate_tasks
+    lg.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert task.cancelled() and lg._rotate_tasks == set() and script.revoked == []
+
+
+async def test_a_slow_store_still_gets_an_answer_in_time(tmp_path, monkeypatch, caplog):
+    """Review of #1222: the lock wait is not the whole budget, the store's calls (a keychain's
+    subprocesses) add to it. Past ROTATE_ANSWER_SEC the person gets ROTATE_SLOW, the work ends in
+    the background and the log says how."""
+    release = threading.Event()
+
+    class Slow(keystore.Ephemeral):
+        def delete(self, name: str) -> None:
+            release.wait(5)
+            super().delete(name)
+
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    monkeypatch.setattr(login, "ROTATE_ANSWER_SEC", 0.1)
+    lg = _host(Slow())
+    lg.nkey()
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    assert await lg.rotate() == login.ROTATE_SLOW
+    assert loop.time() - start < 1.0 and lg._rotate_tasks
+    release.set()
+    with caplog.at_level("WARNING", logger="choirbus.login"):
+        await _settled(lg)
+    assert "rotate: finished after the answer: Host key rotated" in caplog.text
+
+
+def test_the_answer_fits_the_hooks_call():
+    """The lock wait and the store's calls together stay inside the prompt hook's 3 s."""
+    assert login.ROTATE_LOCK_WAIT_SEC < login.ROTATE_ANSWER_SEC < 3.0
+    assert "2.5 s" in login.ROTATE_SLOW

@@ -10,6 +10,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 )
 
@@ -237,5 +238,68 @@ func TestAgentsTheMandateEndsOnUnbindAndOnANewOwner(t *testing.T) {
 	e.send(t, "POST", "/v1/homes/mine/accept", e.bob, "", 200)
 	if a := e.home(t, "mine").Agents; a == nil || a.Mandate != nil || a.AskMode != "coordinator" {
 		t.Fatalf("after the handover: %+v", a)
+	}
+}
+
+// onlyTheMode says the settings hold the ask mode and no mandate.
+func onlyTheMode(a *directory.Agents) bool {
+	return a != nil && a.Mandate == nil && a.AskMode == "coordinator"
+}
+
+// ADR-023 point 6, #1134: the halt or the retirement of the home a mandate
+// names ends that mandate too, in the entry of the home it binds, and a lift
+// brings none back; the settings beside it stay.
+func TestAgentsTheMandateEndsWhenTheHomeItNamesIsHaltedOrRetired(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 10})
+	for _, n := range []string{"mine", "ops", "ops2", "ops3"} {
+		e.create(t, e.carol, n)
+	}
+	set := func(named string) {
+		e.send(t, "PUT", agentsPath, e.carol, `{"ask_mode":"coordinator","mandate":{"home":"`+named+`"}}`, 200)
+	}
+	gone := func(when string) {
+		t.Helper()
+		if !onlyTheMode(e.home(t, "mine").Agents) {
+			t.Fatalf("%s: %+v", when, e.home(t, "mine").Agents)
+		}
+	}
+	set("ops")
+	e.send(t, "POST", "/v1/homes/ops/halt", e.carol, `{}`, 200)
+	gone("the named home halted")
+	e.send(t, "DELETE", "/v1/homes/ops/halt", e.carol, "", 200)
+	gone("and lifted again")
+	set("ops2")
+	e.send(t, "POST", "/v1/homes/ops2/retire", e.carol, "", 200)
+	gone("the named home retired")
+	set("ops3")
+	e.send(t, "POST", "/v1/admin/homes/ops3/halt", e.admin, `{}`, 200)
+	gone("the named home halted by an administrator")
+	set("ops")
+	if a := e.home(t, "mine").Agents; !names(directory.Channel{Agents: a}, "ops") {
+		t.Fatalf("a mandate naming a home that is not closed stays: %+v", a)
+	}
+}
+
+// #1134: a halt that comes between the check of the named home and the write
+// of the mandate is seen by the setter after its write: the mandate is ended
+// and the answer is 409.
+func TestAgentsAMandateWrittenWhileTheNamedHomeIsHaltedIsEnded(t *testing.T) {
+	e := setupHomes(t, Config{HomesPerPerson: 10})
+	e.create(t, e.carol, "mine")
+	e.create(t, e.carol, "ops")
+	t.Cleanup(func() { afterMandateCheck = func() {} })
+	afterMandateCheck = func() { // the halt's write lands here, its scan found no mandate yet
+		c, rev, _, err := e.store.Channel(ctx(t), "ops")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Halt = &directory.Halt{By: "sub-carol", At: time.Now()}
+		if _, err := e.store.PutChannel(ctx(t), c, rev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.send(t, "PUT", agentsPath, e.carol, `{"mandate":{"home":"ops"}}`, 409)
+	if a := e.home(t, "mine").Agents; a != nil && a.Mandate != nil {
+		t.Fatalf("the mandate stands: %+v", a)
 	}
 }
