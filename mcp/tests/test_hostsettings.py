@@ -357,6 +357,12 @@ def test_a_value_set_in_the_environment_that_the_console_serves_otherwise_is_an_
     quiet = run(given(CB_NATS_URL="tls://mine.example.org:4222"), store, answering(body({**ALL, "CB_NATS_URL": ""})))
     assert quiet.differs == ()  # the console serves none for it: nothing is overridden
     assert "hint" not in hostsettings.info() and hostsettings.with_nats_hint("restart") == "restart"
+    same = run(given(CB_NATS_URL="TLS://Mine.example.org:4222/"), store, answering(body({**ALL, "CB_NATS_URL": "tls://mine.example.org:4222"})))
+    assert same.differs == () and hostsettings.nats_hint() == ""  # case and a closing slash are no other NATS
+    both = run(given(CB_NATS_URL="tls://b:4222 tls://a:4222"), store, answering(body({**ALL, "CB_NATS_URL": "tls://a:4222,tls://b:4222"})))
+    assert both.differs == ()  # a list in another order is the same
+    refused = run({**given(CB_NATS_URL="tls://mine.example.org:4222"), "CB_SETTINGS_FINGERPRINT": "0" * 64}, store, answering())
+    assert refused.reason and refused.differs and hostsettings.nats_hint() == "" and "hint" not in hostsettings.info()  # a fingerprint mismatch is the cause then
     only_urls = run(given(CB_RECORDS_URL="https://other.example.org/records"), store, answering())
     assert only_urls.differs == ("CB_RECORDS_URL (set in the environment)",) and hostsettings.nats_hint() == ""  # another one: no NATS hint
 
