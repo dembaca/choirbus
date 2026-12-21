@@ -84,11 +84,12 @@ func TestTheConsolesKeysAreRefusedWhenChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	sig := env.Proofs["new_key_assertion"].Signature
-	bad := strings.Replace(v.FirstKey, signedobj.B64u(sig), signedobj.B64u(append([]byte{sig[0] ^ 1}, sig[1:]...)), 1)
-	if bad == v.FirstKey {
-		t.Skip("the signature is not found as one piece of the envelope text")
+	was, now := signedobj.B64u(sig), signedobj.B64u(append([]byte{sig[0] ^ 1}, sig[1:]...))
+	if !strings.Contains(string(raw), was) {
+		t.Fatal("the signature is not found in the decoded envelope")
 	}
-	if _, err := Register(rely, empty, v.Anchor, bad, at); err == nil {
+	bad := signedobj.B64u([]byte(strings.Replace(string(raw), was, now, 1)))
+	if _, err := Register(rely, empty, v.Anchor, bad, at); rule(err) != "signature" {
 		t.Fatal("a changed signature is taken in")
 	}
 }
