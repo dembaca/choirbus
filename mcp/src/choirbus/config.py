@@ -121,6 +121,7 @@ RENAMED: dict[str, tuple[str, ...]] = {
     "CB_BUS_MAX_TIME": ("MM_BUS_MAX_TIME",),
     "CB_BUS_UPLOAD": ("MM_BUS_UPLOAD",),
     "CB_HOOK_SESSION_ID": (),  # a hook input's session id, beside CLAUDE_CODE_SESSION_ID (RT-6.57)
+    "CB_LOGIN_ROTATE_NONCE": (),  # the prompt hook's one-time nonce for the typed /choirbus:join rotate (RT-6.34 step 10)
     "CB_LISTEN_POLL_SEC": ("MM_LISTEN_POLL_SEC",),
     "CB_MM_TEAM_ID": ("MM_TEAM_ID",),
     # Keys in the session files.

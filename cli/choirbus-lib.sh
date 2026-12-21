@@ -494,6 +494,66 @@ cb_bus_file() {
   cb_bus_workspace_file "$any"
 }
 
+# The one-time proof that the person typed /choirbus:join rotate (RT-6.34 step 10,
+# mcp/.../rotate_nonce.py): the prompt hook writes a random nonce, 32 bytes as 64 hex, beside this
+# session's endpoint file and keyed as it is (rotate-nonce-<key>.env for endpoint-<key>.env), 0600
+# and renamed into place, and sends it in the rotate call; the server takes it once, at most 120 s
+# old. Sets cb_rotate_nonce_value and cb_rotate_nonce_file; fails, writing nothing, without the
+# session's endpoint file or a random source. Only join-command.sh calls it.
+cb_rotate_nonce() {
+  local ep d n tmp
+  cb_rotate_nonce_value="" cb_rotate_nonce_file=""
+  ep="$(cb_bus_file 2>/dev/null)" || return 1
+  [[ "${ep##*/}" == endpoint-*.env ]] || return 1
+  d="$(dirname "$ep")"
+  n="$(od -An -N32 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+  [[ "$n" =~ ^[0-9a-f]{64}$ ]] || return 1
+  tmp="$(umask 077 && mktemp "$d/.rotate-nonce.XXXXXX")" || return 1
+  if ! { printf '%s\n' "$n" >"$tmp" && mv -f "$tmp" "$d/rotate-nonce-${ep##*/endpoint-}"; }; then
+    rm -f "$tmp"
+    return 1
+  fi
+  # shellcheck disable=SC2034  # read by join-command.sh
+  cb_rotate_nonce_value="$n" cb_rotate_nonce_file="$d/rotate-nonce-${ep##*/endpoint-}"
+}
+
+# Whether $1 (the command) came as Claude Code's UserPromptSubmit hook for a prompt the person
+# typed, not from an agent that runs the hook script from its own Bash (RT-6.34 step 10): the hook
+# input in CB_HOOK_INPUT (turn-status.sh's) names the event UserPromptSubmit and exactly that
+# prompt, and its transcript_path names this session's transcript, whose last message is the
+# assistant's closing words (no tool_use) or the typed command, plain or in Claude Code's
+# <command-name>/<command-args> form (the command's expanded text after it is isMeta and
+# skipped). An agent that runs the script in
+# its turn has a tool_use of its own pending there, or a tool_result of a parallel call; a
+# person's prompt comes between turns. Deliberate forging stays possible: a
+# process of the same user can build the input and a transcript file, or time a call after its
+# turn ended.
+cb_typed_by_person() {
+  local in="${CB_HOOK_INPUT:-}" tp last
+  command -v jq >/dev/null 2>&1 || return 1
+  [[ "$(jq -r '.hook_event_name // "" | strings' <<<"$in" 2>/dev/null)" == UserPromptSubmit ]] || return 1
+  [[ "$(jq -r '.prompt // "" | strings | gsub("^[[:space:]]+|[[:space:]]+$"; "")' <<<"$in" 2>/dev/null)" == "$1" ]] || return 1
+  tp="$(jq -r '.transcript_path // "" | strings' <<<"$in" 2>/dev/null)"
+  [[ -n "$tp" && -f "$tp" && ! -L "$tp" ]] || return 1
+  last="$(tail -n 200 "$tp" 2>/dev/null | jq -c 'select((.type == "user" or .type == "assistant") and (.isMeta | not))' 2>/dev/null | tail -n 1)"
+  [[ -n "$last" ]] || return 0  # a new session: nothing of the agent's yet
+  # Between turns the last message is the assistant's closing words or the typed prompt itself;
+  # an assistant's tool_use, or a user line with a tool_result (one of parallel calls came
+  # back while another runs), means a turn is running.
+  jq -e --arg cmd "$1" '
+    def t: gsub("^[[:space:]]+|[[:space:]]+$"; "");
+    # a slash command as Claude Code writes it: <command-name>/x</command-name> … <command-args>a</command-args>
+    def typed: [(capture("<command-name>(?<n>[^<]*)</command-name>").n // ""),
+                ((capture("<command-args>(?<a>[^<]*)</command-args>").a // "") | t)]
+               | map(t) | map(select(. != "")) | join(" ");
+    (.message.content // "") as $c
+    | if .type == "assistant" then ($c | type) != "array" or ($c | all(.[]; .type? != "tool_use"))
+      elif ($c | type) == "string" then ($c | t) == $cmd or ($c | typed) == $cmd
+      else ($c | type) == "array" and ($c | length) > 0 and ($c | all(.[]; .type? == "text"))
+        and ([$c[].text] | join("") | t) == $cmd
+      end' <<<"$last" >/dev/null 2>&1
+}
+
 # The first 16 hex of sha1 of $1, as keyed_path hashes a session id or a workspace.
 cb_key16() {
   printf '%s' "$1" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16
@@ -717,7 +777,7 @@ cb_read_hook_input() {
 # seconds, default 3), and none runs past CB_BUS_DEADLINE (epoch seconds)
 # when a hook set one for its whole run.
 cb_bus() {
-  local method="$1" path="$2" payload="${3:-}" ep="" key="" f k v resp oep="" okey="" sid
+  local method="$1" path="$2" payload="${3:-}" ep="" key="" f k v resp oep="" okey="" sid body=""
   CB_BUS_STATUS="" CB_BUS_BODY="" CB_BUS_FROM="" cb_bus_session_refused=""
   # The session's file first (#610): it names the server that runs now.
   if f="$(cb_bus_file)"; then
@@ -755,10 +815,19 @@ cb_bus() {
     # A file's bytes as the body (POST /v1/files, RT-6.33): curl reads it here,
     # in the sandbox, with the agent's own rights; the server opens no path.
     args+=(-H "Content-Type: application/octet-stream" -H "Expect:" --data-binary "@${CB_BUS_UPLOAD}")
+  elif [[ -n "$payload" && -n "${cb_bus_private_body:-}" && -n "$f" ]]; then
+    # A body with a one-time proof (rotate's nonce, RT-6.34 step 10): from a file closed to
+    # others beside the endpoint file, never curl's argv, which any process sees while it runs.
+    body="$(umask 077 && mktemp "$(dirname "$f")/.cb-body.XXXXXX")" || return 1
+    printf '%s' "$payload" >"$body" || { rm -f "$body"; return 1; }
+    args+=(-H "Content-Type: application/json" --data-binary "@$body")
   elif [[ -n "$payload" ]]; then
     args+=(-H "Content-Type: application/json" --data-raw "$payload")
   fi
-  resp="$(cb_curl_auth "$key" "${args[@]}" "${ep%/}${path}" 2>/dev/null)" || return 1
+  resp="$(cb_curl_auth "$key" "${args[@]}" "${ep%/}${path}" 2>/dev/null)"
+  local rc=$?
+  [[ -z "$body" ]] || rm -f "$body"
+  (( rc == 0 )) || return 1
   CB_BUS_STATUS="${resp##*$'\n'}"
   CB_BUS_BODY="${resp%$'\n'*}"
   # Refused as another session's caller (#469): no server of this session answered,

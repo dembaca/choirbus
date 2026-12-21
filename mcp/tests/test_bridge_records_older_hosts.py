@@ -88,7 +88,7 @@ PROVEN = {
         # #1190/#1193 (0.130.0, ADR-038; again for the closed state of an old trust.json): trust.py, ownerkeys, pinning, joinfile, config and natsbus's trust
         # handler lost the host's commands, trust.json and the mark, which this walk reaches; no reader of a
         # bridge record changed: the tags pass again
-        "1a3ce790be0353f6d413756ba2a48844fd448bbe680b26bc7b858d1877b5fbaa",
+        "59e3c7870fafb5bcbeabdb76f7201ad4c8037740b40e6eab1d15d9be1a70ec88",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -96,7 +96,7 @@ PROVEN = {
         # changed (two dead names), no reader of a bridge record: the tags pass again; #1200 (0.130.0,
         # RT-6.57): config knows CB_HOOK_SESSION_ID and CB_WORKSPACE_KEY, no reader of a bridge record
         # changed: the tags pass again
-        "e3b8800397bd5db0b9dec0fb67a828e4d70eeb7104c6b537342c1c75fdf13013",
+        "80e501c7f064f4ca399e95baabadc0ea2fba60556e79021801796276a3cdb6c2",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

@@ -15,5 +15,6 @@ the server is not there and how to start it without a new session.
 Run nothing: no tool, no script, no bus tool that shows the login. Tell the person in one
 sentence that `/choirbus:join` got no answer from the bus here (typed as `/join`, it should
 be typed in full), and that they can run
-`choirbus-login.sh` (with `again` for a new approval, `rotate` for a new host key) in their own shell, from the folder
-`cli/` beside this plugin. Never ask for, repeat or post a login link or code.
+`choirbus-login.sh` (with `again` for a new approval) in their own shell, from the folder
+`cli/` beside this plugin. A new host key only comes from `/choirbus:join rotate` typed by the person,
+answered by the hook: the script makes none (RT-6.34 step 10). Never ask for, repeat or post a login link or code.
