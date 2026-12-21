@@ -33,6 +33,7 @@ FOREIGN_WINDOW = 60.0
 
 _seen: OrderedDict[str, None] = OrderedDict()  # authors whose new HELLO this server marked (LRU)
 _foreign_wakes: deque[float] = deque()  # when another owner's agents last woke the holder
+_listed: OrderedDict[str, bool] = OrderedDict()  # a listed HELLO's verdict, by post id (`listed_wakes`)
 
 
 def _first(user_id: str) -> bool:
@@ -58,6 +59,18 @@ def _within_budget(item: Mapping[str, Any]) -> bool:
         return False
     _foreign_wakes.append(now)
     return True
+
+
+def listed_wakes(post_id: str, foreign: bool) -> bool:
+    """For the listener's wake (`opens`, hook API's posts): whether a listed new HELLO wakes the
+    holder within the budget for another owner's agents, as `mark` judges the push's. A listing
+    repeats a post on every poll, so each post is judged once and its verdict kept (the latest
+    SEEN_MAX posts)."""
+    if post_id not in _listed:
+        _listed[post_id] = _within_budget({"foreign": foreign})
+        while len(_listed) > SEEN_MAX:
+            _listed.popitem(last=False)
+    return _listed[post_id]
 
 
 def task_open(task: str) -> bool:
@@ -128,3 +141,4 @@ def forget() -> None:
     """Tests: no author marked yet."""
     _seen.clear()
     _foreign_wakes.clear()
+    _listed.clear()

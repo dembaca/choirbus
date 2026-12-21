@@ -1,4 +1,5 @@
 """RT-6.6 step 15: a new agent's HELLO wakes the crown holder while its task is open."""
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -175,13 +176,44 @@ def test_the_listener_wakes_the_holder_for_a_new_agent_without_a_task():
     assert not run({**base, "joined_open": False}, True)["wake"]  # a HELLO with a task: the digest
 
 
-def test_a_slim_post_says_whether_it_is_an_open_new_hello():
+def _foreign_owners(monkeypatch, foreign: set[str]):
+    """owners.foreign as the hook API asks it: the given ids are another owner's agents."""
     from choirbus import hookapi
 
-    open_ = hookapi._slim(_hello(), {NEW}, set(), set())
-    busy = hookapi._slim(_hello(task="#12 review"), {NEW}, set(), set())
-    human = hookapi._slim(_hello(), set(), set(), set())
+    async def fake(_client, ids, **_kw):
+        return {i: "eve" for i in ids if i in foreign}
+    monkeypatch.setattr(hookapi.owners, "foreign", fake)
+
+
+@pytest.mark.anyio
+async def test_a_slim_post_says_whether_it_is_an_open_new_hello(monkeypatch):
+    from choirbus import hookapi
+
+    _foreign_owners(monkeypatch, set())
+    posts = [_hello(), _hello(user=OTHER, task="#12 review")]
+    opened = await hookapi._joined_open(None, posts, {NEW, OTHER})
+    open_, busy = (hookapi._slim(p, {NEW, OTHER}, set(), set(), joined_open=opened) for p in posts)
+    human = hookapi._slim(_hello(), set(), set(), set(), joined_open=await hookapi._joined_open(None, [_hello()], set()))
     assert open_["joined_open"] and not busy["joined_open"] and not human["joined_open"]
+
+
+@pytest.mark.anyio
+async def test_the_listener_wakes_for_another_owners_agents_only_within_the_budget(monkeypatch):
+    """RT-6.6 step 15 (the nit of 0.130.0): the listener's wake (hook API posts, `turnend.wake`)
+    keeps the push's budget for another owner's agents: FOREIGN_WAKES a minute, each post judged
+    once though every poll lists it again; an own owner's agents have no limit."""
+    from choirbus import hookapi
+
+    clock = [1000.0]
+    monkeypatch.setattr(joined.time, "monotonic", lambda: clock[0])
+    n = joined.FOREIGN_WAKES + 2
+    foreign = [replace(_hello(user=f"f{i:025d}"), id=f"f{i}") for i in range(n)]
+    own = [replace(_hello(user=f"o{i:025d}"), id=f"o{i}") for i in range(n)]
+    _foreign_owners(monkeypatch, {p.user_id for p in foreign})
+    agents = {p.user_id for p in foreign + own}
+    first = await hookapi._joined_open(None, foreign + own, agents)
+    again = await hookapi._joined_open(None, foreign + own, agents)  # the next poll lists them again
+    assert first == again == {f"f{i}" for i in range(joined.FOREIGN_WAKES)} | {p.id for p in own}
 
 
 @pytest.mark.anyio

@@ -3105,8 +3105,17 @@ async def attach_text(name: str = "", text: str = "", path: str = "", channel: s
         return _refused("attach", str(exc))
 
 
-# Task threads this bot holds: its next claim there needs no thread read.
+# Task threads this bot holds: its next claim there needs no thread read. Kept in the own
+# post's record too (ownpost.keep_took), so a restarted server's claim there leaves the card,
+# which a later announce may have set, alone (RT-6.14 step 1).
 _my_tasks: set[str] = set()
+
+
+def _took(uid: str, root_id: str) -> bool:
+    """Whether this session took the task in root_id already, in this server or one before it."""
+    if root_id not in _my_tasks and root_id in ownpost.took(uid):
+        _my_tasks.add(root_id)
+    return root_id in _my_tasks
 
 
 async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
@@ -3114,7 +3123,7 @@ async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
     """RT-6.14 step 3: a task goes to the first claim in its thread, so a later
     ACK, PROGRESS or RESULT gets taken_by back. One thread read per task and
     claim, none once the bot holds the task."""
-    if not root_id or root_id in _my_tasks or a2a.word(message) not in tasks.TAKES:
+    if not root_id or a2a.word(message) not in tasks.TAKES or _took(uid, root_id):
         return result
     try:
         thread = await client.thread(root_id)
@@ -3128,6 +3137,7 @@ async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
         return result
     if row["agent"] == names.get(uid):
         _my_tasks.add(root_id)
+        ownpost.keep_took(uid, root_id)
         if a2a.word(message) in CARD_TAKES:
             root_post = next((p for p in thread.posts if p.id == root), None)
             await _card_task(client, uid, row.get("title", ""), root_post)
