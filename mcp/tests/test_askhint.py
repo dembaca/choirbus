@@ -61,7 +61,9 @@ def test_the_book_holds_at_most_hint_max_hints() -> None:
     assert [h.ask for h in book.items()][0] == "n1:home:5" and len(book.items()) == askhint.HINT_MAX
 
 
-def test_an_unsigned_answer_the_host_drops_makes_a_hint_and_nothing_else_does(pins: Pins) -> None:
+def test_an_unsigned_answer_the_host_drops_makes_a_hint_and_nothing_else_does(
+        pins: Pins,  # noqa: F811 — the fixture of test_trust
+) -> None:
     pins(_pin())
     _ask("bot1", ASK)
     askhint.BOOK.clear()

@@ -411,8 +411,7 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
             : ask.end === "open" ? <span className="chip chip--open">open</span>
             : answeredText(ask)}
           {ask.agentGone && <span className="chip chip--expired" title="no fresh presence of the asking agent">agent gone</span>}
-          {ask.unsignedReaction && ask.end === "open" &&
-            <span className="chip chip--unsigned" title={UNSIGNED_NOTE}>{unsignedMark(ask.unsignedReaction.emoji)} unsigned</span>}
+          <UnsignedChip ask={ask} />
         </span>
         {onThread && <button type="button" className="asks__thread" title="Open the thread"
           aria-label={`Thread, ${total ?? "n/a"} posts, ${fresh} new`}
@@ -564,6 +563,12 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale }: 
  * so its decision is shown as what it asked, never as what an answer would approve. */
 export function approvalHeading(expired: boolean): string {
   return expired ? "It asked for approval of:" : "This counts as your approval of:"
+}
+
+/** The chip of an open ask whose host dropped an unsigned answer (#1265), else nothing. */
+function UnsignedChip({ ask }: { ask: Ask }) {
+  if (!ask.unsignedReaction || ask.end !== "open") return null
+  return <span className="chip chip--unsigned" title={UNSIGNED_NOTE}>{unsignedMark(ask.unsignedReaction.emoji)} unsigned</span>
 }
 
 /** What an unsigned answer in Mattermost is on a host that pins keys (RT-6.52): a note, no answer. */

@@ -212,6 +212,11 @@ const json = async <T>(base: string, path: string): Promise<T> => {
 
 /** Wire → app: the ask rows and pages keep the shapes the server sends;
  * the marked fields get their app names here, so no cast goes unchecked. */
+/** The unsigned answer a pinned host dropped (#1265), only where the server names one. */
+function unsignedOf(row: WireAsk): Pick<Ask, "unsignedReaction"> {
+  return row.unsigned_reaction === undefined ? {} : { unsignedReaction: row.unsigned_reaction }
+}
+
 function askOf(row: WireAsk): Ask {
   return {
     id: row.id,
@@ -230,7 +235,7 @@ function askOf(row: WireAsk): Ask {
     mayAnswer: row.may_answer,
     agentGone: row.agent_gone,
     threadId: row.thread_id,
-    ...(row.unsigned_reaction === undefined ? {} : { unsignedReaction: row.unsigned_reaction }),
+    ...unsignedOf(row),
     ...(row.card === undefined ? {} : {
       context: row.card.context,
       recommendation: row.card.recommendation,

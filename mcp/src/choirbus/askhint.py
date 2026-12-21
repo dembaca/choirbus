@@ -52,6 +52,18 @@ def _int(v: object, what: str) -> int:
     return v
 
 
+def _one(h: Any, seen: set[str]) -> AskHint:
+    """One hint of the list: exactly its three keys, an ask id not named before, an emoji or none."""
+    if not isinstance(h, dict) or set(h) != _HINT_KEYS:
+        raise HintError("hint keys")
+    ask, emoji = h["ask"], h["emoji"]
+    if not isinstance(ask, str) or not ASK_RE.fullmatch(ask) or ask in seen:
+        raise HintError("hint ask")
+    if not isinstance(emoji, str) or (emoji and not EMOJI_RE.fullmatch(emoji)):
+        raise HintError("hint emoji")
+    return AskHint(ask, emoji, _int(h["at"], "at"))
+
+
 def decode(data: bytes) -> tuple[list[AskHint], int, int]:
     """Strict, as the other records: unknown, missing or repeated keys, a malformed ask id or
     emoji, more than HINT_MAX hints or a validity over HINT_VALID_SEC raise HintError.
@@ -71,17 +83,8 @@ def decode(data: bytes) -> tuple[list[AskHint], int, int]:
     if not iat < exp <= iat + HINT_VALID_SEC:
         raise HintError("hint validity")
     out: list[AskHint] = []
-    seen: set[str] = set()
     for h in raw:
-        if not isinstance(h, dict) or set(h) != _HINT_KEYS:
-            raise HintError("hint keys")
-        ask, emoji = h["ask"], h["emoji"]
-        if not isinstance(ask, str) or not ASK_RE.fullmatch(ask) or ask in seen:
-            raise HintError("hint ask")
-        if not isinstance(emoji, str) or (emoji and not EMOJI_RE.fullmatch(emoji)):
-            raise HintError("hint emoji")
-        seen.add(ask)
-        out.append(AskHint(ask, emoji, _int(h["at"], "at")))
+        out.append(_one(h, {x.ask for x in out}))
     return out, iat, exp
 
 

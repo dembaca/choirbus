@@ -81,18 +81,28 @@ func Decode(data []byte) (Record, error) {
 	if v != 1 || iat < 0 || exp <= iat || exp > iat+Valid || len(raw) > Max {
 		return Record{}, errors.New("askhint: version, validity or length")
 	}
-	out := Record{Iat: iat, Exp: exp}
+	hints, err := decodeHints(raw)
+	if err != nil {
+		return Record{}, err
+	}
+	return Record{Hints: hints, Iat: iat, Exp: exp}, nil
+}
+
+// decodeHints reads the list: each hint exactly its three keys, an ask id not named before,
+// an emoji or none.
+func decodeHints(raw []json.RawMessage) ([]Hint, error) {
+	var out []Hint
 	seen := map[string]bool{}
 	for _, r := range raw {
 		var h rawHint
 		if err := strictUnmarshal(r, &h); err != nil || h.Ask == nil || h.Emoji == nil || h.At == nil {
-			return Record{}, errors.New("askhint: hint keys")
+			return nil, errors.New("askhint: hint keys")
 		}
 		if !askRE.MatchString(*h.Ask) || seen[*h.Ask] || (*h.Emoji != "" && !emojiRE.MatchString(*h.Emoji)) || *h.At < 0 {
-			return Record{}, errors.New("askhint: hint")
+			return nil, errors.New("askhint: hint")
 		}
 		seen[*h.Ask] = true
-		out.Hints = append(out.Hints, Hint{Ask: *h.Ask, Emoji: *h.Emoji, At: *h.At})
+		out = append(out, Hint{Ask: *h.Ask, Emoji: *h.Emoji, At: *h.At})
 	}
 	return out, nil
 }

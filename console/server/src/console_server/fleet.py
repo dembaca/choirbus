@@ -261,26 +261,9 @@ class Fleet:
                     members[t[3]] = (ack.stream_seq, ack.time)
                     return True
                 return False
-            if (len(t) == 4 and t[0] == p and t[1] == "ask"
+            if (len(t) == 4 and t[0] == p and t[1] in ("ask", "askhint")
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                try:
-                    # an ask over NATS (plan B piece 6) by its NATS post id, which must
-                    # name a post of this record's own home (#380)
-                    record = decode_ask_record(data, home=t[2])
-                except Exception:
-                    # dropped whole (RT-6.43 step 6), the warning carries none of it
-                    if self.count is not None:
-                        self.count()
-                    log.warning("console: an ask record of %s dropped: not format v1 or past its bounds", t[3])
-                    return False
-                seq0, at0, _h, _r = self._asks.get(t[3], (0, 0.0, "", record))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    self._asks[t[3]] = (ack.stream_seq, ack.time, t[2], record)
-                    return True
-                return False
-            if (len(t) == 4 and t[0] == p and t[1] == "askhint"
-                    and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                return self._on_hint(t[3], data, ack)
+                return self._on_ask_record(t[1], t[2], t[3], data, ack)
             if (len(t) == 4 and t[0] == p and t[1] == "attest"
                     and t[3] == "v1" and agent_ok(t[2])):
                 att = decode_attestation(data, t[2])
@@ -321,7 +304,7 @@ class Fleet:
         self._attests = {a: row for a, row in self._attests.items()
                          if row[1] >= edge}
         self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(row) > self.server_now}
-        self._hints = {a: row for a, row in self._hints.items() if row[2] > self.server_now}
+        self._prune_hints()
         self._notices = {k: row for k, row in self._notices.items()
                          if row[1].exp > self.server_now}
         for ch in list(self._members):
@@ -598,6 +581,26 @@ class Fleet:
 
     # --- the asks (RT-6.43 step 6; ADR-015 addition of 2026-11-25, points 8 to 11) --------
 
+    def _on_ask_record(self, kind: str, home: str, agent: str, data: bytes, ack: Any) -> bool:
+        """The ask record of an agent (RT-6.43 step 6) or its ask hint record (RT-6.11 step 11)."""
+        if kind == "askhint":
+            return self._on_hint(agent, data, ack)
+        try:
+            # an ask over NATS (plan B piece 6) by its NATS post id, which must
+            # name a post of this record's own home (#380)
+            record = decode_ask_record(data, home=home)
+        except Exception:
+            # dropped whole (RT-6.43 step 6), the warning carries none of it
+            if self.count is not None:
+                self.count()
+            log.warning("console: an ask record of %s dropped: not format v1 or past its bounds", agent)
+            return False
+        seq0, at0, _h, _r = self._asks.get(agent, (0, 0.0, "", record))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            self._asks[agent] = (ack.stream_seq, ack.time, home, record)
+            return True
+        return False
+
     def _on_hint(self, agent: str, data: bytes, ack: Any) -> bool:
         """A hint record (#1265, RT-6.11 step 9): which asks of `agent` got an unsigned 👍/👎 its
         host dropped. A note for people: it changes no ask and approves nothing. Dropped whole
@@ -616,16 +619,17 @@ class Fleet:
         self._hints[agent] = (ack.stream_seq, ack.time, min(exp, ack.time + askhint.HINT_VALID_SEC), hints)
         return True
 
-    def _unsigned_reaction(self, agent: str, ask_id: str) -> dict[str, Any] | None:
-        """The unsigned 👍/👎 the asking host dropped on this ask, as the card shows it
-        (`emoji`, `at` in ms), or None."""
+    def _prune_hints(self) -> None:
+        self._hints = {a: row for a, row in self._hints.items() if row[2] > self.server_now}
+
+    def _unsigned_reaction(self, agent: str, ask_id: str) -> dict[str, Any]:
+        """`{"unsigned_reaction": {emoji, at in ms}}` for the unsigned 👍/👎 the asking host dropped on
+        this ask, else `{}`: the key is only there where there is one."""
         row = self._hints.get(agent)
         if row is None or row[2] <= self.server_now:
-            return None
-        for h in row[3]:
-            if h.ask == ask_id:
-                return {"emoji": h.emoji, "at": h.at * 1000}
-        return None
+            return {}
+        return next(({"unsigned_reaction": {"emoji": h.emoji, "at": h.at * 1000}}
+                     for h in row[3] if h.ask == ask_id), {})
 
     @staticmethod
     def _ask_exp(row: tuple[int, float, str, AskRecord]) -> float:
@@ -858,9 +862,8 @@ class Fleet:
                     "may_answer": (me in names) if me else None,
                     "agent_gone": gone,
                     "thread_id": ask.mm,
+                    **self._unsigned_reaction(agent, ask.mm),  # #1265: only where there is one
                 })
-                if hint := self._unsigned_reaction(agent, ask.mm):  # #1265: only where there is one
-                    rows[-1]["unsigned_reaction"] = hint
                 # The card only for the asked human and those the asking agent trusts (the
                 # owner's decision of 2026-11-28, ADR-015): both need the operator's own
                 # anchor named by the agent's attestation; everyone else, and every reader
