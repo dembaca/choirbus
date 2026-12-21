@@ -49,6 +49,18 @@ def pkce() -> tuple[str, str]:
     return verifier, base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
+# The redirect's `error` values passed on to the model by name (RFC 6749 section 4.1.2.1, OIDC's
+# prompt errors); any other text, whoever sent it, becomes "refused".
+KNOWN_ERRORS = frozenset({"access_denied", "login_required", "consent_required", "interaction_required",
+                          "invalid_request", "invalid_scope", "unauthorized_client", "server_error",
+                          "temporarily_unavailable"})
+
+
+def _error_word(error: str) -> str:
+    """The redirect's error as the model may read it: a known value, else "refused"."""
+    return error if error in KNOWN_ERRORS else "refused"
+
+
 @dataclass
 class Flow:
     """One sign-in: its listener, its secrets and the code once the redirect came."""
@@ -74,8 +86,10 @@ class Flow:
         query = urlencode({"client_id": self.client_id, "response_type": "code", "scope": SCOPE,
                            "redirect_uri": self.redirect, "state": self.state,
                            "code_challenge": self.challenge, "code_challenge_method": "S256",
-                           # the person signs in knowingly, even where the realm still lacks the
-                           # override that asks for the password every time (ADR-040 point 5)
+                           # the person signs in knowingly on this host's own request, even where
+                           # the realm still lacks the override; against another process, which
+                           # leaves it out, only the override "agent-bus browser" helps (ADR-040
+                           # points 5 and 6)
                            "prompt": "login"})
         return f"{self.authorize}?{query}"
 
@@ -153,5 +167,5 @@ class Flow:
         if len(codes) == 1 and codes[0]:
             self._result.set_result(codes[0])
             return 200, DONE_PAGE
-        self._result.set_exception(Declined((query.get("error") or ["no code"])[0][:40]))
+        self._result.set_exception(Declined(_error_word((query.get("error") or [""])[0])))
         return 200, REFUSED_PAGE
