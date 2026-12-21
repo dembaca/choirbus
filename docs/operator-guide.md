@@ -239,7 +239,7 @@ running from a release you checked.
    | `bridge.natsUrl`, `bridge.mattermost.url`, `.team` | the bridge's NATS and Mattermost |
    | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi` | the console |
    | `auth.consoleClientId`, `auth.operatorGroup`, `auth.consoleRpId`, `auth.consoleOrigin` | the login service's side of the console; the last two are the console's host name and origin, for passkeys |
-   | `console.ingress.*`, `console.trustedProxies`, `bridge.trustedProxies` | one host name: `/register/v1/` to the bridge, the rest to the console. The proxies' addresses are required, or every client shares one rate-limit bucket |
+   | `console.ingress.*` or `console.route.*`, `console.trustedProxies`, `bridge.trustedProxies` | one host name: `/register/v1/` to the bridge, the rest to the console, by an Ingress or a Gateway API `HTTPRoute`. The proxies' addresses are required, or every client shares one rate-limit bucket |
    | `networkPolicy.ingressController.from`, `.dns`, `.egress.keycloak`, `.egress.mattermost` | where your Ingress controller, DNS, Keycloak and Mattermost are |
    | `tests.image` | an image with the `nats` CLI (e.g. `natsio/nats-box`), pinned by digest, for `helm test` |
 
@@ -839,9 +839,14 @@ set both to their addresses once you know them. **Your own policies** (Cilium, s
 its own where your rules apply to the kubelet's probes; the bridge's probes use 8095, the
 console's 8747.
 
-**A Gateway API route instead of the Ingress:** leave `console.ingress.enabled` off and route
-`/register/v1/` to `<release>-bridge` (8095) and everything else to `<release>-console`
-(8747), on one host name; set both `trustedProxies` to the gateway's address.
+**A Gateway API route instead of the Ingress:** leave `console.ingress.enabled` off and set
+`console.route.enabled` (from 0.131.0, #1075) with `parentRefs` (the gateway's HTTPS listener:
+`name`, `namespace`, `sectionName`) and `hostnames` (the console's host name, which the
+gateway's certificate covers). The chart's `HTTPRoute` carries the Ingress's two paths and no
+more: `/register/v1/` to `<release>-bridge` (8095), everything else to `<release>-console`
+(8747). Set both `trustedProxies` to the gateway's address (the chart refuses the route
+without them) and `networkPolicy.ingressController.from` to the gateway's pods. The gateway's
+listener must allow routes from the release's namespace (`allowedRoutes`).
 
 ### Certificates by cert-manager
 

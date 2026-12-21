@@ -377,6 +377,17 @@ console:
     host: ""
     tlsSecretName: ""
     annotations: {}
+  # The same route as a Gateway API HTTPRoute, for a cluster with a gateway instead of an
+  # Ingress controller (#1075): the same two paths, /register/v1/ to the bridge and the rest to
+  # the console, nothing more. parentRefs: [{name, namespace, sectionName}] of the gateway's HTTPS
+  # listener; hostnames: the console's host name (the gateway's certificate must cover it). Both
+  # required while route.enabled, and the two trustedProxies as for the Ingress. Point
+  # networkPolicy.ingressController.from at the gateway's pods.
+  route:
+    enabled: false
+    parentRefs: []
+    hostnames: []
+    annotations: {}
 
 # --- NetworkPolicies (ADR-033) ---------------------------------------------------------
 # Default on: deny all ingress and egress of the chart's pods, then allow what each component
