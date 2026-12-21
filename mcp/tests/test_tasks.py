@@ -796,7 +796,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1232 merged with dev after #1231 and #1243: both texts.
 # #1130 (0.131.0): runtime-claude-code.md no longer names CB_MM_CHANNEL_ID (read by nothing).
 # #1130 merged with dev after #1232: both texts.
-_MODEL_TEXT_SHA256 = "8345033e562e7966a9f214a5113fdc620bc876b650a7bc7d68e29ad8218e0a27"
+_MODEL_TEXT_SHA256 = "a0b3fda22d63f8e3eb1459f53468b87134f7b097b000a0b8a028a19c581a8a94"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

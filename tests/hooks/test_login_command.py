@@ -168,14 +168,15 @@ def test_it_prints_only_the_named_fields(tmp_path):
     p, seen = _with(tmp_path, {("GET", "/v1/login/state"): (200, {**WAITING, **EXTRA})})
     assert p.returncode == 0, p.stderr
     assert seen == [("GET", "/v1/login/state")]
+    # #1260 (RT-6.34 step 10): the waiting approval first, then the state
     assert p.stdout.splitlines() == [
-        "Login state: waiting",
-        "Reason: waiting for the device login: the link and the code are at this machine",
         "Approve at: this machine (the device login)",
         "Link: https://kc.example/realms/bus/device",
         "Code: BCDF-GHJK",
         "To approve: open the link, log in and type the code.",
         "Good for: 500 s",
+        "Login state: waiting",
+        "Reason: waiting for the device login: the link and the code are at this machine",
     ]
     for value in EXTRA.values():
         assert value not in p.stdout + p.stderr

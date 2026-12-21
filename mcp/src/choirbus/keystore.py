@@ -90,6 +90,13 @@ def cooldown_entry(issuer: str, client_id: str, human: str) -> str:
     return "cool_" + refresh_entry(issuer, client_id, human)[len("refresh_"):]
 
 
+def approval_entry(issuer: str, client_id: str, human: str) -> str:
+    """The entry of one person's device approval that waits right now (#1260, RT-6.34 step 10):
+    its wall-clock deadline only, never the link or the code. Another process that finds the
+    refresh entry's lock held reads it and waits for that approval instead of giving up."""
+    return "wait_" + refresh_entry(issuer, client_id, human)[len("refresh_"):]
+
+
 class KeyStoreError(Exception):
     """A stored value that must not be read or written; the message names the
     entry and the reason, never a value."""

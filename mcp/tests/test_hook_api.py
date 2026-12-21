@@ -985,6 +985,12 @@ async def test_the_terminal_login_line_is_one_per_login(api, monkeypatch):
         def pending(self):
             return None if self.is_shown else self.waits
 
+        def other_waiting(self):  # #1260: no other session's approval here
+            return 0
+
+        def browser_opened(self):
+            return None
+
         def pending_line(self):
             return None if self.is_shown else (self.waits.verification_uri,
                                                self.waits.user_code, self.waits.expires_in)
@@ -1010,6 +1016,12 @@ async def test_a_turn_end_without_a_bus_session_still_carries_the_login_line(api
     from choirbus import login as login_mod
 
     class Running:
+        def other_waiting(self):  # #1260: no other session's approval here
+            return 0
+
+        def browser_opened(self):
+            return None
+
         def pending_line(self):
             return ("https://kc.example/device?user_code=ABCD-EFGH", "ABCD-EFGH", 600)
 
@@ -1034,6 +1046,12 @@ async def test_the_turn_end_carries_the_waiting_login_line(api, monkeypatch):
 
     class Running:
         shown_once = False
+
+        def other_waiting(self):  # #1260: no other session's approval here
+            return 0
+
+        def browser_opened(self):
+            return None
 
         def pending_line(self):
             return None if self.shown_once else ("https://kc.example/device?user_code=ABCD-EFGH",

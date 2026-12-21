@@ -2,7 +2,8 @@
 # The bus of this session, for Claude Code's status line (RT-6.10 step 3).
 #
 #   choirbus-statusline.sh < status-json    # "👑 xkop ● ~home 👥4 ✉2 🙋1 ↓3m ⬆0.131.0",
-#                                           # "xkop ○ login → /choirbus:join", "xkop ?"
+#                                           # "xkop ○ login → /choirbus:join", "xkop ?",
+#                                           # "xkop ◐ 🔑 login waiting" (an approval waits, #1260)
 #   choirbus-statusline.sh --usage-only < status-json    # prints nothing
 #
 # The bus part comes from one file only, status-sid-<key>.json, which the session's MCP server
@@ -181,7 +182,12 @@ status_rest() {
     case "$s_why" in login|settings|fingerprint|setup|left) parts+=("$CB_ARROW /choirbus:join") ;; esac
     return 0
   fi
-  [[ "$s_conn" == connecting && -n "$s_why" ]] && parts+=("$s_why")
+  # A login approval that waits for the person (this session's or another's on the store, #1260)
+  if [[ "$s_conn" == connecting && "$s_why" == login ]]; then
+    parts+=("$CB_KEY login waiting")
+  elif [[ "$s_conn" == connecting && -n "$s_why" ]]; then
+    parts+=("$s_why")
+  fi
   [[ -n "$s_home" ]] && parts+=("$s_home")
   (( s_agents > 0 )) && parts+=("$CB_AGENTS$s_agents")
   (( s_unread > 0 )) && parts+=("$CB_MAIL$s_unread")

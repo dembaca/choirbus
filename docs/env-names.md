@@ -580,7 +580,7 @@ name with `MM_` for `CB_`):
   `CB_SIGNOFF`, `CB_UPDATE`;
 - new with the status line's bus (RT-6.10 step 3), symbols of `cli/choirbus-symbols.sh`:
   `CB_AGENTS`, `CB_ARROW`, `CB_ASK_HAND`, `CB_DOT_CONNECTING`, `CB_DOT_OFF`, `CB_DOT_ON`,
-  `CB_LAST_POST`, `CB_MAIL`;
+  `CB_LAST_POST`, `CB_MAIL`, and `CB_KEY` (a login approval waits, #1260);
 - kept: `BUS_KEY` (a shell local in the session-start hook, the bus's key passed
   from fd; it reaches the server as `CB_BUS_KEY`);
 - new with the rename, the reading rule's own state in `cli/choirbus-lib.sh`:

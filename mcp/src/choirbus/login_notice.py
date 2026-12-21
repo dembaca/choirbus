@@ -88,7 +88,7 @@ def open_browser(url: str) -> bool:
 class _Notifier(Protocol):
     async def start(self) -> None: ...
 
-    async def waiting(self, grant: DeviceGrant) -> None: ...
+    async def waiting(self, grant: DeviceGrant) -> bool | None: ...
 
     async def settled(self, outcome: str) -> None: ...
 
@@ -120,7 +120,9 @@ class Shown:
     async def start(self) -> None:
         return None
 
-    async def waiting(self, grant: DeviceGrant) -> None:
+    async def waiting(self, grant: DeviceGrant) -> bool:
+        """The browser and stderr; whether a browser opened (#1260: the terminal line says
+        so when none did, as under corral, whose sandbox refuses `open` on macOS)."""
         from .login import NotifyError
         link = grant.verification_uri  # the plain link: the person types the code there
         opened = False
@@ -135,6 +137,7 @@ class Shown:
         except (OSError, ValueError):
             if not opened:
                 raise NotifyError("neither a browser nor stderr showed the approval") from None
+        return opened
 
     async def settled(self, outcome: str) -> None:
         return None
