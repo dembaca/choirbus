@@ -41,6 +41,9 @@ type Reader struct {
 	Handle    func(ctx context.Context, d Delivery) error
 	Heartbeat time.Duration
 	Inactive  time.Duration
+
+	backoff time.Duration // the wait after the last failure
+	logged  time.Time     // when a failure was last logged
 }
 
 func (r *Reader) beats() (time.Duration, time.Duration) {
@@ -54,25 +57,39 @@ func (r *Reader) beats() (time.Duration, time.Duration) {
 	return hb, in
 }
 
-// Run makes consumers and reads them until ctx ends.
+// Run makes consumers and reads them until ctx ends. A failure waits longer each time, up to a
+// minute, and is logged at most once a minute: a bridge whose NATS user lacks the right must not
+// fill its log.
 func (r *Reader) Run(ctx context.Context, nc *nats.Conn) error {
 	for ctx.Err() == nil {
-		if err := r.consume(ctx, nc); err != nil && ctx.Err() == nil {
-			r.pause(ctx, err)
+		err := r.consume(ctx, nc)
+		if err == nil || ctx.Err() != nil {
+			r.backoff = 0
+			continue
 		}
+		r.pause(ctx, err)
 	}
 	return nil
 }
 
-// pause waits after a failed consumer: the threshold of one of an earlier start, else a second.
+// nextBackoff doubles the wait after a failure: a second at first, a minute at most.
+func nextBackoff(prev time.Duration) time.Duration {
+	return min(max(2*prev, time.Second), time.Minute)
+}
+
+// pause waits after a failed consumer: the threshold of one of an earlier start, else a second
+// that doubles up to a minute.
 func (r *Reader) pause(ctx context.Context, err error) {
-	wait := time.Second
+	r.backoff = nextBackoff(r.backoff)
+	wait := r.backoff
 	if errors.Is(err, errStale) {
 		hb, in := r.beats()
 		wait = in + hb
-		r.Log.Warn("askhint: the consumer of an earlier start is still there; waiting for it to go", "wait", wait.String())
-	} else {
-		r.Log.Error("askhint: the hint records cannot be read, so no link to the signing page is posted; trying again", "error", err)
+	}
+	if r.logged.IsZero() || time.Since(r.logged) >= time.Minute {
+		r.logged = time.Now()
+		r.Log.Error("askhint: the hint records cannot be read, so no link to the signing page is posted; trying again (logged at most once a minute)",
+			"wait", wait.String(), "error", err)
 	}
 	select {
 	case <-ctx.Done():
