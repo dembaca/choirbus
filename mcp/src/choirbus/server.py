@@ -1199,7 +1199,7 @@ async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], t
     hidden without a word."""
     uid = await _my_id(client)
     # #1293: this session's own approvals that no counted answer settled stay open, and #1295
-    # another agent's by its fresh ask record (RT-6.52 step 8)
+    # another agent's by its fresh ask state record (RT-6.52 step 8)
     found = tasks.open_asks(posts, names, trusted, foreign, await client.unapproved(posts),
                             await _held(client, posts, uid))
     if not roster:

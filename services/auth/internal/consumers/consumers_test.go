@@ -405,14 +405,14 @@ func match(filter, subject string) bool {
 	return len(f) == len(s)
 }
 
-// An agent's consumers never deliver a STATS line (RT-6.43): the console reads them, agents
-// do not. Ask records they do since #1295, of their granted channels alone
-// (TestAnAgentReadsTheAskRecordsOfItsGrantedChannels).
-func TestNoAgentConsumerDeliversAStatsLine(t *testing.T) {
+// An agent's consumers never deliver an ask record (RT-6.43), its own or another agent's in a
+// channel it shares, nor a STATS line: the console reads them, agents do not. Since #1295 they
+// read the ask state record beside it (TestAnAgentReadsTheAskStatesOfItsGrantedChannels).
+func TestNoAgentConsumerDeliversAnAskRecord(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true) {
 		for _, f := range w.filters {
-			for _, s := range []string{"stats.agent-b", "stats.agent-a"} {
+			for _, s := range []string{"presence.ask.home.agent-b", "presence.ask.ga.agent-a", "stats.agent-b"} {
 				if match(f, s) {
 					t.Errorf("consumer %s (filter %s) delivers %s", w.name, f, s)
 				}
@@ -452,12 +452,15 @@ func presenceGets() func(string) bool {
 	}
 }
 
-// #1295, RT-6.52 step 8: an agent's presence consumer delivers the ask records of its
-// granted channels, its home and a guest channel alike, and of no other channel.
-func TestAnAgentReadsTheAskRecordsOfItsGrantedChannels(t *testing.T) {
+// #1295, RT-6.52 step 8: an agent's presence consumer delivers the ask state records of its
+// granted channels, its home and a guest channel alike, and of no other channel; never an ask
+// record (title and card).
+func TestAnAgentReadsTheAskStatesOfItsGrantedChannels(t *testing.T) {
 	gets := presenceGets()
-	for s, want := range map[string]bool{"presence.ask.home.agent-b": true, "presence.ask.ga.agent-b": true,
-		"presence.ask.home.agent-a": true, "presence.ask.secret.agent-b": false} {
+	for s, want := range map[string]bool{"presence.askstate.home.agent-b": true, "presence.askstate.ga.agent-b": true,
+		"presence.askstate.home.agent-a": true, "presence.askstate.secret.agent-b": false,
+		// the ask record itself, with its title and card, stays the console's
+		"presence.ask.home.agent-b": false, "presence.ask.ga.agent-b": false} {
 		if got := gets(s); got != want {
 			t.Errorf("%s: delivered %v, want %v", s, got, want)
 		}

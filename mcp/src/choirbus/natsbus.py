@@ -50,7 +50,7 @@ from typing import AbstractSet, Any, Protocol, cast
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 
-from . import a2a, askhint, ids
+from . import a2a, askhint, askstate, ids
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -123,7 +123,7 @@ NAME_HASH_LEN = 25
 # The subject tokens that stand where an agent's name stands in some subject, or beside it;
 # a name equal to one (in any case) is no agent's (#274). Go callout.reservedNames.
 RESERVED_NAMES = frozenset((
-    "account", "accounts", "anchor", "ask", "askhint", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
+    "account", "accounts", "anchor", "ask", "askhint", "askstate", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
     "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "mattermost", "member",
     "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x",
 ))
@@ -1031,7 +1031,7 @@ def normalise_trusted(names: Iterable[str]) -> tuple[tuple[str, ...], bool]:
 
 # --- the open asks, one record per agent (RT-6.43 step 5, ADR-015 addition of 2026-11-25) -----
 # `<presence>.ask.<home>.<name>` in PRESENCE: the asking agent's open asks, for the operator
-# console and, since #1295, the agents of its channels (whether an ask is still open). A title, and since the owner's decision of 2026-11-28 (ask 9s1x3af91fnp9bzbgwefpeer5c)
+# console (the agents of its channels read the ask state record beside it, askstate.py, #1295). A title, and since the owner's decision of 2026-11-28 (ask 9s1x3af91fnp9bzbgwefpeer5c)
 # optionally the ask's card; bounded so that no agent can stretch it. The console server
 # hands the card only to the asked human and the people the asking agent trusts.
 ASK_MAX = 20  # asks in one record; the rest is counted in `more`
@@ -2575,6 +2575,7 @@ class NatsBus:
         self._cards_sent: set[str] = set()  # the asks whose full card went out (#667 part 2)
         self._cards_refused_until = 0.0  # no card publish before this (monotonic) after a refusal
         self._cards_refused_logged = False
+        self._states_refused_until = 0.0  # #1295: no ask state publish before this after a refusal
         self._loop: asyncio.AbstractEventLoop | None = None  # the bus's loop, for asks_changed
         self._synced = False
         self._presence_read = False  # True once the stored presence stream was read (a new session says so in its hello)
@@ -2605,9 +2606,9 @@ class NatsBus:
         self._anchors: dict[str, tuple[int, float, AnchorRecord | None]] = {}
         # channel -> (stream sequence, server time, exp) of the bridge's signal; exp 0: none
         self._bridge_signal: dict[str, tuple[int, float, float]] = {}
-        # #1295: the ask records of the agents of this agent's granted channels, by agent:
-        # (stream seq, server time, exp, record); the newest by the server's order counts
-        self._ask_records: dict[str, tuple[int, float, float, AskRecord]] = {}
+        # #1295: the ask state records of the agents of this agent's granted channels, by agent:
+        # (stream seq, server time, exp, asks); the newest by the server's order counts
+        self._ask_states: dict[str, tuple[int, float, float, list[askstate.AskState]]] = {}
         # channel -> the bot prefix its newest signal that had one named (RT-6.36 step 4); kept
         # when a later signal has none or the signal runs out: the copies made stay in the channel
         self._bridge_prefix: dict[str, str] = {}
@@ -2736,6 +2737,11 @@ class NatsBus:
                     await nc.publish(self._ask_subject, encode_ask_record((), self._iat()))
                 except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
                     log.info("nats bus: stop: the empty ask record: %s", type(exc).__name__)
+                try:  # and its state record (#1295): the other sessions stop holding its asks at once
+                    if time.monotonic() >= self._states_refused_until:
+                        await nc.publish(self._state_subject, askstate.encode([], self._iat()))
+                except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
+                    log.info("nats bus: stop: the empty ask state record: %s", type(exc).__name__)
             try:
                 await nc.publish(self._presence_subject, self._presence_body("bye"))
                 await asyncio.wait_for(nc.drain(), 5)
@@ -3457,7 +3463,31 @@ class NatsBus:
         self._ask_failed = None
         self._ask_sent, self._ask_sent_at = asks, now
         self._ask_cut = record_cuts(body)
+        await self._publish_states(asks)
         return True
+
+    @property
+    def _state_subject(self) -> str:
+        """`<presence>.askstate.<home>.<name>`: the one subject the login service grants this agent
+        for its ask states (#1295), in its home alone."""
+        return f"{self._s.presence}.askstate.{self._channel(self._s.home)}.{self.name}"
+
+    async def _publish_states(self, asks: tuple[OpenAsk, ...]) -> None:
+        """The ask state record beside the ask record, at the same moments (#1295, RT-6.52 step 8):
+        each ask's id, kind, whether it was answered, whether its card is cut and whether a plain
+        👎 refuses it, from its whole answers; no title, no card. Never fails the ask record: a
+        refused publish (a login service before 0.131.0 grants no such subject) is logged once
+        and tried again after CARD_RETRY_SEC, as a refused card."""
+        if time.monotonic() < self._states_refused_until:
+            return
+        states = [askstate.AskState(a.mm, a.kind, a.answered, not a.full, askstate.plain_no(a.answers))
+                  for a in asks if ask_id_ok(a.mm, self._channel(self._s.home))]
+        try:
+            await self._publish(self._state_subject, askstate.encode(states, self._iat()))
+        except NatsBusError as exc:
+            if self._states_refused_until == 0.0:
+                log.info("nats bus: the ask state record was not published: %s", exc)
+            self._states_refused_until = time.monotonic() + CARD_RETRY_SEC
 
     @property
     def _hint_subject(self) -> str:
@@ -3758,24 +3788,26 @@ class NatsBus:
         if (ack.time, ack.stream_seq) > (at0, seq0):
             members[agent] = (ack.stream_seq, ack.time)
 
-    def _on_ask_record(self, home: str, agent: str, data: bytes, ack: Any) -> None:
-        """An agent's ask record (#1295, RT-6.52 step 8), strict as the console's reader
-        (decode_ask_record, an NATS post id only of the subject's home): one that does not
-        decode raises MessageError and erases nothing. Its `exp` counts no later than
-        ASK_VALID_SEC after the server stored it, as at the console (the agent's clock is not
-        trusted)."""
-        record = decode_ask_record(data, home=home)
-        seq0, at0, _exp, _rec = self._ask_records.get(agent, (0, 0.0, 0.0, record))
+    def _on_ask_state(self, home: str, agent: str, data: bytes, ack: Any) -> None:
+        """An agent's ask state record (#1295, RT-6.52 step 8), strict (askstate.decode, a NATS
+        post id only of the subject's home): one that does not decode raises MessageError and
+        erases nothing. Its `exp` counts no later than STATE_VALID_SEC after the server stored
+        it, as the console's ask record (the agent's clock is not trusted)."""
+        try:
+            states, _iat, exp = askstate.decode(data, home)
+        except askstate.StateError as exc:
+            raise MessageError(str(exc)) from exc
+        seq0, at0, _exp, _old = self._ask_states.get(agent, (0, 0.0, 0.0, states))
         if (ack.time, ack.stream_seq) > (at0, seq0):
-            self._ask_records[agent] = (ack.stream_seq, ack.time,
-                                        min(float(record.exp), ack.time + ASK_VALID_SEC), record)
+            self._ask_states[agent] = (ack.stream_seq, ack.time,
+                                       min(float(exp), ack.time + askstate.STATE_VALID_SEC), states)
 
-    def ask_records(self) -> dict[str, AskRecord]:
-        """agent -> its fresh ask record (#1295): by the server's clock, which stands still
+    def ask_states(self) -> dict[str, list[askstate.AskState]]:
+        """agent -> its fresh ask states (#1295): by the server's clock, which stands still
         while nothing arrives, so none is fresh then (the chat decides, as before)."""
         if not self.connected or self.own_echo_age() > OWN_ECHO_SEC:
             return {}
-        return {a: row[3] for a, row in self._ask_records.items() if row[2] > self._server_now}
+        return {a: row[3] for a, row in self._ask_states.items() if row[2] > self._server_now}
 
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]:
         """agent -> (stream sequence, server time) of its crown claim in the channel."""
@@ -4531,6 +4563,6 @@ class NatsBus:
 
 
 # The per-channel records of an agent, `<presence>.<kind>.<channel>.<agent>`, by kind: the crown
-# claim (RT-6.38), the membership claim and, since #1295, the ask record (RT-6.52 step 8).
+# claim (RT-6.38), the membership claim and, since #1295, the ask state record (RT-6.52 step 8).
 _CHANNEL_RECORDS: dict[str, Callable[[NatsBus, str, str, bytes, Any], None]] = {
-    "crown": NatsBus._on_claim, "member": NatsBus._on_member, "ask": NatsBus._on_ask_record}
+    "crown": NatsBus._on_claim, "member": NatsBus._on_member, "askstate": NatsBus._on_ask_state}

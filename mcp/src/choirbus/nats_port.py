@@ -138,6 +138,7 @@ from typing import Any, NamedTuple, Protocol, cast
 from . import (
     a2a,
     askhint,
+    askstate,
     files,
     hostsettings,
     identity,
@@ -363,29 +364,22 @@ class _HistoryError(Exception):
     """The bridge's history answer does not hold together: the read stays empty."""
 
 
-def held_in_records(posts: Sequence[Post], records: Mapping[str, natsbus.AskRecord],
+def held_in_records(posts: Sequence[Post], states: Mapping[str, list[askstate.AskState]],
                     asker: Callable[[Post], str]) -> dict[str, bool]:
-    """ChatPort.held_by_askers over these records: an ask post whose own agent's record (by
-    `asker`, never another's) lists it as an approval not answered. A plain 👎 refuses one with
-    exactly go / no-go, or with no answers where its card was not cut (shed answers are not
-    known: held, the safe side)."""
+    """ChatPort.held_by_askers over these ask state records: an ask post whose own agent's
+    record (by `asker`, never another's) lists it as an approval not answered, mapped to
+    whether a plain 👎 refuses it (the asker's `plain_no`, from the ask's whole answers)."""
     out: dict[str, bool] = {}
     for p in posts:
-        rec = records.get(asker(p)) if p.kind == a2a.ASK else None
-        ask = next((a for a in rec.asks if a.mm == p.id), None) if rec is not None else None
+        mine = states.get(asker(p), []) if p.kind == a2a.ASK else []
+        ask = next((a for a in mine if a.mm == p.id), None)
         if ask is not None and _waiting_approval(ask):
-            out[p.id] = _plain_no(ask)
+            out[p.id] = ask.plain_no
     return out
 
 
-def _waiting_approval(ask: natsbus.OpenAsk) -> bool:
+def _waiting_approval(ask: askstate.AskState) -> bool:
     return ask.kind == "approval" and not ask.answered
-
-
-def _plain_no(ask: natsbus.OpenAsk) -> bool:
-    if ask.answers:
-        return [a.strip().lower() for a in ask.answers] == ["go", "no-go"]
-    return not ask.cut
 
 
 class BusLike(Protocol):
@@ -521,7 +515,7 @@ class BusLike(Protocol):
     @property
     def server_now(self) -> float: ...
 
-    def ask_records(self) -> dict[str, natsbus.AskRecord]: ...
+    def ask_states(self) -> dict[str, list[askstate.AskState]]: ...
 
 
 def post_id(channel: str, seq: int) -> str:
@@ -3659,7 +3653,7 @@ class NatsPort:
         bus = self._live()
         if bus is None or not trust.pinned():
             return {}
-        return held_in_records(posts, bus.ask_records(), lambda p: p.user_id)  # an agent's post: its name
+        return held_in_records(posts, bus.ask_states(), lambda p: p.user_id)  # an agent's post: its name
 
     async def unapproved(self, posts: Sequence[Post]) -> set[tuple[str, ...]]:
         """What of these came over NATS from a person without a fresh approver record, as
