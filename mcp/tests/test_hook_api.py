@@ -108,8 +108,8 @@ async def test_me_names_the_bot_its_project_and_crown(api, tmp_path, monkeypatch
     body = (await h.get("/v1/me")).json()
     assert body["project"] is True and body["crown_until"] == until
     client.project_channel_name = ""
-    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", "p" * 26)
-    assert (await h.get("/v1/me")).json()["project"] is True
+    monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", "p" * 26)  # read by nothing since 0.131.0 (#1130)
+    assert (await h.get("/v1/me")).json()["project"] is False
 
 
 async def test_me_names_the_state_key_once_it_is_the_nats_name(api, monkeypatch):
@@ -799,7 +799,7 @@ async def test_post_by_channel_name_only_in_the_bots_channels(api, monkeypatch):
     home, a guest channel or the lobby by name; a channel of the team the bot
     is not in, or none of that name, is a 400 and nothing is posted or joined."""
     lobby, guest = "l" * 26, "g" * 26
-    monkeypatch.setenv("CB_MM_CHANNEL_ID", lobby)
+    monkeypatch.setenv("CB_MM_CHANNEL_ID", "x" * 26)  # read by nothing since 0.131.0 (#1130)
     monkeypatch.delenv("CB_MM_PROJECT_CHANNEL_ID", raising=False)
     calls = []
 
@@ -810,6 +810,7 @@ async def test_post_by_channel_name_only_in_the_bots_channels(api, monkeypatch):
     monkeypatch.setattr(hookapi, "_tools", lambda: type("M", (), {
         "post_as_bot": staticmethod(post_as_bot), "reply_as_bot": staticmethod(post_as_bot)}))
     c = FakeClient()
+    c.channel_name = "agents"  # the lobby, known by its name (CB_AGENT_LOBBY), never by an id
     home = await c.work_channel_id()
     names = {"home-x": home, "agents": lobby, "guest-x": guest, "elsewhere": "e" * 26}
 
@@ -845,7 +846,7 @@ async def test_posts_only_of_the_channels_the_bus_watches(api, monkeypatch):
     project or the default channel, by id or name; a DM, a group channel or
     another channel the bot is in is a 403, read from nowhere."""
     proj, default = "p" * 26, "d" * 26
-    monkeypatch.setenv("CB_MM_CHANNEL_ID", default)
+    monkeypatch.delenv("CB_MM_CHANNEL_ID", raising=False)  # the lobby by its name alone (#1130)
     monkeypatch.delenv("CB_MM_PROJECT_CHANNEL_ID", raising=False)
     c = FakeClient(posts=[post("p1", "hi")])
     c.project_channel_name, c.channel_name = "proj-x", "agents"

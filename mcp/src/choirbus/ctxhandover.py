@@ -54,25 +54,26 @@ def tier(model: str) -> int:
     return next((rank for word, rank in _TIERS if word in low), 0)
 
 
+def _may_take(r: RosterEntry, rank: int) -> bool:
+    """Not the coordinator, not a guest, and a model of at least MIN_TIER."""
+    return not (r.coordinator or r.crown or r.crown_of) and rank >= MIN_TIER
+
+
 def _room(r: RosterEntry) -> tuple[int, float] | None:
     """(model strength, context) of a row that may take the crown over; None for the others:
     the coordinator, a guest, an unknown or weak model, no context reported, too little room."""
     ctx = r.usage.get("ctx")
     rank = tier(r.stated.get("model", ""))
-    if r.coordinator or r.crown or r.crown_of or rank < MIN_TIER:
+    if not _may_take(r, rank) or not isinstance(ctx, (int, float)):
         return None
-    return (rank, float(ctx)) if isinstance(ctx, (int, float)) and ctx < CANDIDATE_BELOW else None
+    return (rank, float(ctx)) if ctx < CANDIDATE_BELOW else None
 
 
 def pick(rows: Sequence[RosterEntry]) -> RosterEntry | None:
     """The reachable agent that may take the crown over (`_room`) with the strongest known
     model, the one with the most room among equals; None when no row qualifies."""
-    best: tuple[int, float, RosterEntry] | None = None
-    for r in rows:
-        room = _room(r)
-        if room and (best is None or (room[0], -room[1]) > (best[0], -best[1])):
-            best = (*room, r)
-    return best[2] if best else None
+    fit = [(room[0], -room[1], i, r) for i, r in enumerate(rows) if (room := _room(r))]
+    return max(fit, key=lambda f: f[:3])[3] if fit else None
 
 
 def tell(ctx: float, rows: Sequence[RosterEntry]) -> dict[str, Any]:

@@ -59,8 +59,6 @@ class Bus:
 
     def __init__(self, monkeypatch, coordinator="agent-coord"):
         self.client = _Chat()
-        # The home (ADR-002): where the crown holder routes and is never gated.
-        monkeypatch.setenv("CB_MM_PROJECT_CHANNEL_ID", PROJ)
         self.coordinator = coordinator
 
         async def roster(_client):

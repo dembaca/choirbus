@@ -67,7 +67,7 @@
   "mcp/src/choirbus/nats_port.py::_person_on_mattermost": [23],
   "mcp/src/choirbus/nats_port.py::_replay": [25],
   "mcp/src/choirbus/nats_port.py::crown_view": [19],
-  "mcp/src/choirbus/nats_port.py::post": [37],
+  "mcp/src/choirbus/nats_port.py::post": [36],
   "mcp/src/choirbus/nats_port.py::roster_rows": [17],
   "mcp/src/choirbus/nats_port.py::thread": [16],
   "mcp/src/choirbus/natsbus.py::__init__": [18],

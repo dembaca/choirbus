@@ -1,8 +1,7 @@
 """The crown belongs to its home (ADR-002, RT-6.6 step 5, RT-6.26 step 9; #258).
 
-An agent whose home is A but whose environment carries B's id as
-CB_MM_PROJECT_CHANNEL_ID has one home, A: the id counts only while it is the
-project channel's. The crown file records the home it was claimed in
+An agent has one home, the one its port names; no channel id in its environment
+makes another (CB_MM_PROJECT_CHANNEL_ID is read by nothing since 0.131.0, #1130). The crown file records the home it was claimed in
 (CROWN_HOME); a crown recorded for another channel is none here. Never a 👑
 prefix or props.a2a.crown outside the home, no ask-mode acknowledgement or
 mandate hint there, and bus_info names the home whose crown it is. The
@@ -46,7 +45,6 @@ def _crowned(post: dict) -> bool:
         ((post.get("props") or {}).get("a2a") or {}).get("crown"))
 
 
-# --- one home: CB_MM_PROJECT_CHANNEL_ID only when it is the project channel's -------------------
 
 
 

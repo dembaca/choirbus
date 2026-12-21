@@ -5,12 +5,11 @@ from __future__ import annotations
 import json
 import time
 
-from conftest import ME, PROJECT
+from conftest import IN_PROJECT, ME
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
 LISTEN = "cli/choirbus-listen.sh"
-IN_PROJECT = {"CB_MM_PROJECT_CHANNEL_ID": PROJECT}
 
 
 def events(run) -> list[dict]:

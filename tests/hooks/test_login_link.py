@@ -83,7 +83,7 @@ def test_the_line_is_printed_and_the_grant_marked(tmp_path):
     root = Path(__file__).resolve().parents[2]
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
            "CB_MM_CHAT_URL": "http://127.0.0.1:9", "CB_MM_BOT_TOKEN": "t", "CB_MM_BOT_USER_ID": "u",
-           "CB_MM_TEAM_ID": "t", "CB_MM_CHANNEL_ID": "c",
+           "CB_MM_TEAM_ID": "t", 
            "CB_BUS_ENDPOINT": f"http://127.0.0.1:{srv.server_port}", "CB_BUS_KEY": "k" * 32}
     try:
         p = subprocess.run(["bash", str(root / LINK)], input="{}", env=env,
@@ -137,7 +137,7 @@ def test_the_settings_notes_are_shown_without_a_login(tmp_path):
     root = Path(__file__).resolve().parents[2]
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
            "CB_MM_CHAT_URL": "http://127.0.0.1:9", "CB_MM_BOT_TOKEN": "t", "CB_MM_BOT_USER_ID": "u",
-           "CB_MM_TEAM_ID": "t", "CB_MM_CHANNEL_ID": "c",
+           "CB_MM_TEAM_ID": "t", 
            "CB_BUS_ENDPOINT": f"http://127.0.0.1:{srv.server_port}", "CB_BUS_KEY": "k" * 32}
     try:
         p = subprocess.run(["bash", str(root / LINK)], input="{}", env=env,
@@ -193,7 +193,7 @@ def _stubbed(tmp_path, script: str, login: dict, me: dict | None = None,
     root = Path(__file__).resolve().parents[2]
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
            "CB_MM_CHAT_URL": "http://127.0.0.1:9", "CB_MM_BOT_TOKEN": "t", "CB_MM_BOT_USER_ID": "u",
-           "CB_MM_TEAM_ID": "t", "CB_MM_CHANNEL_ID": "c",
+           "CB_MM_TEAM_ID": "t", 
            "CB_BUS_ENDPOINT": f"http://127.0.0.1:{srv.server_port}", "CB_BUS_KEY": "k" * 32,
            **(env_extra or {})}
     try:

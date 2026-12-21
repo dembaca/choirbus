@@ -9,7 +9,7 @@ import os
 import time
 
 import pytest
-from conftest import CHANNEL, ME, TEAM, hook_api, presence_of
+from conftest import ME, TEAM, hook_api, presence_of
 from choirbus import lease
 
 STATUS = "cli/choirbus-status.sh"
@@ -25,8 +25,7 @@ def server_env(mm, run) -> dict[str, str]:
     """The environment the MCP server of this session runs with."""
     return {"PATH": os.environ["PATH"], "HOME": str(run.state_dir.parents[1]),
             "XDG_STATE_HOME": str(run.state_dir.parent), "CB_MM_CHAT_URL": mm.url,
-            "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_BOT_USER_ID": ME, "CB_MM_TEAM_ID": TEAM,
-            "CB_MM_CHANNEL_ID": CHANNEL}
+            "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_BOT_USER_ID": ME, "CB_MM_TEAM_ID": TEAM}
 
 
 @pytest.mark.parametrize("failure", ["error", "slow"])

@@ -181,7 +181,7 @@ def server(mm, state: Path, cwd: Path, **env):
     with this environment and working directory; yields the HookAPI."""
     run_env = {"PATH": os.environ["PATH"], "HOME": str(state.parent), "XDG_STATE_HOME": str(state),
                "CB_MM_CHAT_URL": mm.url, "CB_MM_BOT_TOKEN": "bot-token-for-tests",
-               "CB_MM_TEAM_ID": TEAM, "CB_MM_CHANNEL_ID": CHANNEL, **env}
+               "CB_MM_TEAM_ID": TEAM, **env}
     saved, here = dict(os.environ), os.getcwd()
     os.environ.clear()
     os.environ.update(run_env)
