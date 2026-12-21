@@ -48,7 +48,7 @@ code does today and point here where a decision will change them.
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-21 to point 8 (the server follows its session across `/clear`, a resume and `--continue`) accepted and built for 0.131.0 | #1190, #1193, #1232 |
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
-| ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Proposed 2026-12-21; not built | — |
+| ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; not built yet | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -8353,15 +8353,14 @@ exclusion `^dev$` (the owner's setting) and the messages in `scripts/complexity.
 
 ## ADR-040: A join through the harness's sign-in dialog, the console showing a waiting device login
 
-**Status:** Proposed 2026-12-21; not built. Asked for by the owner (bus post
-1yst7jo8pbbkpb5mw6mfrmf8hh: the join is not self-explaining enough for the rollout at DG-i), the
+**Status:** Accepted 2026-12-21 (owner, ask n1:ai-agent-bus-dev:29004); not built yet. Asked for
+by the owner (bus post 1yst7jo8pbbkpb5mw6mfrmf8hh: the join is not self-explaining enough for the rollout at DG-i), the
 shape set by the owner in the thread of ask n1:ai-agent-bus-dev:28838 (posts
 83aau459mbn9dxn9mxerumuc8y, z8zsyopemir47xfb5wb7qbo6fe, e56mxada7jdjbj9fmrd95mxp5w: no join key,
 the same `CB_JOIN_URL` everywhere, no credential of the bus's own) and in post
 n1:ai-agent-bus-dev:28917 (a dialog of the harness as solid as a remote MCP server's
 "Authenticate"), written on the 👑's tasks n1:ai-agent-bus-dev:28906 and
-n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). Nothing is built
-before the owner's go on this ADR. Would amend RT-6.34 and RT-6.51 once built.
+n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). Will amend RT-6.34 and RT-6.51 once built.
 
 **Context** (checked against `dev` at 0.131.0):
 
@@ -8387,7 +8386,7 @@ before the owner's go on this ADR. Would amend RT-6.34 and RT-6.51 once built.
   `CB_LOGIN_CLIENT_ID` among the settings the DNS fingerprint pins (RT-6.48). Its public routes are
   `/settings/v1` and `/join`, each rate-bound (`served.Bound`) and granting nothing.
 
-**Decision** (proposed):
+**Decision:**
 
 1. **The credential stays.** Keycloak's token for the bus's client `agent-bus`, the refresh token
    per installation, the login service, the callout, the NATS rights, rotate and the theft watch
@@ -8417,7 +8416,8 @@ before the owner's go on this ADR. Would amend RT-6.34 and RT-6.51 once built.
 3. **The fallback: the device login, shown in the console.** It runs when the client offers no
    elicitation in URL mode (OpenCode and pi without it, `claude -p`), in a remote or cloud session
    (`CLAUDE_CODE_REMOTE`: a browser elsewhere never reaches that loopback), when the loopback
-   cannot be bound, when the redirect does not come within the 5 minutes, and after "Decline".
+   cannot be bound, when the redirect does not come within the 5 minutes, and at once after
+   "Decline" (the owner's decision).
    1. The device login runs as today. Its link and code show where the harness shows them, never
       to the model: the hook's `systemMessage` at every prompt ("choirbus: sign in at <link> with
       code ABCD-EFGH, or open your console"), the status line, and, where the client has a dialog,
@@ -8487,7 +8487,8 @@ before the owner's go on this ADR. Would amend RT-6.34 and RT-6.51 once built.
      operator guide.
    They meet in the compose smoke test. **The least for 0.131.0:** the main way with its
    `systemMessage` line, the fallback with the code in the `systemMessage` line, the realm's change;
-   the console's entry may be lean (no dismiss, one bound per owner and one per network).
+   the console's entry, lean (no dismiss, one bound per owner and one per network), in 0.131.0 too
+   (the owner's decision).
 
 **Alternatives:**
 
@@ -8514,9 +8515,3 @@ before the owner's go on this ADR. Would amend RT-6.34 and RT-6.51 once built.
 - The console gets one more public route, bounded as in point 4.
 - No change to the login service, the callout, the NATS rights, older bridges or the stored
   credential; an older console works, without the entry.
-
-**Open questions for the owner:**
-
-1. The console's "join pending" in 0.131.0 as well, or with 0.132.0 once the dialog is out.
-2. After "Decline": the device login at once (proposed), or nothing until the next
-   `/choirbus:join`.
