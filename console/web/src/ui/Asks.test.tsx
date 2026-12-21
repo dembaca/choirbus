@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
 import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks, inState,
-  canAnswer, choiceOf, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, whyNotHere } from "./Asks"
+  canAnswer, choiceOf, unsignedMark, UNSIGNED_NOTE, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, whyNotHere } from "./Asks"
 import { DEFAULT_PREFS } from "../prefs"
 import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
@@ -648,5 +648,30 @@ describe("the Asks page's filter (open / answered / all)", () => {
     expect(html).toMatch(/aria-pressed="true"[^>]*>Answered</)
     expect(inState(done, "open")).toBe(false)
     expect(inState(late, "open")).toBe(true)
+  })
+})
+
+describe("An unsigned answer in the chat (#1265, RT-6.11 step 11)", () => {
+  const hinted: Ask = { ...base, unsignedReaction: { emoji: "+1", at: Date.now() - 30_000 } }
+
+  it("says on the row and on the unfolded card that the 👍 counts only signed, and still offers the signed answer", () => {
+    const row = renderToStaticMarkup(<Asks api={mockApi()} asks={[hinted]} onThread={() => {}} />)
+    expect(row).toContain("👍 unsigned")
+    const card = renderToStaticMarkup(<Unfolded api={mockApi()} ask={hinted} fresh={0} onThread={() => {}} />)
+    expect(card).toContain("👍 in Mattermost, unsigned: sign here.")
+    expect(card).toContain(UNSIGNED_NOTE)
+  })
+
+  it("shows nothing for an ask without a hint, an answered one, or from a server before 0.131.0", () => {
+    expect(renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onThread={() => {}} />)).not.toContain("unsigned")
+    const done = { ...hinted, end: "answered" as const }
+    expect(renderToStaticMarkup(<Unfolded api={mockApi()} ask={done} fresh={0} onThread={() => {}} />)).not.toContain("unsigned: sign here")
+  })
+
+  it("is a note and never an answer: the hint changes what can be answered not at all", () => {
+    expect(canAnswer({ ...hinted, consoleAnswer: true, cardSha256: "a".repeat(64) })).toBe(canAnswer({ ...base, consoleAnswer: true, cardSha256: "a".repeat(64) }))
+    expect(unsignedMark("+1")).toBe("👍")
+    expect(unsignedMark("-1")).toBe("👎")
+    expect(unsignedMark("")).toBe("A reply")
   })
 })

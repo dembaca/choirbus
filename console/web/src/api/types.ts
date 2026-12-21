@@ -385,6 +385,10 @@ export interface Ask {
   mayAnswer: boolean | null
   /** The asking agent's presence is not fresh. */
   agentGone: boolean
+  /** An unsigned 👍/👎 in Mattermost that the asking host dropped because it pins keys (#1265,
+   * RT-6.11 step 11): a note for the person, never an answer; the signed answer is the buttons
+   * below. Absent for none, and from a server before 0.131.0. */
+  unsignedReaction?: { emoji: string; at: number }
   /** The thread the ask sits in, for the detail (GET /v1/threads/<id>). */
   threadId: string
   /** The ask's card, plain text; absent or "" when the ask has none of it or

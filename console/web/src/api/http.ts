@@ -45,6 +45,8 @@ export interface WireAsk {
   may_answer: boolean | null
   agent_gone: boolean
   thread_id: string
+  /** #1265: the emoji (shortcode, "" for a reply) and the time in ms of an unsigned answer. */
+  unsigned_reaction?: { emoji: string; at: number }
   /** Only for the asked human and those the asking agent trusts; absent for
    * everyone else (and from a server before the card). */
   card?: WireAskCard
@@ -210,6 +212,11 @@ const json = async <T>(base: string, path: string): Promise<T> => {
 
 /** Wire → app: the ask rows and pages keep the shapes the server sends;
  * the marked fields get their app names here, so no cast goes unchecked. */
+/** The unsigned answer a pinned host dropped (#1265), only where the server names one. */
+function unsignedOf(row: WireAsk): Pick<Ask, "unsignedReaction"> {
+  return row.unsigned_reaction === undefined ? {} : { unsignedReaction: row.unsigned_reaction }
+}
+
 function askOf(row: WireAsk): Ask {
   return {
     id: row.id,
@@ -228,6 +235,7 @@ function askOf(row: WireAsk): Ask {
     mayAnswer: row.may_answer,
     agentGone: row.agent_gone,
     threadId: row.thread_id,
+    ...unsignedOf(row),
     ...(row.card === undefined ? {} : {
       context: row.card.context,
       recommendation: row.card.recommendation,

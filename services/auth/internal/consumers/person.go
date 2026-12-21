@@ -101,7 +101,7 @@ func (m *Manager) personFilters(login string, channels []string) []string {
 	p := m.cfg.Presence
 	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1"}
 	for _, ch := range channels {
-		f = append(f, p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*")
+		f = append(f, p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*", p+".askhint."+ch+".*")
 	}
 	return f
 }
@@ -211,7 +211,7 @@ func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
 			dropped++
 			continue
 		}
-		add(p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*")
+		add(p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*", p+".askhint."+ch+".*")
 	}
 	if dropped > 0 && m.log != nil {
 		// the count only: a value that is no subject token is not written to the log either

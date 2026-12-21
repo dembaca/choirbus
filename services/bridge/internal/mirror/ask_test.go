@@ -132,6 +132,22 @@ func TestAnAsksCopyKeepsItsAnswers(t *testing.T) {
 	}
 }
 
+// #1265: an ask's copy keeps the agent that sent it, for the ask hint's note (it goes only under
+// its own agent's ask); a post that is no ask keeps none.
+func TestAnAsksCopyKeepsItsAsker(t *testing.T) {
+	m, _, _ := askMirror(t)
+	st := m.Store.(*fakeStore)
+	for seq, msg := range map[uint64]message.Msg{7: askMsg("❓ @dembaca", nil),
+		8: {Kind: message.Post, Text: "hi"}} {
+		if err := m.Handle(context.Background(), channel, "agent-a", seq, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := []string{st.posts[7].Asker, st.posts[8].Asker}; got[0] != "agent-a" || got[1] != "" {
+		t.Fatalf("askers %q, want agent-a and none", got)
+	}
+}
+
 // An ask's answers are neutralised before the bridge keeps them for its own note (#654,
 // review): a newline cannot forge a second note line, a misleading link is written out,
 // the sender mark goes, a mention is defused.

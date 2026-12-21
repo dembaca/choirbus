@@ -92,7 +92,10 @@ PROVEN = {
         # and no older reader needs (an older host reads any claim object and ignores the key): the tags pass again
         # #1130 (0.131.0): config's `UNREAD` gained CB_MM_CHANNEL_ID and CB_MM_PROJECT_CHANNEL_ID, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "45d5259ceb92807fe6db839e06301d666f36fc620e4de96d195d79107e8312d6",
+        # #1265 (0.131.0, RT-6.11 step 11): natsbus gained the hint record's publisher (`publish_hints`,
+        # `_hint_subject`) and the walk reaches askhint.py; the bus writes it, no host reads it, and
+        # no reader of a bridge record changed: the tags pass again
+        "0a9cd771b34c7859c79b13647aa9f185367960caea08b7f783da143902efbeb8",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

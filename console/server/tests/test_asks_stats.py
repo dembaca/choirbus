@@ -1106,3 +1106,57 @@ def test_24h_with_every_line_carrying_hours_says_so_and_with_none_is_na() -> Non
     assert act["hours"] == {"lines": 1, "of": 1} and len(act["bars"]) == 24
     empty = StatsBook().reports("24h")[0]["activity"]
     assert empty["bars"] == [] and empty["unavailable"] == "no hourly data yet" and "hours" not in empty
+
+
+def _hint_fleet() -> Fleet:
+    """A fleet with two open asks of A (dion's), and the hint of A on the first."""
+    from choirbus import askhint
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60),
+                             OpenAsk(mm(2), "approval", "dion", "Deploy?", int(NOW) - 50)], int(NOW))
+    f = fleet_with((A, "dev", rec, NOW))
+    body = askhint.encode([askhint.AskHint(mm(1), "+1", int(NOW) - 5)], int(NOW))
+    f.on_delivery(f"presence.askhint.dev.{A}", body, ack("PRESENCE", "console", 90, NOW), "PRESENCE", "console")
+    return f
+
+
+def test_an_ask_row_carries_the_unsigned_reaction_its_host_dropped() -> None:
+    """#1265, RT-6.11 step 11: the hint record of an agent marks its ask's row with `unsigned_reaction`
+    (the emoji and the time in ms), and only that ask's."""
+    rows = {r["id"]: r for r in _hint_fleet().asks("dion")}
+    assert rows[mm(1)]["unsigned_reaction"] == {"emoji": "+1", "at": (int(NOW) - 5) * 1000}
+    assert "unsigned_reaction" not in rows[mm(2)]
+
+
+def test_the_hint_is_a_note_and_changes_nothing_of_the_ask() -> None:
+    """The row's end, `for_me` and `may_answer` stay as the ask record states them."""
+    with_hint = {r["id"]: r for r in _hint_fleet().asks("dion")}
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60),
+                             OpenAsk(mm(2), "approval", "dion", "Deploy?", int(NOW) - 50)], int(NOW))
+    without = {r["id"]: r for r in fleet_with((A, "dev", rec, NOW)).asks("dion")}
+    strip = {k: v for k, v in with_hint[mm(1)].items() if k != "unsigned_reaction"}
+    assert strip == without[mm(1)]
+
+
+def test_a_hint_off_the_form_is_dropped_whole_and_counted_and_an_empty_one_replaces() -> None:
+    from choirbus import askhint
+    f = _hint_fleet()
+    counted: list[int] = []
+    f.count = lambda: counted.append(1)
+    f.on_delivery(f"presence.askhint.dev.{A}", b'{"v":1,"hints":[],"iat":1,"exp":2,"x":1}',
+                  ack("PRESENCE", "console", 91, NOW + 1), "PRESENCE", "console")
+    assert counted == [1]
+    assert any("unsigned_reaction" in r for r in f.asks("dion"))   # the old one stands
+    f.on_delivery(f"presence.askhint.dev.{A}", askhint.encode([], int(NOW)),
+                  ack("PRESENCE", "console", 92, NOW + 2), "PRESENCE", "console")
+    assert not any("unsigned_reaction" in r for r in f.asks("dion"))
+
+
+def test_a_hint_marks_only_the_asks_of_the_agent_that_sent_it() -> None:
+    """The review of #1274: B's hint naming A's ask marks no row of A: a hint counts for the asks of
+    the agent whose subject carries it."""
+    from choirbus import askhint
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60)], int(NOW))
+    f = fleet_with((A, "dev", rec, NOW))
+    body = askhint.encode([askhint.AskHint(mm(1), "+1", int(NOW) - 5)], int(NOW))
+    f.on_delivery(f"presence.askhint.dev.{B}", body, ack("PRESENCE", "console", 95, NOW), "PRESENCE", "console")
+    assert not any("unsigned_reaction" in r for r in f.asks("dion"))

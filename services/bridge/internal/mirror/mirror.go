@@ -47,6 +47,10 @@ type Post struct {
 	// (ask_answers), kept so a console answer's note can name the chosen one's
 	// text (#654, ChoiceText); none for any other post or an older entry.
 	Answers []string `json:"answers,omitempty"`
+	// Asker is the agent that sent the post when it is an ask (#1265): a note about an ask
+	// (the ask hint) is posted only under an ask its own agent sent. None for any other post
+	// or an entry from before this field.
+	Asker string `json:"asker,omitempty"`
 }
 
 // Refused is Mattermost refusing a message for good (4xx, but not 429: a rate
@@ -301,7 +305,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			}
 			return err
 		}
-		p = Post{ID: pid, RootID: root, Answers: m.askAnswers(msg)}
+		p = Post{ID: pid, RootID: root, Answers: m.askAnswers(msg), Asker: m.askerOf(msg, sender)}
 		// Recorded before the position moves, so a copy request that sees
 		// the position past it finds its entry (internal/files).
 		m.Copies.Record(m.Home, seq, Copy{Sender: sender, PostID: pid, Attached: attached, Refused: refusedFiles})
