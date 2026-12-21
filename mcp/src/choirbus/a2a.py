@@ -80,14 +80,18 @@ CROWN_TAKEN = "crown_taken"
 # handover (ADR-007 amendment 2 point 2, RT-6.6 step 11): fyi, for people; props.a2a.from,
 # to and why. Told, never believed: no server acts on one (crownmove.py).
 CROWN_MOVED = "crown_moved"
-_OWN = (ASK, PERMISSION, REMINDER, ASK_LINK, ASK_MODE, MANDATE, USAGE, CROWN_TAKEN, CROWN_MOVED)
+# The server's line in a guest channel when the session's bus comes up (`joined as guest`) and
+# when it leaves (`left`), RT-6.22 step 9: fyi and quiet, it wakes nobody (arrival.py).
+GUEST_LINE = "guest_line"
+_OWN = (ASK, PERMISSION, REMINDER, ASK_LINK, ASK_MODE, MANDATE, USAGE, CROWN_TAKEN, CROWN_MOVED,
+        GUEST_LINE)
 # Posts the server sends on its own: no post of the agent's, so they neither undo
 # a sign-off (ownpost.py) nor count as its activity (stall.py).
-SERVER_OWN = (REMINDER, USAGE, CROWN_TAKEN, CROWN_MOVED)
+SERVER_OWN = (REMINDER, USAGE, CROWN_TAKEN, CROWN_MOVED, GUEST_LINE)
 # An agent's posts no other agent needs a turn for: they wake nobody and enter no
 # digest (the roster carries the number, RT-6.6 steps 9 and 10). Only an agent's
 # props count.
-QUIET = (USAGE, CROWN_TAKEN, CROWN_MOVED)
+QUIET = (USAGE, CROWN_TAKEN, CROWN_MOVED, GUEST_LINE)
 # The wire door of the core (arc42 §5.1): the meanings the core speaks in
 # (model.Mark, Answer, StatusMark) and what they look like in Mattermost
 # (symbols.py, the one place that knows the characters and shortcodes).
@@ -201,7 +205,7 @@ def state(kind: str | None) -> str | None:
 def intent(kind: str | None) -> str | None:
     if kind in (ASK, PERMISSION):
         return REPLY
-    if kind in (REMINDER, ASK_MODE, MANDATE, USAGE, CROWN_TAKEN, CROWN_MOVED):
+    if kind in (REMINDER, ASK_MODE, MANDATE, USAGE, CROWN_TAKEN, CROWN_MOVED, GUEST_LINE):
         return FYI
     return WORDS.get((kind or "").upper(), _NONE)[2]
 

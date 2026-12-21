@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
@@ -160,9 +160,10 @@ def build(
 
     tasks: dict[str, dict[str, Any]] = {}
     last_assignments = 0
+    copies = _copies(order, who)
     for p in order:
         kind = p.kind
-        if p.root_id:
+        if p.root_id or p.id in copies:
             continue
         if kind == "ASSIGNMENTS":
             last_assignments = p.create_at
@@ -177,9 +178,7 @@ def build(
                 "followed": followed.get(p.id),
                 "_candidates": [a for a in dict.fromkeys(map(agent_of, mentions(msg))) if a != who(p)],
             }
-    for p in order:
-        if p.root_id in tasks:
-            _apply(tasks[p.root_id], p, who(p), coordinators)
+    _follow(tasks, order, _aliases(order, tasks, who), who, coordinators)
 
     out = []
     for t in tasks.values():
@@ -193,6 +192,59 @@ def build(
         row["at"] = _when(t["updated"])
         out.append(row)
     return sorted(out, key=lambda r: tasks[r["task"]]["updated"])
+
+
+def _follow(tasks: dict[str, dict[str, Any]], order: Sequence[Post], alias: Mapping[str, str],
+            who: Callable[[Post], str], coordinators: Collection[str]) -> None:
+    """Move each task by the replies in its thread, a reply over NATS to a copied root's NATS
+    post included (`_aliases`). A closed task stays closed: a word after the DONE (the
+    assignee's ACK that nothing is open) reopens nothing, only a CANCEL still drops it (#1104)."""
+    for p in order:
+        t = tasks.get(alias.get(p.root_id, p.root_id))
+        if t is not None and _moves(t, p):
+            _apply(t, p, who(p), coordinators)
+
+
+def _moves(t: Mapping[str, Any], p: Post) -> bool:
+    """Whether reply `p` may move task `t`: an open one by any word, a done one only by a close."""
+    return t["status"] != "done" or p.kind in _CLOSERS
+
+
+def _nats_id(p: Post) -> str:
+    """The NATS post a bridge's copy mirrors (`mirrored`), else ""."""
+    return str(p.props.get(a2a.user_prefix() + ids.MIRROR_PROP, "")) if mirrored(p) else ""
+
+
+def _agents_copy(p: Post, who: Callable[[Post], str]) -> str:
+    """The NATS post a root mirrors when it is the bridge's copy of a bus agent's post: the props
+    name one and its author is an agent's name (the bridge's bot of it, `is_agent_name`); else "".
+    A person's post that only claims to be a copy is no copy here (#1104 review)."""
+    nats = "" if p.root_id else _nats_id(p)
+    return nats if nats and is_agent_name(who(p).lower()) else ""
+
+
+def _copies(order: Sequence[Post], who: Callable[[Post], str]) -> set[str]:
+    """The roots that are an agent's copy of a NATS post the read holds too: the original is
+    the task, the copy none (#1104, RT-6.14 step 3)."""
+    have = {p.id for p in order}
+    return {p.id for p in order if _agents_copy(p, who) in have}
+
+
+def _aliases(order: Sequence[Post], tasks: dict[str, dict[str, Any]],
+             who: Callable[[Post], str]) -> dict[str, str]:
+    """A task whose root is an agent's copy of a NATS post the read lacks (a task older than the
+    session, read back from Mattermost) stands for that NATS post: its NATS id -> the copy's id,
+    so a reply over NATS, which names the NATS root, moves it (#1104, RT-6.14 step 3). Only roots
+    that are tasks, and the oldest copy of one NATS post: a later root naming the same post takes
+    nothing. Its author is the bridge's bot: the task's `by` is the agent's NATS name
+    (`agent_of`), so the root's author's own DONE over NATS closes it."""
+    alias: dict[str, str] = {}
+    for p in order:
+        nats = _agents_copy(p, who) if p.id in tasks else ""
+        if nats and nats not in alias:
+            alias[nats] = p.id
+            tasks[p.id]["by"] = agent_of(tasks[p.id]["by"])
+    return alias
 
 
 # Bus status → A2A TaskState (a2a.WORDS, read the other way round).
