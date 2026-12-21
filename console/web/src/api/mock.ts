@@ -9,7 +9,7 @@
 // relative to that name).
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent,
@@ -722,6 +722,9 @@ export function mockApi(): ConsoleApi {
     },
     myAgents(): Promise<MyAgent[] | null> {
       return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])
+    },
+    joinPending(): Promise<JoinPending | null> {
+      return Promise.resolve({ entries: [], sign_in: null })
     },
     homes(): Promise<HomesAnswer> {
       return Promise.resolve({

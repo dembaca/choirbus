@@ -74,6 +74,17 @@ def client_of(peer: str, forwarded: str, proxies: tuple[Network, ...]) -> str | 
     return str(ip)
 
 
+def source_of(peer: str, forwarded: str, proxies: tuple[Network, ...]) -> str:
+    """The address a request comes from: the client a trusted proxy names, else the peer
+    itself (a forged ``X-Forwarded-For`` from any other peer counts for nothing); "" when
+    the transport names none."""
+    client = client_of(peer, forwarded, proxies)
+    if client is not None:
+        return client
+    ip = _address(peer)
+    return str(ip) if ip is not None else ""
+
+
 @dataclass
 class _Bucket:
     tokens: float

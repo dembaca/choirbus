@@ -16,7 +16,7 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent, KeysView,
 } from "./types"
 import { AnswerRefused, KeysRefused, TrustRefused } from "./types"
@@ -423,6 +423,15 @@ export function httpApi(base: string): ConsoleApi {
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
       return ((await res.json()) as { agents?: MyAgent[] }).agents ?? []
+    },
+    async joinPending(): Promise<JoinPending | null> {
+      const path = "/v1/join-pending"
+      const res = await call(`${strip}${path}`, { credentials: "same-origin" })
+      if (res.status === 404) return null // a console before 0.131.0: no route, no row
+      if (res.status === 503) throw new Unavailable(path)
+      if (!res.ok) throw new Error(await errorText(res, path))
+      const body = await res.json() as Partial<JoinPending>
+      return { entries: body.entries ?? [], sign_in: body.sign_in ?? null }
     },
     async homesAct(body: HomeAct): Promise<void> {
       const path = "/v1/homes/act"

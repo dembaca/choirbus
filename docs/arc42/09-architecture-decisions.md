@@ -8452,6 +8452,28 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      ends it.
    - **The host's side:** it posts only after its settings check passed, and sends nothing secret
      (names its card shows once it is on the bus).
+   - **The console's part as built (0.131.0, `console_server/joinpending.py`; the JSON agreed in
+     the thread of n1:ai-agent-bus-dev:28145).** One route, `POST /join/v1/pending`, `application/json`
+     (else 415), at most 1 KiB (413), every key exact and none twice (400 with `{"error":
+     "bad_request","field":"<key>"}`, never the value). *Create:* `{"v":1,"owner","home","host",
+     "project","harness"}`, the owner `[A-Za-z0-9._@-]{1,64}`, the home a channel name, host and
+     project 1 to 64 printable characters, the harness one of `claude-code`, `opencode`, `pi`,
+     `codex`, `cursor`, `vibe`, `other`; the answer is `{"id":"<32 hex>","renew_sec":120,
+     "ttl_sec":600}`. *Renew:* `{"v":1,"id"}` answers `{"ttl_sec":600}`, or 410 `{"error":"gone"}`
+     for an entry that ended or ran out (the host then creates a new one). *End:* `{"v":1,"id",
+     "end":true}` answers 200 `{}` for any id, known or not. The bounds are 3 open entries per
+     owner, 10 per source network (the /24 of an IPv4 address, the /64 of an IPv6 one) and 30
+     posts a minute per source network, a bad post counted; 429 `{"error":"limit"}` carries
+     `Retry-After`. The source address is the connection's peer, or, from a peer in
+     `CB_CONSOLE_TRUSTED_PROXIES`, the client its `X-Forwarded-For` names (the rule of the served
+     settings' bound, as the bridge reads it), so hosts behind an ingress do not share one
+     network; a forged header from any other peer counts for nothing. The route answers 404 only
+     where it does not exist (a console before 0.131.0). A refusal at the console (429, 410, 400)
+     never stops the host's login: the row is missing, nothing more. The owner's page reads
+     `GET /v1/join-pending` (a login required): the entries whose owner is the person's username,
+     each with home, host, project, harness, source address and time but never its id, and
+     `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served). It
+     polls every 15 s while the Agents page is open; no dismiss in 0.131.0.
 5. **Security of the main way.**
    - **The code in the redirect is worth nothing alone:** the token endpoint wants the PKCE
      verifier, which never leaves the MCP server. Another process on the same machine that reads

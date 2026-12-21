@@ -37,7 +37,7 @@ from urllib.parse import quote, urlsplit
 from choirbus.natsbus import NO_OWNER
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, keys, prompts, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
+from . import (answers, askcards, auth, keys, prompts, build, config, fleet, homes, httpd, join, joinpending, marketplace, notices, pin,
                served, stats_view, telemetry, trustsend)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -81,7 +81,7 @@ HOMES_ACT_PATH = "/v1/homes/act"
 KEYS_PATH = "/v1/keys"                # a person's own passkeys (RT-6.55 step 4)
 KEYS_ACT_PATH = "/v1/keys/act"
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/notices/confirm-all", "/v1/asks/answer", HOMES_ACT_PATH,
-              KEYS_ACT_PATH, trustsend.PATH)
+              KEYS_ACT_PATH, trustsend.PATH, joinpending.PATH)
 ANSWER_PATH = "/v1/asks/answer"
 DIRECTORY_EVERY_SEC = 60.0          # a send-only person: the login service is asked for their anchor and homes this seldom
 HOMES_ACT_BURST = 10                # acts per person within the window (the login
@@ -202,9 +202,11 @@ class Console:
             trustsend.PATH: self._trust_send,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
-            MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act}
+            MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act,
+            joinpending.PATH: self._join_pending, joinpending.LIST_PATH: self._join_pending_list}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
         self.trust_bounds = trustsend.Bounds()  # RT-6.52 step 6: per person
+        self.join_pending = joinpending.Entries()  # RT-6.51 step 12: the logins that wait, in memory only
         # the Manage page's calls to the login service as the person (RT-6.50); off
         # without its address
         self.directory = homes.Directory(settings) if settings.directory_api else None
@@ -242,6 +244,7 @@ class Console:
                                                  name="console-discovery")
         self._http = httpd.Httpd(handler=self.handle,
                                  post_limits={trustsend.PATH: trustsend.REQUEST_MAX,
+                                              joinpending.PATH: joinpending.REQUEST_MAX,
                                               # an answer with a signed approval (RT-6.56)
                                               ANSWER_PATH: answers.REQUEST_PROOF_MAX},
                                  host=self.settings.listen_host,
@@ -892,6 +895,35 @@ class Console:
         log.info("console homes: %s %s by %s: %d%s", req.act, req.home, person.username,
                  answer.status, _refusal(answer))
         return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
+
+    async def _join_pending(self, query: dict[str, str],
+                            headers: dict[str, str]) -> httpd.Response:
+        """`POST /join/v1/pending` (ADR-040 point 3, RT-6.51 step 12): a host announces,
+        renews or ends a login that waits. Public, no login: an entry carries no link and no
+        code, so a stranger's gets at most a row with a wrong host name, shown to the owner it
+        names and to nobody else. JSON only (415); the rate bound, the entry bounds, the 400
+        and the 410 are ``joinpending.answer``'s. Nothing is sent to NATS or to any host."""
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return httpd.Response.json({"error": "JSON only"}, 415, API_HEADERS)
+        source = served.source_of(headers.get(":peer", ""), headers.get("x-forwarded-for", ""),
+                                  self.bound.proxies)
+        reply = joinpending.answer(self.join_pending, headers.get(":body", "").encode("latin-1"),
+                                   source)
+        extra = (("Retry-After", served.retry_after(reply.retry_after)),) if reply.retry_after else ()
+        return httpd.Response.json(reply.doc, reply.status, API_HEADERS + extra)
+
+    async def _join_pending_list(self, query: dict[str, str],
+                                 headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/join-pending` (ADR-040 point 3.3): the logins that wait for the person
+        in the session, and where "Sign in" goes: the console's own ``CB_LOGIN_ISSUER`` +
+        ``/device``, never anything a host sent; null when none is served."""
+        person = self._operator(headers)
+        if person is None:
+            return _unauthorized()
+        issuer = dict(self.settings.served).get("CB_LOGIN_ISSUER", "").rstrip("/")
+        return httpd.Response.json(
+            {"entries": self.join_pending.of(person.username),
+             "sign_in": issuer + "/device" if issuer else None}, 200, API_HEADERS)
 
     async def _keys_list(self, query: dict[str, str],
                          headers: dict[str, str]) -> httpd.Response:
