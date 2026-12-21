@@ -534,7 +534,8 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale }: 
     <div className="asks__box" aria-label="Answer">
       {ask.kind === "approval" && (decision
         ? <div className="asks__counts">
-            <p>This counts as your approval of:</p>
+            {/* An expired ask approves nothing (#311 point 8): its decision is shown as what it asked. */}
+            <p>{expired ? "It asked for approval of:" : "This counts as your approval of:"}</p>
             <p className="asks__text asks__decision">{ask.decision}</p>
           </div>
         : <p className="asks__counts muted">The ask states no decision of its own; read its thread before you answer.</p>
