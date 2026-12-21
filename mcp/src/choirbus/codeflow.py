@@ -121,28 +121,37 @@ class Flow:
         except Exception as exc:  # noqa: BLE001 - a bad request never ends the flow
             log.info("join: a request to the sign-in listener failed (%s)", type(exc).__name__)
         body = page.encode()
-        with contextlib.suppress(OSError):
-            writer.write(f"HTTP/1.1 {status} {'OK' if status == 200 else 'Bad Request'}\r\n"
-                         f"Content-Type: text/html; charset=utf-8\r\nContent-Length: {len(body)}\r\n"
-                         "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
-                         "Connection: close\r\n\r\n".encode() + body)
-            await writer.drain()
+        try:
+            with contextlib.suppress(OSError):
+                writer.write(f"HTTP/1.1 {status} {'OK' if status == 200 else 'Bad Request'}\r\n"
+                             f"Content-Type: text/html; charset=utf-8\r\nContent-Length: {len(body)}\r\n"
+                             "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n"
+                             "Connection: close\r\n\r\n".encode() + body)
+                await writer.drain()
+        finally:
             writer.close()
+
+    def _redirect(self, line: str) -> dict[str, list[str]] | None:
+        """The query of this flow's own redirect (`GET /callback` with its state), else None."""
+        parts = line.split(" ")
+        if len(parts) != 3 or parts[0] != "GET":
+            return None
+        target = urlsplit(parts[1])
+        query = parse_qs(target.query)
+        states = query.get("state") or [""]
+        mine = len(states) == 1 and secrets.compare_digest(states[0].encode(), self.state.encode())
+        return query if target.path == PATH and mine else None
 
     def _take(self, line: str) -> tuple[int, str]:
         """One request line: the flow's redirect ends it, anything else gets 400."""
-        parts = line.split(" ")
-        if len(parts) != 3 or parts[0] != "GET" or self.done:
-            return 400, ""
-        target = urlsplit(parts[1])
-        query = parse_qs(target.query)
-        if target.path != PATH or query.get("state") != [self.state]:
-            log.info("join: a request without this sign-in's state was refused")
+        query = None if self.done else self._redirect(line)
+        if query is None:
+            log.info("join: a request that is not this sign-in's redirect was refused")
             return 400, ""
         assert self._result is not None
-        if (codes := query.get("code")) and len(codes) == 1 and codes[0]:
+        codes = query.get("code") or []
+        if len(codes) == 1 and codes[0]:
             self._result.set_result(codes[0])
             return 200, DONE_PAGE
-        error = (query.get("error") or ["no code"])[0][:40]
-        self._result.set_exception(Declined(error))
+        self._result.set_exception(Declined((query.get("error") or ["no code"])[0][:40]))
         return 200, REFUSED_PAGE

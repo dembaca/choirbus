@@ -54,7 +54,7 @@ import time
 import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, NoReturn, Protocol, TypeVar
 from urllib.parse import SplitResult, unquote_plus, urlsplit
 
 import httpx
@@ -385,6 +385,15 @@ class DeviceGrant:
         return f"DeviceGrant(expires_in={self.expires_in})"
 
 
+def _poll_failed(code: Any, body: dict[str, Any], resp: httpx.Response) -> NoReturn:
+    """The device poll's end on an error other than pending or slow_down."""
+    if code == "access_denied":
+        raise ApprovalDenied("the approval was declined")
+    if code == "expired_token":
+        raise ApprovalExpired("the device code expired")
+    raise LoginError(f"the token request failed ({_error_of(body, resp)})")
+
+
 class Notifier(Protocol):
     """Tells the responsible human; the DM and ask texts are in login_notice."""
 
@@ -644,10 +653,8 @@ class Login:
             await self._io(self._drop_stale_mark, human)
             # `rotate` may have run while this waited for the lock (it takes no `self._lock`): the
             # store is empty now, and an approval would bind a new login to the old key.
-            if self._kept is not None:
-                return await self._refresh_kept(human)
-            if self._handoff is not None:  # ADR-040: the person signed in through the dialog
-                return await self._take_handoff(human)
+            if (token := await self._kept_or_handed(human)) is not None:
+                return token
             # The mark on the host, whoever left it: a cooldown another process set
             # while this one was running counts too, so it is read before every
             # decision to start an approval, not once per object (measured in the
@@ -685,6 +692,15 @@ class Login:
                 raise
             await self._io(self._clear_cooldown, human)
             return self._tokens.access
+
+    async def _kept_or_handed(self, human: str) -> str | None:
+        """A login that needs no approval: after `rotate` the one in memory, else the dialog's
+        sign-in (ADR-040); None for neither."""
+        if self._kept is not None:
+            return await self._refresh_kept(human)
+        if self._handoff is not None:
+            return await self._take_handoff(human)
+        return None
 
     async def _refresh_kept(self, human: str) -> str:
         """After `rotate` (RT-6.34 step 10): the login lives in this process's memory only. The
@@ -1157,17 +1173,11 @@ class Login:
                 await self._accept(body, human, sent)
                 return "approved"
             code = body.get("error")
-            if code == "authorization_pending":
-                continue
             if code == "slow_down":
                 interval += SLOW_DOWN_SEC
                 delay = interval
-            elif code == "access_denied":
-                raise ApprovalDenied("the approval was declined")
-            elif code == "expired_token":
-                raise ApprovalExpired("the device code expired")
-            else:
-                raise LoginError(f"the token request failed ({_error_of(body, resp)})")
+            elif code != "authorization_pending":
+                _poll_failed(code, body, resp)
 
     async def _refresh(self, refresh_token: str, human: str) -> None:
         endpoints = await self._discover()
@@ -1205,6 +1215,7 @@ class Login:
         body = _json(resp)
         if resp.status_code != 200:
             raise LoginError(f"the sign-in's code was refused ({_error_of(body, resp)})")
+        await self._first_look(body)
         self._handoff = (body, sent)
         self._woken.set()
         try:
@@ -1218,6 +1229,25 @@ class Login:
         if left is not None:
             raise LoginError(ROTATED_RESTART if self._kept is not None else "already signed in")
         return self._user
+
+    async def _first_look(self, body: dict[str, Any]) -> None:
+        """The dialog's token before it reaches a waiting approval: another person, or one
+        without the realm role, is revoked and refused here, so the device login goes on, with no
+        cooldown (the person may still approve it). `_accept` checks everything again."""
+        access, refresh = body.get("access_token"), body.get("refresh_token")
+        claims = payload_of(access) if isinstance(access, str) and access else {}
+        who, human = claims.get("preferred_username"), self._human().strip()
+        roles = (claims.get("realm_access") or {}).get("roles") if isinstance(claims.get("realm_access"), dict) else None
+        refused: LoginError | None = None
+        if not human or not isinstance(who, str) or who.casefold() != human.casefold():
+            refused = WrongHuman("the person who signed in is not the responsible human")
+        elif not isinstance(roles, list) or ROLE not in roles:
+            refused = NoRole(f"the access token does not carry the realm role {ROLE}")
+        if refused is None:
+            return
+        if isinstance(refresh, str) and refresh:
+            await self._revoke(refresh)
+        raise refused
 
     async def _take_handoff(self, human: str) -> str:
         """The dialog's token response, taken in under the token request's locks."""

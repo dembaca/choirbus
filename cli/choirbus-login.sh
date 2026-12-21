@@ -247,7 +247,7 @@ case "$state" in
 esac
 [[ "$status" == 403 ]] && exit 1
 if [[ -z "${1:-}" && "$(jq -r '.dialog == true' <<<"$CB_BUS_BODY" 2>/dev/null)" == true ]]; then
-  echo "Sign-in: a dialog opens for it now (ADR-040); the link and the code above stay the other way."
+  echo "Sign-in: a dialog opens for it now; the link and the code above stay the other way."
   exit 10
 fi
 exit 0

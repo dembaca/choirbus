@@ -1879,8 +1879,8 @@ async def join(ctx: Context) -> str | InputRequiredResult:
     """Only when your human typed /choirbus:join: opens their sign-in dialog. The answer is the
     outcome only; never call it on your own (RT-6.34 step 3, ADR-040)."""
     session = ctx.session
-    return await jointool.run(ctx.protocol_version, getattr(session, "client_capabilities", None),
-                              ctx.input_responses, ctx.request_state)
+    return await jointool.run(jointool.Round(ctx.protocol_version, getattr(session, "client_capabilities", None),
+                                             ctx.input_responses, ctx.request_state))
 
 
 @tool()

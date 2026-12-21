@@ -617,3 +617,26 @@ def test_without_the_dialog_the_join_hook_answers_as_before(tmp_path):
     out = _hook(tmp_path, WAITING)
     assert out["decision"] == "block" and "BCDF-GHJK" in out["reason"]
     assert "additionalContext" not in out["hookSpecificOutput"]
+
+
+@pytest.mark.parametrize("bus", [True, False], ids=["bus-session", "no-bus-session"])
+def test_the_prompt_hook_starts_the_handed_over_turn_as_any_other(tmp_path, bus):
+    """Review of #1283: the hand-over blocks nothing, so the prompt hook runs the turn's usual
+    steps (the presence first) and prints the hand-over at its end; without a bus session (no
+    token yet, /v1/me fails) it still prints it."""
+    seen: list[tuple[str, str]] = []
+    routes = {("GET", "/v1/login/state"): (200, {**WAITING, "dialog": True}), ("POST", "/v1/presence"): (200, {})}
+    if bus:
+        routes[("GET", "/v1/me")] = (200, {"user_id": "u" * 26, "username": "bot", "state_key": "k" * 26})
+    srv = _serve(routes, seen)
+    try:
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+               "CB_BUS_ENDPOINT": f"http://127.0.0.1:{srv.server_port}", "CB_BUS_KEY": "k" * 32}
+        p = subprocess.run(["bash", str(ROOT / "hooks" / "turn-status.sh")], env=env, capture_output=True,
+                           text=True, timeout=30, input=json.dumps({"prompt": "/choirbus:join", "session_id": "s"}))
+    finally:
+        srv.shutdown()
+    assert p.returncode == 0, p.stderr[-300:]
+    out = json.loads(p.stdout.strip().splitlines()[-1])
+    assert "decision" not in out and "call the tool `join`" in out["hookSpecificOutput"]["additionalContext"]
+    assert (("POST", "/v1/presence") in seen) == bus
