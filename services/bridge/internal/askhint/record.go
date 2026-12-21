@@ -84,16 +84,21 @@ func Decode(data []byte) (Record, error) {
 	return Record{Hints: hints, Iat: t.Iat, Exp: t.Exp}, nil
 }
 
-func decodeTop(data []byte) (top, error) {
-	var t top
+// fourKeys is nil when the record is small, json and holds exactly four keys.
+func fourKeys(data []byte) error {
 	if err := check(len(data) <= RecordMax, "record too big"); err != nil {
-		return t, err
+		return err
 	}
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(data, &keys); err != nil {
-		return t, fmt.Errorf("askhint: not json: %w", err)
+		return fmt.Errorf("askhint: not json: %w", err)
 	}
-	if err := check(len(keys) == 4, "keys"); err != nil {
+	return check(len(keys) == 4, "keys")
+}
+
+func decodeTop(data []byte) (top, error) {
+	var t top
+	if err := fourKeys(data); err != nil {
 		return t, err
 	}
 	if err := strictUnmarshal(data, &t); err != nil {
@@ -130,7 +135,8 @@ func decodeHint(raw json.RawMessage, seen map[string]bool) (Hint, error) {
 	if err := strictUnmarshal(raw, &h); err != nil {
 		return Hint{}, fmt.Errorf("askhint: hint keys: %w", err)
 	}
-	if err := check(h.Ask != nil && h.Emoji != nil && h.At != nil, "hint keys"); err != nil {
+	complete := h.Ask != nil && h.Emoji != nil && h.At != nil
+	if err := check(complete, "hint keys"); err != nil {
 		return Hint{}, err
 	}
 	if err := check(askRE.MatchString(*h.Ask) && !seen[*h.Ask], "hint ask"); err != nil {
