@@ -188,12 +188,16 @@ def answers_of(uid: str, post_id: str) -> list[str]:
     for v in reversed(_lines(uid, "ANSWERS")):
         pid, _, blob = v.partition(" ")
         if pid == post_id:
-            try:
-                data = json.loads(base64.b64decode(blob))
-            except (ValueError, TypeError):
-                return []
-            return [str(x) for x in data] if isinstance(data, list) else []
+            return _decoded(blob)
     return []
+
+
+def _decoded(blob: str) -> list[str]:
+    try:
+        data = json.loads(base64.b64decode(blob))
+    except (ValueError, TypeError):
+        return []
+    return [str(x) for x in data] if isinstance(data, list) else []
 
 
 def _all_answers(uid: str) -> dict[str, str]:
@@ -272,7 +276,11 @@ def typed_of(blob: str) -> dict[str, str]:
 def go_no_go(uid: str, post_id: str) -> bool:
     """Whether an ask's stored answers are exactly go and no-go, so that its second answer (👎) is a
     plain refusal (ADR-021 point 4); an ask with other alternatives is not."""
-    return [a.strip().lower() for a in answers_of(uid, post_id)] == ["go", "no-go"]
+    return _go_no_go(answers_of(uid, post_id))
+
+
+def _go_no_go(answers: list[str]) -> bool:
+    return [a.strip().lower() for a in answers] == ["go", "no-go"]
 
 
 def typed_class(uid: str, post_id: str) -> str:
@@ -491,23 +499,34 @@ def approval_open(uid: str, post_id: str, *, thread: bool = False) -> bool:
     asks, _, whom = _read_all(uid)
     ks = kinds(uid)
     cards = _all_cards(uid)
-    return any(ks.get(pid) != "question" and typed_of(cards.get(pid, "")).get("class") != "approach"
+    return any(_approval(pid, ks, cards)
                for pid in asks
                if pid in whom and (pid == post_id or (thread and whom[pid].split(" ")[1:] == [post_id])))
 
 
-def held(uid: str, post_id: str) -> bool:
-    """Whether this host holds `post_id` open (#1293, RT-6.52): on a pinned host an open ask
-    for an approval that no answer this host counted has settled. Its own file is the
-    authority there: the chat shows a trusted human's 👍, but an unsigned one approves nothing
-    and is never noted as the answer (RT-6.52), so the chat alone would close the ask."""
-    return trust.pinned() and post_id not in _read_answered(uid) and approval_open(uid, post_id)
+def held_asks(uid: str) -> dict[str, bool]:
+    """The asks this session holds open (#1293, RT-6.52): on a pinned host its open asks for
+    an approval that no answer it counted has settled. Its own file is the authority there:
+    the chat shows a trusted human's 👍, but an unsigned one approves nothing and is never
+    noted as the answer, so the chat alone would close the ask. Post id -> whether a plain 👎
+    in the chat still closes it: a refusal needs no signature (ADR-021 point 4) on an ask with
+    no answers of its own or exactly go / no-go. None on a host that does not pin, nor without
+    a bot id (`uid` ""). One read of the file and the pin."""
+    if not uid or not trust.pinned():
+        return {}
+    asks, _, whom = _read_all(uid)
+    done, ks, cards, stored = _read_answered(uid), kinds(uid), _all_cards(uid), _all_answers(uid)
+    return {pid: _plain_no(_decoded(stored.get(pid, ""))) for pid in asks
+            if pid in whom and pid not in done and _approval(pid, ks, cards)}
 
 
-def held_asks(uid: str) -> set[str]:
-    """The asks of this host that held() keeps open; none on a host that does not pin, nor
-    without a bot id (`uid` "")."""
-    return {pid for pid in open_asks(uid) if held(uid, pid)} if uid and trust.pinned() else set()
+def _plain_no(answers: list[str]) -> bool:
+    return not answers or _go_no_go(answers)
+
+
+def _approval(pid: str, ks: dict[str, str], cards: dict[str, str]) -> bool:
+    """An ask for an approval: no question (RT-6.25), no class `approach`."""
+    return ks.get(pid) != "question" and typed_of(cards.get(pid, "")).get("class") != "approach"
 
 
 def answered(uid: str, post_id: str, at: float = 0, *, thread: bool = False,

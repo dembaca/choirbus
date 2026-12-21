@@ -123,21 +123,23 @@ async def _answered(client: ChatPort, uid: str, pid: str, root: str,
     """Whether the ask is answered on Mattermost (tasks.ask_answered: a yes/no
     reaction by the human or a trusted human, a reply by the human in its
     thread after it; or the ask gone), and its title. An ask this host holds open (#1293:
-    a pinned host's approval no counted answer settled, asks.held) is not answered by
-    the chat's 👍, which may be unsigned: reminded on, the queue held (RT-6.52)."""
+    a pinned host's approval no counted answer settled, asks.held_asks) is not answered by
+    the chat's 👍, which may be unsigned, only by a plain 👎: reminded on, the queue held (RT-6.52)."""
     reactions = await client.reactions(pid)
     posts = (await client.thread(root or pid)).posts
     ask = next((p for p in posts if p.id == pid), None)
     if ask is None or ask.delete_at:
         return True, ""
-    if not asks.held(uid, pid) and await _chat_answered(client, uid, ask, posts, reactions, human):
+    held = asks.held_asks(uid)
+    if held.get(pid, True) and await _chat_answered(client, uid, ask, posts, reactions, human, pid in held):
         return True, ""
     return False, ask.title[:TITLE]
 
 
 async def _chat_answered(client: ChatPort, uid: str, ask: Post, posts: Sequence[Post],
-                         reactions: list[Reaction], human: str) -> bool:
-    """Whether the chat shows an answer to the ask (tasks.ask_answered)."""
+                         reactions: list[Reaction], human: str, only_no: bool) -> bool:
+    """Whether the chat shows an answer to the ask (tasks.ask_answered); with only_no, a held
+    ask's plain refusal alone (tasks.said_no)."""
     ids = {p.user_id for p in posts} | {r.user_id for r in reactions}
     names = await client.usernames(ids - {"", uid})
     try:
@@ -145,7 +147,10 @@ async def _chat_answered(client: ChatPort, uid: str, ask: Post, posts: Sequence[
         unapproved = await client.unapproved([dataclasses.replace(ask, reactions=tuple(reactions)), *posts])
     except Exception:  # noqa: BLE001 — unknown: as before
         unapproved = set()
-    return tasks.ask_answered(ask, posts, reactions, names, human, await client.trusted_humans(), unapproved)
+    trusted = await client.trusted_humans()
+    if only_no:
+        return tasks.said_no(reactions, names, human, trusted, unapproved)
+    return tasks.ask_answered(ask, posts, reactions, names, human, trusted, unapproved)
 
 
 async def tick(client: ChatPort, uid: str, now: float | None = None) -> float | None:

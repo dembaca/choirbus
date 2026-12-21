@@ -1171,4 +1171,4 @@ def test_the_stall_check_keeps_a_held_ask_open():
     now = int(time.time() * 1000)
     assert stall.items([ask], names, ["agent"], [], set(), now, {HUMAN}) == []
     assert [i["id"] for i in stall.items([ask], names, ["agent"], [], set(), now, {HUMAN},
-                                         held={pid(1)})] == [pid(1)]
+                                         held={pid(1): True})] == [pid(1)]
