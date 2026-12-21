@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, askclass, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
+    __version__, a2a, arrival, askclass, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
     hookapi,
     follow, hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission,
@@ -256,7 +256,7 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
         status.cancel()
         _status_file.stopped()
         await _stop_nats_start()  # a start under way ends here, not later
-        await _bye_on_nats()
+        await asyncio.gather(_bye_on_nats(), _guests_left())  # RT-6.22 step 9: within the BYE's time
         await _final_stats_on_nats()
         await compose.stop_nats(_client)
         task.cancel()
@@ -336,10 +336,80 @@ async def _nats_start() -> None:
         # it comes first.
         if compose.all_channels_listed(client):
             identity.settle(client)
+        if client is not None and port is not None:
+            _arrive(client)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the session never waits for or dies of NATS
         log.warning("NATS bus not started: %s", type(exc).__name__)
+
+
+# The bus came up: the guest lines and the auto-HELLO's wait (RT-6.22 step 9, RT-6.14 step 12),
+# ended by a leave; the auto-HELLO once per process, once its wait ran out.
+_arrival_task: asyncio.Task[None] | None = None
+_auto_hello_done = False
+
+
+def _arrive(client: BusClient) -> None:
+    global _arrival_task
+    _arrival_task = asyncio.create_task(_arrival(client))
+
+
+# How long the arrival waits for the bus to be up (the channel record read, NatsPort.started).
+ARRIVAL_WAIT_SEC = 120.0
+
+
+async def _bus_up(client: BusClient, timeout: float = ARRIVAL_WAIT_SEC) -> bool:
+    port = compose.nats_port_of(client)
+    deadline = time.monotonic() + timeout
+    while port is None or not port.started:
+        if port is None or time.monotonic() >= deadline:
+            return False
+        await asyncio.sleep(0.5)
+    return True
+
+
+async def _arrival(client: BusClient) -> None:
+    """Once the bus is up: `joined as guest` in each guest channel, then, once per process, the
+    auto-HELLO's wait. Never raises."""
+    global _auto_hello_done
+    try:
+        if not await _bus_up(client):
+            log.info("arrival: the bus did not come up")
+            return
+        home = client.work_channel_name
+        told = await arrival.guests_joined(client, home)
+        if told:
+            log.info("guest lines: joined in %d channel(s)", len(told))
+        if not _auto_hello_done:  # a leave during the wait cancels it: a rejoin waits again
+            outcome = await _auto_hello(client)
+            log.info("auto-HELLO: %s", outcome)
+            # off the bus at that moment, or failed: the next start of the bus waits again
+            _auto_hello_done = outcome in ("posted", "announced")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — never a failure of the session
+        log.info("arrival: %s", type(exc).__name__)
+
+
+# How long a leave or the exit waits for the `left` lines in the guest channels (RT-6.22 step 9).
+GUEST_LEFT_SEC = 1.0
+
+
+async def _guests_left(timeout: float = GUEST_LEFT_SEC) -> None:
+    """`left` in the guest channels told `joined as guest`, the arrival's wait ended. Never raises."""
+    task = _arrival_task
+    if task is not None and not task.done():
+        task.cancel()
+    if _client is None:
+        return
+    try:
+        n = await arrival.guests_left(_client, _client.work_channel_name, timeout)
+    except Exception as exc:  # noqa: BLE001 — never block the leave or the end
+        log.info("guest lines: %s", type(exc).__name__)
+        return
+    if n:
+        log.info("guest lines: left in %d channel(s)", n)
 
 
 # How long the bus's start waits for the handshake to name the session (_settle_session); the
@@ -815,11 +885,20 @@ CLAUDE_CODE = "claude-code"
 CLAUDE_SESSION_VARS = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_PROJECT_DIR")
 
 
+_client_kind = ""  # the name the client gave in the handshake (`claude-code` for Claude Code)
+
+
+def is_claude_code() -> bool:
+    """Whether the client named itself Claude Code: only it has a status line (RT-6.58)."""
+    return _client_kind == CLAUDE_CODE
+
+
 def _name_client(name: str) -> None:
     """The client named itself in the handshake. Not Claude Code: its Claude
     session variables are inherited, not its own, so they key nothing — no
     session file, no endpoint file, no bot to take over (RT-6.17 step 2)."""
-    global _client_named
+    global _client_named, _client_kind
+    _client_kind = name
     if name != CLAUDE_CODE:
         dropped = [v for v in CLAUDE_SESSION_VARS if os.environ.pop(v, None) is not None]
         if dropped:
@@ -1393,6 +1472,7 @@ async def _leave_bus() -> None:
         _mark_port_left(True)
         try:
             await _stop_nats_start()
+            await _guests_left()  # RT-6.22 step 9: before the presence's bye
             if _client is not None:
                 await compose.stop_nats(_client)
         except Exception as exc:  # noqa: BLE001 — leaving never fails the sign-off
@@ -2372,10 +2452,26 @@ async def announce(
     """
     if role not in ("coordinator", "member"):
         return _refused("announce", 'role must be "coordinator" or "member"')
+    global _announce_called
+    _announce_called = True  # before any await: an auto-HELLO that wakes now posts none (RT-6.14 step 12)
+    client = _get_client()
+    async with _hello_lock():  # one root HELLO: the second of announce and auto-HELLO replies in its thread
+        out = await _announce(client, project, task, model, capabilities, branch, role)
+    warning = await _foreign_coordinator(client, (await identity.self_me(client)).id)
+    if warning:
+        out["warning"] = warning
+    if not _one_line(capabilities):
+        out["hint"] = CAPABILITIES_HINT
+    return _out("announce", out)
+
+
+async def _announce(client: ChatPort, project: str, task: str, model: str, capabilities: str,
+                    branch: str, role: str) -> dict[str, Any]:
+    """announce's HELLO (or its reply in the HELLO thread, #688) and the card it keeps; the
+    post, slim. The auto-HELLO (RT-6.14 step 12) posts through here too."""
     # RT-6.37 step 6: one name for a repository on every card, from its git remote; the
     # model's text only without one.
     project = workspace_project.from_workspace() or project
-    client = _get_client()
     me = await identity.self_me(client)
     responsible, trusted = await _responsible_and_trusted(client)
     autonomous = config.env("CB_AGENT_KIND") == "autonomous"
@@ -2411,13 +2507,59 @@ async def announce(
     _hello.update(stated)
     ownpost.keep_hello(me.id, **_hello)
     await lease.card_changed(client)  # a NATS home's presence states the new card now (#688)
-    out = await slim.post(client, post)
-    warning = await _foreign_coordinator(client, me.id)
-    if warning:
-        out["warning"] = warning
-    if not _one_line(capabilities):
-        out["hint"] = CAPABILITIES_HINT
-    return _out("announce", out)
+    return await slim.post(client, post)
+
+
+# Whether the agent called announce in this process (RT-6.14 step 12): set before its first await.
+_announce_called = False
+_hello_lock_obj: asyncio.Lock | None = None
+_hello_lock_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _hello_lock() -> asyncio.Lock:
+    """The lock announce and the auto-HELLO post under, so that the second one finds the first's
+    HELLO in the own post record and replies in its thread (#688) instead of opening another."""
+    global _hello_lock_obj, _hello_lock_loop
+    loop = asyncio.get_running_loop()
+    if _hello_lock_obj is None or _hello_lock_loop is not loop:
+        _hello_lock_obj, _hello_lock_loop = asyncio.Lock(), loop
+    return _hello_lock_obj
+
+
+def _off_the_bus(client: ChatPort) -> bool:
+    """The session left the bus (RT-6.59), or its NATS bus is not up right now."""
+    if lease.has_left():
+        return True
+    port = compose.nats_port_of(client)
+    return port is not None and not port.started
+
+
+async def _hello_in_home(client: ChatPort) -> bool:
+    """The session's own post record holds a HELLO in this home (its announce, or a resumed
+    session's earlier server)."""
+    rec = ownpost.read((await identity.self_me(client)).id)
+    return bool(rec.get("HELLO")) and rec.get("CHANNEL") == await client.work_channel_id()
+
+
+async def _auto_hello(client: ChatPort, delay: float = arrival.AUTO_HELLO_SEC) -> str:
+    """RT-6.14 step 12: `delay` after the bus came up, a HELLO with the task `pending` for a
+    session that has not announced, in announce's format: the harness and the model as far as
+    reported, the owner as announce states it. What became of it; never raises."""
+    await asyncio.sleep(delay)
+    try:
+        if _off_the_bus(client):
+            return "off the bus"
+        if _announce_called:
+            return "announced"
+        async with _hello_lock():
+            if _announce_called or await _hello_in_home(client):
+                return "announced"
+            model = " · ".join(x for x in (stats.harness(), hellocard.CARD.get("model", "")) if x)
+            await _announce(client, "", arrival.PENDING, model, "", "", "member")
+    except Exception as exc:  # noqa: BLE001 — a missing HELLO is no failure of the session
+        log.info("auto-HELLO not posted: %s", type(exc).__name__)
+        return "failed"
+    return "posted"
 
 
 # RT-6.14 step 1: what announce answers when no capabilities were given.
@@ -4721,7 +4863,7 @@ def _nats_bye_sync(timeout: float = NATS_BYE_SEC) -> None:
 
     async def go() -> None:
         await _final_stats_on_nats(NATS_STATS_SEC)
-        await _bye_on_nats(NATS_BYE_POST_SEC)
+        await asyncio.gather(_bye_on_nats(NATS_BYE_POST_SEC), _guests_left(NATS_BYE_POST_SEC))
         await compose.stop_nats(_client)
 
     try:

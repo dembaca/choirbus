@@ -155,8 +155,13 @@ case "$bus_on" in
     printf '\xe2\x9c\x93 On the bus: ~%s as %s\n' "${bus_home:-?}" "${bus_name:-this session}"
     ;;
   false)
-    bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
-    printf '\xe2\x9c\x97 Not on the bus: %s\n' "${bus_why:-the reason is not known}"
+    if [[ "$(jq -r '.bus.joining == true' <<<"$CB_BUS_BODY" 2>/dev/null)" == true ]]; then
+      # this join brought a session back that had left (RT-6.59 step 4): its bus starts in the background
+      printf '\xe2\x86\xbb Joining again: the bus starts; /choirbus:status shows when it is on\n'
+    else
+      bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+      printf '\xe2\x9c\x97 Not on the bus: %s\n' "${bus_why:-the reason is not known}"
+    fi
     ;;
 esac
 case "$state" in
@@ -195,8 +200,10 @@ echo "Login state: ${state}"
 user="$(jq -r '.logged_in_as // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
 [[ -n "$user" ]] && echo "Logged in as: ${user}"
 reason="$(field reason)"
-# a token held on a session that is on the bus needs no reason: everything is in order
-[[ -n "$reason" && ! ( "$state" == token && "$bus_on" == true ) ]] && echo "Reason: ${reason}"
+# a token needs no reason where the first line says whether the session is on the bus (a server that
+# sends `bus`): the login is in order, and its reason is the model's text (RT-6.34 step 10); the lines
+# the other plugins share (tests/vectors/login-lines.json) have no bus line and keep it
+[[ -n "$reason" && ! ( "$state" == token && -n "$bus_on" ) ]] && echo "Reason: ${reason}"
 by="$(field by)"
 case "$by" in
   link) echo "Approve at: this machine (the device login)" ;;

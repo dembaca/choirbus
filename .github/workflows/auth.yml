@@ -12,8 +12,8 @@ on:
       - 'tests/vectors/**'
       - '.github/workflows/auth.yml'
   pull_request:
-    # A pull request into a release branch (release/**) runs only while it carries
-    # the `ci` label (CLAUDE.md, "Release branches"); each job's `if` holds the gate.
+    # A pull request into `dev` runs only while it carries
+    # the `ci` label (CLAUDE.md, "The `dev` branch and hotfixes"; ADR-039 point 5); each job's `if` holds the gate.
     # No `labeled` type: a label event would start an all-skipped run on every PR,
     # so the label takes effect at the PR's next push.
     paths:
@@ -36,7 +36,7 @@ defaults:
 
 jobs:
   build:
-    if: ${{ github.event_name != 'pull_request' || !startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'ci') }}
+    if: ${{ github.event_name != 'pull_request' || github.base_ref != 'dev' || contains(github.event.pull_request.labels.*.name, 'ci') }}
     name: go vet, go test, build
     runs-on: ubuntu-latest
     timeout-minutes: 15

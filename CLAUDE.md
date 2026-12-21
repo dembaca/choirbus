@@ -40,7 +40,8 @@ is not done until the docs say what the code now does:
 - **Which number?** SemVer from 0.72.0. Minor: a new tool, argument or
   command, a noticeably changed behaviour, anything breaking (under
   `### Breaking` in its CHANGELOG entry). Patch: fixes that change no
-  behaviour, docs, tests.
+  behaviour, docs, tests. A hotfix is a patch by definition (*The `dev` branch and
+  hotfixes*).
 
 ## Releasing
 
@@ -58,8 +59,10 @@ The publishing workflow checks the tag too, before it publishes (below); those
 two are the only checks: no host verifies a tag, and Claude Code's
 marketplace follows the default branch unchecked
 ([the packages as a second release path (RISK-42)](docs/arc42/11-risks-and-technical-debt.md#111-risk-register)).
-After the merge the owner, and only the owner, creates the annotated SSH-signed tag
-`v<version>` (the version in `.claude-plugin/plugin.json`) on the merge commit
+A release is the merge of `dev` into `main`, a hotfix the merge of its `hotfix/<x.y.z>`
+branch (*The `dev` branch and hotfixes*). After that merge the owner, and only the owner,
+creates the annotated SSH-signed tag `v<version>` (the version in `.claude-plugin/plugin.json`)
+on the merge commit in `main`, never on a `hotfix/*` head or a commit of `dev`,
 and pushes it: `git tag -s v<version> -m v<version> <merge commit>`
 (`gpg.format=ssh`, the owner's release key), checks it with
 `git verify-tag v<version>` (`gpg.ssh.allowedSignersFile` with the pinned keys),
@@ -113,32 +116,55 @@ For every record the bridge writes and hosts read, the older readers' rows
 (`mcp/tests/older_hosts.py`) pass, or the entry's `Needs:` line names the host version
 they need.
 
-## Release branches
+## The `dev` branch and hotfixes
 
-From 0.108.0 a release is built on `release/<version>`, cut from `main` (the owner's
-decision of 2026-12-02, ask n1:ai-agent-bus-dev:5393). Fix and feature PRs for that
-release target the release branch; the release PR merges it into `main`, which runs the
-full suite once, and the tag is made on that merge as under *Releasing*.
+From 0.131.0 all work goes to one long-lived branch, `dev`, and `main` holds releases only
+([the `dev` branch (ADR-039)](docs/arc42/09-architecture-decisions.md#adr-039-a-long-lived-dev-branch-for-the-lab-main-for-releases-only-and-hotfixes-from-the-last-tag),
+the owner's decisions of 2026-12-19 and 2026-12-20). It replaces the release branches
+`release/<version>` of 0.108.0 to 0.130.0; no new one is cut. The first `dev` was cut from
+`main` at 0.130.0's release merge. `main` stays the default branch (Claude Code's marketplace
+follows it).
 
-- **CI is deferred to one consolidated run, never skipped** (the owner's decision of
-  2026-12-02, n1:ai-agent-bus-dev:5633's thread). Nothing runs on a push to a release
-  branch, and a PR into one gets no `ci` label, also not one that touches login, tokens,
-  rights, NATS permissions, hook trust or release and signing. Once most PRs are in, the
-  👑 starts one run of the whole suite on the branch by hand (`gh workflow run <file>
-  --ref release/<version>` for `checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`
-  and `testrig.yml`); its failures go back to the PRs' authors. **The release branch
-  merges into `main` only after that suite ran completely and green on it**, and the
-  release PR into `main` runs the full suite once more. A run by hand covers a branch,
-  not a PR: `checks.yml` that way makes no doc map check (each PR's doc-check is in its
-  local checks), and `testrig.yml` by hand starts the `full-nats` run: with its input `stops` at 5 for the
-  consolidated run (about 20 min), at 50 (about 90 min) only for a change to the crown or presence
-  timers; `coord-run` fails when any stop is not taken over. The
-  `ci` label and the jobs' gate stay for a PR that needs a run of its own after all.
-- **The gate for a merge into a release branch** is the local checks (*Before you
-  push*), the compose smoke rows that cover the change, the cross-review (Fable counts)
-  and the owner's go, which names the head. That merge does not wait for CI; a go is
-  asked without "once CI is green".
-- `main` is unchanged: every PR into it runs CI as before.
+- **PRs target `dev`.** Every fix and feature PR targets `dev` (`gh pr create --base dev`). The
+  lab runs `dev`'s head, and its services will run the images built from `dev` (tag `dev` in
+  ghcr.io) once that build exists.
+  `dev` carries the next version: right after a release merge a PR into `dev` bumps it to the
+  next minor version with its CHANGELOG entry.
+- **The gate for a merge into `dev`** is the local checks (*Before you push*), the compose smoke
+  rows that cover the change, the cross-review (Fable counts) and the merge go of
+  ~masterplan's 👑, which names the head; for a PR in login, tokens, rights, NATS permissions,
+  hook trust or release and signing too, which keeps the full way. That merge does not wait for
+  CI; a go is asked without "once CI is green". Merge commits only.
+- **CI on `dev` is deferred, never skipped.** A PR into `dev` runs no CI once the workflows' gates
+  test for `dev` (not built yet; until then such a PR runs its CI as a PR into `main`); the `ci`
+  label starts a run of its own where one is needed. Once a night, when `dev`'s head moved, a dispatcher on
+  `main` runs the whole suite on `dev` (`checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`,
+  `testrig.yml` with its 50-stop statistics); the 👑 sends each failure to its PR's author. A
+  run by hand covers a branch, not a PR: `checks.yml` that way makes no doc map check (each PR's
+  doc-check is in its local checks). Until the dispatcher is built, the 👑 starts that run by
+  hand.
+- **A release** is a PR from `dev` into `main`, merged as a merge commit with the owner's go.
+  Before it the 👑 starts the whole suite by hand on `dev`'s head (`gh workflow run <file> --ref
+  dev`; `testrig.yml` with its input `stops` at 5, about 20 min, at 50, about 90 min, only for a
+  change to the crown or presence timers; `coord-run` fails when any stop is not taken over).
+  **`dev` merges into `main` only after that run passed completely on the head the release PR
+  names**, and the release PR runs the full suite once more. The owner tags the merge commit
+  (*Releasing*).
+- **A hotfix** starts from the last tag: `hotfix/<x.y.z>` (its own version, the next patch of the
+  released line), cut from `main`'s head. It is a patch by definition: a fix with no new tool,
+  argument or command and nothing breaking; what needs more waits for the next release. Its PR
+  targets `main`, carries the patch bump with its CHANGELOG entry (with `Needs:` and
+  `Withdrawn:` lines where they apply), runs its CI as every PR into `main`, and merges as a
+  merge commit with the owner's go. The owner tags that merge commit.
+- **The back-merge.** After each release and each hotfix a PR merges `main` into `dev` (a merge
+  commit), so `dev` holds every tag; a hotfix's lands before the next release. It gets the `ci`
+  label, and the 👑 starts the five workflows by hand on its head. Its conflicts are resolved by
+  whole sides or by hand (*Conflicts*): the version files take the higher version, the
+  CHANGELOG keeps both entries with the newer on top and a struck line struck,
+  `scripts/complexity-baseline.json` takes each entry's lower number, `mcp/tests/older_hosts.py`'s
+  `PROVEN` the newer proof.
+- **Into `main`** come only releases, hotfixes and their CI fixes; every PR into it runs CI as
+  before, and the owner gives each go.
 
 ## Small changes
 
@@ -155,8 +181,8 @@ NATS permissions or release and signing always take the full way. It keeps:
 - **The merge go** as usual.
 
 **Basis rule** (the merge approver's call, agreed with the ~chat-next coordinator on
-2026-11-28 at the owner's request; for PRs into `main` only, a release branch has its
-own gate under *Release branches*). A PR whose CI went green on an older `main` may
+2026-11-28 at the owner's request; for PRs into `main` only, which are now releases and
+hotfixes; `dev` has its own gate under *The `dev` branch and hotfixes*). A PR whose CI went green on an older `main` may
 merge without a new run when all of these hold:
 
 - the areas `changes`' script sets for `main`'s commits since the PR's base and those it
@@ -190,15 +216,15 @@ in #295 and #305), and read a merge's CHANGELOG and doc hunks as text.
 ## Complexity ratchet
 
 Production code gets no new function above cyclomatic complexity 15, and a function already above 15 gets no more complex; today's are in `scripts/complexity-baseline.json`, which may only shrink.
-`scripts/complexity.py` checks it and prints the numbers per language; `--update` lowers or drops entries after a refactor, never adds or raises one, and `--base <ref>` fails when the baseline holds more than that branch's: the branch the PR targets (a release branch, not `main`, while one exists; `main` has no baseline until a release lands). A new function above 15 is split, not baselined; a moved one counts as new: say why in the PR.
+`scripts/complexity.py` checks it and prints the numbers per language; `--update` lowers or drops entries after a refactor, never adds or raises one, and `--base <ref>` fails when the baseline holds more than that branch's: the branch the PR targets (`origin/dev` for a PR into `dev`, `origin/main` for a hotfix or a release). A new function above 15 is split, not baselined; a moved one counts as new: say why in the PR.
 No CI job runs it: it is part of "Before you push" and of the reviewer's read.
 
 ## Before you push
 
 ```bash
 python3 scripts/arc42-lint/arc42-lint.py docs/arc42 --strict
-python3 scripts/doc-check.py --base origin/main
-uv run --no-project --with lizard==1.26.1 scripts/complexity.py --base origin/release/<version>   # the complexity ratchet: origin/<the branch the PR targets>
+python3 scripts/doc-check.py --base origin/dev   # origin/<the branch the PR targets>: main for a hotfix
+uv run --no-project --with lizard==1.26.1 scripts/complexity.py --base origin/dev   # the complexity ratchet: the same base
 uv run --directory mcp pytest -q
 uv run --directory mcp pytest -q ../tests/hooks
 git ls-files -z '*.sh' '*.sh.example' | xargs -0 shellcheck -S warning

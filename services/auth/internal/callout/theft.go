@@ -272,19 +272,30 @@ func (s *Service) releaseNotice(key string, at time.Time) {
 // addresses and one host's several paths are not mistaken for a copy. Two users
 // on one prefix — a shared NAT or proxy, or a thief in the same /24 or /64 — are
 // invisible (the limit).
-// network is the network the guard counts an issue from: the client's (source), or,
-// for an address in CB_AUTH_CALLOUT_GATEWAYS, the configured prefix it lies in, one
-// network for all of it. Behind an HTTPS gateway the source is the gateway pod a
-// connection passed (#661); with pods on nodes of different /24s an agent's
-// reconnects would alternate between them and its session be refused as copied, while
-// the guard learns nothing there anyway (ADR-033 point 7, amended 2026-12-17).
+// network is the network the guard counts an issue from: for an address in a group of
+// CB_AUTH_CALLOUT_SAME_NETWORKS, that group (samenet.go: an operator's word that its
+// prefixes are one network, such as a VPN, a LAN and a public address, ADR-033 point 7,
+// amended 2026-12-19); else, for an address in CB_AUTH_CALLOUT_GATEWAYS, the configured
+// prefix it lies in, one network for all of it; else the client's (source). Behind an
+// HTTPS gateway the source is the gateway pod a connection passed (#661); with pods on
+// nodes of different /24s an agent's reconnects would alternate between them and its
+// session be refused as copied, while the guard learns nothing there anyway (ADR-033
+// point 7, amended 2026-12-17).
 func (s *Service) network(addr string) string {
 	host := strings.TrimSpace(addr)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil && s.limit != nil {
-		if p, ok := gatewayPrefix(s.limit.cfg.Gateways, a.Unmap().WithZone("")); ok {
+	a, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil {
+		return source(addr)
+	}
+	a = a.Unmap().WithZone("")
+	if n, ok := s.cfg.SameNetworks.network(a); ok {
+		return n
+	}
+	if s.limit != nil {
+		if p, ok := gatewayPrefix(s.limit.cfg.Gateways, a); ok {
 			return "gateway " + p.String()
 		}
 	}

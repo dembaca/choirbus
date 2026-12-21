@@ -47,7 +47,14 @@ fi
 # The jq program: every text through `t` (strings only, control characters dropped, 200 characters).
 common='def t: strings | gsub("[[:cntrl:]]"; "") | .[0:200];
   def n: if type == "number" then floor | tostring else t end;
-  def names: [.[]? | (.username // .id) | t] | join(", ");'
+  def names: [.[]? | (.username // .id) | t] | join(", ");
+  def pinline: if .pinned then "pinned" + ([.pins[]? | .name | t] | join(", ") | if . == "" then "" else " (\(.))" end)
+    else "no pin" end;
+  def keyline: if type != "object" then "" else
+    " · keys: " + ([.keys[]? | t] | join(", ") | if . == "" then "none" else . end)
+    + ([(.source | t | "from \(.)"), (.record_age_sec | numbers | "\(n) s old")] | join(", ") | if . == "" then "" else " (\(.))" end)
+    + ([.approvals[]?] | length | if . == 1 then " · 1 approving key" elif . > 1 then " · \(.) approving keys" else "" end)
+    + (if .problem then " · \(.problem | t)" elif .warning then " · \(.warning | t)" else "" end) end;'
 
 me='
   .info as $i
@@ -72,11 +79,14 @@ st='
     (if $i.for_person then "Last start: \($i.for_person | t)" else empty end),
     "Console: " + ($i.settings.console // "none" | t) + " (settings from \($i.settings.source // "none" | t))",
     "Fingerprint: " + (if $i.settings.differs == null then "not compared" elif ($i.settings.differs | length) > 0 then "differs: \([$i.settings.differs[] | t] | join(", "))" else "matches (\($i.settings.fingerprint_source // "none" | t))" end),
-    "Login: \($i.login.state | t)" + (if $i.login.reason then " (\($i.login.reason | t))" else "" end),
+    "Login: \($i.login.state | t)" + (if $i.login.reason and $i.login.state != "token" then " (\($i.login.reason | t))" else "" end),
     "Ask mode: \($i.ask_mode.mode // "not known" | t)" + (if $i.ask_mode.signed then " (signed)" else "" end),
-    "Pin and keys: " + (if $i.trust.pinned then "pinned (\([$i.trust.pins[]? | .name | t] | join(", ")))" else "no pin" end)
-      + (if $i.trust.keys then "; keys: \($i.trust.keys | tojson | .[0:120])" else "" end),
+    "Pin and keys: " + ($i.trust | pinline) + ($i.trust.keys | keyline),
     (if $i.release.latest // $i.release.newer then "Release: \([$i.release.latest, $i.release.newer] | map(strings) | first | t) is available" else empty end),
+    (.status_line | if . == "on" then "Status line: on"
+      elif . == "not_seen" then "Status line: not seen yet (it reports within a minute; if it stays, set it up: https://github.com/dembaca/choirbus/blob/main/adapters/claude.md#status-line)"
+      elif . == "no_name" then "Status line: not known yet (it reports once the session has its name on the bus)"
+      else empty end),
     (if $i.warning then "Warning: \($i.warning | t)" else "Warnings: none" end)
 '
 

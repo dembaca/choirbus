@@ -218,7 +218,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	s.MemberGroup = get("CB_AUTH_MEMBER_GROUP")
 	s.Callout.MemberGroup = s.MemberGroup
 	// The admin API's settings, and the callout's limit per source (#652).
-	if err := cmp.Or(memberSettings(s), adminSettings(s), calloutLimit(get, &s.Callout.Limit), homesSettings(get, &s), realmSettings(get, &s)); err != nil {
+	if err := cmp.Or(memberSettings(s), adminSettings(s), calloutLimit(get, &s.Callout.Limit), calloutSameNetworks(get, &s.Callout), homesSettings(get, &s), realmSettings(get, &s)); err != nil {
 		return Settings{}, true, err
 	}
 	if s.DirectoryBucket != "" && !bucketRE.MatchString(s.DirectoryBucket) {
@@ -313,6 +313,18 @@ func calloutLimit(get func(string) string, l *callout.Limit) error {
 		return fmt.Errorf("%w: CB_AUTH_CALLOUT_GATEWAYS: %v", ErrConfig, err)
 	}
 	l.Gateways = gw
+	return nil
+}
+
+// calloutSameNetworks reads CB_AUTH_CALLOUT_SAME_NETWORKS: prefix groups the watch
+// against a stolen token counts as one network each (ADR-033 point 7, amended
+// 2026-12-19), checked against the gateways read before. A bad value refuses the start.
+func calloutSameNetworks(get func(string) string, c *callout.Config) error {
+	gs, err := callout.ParseSameNetworks(get("CB_AUTH_CALLOUT_SAME_NETWORKS"), c.Limit.Gateways)
+	if err != nil {
+		return fmt.Errorf("%w: CB_AUTH_CALLOUT_SAME_NETWORKS: %v", ErrConfig, err)
+	}
+	c.SameNetworks = gs
 	return nil
 }
 

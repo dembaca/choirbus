@@ -5,6 +5,16 @@ publishing workflow, and what it builds. An operator needs none of this; how a r
 an installation is in the [operator guide](operator-guide.md#update-to-a-new-release). How the
 owner tags and signs a release is in the repository's `CLAUDE.md`, *Releasing*.
 
+## Where a release comes from
+
+From 0.131.0 a release is the merge of the long-lived branch `dev` into `main`, and a hotfix the
+merge of a `hotfix/<x.y.z>` branch cut from the last tag; the owner tags that merge commit in
+`main`, and `main` is merged back into `dev` afterwards
+([the `dev` branch (ADR-039)](arc42/09-architecture-decisions.md#adr-039-a-long-lived-dev-branch-for-the-lab-main-for-releases-only-and-hotfixes-from-the-last-tag);
+the rules in `CLAUDE.md`, *The `dev` branch and hotfixes*). Until 0.130.0 a release came from a
+branch `release/<version>`. The lab's services will run images built from `dev` (tag `dev`
+in ghcr.io) once that build exists; a release's images come only from its tag, below.
+
 ## Publishing the packages (the repository's owner)
 
 From 0.110.0 the OpenCode plugin and the pi extension are published on npm as

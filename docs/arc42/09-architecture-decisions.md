@@ -41,13 +41,13 @@ code does today and point here where a decision will change them.
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended twice the same day; built 0.123.0: one holder per home among the home owner's agents and the wake of a person's plain post (RT-6.53), the signed follow record and its console page (RT-6.54); the crown's view of all circles not built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); the addition of 2026-12-18 (the console's login rule by the member group, no realm role) built 0.130.0 (#1191); point 5 (no Mattermost setting served to hosts) not met | #828 |
-| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open | — |
+| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open; amended 2026-12-17 (NATS behind an HTTPS gateway, 0.129.0) and 2026-12-19 (same-network groups for the watch against a stolen token, for 0.131.0) | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
 | ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 | #927 |
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-19 to point 8 (the server follows its session across `/clear`) proposed, not built | #1190, #1193 |
-| ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release (nightly if question 1 says so), a hotfix PR its CI as every PR into `main`; tags, their check and publishing unchanged | Proposed 2026-12-19; not built | — |
+| ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -6690,7 +6690,7 @@ besides what is needed to use the bridge".
    Homes page still shows a home's mirror, from the home record. Not met today: the console still serves
    `CB_MM_CHAT_URL` and `CB_MM_TEAM`, which hosts since 0.118.0 ignore (the settings' fingerprint covers
    the first), and `CB_MM_BRIDGE_BOT`, which hosts still read to drop the bridge's copies (RT-6.36
-   step 4); the lobby's and the homes' old labels are no longer served since 0.122.0.
+   step 4); the lobby's and the homes' old labels are no longer served since 0.122.0, and no host reads them since 0.131.0 (#1127).
 6. **What goes with it in the lab** (the operator's, after the release): the homes `nats-pilot`,
    `agents-stats` and `agent-playground` are retired and leave the persons' lists (from 0.124.0 the
    members' at once, the owner's when `CB_AUTH_HOMES_RETIRED_TERM` ends; the administrator's views keep
@@ -6724,7 +6724,8 @@ the place to offboard).
 **Status:** Accepted 2026-12-13 (scope: the owner, thread of bus post n1:ai-agent-bus-dev:17290;
 publishing: the owner, ask n1:ai-agent-bus-dev:17383); the chart built since 0.120.0, images and the OCI
 chart from the signed tag since 0.124.0 (#811); open: the emergency brake's file (point 7), the kind
-smoke test in CI (point 11), the roll-out (point 12).
+smoke test in CI (point 11), the roll-out (point 12). Amended 2026-12-17 and 2026-12-19 (the blocks at
+the end).
 
 How to install with it is [the operator guide's chapter 13](../operator-guide.md#install-with-the-chart).
 
@@ -6930,6 +6931,46 @@ point 7's NATS item; everything else of the decision stands.
     CONNECT included; the network policy lets only `nats.websocket.from` (the gateway's pods) reach 8080.
 - **Unchanged:** the decision on the endpoints (#355) for an installation without this value; the raw TLS
   way with a certificate of NATS's own stays open and is the way once the test is over.
+
+**Amended 2026-12-19** (the owner's decision for 0.131.0, ask n1:ai-agent-bus-dev:26395; written on the
+👑's task, bus post n1:ai-agent-bus-dev:26494). This block amends point 7's watch against a stolen token
+again; the amendment of 2026-12-17 stands.
+
+- **Why:** the watch counts an IPv4 /24 or an IPv6 /64 as one network
+  ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak)). Two real installations reach the login
+  service from several networks that are one place: the lab behind a router with hairpin NAT (an agent
+  in the LAN comes from the public address or from its LAN address, by the path its connection took),
+  and DG-i (VPN, LAN and public addresses). An agent there that reconnects by both paths alternates
+  between networks, and its Keycloak session is refused as copied for 30 minutes.
+  `CB_AUTH_CALLOUT_GATEWAYS` does not fit: it raises the limit per source for its addresses as well, and
+  counts each of its prefixes as a network of its own, never two prefixes as one.
+- **`CB_AUTH_CALLOUT_SAME_NETWORKS`:** groups of prefixes, each group one network for the watch.
+  Groups are separated by `;`, the entries of a group by `,`; an entry is an IP address (its /32 or
+  /128) or a CIDR prefix, IPv4 and IPv6 mixed as needed, for example
+  `10.7.0.0/16,203.0.113.135/32;10.20.0.0/16,192.0.2.0/24,2001:db8:40::/48`. Blanks around an entry and
+  empty entries and groups are skipped. An address in a group counts as that group
+  (`same-network group <n> (<its first prefix>)` in the login service's log, `n` counted from 1), so a
+  change within the group is neither moved nor copied; a change into or out of a group counts as
+  before. Unset, nothing changes.
+- **Checked at the start, a wrong value refuses it** (`ErrConfig`, naming the variable, the group and
+  the entry): an entry that is no address or prefix (a name, a port, a zone); an IPv4 network written
+  in its IPv6 form (`::ffff:…`); a prefix wider than IPv4 /8 or IPv6 /32, since a wider one would hide
+  a move across a large part of the Internet; more than 16 groups or more than 16 entries in a group;
+  two groups that overlap, since an address may be in one group only.
+- **With `CB_AUTH_CALLOUT_GATEWAYS`:** a group and a gateway prefix never overlap; one that does,
+  wholly or in part, refuses the start (corrected in review on 2026-12-20). Behind an HTTPS gateway
+  every client, a thief included, has the gateway pod's address, so a group holding it would count
+  every such client as the owner's place and the watch would see nothing there. A gateway prefix
+  stays one network of its own, as since 0.129.0. **A group must never hold the range under which
+  the login service sees gateway or proxy clients**, also where that range is not listed in
+  `CB_AUTH_CALLOUT_GATEWAYS`: the start can refuse only the overlap it is told of, so the operator
+  keeps the pod network out of every group. The limit per source reads no group: it
+  counts by address as before, and only `CB_AUTH_CALLOUT_GATEWAYS` raises it.
+- **What it costs:** within a group the watch cannot tell a thief from the owner, as within one /24
+  (the limits of [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) and RISK-26). A public
+  address in a group makes everyone behind it one network with the group, so a group names the
+  installation's own addresses only, never a shared NAT of others. Who may set the variable is who may
+  configure the login service (the chart's `auth.extraEnv`), as for every setting of the watch.
 
 ## ADR-034: A person's own agents steered by ACP through NATS
 
@@ -8059,11 +8100,16 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
 
 ## ADR-039: A long-lived `dev` branch for the lab, `main` for releases only, and hotfixes from the last tag
 
-**Status:** Proposed 2026-12-19; not built. The content was decided by the owner on 2026-12-18 and
+**Status:** Decided 2026-12-20. The content was decided by the owner on 2026-12-18 and
 2026-12-19; written on the 👑's task (bus post n1:ai-agent-bus-dev:26478), reviewed in
-n1:ai-agent-bus-dev:26541. It replaces, once accepted, the release branches of 2026-12-02
-(CLAUDE.md, *Release branches*; ask n1:ai-agent-bus-dev:5393 and the thread of
-n1:ai-agent-bus-dev:5633). The questions at the end are open.
+n1:ai-agent-bus-dev:26541; the owner answered its four open questions on 2026-12-20 (asks
+n1:ai-agent-bus-dev:27100, n1:ai-agent-bus-dev:27111 and n1:ai-agent-bus-dev:27115; the first
+`dev` is the 👑's cut, task n1:ai-agent-bus-dev:27133), now points 12 to 15. It replaces the
+release branches of 2026-12-02 (ask n1:ai-agent-bus-dev:5393 and the thread of
+n1:ai-agent-bus-dev:5633); CLAUDE.md's *The `dev` branch and hotfixes* holds the rules. The
+workflows (the gates, the nightly dispatcher, the `dev` images), the branch ruleset, CodeScene's
+exclusion `^dev$` (the owner's setting) and the messages in `scripts/complexity.py` and
+`scripts/doc-check.py` are not done yet.
 
 **Context** (checked against the 0.130.0 release branch and the repository's settings):
 
@@ -8133,8 +8179,7 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
      the last such run (kept as that run's input or found from the last dispatched run), and
      `testrig.yml`'s nightly 50-stop statistics move to `dev` the same way (its `schedule:` block
      on `main` goes). The 👑 sends each
-     failure to its PR's author. **Whether this nightly run comes is question 1;** without it the
-     run is by hand only, as today.
+     failure to its PR's author. The owner chose the nightly run (point 12).
    - *Before a release* the 👑 starts the run by hand on `dev`'s head (`testrig.yml` with `stops`
      at 5, at 50 for a change to the crown or presence timers); **`dev` merges into `main` only
      after that run passed completely on the head the release PR names**, and the release PR into
@@ -8152,8 +8197,8 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
    script (*Conflicts*): the version files take the higher version of the two, the CHANGELOG keeps
    both entries, the newer on top, and a line one side struck stays struck; `scripts/complexity-baseline.json` takes each entry's lower
    number; `mcp/tests/older_hosts.py`'s `PROVEN` keeps the newer proof.
-7. **Who merges.** Into `dev`: the 👑 who coordinates the release gives the merge go, as for a
-   release branch today, also for a PR in login, tokens, rights, NATS permissions, hook trust or
+7. **Who merges.** Into `dev`: the 👑 of ~masterplan gives the merge go (point 14), as for a
+   release branch before, also for a PR in login, tokens, rights, NATS permissions, hook trust or
    release and signing, which keeps the full way. Into `main`, a release, a hotfix: the owner's
    go only. Agents never tag, sign or publish (*Releasing*, unchanged).
 8. **`dev` carries the next version.** The release PR's merge is followed at once by a PR into
@@ -8183,21 +8228,21 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
 
 **Consequences:**
 
-- **Docs and rules to change** once accepted (not in this PR): CLAUDE.md's *Release branches*
+- **Docs and rules to change** (done with the decision, on 2026-12-20): CLAUDE.md's *Release branches*
   (becomes *The `dev` branch and hotfixes*), *Releasing* (a release is `dev` into `main`; the
   hotfix's tag; tags only on a merge commit in `main`), *Which number?* (a hotfix is a patch by
   definition), the *Basis rule* (for `main` now mostly hotfixes), *Complexity ratchet* (its line
   that `main` has no baseline is already out of date) and *Before you push* (`--base origin/dev`
   for doc-check and the ratchet); `docs/releasing.md` (where a release comes from, the hotfix and
-  the back-merge); [docs/codescene.md](../codescene.md) (`^dev$`); the comments and messages
-  naming `release/<version>` in `scripts/complexity.py` and `scripts/doc-check.py`.
+  the back-merge); [docs/codescene.md](../codescene.md) (`^dev$`). Still open: the comments and
+  messages naming a release branch in `scripts/complexity.py` and `scripts/doc-check.py`.
 - **Workflows to change:** the five gates' `startsWith(github.base_ref, 'release/')` become a
   test for `dev`; the scheduled dispatcher on `main` (point 5) and `testrig.yml`'s statistics
-  onto `dev`, if question 1 says so; `publish.yml` stays. GitHub's settings: the branch ruleset of
+  onto `dev` (point 12); the `dev` images (point 13); `publish.yml` stays. GitHub's settings: the branch ruleset of
   point 9.
 - **`main` publishes only at a release or a hotfix.** The service images and the console's
-  `:main`, built on a push to `main`, are then release images; the lab's central services get
-  `dev`'s only if question 2 adds them. The website (`pages.yml`) goes out only with a release
+  `:main`, built on a push to `main`, are then release images; the lab's central services run
+  `dev`'s images (point 13). The website (`pages.yml`) goes out only with a release
   or a hotfix: a fix of the site alone waits for one.
 - **The marketplace follows released code, mostly:** `main`'s head is a release or a hotfix, so a
   host on Claude Code's marketplace no longer gets unreleased work; between a merge and its tag
@@ -8212,14 +8257,17 @@ n1:ai-agent-bus-dev:5633). The questions at the end are open.
 - **A release waits longer:** a fix the lab has may wait for the next release unless it is
   worth a hotfix; each hotfix brings one back-merge PR more.
 
-**Open questions** (the owner's):
+**The owner's answers of 2026-12-20** (the questions the proposal left open):
 
-1. **The nightly run:** a dispatcher on `main` that runs the whole suite on `dev` every night
-   when it moved, with the testrig statistics, as proposed; or only by hand as today?
-2. **The lab's images:** build the login service's, the bridge's and the console's images from
-   `dev` too (a `dev` tag on ghcr.io), or does the lab run the central services of the last
-   release?
-3. **Which 👑 gives the go into `dev`:** the 👑 of ~masterplan, as for the release branches
-   today, or the 👑 of the home the PR comes from?
-4. **The first `dev`:** cut from `main` after 0.130.0's release, with `release/0.130.0`'s open PRs
-   retargeted to `dev` if they miss it?
+12. **The nightly run comes** (ask n1:ai-agent-bus-dev:27100): the dispatcher on `main` of
+    point 5 starts the whole suite on `dev` once a night, only when `dev`'s head moved since the
+    last such run, with `testrig.yml`'s 50-stop statistics; the run by hand before a release
+    stays.
+13. **The lab's images come from `dev`** (ask n1:ai-agent-bus-dev:27111): the login service's,
+    the bridge's and the console's images are also built from `dev` and pushed to ghcr.io with
+    the tag `dev`, for the lab; a release's images still come only from its signed tag
+    (`publish.yml`).
+14. **The go into `dev` is ~masterplan's 👑's** (ask n1:ai-agent-bus-dev:27115), as for the
+    release branches before, whichever home the PR comes from.
+15. **The first `dev`** is cut from `main` at 0.130.0's release merge (`fe621869f`); the PRs
+    meant for 0.131.0 are retargeted from `release/0.130.0` to `dev`.

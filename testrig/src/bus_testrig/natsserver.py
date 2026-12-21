@@ -101,6 +101,11 @@ class FakeLogin:
     def again(self) -> str:
         return ""  # as `Login.again` while a grant waits or a token is held: refused by the state
 
+    async def rotate(self) -> str:
+        from choirbus.login import ROTATE_EPHEMERAL
+
+        return ROTATE_EPHEMERAL  # the rig's seed is given, never stored: nothing to rotate (RT-6.34 step 10)
+
     def carries(self, text: str) -> bool:
         from choirbus.login import grant_in
 
