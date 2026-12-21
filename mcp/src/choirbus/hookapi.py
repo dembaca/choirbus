@@ -102,14 +102,14 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, denials, files, gate, hellocard, identity, joined, lease, life, model, ownpost,
+    a2a, asks, attach, channel, denials, files, gate, hellocard, identity, joined, lease, life, model, owners, ownpost,
     release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
@@ -862,7 +862,8 @@ async def _last(client: ChatPort, query: Mapping[str, str],
 
 def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
           agent_threads: Collection[str] = (),
-          mine: Mapping[str, tuple[bool, bool]] | None = None) -> dict[str, Any]:
+          mine: Mapping[str, tuple[bool, bool]] | None = None,
+          joined_open: Collection[str] = ()) -> dict[str, Any]:
     intent = post.intent or ""
     out: dict[str, Any] = {
         "id": post.id,
@@ -879,8 +880,9 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         "quiet": post.kind in a2a.QUIET and post.user_id in agents,
         "gated": post.id in gated,
         "names_agent": bool(tasks.mentions(post.message)),
-        # RT-6.6 step 15: another agent's new HELLO that leaves it free for a TASK wakes the holder.
-        "joined_open": joined.opens(post, agents),
+        # RT-6.6 step 15: another agent's new HELLO that leaves it free for a TASK wakes the holder,
+        # another owner's within the budget (_joined_open).
+        "joined_open": post.id in joined_open,
         # RT-6.6 step 5: a human's reply in another agent's thread, that agent's, not the 👑's.
         "agent_thread": post.id in agent_threads,
         "absent": post.id in absent,
@@ -1043,9 +1045,21 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
         mine = await _my_threads(client, raw, uid) if since else {}
         agent_threads = await _agent_threads(client, raw, uid) if _marks_agent_threads(raw, uid) else set()
     gated, absent = gate.gated(uid), gate.absent(uid)
+    opened = await _joined_open(client, raw, agents)
     # Which channel this is, for choirbus-poll.sh to say: as asked, else the work channel's name.
     return 200, {"channel": query.get("channel", "") or client.work_channel_name,
-                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine) for p in raw]}
+                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine, opened) for p in raw]}
+
+
+async def _joined_open(client: ChatPort, raw: Sequence[Post], agents: set[str]) -> set[str]:
+    """RT-6.6 step 15: the listed new HELLOs that wake the holder (`joined.opens`), another
+    owner's agents (ADR-001; in doubt, foreign) within the budget the push keeps for them
+    (`joined.listed_wakes`), so a flood of foreign HELLOs reaches the listener's digest, not a wake."""
+    opening = [p for p in raw if joined.opens(p, agents)]
+    if not opening:
+        return set()
+    foreign = await owners.foreign(client, {p.user_id for p in opening})
+    return {p.id for p in opening if joined.listed_wakes(p.id, p.user_id in foreign)}
 
 
 async def _my_threads(client: ChatPort, raw: list[Post], uid: str) -> dict[str, tuple[bool, bool]]:
