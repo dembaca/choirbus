@@ -128,11 +128,17 @@ func (b *Bots) AnnounceFound(ctx context.Context) {
 	}
 }
 
-func (b *Bots) announceFound(ctx context.Context, name string) {
-	if !b.CanHave(name) { // a name that can have no bot is looked up nowhere, not even its owner (#390)
-		return
+// ownerToFind is the owner of a name the find pass may look up, "" for none: a name that can
+// have no bot is looked up nowhere, not even its owner (#390).
+func (b *Bots) ownerToFind(name string) string {
+	if !b.CanHave(name) {
+		return ""
 	}
-	owner := b.owner(name)
+	return b.owner(name)
+}
+
+func (b *Bots) announceFound(ctx context.Context, name string) {
+	owner := b.ownerToFind(name)
 	if owner == "" {
 		return
 	}

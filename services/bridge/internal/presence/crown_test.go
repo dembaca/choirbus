@@ -622,23 +622,8 @@ func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
 	waitRead(true, 10*time.Second, "after the new consumer's replay")
 	// a half-open connection: the consumer is gone and nothing arrives, no disconnect is raised
 	// the new consumer is made at once, so the unread stretch is short: sample it closely
-	sawUnread := make(chan struct{})
-	stopSampling := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case <-stopSampling:
-				return
-			default:
-			}
-			if !claims.Read() {
-				close(sawUnread)
-				return
-			}
-			time.Sleep(20 * time.Microsecond)
-		}
-	}()
-	defer close(stopSampling)
+	sawUnread, stopSampling := sampleUnread(claims)
+	defer stopSampling()
 	legacy2, err := nc.JetStream()
 	if err != nil {
 		t.Fatal(err)
@@ -654,4 +639,21 @@ func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
 	waitRead(true, 10*time.Second, "after the replay of the consumer made after the silence")
 	cancel()
 	<-done
+}
+
+// sampleUnread closes its first channel when claims.Read() is seen false; the stop function
+// ends the sampling (a stretch of unread of a few milliseconds is caught by sampling closely).
+func sampleUnread(claims *Claims) (<-chan struct{}, func()) {
+	saw, stop := make(chan struct{}), make(chan struct{})
+	go func() {
+		for claims.Read() {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Microsecond):
+			}
+		}
+		close(saw)
+	}()
+	return saw, func() { close(stop) }
 }
