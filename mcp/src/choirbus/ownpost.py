@@ -142,10 +142,19 @@ def took(uid: str) -> list[str]:
     return read(uid).get("TOOK", "").split()
 
 
+def _keepable(uid: str, root_id: str) -> bool:
+    """A bot and a thread id that fits the record's space-separated TOOK line."""
+    return bool(uid and root_id) and not any(c.isspace() for c in root_id)
+
+
 def keep_took(uid: str, root_id: str) -> None:
     """Keep that this session took the task in thread root_id, so a server restarted in the same
-    session knows it (the card's task stays the later announce's, RT-6.14 step 1); never raises."""
-    if not uid or not root_id or any(c.isspace() for c in root_id):
+    session knows it (the card's task stays the later announce's, RT-6.14 step 1); never raises.
+    Read and write are synchronous, with no await between them, so in this server they never
+    interleave with `record`, which runs on the same event loop; a post by `choirbus-post.sh`,
+    another process, can race either of them as it races `record` already: the loser's line is
+    lost, the next claim keeps it again."""
+    if not _keepable(uid, root_id):
         return
     rec = read(uid)
     ids = [r for r in rec.get("TOOK", "").split() if r != root_id][-(TOOK_MAX - 1):]
