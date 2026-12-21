@@ -266,3 +266,35 @@ async def test_a_signed_go_whose_nonce_was_used_is_dropped_and_leaves_the_earlie
         assert nonces.spent == ["used", "fresh"]
     finally:
         await w.inbox.close()
+
+
+async def test_a_held_ask_is_released_by_a_signed_go_and_closed_by_a_plain_no(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#1293, RT-6.52 step 8: through _event_items an unsigned go leaves the ask held, a signed
+    go releases it; on a second world a plain no (go / no-go, no signature) closes it."""
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        (ask,) = server._open_asks()
+        await _send(w, "go", natsbus.ask_card_sha256_v3(ask))
+        await w.items()
+        assert ASK_ID in asks.held_asks(ME)
+        card, env = _approval(w)
+        await _send(w, "go", card, env, seq=901)
+        await w.items()
+        assert ASK_ID not in asks.held_asks(ME)
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_plain_no_over_the_console_ends_the_hold(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        (ask,) = server._open_asks()
+        assert asks.held_asks(ME) == {ASK_ID: True}
+        await _send(w, "no", natsbus.ask_card_sha256_v3(ask))
+        await w.items()
+        assert asks.held_asks(ME) == {}
+    finally:
+        await w.inbox.close()

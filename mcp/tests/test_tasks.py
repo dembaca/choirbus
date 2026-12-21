@@ -1243,3 +1243,19 @@ async def test_a_wrong_argument_is_no_crash(caplog):
         await srv.mcp.call_tool("post_message", {})
     assert not isinstance(err.value, UnexpectedToolError), type(err.value)
     assert "message" in str(err.value) and "Field required" in str(err.value), str(err.value)
+
+
+def test_a_held_ask_stays_open_whatever_the_chat_shows():
+    """#1293, RT-6.52: a 👍 on an approval its own host keeps open (asks.held: unsigned on a
+    pinned host, never noted as the answer) closes nothing; a ✅ by its asker still does."""
+    yes = {"emoji_name": "+1", "user_id": HUMAN}
+    posts = [P("q1", A, "\U0001F64B @dembaca — **Merge #44?**", at=0, metadata={"reactions": [yes]})]
+    assert tasks.open_asks(posts, NAMES) == []
+    assert [a["ask"] for a in tasks.open_asks(posts, NAMES, held={"q1": True})] == ["q1"]
+    done = [P("q1", A, "\U0001F64B @dembaca — **Merge #44?**", at=0,
+              metadata={"reactions": [yes, {"emoji_name": "white_check_mark", "user_id": A}]})]
+    assert tasks.open_asks(done, NAMES, held={"q1": True}) == []
+    no = [P("q1", A, "\U0001F64B @dembaca — **Merge #44?**", at=0,
+            metadata={"reactions": [{"emoji_name": "-1", "user_id": HUMAN}]})]
+    assert tasks.open_asks(no, NAMES, held={"q1": True}) == []  # a plain refusal needs no signature
+    assert [a["ask"] for a in tasks.open_asks(no, NAMES, held={"q1": False})] == ["q1"]  # 👎 picks an alternative

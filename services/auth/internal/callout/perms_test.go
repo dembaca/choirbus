@@ -9,7 +9,7 @@ import (
 // default one.
 func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 	p := Subjects{Prefix: "bus", Presence: "here", Stats: "st", Req: "rq", AskCards: "ac"}.permissions("agent-x", "andreas.dembach", "home", []string{"home"})
-	for _, want := range []string{"here.andreas~dembach.agent-x", "here.crown.home.agent-x", "here.member.home.agent-x", "here.ask.home.agent-x",
+	for _, want := range []string{"here.andreas~dembach.agent-x", "here.crown.home.agent-x", "here.member.home.agent-x", "here.ask.home.agent-x", "here.askstate.home.agent-x",
 		"bus.ch.home.agent-x", "bus.dm.*.agent-x", "st.agent-x", "rq.*.agent-x", "ac.home.agent-x.*"} {
 		if !p.Pub.Allow.Contains(want) {
 			t.Errorf("publish %s missing: %v", want, p.Pub.Allow)
@@ -20,7 +20,7 @@ func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 			t.Errorf("publish right on the default presence prefix: %s", got)
 		}
 	}
-	if len(p.Pub.Allow) != 10 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
+	if len(p.Pub.Allow) != 11 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
 		len(p.Pub.Deny) != 3 || !p.Pub.Deny.Contains("bus.ans.>") || // the console's answers (issue 285)
 		!p.Pub.Deny.Contains("bus.remark.>") || // the console's remarks (#770)
 		!p.Pub.Deny.Contains("bus.relay.>") { // the DM relay's replies (#460, RT-6.47)
@@ -125,9 +125,9 @@ func TestOwnerToken(t *testing.T) {
 }
 
 // isPlainPresence is a presence subject that is none of the records of a home (crown, member,
-// ask, askhint).
+// ask, askhint, askstate).
 func isPlainPresence(s string) bool {
-	for _, kind := range []string{"crown", "member", "ask", "askhint"} {
+	for _, kind := range []string{"crown", "member", "ask", "askhint", "askstate"} {
 		if strings.HasPrefix(s, "presence."+kind+".") {
 			return false
 		}
@@ -464,17 +464,21 @@ func subjectMatches(pattern, subject string) bool {
 	return len(pt) == len(st)
 }
 
-// #1265 (RT-6.11 step 11): an agent writes its ask hints on its own subject in its home alone,
-// never one in a home it only visits, never another agent's.
-func TestAnAgentMayPublishItsAskHintInItsHomeAlone(t *testing.T) {
+// An agent writes its ask hints (#1265, RT-6.11 step 11) and its ask state record (#1295,
+// RT-6.52 step 8) on its own subject in its home alone, never one in a home it only visits,
+// never another agent's.
+func TestAnAgentMayPublishItsAskHintAndStateInItsHomeAlone(t *testing.T) {
 	s := Subjects{Prefix: "bus", Presence: "presence", Req: "req"}
 	p := s.permissions("agent-x", "alice", "home", []string{"home", "guest"})
-	if !p.Pub.Allow.Contains("presence.askhint.home.agent-x") {
-		t.Errorf("no right to the hint record in the home: %v", p.Pub.Allow)
-	}
-	for _, other := range []string{"presence.askhint.guest.agent-x", "presence.askhint.home.agent-y", "presence.askhint.home.*"} {
-		if p.Pub.Allow.Contains(other) {
-			t.Errorf("a right to %s", other)
+	for _, kind := range []string{"askhint", "askstate"} {
+		own := "presence." + kind + ".home.agent-x"
+		if !p.Pub.Allow.Contains(own) {
+			t.Errorf("no right to %s: %v", own, p.Pub.Allow)
+		}
+		for _, other := range []string{"guest.agent-x", "home.agent-y", "home.*"} {
+			if p.Pub.Allow.Contains("presence." + kind + "." + other) {
+				t.Errorf("a right to presence.%s.%s", kind, other)
+			}
 		}
 	}
 }

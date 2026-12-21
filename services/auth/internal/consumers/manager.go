@@ -436,7 +436,11 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 				filters: []string{m.cfg.Bus + ".hu." + ch + ".*", m.cfg.Bus + ".ans." + ch + ".*",
 					m.cfg.Bus + ".remark." + ch + ".*"}}) // a person's remark in an ask's thread (#770, ADR-031 point 3)
 		filters = append(filters, m.cfg.Presence+".crown."+ch+".*", m.cfg.Presence+".member."+ch+".*",
-			m.cfg.Presence+".bridge."+ch+".v1") // whether the bridge carries the channel's people
+			m.cfg.Presence+".bridge."+ch+".v1", // whether the bridge carries the channel's people
+			// the channel's agents' ask state records (#1295, RT-6.52 step 8): whether an ask is
+			// still open by its own agent's count; ids and flags only, never the ask record with
+			// its title and card, which the console hands to the asked and the trusted alone
+			m.cfg.Presence+".askstate."+ch+".*")
 	}
 	// the agent's own channel record: the chat's ids of its channels (RT-6.39 step 6), and
 	// beside it why an asked-for home was not granted, when it is halted or retired (RT-6.50

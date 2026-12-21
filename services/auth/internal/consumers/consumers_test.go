@@ -405,8 +405,9 @@ func match(filter, subject string) bool {
 	return len(f) == len(s)
 }
 
-// An agent's consumers never deliver an ask record (RT-6.43), its own or
-// another agent's in a channel it shares: the console reads them, agents do not.
+// An agent's consumers never deliver an ask record (RT-6.43), its own or another agent's in a
+// channel it shares, nor a STATS line: the console reads them, agents do not. Since #1295 they
+// read the ask state record beside it (TestAnAgentReadsTheAskStatesOfItsGrantedChannels).
 func TestNoAgentConsumerDeliversAnAskRecord(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true) {
@@ -426,8 +427,20 @@ func TestNoAgentConsumerDeliversAnAskRecord(t *testing.T) {
 // RT-6.39 step 5, #1023: since 0.123.0 an agent's presence consumer delivers no
 // plan B record, of its own channels or any other (none is written since 0.122.0).
 func TestAnAgentReadsNoPlanBRecord(t *testing.T) {
+	gets := presenceGets()
+	for s, want := range map[string]bool{"presence.planb.home.v1": false, "presence.planb.ga.v1": false,
+		"presence.planb.secret.v1": false, "presence.bridge.home.v1": true} {
+		if got := gets(s); got != want {
+			t.Errorf("%s: delivered %v, want %v", s, got, want)
+		}
+	}
+}
+
+// presenceGets is whether agent-a's presence consumer (home "home", guest of "ga")
+// delivers a subject.
+func presenceGets() func(string) bool {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
-	gets := func(s string) bool {
+	return func(s string) bool {
 		for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true) {
 			for _, f := range w.filters {
 				if match(f, s) {
@@ -437,8 +450,17 @@ func TestAnAgentReadsNoPlanBRecord(t *testing.T) {
 		}
 		return false
 	}
-	for s, want := range map[string]bool{"presence.planb.home.v1": false, "presence.planb.ga.v1": false,
-		"presence.planb.secret.v1": false, "presence.bridge.home.v1": true} {
+}
+
+// #1295, RT-6.52 step 8: an agent's presence consumer delivers the ask state records of its
+// granted channels, its home and a guest channel alike, and of no other channel; never an ask
+// record (title and card).
+func TestAnAgentReadsTheAskStatesOfItsGrantedChannels(t *testing.T) {
+	gets := presenceGets()
+	for s, want := range map[string]bool{"presence.askstate.home.agent-b": true, "presence.askstate.ga.agent-b": true,
+		"presence.askstate.home.agent-a": true, "presence.askstate.secret.agent-b": false,
+		// the ask record itself, with its title and card, stays the console's
+		"presence.ask.home.agent-b": false, "presence.ask.ga.agent-b": false} {
 		if got := gets(s); got != want {
 			t.Errorf("%s: delivered %v, want %v", s, got, want)
 		}

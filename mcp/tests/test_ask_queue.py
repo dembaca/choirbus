@@ -553,3 +553,91 @@ async def test_resolving_another_agents_ask_says_what_it_did(bus, monkeypatch):
     # Without NATS the Mattermost id is marked as before (the Mattermost adapter can).
     monkeypatch.setattr(lease, "nats_visibility", lambda: "")
     assert json.loads(await server.resolve_ask("y" * 26))["own"] is False
+
+
+@pytest.mark.asyncio
+async def test_an_unsigned_yes_on_a_pinned_host_keeps_the_ask_open_and_the_queue_held(bus, monkeypatch):
+    """#1293, RT-6.52: on a host that pins keys an approval's 👍 that its server counted as no
+    answer (unsigned, RT-6.52: no ANSWERED line) leaves the ask open: reminded on, the next ask
+    queued, listed in `tasks`; once a counted answer is noted, the queue moves on."""
+    from choirbus import trust
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    cls = {"ask_class": "effect", "action": "merge", "object": "#61", "scope": "dev"}
+    first = await _ask(need="Merge #61?", **cls)
+    second = await _ask(need="Merge #60?", **{**cls, "object": "#60"})
+    assert second.get("queued"), second
+    bus.reacts[first["ask"]] = [{"user_id": HUMAN, "emoji_name": "+1"}]
+    await remind.tick(bus, BOT)
+    assert len(bus.posted) == 1 and len(asks.queued(BOT)) == 1  # held: the next one waits
+    assert asks.held_asks(BOT) == {first["ask"]: True}  # no answers of its own: a 👎 refuses
+    for p in bus.posts:  # the 👍 as the chat scan sees it, on the post
+        if p["id"] == first["ask"]:
+            p["metadata"] = {"reactions": [{"user_id": HUMAN, "emoji_name": "+1", "post_id": p["id"]}]}
+    out = json.loads(await server.coordinator("tasks"))  # _live_asks passes the held ids
+    assert first["ask"] in [a["ask"] for a in out["asks"] if not a.get("queued")]
+    rows = await server._overview(bus, "tasks")
+    assert first["ask"] in [a["ask"] for a in rows["asks_by_human"]["dembaca"] if not a.get("queued")]
+    asks.answered(BOT, first["ask"])  # a signed answer, as the server notes it
+    assert asks.held_asks(BOT) == {}
+    await remind.tick(bus, BOT)
+    assert len(bus.posted) == 2 and asks.queued(BOT) == []
+
+
+@pytest.mark.asyncio
+async def test_without_pinned_keys_nothing_is_held(bus, monkeypatch):
+    """#1293: a host that pins no keys takes the chat's 👍 as the answer, as before."""
+    from choirbus import trust
+    monkeypatch.setattr(trust, "pinned", lambda: False)
+    first = await _ask(need="Merge #61?")
+    assert asks.approval_open(BOT, first["ask"]) and asks.held_asks(BOT) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_question_is_never_held(bus, monkeypatch):
+    """#1293: words answer a question (class approach, RT-6.25): a pinned host holds no question."""
+    from choirbus import trust
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    q = await _ask(need="Which order, A or B?", kind="question", answers=["A", "B"])
+    assert q["ask"] not in asks.held_asks(BOT)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answers,refuses", [(None, True), (["go", "no-go"], True), (["rebase", "merge"], False)])
+async def test_a_plain_no_in_the_chat_still_closes_a_held_ask(bus, monkeypatch, answers, refuses):
+    """#1293, ADR-021 point 4: a refusal needs no signature, so a trusted human's 👎 on a held
+    ask with no answers of its own or exactly go / no-go moves the queue on at once, before its
+    server noted the event; on an ask with alternatives 👎 picks the second one: signed."""
+    from choirbus import trust
+    pinned = [answers is None or answers == ["go", "no-go"]]  # alternatives: an ask made before the pin
+    monkeypatch.setattr(trust, "pinned", lambda: pinned[0])
+    # an ask made before the pin may carry alternatives, and no class
+    cls = {"ask_class": "effect", "action": "merge", "object": "#61", "scope": "dev"} if pinned[0] else {}
+    more = {"answers": answers} if answers else {}
+    first = await _ask(need="Merge #61?", **cls, **more)
+    await _ask(need="Merge #60?", **{**cls, "object": "#60"} if cls else {}, **more)
+    pinned[0] = True
+    assert asks.held_asks(BOT) == {first["ask"]: refuses}
+    bus.reacts[first["ask"]] = [{"user_id": HUMAN, "emoji_name": "-1"}]
+    await remind.tick(bus, BOT)
+    assert (len(bus.posted) == 2) == refuses
+
+
+@pytest.mark.asyncio
+async def test_another_agents_held_ask_stays_in_tasks(bus):
+    """#1295, RT-6.52 step 8: another agent's ask its fresh ask record states open
+    (ChatPort.held_by_askers) stays in `tasks` and `asks_by_human` though a 👍 shows in the chat."""
+    pid = "o" * 26
+    bus.posts.append({"id": pid, "message": "\U0001F64B @dembaca — **Merge #61?**", "user_id": COORD,
+                      "channel_id": WORK, "root_id": "", "create_at": int(time.time() * 1000) - 1000,
+                      "props": {"a2a": {"v": 1, "kind": "ask"}},
+                      "metadata": {"reactions": [{"user_id": HUMAN, "emoji_name": "+1", "post_id": pid}]}})
+
+    async def listed():
+        out = json.loads(await server.coordinator("tasks"))
+        rows = await server._overview(bus, "tasks")
+        return (pid in [a["ask"] for a in out["asks"]],
+                pid in [a["ask"] for a in rows["asks_by_human"].get("dembaca", [])])
+
+    assert await listed() == (False, False)  # the chat alone: answered
+    bus.held_records = {pid: True}
+    assert await listed() == (True, True)
