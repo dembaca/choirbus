@@ -21,6 +21,8 @@ Needs: a console of 0.118.0 or later.
 
 ### Fixed
 
+- **A later announce stays on the card after a server restart (RT-6.14 step 1, the nit of 0.130.0):** the task threads a session took were known only to its running server, so after a restart (a resume, `/mcp`) a `PROGRESS` in a task taken before the last announce put that old task back on the card. The own post's record now keeps them (`TOOK`), and only the first claim of a thread sets the card.
+- **Another owner's new agents wake the listener within the budget too (RT-6.6 step 15, the nit of 0.130.0):** without the channel push (turn hooks only) a flood of foreign `HELLO`s woke the holder on every one; the hook API's listing now keeps the push's budget of five a minute for them, each post judged once.
 - **A `DONE` closes the task in `coordinator("tasks")` and the stall check (#1104, [RT-6.14](docs/arc42/06-runtime-view.md#614-agent-cards-and-task-states-a2a-shapes) step 3):** a task older than the session was read back as the bridge's copy, under its Mattermost id, while the replies over NATS named the NATS root, so its `DONE` never reached it and it stayed `active` or `open` for its 14 days; the copy now stands for its NATS post. And a word after the `DONE` (the assignee's `ACK` that nothing is open) no longer reopens the task.
 
 ### Changed
