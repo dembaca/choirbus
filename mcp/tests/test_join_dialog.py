@@ -154,8 +154,9 @@ class Caps:
         url = object()
 
 
-async def _run(protocol="2026-07-28", caps=Caps, answer=None, state=None, **env):
-    """One round; `env` the environment's variables by name."""
+async def _run(answer=None, state=None, **given):
+    """One round; `given` may name `protocol` and `caps`, the rest are the environment's variables."""
+    protocol, caps, env = given.pop("protocol", "2026-07-28"), given.pop("caps", Caps), given
     responses = {jointool.KEY: {"action": answer}} if answer else None
     return await jointool.run(jointool.Round(protocol, caps, responses, state), environ=env)
 
@@ -225,7 +226,7 @@ async def test_decline_closes_the_listener_and_leaves_the_device_login(running):
 ])
 async def test_no_dialog_where_it_cannot_work(running, case):
     protocol, caps, env, why = case
-    out = await _run(protocol, caps, **env)
+    out = await _run(protocol=protocol, caps=caps, **env)
     assert isinstance(out, str) and why in out and "device login" in out
 
 
@@ -353,7 +354,7 @@ async def test_another_person_in_the_dialog_leaves_the_device_login_waiting(monk
 
 @pytest.mark.parametrize("protocol", ["DRAFT-2026-v2", "2026-7-28", "9999"])
 async def test_a_protocol_that_is_no_date_gets_no_dialog(running, protocol):
-    out = await _run(protocol)
+    out = await _run(protocol=protocol)
     assert isinstance(out, str) and "the dialog needs 2026-07-28" in out
 
 
