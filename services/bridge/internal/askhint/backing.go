@@ -18,11 +18,18 @@ type Backing struct {
 	Sink    mirror.Sink
 }
 
-// Thread implements Threads: the root of the thread the ask's copy sits in.
-func (b Backing) Thread(ctx context.Context, home string, seq uint64) (string, bool, error) {
-	post, ok, err := b.Store.Post(ctx, home, seq)
-	if err != nil || !ok || post.ID == "" || post.Reaction {
+// Thread implements Threads: the root of the thread the ask's copy sits in, only where the copy
+// is an ask this agent sent. The hint comes from the agent's own subject, so it may name any
+// sequence of its home: an entry of another sender, a post of a person, a reaction or one from
+// before the bridge noted the asker is no place for the note.
+func (b Backing) Thread(ctx context.Context, ask Ask) (string, bool, error) {
+	post, found, err := b.Store.Post(ctx, ask.Home, ask.Seq)
+	if err != nil {
 		return "", false, err
+	}
+	own := found && !post.Reaction && post.ID != "" && post.Asker == ask.Agent
+	if !own {
+		return "", false, nil
 	}
 	if post.RootID != "" {
 		return post.RootID, true, nil
@@ -31,18 +38,18 @@ func (b Backing) Thread(ctx context.Context, home string, seq uint64) (string, b
 }
 
 // Marked implements Marks.
-func (b Backing) Marked(ctx context.Context, home string, seq uint64) (bool, error) {
-	a, _, err := b.Answers.Answer(ctx, home, seq, Mark)
+func (b Backing) Marked(ctx context.Context, ask Ask) (bool, error) {
+	a, _, err := b.Answers.Answer(ctx, ask.Home, ask.Seq, Mark)
 	return a.Noted, err
 }
 
 // SetMarked implements Marks.
-func (b Backing) SetMarked(ctx context.Context, home string, seq uint64, on bool) error {
-	return b.Answers.SetAnswer(ctx, home, seq, Mark, mirror.Answer{Noted: on})
+func (b Backing) SetMarked(ctx context.Context, ask Ask, on bool) error {
+	return b.Answers.SetAnswer(ctx, ask.Home, ask.Seq, Mark, mirror.Answer{Noted: on})
 }
 
-// Note implements Notes.
-func (b Backing) Note(ctx context.Context, channelID, root, text string) error {
-	_, err := b.Sink.Create(ctx, channelID, text, root, nil)
+// Post implements Notes.
+func (b Backing) Post(ctx context.Context, note Note) error {
+	_, err := b.Sink.Create(ctx, note.Channel, note.Text, note.Root, nil)
 	return err
 }

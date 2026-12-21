@@ -1149,3 +1149,14 @@ def test_a_hint_off_the_form_is_dropped_whole_and_counted_and_an_empty_one_repla
     f.on_delivery(f"presence.askhint.dev.{A}", askhint.encode([], int(NOW)),
                   ack("PRESENCE", "console", 92, NOW + 2), "PRESENCE", "console")
     assert not any("unsigned_reaction" in r for r in f.asks("dion"))
+
+
+def test_a_hint_marks_only_the_asks_of_the_agent_that_sent_it() -> None:
+    """The review of #1274: B's hint naming A's ask marks no row of A: a hint counts for the asks of
+    the agent whose subject carries it."""
+    from choirbus import askhint
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60)], int(NOW))
+    f = fleet_with((A, "dev", rec, NOW))
+    body = askhint.encode([askhint.AskHint(mm(1), "+1", int(NOW) - 5)], int(NOW))
+    f.on_delivery(f"presence.askhint.dev.{B}", body, ack("PRESENCE", "console", 95, NOW), "PRESENCE", "console")
+    assert not any("unsigned_reaction" in r for r in f.asks("dion"))

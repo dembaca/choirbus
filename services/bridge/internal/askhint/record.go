@@ -22,9 +22,9 @@ const (
 )
 
 var (
-	askRE   = regexp.MustCompile(`^(?:[a-z0-9]{26}|n1:[a-z0-9_-]{1,64}:[0-9]{1,18})$`)
-	emojiRE = regexp.MustCompile(`^[a-z0-9_+-]{1,64}$`)
-	tokenRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	askRE         = regexp.MustCompile(`^(?:[a-z0-9]{26}|n1:[a-z0-9_-]{1,64}:[0-9]{1,18})$`)
+	emojiOrNoneRE = regexp.MustCompile(`^(?:[a-z0-9_+-]{1,64})?$`) // "" for a reply
+	tokenRE       = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 )
 
 // Hint is one unsigned answer the host dropped: the ask's post id, the emoji's name ("" for a
@@ -45,10 +45,62 @@ type Record struct {
 // other subject.
 func Subject(prefix, subject string) (home, agent string, ok bool) {
 	t := strings.Split(subject, ".")
-	if len(t) != 4 || t[0] != prefix || t[1] != "askhint" || !tokenRE.MatchString(t[2]) || !tokenRE.MatchString(t[3]) {
+	shaped := len(t) == 4 && t[0] == prefix && t[1] == "askhint"
+	if !shaped {
 		return "", "", false
 	}
-	return t[2], t[3], true
+	named := tokenRE.MatchString(t[2]) && tokenRE.MatchString(t[3])
+	return t[2], t[3], named
+}
+
+// check is nil when ok, else an error naming what was off.
+func check(ok bool, what string) error {
+	if ok {
+		return nil
+	}
+	return errors.New("askhint: " + what)
+}
+
+// top is the record's outer keys.
+type top struct {
+	V     int64             `json:"v"`
+	Iat   int64             `json:"iat"`
+	Exp   int64             `json:"exp"`
+	Hints []json.RawMessage `json:"hints"`
+}
+
+// Decode is as strict as the host's own decoder (askhint.decode): a record with an unknown,
+// missing or repeated key, a malformed ask id or emoji, more than Max hints or a validity over
+// Valid is refused whole.
+func Decode(data []byte) (Record, error) {
+	t, err := decodeTop(data)
+	if err != nil {
+		return Record{}, err
+	}
+	hints, err := decodeHints(t.Hints)
+	if err != nil {
+		return Record{}, err
+	}
+	return Record{Hints: hints, Iat: t.Iat, Exp: t.Exp}, nil
+}
+
+func decodeTop(data []byte) (top, error) {
+	var t top
+	if err := check(len(data) <= RecordMax, "record too big"); err != nil {
+		return t, err
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return t, fmt.Errorf("askhint: not json: %w", err)
+	}
+	if err := check(len(keys) == 4, "keys"); err != nil {
+		return t, err
+	}
+	if err := strictUnmarshal(data, &t); err != nil {
+		return t, fmt.Errorf("askhint: keys: %w", err)
+	}
+	return t, check(t.V == 1 && t.Iat >= 0 && t.Exp > t.Iat && t.Exp <= t.Iat+Valid && len(t.Hints) <= Max,
+		"version, validity or length")
 }
 
 type rawHint struct {
@@ -57,61 +109,39 @@ type rawHint struct {
 	At    *int64  `json:"at"`
 }
 
-// Decode is as strict as the host's own decoder (askhint.decode): a record with an unknown,
-// missing or repeated key, a malformed ask id or emoji, more than Max hints or a validity over
-// Valid is refused whole.
-func Decode(data []byte) (Record, error) {
-	if len(data) > RecordMax {
-		return Record{}, errors.New("askhint: record too big")
-	}
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(data, &top); err != nil {
-		return Record{}, fmt.Errorf("askhint: not json: %w", err)
-	}
-	if len(top) != 4 {
-		return Record{}, errors.New("askhint: keys")
-	}
-	var v, iat, exp int64
-	var raw []json.RawMessage
-	for key, dst := range map[string]any{"v": &v, "iat": &iat, "exp": &exp, "hints": &raw} {
-		if err := strictUnmarshal(top[key], dst); err != nil {
-			return Record{}, fmt.Errorf("askhint: %s: %w", key, err)
-		}
-	}
-	if v != 1 || iat < 0 || exp <= iat || exp > iat+Valid || len(raw) > Max {
-		return Record{}, errors.New("askhint: version, validity or length")
-	}
-	hints, err := decodeHints(raw)
-	if err != nil {
-		return Record{}, err
-	}
-	return Record{Hints: hints, Iat: iat, Exp: exp}, nil
-}
-
 // decodeHints reads the list: each hint exactly its three keys, an ask id not named before,
 // an emoji or none.
 func decodeHints(raw []json.RawMessage) ([]Hint, error) {
 	var out []Hint
 	seen := map[string]bool{}
 	for _, r := range raw {
-		var h rawHint
-		if err := strictUnmarshal(r, &h); err != nil || h.Ask == nil || h.Emoji == nil || h.At == nil {
-			return nil, errors.New("askhint: hint keys")
+		h, err := decodeHint(r, seen)
+		if err != nil {
+			return nil, err
 		}
-		if !askRE.MatchString(*h.Ask) || seen[*h.Ask] || (*h.Emoji != "" && !emojiRE.MatchString(*h.Emoji)) || *h.At < 0 {
-			return nil, errors.New("askhint: hint")
-		}
-		seen[*h.Ask] = true
-		out = append(out, Hint{Ask: *h.Ask, Emoji: *h.Emoji, At: *h.At})
+		seen[h.Ask] = true
+		out = append(out, h)
 	}
 	return out, nil
 }
 
-// strictUnmarshal refuses a key the destination does not name.
-func strictUnmarshal(raw json.RawMessage, dst any) error {
-	if raw == nil {
-		return errors.New("missing")
+func decodeHint(raw json.RawMessage, seen map[string]bool) (Hint, error) {
+	var h rawHint
+	if err := strictUnmarshal(raw, &h); err != nil {
+		return Hint{}, fmt.Errorf("askhint: hint keys: %w", err)
 	}
+	if err := check(h.Ask != nil && h.Emoji != nil && h.At != nil, "hint keys"); err != nil {
+		return Hint{}, err
+	}
+	if err := check(askRE.MatchString(*h.Ask) && !seen[*h.Ask], "hint ask"); err != nil {
+		return Hint{}, err
+	}
+	err := check(emojiOrNoneRE.MatchString(*h.Emoji) && *h.At >= 0, "hint emoji or time")
+	return Hint{Ask: *h.Ask, Emoji: *h.Emoji, At: *h.At}, err
+}
+
+// strictUnmarshal refuses a key the destination does not name.
+func strictUnmarshal(raw []byte, dst any) error {
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	return dec.Decode(dst)

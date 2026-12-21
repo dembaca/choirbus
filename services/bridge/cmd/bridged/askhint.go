@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"sync"
-	"time"
 
 	"github.com/nats-io/nats.go"
 
@@ -32,11 +31,11 @@ func (h *hinter) run(ctx context.Context, wg *sync.WaitGroup, nc *nats.Conn) {
 	poster := &askhint.Poster{Log: h.log, Console: h.cfg.ConsoleURL, Threads: back, Marks: back, Notes: back,
 		ChannelID: h.set.ChannelID}
 	reader := &askhint.Reader{Log: h.log, Prefix: "presence", Deliver: h.cfg.Deliver + ".askhint", Stream: "PRESENCE",
-		Handle: func(ctx context.Context, home, agent string, data []byte, at time.Time) error {
-			if !h.set.Has(home) { // a home this bridge does not carry has no thread of its here
+		Handle: func(ctx context.Context, d askhint.Delivery) error {
+			if !h.set.Has(d.Home) { // a home this bridge does not carry has no thread of its here
 				return nil
 			}
-			return poster.Handle(ctx, home, agent, data, at)
+			return poster.Handle(ctx, d)
 		}}
 	wg.Add(1)
 	go func() {

@@ -38,7 +38,7 @@ type Reader struct {
 	Prefix    string // the presence prefix, "presence"
 	Deliver   string // deliver.bridge.askhint: the stem of the delivery subject
 	Stream    string // "PRESENCE"
-	Handle    func(ctx context.Context, home, agent string, data []byte, at time.Time) error
+	Handle    func(ctx context.Context, d Delivery) error
 	Heartbeat time.Duration
 	Inactive  time.Duration
 }
@@ -135,7 +135,7 @@ func (r *Reader) one(ctx context.Context, m *nats.Msg) {
 	if err != nil {
 		return
 	}
-	if err := r.Handle(ctx, home, agent, m.Data, md.Timestamp); err != nil {
+	if err := r.Handle(ctx, Delivery{Home: home, Agent: agent, Data: m.Data, At: md.Timestamp}); err != nil {
 		r.Log.Warn("askhint: a hint was not posted; the host's next renewal tries again", "home", home, "agent", agent, "error", err)
 	}
 }

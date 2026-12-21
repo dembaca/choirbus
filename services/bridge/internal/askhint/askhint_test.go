@@ -7,9 +7,12 @@ import (
 	"io"
 	"log/slog"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -71,26 +74,24 @@ func TestSubjectRefusesAnyOtherSubject(t *testing.T) {
 type fakes struct {
 	threads map[uint64]string
 	marked  map[uint64]bool
-	notes   []string // "<channel> <root> <text>"
+	notes   []Note
 	fail    error
 }
 
-func (f *fakes) Thread(_ context.Context, _ string, seq uint64) (string, bool, error) {
-	root, ok := f.threads[seq]
+func (f *fakes) Thread(_ context.Context, ask Ask) (string, bool, error) {
+	root, ok := f.threads[ask.Seq]
 	return root, ok, nil
 }
-func (f *fakes) Marked(_ context.Context, _ string, seq uint64) (bool, error) {
-	return f.marked[seq], nil
-}
-func (f *fakes) SetMarked(_ context.Context, _ string, seq uint64, on bool) error {
-	f.marked[seq] = on
+func (f *fakes) Marked(_ context.Context, ask Ask) (bool, error) { return f.marked[ask.Seq], nil }
+func (f *fakes) SetMarked(_ context.Context, ask Ask, on bool) error {
+	f.marked[ask.Seq] = on
 	return nil
 }
-func (f *fakes) Note(_ context.Context, channel, root, text string) error {
+func (f *fakes) Post(_ context.Context, note Note) error {
 	if f.fail != nil {
 		return f.fail
 	}
-	f.notes = append(f.notes, channel+" "+root+" "+text)
+	f.notes = append(f.notes, note)
 	return nil
 }
 
@@ -104,7 +105,7 @@ func poster(console string) (*Poster, *fakes) {
 }
 
 func handle(p *Poster, data []byte, at time.Time) error {
-	return p.Handle(context.Background(), "home", "agent-x", data, at)
+	return p.Handle(context.Background(), Delivery{Home: "home", Agent: "agent-x", Data: data, At: at})
 }
 
 // RT-6.11 step 11: one note per ask, in the ask's thread, with the link to that ask on the Asks page.
@@ -115,14 +116,15 @@ func TestOneNotePerAskInItsThread(t *testing.T) {
 		same(t, "error", handle(p, data, at0), nil)
 	}
 	same(t, "notes", len(f.notes), 2)
-	same(t, "threads", []bool{strings.HasPrefix(f.notes[0], "chan mmask "), strings.HasPrefix(f.notes[1], "chan mmroot ")}, []bool{true, true})
+	same(t, "threads", []string{f.notes[0].Channel + f.notes[0].Root, f.notes[1].Channel + f.notes[1].Root},
+		[]string{"chanmmask", "chanmmroot"})
 }
 
 func TestTheNoteNamesTheEmojiAndLinksTheAsk(t *testing.T) {
 	p, f := poster("https://console.example.org")
 	_ = handle(p, rec(`[{"ask":"n1:home:42","emoji":"+1","at":1}]`, 1000, 2000), at0)
-	same(t, "thumb", strings.Contains(f.notes[0], "Your 👍 here was not counted"), true)
-	same(t, "link", strings.Contains(f.notes[0], "https://console.example.org/?agent=agent-x&ask=n1%3Ahome%3A42&view=asks"), true)
+	same(t, "thumb", strings.Contains(f.notes[0].Text, "Your 👍 here was not counted"), true)
+	same(t, "link", strings.Contains(f.notes[0].Text, "https://console.example.org/?agent=agent-x&ask=n1%3Ahome%3A42&view=asks"), true)
 }
 
 func TestNothingWithoutAConsoleAddress(t *testing.T) {
@@ -158,4 +160,36 @@ func TestAnAskWhoseCopyIsNotKnownYetIsLeftForTheNextRenewal(t *testing.T) {
 	p, f := poster("https://c.example.org")
 	_ = handle(p, rec(`[{"ask":"n1:home:99","emoji":"+1","at":1}]`, 1000, 2000), at0)
 	same(t, "nothing", len(f.notes)+len(f.marked), 0)
+}
+
+// The hint comes from an agent's own subject, which may name any sequence of its home: the
+// bridge takes the thread only of an ask that agent sent (the review of #1274).
+type posts map[uint64]mirror.Post
+
+type store struct {
+	mirror.Store
+	posts posts
+}
+
+func (s store) Post(_ context.Context, _ string, seq uint64) (mirror.Post, bool, error) {
+	p, ok := s.posts[seq]
+	return p, ok, nil
+}
+
+func thread(posts posts, agent string, seq uint64) (string, bool) {
+	root, ok, _ := Backing{Store: store{posts: posts}}.Thread(context.Background(), Ask{Home: "home", Agent: agent, Seq: seq})
+	return root, ok
+}
+
+func TestAHintFindsTheThreadOfItsOwnAgentsAskOnly(t *testing.T) {
+	all := posts{1: {ID: "ask1", Asker: "agent-x"}, 2: {ID: "ask2", Asker: "agent-y"}, 3: {ID: "human"},
+		4: {ID: "reply", RootID: "ask1", Asker: "agent-x"}, 5: {ID: "ask1", Asker: "agent-x", Reaction: true}}
+	root, ok := thread(all, "agent-x", 1)
+	same(t, "its own ask", []any{root, ok}, []any{"ask1", true})
+	root, ok = thread(all, "agent-x", 4)
+	same(t, "a reply of its own ask", []any{root, ok}, []any{"ask1", true})
+	for _, seq := range []uint64{2, 3, 5, 6} { // another agent's ask, a person's post, a reaction, nothing
+		_, ok = thread(all, "agent-x", seq)
+		same(t, "seq "+strconv.FormatUint(seq, 10), ok, false)
+	}
 }

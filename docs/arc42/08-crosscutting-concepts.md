@@ -285,7 +285,7 @@ service** its JetStream user (its callout user only answers `$SYS.REQ.USER.AUTH`
 | `<presence>.crown.<home>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only; reads, granted channels | reads all | — | — |
 | `<presence>.member.<ch>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, each granted channel; reads, granted channels | reads all | — | — |
 | `<presence>.ask.<home>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only | — | — | reads all |
-| `<presence>.askhint.<home>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only | — | — | reads all |
+| `<presence>.askhint.<home>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only | reads all (`bridge_askhint`) | — | — |
 | `<presence>.attest.<agent>.v1` | — | reads all | reads, its sphere's agents | — | reads all | reads all | pub; reads (message get) | — |
 | `<presence>.anchor.<anchor>.v1` | — | — | — | — | reads all | — | pub | — |
 | `<presence>_keys.<anchor>.v1` | — | — | — | — | reads all (its `<agent>_keys` consumer) | — | pub | — |
