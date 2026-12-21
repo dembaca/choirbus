@@ -8008,6 +8008,25 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
 6. **One device key per store.** The host's NATS user key (`nkey_seed`) stays one per store: each
    installation sees only its public part, which can link the device across installations;
    with one console per organisation that is accepted.
+
+   *Amendment 2026-12-21 (decided; built for 0.131.0, #1266): one device key per installation.*
+   Status: accepted, the owner's decision of 2026-12-21 (bus thread w5zkiccrrbf67f1ii8gy53z9xe,
+   post rwawf8rdh78rjrmegmipujeaaw). It replaces the point above. *Why:* with one key per store a
+   `/choirbus:join rotate` for the lab gave the pilot's and production's sessions on the same
+   laptop a new key too, and each needed a new approval. *Decision:* the seed lives in an entry
+   per issuer and client (`keystore.nkey_seed_entry`, a hash spelled as `refresh_entry`'s, without
+   the person: the key is the device's in that installation). The first start of 0.131.0 takes
+   the shared `nkey_seed` over into its own entry, under that entry's lock, so every installation
+   keeps the public key it was approved with and no new approval is asked. The shared entry is
+   only read from then on: no release writes or deletes it, so a host before 0.131.0 on the same
+   store keeps its key (`mcp/tests/test_nkey_older_hosts.py`, proven with 0.130.0's own code); it
+   goes with the release that serves no host before 0.131.0. A rotate leaves `rotated` in its own
+   entry instead of a seed, so the next start makes a new key and never takes the shared one over
+   again, and the other installations run on. *Consequences:* installations no longer see one
+   public key for one device until each was rotated once; a theft alarm or a revoked key in one
+   touches the others only while they still share the taken-over key. The sequence is
+   [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) steps 7 and 10 and
+   [RT-6.57](06-runtime-view.md#657-one-host-several-consoles) step 3.
 7. **`/choirbus:join` in the session shows the login.** It shows the console, the login's link
    and code of this session's server, and nothing else; without `CB_JOIN_URL` one line says to set
    it in this project. It writes nothing.

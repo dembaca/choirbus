@@ -1,5 +1,5 @@
 ---
-description: This session's join and bus login, shown to you only - the console, the home, the owner, the login's state, a waiting approval's link and code, a new approval (again), or a new host key for this machine (rotate)
+description: This session's join and bus login, shown to you only - the console, the home, the owner, the login's state, a waiting approval's link and code, a new approval (again), or a new host key for this console on this machine (rotate)
 argument-hint: "[again|rotate]"
 disable-model-invocation: true
 ---

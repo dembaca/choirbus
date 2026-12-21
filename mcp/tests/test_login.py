@@ -8,6 +8,7 @@ import errno
 import io
 import json
 import logging
+import threading
 
 import httpx
 import nkeys
@@ -109,6 +110,10 @@ def _verify(public: str, nonce: bytes, sig: bytes) -> None:
     Ed25519PublicKey.from_public_bytes(raw).verify(sig, nonce)
 
 
+# This installation's own seed entry (#1266): the tests' issuer and client.
+SEED = keystore.nkey_seed_entry(ISSUER, "agent-bus")
+
+
 def mk(store=None, nkey_store=None, human="alice", transport=None, notifier=None, **kw):
     http = httpx.AsyncClient(transport=transport) if transport else None
     return login.Login(login.Settings(ISSUER, "agent-bus"), store=store or keystore.Ephemeral(),
@@ -130,8 +135,9 @@ def test_the_ephemeral_nkey_is_new_per_process_and_the_host_one_is_kept(tmp_path
     store = keystore.HostFile(tmp_path / "login")
     first = mk(nkey_store=store).nkey().public_key
     assert mk(nkey_store=store).nkey().public_key == first
-    # the seed is stored whole, so messages can be signed later
-    seed = store.load(keystore.NKEY_SEED)
+    # the seed is stored whole, in the installation's own entry (#1266), so messages can be signed later
+    seed = store.load(SEED)
+    assert store.load(keystore.NKEY_SEED) is None  # the shared entry is never written
     assert seed and seed.startswith("SU")
     assert nkeys.from_seed(seed.encode()).public_key.decode() == first
 
@@ -140,7 +146,7 @@ def test_the_nkey_setting_picks_the_store(tmp_path):
     shared = keystore.Ephemeral()
     host = login.Login(login.Settings(ISSUER, "agent-bus", "host"), store=shared)
     host.nkey()
-    assert shared.load(keystore.NKEY_SEED)
+    assert shared.load(SEED)
     eph = login.Login(login.Settings(ISSUER, "agent-bus", "ephemeral"), store=shared)
     assert eph.nkey().public_key != host.nkey().public_key
     assert eph.nkey().public_key == eph.nkey().public_key
@@ -149,10 +155,11 @@ def test_the_nkey_setting_picks_the_store(tmp_path):
 def test_a_stored_seed_that_is_refused_is_replaced(tmp_path, caplog):
     d = tmp_path / "login"
     store = keystore.HostFile(d)
-    store.save(keystore.NKEY_SEED, "SUAnotvalid")
+    store.save(SEED, "SUAnotvalid")
     with caplog.at_level(logging.WARNING):
         key = mk(nkey_store=store).nkey()
     assert key.public_key.startswith("U")
+    assert store.load(SEED) != "SUAnotvalid"
     assert "SUAnotvalid" not in caplog.text
 
 
@@ -163,7 +170,7 @@ def test_repr_hides_secrets():
     seed = lg.nkey()
     lg._tokens = login._Tokens(access="access-secret", expires_at=1e12)
     assert "access-secret" not in repr(lg) + repr(lg._tokens) + repr(seed)
-    seed_text = lg._nkey_store.load(keystore.NKEY_SEED)
+    seed_text = lg._nkey_store.load(SEED)
     assert seed_text and seed_text not in repr(lg) + repr(seed) + repr(lg._nkey_store)
 
 
@@ -1540,3 +1547,78 @@ def test_a_restart_keeps_its_host_key_and_an_ephemeral_one_does_not(monkeypatch,
     assert started() != first and started() != started()
     monkeypatch.delenv("CB_LOGIN_NKEY")
     assert started() == first  # back to the default: the stored seed again, nothing broken
+
+# --- one device key per installation (#1266, RT-6.34 steps 4 and 10, RT-6.57 step 3) ----------
+
+def _public(seed: str) -> str:
+    return nkeys.from_seed(seed.encode()).public_key.decode()
+
+
+def _shared_seed(store) -> str:
+    """A store as a release before 0.131.0 left it: one seed for every installation."""
+    seed = login._new_seed()
+    store.save(keystore.NKEY_SEED, seed)
+    return seed
+
+
+def _install(issuer, store, client="agent-bus"):
+    return login.Login(login.Settings(issuer, client), store=keystore.Ephemeral(), nkey_store=store,
+                       human=lambda: "alice")
+
+
+def test_the_shared_seed_is_taken_over_once_without_a_new_approval(tmp_path):
+    store = keystore.HostFile(tmp_path / "login")
+    shared = _shared_seed(store)
+    assert _install(ISSUER, store).nkey().public_key == _public(shared)  # the key it was approved with
+    assert store.load(SEED) == shared
+    assert store.load(keystore.NKEY_SEED) == shared  # only read: an older host keeps it
+
+
+def test_two_issuers_on_one_store_keep_two_keys(tmp_path):
+    store = keystore.HostFile(tmp_path / "login")
+    lab, pilot = _install(ISSUER, store).nkey().public_key, _install("https://kc.pilot/realms/x", store).nkey().public_key
+    assert lab != pilot
+    assert keystore.nkey_seed_entry(ISSUER, "agent-bus") != keystore.nkey_seed_entry(ISSUER, "other-client")
+    assert _install(ISSUER, store).nkey().public_key == lab
+    assert _install("https://kc.pilot/realms/x", store).nkey().public_key == pilot
+
+
+def test_a_rotate_marks_only_its_own_installation_and_a_restart_never_takes_the_shared_key_back(tmp_path, monkeypatch):
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")  # no earlier store in the host's state directory
+    store = keystore.HostFile(tmp_path / "login")
+    shared = _shared_seed(store)
+    lab, pilot = _install(ISSUER, store), _install("https://kc.pilot/realms/x", store)
+    assert lab.nkey().public_key == pilot.nkey().public_key == _public(shared)  # both took it over
+    assert lab._remove_login("") == 0
+    assert store.load(SEED) == keystore.NKEY_ROTATED
+    assert store.load(keystore.NKEY_SEED) == shared  # the shared seed stays
+    fresh = _install(ISSUER, store).nkey().public_key  # the restart
+    assert fresh != _public(shared)
+    assert _install(ISSUER, store).nkey().public_key == fresh
+    assert _install("https://kc.pilot/realms/x", store).nkey().public_key == _public(shared)  # the other runs on
+
+
+def test_two_starts_at_once_take_the_same_key(tmp_path):
+    store = keystore.HostFile(tmp_path / "login")
+    handle = store.try_lock(SEED)  # another start holds the entry's lock
+    made = []
+    timer = threading.Timer(0.3, lambda: (store.save(SEED, made.append(login._new_seed()) or made[0]),
+                                          store.unlock(handle)))
+    timer.start()
+    try:
+        key = _install(ISSUER, store).nkey().public_key
+    finally:
+        timer.join()
+    assert key == _public(made[0])  # waited for the lock, then read what the other stored
+
+
+def test_a_lock_held_past_the_wait_does_not_stop_the_start(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(keystore, "SEED_LOCK_WAIT_SEC", 0.1)
+    store = keystore.HostFile(tmp_path / "login")
+    handle = store.try_lock(SEED)
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert _install(ISSUER, store).nkey().public_key.startswith("U")
+    finally:
+        store.unlock(handle)
+    assert "held by another process" in caplog.text

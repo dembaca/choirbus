@@ -164,8 +164,8 @@ NOTICE_SESSION = (
 NOTICE_HOST_KEY = (
     "Login of your agent {agent}: its host key was used from two networks in turn, so a copy may be "
     "in use. The key is not refused (that would lock you out): rotate the host key: type "
-    "`/choirbus:join rotate` in a session on that machine with the same store (the same corral "
-    "sandbox, or outside corral), or run `choirbus-login.sh rotate` there; then restart its agents "
+    "`/choirbus:join rotate` in a session of the same console on that machine with the same store "
+    "(the same corral sandbox, or outside corral), or run `choirbus-login.sh rotate` there; then restart its agents "
     "and end the Keycloak session (account page, Sessions): a copy of the token could otherwise "
     "keep refreshing."
 )
