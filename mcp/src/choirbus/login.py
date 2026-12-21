@@ -698,22 +698,8 @@ class Login:
         serves every session on the store; the lock's holder stores the token, and this process
         reads it once the lock is free."""
         handle: object | None = None
-        wait = LOCK_WAIT_SEC if wait is None else wait
-        deadline = time.monotonic() + wait
-        next_read = 0.0
         try:
-            while (handle := await self._io(self._store.try_lock, entry)) is None:
-                if follow and time.monotonic() >= next_read:
-                    next_read = time.monotonic() + APPROVAL_MARK_READ_SEC
-                    deadline = max(deadline, await self._io(self._follow_mark, follow))
-                if time.monotonic() >= deadline:
-                    # Never refresh or approve without the lock: two processes would ask twice,
-                    # and the later refresh would drop the other's token (#427).
-                    raise LoginError(
-                        f"the store's lock for {entry} is held by another process of this user "
-                        f"after {wait:g} s (an approval waiting for the device, or a "
-                        f"server that did not end); the login stops, the next reconnect tries again")
-                await asyncio.sleep(LOCK_POLL_SEC)
+            handle = await self._wait_or_follow(entry, LOCK_WAIT_SEC if wait is None else wait, follow)
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("login: the store's lock is not taken (%s)", type(exc).__name__)
         finally:
@@ -726,6 +712,26 @@ class Login:
                     await self._io(self._store.unlock, handle)
                 except OSError:
                     pass
+
+    async def _wait_or_follow(self, entry: str, wait: float, follow: str) -> object:
+        """`_file_lock`'s wait: the lock's handle once it is free; a LoginError after `wait`, or
+        after the deadline of another process's approval this one follows (`follow`, #1260).
+        `try_lock`'s KeyStoreError or OSError passes through."""
+        deadline = time.monotonic() + wait
+        next_read = 0.0
+        while (handle := await self._io(self._store.try_lock, entry)) is None:
+            if follow and time.monotonic() >= next_read:
+                next_read = time.monotonic() + APPROVAL_MARK_READ_SEC
+                deadline = max(deadline, await self._io(self._follow_mark, follow))
+            if time.monotonic() >= deadline:
+                # Never refresh or approve without the lock: two processes would ask twice,
+                # and the later refresh would drop the other's token (#427).
+                raise LoginError(
+                    f"the store's lock for {entry} is held by another process of this user "
+                    f"after {wait:g} s (an approval waiting for the device, or a "
+                    f"server that did not end); the login stops, the next reconnect tries again")
+            await asyncio.sleep(LOCK_POLL_SEC)
+        return handle
 
     @staticmethod
     async def _io(fn: Callable[..., _T], *args: Any) -> _T:
@@ -1243,18 +1249,25 @@ class Login:
             log.warning("login failed (%s)", type(exc).__name__)
 
     # --- the state, a new approval on demand, the outbound check (RT-6.34 steps 9-11) ---
-    def state(self) -> LoginState:
-        """The login now, for `bus_info.login` and the login command (RT-6.34 step 9).
-        In this order: a grant that waits, a cooldown that runs, a request under way,
-        the last request's token or error. Never a token."""
-        now = self._now()
+    def _waiting_state(self, now: float) -> LoginState | None:
+        """`state()`'s waiting: this process's grant (link and code when they pass the check),
+        else another session's approval it follows (#1260, `by` other, no link or code)."""
         if self._pending is not None and self._pending_until > now:
             line = self._checked_grant()
             link, code = (line[0], line[1]) if line else ("", "")
             return LoginState("waiting", by=self._pending_by or "link",
                               left=int(self._pending_until - now), link=link, code=code)
-        if self._other_until > now:  # #1260: another session's approval, no link or code here
+        if self._other_until > now:
             return LoginState("waiting", by="other", left=int(self._other_until - now))
+        return None
+
+    def state(self) -> LoginState:
+        """The login now, for `bus_info.login` and the login command (RT-6.34 step 9).
+        In this order: a grant that waits, a cooldown that runs, a request under way,
+        the last request's token or error. Never a token."""
+        now = self._now()
+        if (waiting := self._waiting_state(now)) is not None:
+            return waiting
         wait = self._cooldown_until - now
         if wait > 0:
             return LoginState("cooling", why=self._cooldown_why or "failed", again_in=int(wait) + 1,
