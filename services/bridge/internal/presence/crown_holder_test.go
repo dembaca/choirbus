@@ -43,25 +43,23 @@ func TestClaimsHolderIsTheFirstFreshClaimant(t *testing.T) {
 	}
 	snap := New()
 	fresh(snap, t0, "a", "b", "old")
-	holder := func(snap *Snapshot, member func(ch, name string) bool, want string) {
+	holder := func(channel string, snap *Snapshot, member func(ch, name string) bool, want string) {
 		t.Helper()
-		if got := c.Holder("home", snap, 90*time.Second, member); got != want {
+		if got := c.Holder(channel, snap, 90*time.Second, member); got != want {
 			t.Fatalf("holder %q, want %q", got, want)
 		}
 	}
-	holder(snap, nil, "a")
+	holder("home", snap, nil, "a")
 	// the first claimant not fresh: the next one
 	snap.Observed("a", "owner", "", Online, t0.Add(-time.Hour))
-	holder(snap, nil, "b")
+	holder("home", snap, nil, "b")
 	snap.Observed("a", "owner", "", Bye, t0)
-	holder(snap, nil, "b")
+	holder("home", snap, nil, "b")
 	// membership
 	fresh(snap, t0, "a")
 	member := func(ch, name string) bool { return name != "a" }
-	holder(snap, member, "b")
-	if got := c.Holder("none", snap, 90*time.Second, nil); got != "" {
-		t.Fatalf("holder %q", got)
-	}
+	holder("home", snap, member, "b")
+	holder("none", snap, nil, "")
 }
 
 func TestClaimsOrderByTimeThenSequenceAndNewestWins(t *testing.T) {
