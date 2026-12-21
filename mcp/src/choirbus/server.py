@@ -27,7 +27,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, arrival, askclass, askroute, asks, attach, attest, background, channel, compose, crownmove, debug, departed, files, gate,
+    __version__, a2a, arrival, askclass, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, files, gate,
     hookapi,
     follow, hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, rebind,
@@ -959,6 +959,14 @@ def _crown_moved_event(text: str, fields: dict[str, Any]) -> None:
 
 
 crownmove.sink = _crown_moved_event
+
+
+def _crown_ctx_event(text: str, fields: dict[str, Any]) -> None:
+    """The holder's context is high (#454, RT-6.6 step 16): its own event, a hint to hand over."""
+    _get_inbox().notify(ctxhandover.KIND, text, fields)
+
+
+ctxhandover.sink = _crown_ctx_event
 
 
 def _inbox_edits() -> list[unread.Pending]:

@@ -39,13 +39,14 @@ _logged = False
 _bands_written: tuple[int, int, int] | None = None
 _band_at = 0.0
 _ctx_armed = True  # the context line may come (below CTX_LINE_AT since the last)
+_handover_armed = True  # the holder's handover reminder may come (ctxhandover.py)
 
 
 def reset() -> None:
     """Forget everything (tests)."""
-    global _last, _limits_logged, _logged, _bands_written, _band_at, _ctx_armed
+    global _last, _limits_logged, _logged, _bands_written, _band_at, _ctx_armed, _handover_armed
     _last, _limits_logged, _logged = None, False, False
-    _bands_written, _band_at, _ctx_armed = None, 0.0, True
+    _bands_written, _band_at, _ctx_armed, _handover_armed = None, 0.0, True, True
 
 
 def _percent(value: Any) -> float | None:
@@ -192,6 +193,33 @@ def ctx_line_failed() -> None:
     """The line could not be posted: the next report tries again."""
     global _ctx_armed
     _ctx_armed = True
+
+
+def handover_due(at: int, rearm_below: int) -> bool:
+    """Whether the last report's `ctx` reached `at` and no handover reminder came for this
+    context window yet (ctxhandover.py); a report below `rearm_below` arms the next. Cheap."""
+    global _handover_armed
+    ctx = (_last or {}).get("ctx")
+    if ctx is None:
+        return False
+    if ctx < rearm_below:
+        _handover_armed = True
+    return ctx >= at and _handover_armed
+
+
+def take_handover(at: int, rearm_below: int) -> float | None:
+    """handover_due, and the reminder is taken: the percentage once per context window."""
+    global _handover_armed
+    if not handover_due(at, rearm_below):
+        return None
+    _handover_armed = False
+    return float((_last or {})["ctx"])
+
+
+def handover_failed() -> None:
+    """The reminder could not be made: the next report tries again."""
+    global _handover_armed
+    _handover_armed = True
 
 
 def shown() -> None:

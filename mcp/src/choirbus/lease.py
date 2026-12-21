@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import a2a, channel, crownlog, crownmove, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
+from . import a2a, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
 from . import config
 from .model import ChannelUser, Mark, Refused, RosterEntry, StatusMark
 
@@ -2746,6 +2746,29 @@ async def ctx_line(client: ChatPort) -> None:
     except Exception as exc:  # noqa: BLE001
         usage.ctx_line_failed()
         log.info("ctx line not posted: %s", exc)
+
+
+async def ctx_handover(client: ChatPort) -> None:
+    """The crown holder's context reached ctxhandover.AT (#454, RT-6.6 step 16): one event of
+    its own per context window naming a candidate. Not a holder, or the crown came to it
+    within ctxhandover.PAUSE_SEC: nothing, and the reminder stays due. Never raises."""
+    try:
+        if not _beats(client):
+            return
+        uid = await _user_id(client)
+        if not crown_held(uid) or crownmove.held_age() < ctxhandover.PAUSE_SEC:
+            return
+        rows = await roster(client)
+        if not rows:
+            return  # the roster could not be read: the reminder stays due
+        ctx = usage.take_handover(ctxhandover.AT, ctxhandover.REARM_BELOW)
+        if ctx is not None:
+            ctxhandover.tell(ctx, rows)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        usage.handover_failed()
+        log.info("crown context reminder not made: %s", exc)
 
 
 def _count_crown(uid: str, held: bool, counted: bool | None) -> bool:

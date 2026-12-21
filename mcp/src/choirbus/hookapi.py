@@ -111,7 +111,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, denials, files, gate, hellocard, identity, joined, lease, life, model, owners, ownpost,
+    a2a, asks, attach, channel, ctxhandover, denials, files, gate, hellocard, identity, joined, lease, life, model, owners, ownpost,
     rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
@@ -1204,6 +1204,8 @@ async def usage_route(client: ChatPort, query: Mapping[str, str],
         await lease.usage_crossed(client)
     if usage.ctx_line_due():
         await lease.ctx_line(client)
+    if usage.handover_due(ctxhandover.AT, ctxhandover.REARM_BELOW):
+        await lease.ctx_handover(client)
     return 200, {"ok": True}
 
 
