@@ -2526,6 +2526,14 @@ def _hello_lock() -> asyncio.Lock:
     return _hello_lock_obj
 
 
+def _off_the_bus(client: ChatPort) -> bool:
+    """The session left the bus (RT-6.59), or its NATS bus is not up right now."""
+    if lease.has_left():
+        return True
+    port = compose.nats_port_of(client)
+    return port is not None and not port.started
+
+
 async def _hello_in_home(client: ChatPort) -> bool:
     """The session's own post record holds a HELLO in this home (its announce, or a resumed
     session's earlier server)."""
@@ -2539,8 +2547,7 @@ async def _auto_hello(client: ChatPort, delay: float = arrival.AUTO_HELLO_SEC) -
     reported, the owner as announce states it. What became of it; never raises."""
     await asyncio.sleep(delay)
     try:
-        port = compose.nats_port_of(client)
-        if lease.has_left() or (port is not None and not port.started):
+        if _off_the_bus(client):
             return "off the bus"
         if _announce_called:
             return "announced"
