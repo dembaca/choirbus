@@ -78,12 +78,18 @@ def taken(new: str) -> str:
     process other than this one, or another live process holds the lock beside its nonce file.
     Taking that lock keeps it for this process, as the start does (session_file._hold_nonce)."""
     data = session_file.parse(session_file.keyed_path("endpoint", new))
-    pid = config.value(data, "CB_BUS_PID")
-    if pid and pid != str(os.getpid()) and session_file._pid_alive(pid):
+    if _another_live(config.value(data, "CB_BUS_PID")):
         return "another live server serves that session"
     if not session_file._hold_nonce(session_file.keyed_path("nonce", new)):
         return "another live server holds that session's name"
     return ""
+
+
+def _another_live(pid: str) -> bool:
+    """A live process other than this one."""
+    if not pid or pid == str(os.getpid()):
+        return False
+    return session_file._pid_alive(pid)
 
 
 def move(new: str, *, rekey: Callable[[], None] | None = None,
@@ -113,7 +119,9 @@ def note_bound() -> None:
 
 
 def _move_file(old: Path, new: Path) -> None:
-    if old == new or not old.exists() or old.is_symlink():
+    if old == new or old.is_symlink():
+        return
+    if not old.exists():
         return
     try:
         os.replace(old, new)

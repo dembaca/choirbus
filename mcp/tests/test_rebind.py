@@ -205,12 +205,15 @@ def test_the_plugin_hooks_call_the_tool():
     """RT-6.60 steps 2 and 3: SessionEnd arms, SessionStart (clear|resume) and every prompt call
     the hidden tool on the plugin's server with the hook's session id."""
     hooks = json.loads((Path(__file__).resolve().parents[2] / "hooks" / "hooks.json").read_text())["hooks"]
-    calls = [h for event in ("SessionStart", "UserPromptSubmit") for group in hooks[event]
-             for h in group["hooks"] if h["type"] == "mcp_tool"]
+    calls = _mcp_tool_hooks(hooks, "SessionStart") + _mcp_tool_hooks(hooks, "UserPromptSubmit")
     assert {(h["server"], h["tool"]) for h in calls} == {("plugin:choirbus:choirbus", "rebind_session")}
     sources = {h["input"]["source"] for h in calls}
     assert sources == {"${source}", rebind.PROMPT}
     assert all(h["input"]["session_id"] == "${session_id}" for h in calls)
-    start = next(g for g in hooks["SessionStart"] if any(h["type"] == "mcp_tool" for h in g["hooks"]))
-    assert start["matcher"] == "clear|resume"
+    starts = [g.get("matcher") for g in hooks["SessionStart"] if _mcp_tool_hooks({"x": [g]}, "x")]
+    assert starts == ["clear|resume"]
     assert "session-end-arm.sh" in hooks["SessionEnd"][0]["hooks"][0]["command"]
+
+
+def _mcp_tool_hooks(hooks: dict[str, Any], event: str) -> list[dict[str, Any]]:
+    return [h for group in hooks.get(event, []) for h in group["hooks"] if h["type"] == "mcp_tool"]
