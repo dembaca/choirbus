@@ -160,7 +160,7 @@ def build(
 
     tasks: dict[str, dict[str, Any]] = {}
     last_assignments = 0
-    alias, copies = _copied_roots(order)
+    copies = _copies(order, who)
     for p in order:
         kind = p.kind
         if p.root_id or p.id in copies:
@@ -178,7 +178,7 @@ def build(
                 "followed": followed.get(p.id),
                 "_candidates": [a for a in dict.fromkeys(map(agent_of, mentions(msg))) if a != who(p)],
             }
-    _follow(tasks, order, alias, who, coordinators)
+    _follow(tasks, order, _aliases(order, tasks, who), who, coordinators)
 
     out = []
     for t in tasks.values():
@@ -197,7 +197,7 @@ def build(
 def _follow(tasks: dict[str, dict[str, Any]], order: Sequence[Post], alias: Mapping[str, str],
             who: Callable[[Post], str], coordinators: Collection[str]) -> None:
     """Move each task by the replies in its thread, a reply over NATS to a copied root's NATS
-    post included (`_copied_roots`). A closed task stays closed: a word after the DONE (the
+    post included (`_aliases`). A closed task stays closed: a word after the DONE (the
     assignee's ACK that nothing is open) reopens nothing, only a CANCEL still drops it (#1104)."""
     for p in order:
         t = tasks.get(alias.get(p.root_id, p.root_id))
@@ -210,22 +210,36 @@ def _nats_id(p: Post) -> str:
     return str(p.props.get(a2a.user_prefix() + ids.MIRROR_PROP, "")) if mirrored(p) else ""
 
 
-def _copied_roots(order: Sequence[Post]) -> tuple[dict[str, str], set[str]]:
-    """A root that is the bridge's copy of a NATS post this read lacks (the session never had
-    it in memory: a task older than the session, read back from Mattermost) stands for that
-    NATS post: its NATS id -> the copy's id, so a reply over NATS, which names the NATS root, moves
-    the task the copy lists (#1104, RT-6.14 step 3). Where the read holds the NATS post too, the
-    original is the task and the copy none: the second set, the copies to skip."""
+def _agents_copy(p: Post, who: Callable[[Post], str]) -> str:
+    """The NATS post a root mirrors when it is the bridge's copy of a bus agent's post: the props
+    name one and its author is an agent's name (the bridge's bot of it, `is_agent_name`); else "".
+    A person's post that only claims to be a copy is no copy here (#1104 review)."""
+    nats = "" if p.root_id else _nats_id(p)
+    return nats if nats and is_agent_name(who(p).lower()) else ""
+
+
+def _copies(order: Sequence[Post], who: Callable[[Post], str]) -> set[str]:
+    """The roots that are an agent's copy of a NATS post the read holds too: the original is
+    the task, the copy none (#1104, RT-6.14 step 3)."""
     have = {p.id for p in order}
+    return {p.id for p in order if _agents_copy(p, who) in have}
+
+
+def _aliases(order: Sequence[Post], tasks: dict[str, dict[str, Any]],
+             who: Callable[[Post], str]) -> dict[str, str]:
+    """A task whose root is an agent's copy of a NATS post the read lacks (a task older than the
+    session, read back from Mattermost) stands for that NATS post: its NATS id -> the copy's id,
+    so a reply over NATS, which names the NATS root, moves it (#1104, RT-6.14 step 3). Only roots
+    that are tasks, and the oldest copy of one NATS post: a later root naming the same post takes
+    nothing. Its author is the bridge's bot: the task's `by` is the agent's NATS name
+    (`agent_of`), so the root's author's own DONE over NATS closes it."""
     alias: dict[str, str] = {}
-    copies: set[str] = set()
     for p in order:
-        nats = "" if p.root_id else _nats_id(p)
-        if nats in have:
-            copies.add(p.id)
-        elif nats:
+        nats = _agents_copy(p, who) if p.id in tasks else ""
+        if nats and nats not in alias:
             alias[nats] = p.id
-    return alias, copies
+            tasks[p.id]["by"] = agent_of(tasks[p.id]["by"])
+    return alias
 
 
 # Bus status → A2A TaskState (a2a.WORDS, read the other way round).
