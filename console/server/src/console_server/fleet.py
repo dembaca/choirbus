@@ -112,6 +112,11 @@ def _limits_text(stated: dict[str, Any]) -> str | None:
     return " · ".join(parts) or None
 
 
+def _count_for(counts: dict[str, int] | None, agent: str) -> int | None:
+    """An agent's count, 0 when it has none; None while the counts are unknown (no anchor)."""
+    return None if counts is None else counts.get(agent, 0)
+
+
 @dataclass
 class Fleet:
     """The whole tenant as one read-only view over presence deliveries."""
@@ -496,10 +501,7 @@ class Fleet:
             if holder:
                 crowns[holder] = channel
         for agent in self.agents():
-            row = self._card_row(agent, mine=mine, crowns=crowns)
-            if for_operator is not None:
-                row["asksForOperator"] = for_operator.get(agent, 0)
-            out.append(row)
+            out.append(self._card_row(agent, mine=mine, crowns=crowns, for_operator=for_operator))
         return out
 
     def _asks_for_operator(self, anchor: str | None) -> dict[str, int] | None:
@@ -513,8 +515,8 @@ class Fleet:
                 counts[row["by"]] = counts.get(row["by"], 0) + 1
         return counts
 
-    def _card_row(self, agent: str, *, mine: set[str],
-                  crowns: dict[str, str]) -> dict[str, Any]:
+    def _card_row(self, agent: str, *, mine: set[str], crowns: dict[str, str],
+                  for_operator: dict[str, int] | None = None) -> dict[str, Any]:
         """One agent's wire card (#473 split it out of `cards`, which the complexity
         ratchet keeps at 15): the card's data the presence states, unknown as null."""
         att = self._attests.get(agent)
@@ -562,7 +564,8 @@ class Fleet:
             "version": stated_release.get("version", ""),
             # unknown is null here, not 0: an older MCP server states no asks
             "openAsks": stated.asks,
-            "asksForOperator": None,
+            # the open asks the Asks page marks for_me (#201); null without the anchor
+            "asksForOperator": _count_for(for_operator, agent),
             # when the agent's bus started, as its presence states it (`since`, #367,
             # RT-6.37 step 6), bounded by that presence's time as `lastPostAt` is; null
             # from an older MCP server, never the presence's own time (the newest one)
