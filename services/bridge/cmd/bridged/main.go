@@ -26,6 +26,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
+	"github.com/dembaca/choirbus/services/bridge/internal/askhint"
 	"github.com/dembaca/choirbus/services/bridge/internal/commands"
 	"github.com/dembaca/choirbus/services/bridge/internal/config"
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
@@ -163,6 +164,24 @@ func run(log *slog.Logger) error {
 		defer wg.Done()
 		if err := mr.Run(ctx, nc); err != nil && ctx.Err() == nil {
 			log.Error("bridge: the memberships stopped", "error", err)
+		}
+	}()
+	// An unsigned 👍/👎 a host that pins keys dropped (#1265, RT-6.11 step 9): the host says so on
+	// presence.askhint.<home>.<agent>; the bridge answers once in the ask's thread with the link to
+	// the console's Asks page. A note for people, it approves nothing.
+	hp := &askhint.Poster{Log: log, Console: cfg.ConsoleURL, Store: kv, Answers: kv, Sink: client, ChannelID: set.ChannelID}
+	hint := &askhint.Reader{Log: log, Prefix: "presence", Deliver: cfg.Deliver + ".askhint", Stream: "PRESENCE",
+		Handle: func(ctx context.Context, home, agent string, data []byte, at time.Time) error {
+			if !set.Has(home) { // a home this bridge does not carry has no thread of its here
+				return nil
+			}
+			return hp.Handle(ctx, home, agent, data, at)
+		}}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := hint.Run(ctx, nc); err != nil && ctx.Err() == nil {
+			log.Error("bridge: the ask hints stopped", "error", err)
 		}
 	}()
 	wg.Add(1)
