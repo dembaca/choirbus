@@ -33,8 +33,14 @@ func loadKeyVector(t *testing.T) keyVector {
 	var f struct {
 		Keys keyVector `json:"keys"`
 	}
-	if err := json.Unmarshal(raw, &f); err != nil || f.Keys.FirstKey == "" || f.Keys.KeyAdded == "" {
-		t.Fatalf("the vector's keys: %v %+v", err, f.Keys)
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Keys.FirstKey == "" {
+		t.Fatal("the vector has no first_key")
+	}
+	if f.Keys.KeyAdded == "" {
+		t.Fatal("the vector has no key_added")
 	}
 	return f.Keys
 }
@@ -47,15 +53,39 @@ func TestTheKeysTheConsoleMakesAreTakenIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the first key: %v", err)
 	}
-	if len(list.Keys) != 1 || list.RPID != v.RPID || list.Origin != v.Origin || list.Keys[0].Alg != "ES256" {
-		t.Fatalf("after the first key: %+v", list)
-	}
+	checkFirst(t, list, v)
 	list, err = Register(rely, list, v.Anchor, v.KeyAdded, at)
 	if err != nil {
 		t.Fatalf("the added key: %v", err)
 	}
-	if err := list.Check(); err != nil || len(list.Keys) != 2 || list.Keys[1].KeyAdded != v.KeyAdded {
-		t.Fatalf("the list: %v %+v", err, list)
+	checkAdded(t, list, v)
+}
+
+// checkFirst holds the list after the first key to the vector's relying party and one ES256 key.
+func checkFirst(t *testing.T, list directory.PersonKeys, v keyVector) {
+	t.Helper()
+	if len(list.Keys) != 1 {
+		t.Fatalf("after the first key: %d keys", len(list.Keys))
+	}
+	if list.RPID != v.RPID || list.Origin != v.Origin {
+		t.Fatalf("the relying party: %s at %s", list.RPID, list.Origin)
+	}
+	if list.Keys[0].Alg != "ES256" {
+		t.Fatalf("the algorithm: %s", list.Keys[0].Alg)
+	}
+}
+
+// checkAdded holds the list after the added key to two keys, the second with its key-added.
+func checkAdded(t *testing.T, list directory.PersonKeys, v keyVector) {
+	t.Helper()
+	if err := list.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Keys) != 2 {
+		t.Fatalf("after the added key: %d keys", len(list.Keys))
+	}
+	if list.Keys[1].KeyAdded != v.KeyAdded {
+		t.Fatal("the added key does not carry its key-added")
 	}
 }
 
