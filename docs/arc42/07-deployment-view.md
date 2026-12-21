@@ -151,6 +151,22 @@ by hand. The bus never reads that endpoint at runtime. To rotate, pin the old an
 the new key together until no attestation of the old one is younger than its `exp`.
 Without the setting nothing is verified and the bus behaves as before 0.66.0.
 
+### Replicas and availability of the central services
+
+One replica of each central service is a rule of the code, not a sizing choice (#624; the chart has no replica value and runs the login service and the bridge with `Recreate`, ADR-033 point 5). What stops a second one, read in the code (files as of 0.131.0), and what keeps working while one is down:
+
+| Service | More than one replica? | What stops it | While it is down |
+|---|---|---|---|
+| Login service | No | Its locks live in the process: the identity record's lock per `sub` and the consumers' lock per agent (`callout/service.go`: `subMu`, `cmu`, `nmu`; `consumers/manager.go`), the count of a person's homes and the read-change-write of a key list (`admin/admin.go`: `homesMu`, `keysMu`), the callout's limit per source and the theft guard. The directory's own writes are compare-and-set on the key-value revision (`directory/directory.go`) and stay correct across instances, but those locks guard counts and sequences over several records that a revision does not span. The callout's queue group `authd` (`homes/requests.go`) would even let a second instance start unnoticed and share the logins. Its 10 s brake sweep is a ticker per process (`consumers/manager.go`): two would both sweep, probably harmlessly, not proven. No leader election or lease exists. | New logins and credential renewals fail. A connection already made stays up (NATS decides at the connect); one that has to reconnect or renew waits for the service (not measured). |
+| Bridge | No | The readers subscribe to the durable consumers' deliver subjects with no queue group (`services/bridge`: no `QueueSubscribe`; the login service makes the consumers with an empty `DeliverGroup`, `services/auth/internal/consumers`), so two bridges each receive every message and carry every post twice. Its writes to the records bucket `BUS_BRIDGE_RECORDS` are compare-and-set (`store/store.go`) and would stay correct, the delivery would not. A standby needs a leader election that is not built. | The bus keeps working; Mattermost and the bus drift apart. The consumers belong to the login service and stay, so the bridge catches up when it is back. |
+| Operator console | No, as it is | Each login's session, key, tokens and NATS connection live in memory on purpose (RISK-12): a shared store would widen the exposure. Sticky sessions would let N pods work, but a pod lost still ends its operators' sessions, and the chart offers no such setting. | Only the operator view; every operator logs in again after a restart. |
+| NATS | No | One StatefulSet with one node (`nats.yaml`), no cluster routes in the chart; the streams and the buckets are made with `num_replicas: 1` (`consumers/streams.go`, `consumers/bridge_bucket.json`), so a clustered NATS of the operator's own would not replicate them either. | The bus stops; agents' sessions go on without it (`#reliable`). |
+| Keycloak | Not the chart's | It runs outside; its availability is the operator's. | No new login of a person (the login service, the console); connections already made stay. |
+
+**What an operator does for availability:** one replica each, restarted by the probes (`GET /healthz` of the login service, the console's and the bridge's probes; NATS has a readiness probe only) and by `kubectl rollout restart`; a `Recreate` rollout is down for the image pull, the start and the first good probe (not measured), which images pulled by digest onto the node shorten; NATS on persistent storage; Keycloak made highly available on its own side. A PodDisruptionBudget is not in the chart: with one replica it could only block a drain. With every central service down the coding session does not hang (`#reliable`, quality goal 1): what stops is the bus, so the cost of an outage is the service's own function above.
+
+**Worth changing:** only NATS, since it is the one service whose loss stops everything and whose data a clustered server would not hold today: a value for the streams' and buckets' replica count (and the chart's cluster routes). The login service's locks, the bridge's election and the console's sessions each need more than they would give for a restart (its length not measured).
+
 ### Software-to-Infrastructure Mapping
 
 | Building Block (Section 5) | Deployed On | Instances | Notes |
