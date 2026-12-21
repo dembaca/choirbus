@@ -86,6 +86,17 @@ class StatusFile:
         self._fields.update(conn="off", why="stopped", crown=False, agents=0)
         return self._write(self._clock())
 
+    def moved(self, old: Path) -> bool:
+        """The session id changed (RT-6.60): the fields at once under the new name, then the old
+        file goes, so the status line finds this server under the new id only."""
+        written = self._write(self._clock())
+        if old != self._where():
+            try:
+                old.unlink(missing_ok=True)
+            except OSError as exc:
+                log.debug("old status file not removed: %s", type(exc).__name__)
+        return written
+
     def _write(self, now: float) -> bool:
         body = {"v": SCHEMA, "written_at": int(now), **self._fields}
         try:
