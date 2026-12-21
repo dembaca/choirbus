@@ -3266,7 +3266,7 @@ async def test_a_renewal_keeps_the_place_of_its_claim_and_moves_only_the_time_it
     assert bus.claim_info("home") == before and bus.candidates("home")[0] == "agent-h"
     assert bus.claim_seen("home")["agent-h"] == later and bus.claim_seen("home")["agent-a"] == before["agent-a"][1]
     await _crown_msg(bus, "crown", "agent-x", 92, later, encode_claim(since=before["agent-x"][1]))
-    assert bus.claim_flags("home")["agent-x"] == (True, "")  # its pending take is still its claim's
+    assert bus.claim_flags("home")["agent-x"] == (False, "")  # a renewal carries no flags: a take does not survive it
     await _crown_msg(bus, "crown", "agent-h", 93, later + 1, encode_claim())  # a plain claim: behind
     assert bus.candidates("home")[-1] == "agent-h"
 
@@ -3285,10 +3285,33 @@ async def test_a_renewed_claim_outlives_the_streams_max_age_and_a_replay_reads_i
     await _crown_msg(bus, "crown", "agent-b", 21, now, encode_claim(since=now - 80_000))  # its first claim aged out
     await _crown_msg(bus, "crown", "agent-c", 22, now, encode_claim(since=now + 5))  # from the future: plain
     await _crown_msg(bus, "crown", "agent-d", 23, now, encode_claim(since=now - natsbus.RENEW_SINCE_MAX_SEC - 1))
+    await _presence(bus, "agent-e", 30, now)
+    await _crown_msg(bus, "member", "agent-e", 31, now, encode_claim())
+    await _crown_msg(bus, "crown", "agent-e", 32, now, encode_claim(since=now - 100))  # forged: not 23 h old
     assert bus.claim_info("home")["agent-b"] == (21, now - 80_000)
     assert bus.claim_info("home")["agent-c"] == (22, now) and bus.claim_info("home")["agent-d"] == (23, now)
-    assert bus.candidates("home") == ["agent-b", "agent-a", "agent-c", "agent-d"]
+    assert bus.claim_info("home")["agent-e"] == (32, now)  # a plain claim: behind, no first place
+    assert bus.candidates("home") == ["agent-b", "agent-a", "agent-c", "agent-d", "agent-e"]
     assert bus.claim_seen("home")["agent-b"] == now
+
+
+async def test_a_claim_past_a_week_rotates_the_same_on_a_host_in_view_and_one_that_reads_only_the_renewal() -> None:
+    """RT-6.38 step 1: one rotation a week, by one rule on both paths: a claim whose place is more
+    than RENEW_SINCE_MAX_SEC older than its renewal renews as a plain claim, whether the host has
+    the claim in view or reads only the renewal (the reviewer's day-8 case: both name one holder)."""
+    day8 = T0 + 8 * 86400
+    orders = []
+    for in_view in (True, False):
+        bus, _ = _unit_bus()
+        for who, seq in (("agent-a", 1), ("agent-b", 3)):
+            await _presence(bus, who, seq, day8)
+            await _crown_msg(bus, "member", who, seq + 1, day8, encode_claim())
+        await _crown_msg(bus, "crown", "agent-b", 20, day8 - 100_000, encode_claim())  # claimed on day 7
+        if in_view:
+            await _crown_msg(bus, "crown", "agent-a", 21, T0, encode_claim())  # day 0, the holder's claim
+        await _crown_msg(bus, "crown", "agent-a", 30, day8, encode_claim(since=T0))
+        orders.append(bus.candidates("home"))
+    assert orders[0] == orders[1] == ["agent-b", "agent-a"]
 
 
 async def test_a_handed_to_agent_that_renews_keeps_its_place_in_front() -> None:

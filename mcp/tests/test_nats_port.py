@@ -68,6 +68,7 @@ class FakeNats:
         self.connected = True
         self.sent: list[tuple[Any, ...]] = []
         self.seq = 100
+        self.release = "v0.131.0 plugin"  # the version every agent without a card of its own states
         self.renewed: dict[tuple[str, str], float] = {}  # (channel, agent) -> server time of its renewal
         self.renewals: list[float] = []  # the `since` of each renewal this agent sent
         self.owners: dict[str, str] = {}  # what presence subjects named (natsbus.owner_of_token)
@@ -134,10 +135,16 @@ class FakeNats:
         return sorted(a for a, x in self.accounts.items() if x == anchor and x not in ("", "-"))
 
     def card_of(self, agent: str) -> natsbus.PresenceCard:
-        return self.cards.get(agent, natsbus.PresenceCard())
+        return self.cards.get(agent, natsbus.PresenceCard(release=self.release))
 
     def member_names(self, channel: str) -> list[str]:
         return sorted(a for c, a in self.members if c == channel)
+
+    def candidates(self, channel: str, now: float | None = None) -> list[str]:
+        """The claimants in claim order whose presence is fresh and who are members (natsbus's rule)."""
+        got = sorted((t, s, a) for a, (s, t) in self.claims.get(channel, {}).items()
+                     if self.presence.get(a, "offline") != "offline" and (channel, a) in self.members)
+        return [a for _t, _s, a in got]
 
     def goal_record(self, home: str) -> dict[str, Any] | None:
         return self.goals.get(home)

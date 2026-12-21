@@ -95,7 +95,8 @@ OPEN_SYNC_SEC = 10
 # At most one reconnect per flush timeout within this interval: a server that answers
 # every agent slowly must not make every agent reconnect at once.
 FLUSH_RECONNECT_SEC = 30.0
-RENEW_SINCE_MAX_SEC = 7 * 86400.0  # how far back a renewal may name its claim's place (RT-6.38 step 1)
+RENEW_SINCE_MAX_SEC = 7 * 86400.0  # how long a claim may keep its place by renewals: one rotation a week (RT-6.38 step 1)
+RENEW_MIN_AGE_SEC = 22 * 3600.0  # an honest renewal is older than this (23 h less a slack): a younger one is plain
 MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presence are gone
 MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the stream keeps 24 h)
 MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
@@ -4053,22 +4054,30 @@ class NatsBus:
                 self._spend_handover(channel, agent, take, ack.time)
 
     def _on_renewal(self, channel: str, agent: str, since: float, ack: Any) -> bool:
-        """A renewal claim (RT-6.38 step 1) keeps the place of the claim it renews: with a claim
-        in view only the time it was seen moves; without one (the first one aged out of the
-        stream, or this host read only the renewal) the place it names stands, no older than
-        RENEW_SINCE_MAX_SEC. False: a plain claim."""
+        """A renewal claim (RT-6.38 step 1) keeps the place of the claim it renews, by one rule on
+        both paths: the claim's place (the one in view, else the `since` it names) is no more than
+        RENEW_SINCE_MAX_SEC older than the renewal (past that it is a plain claim: one rotation a
+        week, the same on every host), and, where the claim is not in view, no younger than
+        RENEW_MIN_AGE_SEC less a slack (an honest renewal is 23 h old; a new agent's forged one
+        is not, ADR-001: the crown routes, it authorises nothing) and not ahead of the renewal.
+        A renewal carries no flags: a pending take does not survive it. False: a plain claim."""
         if since <= 0.0:
             return False
         claims = self._claims.setdefault(channel, {})
-        if agent in claims:
-            self._claim_seen[(channel, agent)] = max(self._claim_seen.get((channel, agent), 0.0), ack.time)
-            return True
-        if since > ack.time or ack.time - since > RENEW_SINCE_MAX_SEC:
+        key = (channel, agent)
+        in_view = agent in claims
+        place = self._claim_at.get(key, 0.0) if in_view else since
+        if ack.time - place > RENEW_SINCE_MAX_SEC or place > ack.time:
             return False
-        claims[agent] = ack.stream_seq
-        self._claim_at[(channel, agent)] = since
-        self._claim_seen[(channel, agent)] = ack.time
-        self._claim_flags[(channel, agent)] = (False, "")
+        if in_view:
+            self._claim_seen[key] = max(self._claim_seen.get(key, 0.0), ack.time)
+        elif ack.time - since < RENEW_MIN_AGE_SEC:
+            return False
+        else:
+            claims[agent] = ack.stream_seq
+            self._claim_at[key] = since
+            self._claim_seen[key] = ack.time
+        self._claim_flags[key] = (False, "")
         return True
 
     async def _on_deliver(self, where: str, subject: str, reply: str | None, data: bytes) -> None:
