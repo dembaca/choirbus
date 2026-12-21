@@ -43,6 +43,10 @@ HARNESSES = ("claude-code", "opencode", "pi", "codex", "cursor", "vibe", "other"
 _OWNER = re.compile(r"[a-z0-9][a-z0-9._@-]{0,63}")
 _HOME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
+# The announcements still ending after their approval was settled: held until done, the login
+# never waits for them.
+_ending: set[asyncio.Task[None]] = set()
+
 # A console that answered 404: no route there, nothing more asked in this process.
 _no_route: set[str] = set()
 
@@ -113,7 +117,11 @@ class Announcer:
         renew = await self._open()
         while renew:
             await self._sleep(renew)
-            status, _, _ = await self._post(self._url, {"v": 1, "id": self._id})
+            try:
+                status, _, _ = await self._post(self._url, {"v": 1, "id": self._id})
+            except Exception as exc:  # noqa: BLE001 - one failed renewal ends nothing; the next may pass
+                log.info("join pending: the renewal failed (%s)", type(exc).__name__)
+                continue
             if status == 410:  # gone (expired, or ended by the console): made again, once
                 renew = await self._open(again=True)
             elif status != 200:
@@ -187,10 +195,12 @@ class Announced:
         return shown
 
     async def _stop(self) -> None:
+        """Cancel the announcement: its end is sent in the background, the login goes on at once."""
         task, self._task = self._task, None
         if task is not None and not task.done():
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            _ending.add(task)
+            task.add_done_callback(_ending.discard)
 
     async def settled(self, outcome: str) -> None:
         await self._stop()

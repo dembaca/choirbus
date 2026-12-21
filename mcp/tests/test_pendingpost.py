@@ -125,6 +125,7 @@ async def test_the_notifier_announces_while_the_approval_waits(monkeypatch: pyte
     assert await notifier.waiting(object()) is True
     await asyncio.sleep(0.01)
     await notifier.settled("approved")
+    await asyncio.gather(*pendingpost._ending, return_exceptions=True)  # the end runs in the background
     assert inner.seen == ["waiting", "approved"]
     assert [c[1] for c in console.calls] == [CREATE, {"v": 1, "id": ID, "end": True}]
 
@@ -189,3 +190,35 @@ def test_the_body_from_the_join_url(monkeypatch: pytest.MonkeyPatch) -> None:
     State.url = JoinURL(url="https://console.example/join", console="https://console.example")
     assert pendingpost.create_body({})is None  # no home
     assert pendingpost.create_body({"CB_AGENT_HOMES": "lab"})[1]["owner"] == "bob"  # type: ignore[index]
+
+
+async def test_a_failed_renewal_keeps_the_announcement() -> None:
+    calls: list[dict[str, Any]] = []
+    answers = [(200, {"id": ID, "renew_sec": 60}, 0.0), OSError("down"), (200, {}, 0.0)]
+
+    async def flaky(url: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any], float]:
+        calls.append(payload)
+        got = answers.pop(0) if answers else (200, {}, 0.0)
+        if isinstance(got, Exception):
+            raise got
+        return got
+    with pytest.raises(asyncio.CancelledError):
+        await Announcer(CONSOLE, dict(CREATE or {}), flaky, Sleeps(stop_after=2)).run()
+    assert calls[1:] == [{"v": 1, "id": ID}, {"v": 1, "id": ID}, {"v": 1, "id": ID, "end": True}]
+
+
+async def test_settled_never_waits_for_a_slow_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pendingpost, "create_body", lambda env: (CONSOLE, dict(CREATE or {})))
+    ended = asyncio.Event()
+
+    async def slow(url: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any], float]:
+        if payload.get("end"):
+            await asyncio.sleep(0.2)
+            ended.set()
+        return (200, {"id": ID, "renew_sec": 120}, 0.0)
+    notifier = Announced(Inner(), {}, slow)
+    await notifier.waiting(object())
+    await asyncio.sleep(0.01)
+    await asyncio.wait_for(notifier.settled("approved"), 0.1)
+    assert not ended.is_set()
+    await asyncio.wait_for(ended.wait(), 1)
