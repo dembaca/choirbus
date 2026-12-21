@@ -581,9 +581,7 @@ def info() -> dict[str, Any]:
         out |= {"cached_at": s.cached_at, "unanswered": s.unanswered}
     if s.reason:
         out["reason"] = s.reason
-    if hint := nats_hint():
-        out["hint"] = hint
-    return out | join
+    return out | join | ({"hint": hint} if (hint := nats_hint()) else {})
 
 
 def console_address(environ: Mapping[str, str] | None = None) -> str:
