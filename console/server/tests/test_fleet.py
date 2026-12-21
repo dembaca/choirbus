@@ -560,9 +560,10 @@ def test_the_last_post_shows_only_on_own_or_trusted_cards() -> None:
     assert shown == {own: 1_600_000_000_000, trusting: 1_600_000_000_000, other: None, bare: None}
     for anchor in (None, "", "-", "dion-not"):
         assert {c["lastPostAt"] for c in f.cards(anchor)} == {None}, anchor
-    # nothing else on the card depends on the anchor
-    strip = [{k: v for k, v in c.items() if k != "lastPostAt"} for c in f.cards("dion")]
-    assert strip == [{k: v for k, v in c.items() if k != "lastPostAt"} for c in f.cards()]
+    # nothing else on the card depends on the anchor, but the count of the operator's asks (#201)
+    anchored = ("lastPostAt", "asksForOperator")
+    strip = [{k: v for k, v in c.items() if k not in anchored} for c in f.cards("dion")]
+    assert strip == [{k: v for k, v in c.items() if k not in anchored} for c in f.cards()]
 
 
 # --- the card's home (#147, 716d72's review) -------------

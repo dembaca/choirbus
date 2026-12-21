@@ -131,7 +131,8 @@ def test_the_last_post_follows_the_anchor_that_arrives_after_the_snapshot(fleet_
     """#201 (the owner's decision of 2026-11-27): the stream's first snapshot comes before
     the login's own record gave the operator's anchor, so the own agent's card has no last
     post; once the anchor is there, the next wave sends that card again as a `card` event
-    with the last post, and nothing else changes on it."""
+    with the last post and the count of the operator's asks (null before, #201), and nothing
+    else changes on it."""
     from types import SimpleNamespace
     console = Console(config.Settings(public_url="http://127.0.0.1:8747",
                                      login_off=True, nats_url="nats://127.0.0.1:4"))
@@ -146,8 +147,10 @@ def test_the_last_post_follows_the_anchor_that_arrives_after_the_snapshot(fleet_
     wave = stream.snapshot()
     assert wave == [{"type": "card", "card": FIXTURE["card"]}]
     assert wave[0]["card"]["lastPostAt"] == FIXTURE["card"]["lastPostAt"]
-    assert {k: v for k, v in first.items() if k != "lastPostAt"} == \
-        {k: v for k, v in FIXTURE["card"].items() if k != "lastPostAt"}
+    assert first["asksForOperator"] is None
+    anchored = ("lastPostAt", "asksForOperator")
+    assert {k: v for k, v in first.items() if k not in anchored} == \
+        {k: v for k, v in FIXTURE["card"].items() if k not in anchored}
     assert stream.snapshot() == []  # sent once
 
 
