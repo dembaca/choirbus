@@ -122,7 +122,9 @@ async def _answered(client: ChatPort, uid: str, pid: str, root: str,
                     human: str) -> tuple[bool, str]:
     """Whether the ask is answered on Mattermost (tasks.ask_answered: a yes/no
     reaction by the human or a trusted human, a reply by the human in its
-    thread after it; or the ask gone), and its title."""
+    thread after it; or the ask gone), and its title. An ask this host holds open (#1293:
+    a pinned host's approval no counted answer settled, asks.held) is not answered by
+    the chat's 👍, which may be unsigned: reminded on, the queue held (RT-6.52)."""
     reactions = await client.reactions(pid)
     posts = (await client.thread(root or pid)).posts
     ask = next((p for p in posts if p.id == pid), None)
@@ -135,7 +137,8 @@ async def _answered(client: ChatPort, uid: str, pid: str, root: str,
         unapproved = await client.unapproved([dataclasses.replace(ask, reactions=tuple(reactions)), *posts])
     except Exception:  # noqa: BLE001 — unknown: as before
         unapproved = set()
-    if tasks.ask_answered(ask, posts, reactions, names, human, await client.trusted_humans(), unapproved):
+    if not asks.held(uid, pid) and tasks.ask_answered(ask, posts, reactions, names, human,
+                                                      await client.trusted_humans(), unapproved):
         return True, ""
     return False, ask.title[:TITLE]
 

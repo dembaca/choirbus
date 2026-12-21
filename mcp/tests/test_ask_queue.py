@@ -553,3 +553,44 @@ async def test_resolving_another_agents_ask_says_what_it_did(bus, monkeypatch):
     # Without NATS the Mattermost id is marked as before (the Mattermost adapter can).
     monkeypatch.setattr(lease, "nats_visibility", lambda: "")
     assert json.loads(await server.resolve_ask("y" * 26))["own"] is False
+
+
+@pytest.mark.asyncio
+async def test_an_unsigned_yes_on_a_pinned_host_keeps_the_ask_open_and_the_queue_held(bus, monkeypatch):
+    """#1293, RT-6.52: on a host that pins keys an approval's 👍 that its server counted as no
+    answer (unsigned, RT-6.52: no ANSWERED line) leaves the ask open: reminded on, the next ask
+    queued, listed in `tasks`; once a counted answer is noted, the queue moves on."""
+    from choirbus import trust
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    cls = {"ask_class": "effect", "action": "merge", "object": "#61", "scope": "dev"}
+    first = await _ask(need="Merge #61?", **cls)
+    second = await _ask(need="Merge #60?", **{**cls, "object": "#60"})
+    assert second.get("queued"), second
+    bus.reacts[first["ask"]] = [{"user_id": HUMAN, "emoji_name": "+1"}]
+    assert asks.held(BOT, first["ask"])
+    await remind.tick(bus, BOT)
+    assert len(bus.posted) == 1 and len(asks.queued(BOT)) == 1  # held: the next one waits
+    assert asks.held_asks(BOT) == {first["ask"]}
+    asks.answered(BOT, first["ask"])  # a signed answer, as the server notes it
+    assert not asks.held(BOT, first["ask"]) and asks.held_asks(BOT) == set()
+    await remind.tick(bus, BOT)
+    assert len(bus.posted) == 2 and asks.queued(BOT) == []
+
+
+@pytest.mark.asyncio
+async def test_without_pinned_keys_nothing_is_held(bus, monkeypatch):
+    """#1293: a host that pins no keys takes the chat's 👍 as the answer, as before."""
+    from choirbus import trust
+    monkeypatch.setattr(trust, "pinned", lambda: False)
+    first = await _ask(need="Merge #61?")
+    assert asks.approval_open(BOT, first["ask"])
+    assert not asks.held(BOT, first["ask"]) and asks.held_asks(BOT) == set()
+
+
+@pytest.mark.asyncio
+async def test_a_question_is_never_held(bus, monkeypatch):
+    """#1293: words answer a question (class approach, RT-6.25): a pinned host holds no question."""
+    from choirbus import trust
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    q = await _ask(need="Which order, A or B?", kind="question", answers=["A", "B"])
+    assert not asks.held(BOT, q["ask"])

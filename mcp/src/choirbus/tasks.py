@@ -371,11 +371,12 @@ def ask_closers(posts: Sequence[Post]) -> set[str]:
 
 def _closed(p: Post, order: Sequence[Post], names: Mapping[str, str], human: str, question: bool,
             trusted: Collection[str], foreign: Collection[str],
-            unapproved: Collection[tuple[str, ...]]) -> bool:
-    """An ask that waits no more: answered by its human or a trusted one (ask_answered),
-    closed by a peer's or its asker's ✅ (resolved), or, a question to the 👑, answered by a
-    trusted human's reply in its thread."""
-    return (ask_answered(p, order, p.reactions, names, human, trusted, unapproved)
+            unapproved: Collection[tuple[str, ...]], held: Collection[str]) -> bool:
+    """An ask that waits no more: answered by its human or a trusted one (ask_answered; not
+    one in `held`, #1293, whose host counted no answer: a 👍 there may be unsigned), closed by
+    a peer's or its asker's ✅ (resolved), or, a question to the 👑, answered by a trusted
+    human's reply in its thread."""
+    return ((p.id not in held and ask_answered(p, order, p.reactions, names, human, trusted, unapproved))
             or resolved(p.reactions, names, foreign, asker=p.user_id)
             or (question and any(q.thread == p.id and q.create_at > p.create_at
                                  and not q.delete_at and q.user_id in trusted for q in order)))
@@ -383,11 +384,13 @@ def _closed(p: Post, order: Sequence[Post], names: Mapping[str, str], human: str
 
 def open_asks(posts: Sequence[Post], names: Mapping[str, str],
               trusted: Collection[str] = (), foreign: Collection[str] = (),
-              unapproved: Collection[tuple[str, ...]] = ()) -> list[dict[str, Any]]:
+              unapproved: Collection[tuple[str, ...]] = (),
+              held: Collection[str] = ()) -> list[dict[str, Any]]:
     """Asks to humans still waiting: not answered by the human asked or a
     trusted human (ask_answered; an answer in `unapproved`, RT-6.42, answers
-    nothing), and not closed by a peer agent (resolved; a foreign agent's ✅,
-    ids in `foreign`, closes nothing)."""
+    nothing; nor any chat answer to an ask in `held`, which its own host keeps
+    open, #1293, RT-6.52), and not closed by a peer agent (resolved; a foreign
+    agent's ✅, ids in `foreign`, closes nothing)."""
     order = _live(posts)
     out = []
     for p in order:
@@ -397,7 +400,7 @@ def open_asks(posts: Sequence[Post], names: Mapping[str, str],
         # ❓ @<agent>: a question to the home's 👑 (RT-6.25), which answers it.
         human = a2a.ask_head(msg)
         question = human is not None and human[0] == "question"
-        if _closed(p, order, names, human[1] if human else "", question, trusted, foreign, unapproved):
+        if _closed(p, order, names, human[1] if human else "", question, trusted, foreign, unapproved, held):
             continue
         row = {"ask": p.id, "by": names.get(p.user_id, ""),
                "human": human[1] if human else None,

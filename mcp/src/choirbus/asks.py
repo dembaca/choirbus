@@ -52,7 +52,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import a2a, session_file
+from . import a2a, session_file, trust
 from .model import MAX_CHOICES, Answer
 
 MAX_AGE_SEC = 7 * 86400
@@ -494,6 +494,20 @@ def approval_open(uid: str, post_id: str, *, thread: bool = False) -> bool:
     return any(ks.get(pid) != "question" and typed_of(cards.get(pid, "")).get("class") != "approach"
                for pid in asks
                if pid in whom and (pid == post_id or (thread and whom[pid].split(" ")[1:] == [post_id])))
+
+
+def held(uid: str, post_id: str) -> bool:
+    """Whether this host holds `post_id` open (#1293, RT-6.52): on a pinned host an open ask
+    for an approval that no answer this host counted has settled. Its own file is the
+    authority there: the chat shows a trusted human's 👍, but an unsigned one approves nothing
+    and is never noted as the answer (RT-6.52), so the chat alone would close the ask."""
+    return trust.pinned() and post_id not in _read_answered(uid) and approval_open(uid, post_id)
+
+
+def held_asks(uid: str) -> set[str]:
+    """The asks of this host that held() keeps open; none on a host that does not pin, nor
+    without a bot id (`uid` "")."""
+    return {pid for pid in open_asks(uid) if held(uid, pid)} if uid and trust.pinned() else set()
 
 
 def answered(uid: str, post_id: str, at: float = 0, *, thread: bool = False,
