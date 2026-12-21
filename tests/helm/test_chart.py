@@ -443,6 +443,46 @@ def test_ingress_sends_register_paths_to_the_bridge():
     assert paths["/register/v1/"]["name"].endswith("-bridge") and paths["/register/v1/"]["port"]["number"] == 8095
     assert paths["/"]["name"].endswith("-console")
 
+ROUTE = ["--set", "console.route.enabled=true", "--set", "console.route.parentRefs[0].name=apps",
+         "--set", "console.route.parentRefs[0].namespace=gw", "--set", "console.route.parentRefs[0].sectionName=https-0",
+         "--set", "console.route.hostnames[0]=c.example.test"]
+
+
+def _paths_of_route(route: dict) -> dict[str, tuple[str, int]]:
+    """The HTTPRoute's path prefixes and the backend each sends to."""
+    out = {}
+    for rule in route["spec"]["rules"]:
+        (match,) = rule["matches"]
+        (backend,) = rule["backendRefs"]
+        assert match["path"]["type"] == "PathPrefix"
+        out[match["path"]["value"]] = (backend["name"], backend["port"])
+    return out
+
+
+def test_the_console_route_is_off_by_default_and_takes_the_ingress_paths_only():
+    """#1075: no HTTPRoute for the console unless console.route.enabled; on, it carries exactly the
+    Ingress's two paths with the same backends (/register/v1/ to the bridge, the rest to the
+    console), on the gateway and host names given, and nothing more."""
+    assert not [d for d in render(*CONSOLE, *PROXIES) if d["kind"] == "HTTPRoute"]
+    docs = render(*CONSOLE, *PROXIES, *ROUTE, "--set", "console.ingress.enabled=true",
+                  "--set", "console.ingress.host=c.example.test")
+    route = of_kind(docs, "HTTPRoute", "console")
+    assert route["spec"]["parentRefs"] == [{"name": "apps", "namespace": "gw", "sectionName": "https-0"}]
+    assert route["spec"]["hostnames"] == ["c.example.test"]
+    ing = of_kind(docs, "Ingress", "console")
+    ingress = {p["path"]: (p["backend"]["service"]["name"], p["backend"]["service"]["port"]["number"])
+               for p in ing["spec"]["rules"][0]["http"]["paths"]}
+    assert _paths_of_route(route) == ingress == {"/register/v1/": ("t-bridge", 8095), "/": ("t-console", 8747)}
+
+
+def test_the_console_route_needs_its_gateway_its_host_and_the_proxies():
+    assert "trustedProxies" in fails(*CONSOLE, *ROUTE)
+    assert "parentRefs" in fails(*CONSOLE, *PROXIES, "--set", "console.route.enabled=true",
+                                 "--set", "console.route.hostnames[0]=c.example.test")
+    assert "hostnames" in fails(*CONSOLE, *PROXIES, "--set", "console.route.enabled=true",
+                                "--set", "console.route.parentRefs[0].name=apps")
+
+
 def test_bridge_has_no_liveness_probe_a_stuck_home_must_not_restart_it():
     c = of_kind(render(), "Deployment", "bridge")["spec"]["template"]["spec"]["containers"][0]
     assert "livenessProbe" not in c and c["readinessProbe"]["httpGet"]["path"] == "/healthz"
