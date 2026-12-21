@@ -110,28 +110,30 @@ async def test_the_crown_beat_tells_a_move_too(w: World, told: list[dict[str, An
     assert [(e["to_me"], e["why"]) for e in told] == [(True, "silent")]
 
 
-async def test_the_23_hour_renewal_of_the_old_holder_is_a_move_by_the_claim_order(
+async def test_a_new_claim_of_the_old_holder_is_a_move_by_the_claim_order(
         w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.38 step 1 (the rotation about once every 23 h), point 2: agent-a's renewed claim moves
-    behind this one's; it is still a reachable candidate, so the why is the claim order."""
+    """RT-6.38 step 1, point 2: agent-a's new claim (a yield, a release; not the 23 h renewal, which
+    keeps its place since 0.131.0) moves behind this one's; it is still a reachable candidate, so
+    the why is the claim order."""
     posts = _posts(monkeypatch, w.port)
     await _two(w, me_first=False)
     await w.tick()
-    w.fake.claims[HOME][NAME_A] = (50, w.fake.server_now)  # its renewal: a new claim, behind
+    w.fake.claims[HOME][NAME_A] = (50, w.fake.server_now)  # a new claim, behind
     await w.tick()
     assert [p["message"] for p in _moved(posts)] == [f"{CROWN} moved from {NAME_A} to {NAME_ME}: claim order"]
     assert [(e["to_me"], e["why"]) for e in told] == [(True, "claim order")]
 
 
-async def test_the_old_holder_is_told_after_its_renewal_and_after_its_self_yield_but_posts_nothing(
+async def test_the_old_holder_is_told_after_its_claim_moved_behind_but_posts_nothing(
         w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
     """Point 2, RT-6.38 steps 1 and 5: the old holder's server sees in its own view that another
-    holds the crown, by no release of its own: its agent gets the event (to_me false), no line."""
+    holds the crown, by no release of its own (its claim moved behind, as by a yield; its 23 h
+    renewal keeps the place since 0.131.0): its agent gets the event (to_me false), no line."""
     posts = _posts(monkeypatch, w.port)
     await _two(w, me_first=True)
     await w.tick()
     assert lease.crown_held(NAME_ME)
-    w.fake.server_now += lease.CLAIM_RENEW_SEC + 1  # its own claim is 23 h old: renewed, behind
+    await lease._claim_again(w.port, HOME)  # type: ignore[arg-type] — a plain claim moves behind (a yield)
     w.fake.presence[NAME_A] = "online"
     await w.tick()
     await w.tick()
@@ -369,7 +371,7 @@ async def test_the_agent_handed_back_to_marks_its_take_once(w: World, told: list
     await _two(w, me_first=True)
     await w.tick()
     lease._save_coord(NAME_ME, int(time.time()) + 600, 0, 0)
-    w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
+    await lease._claim_again(w.port, HOME)  # type: ignore[arg-type] — a plain claim moves behind (a yield)
     w.fake.presence[NAME_A] = "online"
     await w.tick()
     await w.tick()
@@ -449,13 +451,13 @@ async def test_a_handover_past_a_third_claim_tells_no_move(
 async def test_a_hand_back_is_no_move_and_does_not_bounce(
         w: World, told: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
     """The crown's review of 8fef8d30, finding 3 (point 3, RT-6.38 step 12): the crown moved from
-    this agent to agent-a (its 23 h renewal); agent-a's release hands it back through the claims
+    this agent to agent-a (its claim moved behind); agent-a's release hands it back through the claims
     (a claim with `to`, recorded from the holder): this agent is first at once. No line, no event,
     and agent-a is no previous holder: this agent's later plain release does not hand it back."""
     posts = _posts(monkeypatch, w.port)
     await _two(w, me_first=True)
     await w.tick()
-    w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
+    await lease._claim_again(w.port, HOME)  # type: ignore[arg-type] — a plain claim moves behind (a yield)
     w.fake.presence[NAME_A] = "online"
     await w.tick()
     await w.tick()

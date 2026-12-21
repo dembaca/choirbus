@@ -352,7 +352,7 @@ class NatsSource(Protocol):
         """Read what the view needs from Mattermost (the trusted humans)."""
         ...
 
-    async def claim(self, home: str, take: bool = False, to: str = "") -> None: ...
+    async def claim(self, home: str, take: bool = False, to: str = "", renew: bool = False) -> None: ...
 
     def own_echo_age(self) -> float:
         """Seconds since this agent's own presence last came back over NATS (#539)."""
@@ -2017,7 +2017,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
 
     # tick: claim, then arm or drop the mirror.
     if view.member and (view.claim_age is None or view.claim_age > CLAIM_RENEW_SEC):
-        await _claim_again(source, name)
+        await source.claim(name, renew=True)  # keeps its place (RT-6.38 step 1)
         state = nats_state()
         if state.kind != "ok" or state.view is None:
             return ""

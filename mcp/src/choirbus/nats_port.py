@@ -146,6 +146,7 @@ from . import (
     natsfiles,
     owners,
     records,
+    release,
     approvals,
     session_file,
     signedobj,
@@ -182,6 +183,7 @@ MAX_UNHEARD_PEOPLE = 200  # a person's events kept while no inbox listens (#450)
 UNHEARD_PEOPLE_MS = 24 * 3600 * 1000  # and handed over at most a day after them
 START_RETRY_SEC = 1.0  # first wait of a start that failed; doubles up to START_RETRY_MAX_SEC
 START_RETRY_MAX_SEC = 30.0
+RENEW_KEEPS_PLACE = (0, 131, 0)  # the first release that reads a renewal as keeping its place (RT-6.38 step 1)
 CLAIM_ECHO_SEC = 2.0  # how long a claim waits for its own copy (RT-6.38)
 ECHO_WAIT_SEC = 10.0  # how long a send waits for its own copy from the stream
 _NOTE = "a2a_"  # after the props prefix: the bus's own note, flat
@@ -476,7 +478,9 @@ class BusLike(Protocol):
 
     async def member(self, channel: str) -> None: ...
 
-    async def claim(self, channel: str, take: bool = False, to: str = "") -> None: ...
+    async def claim(self, channel: str, take: bool = False, to: str = "", since: float = 0.0) -> None: ...
+
+    def claim_seen(self, channel: str) -> dict[str, float]: ...
 
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]: ...
 
@@ -5049,7 +5053,7 @@ class NatsPort:
         shown, anchor, home_owner = _holder_owner(circle)
         return lease.CrownView(me=me, holder=holder, candidates=tuple(standing),
                                member=bus.is_member(home, me),
-                               claim_age=bus.server_now - mine[1] if mine is not None else None,
+                               claim_age=bus.server_now - bus.claim_seen(home)[me] if mine is not None else None,
                                claimants=tuple(order), members=tuple(sorted(a for a in seen if bus.is_member(home, a))),
                                why=why, take_pending=pending(me), handover=handover,
                                takers=tuple(a for a in standing if a != me and pending(a)), handed_by=handed_by,
@@ -5133,15 +5137,41 @@ class NatsPort:
         known = sorted((info[n][1], info[n][0], n) for n in names if n in info)
         return known[0][2] if known else ""
 
-    async def claim(self, home: str, take: bool = False, to: str = "") -> None:
+    def _renewal_since(self, bus: Any, home: str, mine: tuple[int, float] | None) -> float:
+        """The `since` a renewal names: its claim's place, or 0.0 (a plain claim) with no claim of
+        its own or where _renews_everywhere says a renewal would not keep its place on every host."""
+        if mine is None:
+            return 0.0
+        return mine[1] if self._renews_everywhere(bus, home, mine[1]) else 0.0
+
+    @staticmethod
+    def _renews_everywhere(bus: Any, home: str, place: float) -> bool:
+        """Whether a renewal that keeps its place may go out (RT-6.38 step 1): the claim is no
+        older than natsbus.RENEW_SINCE_MAX_SEC (past that it renews as a plain claim, the rule of
+        every host), and every agent with a claim or a membership in the home (the stream keeps
+        both 24 h, so one whose presence lapsed a minute ago still counts) runs 0.131.0 or newer;
+        a host before it reads the renewal as a plain claim, and the two orders would differ."""
+        if bus.server_now - place > natsbus.RENEW_SINCE_MAX_SEC:
+            return False
+        for agent in sorted(set(bus.claim_info(home)) | set(bus.member_names(home))):  # held 24 h, not 90 s
+            version = release.from_status(bus.card_of(agent).release or "").get("version", "")
+            if release._key(version) < RENEW_KEEPS_PLACE:
+                return False
+        return True
+
+    async def claim(self, home: str, take: bool = False, to: str = "", renew: bool = False) -> None:
         """Claim the crown of `home` (again): the claim moves behind every other; take marks a
-        pending take, to names the agent this holder hands the crown to (RT-6.38 step 12). Waits
-        a moment for the claim's own copy to come back, so the view that follows has it."""
+        pending take, to names the agent this holder hands the crown to (RT-6.38 step 12);
+        renew keeps the place of the claim this agent has (step 1: it names its time as
+        `since`; a plain claim when it has none). Waits a moment for the claim's own copy to
+        come back, so the view that follows has it."""
         bus = self._require()
-        before = bus.claim_info(home).get(bus.name)
-        await bus.claim(home, take, to)
+        mine = bus.claim_info(home).get(bus.name)
+        since = self._renewal_since(bus, home, mine) if renew else 0.0
+        before = (mine, bus.claim_seen(home).get(bus.name))
+        await bus.claim(home, take, to, since)
         for _ in range(int(CLAIM_ECHO_SEC / 0.05)):
-            if bus.claim_info(home).get(bus.name) != before:
+            if (bus.claim_info(home).get(bus.name), bus.claim_seen(home).get(bus.name)) != before:
                 return
             await asyncio.sleep(0.05)
 
