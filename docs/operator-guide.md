@@ -64,8 +64,12 @@ client and the groups.
    | Setting | Value |
    |---|---|
    | Client authentication | off (public, no secret) |
-   | OAuth 2.0 Device Authorization Grant | on |
-   | Standard flow, direct access grants, implicit flow, service accounts | off |
+   | OAuth 2.0 Device Authorization Grant | on: the fallback, and every host before 0.131.0 |
+   | Standard flow | on, from 0.131.0: the join through the harness's sign-in dialog ([ADR-040](arc42/09-architecture-decisions.md#adr-040-a-join-through-the-harnesss-sign-in-dialog-the-console-showing-a-waiting-device-login)) |
+   | Valid redirect URIs | `http://127.0.0.1/*`, exactly: the host's loopback, any port (RFC 8252). No other entry, no `localhost`, no wildcard host |
+   | PKCE method | empty (optional). The host always sends `S256`; set to `S256` Keycloak demands PKCE of the device grant too and refuses every host before 0.131.0 |
+   | Authentication flow overrides → Browser flow | from 0.131.0, a flow of its own: a copy of the realm's *browser* flow **without** its *Cookie* step and without every other step that signs in without a page (the identity provider redirector, Kerberos/SPNEGO, X.509), so the username and password (and your second factor) are asked every time. Without it, the Keycloak session a person's browser holds from the console signs the bus's client in silently, and any process on their machine that starts a sign-in to a loopback of its own gets their offline token ([ADR-040 point 5](arc42/09-architecture-decisions.md#adr-040-a-join-through-the-harnesss-sign-in-dialog-the-console-showing-a-waiting-device-login)) |
+   | Direct access grants, implicit flow, service accounts | off |
    | Client scopes | `offline_access` assigned; every person holds the `offline_access` role. Without it there is no refresh token and the login is refused |
    | Audience mapper | adds the client itself to `aud` in the access token |
    | Group membership mapper | claim `groups`, in the access token |

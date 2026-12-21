@@ -8452,25 +8452,67 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      ends it.
    - **The host's side:** it posts only after its settings check passed, and sends nothing secret
      (names its card shows once it is on the bus).
+   - **The console's part as built (0.131.0, `console_server/joinpending.py`; the JSON agreed in
+     the thread of n1:ai-agent-bus-dev:28145).** One route, `POST /join/v1/pending`, `application/json`
+     (else 415), at most 1 KiB (413), every key exact and none twice (400 with `{"error":
+     "bad_request","field":"<key>"}`, never the value). *Create:* `{"v":1,"owner","home","host",
+     "project","harness"}`, the owner `[A-Za-z0-9._@-]{1,64}`, the home a channel name, host and
+     project 1 to 64 printable characters, the harness one of `claude-code`, `opencode`, `pi`,
+     `codex`, `cursor`, `vibe`, `other`; the answer is `{"id":"<32 hex>","renew_sec":120,
+     "ttl_sec":600}`. *Renew:* `{"v":1,"id"}` answers `{"ttl_sec":600}`, or 410 `{"error":"gone"}`
+     for an entry that ended or ran out (the host then creates a new one). *End:* `{"v":1,"id",
+     "end":true}` answers 200 `{}` for any id, known or not. The bounds are 3 open entries per
+     owner, 10 per source network (the /24 of an IPv4 address, the /64 of an IPv6 one) and 30
+     posts a minute per source network, a bad post counted; 429 `{"error":"limit"}` carries
+     `Retry-After`. The source address is the connection's peer, or, from a peer in
+     `CB_CONSOLE_TRUSTED_PROXIES`, the client its `X-Forwarded-For` names (the rule of the served
+     settings' bound, as the bridge reads it), so hosts behind an ingress do not share one
+     network; a forged header from any other peer counts for nothing. The route answers 404 only
+     where it does not exist (a console before 0.131.0). A refusal at the console (429, 410, 400)
+     never stops the host's login: the row is missing, nothing more. The owner's page reads
+     `GET /v1/join-pending` (a login required): the entries whose owner is the person's username,
+     each with home, host, project, harness, source address and time but never its id, and
+     `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served). It
+     polls every 15 s while the Agents page is open; no dismiss in 0.131.0.
 5. **Security of the main way.**
-   - **The code in the redirect is worth nothing alone:** the token endpoint wants the PKCE
-     verifier, which never leaves the MCP server. Another process on the same machine that reads
-     the redirect, or a page that sends a forged one, gets nothing; a forged one fails `state`. A
-     process that could read the verifier could read the stored refresh token today as well.
+   - **The code of the host's own sign-in is worth nothing alone:** the host asks with a challenge,
+     and the token endpoint then wants the PKCE verifier, which never leaves the MCP server.
+     Another process on the same machine that reads that redirect, or a page that sends a forged
+     one, gets nothing; a forged one fails `state`. A process that could read the verifier could
+     read the stored refresh token today as well. PKCE does not help against a sign-in **someone
+     else starts**: a process on the machine (an agent's shell, which holds no token, RT-6.17, or
+     another user) can open the authorization URL with a loopback and a verifier of its own.
+   - **The password every time** (corrected 2026-12-21 after the review of #1281): with the
+     console's Keycloak session in the browser and the consent stored after the first join,
+     Keycloak's own browser flow sends such a stranger's sign-in its code at once, without a page,
+     and the code buys the person's offline token (the realm's test shows it). So the bus's
+     client has its browser flow overridden to one that asks for the password (and the realm's
+     second factor, where it has one) every time, never taking the session's cookie (point 6): a
+     sign-in nobody asked for then stops at Keycloak's password page. The host also sends
+     `prompt=login`, so the person signs in knowingly even in a realm still without the override;
+     that alone does not stop a stranger, who leaves it out.
    - **The redirect is checked exactly by Keycloak** against the registered loopback URI, any port
      (RFC 8252 section 7.3); the port is the system's, so no other process holds it first.
    - **The model sees neither the URL nor a code,** and the tool's answer names only the outcome.
      A model made to call `join` by a prompt injection opens one more dialog for the person, which
-     signs in only the person's own host.
+     signs in only the person's own host; a process that starts a sign-in itself is the case
+     above, stopped by the password page.
    - **The authorization URL** is built from the issuer the console's fingerprint covers, never
      from a post, the model or anything a host sent; the dialog names the console and owner it
      expects, so a sign-in for the wrong realm shows.
    - **The owner check** stays (`preferred_username` against the expected owner, RT-6.34).
 6. **The Keycloak client `agent-bus`** gets the standard flow beside the device grant: "Standard
-   flow" on, PKCE S256 required (`pkce.code.challenge.method`), the valid redirect URI
+   flow" on, PKCE left optional at the client (the host always sends S256 and its verifier;
+   Keycloak 26 applies a client's "PKCE required" to the device grant too and would refuse every
+   host before this ADR, as the realm's test showed on 2026-12-21), the valid redirect URI
    `http://127.0.0.1/*` (Keycloak lets a loopback redirect take any port), consent required as
-   today, `offline_access` optional as today, implicit flow and direct access grants off. The
-   device grant stays on for the fallback. It is a change in the operator's Keycloak at the
+   today, `offline_access` optional as today, implicit flow and direct access grants off, and
+   **its browser flow overridden** ("Authentication flow overrides", Browser flow) by a flow of its
+   own that asks for the username and password every time, without the realm's cookie step (and
+   with the realm's second factor where it has one): the Keycloak session of the same browser
+   never signs the bus's client in by itself (point 5). The device login's page uses the same
+   flow, so it asks for the password every time too. The device grant stays on for the
+   fallback. It is a change in the operator's Keycloak at the
    rollout, a note in section 7 (the login service's row) and in the operator guide's upgrade
    notes; the Helm chart makes no Keycloak client and does not change. The test realm
    (`mcp/tests/keycloak/realm.json`) and the compose seed (`dev/compose/seed.sh`) get the same;

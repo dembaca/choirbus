@@ -768,7 +768,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_CONSOLE_SERVE_AGENT_HOMES` | yes | same | served as `CB_AGENT_HOMES` (from 0.118.0 to 0.121.x also as `CB_MM_PROJECT_CHANNEL`, for hosts before 0.118.0); the old name, read with a notice from 0.118.0 to 0.121.x, refuses the start since 0.122.0 |
 | `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_CONSOLE_SERVE_NATS_HOMES` | no | same | served as `CB_NATS_HOMES` |
 | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | yes | same | served as `CB_MM_BRIDGE_BOT` |
-| `CB_CONSOLE_TRUSTED_PROXIES` | `CB_CONSOLE_TRUSTED_PROXIES` | no | same, `served.py` | new with 0.110.0: IPs or CIDRs, comma-separated, as `CB_BRIDGE_TRUSTED_PROXIES`; only their `X-Forwarded-For` gives `/settings/v1` a per-client bucket, empty: the global bucket alone |
+| `CB_CONSOLE_TRUSTED_PROXIES` | `CB_CONSOLE_TRUSTED_PROXIES` | no | same, `served.py` | new with 0.110.0: IPs or CIDRs, comma-separated, as `CB_BRIDGE_TRUSTED_PROXIES`; only their `X-Forwarded-For` gives `/settings/v1` a per-client bucket and names the source network of `POST /join/v1/pending` (RT-6.51 step 12), empty: the global bucket alone, and all hosts behind one ingress share one /24 there |
 | `CB_CONSOLE_PIN_TAG` | `CB_CONSOLE_PIN_TAG` | no | same, `pin.py` | new with 0.110.0: the pinned release, `v<x.y.z>`; with `CB_CONSOLE_PIN_COMMIT`, both or neither |
 | `CB_CONSOLE_PIN_COMMIT` | `CB_CONSOLE_PIN_COMMIT` | no | same | new with 0.110.0: the pinned tag's commit, 40 hex |
 | `CB_CONSOLE_PIN_TAG_FILE` | `CB_CONSOLE_PIN_TAG_FILE` | no | same | new with 0.110.0: the tag object's bytes (`git cat-file tag v<x.y.z>`), checked at the start |

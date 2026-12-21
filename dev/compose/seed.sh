@@ -142,8 +142,11 @@ done
 # the generated ones of .env (approve.py reads them there); Keycloak imports it at
 # its first start on an empty volume.
 if [ ! -f "$SECRETS/realm.json" ]; then
+    # Without `agent-bus-sso`: the tests' client that shows the silent sign-in ADR-040 point 6
+    # closes, a public client with exactly that gap, never part of a stack.
     jq --arg alice "$DEV_KC_ALICE_PASSWORD" --arg mallory "$DEV_KC_MALLORY_PASSWORD" '
-        .users |= map(if .username == "alice" then .credentials = [{type: "password", value: $alice, temporary: false}]
+        .clients |= map(select(.clientId != "agent-bus-sso"))
+        | .users |= map(if .username == "alice" then .credentials = [{type: "password", value: $alice, temporary: false}]
                       elif .username == "mallory" then .credentials = [{type: "password", value: $mallory, temporary: false}]
                       else . end)' ../../mcp/tests/keycloak/realm.json > "$SECRETS/realm.json"
     # Read by Keycloak's user in its container.
@@ -398,6 +401,37 @@ JSON
     kc update "clients/$cid" -r bus \
         -s "redirectUris=[\"$plain/callback\",\"$tls/callback\"]" \
         -s "attributes.\"post.logout.redirect.uris\"=$plain/##$tls/"
+    # The bus's client takes the authorization code to the host's loopback beside the device grant
+    # (ADR-040 point 6), set on every run, so a realm imported before it gets it too; PKCE stays
+    # optional at the client, since Keycloak would demand it of the device grant as well.
+    local bid
+    bid=$(kc get clients -r bus -q clientId=agent-bus --fields id | jq -r '.[0].id')
+    kc update "clients/$bid" -r bus -s standardFlowEnabled=true \
+        -s 'redirectUris=["http://127.0.0.1/*"]'
+    # Its browser flow asks for the password every time: with the console's Keycloak session in
+    # the browser and the stored consent, the realm's own browser flow would hand a code to anyone
+    # on this machine who starts a sign-in to a loopback of their own (ADR-040 point 6). A realm
+    # imported from the test realm has the flow; an older one gets it here.
+    local fid eid
+    fid=$(kc get authentication/flows -r bus | jq -r '.[] | select(.alias == "agent-bus browser") | .id')
+    if [ -z "$fid" ]; then
+        kc create authentication/flows -r bus -s 'alias=agent-bus browser' -s providerId=basic-flow \
+            -s topLevel=true -s builtIn=false >/dev/null
+        fid=$(kc get authentication/flows -r bus | jq -r '.[] | select(.alias == "agent-bus browser") | .id')
+    fi
+    # The password form, also where an earlier run stopped between the flow and its step: a flow
+    # without it would let the person in with nothing asked.
+    eid=$(kc get 'authentication/flows/agent-bus%20browser/executions' -r bus |
+        jq -r '.[] | select(.providerId == "auth-username-password-form") | .id')
+    if [ -z "$eid" ]; then
+        kc create 'authentication/flows/agent-bus%20browser/executions/execution' -r bus \
+            -s provider=auth-username-password-form >/dev/null
+        eid=$(kc get 'authentication/flows/agent-bus%20browser/executions' -r bus |
+            jq -r '.[] | select(.providerId == "auth-username-password-form") | .id')
+    fi
+    kc update 'authentication/flows/agent-bus%20browser/executions' -r bus \
+        -b "{\"id\": \"$eid\", \"requirement\": \"REQUIRED\"}"
+    kc update "clients/$bid" -r bus -s "authenticationFlowBindingOverrides.browser=$fid"
     # The device grant's life: the test realm's 30 s, or 600 s in the quick start profile,
     # where a person approves from a chat message (#634).
     if quickstart; then life=600; fi

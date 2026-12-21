@@ -21,6 +21,29 @@ home from it. No settings fingerprint moves: neither label is among the fingerpr
 host that goes straight from 0.117.x or older to 0.131.0 reports the lobby and the homes as changed
 once at its first start; that is harmless.
 
+**The bus's client takes the standard flow, with the password every time** (ADR-040,
+[the client's settings](../operator-guide.md#prepare-keycloak)). In Keycloak's admin console, realm
+of the bus:
+
+1. *Authentication* → the *browser* flow → *Duplicate*, named for example `agent-bus browser`; in
+   the copy delete the *Cookie* step, the *Identity Provider Redirector* and every other step that
+   signs a person in without a page (*Kerberos*/SPNEGO, *X509/Validate Username Form*), and keep
+   *Username Password Form* (and your second factor's step) as *Required*.
+2. *Clients* → `agent-bus` → *Settings* → *Capability config*: *Standard flow* on, *OAuth 2.0
+   Device Authorization Grant* on (as before), *Direct access grants* and *Implicit flow* off.
+3. Same page, *Access settings*: *Valid redirect URIs* exactly `http://127.0.0.1/*`, nothing else.
+4. *Advanced* → *Advanced settings*: *Proof Key for Code Exchange Code Challenge Method* **empty**.
+   With `S256` Keycloak demands PKCE of the device grant too and refuses every host before 0.131.0;
+   the host of 0.131.0 sends `S256` itself.
+5. *Advanced* → *Authentication flow overrides*: *Browser Flow* `agent-bus browser`.
+
+Do step 5 together with step 2, never step 2 alone: without the override, the Keycloak session a
+person's browser holds from the console signs the bus's client in without a page, and any process
+on their machine that starts a sign-in to a loopback of its own gets their offline token. A host of
+0.131.0 then joins through its harness's sign-in dialog, the code coming back to its own loopback;
+without the change it falls back to the device login as before, whose page now also asks for the
+password every time.
+
 **One device key per installation** (#1266,
 [RT-6.34 steps 7 and 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): a host
 keeps its NATS user key per console (issuer and client) instead of one per store. Nothing to do: at

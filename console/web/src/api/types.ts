@@ -141,6 +141,26 @@ export interface MemberHome {
   state: "active" | "halted" | "retired"
 }
 
+/** One login that waits for the person, `GET /v1/join-pending` (ADR-040 point 3.3, RT-6.51
+ * step 12): what its host announced, the address it came from and when (ms). It carries no link
+ * and no code; `key` only tells rows apart. */
+export interface JoinPendingEntry {
+  key: string
+  home: string
+  host: string
+  project: string
+  harness: string
+  source: string
+  at: number
+}
+
+/** The waiting logins of the person in the session, and where "Sign in" goes: the console's own
+ * login page for devices (`<CB_LOGIN_ISSUER>/device`), null when the console serves no issuer. */
+export interface JoinPending {
+  entries: JoinPendingEntry[]
+  sign_in: string | null
+}
+
 /** One of her own agents that holds a credential now, `GET /v1/my-agents` (#927): the name
  * of its credential, its readable name, its home and when that credential was issued (Unix seconds, 0 when
  * unknown): the last credential, not activity. */
@@ -797,6 +817,9 @@ export interface ConsoleApi {
   /** `GET /v1/my-agents` (#927): her own agents that hold a credential now; null when the login
    * service has no such route yet (an older one: the list is unavailable, no error). */
   myAgents(): Promise<MyAgent[] | null>
+  /** `GET /v1/join-pending` (ADR-040 point 3.3): the logins that wait for her; null from a
+   * console before 0.131.0 (no route: no row, no error). */
+  joinPending(): Promise<JoinPending | null>
   /** `POST /v1/homes/act`; throws an Error with the server's `error` text when refused. */
   homesAct(body: HomeAct): Promise<void>
   /** `POST /v1/trust/send` (RT-6.52 step 10c): one signed envelope to a home's trust subject,

@@ -2,16 +2,20 @@
 human by driving Keycloak's own HTML forms. Needs docker: skipped unless MM_TEST_KEYCLOAK=1 (keycloak.yml
 sets it), and with it, no docker or a container that does not start is a failure, not a skip.
 
-Image pinned exactly, realm from tests/keycloak/realm.json (public client `agent-bus`, device
-grant only, consent required, audience and group mappers; users alice and mallory; device code
+Image pinned exactly, realm from tests/keycloak/realm.json (public client `agent-bus`, the device
+grant and, since ADR-040, the authorization code to a loopback redirect (PKCE optional at the client,
+the host always sends S256), consent required, audience and group mappers; users alice and mallory; device code
 lifespan 10 s). Run: `uv run --directory mcp pytest -q -m keycloak`.
 """
 
 import asyncio
+import base64
+import hashlib
 import html
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
@@ -19,6 +23,7 @@ import uuid
 from collections.abc import Iterator
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import pytest
@@ -105,27 +110,46 @@ class _Browser:
         self.client = client
         self.cookies: dict[str, str] = {}
 
-    async def go(self, method: str, url: str, data: dict | None = None) -> httpx.Response:
+    async def step(self, method: str, url: str, data: dict | None = None) -> httpx.Response:
+        """One request, its cookies kept; no redirect followed."""
+        # A browser's Accept: Keycloak answers a POST to /device as a client's device request
+        # (invalid_client) unless HTML is asked for, as on its code page's form.
+        headers = {"Accept": "text/html"}
+        if self.cookies:
+            headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+        resp = await self.client.request(method, url, data=data, headers=headers)
+        for raw in resp.headers.get_list("set-cookie"):
+            name, _, rest = raw.partition("=")
+            value = rest.split(";", 1)[0]
+            if value and "max-age=0" not in raw.lower():
+                self.cookies[name.strip()] = value
+            else:
+                self.cookies.pop(name.strip(), None)
+        return resp
+
+    async def go(self, method: str, url: str, data: dict | None = None, *,
+                 stop_at: str = "") -> httpx.Response:
+        """Follow redirects, but return the one whose target starts with `stop_at` unfollowed:
+        the loopback redirect of the authorization code (ADR-040), where no listener runs."""
         for _ in range(10):
-            # A browser's Accept: Keycloak answers a POST to /device as a client's device request
-            # (invalid_client) unless HTML is asked for, as on its code page's form.
-            headers = {"Accept": "text/html"}
-            if self.cookies:
-                headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
-            resp = await self.client.request(method, url, data=data, headers=headers)
-            for raw in resp.headers.get_list("set-cookie"):
-                name, _, rest = raw.partition("=")
-                value = rest.split(";", 1)[0]
-                if value and "max-age=0" not in raw.lower():
-                    self.cookies[name.strip()] = value
-                else:
-                    self.cookies.pop(name.strip(), None)
-            if resp.status_code in (301, 302, 303, 307, 308) and "location" in resp.headers:
-                url = str(resp.url.join(resp.headers["location"]))
-                method, data = ("GET", None) if resp.status_code in (301, 302, 303) else (method, data)
-                continue
-            return resp
+            resp = await self.step(method, url, data)
+            target = _redirect_of(resp)
+            if _stops(target, stop_at):
+                return resp
+            url = target
+            method, data = ("GET", None) if resp.status_code in (301, 302, 303) else (method, data)
         raise AssertionError("too many redirects")
+
+
+def _stops(target: str, stop_at: str) -> bool:
+    """No redirect, or the one to leave unfollowed."""
+    return not target or bool(stop_at) and target.startswith(stop_at)
+
+
+def _redirect_of(resp: httpx.Response) -> str:
+    if resp.status_code in (301, 302, 303, 307, 308) and "location" in resp.headers:
+        return str(resp.url.join(resp.headers["location"]))
+    return ""
 
 
 async def play_human(link: str, user: str, *, approve: bool = True, code: str = "") -> None:
@@ -373,3 +397,193 @@ async def test_both_nkey_stores_with_a_real_login(issuer, tmp_path, nkey):
     assert (again.nkey().public_key == public) is (nkey == "host")
     assert (files.load(keystore.nkey_seed_entry(issuer, CLIENT)) is not None) is (nkey == "host")
     assert stored(files, issuer)  # the refresh token persists either way
+
+
+# The authorization code with PKCE to the host's loopback (ADR-040 points 5 and 6): the realm's
+# client `agent-bus` takes a redirect to 127.0.0.1 on any port and no other host; its browser flow
+# is overridden to ask for the password every time, so a Keycloak session in the browser (the
+# console's) never hands a code to whoever starts a sign-in on this machine; and a code issued for
+# a challenge is worth nothing without its verifier.
+
+
+def _pkce() -> tuple[str, str]:
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    return verifier, challenge
+
+
+def _authorize_url(issuer: str, redirect: str, challenge: str, state: str, client: str = CLIENT) -> str:
+    query = {"client_id": client, "response_type": "code", "scope": "openid offline_access",
+             "redirect_uri": redirect, "state": state}
+    if challenge:
+        query |= {"code_challenge": challenge, "code_challenge_method": "S256"}
+    return f"{issuer}/protocol/openid-connect/auth?{urlencode(query)}"
+
+
+def _fill(form: dict, user: str) -> dict:
+    data = dict(form["fields"])
+    if "username" in data or "password" in data:
+        data["username"], data["password"] = user, PASSWORDS[user]
+    elif "accept" in form["buttons"]:
+        data["accept"] = form["buttons"]["accept"] or "Yes"
+    return data
+
+
+async def _sign_in(browser: _Browser, url: str, redirect: str, user: str) -> tuple[httpx.Response, int]:
+    """Log in and consent as a person in a browser; the redirect to `redirect`, unfollowed, and how
+    many forms the person was shown on the way (0: Keycloak sent the code without asking)."""
+    page = await browser.go("GET", url, stop_at=redirect)
+    for shown in range(6):
+        if _redirect_of(page):
+            return page, shown
+        parser = _Form()
+        parser.feed(page.text)
+        assert parser.forms, f"Keycloak stopped on {page.status_code}"
+        form = parser.forms[0]
+        page = await browser.go("POST", str(page.url.join(form["action"])), data=_fill(form, user),
+                                stop_at=redirect)
+    raise AssertionError("Keycloak's forms did not end")
+
+
+async def _exchange(issuer: str, code: str, redirect: str, verifier: str | None,
+                    client: str = CLIENT) -> httpx.Response:
+    form = {"grant_type": "authorization_code", "client_id": client, "code": code, "redirect_uri": redirect}
+    if verifier is not None:
+        form["code_verifier"] = verifier
+    async with httpx.AsyncClient(timeout=30) as client_http:
+        return await client_http.post(f"{issuer}/protocol/openid-connect/token", data=form)
+
+
+def _code_of(back: httpx.Response) -> str:
+    return parse_qs(urlsplit(back.headers["location"]).query)["code"][0]
+
+
+@pytest.mark.parametrize("port", [49152, 61999])
+async def test_the_loopback_redirect_takes_any_port_and_gives_the_token(issuer, port):
+    redirect = f"http://127.0.0.1:{port}/callback"
+    verifier, challenge = _pkce()
+    state = secrets.token_urlsafe(16)
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        back, _ = await _sign_in(_Browser(http), _authorize_url(issuer, redirect, challenge, state),
+                                 redirect, "alice")
+    target = urlsplit(back.headers["location"])
+    assert f"{target.scheme}://{target.netloc}{target.path}" == redirect
+    assert parse_qs(target.query)["state"] == [state]
+    ok = await _exchange(issuer, _code_of(back), redirect, verifier)
+    assert ok.status_code == 200, ok.text
+    tokens = ok.json()
+    claims = login.payload_of(tokens["access_token"])
+    assert claims["preferred_username"] == "alice" and claims["azp"] == CLIENT
+    assert CLIENT in (claims["aud"] if isinstance(claims["aud"], list) else [claims["aud"]])
+    assert sorted(claims["groups"]) == ["approvers", "members"]
+    assert tokens["refresh_token"] and "offline_access" in tokens.get("scope", "").split()
+
+
+@pytest.mark.parametrize("client,forms_again", [("agent-bus-sso", 0), (CLIENT, 1)])
+async def test_a_second_sign_in_in_the_same_browser_asks_again_only_with_the_override(issuer, client,
+                                                                                    forms_again):
+    # The review's must-fix on #1281: with a Keycloak session in the browser (the console's, the
+    # same realm) and the consent stored after the first join, the standard browser flow sends the
+    # code at once, without any page, to whoever opened the URL with a loopback of their own and a
+    # verifier of their own. `agent-bus-sso` has the bus's settings without the override and shows
+    # that it happens; `agent-bus`, with the browser flow overridden to the password form, shows it
+    # does not (ADR-040 point 6).
+    redirect = "http://127.0.0.1:50003/callback"
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser = _Browser(http)
+        _, first = await _sign_in(browser, _authorize_url(issuer, redirect, _pkce()[1], "a", client),
+                                  redirect, "alice")
+        assert first >= 1
+        mallory_verifier, challenge = _pkce()
+        back, shown = await _sign_in(browser, _authorize_url(issuer, redirect, challenge, "b", client),
+                                     redirect, "alice")
+    assert shown == forms_again
+    if client != CLIENT:  # the silent code is real: it buys the person's offline token
+        ok = await _exchange(issuer, _code_of(back), redirect, mallory_verifier, client=client)
+        assert ok.status_code == 200 and ok.json()["refresh_token"]
+
+
+async def test_a_sign_in_without_a_page_is_refused_by_the_override(issuer):
+    # `prompt=none` asks Keycloak to sign in from the session alone; the overridden flow has no
+    # cookie step, so even with alice's session in the browser the answer is login_required.
+    redirect = "http://127.0.0.1:50005/callback"
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser = _Browser(http)
+        await _sign_in(browser, _authorize_url(issuer, redirect, _pkce()[1], "a"), redirect, "alice")
+        back = await browser.go("GET", _authorize_url(issuer, redirect, _pkce()[1], "b") + "&prompt=none",
+                                stop_at=redirect)
+    assert "error=login_required" in back.headers["location"] and "code=" not in back.headers["location"]
+
+
+async def test_the_device_page_asks_for_the_password_again_with_a_session(issuer):
+    # The device login's page runs the same overridden flow: a Keycloak session in the browser
+    # never approves a device code by itself.
+    redirect = "http://127.0.0.1:50006/callback"
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser = _Browser(http)
+        await _sign_in(browser, _authorize_url(issuer, redirect, _pkce()[1], "a"), redirect, "alice")
+        async with httpx.AsyncClient(timeout=30) as api:
+            grant = (await api.post(f"{issuer}/protocol/openid-connect/auth/device",
+                                    data={"client_id": CLIENT, "scope": "openid offline_access"})).json()
+        page = await browser.go("GET", grant["verification_uri"])
+        parser = _Form()
+        parser.feed(page.text)
+        form = parser.forms[0]
+        data = dict(form["fields"]) | {"device_user_code": grant["user_code"]}
+        page = await browser.go("POST", str(page.url.join(form["action"])), data=data)
+    parser = _Form()
+    parser.feed(page.text)
+    assert parser.forms and "password" in parser.forms[0]["fields"], page.text[:300]
+
+
+@pytest.mark.parametrize("verifier", [None, "another"])
+async def test_a_code_without_its_verifier_buys_nothing_and_is_spent(issuer, verifier):
+    # RFC 7636, for a code issued for a challenge (the host always sends one): whoever reads the
+    # redirect gets no token without the verifier, which never leaves the MCP server; Keycloak
+    # spends the code on the failed try, so the host's own exchange fails too and it starts over.
+    redirect = "http://127.0.0.1:50002/callback"
+    right, challenge = _pkce()
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        back, _ = await _sign_in(_Browser(http), _authorize_url(issuer, redirect, challenge, "s"),
+                                 redirect, "alice")
+    code = _code_of(back)
+    wrong = _pkce()[0] if verifier == "another" else None
+    assert (await _exchange(issuer, code, redirect, wrong)).status_code == 400
+    assert (await _exchange(issuer, code, redirect, right)).status_code == 400
+
+
+async def test_a_code_issued_without_a_challenge_needs_no_verifier(issuer):
+    # PKCE is optional at the client (the device grant would demand it too): a code asked for
+    # without a challenge is exchanged without a verifier. Only the host's own requests carry one;
+    # the protection against a sign-in started by someone else is the password form above.
+    redirect = "http://127.0.0.1:50004/callback"
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        back, _ = await _sign_in(_Browser(http), _authorize_url(issuer, redirect, "", "s"), redirect, "alice")
+    assert (await _exchange(issuer, _code_of(back), redirect, None)).status_code == 200
+
+
+@pytest.mark.parametrize("redirect", [
+    "http://evil.example/callback",
+    "http://127.0.0.1.evil.example/callback",
+    "http://127.0.0.1@evil.example/callback",
+    "https://127.0.0.1:8443/callback",
+    "http://localhost:50000/callback",
+    "http://[::1]:50000/callback",
+])
+async def test_a_redirect_to_any_other_host_is_refused(issuer, redirect):
+    _, challenge = _pkce()
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as client:
+        resp = await client.get(_authorize_url(issuer, redirect, challenge, "s"))
+    # Keycloak shows its own error page and sends nobody to the redirect.
+    assert resp.status_code == 400 and "location" not in resp.headers, (resp.status_code, resp.headers)
+    assert "redirect_uri" in resp.text
+
+
+async def test_the_device_login_stays_without_pkce(issuer):
+    # A host before ADR-040 asks for its device code without PKCE. Keycloak 26 applies a client's
+    # "PKCE required" to the device grant too and would refuse every such host (invalid_request),
+    # so the client leaves PKCE optional and the host sends S256 itself (ADR-040 point 6).
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.post(f"{issuer}/protocol/openid-connect/auth/device",
+                                 data={"client_id": CLIENT, "scope": "openid offline_access"})
+    assert resp.status_code == 200 and resp.json()["device_code"], resp.text
