@@ -1722,6 +1722,14 @@ SHOWN_ELSEWHERE = ("your human sees the link and the code outside this session (
                    "login line, /choirbus:join, the browser); they are not yours to show")
 
 
+def _no_login_reason() -> str:
+    """Why no login runs, where the server knows it: the closed gate (RT-6.48 step 11; the detail
+    stays in `settings`), or a ?owner= join's login waiting for the client's name (#1275); else ''."""
+    if hostsettings.gate():
+        return GATED_LOGIN
+    return NAME_WAIT_WHY if _awaits_name() else ""
+
+
 def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
     """The NATS login's state (RT-6.34 step 9) for `bus_info.login` and the hook API's login
     routes alike: `login.describe` with this server's cause rule, so an error shows as a tool's
@@ -1730,10 +1738,8 @@ def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
     the person (hostjoin.keeps_code_out fails closed); the hook API's routes, the harness's own
     way, keep them."""
     running = login.current()
-    if running is None and not reason and hostsettings.gate():
-        reason = GATED_LOGIN  # RT-6.48 step 11: no login starts; the detail stays in `settings`
-    if running is None and not reason and _awaits_name():
-        reason = NAME_WAIT_WHY  # #1275: a ?owner= join's login waits for the client's name
+    if running is None and not reason:
+        reason = _no_login_reason()
     out = login.describe(running.state() if running is not None else None, _cause_text, reason)
     if for_model and "code" in out and hostjoin.keeps_code_out(stats.client_name()):
         for key in ("link", "code", "tell_human"):
