@@ -49,13 +49,13 @@ func TestTheBotRecordsAreTheHostFixtures(t *testing.T) {
 		b := &Bots{Prefix: "ab-", Log: quiet(), NATS: p, Aliases: tc.aliases,
 			Now: func() time.Time { return fixtureNow }}
 		if tc.username == "" {
-			b.announce(fxAgent, nil, "")
+			b.announce(fxAgent, noLink)
 		} else {
 			name := b.botName(fxAgent)
 			if name != tc.username {
 				t.Fatalf("%s: the bot is made as %q, want %q", tc.file, name, tc.username)
 			}
-			b.announce(fxAgent, &core.Agent{ID: fxBot, Username: name}, fxOwner)
+			b.announce(fxAgent, botLink{&core.Agent{ID: fxBot, Username: name}, fxOwner})
 		}
 		if p.subject != RecordPrefix+fxAgent+".v1" {
 			t.Fatalf("%s: published on %q", tc.file, p.subject)

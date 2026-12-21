@@ -39,17 +39,20 @@ func (h *handler) dropMandatesNaming(ctx context.Context, name string) {
 		if !names(c, name) {
 			continue
 		}
-		if err := h.dropMandate(ctx, c.Name, name); err != nil {
+		if err := h.dropMandate(ctx, mandateRef{of: c.Name, named: name}); err != nil {
 			h.cfg.Log.Warn("mandate naming a closed home not ended", "channel", c.Name, "named", name, "reason", err.Error())
 		}
 	}
 }
 
-// dropMandate ends the mandate of the home `of` when it still names `named`;
+// mandateRef names a mandate: the home `of` that holds it and the home `named` it names.
+type mandateRef struct{ of, named string }
+
+// dropMandate ends the mandate of the home ref.of when it still names ref.named;
 // an error says it stands.
-func (h *handler) dropMandate(ctx context.Context, of, named string) error {
+func (h *handler) dropMandate(ctx context.Context, ref mandateRef) error {
 	for range writeRetries {
-		done, err := h.dropOnce(ctx, of, named)
+		done, err := h.dropOnce(ctx, ref)
 		if done || err != nil {
 			return err
 		}
@@ -59,12 +62,12 @@ func (h *handler) dropMandate(ctx context.Context, of, named string) error {
 
 // dropOnce is one try of dropMandate: done when there is nothing left to end
 // or it is ended, not done (no error) when the entry changed meanwhile.
-func (h *handler) dropOnce(ctx context.Context, of, named string) (bool, error) {
-	c, rev, found, err := h.store.Channel(ctx, of)
+func (h *handler) dropOnce(ctx context.Context, ref mandateRef) (bool, error) {
+	c, rev, found, err := h.store.Channel(ctx, ref.of)
 	if err != nil {
 		return false, err
 	}
-	if !found || !names(c, named) {
+	if !found || !names(c, ref.named) {
 		return true, nil
 	}
 	c.Agents = c.Agents.WithoutMandate()
@@ -73,7 +76,7 @@ func (h *handler) dropOnce(ctx context.Context, of, named string) (bool, error) 
 		return false, nil
 	}
 	if err == nil {
-		h.cfg.Log.Info("mandate ended: the home it names is closed", "channel", of, "named", named)
+		h.cfg.Log.Info("mandate ended: the home it names is closed", "channel", ref.of, "named", ref.named)
 	}
 	return err == nil, err
 }
@@ -93,7 +96,7 @@ func (h *handler) mandateStillOpen(ctx context.Context, home string, p agentsPla
 	if err == nil && stands(target, found) {
 		return nil
 	}
-	if derr := h.dropMandate(ctx, home, p.mandate.Home); derr != nil || err != nil {
+	if derr := h.dropMandate(ctx, mandateRef{of: home, named: p.mandate.Home}); derr != nil || err != nil {
 		h.cfg.Log.Warn("mandate not kept, not ended either", "channel", home, "named", p.mandate.Home)
 		return &deny{http.StatusServiceUnavailable, "mandate: the named home could not be checked; try again"}
 	}
