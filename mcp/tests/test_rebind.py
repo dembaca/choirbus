@@ -92,7 +92,8 @@ def test_a_call_through_another_client_never_moves(client: str):
 
 async def test_a_hook_api_request_binds_the_server():
     """RT-6.60 step 4: a hook that found the server under its id (an ordinary start's
-    SessionStart hook) binds it, so only `--continue`'s server stays unbound; arming does not."""
+    SessionStart hook) binds it, so only `--continue`'s server stays unbound; the arming too,
+    which moves it only on the armed path."""
     import httpx
 
     async def no_client() -> None:
@@ -102,14 +103,13 @@ async def test_a_hook_api_request_binds_the_server():
     await a.start(write_file=False)
     try:
         async with httpx.AsyncClient(base_url=a.endpoint, headers={"Authorization": f"Bearer {a.key}"}) as h:
-            assert (await h.post("/v1/rebind/arm", json={})).status_code == 200
-            assert not rebind.bound()
             async with httpx.AsyncClient(base_url=a.endpoint) as anon:
                 assert (await anon.get("/v1/info")).status_code == 401
             assert not rebind.bound()
-            await h.get("/v1/info")
+            assert (await h.post("/v1/rebind/arm", json={})).status_code == 200
             assert rebind.bound()
             assert rebind.check(NEW, rebind.PROMPT, C) == "already bound"
+            assert rebind.check(NEW, "clear", C) == ""
     finally:
         await a.close()
 

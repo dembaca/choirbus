@@ -547,10 +547,9 @@ class HookAPI:
         if why := client_session_refusal(sent, unnamed_ok=route is waiting):
             log.warning("hook API %s %s refused: %s", method, url.path, why)
             return 403, {"error": why, "client_session": "refused"}
-        if route is not rebind_arm:
-            # A hook or script found this server under its session id (RT-6.60 step 4): the
-            # first prompt's rebind call then moves nothing, only `--continue` stays unbound.
-            rebind.note_bound()
+        # A hook or script found this server under its session id (RT-6.60 step 4): the first
+        # prompt's rebind call then moves nothing, only `--continue`'s server stays unbound.
+        rebind.note_bound()
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
         payload, refused = _body(route, method, raw, query)
         if refused is not None:

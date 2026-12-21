@@ -8057,7 +8057,7 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    3. **`--continue` and `--resume` without an id: bound at the first prompt** (the owner's
       decision 2). A `UserPromptSubmit` `mcp_tool` hook calls the tool with `source` `prompt` at
       every prompt. Unarmed, it moves only a server that is not bound yet: a call with the
-      server's own id binds it, and so does any authenticated hook API request but the arming (a
+      server's own id binds it, and so does any authenticated hook API request (the arming too; a
       hook that found the server under its id: an ordinary start's `SessionStart` hook already),
       so only a `--continue` launch's server stays unbound; while it is unbound a call with
       another id moves it once. A bound server ignores it. The prompt hook beside that first call
