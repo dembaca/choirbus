@@ -12,7 +12,7 @@ func TestReservedNamesAreRefused(t *testing.T) {
 	c := Config{Account: "BUS", Subjects: Subjects{Prefix: "chat", Presence: "pres", Stats: "st", Req: "rq"}}.WithDefaults()
 	c.Console = Console{ClientID: "console", OperatorGroup: "/ops", PersonPrefix: "human-"}.withDefaults()
 	for _, n := range []string{
-		"account", "accounts", "ask", "attest", "bot", "bridge", "bus", "ch", "crown",
+		"account", "accounts", "ask", "askhint", "attest", "bot", "bridge", "bus", "ch", "crown",
 		"deliver", "directory", "dm", "hu", "import", "member", "metrics", "notice",
 		"person", "planb", "presence", "req", "stats", "v1", "x",
 		"chat", "pres", "st", "rq", // the configured prefixes

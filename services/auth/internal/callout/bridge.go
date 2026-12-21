@@ -168,6 +168,7 @@ func (s Subjects) bridgePermissions(carried []string) jwt.Permissions {
 		{"bridge_crown", pres + ".crown.*.*"},
 		{"bridge_identity", pres + ".identity.*.v1"},
 		{"bridge_members", pres + ".member.*.*"},
+		{"bridge_askhint", pres + ".askhint.*.*"},
 		{"bridge_attest", pres + ".attest.*.v1"},
 		{"bridge_homes", pres + ".home.*.v1"},
 	} {

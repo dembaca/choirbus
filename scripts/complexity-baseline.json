@@ -7,7 +7,7 @@
   "console/server/src/console_server/config.py::find": [17],
   "console/server/src/console_server/fleet.py::asks": [16],
   "console/server/src/console_server/fleet.py::graph": [19],
-  "console/server/src/console_server/fleet.py::on_delivery": [39],
+  "console/server/src/console_server/fleet.py::on_delivery": [36],
   "console/server/src/console_server/fleet.py::on_notice": [16],
   "console/server/src/console_server/httpd.py::_serve": [22],
   "console/server/src/console_server/metrics_service.py::_run": [17],
