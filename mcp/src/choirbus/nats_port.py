@@ -5148,11 +5148,12 @@ class NatsPort:
     def _renews_everywhere(bus: Any, home: str, place: float) -> bool:
         """Whether a renewal that keeps its place may go out (RT-6.38 step 1): the claim is no
         older than natsbus.RENEW_SINCE_MAX_SEC (past that it renews as a plain claim, the rule of
-        every host), and every agent whose claim counts in the home's order runs 0.131.0 or newer;
+        every host), and every agent with a claim or a membership in the home (the stream keeps
+        both 24 h, so one whose presence lapsed a minute ago still counts) runs 0.131.0 or newer;
         a host before it reads the renewal as a plain claim, and the two orders would differ."""
         if bus.server_now - place > natsbus.RENEW_SINCE_MAX_SEC:
             return False
-        for agent in bus.candidates(home):
+        for agent in sorted(set(bus.claim_info(home)) | set(bus.member_names(home))):  # held 24 h, not 90 s
             version = release.from_status(bus.card_of(agent).release or "").get("version", "")
             if release._key(version) < RENEW_KEEPS_PLACE:
                 return False

@@ -1723,3 +1723,19 @@ async def test_a_renewal_that_keeps_its_place_goes_out_only_to_a_fleet_that_read
     w.fake.presence[NAME_ME] = w.fake.presence[NAME_A] = "online"
     await w.tick()
     assert w.fake.renewals == [] and len(w.fake.claimed_homes) == 2  # a week old: plain, the same on every host
+
+
+async def test_an_older_agent_whose_presence_lapsed_still_holds_the_renewal_back(w: World) -> None:
+    """RT-6.38 step 1: the check reads every claim and membership the stream still keeps (24 h),
+    not only the fresh presences: an agent on 0.130.0 that hung for a minute reads a renewal as
+    a plain claim when it is back, and would hold the crown in its own view."""
+    await _two(w, me_first=True)
+    await w.tick()
+    w.fake.members.add((HOME, NAME_B))
+    w.fake.claims[HOME][NAME_B] = (7, w.fake.server_now)
+    w.fake.presence.pop(NAME_B, None)  # no fresh presence: not a candidate now
+    w.fake.cards[NAME_B] = natsbus.PresenceCard(release="v0.130.0 plugin")
+    w.fake.presence[NAME_ME] = w.fake.presence[NAME_A] = "online"
+    w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
+    await w.tick()
+    assert w.fake.renewals == [] and len(w.fake.claimed_homes) == 1

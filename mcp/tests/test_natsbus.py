@@ -3288,10 +3288,17 @@ async def test_a_renewed_claim_outlives_the_streams_max_age_and_a_replay_reads_i
     await _presence(bus, "agent-e", 30, now)
     await _crown_msg(bus, "member", "agent-e", 31, now, encode_claim())
     await _crown_msg(bus, "crown", "agent-e", 32, now, encode_claim(since=now - 100))  # forged: not 23 h old
+    # The limit, said honestly: a new agent that no host saw claim can name any place up to 7 days
+    # back and every host gives it that place; who stands (RT-6.53 step 1) and that the crown
+    # authorises nothing (ADR-001) bound it, no further mechanism does.
+    await _presence(bus, "agent-f", 40, now)
+    await _crown_msg(bus, "member", "agent-f", 41, now, encode_claim())
+    await _crown_msg(bus, "crown", "agent-f", 42, now, encode_claim(since=now - natsbus.RENEW_SINCE_MAX_SEC + 1))
+    assert bus.claim_info("home")["agent-f"] == (42, now - natsbus.RENEW_SINCE_MAX_SEC + 1)
     assert bus.claim_info("home")["agent-b"] == (21, now - 80_000)
     assert bus.claim_info("home")["agent-c"] == (22, now) and bus.claim_info("home")["agent-d"] == (23, now)
     assert bus.claim_info("home")["agent-e"] == (32, now)  # a plain claim: behind, no first place
-    assert bus.candidates("home") == ["agent-b", "agent-a", "agent-c", "agent-d", "agent-e"]
+    assert bus.candidates("home") == ["agent-f", "agent-b", "agent-a", "agent-c", "agent-d", "agent-e"]
     assert bus.claim_seen("home")["agent-b"] == now
 
 
