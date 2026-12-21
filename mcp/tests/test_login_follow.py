@@ -77,6 +77,39 @@ async def test_a_second_session_waits_for_the_first_ones_approval_and_takes_its_
     assert second.state().state == "token"
 
 
+async def test_a_declined_approval_cools_the_follower_down_and_leaves_no_mark(quick):
+    """RT-6.34 steps 8 and 10 (#1260, the review of 855df7ce5): the first session's approval is
+    declined; the follower reads its cooldown mark once it has the lock and starts no second
+    approval at the device; the approval mark is gone with the failed approval."""
+    store, script, gate = keystore.Ephemeral(), Script(device_errors=("access_denied",)), asyncio.Event()
+    first = login.Login(login.Settings(ISSUER, "agent-bus"), store=store, human=lambda: "alice",
+                        http=httpx.AsyncClient(transport=httpx.MockTransport(script)),
+                        notifier=_Quiet(), sleep=lambda s: gate.wait())
+    second = mk(store, transport=httpx.MockTransport(script), notifier=_Quiet())
+    a = asyncio.create_task(first.access_token())
+    await _until(lambda: _mark(store) is not None)
+    b = asyncio.create_task(second.access_token())
+    await _until(lambda: second.state().by == "other")
+    gate.set()
+    with pytest.raises(login.ApprovalDenied):
+        await a
+    with pytest.raises(login.CoolingDown):
+        await b
+    assert script.device_requests == 1                   # no second approval at the device
+    assert _mark(store) is None
+
+
+async def test_a_stale_mark_is_removed_by_the_next_login_that_takes_the_lock(quick):
+    """The review of 855df7ce5, finding 1: a mark a killed process left must not hold a later
+    follower; the next login that holds the lock removes it, and with the lock free nobody waits."""
+    store, script = keystore.Ephemeral(), Script()
+    put(store, "refresh-secret-0")
+    store.save(keystore.approval_entry(ISSUER, "agent-bus", "alice"), "1e12")
+    lg = mk(store, transport=httpx.MockTransport(script), notifier=_Quiet())
+    await lg.access_token()
+    assert _mark(store) is None and script.device_requests == 0
+
+
 async def test_without_a_mark_the_lock_wait_still_ends_with_its_error(quick):
     """A held lock without an approval mark (a server that did not end) stops as before (#427)."""
     store = keystore.Ephemeral()

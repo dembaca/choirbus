@@ -141,10 +141,10 @@ ROTATE_LOCK_WAIT_SEC = 1.5
 # #1260: another process's device approval that this one follows (the store's approval mark,
 # RT-6.34 step 10): waited for up to its deadline plus this slack (the token is stored just after
 # the approval), never longer than APPROVAL_FOLLOW_MAX_SEC however far ahead a mark says.
-APPROVAL_FOLLOW_SLACK_SEC = 10.0
+APPROVAL_FOLLOW_SLACK_SEC = 30.0
 APPROVAL_FOLLOW_MAX_SEC = 900.0
-# How often the waiting process reads the approval mark again.
-APPROVAL_MARK_READ_SEC = 1.0
+# How often the waiting process reads the approval mark again (a keychain read is a subprocess).
+APPROVAL_MARK_READ_SEC = 3.0
 # The route's whole answer: the lock wait above plus the store's own calls (the key, the stored
 # login, the removals; a keychain answers each through a subprocess). Past it the person gets
 # ROTATE_SLOW and the work goes on in this server, its end in the log.
@@ -621,6 +621,9 @@ class Login:
         host cools down."""
         entry = keystore.refresh_entry(self.settings.issuer, self.settings.client_id, human)
         async with self._file_lock(entry, follow=human):
+            # #1260: holding the lock, no approval of another process runs: a mark left now is
+            # stale (its process was killed), and must not hold a later follower for its span.
+            await self._io(self._drop_stale_mark, human)
             # `rotate` may have run while this waited for the lock (it takes no `self._lock`): the
             # store is empty now, and an approval would bind a new login to the old key.
             if self._kept is not None:
@@ -867,9 +870,10 @@ class Login:
         interval = max(1, _int(body.get("interval"), DEFAULT_INTERVAL_SEC))
         deadline = self._now() + grant.expires_in
         outcome = "failed"
-        # #1260: the other sessions on this store wait for this approval instead of giving up
-        await self._io(self._mark_approval, human, grant.expires_in)
         try:
+            # #1260: the other sessions on this store wait for this approval instead of giving
+            # up; inside the try, so the finally removes the mark whatever ends the approval
+            await self._io(self._mark_approval, human, grant.expires_in)
             try:
                 opened = await self._notifier.waiting(grant)
                 self._browser = opened if isinstance(opened, bool) else None
@@ -1043,6 +1047,18 @@ class Login:
             self._store.delete(self._approval_name(human))
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("login: the approval mark was not removed (%s)", type(exc).__name__)
+
+    def _drop_stale_mark(self, human: str) -> None:
+        """Under the entry's lock: a mark there is one a killed process left (the live approver
+        holds the lock and removes its own), so it goes; read first, so a refresh without a mark
+        writes nothing."""
+        try:
+            if self._store.load(self._approval_name(human)) is None:
+                return
+        except (keystore.KeyStoreError, OSError):
+            return
+        log.info("login: a stale approval mark of an ended process is removed")
+        self._clear_approval(human)
 
     def _follow_mark(self, human: str) -> float:
         """Another process's approval mark, read while its holder has the lock: the monotonic
