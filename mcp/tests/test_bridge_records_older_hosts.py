@@ -94,8 +94,10 @@ PROVEN = {
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # #1265 (0.131.0, RT-6.11 step 11): natsbus gained the hint record's publisher (`publish_hints`,
         # `_hint_subject`) and the walk reaches askhint.py; the bus writes it, no host reads it, and
-        # no reader of a bridge record changed: the tags pass again
-        "0a9cd771b34c7859c79b13647aa9f185367960caea08b7f783da143902efbeb8",
+        # no reader of a bridge record changed: the tags pass again; #1295 (0.131.0, RT-6.52 step 8):
+        # natsbus reads other agents' ask records (`_on_ask_record`, `ask_records`), an agent's
+        # record, no bridge's, and dispatches crown, member and ask records by one table: the tags pass again
+        "2a833684d749e7cc05993a8103d4b67fa92acdd39f95ffab3840a6f4ee46a80d",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

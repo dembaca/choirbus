@@ -363,6 +363,27 @@ class _HistoryError(Exception):
     """The bridge's history answer does not hold together: the read stays empty."""
 
 
+def held_in_records(posts: Sequence[Post], records: Mapping[str, natsbus.AskRecord],
+                    asker: Callable[[Post], str]) -> dict[str, bool]:
+    """ChatPort.held_by_askers over these records: an ask post whose own agent's record (by
+    `asker`, never another's) lists it as an approval not answered. A plain 👎 refuses one with
+    exactly go / no-go, or with no answers where its card was not cut (shed answers are not
+    known: held, the safe side)."""
+    out: dict[str, bool] = {}
+    for p in posts:
+        rec = records.get(asker(p)) if p.kind == a2a.ASK else None
+        ask = next((a for a in rec.asks if a.mm == p.id), None) if rec is not None else None
+        if ask is not None and ask.kind == "approval" and not ask.answered:
+            out[p.id] = _plain_no(ask)
+    return out
+
+
+def _plain_no(ask: natsbus.OpenAsk) -> bool:
+    if ask.answers:
+        return [a.strip().lower() for a in ask.answers] == ["go", "no-go"]
+    return not ask.cut
+
+
 class BusLike(Protocol):
     """What the port needs of a natsbus.NatsBus (a fake in the unit tests)."""
 
@@ -495,6 +516,8 @@ class BusLike(Protocol):
 
     @property
     def server_now(self) -> float: ...
+
+    def ask_records(self) -> dict[str, natsbus.AskRecord]: ...
 
 
 def post_id(channel: str, seq: int) -> str:
@@ -3625,6 +3648,18 @@ class NatsPort:
         else:
             self._approved.pop(key, None)
             _remember(self._unapproved, key)
+
+    async def held_by_askers(self, posts: Sequence[Post]) -> dict[str, bool]:
+        bus = self._live()
+        records = bus.ask_records() if bus is not None else {}
+        if not records:
+            return {}
+        me, bot = bus.name if bus is not None else "", self.bot_id
+
+        def asker(p: Post) -> str:
+            return me if bot and p.user_id == bot else p.user_id
+
+        return held_in_records(posts, records, asker)
 
     async def unapproved(self, posts: Sequence[Post]) -> set[tuple[str, ...]]:
         """What of these came over NATS from a person without a fresh approver record, as

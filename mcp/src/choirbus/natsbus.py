@@ -1031,7 +1031,7 @@ def normalise_trusted(names: Iterable[str]) -> tuple[tuple[str, ...], bool]:
 
 # --- the open asks, one record per agent (RT-6.43 step 5, ADR-015 addition of 2026-11-25) -----
 # `<presence>.ask.<home>.<name>` in PRESENCE: the asking agent's open asks, for the operator
-# console. A title, and since the owner's decision of 2026-11-28 (ask 9s1x3af91fnp9bzbgwefpeer5c)
+# console and, since #1295, the agents of its channels (whether an ask is still open). A title, and since the owner's decision of 2026-11-28 (ask 9s1x3af91fnp9bzbgwefpeer5c)
 # optionally the ask's card; bounded so that no agent can stretch it. The console server
 # hands the card only to the asked human and the people the asking agent trusts.
 ASK_MAX = 20  # asks in one record; the rest is counted in `more`
@@ -2605,6 +2605,9 @@ class NatsBus:
         self._anchors: dict[str, tuple[int, float, AnchorRecord | None]] = {}
         # channel -> (stream sequence, server time, exp) of the bridge's signal; exp 0: none
         self._bridge_signal: dict[str, tuple[int, float, float]] = {}
+        # #1295: the ask records of the agents of this agent's granted channels, by agent:
+        # (stream seq, server time, exp, record); the newest by the server's order counts
+        self._ask_records: dict[str, tuple[int, float, float, AskRecord]] = {}
         # channel -> the bot prefix its newest signal that had one named (RT-6.36 step 4); kept
         # when a later signal has none or the signal runs out: the copies made stay in the channel
         self._bridge_prefix: dict[str, str] = {}
@@ -3747,6 +3750,33 @@ class NatsBus:
         """The newest server timestamp this host has seen: its "now" for every age."""
         return self._server_now
 
+    def _on_member(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
+        """`<presence>.member.<channel>.<agent>`: the agent's membership claim, newest counts."""
+        decode_claim(data)
+        members = self._members.setdefault(channel, {})
+        seq0, at0 = members.get(agent, (0, 0.0))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            members[agent] = (ack.stream_seq, ack.time)
+
+    def _on_ask_record(self, home: str, agent: str, data: bytes, ack: Any) -> None:
+        """An agent's ask record (#1295, RT-6.52 step 8), strict as the console's reader
+        (decode_ask_record, an NATS post id only of the subject's home): one that does not
+        decode raises MessageError and erases nothing. Its `exp` counts no later than
+        ASK_VALID_SEC after the server stored it, as at the console (the agent's clock is not
+        trusted)."""
+        record = decode_ask_record(data, home=home)
+        seq0, at0, _exp, _rec = self._ask_records.get(agent, (0, 0.0, 0.0, record))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            self._ask_records[agent] = (ack.stream_seq, ack.time,
+                                        min(float(record.exp), ack.time + ASK_VALID_SEC), record)
+
+    def ask_records(self) -> dict[str, AskRecord]:
+        """agent -> its fresh ask record (#1295): by the server's clock, which stands still
+        while nothing arrives, so none is fresh then (the chat decides, as before)."""
+        if not self.connected or self.own_echo_age() > OWN_ECHO_SEC:
+            return {}
+        return {a: row[3] for a, row in self._ask_records.items() if row[2] > self._server_now}
+
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]:
         """agent -> (stream sequence, server time) of its crown claim in the channel."""
         return {a: (seq, self._claim_at.get((channel, a), 0.0))
@@ -4454,14 +4484,9 @@ class NatsBus:
                     self._owners[agent] = owner
                 else:
                     self._owners.pop(agent, None)
-            elif len(t) == 4 and t[0] == p and t[1] == "crown" and CHANNEL_RE.fullmatch(t[2]) and self.agent_ok(t[3]):
-                self._on_claim(t[2], t[3], msg.data, ack)
-            elif len(t) == 4 and t[0] == p and t[1] == "member" and CHANNEL_RE.fullmatch(t[2]) and self.agent_ok(t[3]):
-                decode_claim(msg.data)
-                members = self._members.setdefault(t[2], {})
-                seq0, at0 = members.get(t[3], (0, 0.0))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    members[t[3]] = (ack.stream_seq, ack.time)
+            elif len(t) == 4 and t[0] == p and t[1] in _CHANNEL_RECORDS and CHANNEL_RE.fullmatch(t[2]) \
+                    and self.agent_ok(t[3]):
+                _CHANNEL_RECORDS[t[1]](self, t[2], t[3], msg.data, ack)
             elif len(t) == 5 and t[0] == p and t[1] == "notice" and t[3] in NOTICE_VERDICTS \
                     and t[4] == "v1" and owner_of_token(t[2]):
                 await self._on_notice_msg(t[2], t[3], msg, ack)
@@ -4503,3 +4528,9 @@ class NatsBus:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed presence message (seq %d): %s", ack.stream_seq, exc)
+
+
+# The per-channel records of an agent, `<presence>.<kind>.<channel>.<agent>`, by kind: the crown
+# claim (RT-6.38), the membership claim and, since #1295, the ask record (RT-6.52 step 8).
+_CHANNEL_RECORDS: dict[str, Callable[[NatsBus, str, str, bytes, Any], None]] = {
+    "crown": NatsBus._on_claim, "member": NatsBus._on_member, "ask": NatsBus._on_ask_record}

@@ -64,6 +64,9 @@ class Client:
     async def unapproved(self, posts):
         return set()  # nothing over NATS (RT-6.42)
 
+    async def held_by_askers(self, posts):
+        return {}  # no ask record read (#1295)
+
     async def trusted_humans(self):
         return self.trusted
 

@@ -380,7 +380,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     found = items(posts, names, classes, rows, _reachable(roster), now_ms, trusted,
                   me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved,
                   over_nats=await lease.channel_over_nats(client, chan),
-                  held=asks.held_asks(uid))
+                  held={**await client.held_by_askers(posts), **asks.held_asks(uid)})
     if chan:
         for i in found:
             i["channel"] = name

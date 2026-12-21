@@ -195,6 +195,14 @@ class ChatPort(Protocol):
         event did. Empty where nothing comes over NATS (the Mattermost adapter always)."""
         ...
 
+    async def held_by_askers(self, posts: Sequence[Post]) -> dict[str, bool]:
+        """#1295, RT-6.52 step 8: of these posts the asks for an approval that the fresh ask record
+        of the agent that posted each states unanswered, as asks.held_asks maps its own: post id ->
+        whether a plain 👎 refuses it. Only the asking agent's record counts for its ask: one that
+        names another agent's post is passed over. Empty where nothing comes over NATS (the
+        Mattermost adapter always)."""
+        ...
+
     async def may_approve(self, user_id: str) -> bool | None:
         """Whether a trusted human's event may approve an ask (RT-6.42 step 9): for a person
         over NATS, a fresh record of the login service that says `approver`; None where the

@@ -1183,6 +1183,12 @@ def _why(exc: BaseException) -> str:
     return (str(exc).split(" for url ")[0] or type(exc).__name__)[:120]
 
 
+async def _held(client: Any, posts: Sequence[Post], uid: str) -> dict[str, bool]:
+    """The asks held open (tasks.open_asks' `held`): by their askers' fresh ask records
+    (#1295), this session's own by its ask file (asks.held_asks, #1293), which wins."""
+    return {**await client.held_by_askers(posts), **asks.held_asks(uid)}
+
+
 async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], trusted: Mapping[str, str],
                      foreign: set[str], roster: Sequence[Any],
                      channel_id: str = "") -> tuple[list[dict[str, Any]], dict[str, int]]:
@@ -1192,9 +1198,10 @@ async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], t
     stall check leaves it out (tasks.actionable, RT-6.19 step 2). Counted, so they are never
     hidden without a word."""
     uid = await _my_id(client)
-    # #1293: this host's own approvals that no counted answer settled stay open (RT-6.52)
+    # #1293: this session's own approvals that no counted answer settled stay open, and #1295
+    # another agent's by its fresh ask record (RT-6.52 step 8)
     found = tasks.open_asks(posts, names, trusted, foreign, await client.unapproved(posts),
-                            asks.held_asks(uid))
+                            await _held(client, posts, uid))
     if not roster:
         # unknown, not "nobody live": a live caller is on its own roster, so an empty one is a
         # read that failed or a session whose status is not mirrored (7jy3's review)
