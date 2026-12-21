@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from choirbus import pendingpost
-from choirbus.pendingpost import Announced, Announcer, body
+from choirbus.pendingpost import Announced, Announcer, Waiting, body
 
 CONSOLE = "https://console.example"
 URL = CONSOLE + "/join/v1/pending"
@@ -41,17 +41,16 @@ class Sleeps:
             raise asyncio.CancelledError
 
 
-CREATE = body("Alice", "~Dev", "laptop", "proj", "claude-code")
+CREATE = body(Waiting("Alice", "~Dev", "proj", "claude-code", "laptop"))
 
 
 def test_the_body_has_no_link_or_code_and_lowercases_the_owner_and_home() -> None:
     assert CREATE == {"v": 1, "owner": "alice", "home": "dev", "host": "laptop", "project": "proj",
                       "harness": "claude-code"}
-    assert body("a", "dev", "h‮evil​", "p", "emacs")["host"] == "hevil"  # type: ignore[index]
-    assert body("a", "dev", "h", "p", "emacs")["harness"] == "other"  # type: ignore[index]
-    assert body("", "dev", "h", "p", "pi") is None and body("a", "", "h", "p", "pi") is None
-    assert body("a b", "dev", "h", "p", "pi") is None
-    assert body(".alice", "dev", "h", "p", "pi") is None and body("a", "_dev", "h", "p", "pi") is None
+    assert body(Waiting("a", "dev", "p", "emacs", "h\u202eevil\u200b"))["host"] == "hevil"  # type: ignore[index]
+    assert body(Waiting("a", "dev", "p", "emacs", "h"))["harness"] == "other"  # type: ignore[index]
+    for owner, home in [("", "dev"), ("a", ""), ("a b", "dev"), (".alice", "dev"), ("a", "_dev")]:
+        assert body(Waiting(owner, home, "p", "pi", "h")) is None, (owner, home)
 
 
 async def test_create_renew_and_end_on_cancel() -> None:
@@ -141,12 +140,12 @@ async def test_without_a_body_nothing_is_posted(monkeypatch: pytest.MonkeyPatch)
 
 # --- the line at every prompt (GET /v1/login/prompt, RT-6.34 step 3) ---------------------------
 
-def _login_now(monkeypatch: pytest.MonkeyPatch, state: str, offered: bool, link: str = "", code: str = "") -> None:
+def _login_now(monkeypatch: pytest.MonkeyPatch, state: str, offered: bool) -> None:
     from choirbus import jointool, login
 
     class Running:
         def state(self) -> login.LoginState:
-            return login.LoginState(state, link=link, code=code)
+            return login.LoginState(state, link="https://kc.example/realms/r/device", code="BCDF-GHJK")
     monkeypatch.setattr(login, "current", lambda: Running())
     monkeypatch.setattr(jointool, "offered", lambda client, environ=None: offered)
 
@@ -162,7 +161,7 @@ def _login_now(monkeypatch: pytest.MonkeyPatch, state: str, offered: bool, link:
 async def test_the_prompt_line(monkeypatch: pytest.MonkeyPatch, state: str, offered: bool,
                                line: str | None) -> None:
     from choirbus import hookapi
-    _login_now(monkeypatch, state, offered, "https://kc.example/realms/r/device", "BCDF-GHJK")
+    _login_now(monkeypatch, state, offered)
     status, answer = await hookapi.login_prompt(None, {}, {})  # type: ignore[arg-type]
     assert status == 200 and answer.get("line") == line
 
@@ -222,3 +221,23 @@ async def test_settled_never_waits_for_a_slow_console(monkeypatch: pytest.Monkey
     await asyncio.wait_for(notifier.settled("approved"), 0.1)
     assert not ended.is_set()
     await asyncio.wait_for(ended.wait(), 1)
+
+
+async def test_the_prompt_line_needs_no_chat_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #1284: a session without a token has no NATS name, so no chat client; the route
+    answers through the hook API's dispatch all the same, never 503."""
+    import httpx
+
+    from choirbus import hookapi
+    _login_now(monkeypatch, "waiting", True)
+
+    async def no_client() -> None:
+        return None
+    api = hookapi.HookAPI(no_client)  # type: ignore[arg-type]
+    await api.start(write_file=False)
+    try:
+        async with httpx.AsyncClient(base_url=api.endpoint, headers={"Authorization": f"Bearer {api.key}"}) as h:
+            got = await h.get("/v1/login/prompt")
+    finally:
+        await api.close()
+    assert got.status_code == 200 and got.json() == {"line": "choirbus: not on the bus \u00b7 type /choirbus:join"}

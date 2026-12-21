@@ -1987,6 +1987,9 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
 
 def stop() -> None:
     global _current, _task
+    from . import pendingpost
+
+    pendingpost.stop()
     if isinstance(_current, Login):
         _current.cancel()
     if _task is not None:

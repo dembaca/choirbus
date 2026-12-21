@@ -1654,7 +1654,7 @@ async def login_prompt(client: ChatPort, query: Mapping[str, str], body: Mapping
     (ADR-040, RT-6.34 step 3), as the hook's `systemMessage`, which never reaches the model: with the
     harness's dialog offered, to type `/choirbus:join`; else the waiting device login's link and
     code. `{}` with a token, without a login, or with nothing to say. Reads only: it marks nothing
-    shown and starts nothing."""
+    shown and starts nothing. Needs no chat client: a session without a token has none."""
     from . import jointool
     from . import login as login_mod
 
@@ -1666,9 +1666,16 @@ async def login_prompt(client: ChatPort, query: Mapping[str, str], body: Mapping
         return 200, {}
     if jointool.offered(stats.client_name() or ""):
         return 200, {"line": PROMPT_JOIN}
-    if now.state == "waiting" and now.link and now.code:
-        return 200, {"line": PROMPT_CODE.format(link=now.link, code=now.code)}
-    return 200, {}
+    line = _code_line(now)
+    return 200, {"line": line} if line else {}
+
+
+def _code_line(now: Any) -> str:
+    """The waiting device login's line (its checked link and code), '' when none waits. Never
+    marked shown: it comes at every prompt while the approval waits."""
+    if now.state != "waiting" or not (now.link and now.code):
+        return ""
+    return PROMPT_CODE.format(link=now.link, code=now.code)
 
 
 async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1923,7 +1930,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
 # Routes that need no chat client: a session asks before its server is up or a bot is registered,
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).
 _NO_CLIENT_ROUTES = frozenset({instructions, login_link, login_shown, notice_shown, login_state,
-                               login_again, login_rotate, client_ui, info, rebind_arm})
+                               login_again, login_rotate, client_ui, info, rebind_arm, login_prompt})
 # The login's own routes, which the outbound check of RT-6.34 step 11 leaves alone.
 _LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again, login_rotate})
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.

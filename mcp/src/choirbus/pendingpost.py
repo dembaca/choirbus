@@ -11,9 +11,11 @@ one path, `POST`, a JSON body of exact keys, at most 1 KiB (console_server.joinp
 - renew `{"v":1,"id"}` -> 200, or 410 when the entry is gone (made again, once)
 - end `{"v":1,"id","end":true}` -> 200
 
-A console without the route answers 404: this process asks no more. 429 waits its `Retry-After`
-(at most 10 minutes) and tries once more; any other answer or error ends the announcement for
-this approval, and the login itself never waits for any of it.
+A console without the route answers 404: this process asks no more. A 429 at the creation waits
+its `Retry-After` (at most 10 minutes) and tries once more. A renewal answered 410 makes the entry
+again (without that wait); a renewal that fails or gets another answer is logged, and the next one
+comes at its time. A creation refused otherwise ends the announcement for this approval. The end
+is sent in the background: the login never waits for any of it.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ import logging
 import re
 import socket
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -59,13 +62,24 @@ def _text(value: str) -> str:
     return cleaned or "?"
 
 
-def body(owner: str, home: str, host: str, project: str, harness: str) -> dict[str, Any] | None:
+@dataclass(frozen=True)
+class Waiting:
+    """What the console's entry names: whose login waits, for which home, from where."""
+
+    owner: str
+    home: str
+    project: str = ""
+    harness: str = "other"
+    host: str = ""
+
+
+def body(who: Waiting) -> dict[str, Any] | None:
     """The create body, or None when the owner or the home would be refused (no announcement)."""
-    owner, home = owner.strip().lower(), home.strip().lstrip("~").lower()
+    owner, home = who.owner.strip().lower(), who.home.strip().lstrip("~").lower()
     if not _OWNER.fullmatch(owner) or not _HOME.fullmatch(home):
         return None
-    return {"v": 1, "owner": owner, "home": home, "host": _text(host or socket.gethostname().split(".")[0]),
-            "project": _text(project), "harness": harness if harness in HARNESSES else "other"}
+    return {"v": 1, "owner": owner, "home": home, "host": _text(who.host or socket.gethostname().split(".")[0]),
+            "project": _text(who.project), "harness": who.harness if who.harness in HARNESSES else "other"}
 
 
 def _post_sync(url: str, payload: dict[str, Any], environ: Mapping[str, str]) -> tuple[int, dict[str, Any], float]:
@@ -131,21 +145,26 @@ class Announcer:
         """Create the entry; the renewal interval, 0 when there is none to renew."""
         if self._console in _no_route:
             return 0
-        status, answer, retry = await self._post(self._url, self._create)
-        if status == 429 and not again:
-            await self._sleep(min(max(retry, 1.0), RETRY_MAX_SEC))
-            status, answer, retry = await self._post(self._url, self._create)
+        status, answer = await self._create_once(wait=not again)
         if status == 404:
             _no_route.add(self._console)
             log.info("join pending: the console has no %s; not asked again", PATH)
             return 0
-        entry = answer.get("id")
-        if status != 200 or not isinstance(entry, str) or not re.fullmatch(r"[0-9a-f]{32}", entry):
+        entry = _entry_id(status, answer)
+        if not entry:
             log.info("join pending: not created (HTTP %s)", status)
             return 0
         self._id = entry
         renew = answer.get("renew_sec")
         return float(max(RENEW_MIN_SEC, renew if isinstance(renew, int) else RENEW_DEFAULT_SEC))
+
+    async def _create_once(self, wait: bool) -> tuple[int, dict[str, Any]]:
+        """The create request; with `wait`, a 429 waits its Retry-After and asks once more."""
+        status, answer, retry = await self._post(self._url, self._create)
+        if status == 429 and wait:
+            await self._sleep(min(max(retry, 1.0), RETRY_MAX_SEC))
+            status, answer, _ = await self._post(self._url, self._create)
+        return status, answer
 
     async def _end(self) -> None:
         if not self._id:
@@ -154,6 +173,18 @@ class Announcer:
             await asyncio.wait_for(self._post(self._url, {"v": 1, "id": self._id, "end": True}), TIMEOUT_SEC)
         except Exception as exc:  # noqa: BLE001 - the console lets it expire on its own
             log.info("join pending: not ended (%s)", type(exc).__name__)
+
+
+def _entry_id(status: int, answer: dict[str, Any]) -> str:
+    """The new entry's id from a create answer, '' when it is none."""
+    entry = answer.get("id") if status == 200 else None
+    return entry if isinstance(entry, str) and re.fullmatch(r"[0-9a-f]{32}", entry) else ""
+
+
+def stop() -> None:
+    """The server stops: the ends still being sent are given up (the console lets them expire)."""
+    for task in list(_ending):
+        task.cancel()
 
 
 def create_body(environ: Mapping[str, str]) -> tuple[str, dict[str, Any]] | None:
@@ -165,7 +196,7 @@ def create_body(environ: Mapping[str, str]) -> tuple[str, dict[str, Any]] | None
         return None
     homes = [h.strip().lstrip("~") for h in config.env(hostjoin.HOME, environ=environ).split(",") if h.strip()]
     home = homes[0] if homes else url.home
-    created = body(url.owner or owners.responsible_human(), home, "", natsbus.project_word(), stats.harness())
+    created = body(Waiting(url.owner or owners.responsible_human(), home, natsbus.project_word(), stats.harness()))
     return (url.console, created) if created else None
 
 
