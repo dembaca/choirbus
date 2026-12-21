@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import type { JoinPending, JoinPendingEntry } from "../api/types"
-import { CODE_TEXT, JoinPendingView, headline } from "./JoinPending"
+import { CODE_TEXT, SAID_TEXT, JoinPendingView, headline } from "./JoinPending"
 
 const NOW = 1_800_000_000_000
 const entry = (over: Partial<JoinPendingEntry> = {}): JoinPendingEntry =>
@@ -26,6 +26,7 @@ describe("the logins that wait", () => {
     expect(html).toContain('href="https://kc.example/realms/ops/device"')
     expect(html).toContain('rel="noopener noreferrer"')
     expect(html).toContain(CODE_TEXT)
+    expect(html).toContain(SAID_TEXT)
   })
   it("has no button where the console serves no issuer, and escapes what a host sent", () => {
     const html = view({ entries: [entry({ host: "<img src=x onerror=1>" })], sign_in: null })

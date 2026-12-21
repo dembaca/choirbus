@@ -44,8 +44,8 @@ def test_the_three_forms_decode() -> None:
 @pytest.mark.parametrize("doc,field", [
     (b"[]", "body"), (b"{", "body"), (b"\xff", "body"), (b'{"v":1,"v":1,"id":"x"}', "body"),
     ({"v": 1}, "body"), ({**create(), "extra": 1}, "body"), ({"v": 1, "id": ID, "end": True, "x": 1}, "body"),
-    (create(v=2), "v"), (create(v=True), "v"), (create(v="1"), "v"),
-    (create(owner=""), "owner"), (create(owner="a b"), "owner"), (create(owner="x" * 65), "owner"),
+    (create(v=2), "v"), (create(v=True), "v"), (create(v="1"), "v"), (create(v=1.0), "v"),
+    (create(owner=""), "owner"), (create(owner="a b"), "owner"), (create(owner="Alice"), "owner"), (create(owner="x" * 65), "owner"),
     (create(owner=1), "owner"),
     (create(home="Dev"), "home"), (create(home=""), "home"), (create(home="a/b"), "home"),
     (create(host=""), "host"), (create(host="x" * 65), "host"), (create(host="a\nb"), "host"),
@@ -129,11 +129,45 @@ def test_thirty_posts_a_minute_per_network_bad_ones_counted() -> None:
     assert joinpending.answer(e, raw(create()), "10.0.0.1").status == 200
 
 
-def test_the_networks_kept_stay_bounded() -> None:
+def test_all_networks_together_are_bound_too() -> None:
+    clock = Clock()
+    e = Entries(now=clock)
+    for i in range(joinpending.POSTS_PER_MIN_ALL):
+        assert e.admit(f"10.{i // 256}.{i % 256}.0/24") == 0.0
+    wait = e.admit("10.99.99.0/24")
+    assert wait >= 1.0                       # a 301st network in the minute, whatever its own count
+    clock.t += 60.0
+    assert e.admit("10.99.99.0/24") == 0.0
+
+
+def test_rotating_networks_never_resets_a_counter_that_still_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(joinpending, "NETS_MAX", 8)
+    monkeypatch.setattr(joinpending, "POSTS_PER_MIN_ALL", 1000)
+    clock = Clock()
+    e = Entries(now=clock)
+    for _ in range(joinpending.POSTS_PER_MIN):
+        assert e.admit("held") == 0.0       # the network's own bound is used up
+    for i in range(20):                      # twenty other networks: the table is full many times over
+        e.admit(f"other{i}")
+    assert e.admit("held") > 0.0             # still counted, not cleared by the eviction
+    clock.t += 61.0
+    for i in range(20):
+        e.admit(f"later{i}")
+    assert "other0" not in e.posts and e.admit("held") == 0.0      # the quiet ones went, none that counts
+
+
+def test_the_global_bound_keeps_the_network_table_below_its_size() -> None:
+    # more than NETS_MAX networks cannot all have posted within one minute
+    assert joinpending.POSTS_PER_MIN_ALL < joinpending.NETS_MAX
+
+
+def test_open_entries_in_all_are_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(joinpending, "OPEN_MAX", 4)
     e = Entries()
-    for i in range(joinpending.NETS_MAX + 5):
-        e.admit(f"n{i}")
-    assert len(e.posts) <= joinpending.NETS_MAX
+    for i in range(4):
+        e.create(Create(f"o{i}", "dev", "h", "p", "pi"), f"10.{i}.0.1")
+    with pytest.raises(joinpending.Limit):
+        e.create(Create("late", "dev", "h", "p", "pi"), "10.9.0.1")
 
 
 def test_the_owner_alone_sees_an_entry_and_never_its_id() -> None:
@@ -142,7 +176,8 @@ def test_the_owner_alone_sees_an_entry_and_never_its_id() -> None:
     e.create(Create("b", "dev", "other", "p", "pi"), "10.0.0.1")
     shown = e.of("a")
     assert [s["host"] for s in shown] == ["h"] and e.of("c") == []
-    assert entry.id not in json.dumps(shown) and shown[0]["source"] == "10.0.0.1"
+    assert entry.id not in json.dumps(shown) and entry.id[:8] not in json.dumps(shown)
+    assert shown[0]["source"] == "10.0.0.1" and len(shown[0]["key"]) == 16
 
 
 def test_the_answers() -> None:
@@ -161,13 +196,15 @@ def test_the_answers() -> None:
 
 # --- the routes -----------------------------------------------------------------------------
 
-async def request(c: Console, method: str, path: str, body: bytes = b"",
-                  extra: str = "", ctype: str = "application/json") -> tuple[int, dict[str, str], dict[str, Any]]:
+JSON = "Content-Type: application/json\r\n"
+
+
+async def request(c: Console, method: str, path: str, body: bytes = b"", head: str = JSON
+                  ) -> tuple[int, dict[str, str], dict[str, Any]]:
+    """One raw request; ``head`` is the header lines after Host (a POST also gets its length)."""
     reader, writer = await asyncio.open_connection("127.0.0.1", c._http.bound_port)  # type: ignore[union-attr]
-    head = f"{method} {path} HTTP/1.1\r\nHost: x\r\n{extra}"
-    if method == "POST":
-        head += f"Content-Type: {ctype}\r\nContent-Length: {len(body)}\r\n"
-    writer.write(head.encode() + b"\r\n" + body)
+    length = f"Content-Length: {len(body)}\r\n" if method == "POST" else ""
+    writer.write(f"{method} {path} HTTP/1.1\r\nHost: x\r\n{head}{length}\r\n".encode() + body)
     data = await asyncio.wait_for(reader.read(65536), 5.0)
     writer.close()
     first, _, rest = data.partition(b"\r\n\r\n")
@@ -226,7 +263,7 @@ async def test_no_issuer_served_no_sign_in_link() -> None:
 async def test_the_route_wants_json_and_post_and_the_list_a_login() -> None:
     c = await console()
     try:
-        assert (await request(c, "POST", joinpending.PATH, raw(create()), ctype="text/plain"))[0] == 415
+        assert (await request(c, "POST", joinpending.PATH, raw(create()), "Content-Type: text/plain\r\n"))[0] == 415
         assert (await request(c, "GET", joinpending.PATH))[0] == 405
         status, headers, _d = await request(c, "POST", joinpending.PATH, b"x" * 2000)
         assert status in (400, 413), headers
@@ -253,12 +290,12 @@ async def test_behind_a_trusted_proxy_the_client_is_the_source_and_the_network()
         for i in range(joinpending.PER_NET):
             xff = f"X-Forwarded-For: 192.0.2.{i + 1}\r\n"
             doc = create(owner=f"o{i}")
-            assert (await request(c, "POST", joinpending.PATH, raw(doc), extra=xff))[0] == 200
+            assert (await request(c, "POST", joinpending.PATH, raw(doc), JSON + xff))[0] == 200
         # the eleventh from the same /24 is over the bound; a client of another network is not
         assert (await request(c, "POST", joinpending.PATH, raw(create(owner="x")),
-                              extra="X-Forwarded-For: 192.0.2.99\r\n"))[0] == 429
+                              JSON + "X-Forwarded-For: 192.0.2.99\r\n"))[0] == 429
         assert (await request(c, "POST", joinpending.PATH, raw(create(owner="y")),
-                              extra="X-Forwarded-For: 198.51.100.7\r\n"))[0] == 200
+                              JSON + "X-Forwarded-For: 198.51.100.7\r\n"))[0] == 200
     finally:
         await c.stop()
 
@@ -268,10 +305,10 @@ async def test_a_forged_forwarded_for_from_an_untrusted_peer_changes_nothing() -
     try:
         for i in range(joinpending.PER_NET):
             xff = f"X-Forwarded-For: 192.0.2.{i + 1}\r\n"
-            assert (await request(c, "POST", joinpending.PATH, raw(create(owner=f"o{i}")), extra=xff))[0] == 200
+            assert (await request(c, "POST", joinpending.PATH, raw(create(owner=f"o{i}")), JSON + xff))[0] == 200
         # all of them came from the loopback peer: one network, so the next is refused
         assert (await request(c, "POST", joinpending.PATH, raw(create(owner="z")),
-                              extra="X-Forwarded-For: 203.0.113.5\r\n"))[0] == 429
+                              JSON + "X-Forwarded-For: 203.0.113.5\r\n"))[0] == 429
     finally:
         await c.stop()
 

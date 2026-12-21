@@ -39,11 +39,14 @@ PER_OWNER = 3
 PER_NET = 10
 POSTS_PER_MIN = 30
 NETS_MAX = 4096                 # source networks whose post times are kept
+POSTS_PER_MIN_ALL = 300         # posts a minute from all networks together (the served settings' global bound)
+OPEN_MAX = 1000                 # open entries in all; past it a create is a 429
 HARNESSES = ("claude-code", "opencode", "pi", "codex", "cursor", "vibe", "other")
-TEXT_MAX = 64
-_OWNER = re.compile(r"[A-Za-z0-9._@-]{1,64}")
+TEXT_MAX = 64                   # the longest host or project text (_TEXT)
+_OWNER = re.compile(r"[a-z0-9][a-z0-9._@-]{0,63}")      # a username as Keycloak keeps it: lowercase
 _HOME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _ID = re.compile(r"[0-9a-f]{32}")
+_TEXT = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,64}")     # 1 to TEXT_MAX characters, no control character
 _CREATE = frozenset({"v", "owner", "home", "host", "project", "harness"})
 _RENEW = frozenset({"v", "id"})
 _END = frozenset({"v", "id", "end"})
@@ -95,46 +98,43 @@ def _matching(doc: dict[str, Any], key: str, rule: re.Pattern[str]) -> str:
     return value
 
 
-def _plain(doc: dict[str, Any], key: str) -> str:
-    """A bounded plain string: 1 to TEXT_MAX characters, no control character."""
-    value = doc[key]
-    if not isinstance(value, str) or not 1 <= len(value) <= TEXT_MAX or not value.isprintable():
-        raise BadRequest(key)
-    return value
-
-
 def _create(doc: dict[str, Any]) -> Create:
     harness = doc["harness"]
     if harness not in HARNESSES:
         raise BadRequest("harness")
     return Create(owner=_matching(doc, "owner", _OWNER), home=_matching(doc, "home", _HOME),
-                  host=_plain(doc, "host"), project=_plain(doc, "project"), harness=harness)
+                  host=_matching(doc, "host", _TEXT), project=_matching(doc, "project", _TEXT), harness=harness)
 
 
-def decode(raw: bytes) -> Request:
-    """Strict: a JSON object whose keys are exactly one of the three forms (create, renew,
-    end), ``v`` 1; ``BadRequest`` names the first key that is wrong."""
+def _object(raw: bytes) -> dict[str, Any]:
+    """The body as one JSON object without a duplicate key; ``BadRequest("body")`` otherwise."""
     if len(raw) > REQUEST_MAX:
         raise BadRequest("body")
     try:
         doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates)
     except (UnicodeDecodeError, ValueError):
         raise BadRequest("body") from None
-    if not isinstance(doc, dict):
+    if not isinstance(doc, dict) or frozenset(doc) not in (_CREATE, _RENEW, _END):
         raise BadRequest("body")
-    keys = frozenset(doc)
-    if keys not in (_CREATE, _RENEW, _END):
-        raise BadRequest("body")
-    if doc["v"] != VERSION or isinstance(doc["v"], bool):
-        raise BadRequest("v")
-    if keys == _CREATE:
-        return _create(doc)
+    return doc
+
+
+def _renew(doc: dict[str, Any]) -> Request:
     entry_id = _matching(doc, "id", _ID)
-    if keys == _RENEW:
+    if "end" not in doc:
         return Renew(entry_id)
     if doc["end"] is not True:
         raise BadRequest("end")
     return End(entry_id)
+
+
+def decode(raw: bytes) -> Request:
+    """Strict: a JSON object whose keys are exactly one of the three forms (create, renew,
+    end), ``v`` 1; ``BadRequest`` names the first key that is wrong."""
+    doc = _object(raw)
+    if type(doc["v"]) is not int or doc["v"] != VERSION:
+        raise BadRequest("v")
+    return _create(doc) if "owner" in doc else _renew(doc)
 
 
 class Limit(Exception):
@@ -161,6 +161,7 @@ def net_of(source: str) -> str:
 @dataclass
 class Entry:
     id: str
+    key: str                    # the page's row key: random, apart from the id, which renews and ends
     owner: str
     what: Create
     source: str
@@ -170,7 +171,7 @@ class Entry:
 
     def shown(self) -> dict[str, Any]:
         """What the owner's page gets: no id (it renews and ends the entry), times in ms."""
-        return {"key": self.id[:8], "home": self.what.home, "host": self.what.host,
+        return {"key": self.key, "home": self.what.home, "host": self.what.host,
                 "project": self.what.project, "harness": self.what.harness,
                 "source": self.source, "at": int(self.born * 1000)}
 
@@ -182,22 +183,37 @@ class Entries:
     now: Callable[[], float] = time.time
     open: dict[str, Entry] = field(default_factory=dict)
     posts: dict[str, deque[float]] = field(default_factory=dict)
+    all_posts: deque[float] = field(default_factory=deque)
 
     def _expire(self) -> None:
         cutoff = self.now() - TTL_SEC
         for key in [k for k, e in self.open.items() if e.seen <= cutoff]:
             del self.open[key]
 
+    @staticmethod
+    def _recent(times: deque[float], now: float) -> deque[float]:
+        while times and now - times[0] >= 60.0:
+            times.popleft()
+        return times
+
+    def _make_room(self, now: float) -> None:
+        """Past NETS_MAX the networks quiet for a minute go; the global bound keeps the rest
+        far below it, so a rotation of networks never resets a counter that still counts."""
+        for key in [k for k, t in self.posts.items() if not self._recent(t, now)]:
+            del self.posts[key]
+
     def admit(self, net: str) -> float:
-        """Count one post of ``net``; 0 when it may pass, else the seconds to wait."""
+        """Count one post of ``net``; 0 when it may pass, else the seconds to wait. All
+        networks together are bound too (POSTS_PER_MIN_ALL), apart from the served settings'."""
         now = self.now()
         if net not in self.posts and len(self.posts) >= NETS_MAX:
-            self.posts.clear()
-        seen = self.posts.setdefault(net, deque())
-        while seen and now - seen[0] >= 60.0:
-            seen.popleft()
-        if len(seen) >= POSTS_PER_MIN:
-            return max(1.0, 60.0 - (now - seen[0]))
+            self._make_room(now)
+        every = self._recent(self.all_posts, now)
+        seen = self._recent(self.posts.setdefault(net, deque()), now)
+        for times, cap in ((every, POSTS_PER_MIN_ALL), (seen, POSTS_PER_MIN)):
+            if len(times) >= cap:
+                return max(1.0, 60.0 - (now - times[0]))
+        every.append(now)
         seen.append(now)
         return 0.0
 
@@ -209,12 +225,14 @@ class Entries:
         """A new entry; ``Limit`` at PER_OWNER open entries of the owner or PER_NET of the network."""
         self._expire()
         net = net_of(source)
+        if len(self.open) >= OPEN_MAX:
+            raise Limit(self._wait(list(self.open.values())))
         for held, cap in (([e for e in self.open.values() if e.owner == what.owner], PER_OWNER),
                           ([e for e in self.open.values() if e.net == net], PER_NET)):
             if len(held) >= cap:
                 raise Limit(self._wait(held))
         now = self.now()
-        entry = Entry(secrets.token_hex(16), what.owner, what, source, net, now, now)
+        entry = Entry(secrets.token_hex(16), secrets.token_hex(8), what.owner, what, source, net, now, now)
         self.open[entry.id] = entry
         return entry
 
@@ -244,6 +262,23 @@ class Reply:
     retry_after: float = 0.0
 
 
+def _create_reply(entries: Entries, what: Create, source: str) -> Reply:
+    try:
+        entry = entries.create(what, source)
+    except Limit as limit:
+        return Reply(429, {"error": "limit"}, limit.wait)
+    return Reply(200, {"id": entry.id, "renew_sec": RENEW_SEC, "ttl_sec": TTL_SEC})
+
+
+def _apply(entries: Entries, req: Request, source: str) -> Reply:
+    if isinstance(req, Create):
+        return _create_reply(entries, req, source)
+    if isinstance(req, End):
+        entries.end(req.id)
+        return Reply(200, {})
+    return Reply(200, {"ttl_sec": TTL_SEC}) if entries.renew(req.id) else Reply(410, {"error": "gone"})
+
+
 def answer(entries: Entries, raw: bytes, source: str) -> Reply:
     """The route's whole answer for one post: the rate bound first (a bad body counts),
     then the decoder, then the store. 400 names the key, 429 the wait, 410 an entry that is gone."""
@@ -254,15 +289,4 @@ def answer(entries: Entries, raw: bytes, source: str) -> Reply:
         req = decode(raw)
     except BadRequest as exc:
         return Reply(400, {"error": "bad_request", "field": exc.field})
-    if isinstance(req, Create):
-        try:
-            entry = entries.create(req, source)
-        except Limit as limit:
-            return Reply(429, {"error": "limit"}, limit.wait)
-        return Reply(200, {"id": entry.id, "renew_sec": RENEW_SEC, "ttl_sec": TTL_SEC})
-    if isinstance(req, Renew):
-        if entries.renew(req.id):
-            return Reply(200, {"ttl_sec": TTL_SEC})
-        return Reply(410, {"error": "gone"})
-    entries.end(req.id)
-    return Reply(200, {})
+    return _apply(entries, req, source)

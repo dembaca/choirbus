@@ -479,8 +479,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 <Glance answer={answer} asks={asks} cards={cards} folded={panelFolded}
                   onFold={(folded) => setPrefs({ panel: folded ? "folded" : "open" })}
                   onShowAsk={showAsk} />
-                <div className="agents-page__list">
-                  <JoinPending api={api} />
+                <div className="agents-page__list"><JoinPending api={api} />
                   <AgentList answer={answer} cards={cards} asks={asks} stats={agentStats}
                     prefs={prefs} onPrefs={setPrefs} query={listQuery} onQuery={setListQuery}
                     selected={agent?.name ?? null} panelFolded={panelFolded}

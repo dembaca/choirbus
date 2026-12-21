@@ -6,6 +6,7 @@ import "./JoinPending.css"
 
 /** How often the page asks again while it is open: a host renews its entry every 2 minutes. */
 export const POLL_MS = 15_000
+export const SAID_TEXT = "Host and project are what the agent says about itself: compare them with your terminal."
 export const CODE_TEXT = "Type the code from your terminal; type anything there if you do not see it."
 
 /** "1 agent waits to join", "2 agents wait to join". */
@@ -30,7 +31,7 @@ export function JoinPendingView({ waiting, now }: { waiting: Waiting | null; now
       {waiting.sign_in !== null && (
         <a className="joinpending__button" href={waiting.sign_in} target="_blank" rel="noopener noreferrer">Sign in</a>
       )}
-      <p className="joinpending__note">{CODE_TEXT}</p>
+      <p className="joinpending__note">{SAID_TEXT} {CODE_TEXT}</p>
     </section>
   )
 }
