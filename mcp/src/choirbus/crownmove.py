@@ -54,6 +54,7 @@ _seen: Agent | None = None  # the holder this server saw last (itself included)
 _left = False  # this agent gave the crown up itself since it last held it
 _came_from: Agent | None = None  # who held it before this agent got it by a move
 _went_to: Agent | None = None  # whom it moved to from this agent (a move, not its own release)
+_gained_at: float | None = None  # when (time.monotonic) this agent's view first named it holder
 _went_at = 0.0  # when (time.monotonic): a hand-back is watched for at every crown beat a while
 
 # Set by server.py: the event for this agent, `(text, fields)`; fields: kind, to_me, from, to, why.
@@ -62,8 +63,8 @@ sink: Callable[[str, dict[str, Any]], None] = lambda text, fields: None  # noqa:
 
 def reset() -> None:
     """A new process's state (tests)."""
-    global _seen, _left, _came_from, _went_to
-    _seen, _left, _came_from, _went_to = None, False, None, None
+    global _seen, _left, _came_from, _went_to, _gained_at
+    _seen, _left, _came_from, _went_to, _gained_at = None, False, None, None, None
 
 
 def seen() -> Agent | None:
@@ -87,12 +88,13 @@ def gained(me: Agent, *, own: bool, fresh: bool = False) -> Agent | None:
     (a Mattermost claim), not a view read again. Returns the holder it moved from when this is a
     move to be told, None otherwise (its own take, the first holder seen, a hold that goes on: a
     mirror armed again is none; a release's claim not yet back keeps its mark)."""
-    global _seen, _left, _came_from, _went_to
+    global _seen, _left, _came_from, _went_to, _gained_at
     old, _seen = _seen, me
     if old is not None and old.key == me.key:
         if fresh:
             _left = False
         return None
+    _gained_at = time.monotonic()
     _left, _went_to = False, None
     _came_from = None if own or old is None else old
     return _came_from
@@ -101,17 +103,23 @@ def gained(me: Agent, *, own: bool, fresh: bool = False) -> Agent | None:
 def lost(me: str, holder: Agent) -> bool:
     """The view names `holder` after this agent (`me`) held the crown: True when the move is
     to be told (not this agent's own release or step aside); the agent is kept for a hand-back."""
-    global _seen, _left, _came_from, _went_to
+    global _seen, _left, _came_from, _went_to, _gained_at
     was = _seen is not None and _seen.key == me
     _seen = holder
     if not was or holder.key == me:
         return False
-    _came_from = None
+    _came_from, _gained_at = None, None
     told = not _left
     global _went_at
     _left, _went_to = False, holder if told else None
     _went_at = time.monotonic()
     return told
+
+
+def held_age() -> float:
+    """Seconds since this agent's view first named it holder (monotonic); infinity while it
+    does not. Read by the context reminder alone (ctxhandover.py), never by a release."""
+    return time.monotonic() - _gained_at if _gained_at is not None else float("inf")
 
 
 def came_from() -> Agent | None:
