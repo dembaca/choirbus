@@ -97,9 +97,9 @@ def _keep(key: str, running: login.Login, flow: codeflow.Flow) -> None:
     task.add_done_callback(lambda ended: asyncio.get_running_loop().call_later(KEEP_SEC, forget, ended))
 
 
-def _waiting() -> tuple[str, codeflow.Flow] | None:
-    """The sign-in that still waits for its redirect, if one does."""
-    return next(((key, flow) for key, (flow, task) in _flows.items() if not task.done()), None)
+def _waiting() -> tuple[str, codeflow.Flow, asyncio.Task[str]] | None:
+    """The sign-in still under way, if one is: waiting for its redirect, or taking its code in."""
+    return next(((key, flow, task) for key, (flow, task) in _flows.items() if not task.done()), None)
 
 
 def offered(client: str, environ: Mapping[str, str] | None = None) -> bool:
@@ -165,7 +165,9 @@ async def run(call: Round, environ: Mapping[str, str] | None = None) -> str | In
     if why := _dialog_refusal(call.protocol, call.caps, os.environ if environ is None else environ):
         return NO_DIALOG.format(why=why)
     if (waiting := _waiting()) is not None:  # one dialog at a time: the same one again
-        return _ask(*waiting)
+        key, flow, task = waiting
+        # its redirect came, the listener is closed: the outcome, never a dead port
+        return await asyncio.shield(task) if flow.done else _ask(key, flow)
     return await _open(running)
 
 
@@ -198,5 +200,7 @@ async def _finish(flow: codeflow.Flow, task: asyncio.Task[str], answer: Any) -> 
     if _action(answer) != "accept" and not under_way:
         flow.close()
         task.cancel()
+        return DECLINED
+    if task.cancelled():  # a second answer after a decline
         return DECLINED
     return await asyncio.shield(task)

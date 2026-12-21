@@ -355,3 +355,16 @@ async def test_another_person_in_the_dialog_leaves_the_device_login_waiting(monk
 async def test_a_protocol_that_is_no_date_gets_no_dialog(running, protocol):
     out = await _run(protocol)
     assert isinstance(out, str) and "the dialog needs 2026-07-28" in out
+
+
+async def test_a_second_answer_after_a_decline_is_declined_again(running):
+    first = await _run()
+    assert await _run(answer="decline", state=first.request_state) == jointool.DECLINED
+    await asyncio.sleep(0.01)
+    assert await _run(answer="accept", state=first.request_state) == jointool.DECLINED
+
+
+async def test_a_second_join_after_the_redirect_gets_the_outcome_not_a_dead_port(running):
+    first = await _run()
+    await _back(first.input_requests[jointool.KEY].params.url, code="c")
+    assert await _run() in (jointool.JOINED.format(user="alice"), jointool.ALREADY.format(user="alice"))
