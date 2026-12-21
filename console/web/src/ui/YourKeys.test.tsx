@@ -22,11 +22,12 @@ describe("RT-6.55 Your signing keys", () => {
     const html = renderToStaticMarkup(<YourKeys api={mockApi()} anchor="ann" />)
     expect(html).toContain("Your signing keys")
     expect(html).toContain("Add your first key")
-    expect(html).toContain("Every agent of the bus can read the list")
+    // dembaca's text of 2026-12-21: no paragraph about who can read the list
+    expect(html).not.toContain("Every agent of the bus can read the list")
     // a key on the list: a host takes only signed answers (RT-6.55)
-    expect(CONSOLE_ONLY_TEXT).toContain("only in the console")
-    expect(CONSOLE_ONLY_TEXT).toContain("Mattermost no longer counts")
-    expect(html).toContain("Mattermost no longer counts")
+    expect(CONSOLE_ONLY_TEXT).toContain("given here in the console are signed")
+    expect(CONSOLE_ONLY_TEXT).toContain("no longer approves anything")
+    expect(html).toContain("no longer approves anything")
     // without a key no pin line, no removed count, no lost-device note
     expect(html).not.toContain("CB_OWNER_PIN")
     expect(html).not.toContain("If you lose a device")
