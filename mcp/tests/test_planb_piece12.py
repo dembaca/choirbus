@@ -265,7 +265,6 @@ async def test_a_guest_switched_on_that_the_record_names_no_id_for_is_not_reacha
     (ADR-032), and since 0.131.0 the lobby's CB_MM_CHANNEL_ID is read by nothing (#1130): a post
     naming either is refused as no channel of this session."""
     monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 2.0)
-    monkeypatch.setenv("CB_MM_CHANNEL_ID", MM_LOBBY)
     port, inner, bob, _ = await _setup(rig, {"home": WORK, "guest": "", "lobby": ""})
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 15)
     try:
@@ -275,9 +274,10 @@ async def test_a_guest_switched_on_that_the_record_names_no_id_for_is_not_reacha
         with pytest.raises(NatsPortError, match="not reachable"):
             await port.join_channel("guest")
         assert await port.guest_channel_ids() == set()
-        for mm in (MM_LOBBY, MM_GUEST):
-            with pytest.raises(NatsPortError, match="none of this session's NATS channels"):
-                await port.post("hello", channel_id=mm)
+        with pytest.raises(NatsPortError, match="none of this session's NATS channels"):
+            await port.post("hello", channel_id=MM_LOBBY)
+        with pytest.raises(NatsPortError, match="none of this session's NATS channels"):
+            await port.post("hello", channel_id=MM_GUEST)
         await bob.post("guest", "over NATS")
         await asyncio.sleep(0.5)
         assert port._posts.get("guest") is None  # its NATS posts too
@@ -294,7 +294,6 @@ async def test_the_reads_of_a_channel_switched_on_but_not_reachable_are_empty(
     through the bridge as before."""
     monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 2.0)
     monkeypatch.setattr("choirbus.nats_port.THREAD_RETRY_SEC", (0.05,))  # the bridge's "not this channel" walk
-    monkeypatch.setenv("CB_MM_CHANNEL_ID", MM_LOBBY)
     port, _inner, _bob, _ = await _setup(rig, {"home": WORK, "guest": "", "lobby": ""})
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 15)
     port._thread_ready_waited = True  # no bridge in the rig makes the bot record #856 waits for
