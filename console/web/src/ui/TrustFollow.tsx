@@ -281,7 +281,7 @@ function OtherHomesOf({ member, names, api, me, now, agents, first }: {
               <div className="home-row__main">
                 <span className="homes-row__name">{m.name}</span>
                 <span className="homes-row__meta">
-                  <span className="homes-note">owner {owner}</span>
+                  <span className="homes-note">Owner {owner}</span>
                   {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
                   {can && <span className="homes-note">{followText(saved[m.name], m.owner_anchor, sec)}</span>}
                   {can && <button type="button" aria-expanded={open === m.name} aria-label={`Follow settings of ${m.name}`}

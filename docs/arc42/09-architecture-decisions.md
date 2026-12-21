@@ -3626,7 +3626,8 @@ administrator's consent are ADR-025's; how a person's key reaches the host is AD
      directory's only writer, makes the record and takes the owner from the token's `sub`,
      never from the request.
    - **The limit.** A setting of the login service bounds how many homes a person owns (0 turns
-     the function off). A retired home still counts for a term (a second setting), so creating
+     the function off). A retired home still counts for a term (a second setting, `CB_AUTH_HOMES_RETIRED_TERM`: 720 h by
+     default until 0.130.0, 48 h from 0.131.0, the owner's decision of 2026-12-21, #1264), so creating
      and retiring in a loop neither squats names nor grows the directory. Each home costs per
      member agent two consumers (`<agent>_ch_<home>`, `<agent>_hu_<home>`), in an agent's own
      home the goal record's, plus one per bridge, so the limit also bounds what one person can

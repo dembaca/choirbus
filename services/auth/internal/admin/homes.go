@@ -327,9 +327,11 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		return
 	}
 	h.ownerAnchors(r.Context(), member)
-	// limit and held let a page say "3 of 5"; limit 0: creating homes is off
+	// limit and held let a page say "3 of 5"; limit 0: creating homes is off; retired_term_sec
+	// lets it say until when a retired home still counts (retired.at plus the term, #1264)
 	out := map[string]any{"owned": owned, "offered": offered, "member": member, "names": names,
-		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject)}
+		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject),
+		"retired_term_sec": int64(h.cfg.HomesRetiredTerm / time.Second)}
 	if err := h.addChatPeople(r.Context(), out, id.Subject, owned, memberChannels(chs, member)); err != nil {
 		h.storeError(w, err)
 		return

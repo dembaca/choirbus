@@ -185,6 +185,9 @@ export interface HomesAnswer {
   limit?: number
   /** The homes that count against it: owned and not retired, or retired within the term. */
   held?: number
+  /** How long a retired home still counts against the limit and stays listed, in seconds
+   * (`CB_AUTH_HOMES_RETIRED_TERM`, #1264); absent from a login service before 0.131.0. */
+  retired_term_sec?: number
   /** Per home bound to Mattermost and not retired: is the person in its channel (#1192); absent from a
    * login service before 0.130.0. */
   chat_people?: Record<string, ChatPeopleRow>

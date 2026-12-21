@@ -46,8 +46,8 @@ function StatusCell({ card, state, pill, waits }: { card: AgentCard; state: stri
       {pill && <span className={`pill pill--${state}`}>{stateText(card.state)}</span>}
       {bg && <span className="muted small">{bg}</span>}
       <span className="muted small">
-        {card.lastPostAt ? <>last post {since(card.lastPostAt)}</>
-          : <span title={NO_LAST_POST}>last post {EMPTY}</span>}
+        {card.lastPostAt ? <>Last post {since(card.lastPostAt)}</>
+          : <span title={NO_LAST_POST}>Last post {EMPTY}</span>}
       </span>
     </div>
   )

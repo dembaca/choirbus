@@ -86,7 +86,7 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     saveFollow("ann", "projekt-x", { ...FOLLOW_DEFAULT, on: true, until: Math.floor(Date.now() / 1000) + 86400, owner: "alice" })
     const html = renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-alice": "alice" }}
       member={[HOME, { name: "quiet", owner: "sub-bob", state: "halted" }]} />)
-    for (const t of ["Homes of other people", "owner alice", "followed until", "requests only", "Follow settings of projekt-x", "never an approval"]) {
+    for (const t of ["Homes of other people", "Owner alice", "followed until", "requests only", "Follow settings of projekt-x", "never an approval"]) {
       expect(html).toContain(t)
     }
     expect(html).toContain(FOLLOW_NOTE.slice(0, 40))
