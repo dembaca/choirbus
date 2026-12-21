@@ -157,7 +157,7 @@ export type Fact = [string, string, string?]
 /** The drawer's fact of the equivalents alone, its tooltip naming the raw count; "n/a" when
  * only the raw count exists. */
 export function equivalentsFact(day: TokensToday | null): Fact {
-  return ["tokens (input-token equivalents)", day !== null && !day.raw ? day.text : "n/a", day?.title]
+  return ["Tokens (input-token equivalents)", day !== null && !day.raw ? day.text : "n/a", day?.title]
 }
 
 /** One decimal below 100, none from 100 on. */

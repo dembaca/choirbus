@@ -281,7 +281,7 @@ describe("the agents list (#283)", () => {
     expect(html).not.toContain("chip--pr")
     expect(html).not.toContain("n/a")
     expect(html).toContain('title="a long task that the row cuts to one line"')
-    expect(html).toContain(`<span title="${NO_LAST_POST}">last post ${EMPTY}</span>`)
+    expect(html).toContain(`<span title="${NO_LAST_POST}">Last post ${EMPTY}</span>`)
   })
 
   it("shows the context bar, the tokens of today and the PR when present", async () => {
@@ -320,9 +320,9 @@ describe("the detail", () => {
     const drawer = renderToStaticMarkup(
       <Detail api={mockApi()} card={cards.find((c) => c.name === "agent-mac-ai-agent-bb8f09")!} ask={null}
         asks={asks} stats={stats} onClose={noop} onFail={noop} />)
-    expect(drawer).toContain("<dt>tokens (input-token equivalents)</dt>")
-    expect(drawer).toMatch(/<dt>tokens \(input-token equivalents\)<\/dt><dd[^>]*>n\/a<\/dd>/)
-    expect(drawer).toContain("<dt>tokens (raw)</dt><dd>92.1k</dd>")
+    expect(drawer).toContain("<dt>Tokens (input-token equivalents)</dt>")
+    expect(drawer).toMatch(/<dt>Tokens \(input-token equivalents\)<\/dt><dd[^>]*>n\/a<\/dd>/)
+    expect(drawer).toContain("<dt>Tokens (raw)</dt><dd>92.1k</dd>")
   })
 
   it("shows the detail's Today block, or says plainly why there is none (#201)", async () => {
@@ -332,16 +332,16 @@ describe("the detail", () => {
       <Detail api={mockApi()} card={card} ask={null} asks={asks} stats={s} onClose={noop} onFail={noop} />)
     const own = cards.find((c) => c.name === "agent-mac-ai-agent-bb8f09")!
     const today = detail(own, stats)
-    for (const fact of ["<dt>tokens (raw)</dt><dd>92.1k</dd>",
-      '<dt>tokens (input-token equivalents)</dt><dd title="14.7k input-token equivalents in the last 24 hours (raw: 92.1k tokens)">14.7k</dd>', "<dt>cache read</dt><dd>90k</dd>",
-      "<dt>cache write 5 m</dt><dd>n/a</dd>", "<dt>posts</dt><dd>12</dd>",
-      "<dt>wakes</dt><dd>9</dd>", "<dt>tool calls</dt><dd>61</dd>"]) {
+    for (const fact of ["<dt>Tokens (raw)</dt><dd>92.1k</dd>",
+      '<dt>Tokens (input-token equivalents)</dt><dd title="14.7k input-token equivalents in the last 24 hours (raw: 92.1k tokens)">14.7k</dd>', "<dt>Cache read</dt><dd>90k</dd>",
+      "<dt>Cache write 5 m</dt><dd>n/a</dd>", "<dt>Posts</dt><dd>12</dd>",
+      "<dt>Wakes</dt><dd>9</dd>", "<dt>Tool calls</dt><dd>61</dd>"]) {
       expect(today).toContain(fact)
     }
     const quiet = detail(cards.find((c) => c.name === "agent-mac-ai-agent-164534")!, stats)
-    expect(quiet).toContain("<dt>tokens (raw)</dt><dd>n/a</dd>")
-    expect(quiet).toContain("<dt>tokens (input-token equivalents)</dt><dd>n/a</dd>")
-    expect(quiet).toContain("<dt>posts</dt><dd>21</dd>")
+    expect(quiet).toContain("<dt>Tokens (raw)</dt><dd>n/a</dd>")
+    expect(quiet).toContain("<dt>Tokens (input-token equivalents)</dt><dd>n/a</dd>")
+    expect(quiet).toContain("<dt>Posts</dt><dd>21</dd>")
     const other = cards.find((c) => !stats!.has(c.name))!
     // #367: the drawer never says "other owners" of an own agent that has no row yet
     expect(detail(other, stats)).toContain(NO_AGENT_ROW)
@@ -355,7 +355,7 @@ describe("the detail", () => {
     expect(carols.lastPostAt).toBeNull()
     const detail = renderToStaticMarkup(
       <Detail api={mockApi()} card={carols} ask={null} asks={asks} onClose={noop} onFail={noop} />)
-    expect(detail).toContain(`<dt>last post</dt><dd><span class="muted small">${NO_LAST_POST}</span></dd>`)
+    expect(detail).toContain(`<dt>Last post</dt><dd><span class="muted small">${NO_LAST_POST}</span></dd>`)
     expect(detail).not.toContain("silent")
   })
 })
