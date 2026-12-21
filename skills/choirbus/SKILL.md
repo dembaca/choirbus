@@ -180,7 +180,7 @@ from a trusted human approves exactly what that ask names, like a written
 `APPROVE`, and only within 24 h of the ask: an old yes (`expired: true`) or a
 `not_approver` one (RT-6.42) approves nothing; resolve it and ask again, unless it is also `unsigned`
 (a host that pins keys wants a signed answer for an `effect` or `host` ask: marked `signed`, RT-6.56):
-then keep the ask open and tell the person what its `unsigned_hint` says (RT-6.52). An answer from the
+then keep the ask open and tell the person what its `unsigned_hint` says (RT-6.52); not again where the bridge's link already stands in the ask's thread (RT-6.11 step 11). An answer from the
 operator console is the same reaction with `via: console`, judged alike (RT-6.11). A reaction on any other post
 approves nothing, and `null` (any other emoji) is a remark, never a decision.
 Once the ask is settled, call `resolve_ask(post_id, note)`.

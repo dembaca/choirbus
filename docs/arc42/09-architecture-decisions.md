@@ -3562,6 +3562,25 @@ anchors stay and have to be named, not denied.
 - **Cost:** one gesture a day, a click per `effect` approval, a gesture per
   `host` approval, and the console's address pinned on every host.
 
+**Amendment 2026-12-21 (#1265): a note on an unsigned yes.** A person who answers with a 👍 in
+Mattermost on a pinned host gets no sign that it counted for nothing; only the agent tells them. The host
+now also writes a hint record on its own subject `presence.askhint.<home>.<agent>`; the console shows
+"sign here" on the ask and the bridge links the signing page once in the ask's thread.
+
+- **Own subject, not a key in the ask record.** The ask record's decoder drops a record with an unknown key
+  whole, so a new key would blind every older reader to every ask. A subject of its own is invisible to them.
+- **Content:** ask id, emoji and time only, no name (the host does not hold the person's name where it drops
+  the answer), no signature, nothing that looks like approval. The decision of dembaca, 2026-12-21, on the 👑's
+  design (Weg 2).
+- **A note, never an input:** no code reads a hint to decide whether an ask is answered; the gate of point 5
+  is unchanged. The worst a forged hint does is make the bridge post the console link once in the ask's thread.
+- **Rights:** the host writes its own subject in its home; the bridge reads through its own consumer
+  `bridge_askhint` (create right with its filter fixed); console and operators read as for the ask record.
+  Listed in [the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights).
+- **Older readers:** an older host writes none; an older console or bridge does not read it and loses
+  nothing: the ask record is unchanged. Only the proof digest of `_decode_answer` in
+  `mcp/tests/older_hosts.py` was renewed, since it covers the source file.
+
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
 **Status:** Accepted 2026-12-08 (bus ask n1:ai-agent-bus-dev:12288); built 0.114.0 to 0.116.0
