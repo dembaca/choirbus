@@ -1,8 +1,12 @@
 ---
-description: This session's join and bus login, shown to you only - the console, the home, the owner, the login's state, a waiting approval's link and code, a new approval (again), or a new host key for this console on this machine (rotate)
+description: This session's join and bus login, shown to you only - the sign-in dialog where it can open, the console, the home, the owner, the login's state, a waiting approval's link and code, a new approval (again), or a new host key for this console on this machine (rotate)
 argument-hint: "[again|rotate]"
 disable-model-invocation: true
 ---
+
+When the bus's prompt hook added that the bus offers its sign-in dialog, call the tool `join`
+once, with no arguments, and tell the person its outcome in one sentence: the harness shows them
+the dialog, you never see its link (ADR-040, RT-6.34 step 3). Otherwise:
 
 This command is answered by the bus's prompt hook before it reaches you: the person sees
 the join and the login in their terminal, and you never see them (ADR-028, RT-6.34 step 10).

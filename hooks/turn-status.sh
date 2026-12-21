@@ -27,7 +27,11 @@ typed="$(jq -r '.prompt // "" | gsub("^[[:space:]]+|[[:space:]]+$"; "")' <<<"$CB
 case "$typed" in
   /choirbus:join | "/choirbus:join again" | "/choirbus:join rotate" | /choirbus:login | "/choirbus:login again")
     out="$(CB_HOOK_INPUT="$CB_HOOK_INPUT" bash "$(dirname "$0")/join-command.sh" "$typed")"
-    if [[ -n "$out" ]]; then
+    # ADR-040: the hand-over to the tool `join` blocks nothing, the turn starts as any other: its
+    # answer is printed at the end, after the turn's usual steps; a block ends here.
+    if [[ -n "$out" ]] && ! jq -e '.decision == "block"' <<<"$out" >/dev/null 2>&1; then
+      handover="$out"
+    elif [[ -n "$out" ]]; then
       printf '%s\n' "$out"
       exit 0
     fi
@@ -40,7 +44,8 @@ case "$typed" in
     fi
     ;;
 esac
-cb_state_key >/dev/null 2>&1 || cb_bus_me || exit 0   # the session's key keys the turn and listen state
+handed_over() { [[ -z "${handover:-}" ]] || printf '%s\n' "$handover"; }
+cb_state_key >/dev/null 2>&1 || cb_bus_me || { handed_over; exit 0; }   # the session's key keys the turn and listen state
 
 # The turn begins: tell the server first, before anything else may use up the
 # 5 s. Its sign-of-life rule (RT-6.6 step 1) counts a turn only from here; a
@@ -92,5 +97,6 @@ cb_stat turn by="$by"
 # bus's share from it at session end (RT-6.9).
 transcript="$(jq -r '.transcript_path // ""' <<<"${CB_HOOK_INPUT:-}" 2>/dev/null)" || transcript=""
 [[ -z "$transcript" ]] || cb_stat transcript "path=$transcript"
+handed_over
 
 exit 0

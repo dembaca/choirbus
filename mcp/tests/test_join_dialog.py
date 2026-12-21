@@ -1,0 +1,371 @@
+"""The sign-in through the harness's dialog (ADR-040, RT-6.34 step 3): the loopback listener
+(codeflow), the login taking in the code's tokens (Login.take_code), and the tool `join` in its
+two rounds, also through the MCP SDK's own client with an elicitation in URL mode. Against a
+scripted Keycloak; the real one is in test_login_keycloak.py."""
+
+import asyncio
+import base64
+import hashlib
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import httpx
+import pytest
+from mcp.client.client import Client
+from mcp.server.mcpserver import Context, MCPServer
+from mcp_types import ElicitResult, InputRequiredResult, TextContent
+from test_login import ISSUER, Note, Script, jwt, stored
+
+from choirbus import codeflow, jointool, keystore, login
+
+AUTH = f"{ISSUER}/auth"
+
+
+class CodeScript(Script):
+    """Keycloak's endpoints with the authorization endpoint and the code grant beside the device's."""
+
+    def __init__(self, user="alice", pending=10_000, code_user=None):
+        super().__init__(user=user, device_errors=["authorization_pending"] * pending)
+        self.code_user = code_user or user
+        self.exchanges: list[dict[str, str]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("openid-configuration"):
+            resp = super().__call__(request)
+            return httpx.Response(200, json={**resp.json(), "authorization_endpoint": AUTH})
+        form = dict(x.split("=", 1) for x in request.content.decode().split("&")) if request.content else {}
+        if form.get("grant_type") == "authorization_code":
+            self.exchanges.append(form)
+            self.n += 1
+            return httpx.Response(200, json={"access_token": jwt(self.code_user, n=self.n),
+                                             "expires_in": 300, "refresh_token": f"code-refresh-{self.n}"})
+        return super().__call__(request)
+
+
+def mk(script, store=None, note=None):
+    return login.Login(login.Settings(ISSUER, "agent-bus"), store=store or keystore.Ephemeral(),
+                       human=lambda: "alice", http=httpx.AsyncClient(transport=httpx.MockTransport(script)),
+                       notifier=note or Note(), sleep=lambda s: asyncio.sleep(0.01))
+
+
+async def _raw(port: int, line: str) -> tuple[int, bytes]:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(f"{line}\r\nHost: 127.0.0.1\r\n\r\n".encode())
+    await writer.drain()
+    answer = await reader.read()
+    writer.close()
+    head, _, body = answer.partition(b"\r\n\r\n")
+    return int(head.split(b" ")[1]), body
+
+
+# --- the listener ---------------------------------------------------------------------------
+
+async def test_the_flow_asks_with_s256_prompt_login_and_a_system_port():
+    flow = await codeflow.Flow.open(AUTH, "agent-bus")
+    try:
+        query = parse_qs(urlsplit(flow.url).query)
+        assert flow.url.startswith(AUTH + "?") and flow.port > 0
+        assert query["redirect_uri"] == [f"http://127.0.0.1:{flow.port}/callback"]
+        assert query["code_challenge_method"] == ["S256"] and query["prompt"] == ["login"]
+        digest = hashlib.sha256(flow.verifier.encode()).digest()
+        assert query["code_challenge"] == [base64.urlsafe_b64encode(digest).rstrip(b"=").decode()]
+        assert query["scope"] == ["openid offline_access"] and query["state"] == [flow.state]
+        assert flow.verifier not in flow.url and flow.verifier not in repr(flow)
+    finally:
+        flow.close()
+
+
+async def test_only_the_flows_own_redirect_ends_it_and_the_rest_get_an_empty_400():
+    flow = await codeflow.Flow.open(AUTH, "agent-bus")
+    try:
+        for line in ("GET /callback?code=x&state=wrong HTTP/1.1", "GET /callback?code=x HTTP/1.1",
+                     f"GET /other?code=x&state={flow.state} HTTP/1.1",
+                     f"POST /callback?code=x&state={flow.state} HTTP/1.1", "nonsense"):
+            assert await _raw(flow.port, line) == (400, b""), line
+        assert not flow.done  # a forged request never ends the sign-in
+        status, body = await _raw(flow.port, f"GET /callback?code=the-code&state={flow.state} HTTP/1.1")
+        assert status == 200 and b"close this tab" in body and flow.state.encode() not in body
+        assert await flow.code(1) == "the-code"
+    finally:
+        flow.close()
+
+
+async def test_keycloak_sending_an_error_back_is_a_decline():
+    flow = await codeflow.Flow.open(AUTH, "agent-bus")
+    status, body = await _raw(flow.port, f"GET /callback?error=access_denied&state={flow.state} HTTP/1.1")
+    assert status == 200 and b"access_denied" not in body
+    with pytest.raises(codeflow.Declined):
+        await flow.code(1)
+
+
+async def test_no_redirect_in_time_closes_the_listener():
+    flow = await codeflow.Flow.open(AUTH, "agent-bus")
+    with pytest.raises(TimeoutError):
+        await flow.code(0.05)
+    flow.close()
+    with pytest.raises(OSError):
+        await asyncio.open_connection("127.0.0.1", flow.port)
+
+
+# --- the login takes the code's tokens in -----------------------------------------------------
+
+async def test_the_code_ends_a_waiting_device_approval_with_the_same_checks_and_store():
+    script, note, store = CodeScript(), Note(), keystore.Ephemeral()
+    lg = mk(script, store, note)
+    waiting = asyncio.create_task(lg.access_token())
+    while lg.state().state != "waiting":
+        await asyncio.sleep(0.01)
+    assert await lg.take_code("the-code", "http://127.0.0.1:5/callback", "the-verifier") == "alice"
+    token = await asyncio.wait_for(waiting, 2)
+    assert login.payload_of(token)["preferred_username"] == "alice"
+    assert script.exchanges[0]["code"] == "the-code" and script.exchanges[0]["code_verifier"] == "the-verifier"
+    assert stored(store) == "code-refresh-1" and lg.state().state == "token"
+    assert note.events[-1] == "settled:approved"
+
+
+async def test_the_code_signs_in_without_an_approval_running_and_past_a_cooldown():
+    script, store = CodeScript(), keystore.Ephemeral()
+    lg = mk(script, store)
+    lg._cooldown_until, lg._cooldown_why = 1e18, "was declined"  # the person acted: no cooldown holds it
+    assert await lg.take_code("c", "http://127.0.0.1:5/callback", "v") == "alice"
+    assert stored(store) == "code-refresh-1" and script.device_requests == 0
+
+
+async def test_another_persons_sign_in_is_refused_and_revoked():
+    script, store = CodeScript(code_user="mallory"), keystore.Ephemeral()
+    lg = mk(script, store)
+    with pytest.raises(login.WrongHuman):
+        await lg.take_code("c", "http://127.0.0.1:5/callback", "v")
+    assert script.revoked == ["code-refresh-1"] and stored(store) is None
+
+
+async def test_a_code_while_a_token_is_held_is_revoked_not_kept():
+    script, store = CodeScript(pending=0), keystore.Ephemeral()
+    lg = mk(script, store)
+    await lg.access_token()
+    with pytest.raises(login.LoginError, match="already signed in"):
+        await lg.take_code("c", "http://127.0.0.1:5/callback", "v")
+    assert "code-refresh-2" in script.revoked and stored(store) == "refresh-secret-1"
+
+
+# --- the tool's two rounds ------------------------------------------------------------------
+
+class Caps:
+    class elicitation:  # noqa: N801 - the shape of ClientCapabilities
+        url = object()
+
+
+async def _run(answer=None, state=None, **given):
+    """One round; `given` may name `protocol` and `caps`, the rest are the environment's variables."""
+    protocol, caps, env = given.pop("protocol", "2026-07-28"), given.pop("caps", Caps), given
+    responses = {jointool.KEY: {"action": answer}} if answer else None
+    return await jointool.run(jointool.Round(protocol, caps, responses, state), environ=env)
+
+
+@pytest.fixture(autouse=True)
+def _no_flows():
+    yield
+    for flow, task in jointool._flows.values():
+        flow.close()
+        task.cancel()
+    jointool._flows.clear()
+
+
+@pytest.fixture
+def running(monkeypatch):
+    monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", "alice")
+    script = CodeScript()
+    lg = mk(script)
+    monkeypatch.setattr(login, "_current", lg)
+    return lg, script
+
+
+async def _browse(url: str, code: str = "the-code") -> None:
+    query = parse_qs(urlsplit(url).query)
+    target = f"{query['redirect_uri'][0]}?{urlencode({'code': code, 'state': query['state'][0]})}"
+    async with httpx.AsyncClient() as http:
+        assert (await http.get(target)).status_code == 200
+
+
+async def test_round_one_asks_for_the_dialog_and_round_two_signs_in(running):
+    lg, script = running
+    first = await _run()
+    assert isinstance(first, InputRequiredResult)
+    ask = first.input_requests[jointool.KEY].params
+    assert ask.mode == "url" and ask.url.startswith(AUTH) and "alice" in ask.message
+    await _browse(ask.url)
+    done = await _run(answer="accept", state=first.request_state)
+    assert done == jointool.JOINED.format(user="alice") and "http" not in done
+    assert lg.state().state == "token" and script.exchanges
+
+
+async def test_the_redirect_signs_in_even_before_the_person_answers_the_dialog(running):
+    lg, _ = running
+    first = await _run()
+    await _browse(first.input_requests[jointool.KEY].params.url)
+    for _ in range(100):
+        if lg.state().state == "token":
+            break
+        await asyncio.sleep(0.02)
+    assert lg.state().state == "token"
+
+
+async def test_decline_closes_the_listener_and_leaves_the_device_login(running):
+    lg, script = running
+    first = await _run()
+    port = urlsplit(parse_qs(urlsplit(first.input_requests[jointool.KEY].params.url).query)["redirect_uri"][0]).port
+    out = await _run(answer="decline", state=first.request_state)
+    assert out == jointool.DECLINED and not script.exchanges
+    with pytest.raises(OSError):
+        await asyncio.open_connection("127.0.0.1", port)
+
+
+@pytest.mark.parametrize("case", [
+    ("2025-11-25", Caps, {}, "the dialog needs 2026-07-28"),
+    ("2026-07-28", None, {}, "no dialog in URL mode"),
+    ("2026-07-28", Caps, {"CLAUDE_CODE_REMOTE": "true"}, "a remote session"),
+])
+async def test_no_dialog_where_it_cannot_work(running, case):
+    protocol, caps, env, why = case
+    out = await _run(protocol=protocol, caps=caps, **env)
+    assert isinstance(out, str) and why in out and "device login" in out
+
+
+async def test_without_a_login_and_once_signed_in(monkeypatch, running):
+    lg, _ = running
+    lg._tokens = login._Tokens(access=jwt("alice"), expires_at=1e18, wall_until=1e18)
+    lg._ok, lg._user = True, "alice"
+    assert await _run() == jointool.ALREADY.format(user="alice")
+    monkeypatch.setattr(login, "_current", None)
+    assert await _run() == jointool.NO_LOGIN
+
+
+async def test_through_the_sdks_client_the_model_gets_the_outcome_only(running, monkeypatch):
+    """The wiring of server.join, through the MCP SDK's own client at protocol 2026-07-28: the
+    client's elicitation callback is the harness's dialog, and it alone sees the URL."""
+    monkeypatch.delenv("CLAUDE_CODE_REMOTE", raising=False)
+    lg, _ = running
+    app = MCPServer("join-test")
+
+    @app.tool()
+    async def join(ctx: Context) -> str | InputRequiredResult:
+        return await jointool.run(jointool.Round(ctx.protocol_version, getattr(ctx.session, "client_capabilities", None),
+                                                 ctx.input_responses, ctx.request_state))
+
+    seen: list[str] = []
+
+    async def dialog(context, params):
+        seen.append(params.url)
+        await _browse(params.url)
+        return ElicitResult(action="accept")
+
+    async with Client(app, mode="2026-07-28", elicitation_callback=dialog) as client:
+        result = await client.call_tool("join", {})
+    text = "".join(c.text for c in result.content if isinstance(c, TextContent))
+    assert text == jointool.JOINED.format(user="alice")
+    assert seen and seen[0] not in text and lg.state().state == "token"
+
+
+@pytest.mark.parametrize("case", [
+    ("claude-code", {}, False, True),
+    ("claude-code", {"CLAUDE_CODE_REMOTE": "true"}, False, False),
+    ("opencode", {}, False, False),
+    ("claude-code", {}, True, False),
+])
+def test_the_hook_is_offered_the_dialog_only_for_claude_code_here_without_a_token(running, case):
+    client, env, held, want = case
+    lg, _ = running
+    if held:
+        lg._tokens = login._Tokens(access=jwt("alice"), expires_at=1e18, wall_until=1e18)
+        lg._ok = True
+    assert jointool.offered(client, env) is want
+
+
+# --- the review of #1283 --------------------------------------------------------------------
+
+async def _back(url: str, **query: str) -> None:
+    parts = parse_qs(urlsplit(url).query)
+    target = f"{parts['redirect_uri'][0]}?{urlencode({**query, 'state': parts['state'][0]})}"
+    async with httpx.AsyncClient() as http:
+        assert (await http.get(target)).status_code == 200
+
+
+async def test_round_two_reads_the_outcome_of_a_sign_in_that_already_ended(running):
+    # Keycloak sent the person back (they cancelled there): "I'm done" names why, no new dialog.
+    first = await _run()
+    await _back(first.input_requests[jointool.KEY].params.url, error="access_denied")
+    await asyncio.sleep(0.05)
+    out = await _run(answer="accept", state=first.request_state)
+    assert isinstance(out, str) and "access_denied" in out and "device login" in out
+
+
+async def test_round_two_after_a_success_says_joined_not_already(running):
+    lg, _ = running
+    first = await _run()
+    await _back(first.input_requests[jointool.KEY].params.url, code="c")
+    for _ in range(100):
+        if lg.state().state == "token":
+            break
+        await asyncio.sleep(0.02)
+    assert await _run(answer="accept", state=first.request_state) == jointool.JOINED.format(user="alice")
+
+
+async def test_an_unknown_round_two_opens_no_dialog(running):
+    assert await _run(answer="accept", state="unknown") == jointool.GONE
+    assert not jointool._flows
+
+
+async def test_a_second_join_shows_the_same_dialog_again(running):
+    first, second = await _run(), await _run()
+    assert second.request_state == first.request_state
+    assert second.input_requests[jointool.KEY].params.url == first.input_requests[jointool.KEY].params.url
+    assert len(jointool._flows) == 1
+
+
+async def test_a_decline_after_the_redirect_does_not_stop_the_sign_in(running):
+    lg, _ = running
+    first = await _run()
+    await _back(first.input_requests[jointool.KEY].params.url, code="c")
+    out = await _run(answer="decline", state=first.request_state)
+    assert out == jointool.JOINED.format(user="alice") and lg.state().state == "token"
+
+
+async def test_another_person_in_the_dialog_leaves_the_device_login_waiting(monkeypatch):
+    # mallory signs in at the dialog: refused and revoked before the waiting poll sees it, so the
+    # device approval goes on, with no cooldown.
+    monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", "alice")
+    script = CodeScript(code_user="mallory")
+    lg = mk(script)
+    monkeypatch.setattr(login, "_current", lg)
+    poll = asyncio.create_task(lg.access_token())
+    for _ in range(100):
+        if lg.state().state == "waiting":
+            break
+        await asyncio.sleep(0.01)
+    first = await _run()
+    await _back(first.input_requests[jointool.KEY].params.url, code="c")
+    out = await _run(answer="accept", state=first.request_state)
+    assert "not the responsible human" in out
+    await asyncio.sleep(0.05)
+    assert lg.state().state == "waiting" and not poll.done()
+    assert any("code-refresh" in r for r in script.revoked)
+    poll.cancel()
+    await asyncio.gather(poll, return_exceptions=True)
+
+
+@pytest.mark.parametrize("protocol", ["DRAFT-2026-v2", "2026-7-28", "9999"])
+async def test_a_protocol_that_is_no_date_gets_no_dialog(running, protocol):
+    out = await _run(protocol=protocol)
+    assert isinstance(out, str) and "the dialog needs 2026-07-28" in out
+
+
+async def test_a_second_answer_after_a_decline_is_declined_again(running):
+    first = await _run()
+    assert await _run(answer="decline", state=first.request_state) == jointool.DECLINED
+    await asyncio.sleep(0.01)
+    assert await _run(answer="accept", state=first.request_state) == jointool.DECLINED
+
+
+async def test_a_second_join_after_the_redirect_gets_the_outcome_not_a_dead_port(running):
+    first = await _run()
+    await _back(first.input_requests[jointool.KEY].params.url, code="c")
+    assert await _run() in (jointool.JOINED.format(user="alice"), jointool.ALREADY.format(user="alice"))

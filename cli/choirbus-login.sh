@@ -19,7 +19,9 @@
 # never the server's raw answer, so nothing else it might carry reaches the terminal. The link and the code are the person's: never post them on the
 # bus (the server refuses a post that carries them, RT-6.34 step 11).
 #
-# Exit 0 with the lines; 1 when the server answered with an error; 2 for a wrong argument or
+# Exit 0 with the lines; 10 with them when the server offers the sign-in dialog (`dialog`, ADR-040:
+# Claude Code on this machine, a login without a token), for join-command.sh, which then hands
+# the command to the tool `join`; 1 when the server answered with an error; 2 for a wrong argument or
 # no jq; 3 when no MCP server of this session answers (no token here, nothing to ask): it then
 # says whether CB_JOIN_URL is set (cb_join_file_lines), says why the server is not there and how to
 # start it without a new session (RT-6.34 step 10).
@@ -244,4 +246,8 @@ case "$state" in
   error | none) [[ "$status" == 503 ]] && exit 1 ;;
 esac
 [[ "$status" == 403 ]] && exit 1
+if [[ -z "${1:-}" && "$(jq -r '.dialog == true' <<<"$CB_BUS_BODY" 2>/dev/null)" == true ]]; then
+  echo "Sign-in: a dialog opens for it now; the link and the code above stay the other way."
+  exit 10
+fi
 exit 0
