@@ -199,12 +199,13 @@ def test_the_answers() -> None:
 JSON = "Content-Type: application/json\r\n"
 
 
-async def request(c: Console, method: str, path: str, body: bytes = b"", head: str = JSON
+async def request(c: Console, line: str, body: bytes = b"", head: str = JSON
                   ) -> tuple[int, dict[str, str], dict[str, Any]]:
-    """One raw request; ``head`` is the header lines after Host (a POST also gets its length)."""
+    """One raw request, ``line`` its method and path; ``head`` the header lines after Host (a
+    POST also gets its length)."""
     reader, writer = await asyncio.open_connection("127.0.0.1", c._http.bound_port)  # type: ignore[union-attr]
-    length = f"Content-Length: {len(body)}\r\n" if method == "POST" else ""
-    writer.write(f"{method} {path} HTTP/1.1\r\nHost: x\r\n{head}{length}\r\n".encode() + body)
+    length = f"Content-Length: {len(body)}\r\n" if line.startswith("POST") else ""
+    writer.write(f"{line} HTTP/1.1\r\nHost: x\r\n{head}{length}\r\n".encode() + body)
     data = await asyncio.wait_for(reader.read(65536), 5.0)
     writer.close()
     first, _, rest = data.partition(b"\r\n\r\n")
@@ -227,16 +228,16 @@ async def console(**over: Any) -> Console:
 async def test_a_host_posts_renews_ends_and_the_owner_sees_it() -> None:
     c = await console()
     try:
-        status, headers, made = await request(c, "POST", joinpending.PATH, raw(create()))
+        status, headers, made = await request(c, f"POST {joinpending.PATH}", raw(create()))
         assert status == 200 and headers["cache-control"] == "no-store"
-        status, _h, seen = await request(c, "GET", joinpending.LIST_PATH)
+        status, _h, seen = await request(c, f"GET {joinpending.LIST_PATH}")
         assert status == 200 and [e["host"] for e in seen["entries"]] == ["mbp-1"]
         assert seen["sign_in"] == "https://kc.example.org/realms/ops/device"
         assert made["id"] not in json.dumps(seen)
-        assert (await request(c, "POST", joinpending.PATH, raw({"v": 1, "id": made["id"]})))[0] == 200
-        assert (await request(c, "POST", joinpending.PATH, raw({"v": 1, "id": made["id"], "end": True})))[0] == 200
-        assert (await request(c, "GET", joinpending.LIST_PATH))[2]["entries"] == []
-        status, _h, doc = await request(c, "POST", joinpending.PATH, raw({"v": 1, "id": made["id"]}))
+        assert (await request(c, f"POST {joinpending.PATH}", raw({"v": 1, "id": made["id"]})))[0] == 200
+        assert (await request(c, f"POST {joinpending.PATH}", raw({"v": 1, "id": made["id"], "end": True})))[0] == 200
+        assert (await request(c, f"GET {joinpending.LIST_PATH}"))[2]["entries"] == []
+        status, _h, doc = await request(c, f"POST {joinpending.PATH}", raw({"v": 1, "id": made["id"]}))
         assert (status, doc) == (410, {"error": "gone"})
     finally:
         await c.stop()
@@ -245,8 +246,8 @@ async def test_a_host_posts_renews_ends_and_the_owner_sees_it() -> None:
 async def test_an_entry_of_another_owner_is_not_shown_to_this_person() -> None:
     c = await console()
     try:
-        assert (await request(c, "POST", joinpending.PATH, raw(create(owner="someone-else"))))[0] == 200
-        assert (await request(c, "GET", joinpending.LIST_PATH))[2]["entries"] == []
+        assert (await request(c, f"POST {joinpending.PATH}", raw(create(owner="someone-else"))))[0] == 200
+        assert (await request(c, f"GET {joinpending.LIST_PATH}"))[2]["entries"] == []
     finally:
         await c.stop()
 
@@ -255,7 +256,7 @@ async def test_no_issuer_served_no_sign_in_link() -> None:
     c = Console(config.Settings(public_url=SITE, login_off=True, nats_url="", listen_port=0))
     await c.start()
     try:
-        assert (await request(c, "GET", joinpending.LIST_PATH))[2]["sign_in"] is None
+        assert (await request(c, f"GET {joinpending.LIST_PATH}"))[2]["sign_in"] is None
     finally:
         await c.stop()
 
@@ -263,11 +264,11 @@ async def test_no_issuer_served_no_sign_in_link() -> None:
 async def test_the_route_wants_json_and_post_and_the_list_a_login() -> None:
     c = await console()
     try:
-        assert (await request(c, "POST", joinpending.PATH, raw(create()), "Content-Type: text/plain\r\n"))[0] == 415
-        assert (await request(c, "GET", joinpending.PATH))[0] == 405
-        status, headers, _d = await request(c, "POST", joinpending.PATH, b"x" * 2000)
+        assert (await request(c, f"POST {joinpending.PATH}", raw(create()), "Content-Type: text/plain\r\n"))[0] == 415
+        assert (await request(c, f"GET {joinpending.PATH}"))[0] == 405
+        status, headers, _d = await request(c, f"POST {joinpending.PATH}", b"x" * 2000)
         assert status in (400, 413), headers
-        status, _h, doc = await request(c, "POST", joinpending.PATH, raw({"v": 1}))
+        status, _h, doc = await request(c, f"POST {joinpending.PATH}", raw({"v": 1}))
         assert (status, doc) == (400, {"error": "bad_request", "field": "body"})
     finally:
         await c.stop()
@@ -277,8 +278,8 @@ async def test_the_429_names_retry_after() -> None:
     c = await console()
     try:
         for _ in range(joinpending.POSTS_PER_MIN):
-            assert (await request(c, "POST", joinpending.PATH, b"{"))[0] == 400
-        status, headers, doc = await request(c, "POST", joinpending.PATH, raw(create()))
+            assert (await request(c, f"POST {joinpending.PATH}", b"{"))[0] == 400
+        status, headers, doc = await request(c, f"POST {joinpending.PATH}", raw(create()))
         assert (status, doc) == (429, {"error": "limit"}) and int(headers["retry-after"]) >= 1
     finally:
         await c.stop()
@@ -290,11 +291,11 @@ async def test_behind_a_trusted_proxy_the_client_is_the_source_and_the_network()
         for i in range(joinpending.PER_NET):
             xff = f"X-Forwarded-For: 192.0.2.{i + 1}\r\n"
             doc = create(owner=f"o{i}")
-            assert (await request(c, "POST", joinpending.PATH, raw(doc), JSON + xff))[0] == 200
+            assert (await request(c, f"POST {joinpending.PATH}", raw(doc), JSON + xff))[0] == 200
         # the eleventh from the same /24 is over the bound; a client of another network is not
-        assert (await request(c, "POST", joinpending.PATH, raw(create(owner="x")),
+        assert (await request(c, f"POST {joinpending.PATH}", raw(create(owner="x")),
                               JSON + "X-Forwarded-For: 192.0.2.99\r\n"))[0] == 429
-        assert (await request(c, "POST", joinpending.PATH, raw(create(owner="y")),
+        assert (await request(c, f"POST {joinpending.PATH}", raw(create(owner="y")),
                               JSON + "X-Forwarded-For: 198.51.100.7\r\n"))[0] == 200
     finally:
         await c.stop()
@@ -305,9 +306,9 @@ async def test_a_forged_forwarded_for_from_an_untrusted_peer_changes_nothing() -
     try:
         for i in range(joinpending.PER_NET):
             xff = f"X-Forwarded-For: 192.0.2.{i + 1}\r\n"
-            assert (await request(c, "POST", joinpending.PATH, raw(create(owner=f"o{i}")), JSON + xff))[0] == 200
+            assert (await request(c, f"POST {joinpending.PATH}", raw(create(owner=f"o{i}")), JSON + xff))[0] == 200
         # all of them came from the loopback peer: one network, so the next is refused
-        assert (await request(c, "POST", joinpending.PATH, raw(create(owner="z")),
+        assert (await request(c, f"POST {joinpending.PATH}", raw(create(owner="z")),
                               JSON + "X-Forwarded-For: 203.0.113.5\r\n"))[0] == 429
     finally:
         await c.stop()
