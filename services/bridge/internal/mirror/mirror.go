@@ -205,18 +205,21 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		if err != nil {
 			return err
 		}
+		why := t.Why
 		if ok && msg.MMRoot != "" && t.RootID != "" {
 			// A reply to a reply joins its thread: the thread's root passes the
 			// same check, so no reply lands in another agent's thread.
-			_, ok, err = m.target(ctx, cid, sender, linked, t.RootID)
+			var rt Target
+			rt, ok, err = m.target(ctx, cid, sender, linked, t.RootID)
 			if err != nil {
 				return err
 			}
+			why = rt.Why
 		}
 		if !ok {
 			if msg.Kind == message.Post {
 				m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
-					Refused: refuseAll(msg.Files, WhyNotMirrored)})
+					Refused: refuseAll(msg.Files, WhyNotMirrored), Why: why})
 			}
 			return m.save(ctx, seq, Post{})
 		}

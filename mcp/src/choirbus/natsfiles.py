@@ -161,6 +161,18 @@ async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str
     return out
 
 
+async def mirror_why(bus: NatsBus, channel: str, seq: int) -> str:
+    """Why the bridge did not write the agent's own reply `seq` in `channel` to Mattermost,
+    when it said so (#1304: the ``copy`` op's ``why``, set only for a reply naming a Mattermost
+    post that failed the bridge's check); "" for a written reply, an answer still pending, or
+    a bridge that says nothing. Raises ``RequestError`` when the bridge is away or answers an
+    error."""
+    answer = await request(bus, "file", {"op": "copy", "channel": channel, "seq": seq},
+                           timeout=COPY_SEC)
+    why = answer.get("why") if isinstance(answer, Mapping) and answer.get("pending") is not True else None
+    return why[:200] if isinstance(why, str) else ""
+
+
 def _part_data(part: Any) -> bytes:
     """One answer part's bytes: base64, empty when it carries none."""
     if not isinstance(part, Mapping):

@@ -103,6 +103,20 @@ func TestTheCopyOfTheAgentsOwnPost(t *testing.T) {
 	}
 }
 
+// #1304: a reply the mirror did not write says why; a copy that was written
+// has no `why` key at all, so an older reader sees no change.
+func TestTheCopyOfARefusedReplySaysWhy(t *testing.T) {
+	r, c, _ := copyRig(t)
+	c.Record(channel, 4, mirror.Copy{Sender: agent, Attached: []string{}, Why: "a bot's post, not the sender's own"})
+	c.Record(channel, 5, mirror.Copy{Sender: agent, PostID: postID, Attached: []string{}})
+	if got := askCopy(t, r, 4); got["why"] != "a bot's post, not the sender's own" || got["post_id"] != "" {
+		t.Fatalf("%v", got)
+	}
+	if got := askCopy(t, r, 5); got["why"] != nil {
+		t.Fatalf("a written copy names a reason: %v", got)
+	}
+}
+
 // Another agent's message and a channel the bridge does not mirror answer
 // alike.
 func TestTheCopyOfAnythingElseIsNotAMessageOfThatAgent(t *testing.T) {

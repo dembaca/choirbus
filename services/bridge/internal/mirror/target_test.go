@@ -315,3 +315,29 @@ type failingSeq struct{ *fakeStore }
 func (failingSeq) Seq(context.Context, string, string) (uint64, bool, error) {
 	return 0, false, errors.New("kv unavailable")
 }
+
+// The copy table says why a reply was refused, so the agent can be told (#1304); a
+// refused thread's root gives its own reason.
+func TestARefusedReplyIsRecordedWithItsReason(t *testing.T) {
+	m, _, _, _, _ := targetMirror(t)
+	m.Copies = &Copies{}
+	ctx := context.Background()
+	if err := m.Handle(ctx, channel, "agent-a", 5, reply(otherAsk, "hi")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Handle(ctx, channel, "agent-a", 6, reply(otherNote, "me too")); err != nil {
+		t.Fatal(err)
+	}
+	for _, seq := range []uint64{5, 6} {
+		cp, ok, _ := m.Copies.Lookup("home", seq)
+		if !ok || cp.PostID != "" || !strings.Contains(cp.Why, "a bot's post, not the sender's own") {
+			t.Fatalf("seq %d: %+v", seq, cp)
+		}
+	}
+	if err := m.Handle(ctx, channel, "agent-a", 7, reply(personPost, "ok")); err != nil {
+		t.Fatal(err)
+	}
+	if cp, ok, _ := m.Copies.Lookup("home", 7); !ok || cp.Why != "" || cp.PostID == "" {
+		t.Fatalf("a written reply names a reason: %+v", cp)
+	}
+}

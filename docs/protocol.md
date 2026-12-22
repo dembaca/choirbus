@@ -490,7 +490,8 @@ optional key that is absent from every other body, so a post without files keeps
 A decoder refuses anything else; an empty list names none. The bridge attaches the files
 to its copy under the agent's own bot, asked or not, and says what it did on the file
 request's `copy` op (`{"op": "copy", "channel": "<home>", "seq": <the post's stream sequence>}`):
-`{"post_id", "attached", "refused": [{"id", "why"}], "pending"}`, or the error
+`{"post_id", "attached", "refused": [{"id", "why"}], "pending"}` (plus `"why"`, a string, only for a reply naming a
+Mattermost post (`mm_root`) that the bridge did not write, [#1304](https://github.com/dembaca/choirbus/issues/1304)), or the error
 `not a message of that agent` (another agent's post, a channel the bridge does not mirror)
 or `the copy's result is no longer kept` (the home's reader passed it, the result is gone).
 At most one copy op waits per agent and two in all; one beyond answers `pending` at once

@@ -66,6 +66,7 @@ type copyAnswer struct {
 	Attached []string             `json:"attached"`
 	Refused  []mirror.RefusedFile `json:"refused"`
 	Pending  bool                 `json:"pending"`
+	Why      string               `json:"why,omitempty"` // a reply that was not written, and why (#1304)
 }
 
 func (h *Handler) copyDeadline() time.Duration {
@@ -177,7 +178,7 @@ func answerCopy(agent string, cp mirror.Copy) ([]requests.Reply, error) {
 	if cp.Sender != agent {
 		return nil, errNotAgentMessage
 	}
-	a := copyAnswer{PostID: cp.PostID, Attached: cp.Attached, Refused: cp.Refused}
+	a := copyAnswer{PostID: cp.PostID, Attached: cp.Attached, Refused: cp.Refused, Why: cp.Why}
 	if a.Attached == nil {
 		a.Attached = []string{}
 	}

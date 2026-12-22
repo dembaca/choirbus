@@ -67,6 +67,9 @@ type Copy struct {
 	PostID   string
 	Attached []string
 	Refused  []RefusedFile
+	// Why is the reason a reply naming a Mattermost post was not written (target.go),
+	// "" for a post that was mirrored; the copy op reports it (#1304).
+	Why string
 }
 
 // The copy table's bounds: an entry is kept 10 minutes, and at most 4096
