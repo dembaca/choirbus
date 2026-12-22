@@ -8,7 +8,7 @@ import { SignedOutError, Unavailable, signedOutState, startLogin, watchSignedOut
 import { TopBar, type View } from "./ui/TopBar"
 import { Footer } from "./ui/Footer"
 import { AgentList } from "./ui/AgentList"
-import { JoinPending } from "./ui/JoinPending"
+import { JoinHint, JoinPendingView, useJoinPending } from "./ui/JoinPending"
 import { Asks } from "./ui/Asks"
 import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
 import { PermissionPrompts, openPrompts } from "./ui/PermissionPrompts"
@@ -264,6 +264,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     } catch { /* none shown until the next read; an older server has no /v1/prompts */ }
   }, [api])
   usePolled(readsOn, loadPrompts, 30_000)
+  // the logins that wait (ADR-040 point 3.3): one poll, on every view
+  const joins = useJoinPending(api)
   const { seeNotice, seeAllNotices } = useNoticeSeen(api, fail, loadNotices, setNotices)
   // The per-agent numbers (#201, `GET /v1/agent-stats`): rows of own or
   // trusted agents only, read every 30 s like the asks; null until the first
@@ -457,7 +459,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     <div className="app">
       <TopBar
         view={view} setView={setView}
-        openAsks={open} forMe={forMe} warnings={warnings}
+        openAsks={open} forMe={forMe} warnings={warnings} joins={joins.count}
         conn={conn} operator={me?.username ?? "…"} homesOnly={homesOnly} member={member}
         theme={theme} onToggleTheme={toggle}
       />
@@ -478,8 +480,9 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               <div className={"agents-page" + (panelFolded ? " agents-page--rail" : "")}>
                 <Glance answer={answer} asks={asks} cards={cards} folded={panelFolded}
                   onFold={(folded) => setPrefs({ panel: folded ? "folded" : "open" })}
-                  onShowAsk={showAsk} />
-                <div className="agents-page__list"><JoinPending api={api} />
+                  onShowAsk={showAsk} joins={joins.count} onShowJoins={() => setView("asks")} />
+                <div className="agents-page__list">
+                  <JoinHint count={joins.count} onShow={() => setView("asks")} />
                   <AgentList answer={answer} cards={cards} asks={asks} stats={agentStats}
                     prefs={prefs} onPrefs={setPrefs} query={listQuery} onQuery={setListQuery}
                     selected={agent?.name ?? null} panelFolded={panelFolded}
@@ -496,7 +499,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
-              notices={<><Notices notices={notices} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} /></>}
+              notices={<><JoinPendingView waiting={joins.waiting} now={joins.now} /><Notices notices={notices} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
               prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} />}
