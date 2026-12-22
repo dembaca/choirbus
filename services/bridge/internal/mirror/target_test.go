@@ -344,9 +344,13 @@ func TestAReplyMattermostRefusesIsRecordedWithItsReason(t *testing.T) {
 	if !errors.As(err, &refused) {
 		t.Fatalf("%v", err)
 	}
-	cp, ok, _ := m.Copies.Lookup("home", 8)
-	if !ok || cp.PostID != "" || cp.Why != WhyRefused {
-		t.Fatalf("%v %+v", ok, cp)
+	// no entry would read as the zero Copy, whose Why is empty
+	cp, _, _ := m.Copies.Lookup("home", 8)
+	if cp.Why != WhyRefused {
+		t.Fatalf("%+v", cp)
+	}
+	if cp.PostID != "" {
+		t.Fatalf("%+v", cp)
 	}
 }
 

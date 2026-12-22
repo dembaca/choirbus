@@ -3,6 +3,7 @@ package files
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,11 +126,15 @@ func TestABriefCopyWaitsBriefly(t *testing.T) {
 	start := time.Now()
 	replies, err := r.ask(t, `{"op":"copy","channel":"home","seq":9,"brief":true}`)
 	got := one(t, replies, err)
-	if took := time.Since(start); got["pending"] != true || took < 100*time.Millisecond || took > 2*time.Second {
-		t.Fatalf("%v after %v", got, took)
+	took := time.Since(start)
+	if got["pending"] != true {
+		t.Fatalf("%v", got)
+	}
+	if took < 100*time.Millisecond || took > 2*time.Second {
+		t.Fatalf("waited %v", took)
 	}
 	_, err = r.ask(t, `{"op":"get","channel":"home","id":"`+fileID+`","brief":true}`)
-	if err == nil || !strings.Contains(err.Error(), "copy op only") {
+	if !strings.Contains(fmt.Sprint(err), "copy op only") {
 		t.Fatalf("%v", err)
 	}
 }

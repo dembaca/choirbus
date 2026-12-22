@@ -167,21 +167,16 @@ def _refused_files(raw: Any, ids: list[str], attached: list[str]) -> list[dict[s
     return refused + [{"id": i, "why": "the bridge's answer does not name it"} for i in ids if i not in named]
 
 
-async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str], *,
-               reply: bool = False) -> dict[str, Any]:
-    """Ask the bridge what became of the files of the agent's own post `seq` in `channel` (the
-    ``copy`` op, RT-6.33 step 5). The bridge's mirror posts its copy with the agent's own bot,
-    the one that uploaded the files (Mattermost attaches a file only to a post by its
-    uploader), whether or not this is asked; the op only reports. Returns what the tool result
-    shows: the copy's Mattermost ``post_id``, the
-    ``attached`` ids, the ``refused`` ones with the bridge's reason (every id the answer does
-    not name is refused here, never dropped unsaid), or ``copy_pending`` with
-    ``PENDING_NOTE``; for a ``reply`` naming a Mattermost post that was not written also
-    ``mirror_refused`` and ``mirror_note`` (#1304). Raises ``RequestError`` when the bridge is away or answers an error."""
+async def _copy_answer(bus: NatsBus, channel: str, seq: int) -> Mapping[str, Any]:
     answer = await request(bus, "file", {"op": "copy", "channel": channel, "seq": seq},
                            timeout=COPY_SEC)
     if not isinstance(answer, Mapping):
         raise RequestError("the bridge's copy answer is not an object")
+    return answer
+
+
+def _files_result(answer: Mapping[str, Any], ids: list[str]) -> dict[str, Any]:
+    """The tool result's keys for a ``copy`` answer about the files ``ids``."""
     if answer.get("pending") is True:
         return {"copy_pending": True, "copy_note": PENDING_NOTE}
     want = set(ids)
@@ -191,7 +186,26 @@ async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str], *,
     out: dict[str, Any] = {"mm_post_id": str(answer.get("post_id") or ""), "files_attached": attached}
     if refused:
         out["files_refused"] = refused
-    return out | (_unwritten_note(answer) if reply else {})
+    return out
+
+
+async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str, Any]:
+    """Ask the bridge what became of the files of the agent's own post `seq` in `channel` (the
+    ``copy`` op, RT-6.33 step 5). The bridge's mirror posts its copy with the agent's own bot,
+    the one that uploaded the files (Mattermost attaches a file only to a post by its
+    uploader), whether or not this is asked; the op only reports. Returns what the tool result
+    shows: the copy's Mattermost ``post_id``, the
+    ``attached`` ids, the ``refused`` ones with the bridge's reason (every id the answer does
+    not name is refused here, never dropped unsaid), or ``copy_pending`` with
+    ``PENDING_NOTE``. Raises ``RequestError`` when the bridge is away or answers an error."""
+    return _files_result(await _copy_answer(bus, channel, seq), ids)
+
+
+async def copy_reply(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str, Any]:
+    """``copy`` for a reply naming a Mattermost post: one the bridge did not write also carries
+    ``mirror_refused`` and ``mirror_note`` (#1304, ``unwritten``)."""
+    answer = await _copy_answer(bus, channel, seq)
+    return _files_result(answer, ids) | _unwritten_note(answer)
 
 
 async def mirror_refusal(bus: NatsBus, channel: str, seq: int) -> dict[str, str]:

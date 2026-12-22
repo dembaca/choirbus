@@ -2409,8 +2409,8 @@ class NatsPort:
         try:
             if got is None:
                 raise bridge_requests.RequestError("the post's own copy has no stream sequence")
-            result = await natsfiles.copy(copy_bus, name, got[1], file_ids,
-                                          reply=mm_root is not None)
+            result = await (natsfiles.copy_reply if mm_root else natsfiles.copy)(
+                copy_bus, name, got[1], file_ids)
         except bridge_requests.RequestError as exc:
             # The post is on the bus: sending it again would post it twice.
             result = {"copy_error": str(exc)[:200],
