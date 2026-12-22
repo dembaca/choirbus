@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.132.0
+
+### Fixed
+
+- **A planned renewal hands over what the old connection already received ([RT-6.36 step 2](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats), #1348):** every 14 minutes the MCP server renews its credential with a new connection, and a post pushed to the old one whose handler was still queued was dropped unseen: a person's post for good, an agent's where the session had read nothing in that channel yet. The renewal now ends the delivery first and lets the queued handlers finish (at most 5 s); what is posted meanwhile waits in the stream.
+
 ## 0.131.0
 
 Needs: a console of 0.118.0 or later.

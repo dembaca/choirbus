@@ -60,6 +60,10 @@ log = logging.getLogger(__name__)
 # How long closing a superseded connection may take: it runs under the send
 # lock, and a close that never answers must not block the next post.
 CLOSE_SEC = 5.0
+# A planned renewal first stops the delivery and lets the handlers of what already came finish, at
+# most this long: the consumers ask for no ack, so a message pushed to a connection that closes
+# with its handler still queued is gone (RT-6.36 step 2, #1348).
+DRAIN_SEC = 5.0
 
 MAX_BODY = 65536  # the BUS stream's max_msg_size
 HEARTBEAT_SEC = 30.0
@@ -3031,10 +3035,7 @@ class NatsBus:
             if planned:
                 self._planned = False
                 self._ready.clear()  # a send now waits for the new connection
-            if planned:
-                # A send under way is not cut off: the old connection closes when it is done.
-                async with self._send_lock:
-                    await self._close_old()
+                await self._close_planned()
             else:
                 await self._close_old()
             # The server being away is retried soon; a login failure, which may need a
@@ -3076,6 +3077,40 @@ class NatsBus:
                         await asyncio.sleep(wait)
             finally:
                 self._ready.set()
+
+    async def _close_planned(self) -> None:
+        """A planned renewal's close: what came is handed over first, and a send under way is
+        not cut off: the old connection closes when it is done."""
+        left = await self._drain_feeds()
+        async with self._send_lock:
+            await self._close_old()
+        for t in left:
+            t.cancel()
+
+    async def _drain_feeds(self) -> list[asyncio.Task[None]]:
+        """Before a planned renewal closes the connection (#1348): end the delivery (the server
+        keeps what comes from here on for the next connection, the durable consumers keep their
+        position while nobody listens) and let the handlers of what came already finish, at most
+        DRAIN_SEC. Without the send lock, since a handler may send. The drains still under way are
+        returned: they are cancelled only once the connection is closed, as a cancelled flush
+        ends its read loop."""
+        nc = self._nc
+        subs = getattr(nc, "_subs", None)
+        if nc is None or not self._connected or not isinstance(subs, dict) or not subs:
+            return []
+
+        async def drain(sub: Any) -> None:
+            try:
+                await sub.drain()
+            except Exception as exc:  # noqa: BLE001 — the connection closes anyway
+                log.debug("nats bus: a feed was not drained: %s", type(exc).__name__)
+
+        _done, left = await asyncio.wait([asyncio.create_task(drain(s)) for s in list(subs.values())],
+                                         timeout=DRAIN_SEC)
+        if left:
+            log.warning("nats bus: %d feeds still busy after %.0f s: the renewal goes on without them",
+                        len(left), DRAIN_SEC)
+        return list(left)
 
     async def _close_old(self) -> None:
         old, self._nc, self._connected = self._nc, None, False
