@@ -97,6 +97,13 @@ async def test_keycloak_sending_an_error_back_is_a_decline():
         await flow.code(1)
 
 
+@pytest.mark.parametrize("page", [codeflow.DONE_PAGE, codeflow.REFUSED_PAGE])
+def test_the_pages_stand_on_their_own(page):
+    assert "<svg" in page and "prefers-color-scheme" in page
+    assert not any(word in page for word in ("<script", "http:", "https:", "url(", "@import", "src=", "href="))
+    assert len(page.encode()) < 8192
+
+
 async def test_no_redirect_in_time_closes_the_listener():
     flow = await codeflow.Flow.open(AUTH, "agent-bus")
     with pytest.raises(TimeoutError):
