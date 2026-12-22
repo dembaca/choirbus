@@ -85,3 +85,25 @@ func TestWithoutAConsoleAddressNoLineAndOneLogLine(t *testing.T) {
 		t.Fatalf("%d log lines, want one: %q", n, logs.String())
 	}
 }
+
+// A 👎 refuses without a signature only on go / no-go or no answers (ADR-021 point 4): an ask
+// with other answers, open while its host got pinned, must not be told so.
+func TestTheRefusalWithoutASignatureIsSaidOnlyWhereItHolds(t *testing.T) {
+	for answers, want := range map[any]bool{
+		`["go","no-go"]`: true, `["Go"," NO-GO "]`: true, nil: true,
+		`["merge now","wait"]`: false, `["go","no-go","later"]`: false, `not json`: false,
+	} {
+		m, sink, _, _ := signedMirror(t)
+		msg := askMsg("🙋 @dembaca", map[string]any{"x_ask_signed": "1", "x_ask_answers": answers})
+		if answers == nil {
+			delete(msg.Props, "x_ask_answers")
+		}
+		if err := m.Handle(context.Background(), channel, "agent-a", 7, msg); err != nil {
+			t.Fatal(err)
+		}
+		text := sink.posts[0].text
+		if !strings.Contains(text, "needs your signature") || strings.Contains(text, "refuses without one") != want {
+			t.Fatalf("answers %v: %q", answers, text)
+		}
+	}
+}

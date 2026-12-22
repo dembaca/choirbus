@@ -621,19 +621,36 @@ func (m *Mirror) askText(ctx context.Context, sender string, seq uint64, msg mes
 	}
 	// The same mark as the note of #1265: it is set with the line, so a person never gets the
 	// link twice. A failure to set it only risks that second note.
-	if m.Answers == nil {
-		return text + "\n\n" + SignedLine(AskLink(m.Console, fmt.Sprintf("n1:%s:%d", m.Home, seq), sender))
-	}
-	if err := m.Answers.SetAnswer(ctx, m.Home, seq, HintMark, Answer{Noted: true}); err != nil {
-		m.Log.Warn("bridge: the mark of an ask's signature line was not set", "home", m.Home, "ask", seq, "error", err)
+	if m.Answers != nil {
+		if err := m.Answers.SetAnswer(ctx, m.Home, seq, HintMark, Answer{Noted: true}); err != nil {
+			m.Log.Warn("bridge: the mark of an ask's signature line was not set", "home", m.Home, "ask", seq, "error", err)
+		}
 	}
 	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
-	return text + "\n\n" + SignedLine(AskLink(m.Console, id, sender))
+	return text + "\n\n" + SignedLine(AskLink(m.Console, id, sender), m.plainNo(msg))
+}
+
+// plainNo says whether a plain 👎 refuses the ask without a signature (ADR-021 point 4, the
+// host's askstate.plain_no): it has no answers of its own, or exactly go and no-go. On other
+// answers 👎 picks the second one, which is signed like any.
+func (m *Mirror) plainNo(msg message.Msg) bool {
+	raw, ok := msg.Props[m.Prefix+askAnswers]
+	if !ok {
+		return true
+	}
+	text, _ := raw.(string)
+	var got []string
+	return json.Unmarshal([]byte(text), &got) == nil && len(got) == 2 &&
+		strings.EqualFold(strings.TrimSpace(got[0]), "go") && strings.EqualFold(strings.TrimSpace(got[1]), "no-go")
 }
 
 // SignedLine tells people that a 👍 on the copy of such an ask is not counted (an unsigned
-// approval is dropped, ADR-022), where to sign, and that the refusal needs no signature (ADR-021).
-func SignedLine(link string) string {
-	return "🔏 Approving needs your signature, a 👍 here is not counted. Sign with your passkey on the console: " +
-		link + " (a 👎 here refuses without one)"
+// approval is dropped, ADR-022) and where to sign; with plainNo also that the refusal needs no
+// signature (ADR-021).
+func SignedLine(link string, plainNo bool) string {
+	line := "🔏 Approving needs your signature, a 👍 here is not counted. Sign with your passkey on the console: " + link
+	if plainNo {
+		line += " (a 👎 here refuses without one)"
+	}
+	return line
 }

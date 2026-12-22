@@ -615,7 +615,7 @@ _INSTRUCTION_BUDGET = {
     # + 70 each, RT-6.52 (#1153): an unsigned answer approves nothing, but keeps its ask open: tell the person its unsigned_hint.
     # + 100 each, RT-6.34 step 10 (#1222): /choirbus:join rotate and choirbus-login.sh are the human's, never run them.
     # + 70 each, RT-6.6 step 5 (0.131.0): @crown-<home> in a post names whoever wears the crown when it is sent.
-    # + 80 each, RT-6.11 step 11 (#1265): an unsigned answer: not again where the bridge's link already stands in the thread.
+    # + 80 each, RT-6.11 step 11 (#1265): an unsigned answer: may be said again after each unsigned 👍.
     "self-registering": (3380, 3730, 3870),   # (1860, 2128, 2267)
     # + 60 (sandbox), RT-6.53 step 6: for_circle, a person of your circle posted in your home: yours.
     # + 50 each, RT-6.6 step 5 (0.130.0): a for_crown or for_circle post naming an agent is its: read, don't answer.
@@ -800,10 +800,11 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1130 merged with dev after #1232: both texts.
 # #454 part 2 merged with dev after #1130: both texts.
 # #1260 (0.131.0): hooks.json names the followed approval; the plugins' join lines show a waiting approval first.
-# #1265 (0.131.0): UNSIGNED_HINT, the instructions and SKILL.md: not again where the bridge's link already stands (RT-6.11 step 11).
+# #1265 (0.131.0): UNSIGNED_HINT, the instructions and SKILL.md: may be said again after each unsigned 👍 (RT-6.11 step 11).
 # ADR-040 (0.131.0): the tool `join`'s docstring and commands/join.md (call it when the hook offers the dialog).
 # #1313 (0.131.0): commands/me.md, roster.md and status.md point to jq, /choirbus:join and /mcp, no script.
-_MODEL_TEXT_SHA256 = "026cb1754c138e72d690fb9c70b77fcbebab95dd52144fe80ea0ddc1c6f4058d"
+# #1312 (0.132.0): the same three: the hint may be said again, the agent cannot see the bridge's line in its copy.
+_MODEL_TEXT_SHA256 = "6b55cd5fe1aa4be5a5074b1c176d63b320ad85b27b0cf20ead8256d214957986"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
