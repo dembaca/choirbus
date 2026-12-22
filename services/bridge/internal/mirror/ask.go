@@ -613,21 +613,32 @@ func (m *Mirror) askText(ctx context.Context, sender string, seq uint64, msg mes
 		return text
 	}
 	if m.Console == "" {
-		if !m.noConsoleSaid {
-			m.noConsoleSaid = true
-			m.Log.Info("bridge: no console address (CB_BRIDGE_CONSOLE_URL), so an ask that needs a signature gets no link line")
-		}
+		m.sayNoConsole()
 		return text
 	}
-	// The same mark as the note of #1265: it is set with the line, so a person never gets the
-	// link twice. A failure to set it only risks that second note.
-	if m.Answers != nil {
-		if err := m.Answers.SetAnswer(ctx, m.Home, seq, HintMark, Answer{Noted: true}); err != nil {
-			m.Log.Warn("bridge: the mark of an ask's signature line was not set", "home", m.Home, "ask", seq, "error", err)
-		}
-	}
+	m.markHinted(ctx, seq)
 	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
 	return text + "\n\n" + SignedLine(AskLink(m.Console, id, sender), m.plainNo(msg))
+}
+
+// sayNoConsole logs once that no ask gets a link line.
+func (m *Mirror) sayNoConsole() {
+	if m.noConsoleSaid {
+		return
+	}
+	m.noConsoleSaid = true
+	m.Log.Info("bridge: no console address (CB_BRIDGE_CONSOLE_URL), so an ask that needs a signature gets no link line")
+}
+
+// markHinted sets the mark of the note of #1265 with the line, so a person never gets the link
+// twice. A failure to set it only risks that second note.
+func (m *Mirror) markHinted(ctx context.Context, seq uint64) {
+	if m.Answers == nil {
+		return
+	}
+	if err := m.Answers.SetAnswer(ctx, m.Home, seq, HintMark, Answer{Noted: true}); err != nil {
+		m.Log.Warn("bridge: the mark of an ask's signature line was not set", "home", m.Home, "ask", seq, "error", err)
+	}
 }
 
 // plainNo says whether a plain 👎 refuses the ask without a signature (ADR-021 point 4, the

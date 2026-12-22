@@ -12,7 +12,8 @@ import (
 func TestAHomesMirrorGetsTheConsoleAddressAndThePropsPrefix(t *testing.T) {
 	cfg := config.Config{ConsoleURL: "https://console.example", Prefix: "x_"}
 	mr := withSettings(cfg, &mirror.Mirror{Home: "dev"})
-	if mr.Console != cfg.ConsoleURL || mr.Prefix != cfg.Prefix || mr.Home != "dev" {
-		t.Fatalf("mirror: console %q, prefix %q, home %q", mr.Console, mr.Prefix, mr.Home)
+	got := [3]string{mr.Console, mr.Prefix, mr.Home}
+	if want := [3]string{cfg.ConsoleURL, cfg.Prefix, "dev"}; got != want {
+		t.Fatalf("mirror's console, prefix and home: %q, want %q", got, want)
 	}
 }
