@@ -8576,6 +8576,25 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      comes from the session id or the environment, which Claude Code always sets.
    - The server logs, at its start, the revision and the modes the client offers under
      `elicitation`, so a host test shows which way a session can take.
+   - **Two windows, one sign-in** (the second host test): without corral the device login opens
+     the browser itself at the start, Keycloak's page that asks for the code, beside the dialog,
+     whose link asks for the password; the person took the one for the other. The dialog's text
+     and the hook's `Sign-in:` line say which is which and that either one is enough. The dialog
+     says to open the link with the dialog itself, and to copy it only where no browser opens,
+     in one piece: a link copied from the dialog's wrapped box took its frame lines along, and
+     Keycloak refused it (`invalid_scope`, `invalid_redirect_uri`; the realm and the request were
+     right).
+   - **No dialog without a browser on this machine.** The redirect goes to the host's
+     `127.0.0.1`; over SSH, or on Linux without a display, a browser at another machine reaches it
+     only through a tunnel (`ssh -L`). The dialog is not offered there (neither to the hook nor by
+     the tool, which says why), and the device login, made for such a host, is the way. A tunnel
+     was not chosen: its port is the system's, new at every dialog, so the person would have to set
+     one up per sign-in. A sandbox on the person's own machine (corral) keeps the dialog.
+   - **No way through a shell.** `commands/join.md` and `commands/login.md` (read only when the
+     hook did not answer) named `choirbus-login.sh` in the person's shell, and after a declined
+     dialog the model offered it; without the session's server it only reports. They name
+     `/choirbus:join` again, or `/mcp`'s reconnect, and after a declined dialog only
+     `/choirbus:join`, which shows the device login's link and code.
 
 **Alternatives:**
 

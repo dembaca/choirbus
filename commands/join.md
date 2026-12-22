@@ -6,7 +6,9 @@ disable-model-invocation: true
 
 When the bus's prompt hook added that the bus offers its sign-in dialog, call the tool `join`
 once, with no arguments, and tell the person its outcome in one sentence: the harness shows them
-the dialog, you never see its link (ADR-040, RT-6.34 step 3). Otherwise:
+the dialog, you never see its link (ADR-040, RT-6.34 step 3). When it was declined, closed or not
+answered, say that `/choirbus:join` typed again shows them the device login's link and code (and
+offers the dialog again); no shell and no script signs in instead. Otherwise:
 
 This command is answered by the bus's prompt hook before it reaches you: the person sees
 the join and the login in their terminal, and you never see them (ADR-028, RT-6.34 step 10).
@@ -18,8 +20,9 @@ the server is not there and how to start it without a new session.
 
 Run nothing: no tool, no script, no bus tool that shows the login. Tell the person in one
 sentence that `/choirbus:join` got no answer from the bus here (typed as `/join`, it should
-be typed in full), and that they can run
-`choirbus-login.sh` (with `again` for a new approval) in their own shell, from the folder
-`cli/` beside this plugin. A new host key only comes from `/choirbus:join rotate` typed by the person, for this console only (a
+be typed in full), and that they can type `/choirbus:join` again in full, or, where the session
+start said the server is not there, reconnect it in `/mcp` (the choirbus server, then reconnect)
+and type it then. Never point them to a script or a shell: without this session's server none signs
+in (#1302). A new host key only comes from `/choirbus:join rotate` typed by the person, for this console only (a
 copied key needs a rotate in every console's session on the machine: the store keeps the old shared key),
-answered by the hook: the script makes none (RT-6.34 step 10). Never ask for, repeat or post a login link or code.
+answered by the hook: nothing else makes one (RT-6.34 step 10). Never ask for, repeat or post a login link or code.

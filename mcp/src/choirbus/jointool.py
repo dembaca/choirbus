@@ -23,6 +23,7 @@ import logging
 import os
 import re
 import secrets
+import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -36,6 +37,7 @@ log = logging.getLogger(__name__)
 
 PROTOCOL = "2026-07-28"  # the first revision that elicits through InputRequiredResult
 URL_MODE = "2025-11-25"  # the first revision with URL mode, there as the server's own request (#1302)
+_PLATFORM = sys.platform  # the host's, read once; the tests set it
 KEY = "signin"
 
 NO_LOGIN = "not signed in: no NATS login runs in this session; /choirbus:join shows why"
@@ -121,7 +123,21 @@ def offered(client: str, environ: Mapping[str, str] | None = None) -> bool:
     if not isinstance(running, login.Login) or running.state().state == "token":
         return False
     env = os.environ if environ is None else environ
-    return stats.harness(client) == "claude-code" and hostjoin.keeps_code_out(client, env)
+    return (stats.harness(client) == "claude-code" and hostjoin.keeps_code_out(client, env)
+            and not _no_browser_here(env))
+
+
+def _no_browser_here(environ: Mapping[str, str]) -> str:
+    """Why no browser on this machine reaches the flow's loopback redirect, '' when one may (#1302):
+    an SSH session's person sits at another machine, and a Linux host without a display has no
+    browser of its own; a browser elsewhere reaches 127.0.0.1 only through a tunnel, so the device
+    login is the way there. A sandbox on the person's own machine (corral) keeps the dialog: the
+    link is copied into the browser beside it."""
+    if environ.get("SSH_CONNECTION") or environ.get("SSH_TTY"):
+        return "an SSH session: a browser at another machine never reaches this one's loopback"
+    if _PLATFORM.startswith("linux") and not (environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY")):
+        return "no display here: no browser on this machine reaches its loopback"
+    return ""
 
 
 def _before(protocol: str | None, revision: str) -> bool:
@@ -135,6 +151,8 @@ def _dialog_refusal(call: Round, environ: Mapping[str, str]) -> str:
     """Why this session gets no dialog, '' when it does."""
     if environ.get("CLAUDE_CODE_REMOTE", "").strip().lower() == "true":
         return "a remote session: a browser elsewhere never reaches its loopback"
+    if why := _no_browser_here(environ):
+        return why
     if _before(call.protocol, URL_MODE):
         return f"the client speaks MCP {call.protocol or 'unknown'}, the dialog needs {URL_MODE} or later"
     if _before(call.protocol, PROTOCOL) and call.elicit is None:
@@ -151,8 +169,11 @@ def _message() -> str:
     where = urlsplit(joined.console).hostname if joined is not None else ""
     owner = owners.responsible_human()
     return (f"Sign in to the agent bus{f' of {where}' if where else ''}"
-            f"{f' as {owner}' if owner else ''}. Without a browser here (a sandbox): "
-            "\u2318-click or copy the link, sign in, then choose \"I'm done\".")
+            f"{f' as {owner}' if owner else ''}: open the link with this dialog, sign in with your "
+            "password, then choose \"I'm done\". A browser page that asks for a code is the other "
+            "way, the device login: either one is enough. Only where the dialog opens no browser (a "
+            "sandbox) copy the link into the browser on this machine, in one piece and without the "
+            "box's frame lines.")
 
 
 def _action(answer: Any) -> str:

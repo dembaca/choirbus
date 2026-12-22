@@ -170,6 +170,14 @@ def _no_flows():
     jointool._flows.clear()
 
 
+@pytest.fixture(autouse=True)
+def _a_desktop(monkeypatch):
+    """A machine with a browser of its own, wherever the tests run (#1302: a Linux runner has no display)."""
+    monkeypatch.setattr(jointool, "_PLATFORM", "darwin")
+    for name in ("SSH_CONNECTION", "SSH_TTY"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def running(monkeypatch):
     monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", "alice")
@@ -224,6 +232,7 @@ async def test_decline_closes_the_listener_and_leaves_the_device_login(running):
     ("2025-11-25", Caps, {}, "this connection cannot send the dialog"),  # #1302: no elicit given
     ("2026-07-28", None, {}, "no dialog in URL mode"),
     ("2026-07-28", Caps, {"CLAUDE_CODE_REMOTE": "true"}, "a remote session"),
+    ("2026-07-28", Caps, {"SSH_CONNECTION": "10.0.0.2 51000 10.0.0.1 22"}, "an SSH session"),  # #1302
 ])
 async def test_no_dialog_where_it_cannot_work(running, case):
     protocol, caps, env, why = case
@@ -271,6 +280,7 @@ async def test_through_the_sdks_client_the_model_gets_the_outcome_only(running, 
     ("claude-code", {"CLAUDE_CODE_REMOTE": "true"}, False, False),
     ("opencode", {}, False, False),
     ("claude-code", {}, True, False),
+    ("claude-code", {"SSH_TTY": "/dev/pts/3"}, False, False),  # #1302: the device login there
 ])
 def test_the_hook_is_offered_the_dialog_only_for_claude_code_here_without_a_token(running, case):
     client, env, held, want = case
@@ -470,3 +480,30 @@ async def test_on_2025_11_25_a_dialog_nobody_answers_ends_with_the_listener(runn
     assert isinstance(out, str) and "device login" in out
     await asyncio.sleep(0)
     assert jointool._waiting() is None
+
+
+def test_the_dialog_says_to_open_the_link_and_which_window_is_which():
+    """#1302: a link copied from the wrapped box took its frame lines along; a browser page asking
+    for a code (the device login, opened by itself without corral) is the other way."""
+    text = jointool._message()
+    assert "open the link with this dialog" in text
+    assert "in one piece and without the box's frame lines" in text
+    assert "either one is enough" in text
+    assert "\u2318" not in text
+
+
+@pytest.mark.parametrize(("env", "why"), [
+    ({}, "no display here"),
+    ({"DISPLAY": ":0"}, ""),
+    ({"WAYLAND_DISPLAY": "wayland-0"}, ""),
+    ({"DISPLAY": ":0", "SSH_CONNECTION": "10.0.0.2 51000 10.0.0.1 22"}, "an SSH session"),
+])
+async def test_a_linux_host_without_a_browser_of_its_own_gets_the_device_login(monkeypatch, running, env, why):
+    """#1302: the redirect goes to this machine's 127.0.0.1, which a browser elsewhere reaches only
+    through a tunnel: no dialog there, and the hook offers none."""
+    monkeypatch.setattr(jointool, "_PLATFORM", "linux")
+    assert jointool._no_browser_here(env).startswith(why) and bool(jointool._no_browser_here(env)) == bool(why)
+    assert jointool.offered("claude-code", env) is (not why)
+    if why:
+        out = await _run(**env)
+        assert isinstance(out, str) and why in out and "device login" in out
