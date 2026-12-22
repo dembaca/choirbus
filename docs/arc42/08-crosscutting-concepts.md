@@ -166,7 +166,7 @@ code*). Checked against the code of the 0.125.0 release branch: the agent's
 credential `callout/perms.go` (`Subjects.permissions`, `denyGoals`, `denyTrust`),
 a person's `callout/person.go` (`personPermissions`, `senderPermissions`,
 `memberPermissions`, `personConsumers`, `memberConsumers`, `authorizePerson`,
-`authorizeSender`, `authorizeMember`), the bridge's
+`authorizeSender`, `authorizeMember`; between two renewals `callout/memberrefresh.go` makes a logged-in member's presence consumer anew after an agent's credential, #1329, with the calls of the renewal and no new right), the bridge's
 `callout/bridge.go` (`bridgePermissions`), the limits in `callout/limit.go` and
 `callout/service.go`, the streams and consumers in `internal/consumers/`
 (`streams.go`, `manager.go` `desired`, `person.go`, `bridgehome.go`,
@@ -280,8 +280,8 @@ service** its JetStream user (its callout user only answers `$SYS.REQ.USER.AUTH`
 | `<bus>.hu.<home>.<anchor>` | — | — | — | — | reads, each granted channel | pub `<bus>.hu.<home>.*`, carried homes; reads, carried homes | — | — |
 | `<bus>.hu.dm.<agent>.<anchor>` | — | — | — | — | reads its own | pub `<bus>.hu.dm.*.*` | — | — |
 | `<bus>.relay.dm.<agent>.<user id>` | — | — | — | — | **denied** pub; reads its own | pub `<bus>.relay.dm.*.*` | — | — |
-| `<bus>.ans.<home>.<anchor>` | — | pub own anchor, homes with the answer right (its agents' and those that trust it directly); no fresh login since 0.127.0 (#1167), it ends with the credential | — | — | **denied** pub; reads, each granted channel | **denied** pub; reads, carried homes | — | — |
-| `<bus>.remark.<home>.<anchor>` | — | as the answer (ADR-031 point 1; only from a login under 10 min before 0.127.0) | — | — | **denied** pub; reads, as the answer | **denied** pub; reads, carried homes | — | — |
+| `<bus>.ans.<home>.<anchor>` | — | pub own anchor, homes with the answer right (its agents' and those that trust it directly); no fresh login since 0.127.0 (#1167), it ends with the credential | pub own anchor, the operator's answer homes cut to its sphere's homes (since 0.131.0, #1341, ADR-035 point 4), it ends with the credential | — | **denied** pub; reads, each granted channel | **denied** pub; reads, carried homes | — | — |
+| `<bus>.remark.<home>.<anchor>` | — | as the answer (ADR-031 point 1; only from a login under 10 min before 0.127.0) | — (no remark field for members in the console yet, #1341) | — | **denied** pub; reads, as the answer | **denied** pub; reads, carried homes | — | — |
 | `<presence>.<owner>.<agent>` | — | reads all | reads its sphere's agents: its own and those of its homes, each by its exact subject, at most 256 | — | pub own owner and name; reads all | reads all | — | reads all |
 | `<presence>.crown.<home>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only; reads, granted channels | reads all | — | — |
 | `<presence>.member.<ch>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, each granted channel; reads, granted channels | reads all | — | — |
@@ -320,3 +320,29 @@ gateway in `CB_AUTH_CALLOUT_GATEWAYS` 20 times that (`CB_AUTH_CALLOUT_RATE`,
 only the watch against a stolen token, never this limit. A halted or retired home is granted to no
 agent (`<presence>.homestate.<agent>.v1` says why), carried by no bridge
 (`bridgeHomes`) and in no person's trust homes (`Persons.ownedHomes`).
+
+### Console functions by role
+
+What a person can do in the console, by who they are (ADR-015, ADR-035; since 0.131.0, #1341).
+A **member** is a signed-in person of the member group, an **operator** one of the operators'
+group as well. An **administrator** (`CB_AUTH_DIRECTORY_ADMIN_GROUP`) has no function of their
+own in the console: their acts run on the command line (`authd dir`), and in the console they are
+a member or an operator like anyone. A PR that adds, removes or gates a console function or
+route updates this table.
+
+| Function (route) | Member | Operator | Administrator |
+| --- | --- | --- | --- |
+| Manage: own homes, the homes of other people, offers, adding an agent (`/v1/homes`, `/v1/homes/act`, `/v1/my-agents`) | yes | yes | no more than their group |
+| Manage: own signing keys, the pin line (`/v1/keys`, `/v1/keys/act`) and follow records | yes | yes | no more than their group |
+| Logins waiting for the person (`/v1/join-pending`) | own | own | no more than their group |
+| Agents and its graph (`/v1/fleet`, `/v1/groups`, `/v1/graph`) | own sphere | all the login may read | no more than their group |
+| Asks and Progress (`/v1/asks`, `/v1/goals`, `/v1/prompts`) | own sphere | all the login may read | no more than their group |
+| Theft notices and their "Seen" (`/v1/notices`) | own | own | no more than their group |
+| Answer an ask, signed with a passkey where one is registered (`/v1/asks/answer`) | asks they may answer, in homes of their sphere where their login has the right | asks they may answer | no more than their group |
+| Threads and "Chat with agent" (`/v1/threads/…`) | no | yes | no more than their group |
+| Stats (`/v1/stats`, `/v1/agent-stats`) | no | yes | no more than their group |
+| Metrics (`/metrics`) | no | yes | no more than their group |
+| Administration tab | no | shown, without functions yet | no more than their group |
+
+A member reads the bus only where the login service gives their session a reader of its own
+(0.125.0 or later, and a console connected to the bus); without one they have the Manage page alone.

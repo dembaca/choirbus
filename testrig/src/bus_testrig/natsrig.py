@@ -177,7 +177,8 @@ def user_entry(public_key: str, name: str, channel: str = HOME, owner: str = OWN
     publish none of them, a whole server does all three (RT-6.43), so the rig follows perms.go
     here."""
     allow = [f"bus.ch.{channel}.{name}", f"presence.crown.{channel}.{name}",
-             f"presence.ask.{channel}.{name}", f"askcards.{channel}.{name}.*",
+             f"presence.ask.{channel}.{name}", f"presence.askhint.{channel}.{name}",
+             f"presence.askstate.{channel}.{name}", f"askcards.{channel}.{name}.*",
              f"presence.member.{channel}.{name}",
              f"bus.dm.*.{name}", f"presence.{owner}.{name}", f"stats.{name}",
              f"req.*.{name}"]

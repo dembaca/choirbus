@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState, type MutableRefObject, type ReactNode } from "react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi, type GoalBy,
-  type Operator } from "../api/types"
+  type MemberAnswers, type Operator } from "../api/types"
 import { loginHref, SignedOutError } from "../api/http"
 import { askerName } from "./agents"
 import { AgentLabel } from "./AgentList"
@@ -92,7 +92,7 @@ interface Counts { total: number; others: number }
 const NO_ASKS: Ask[] = []
 
 /** A member's own view reads asks without threads (ADR-035 point 5): no thread counted, no
- * thread opened, and with that no answer box (``Unfolded``). */
+ * thread opened. Whether she answers is `/v1/me`'s word (`memberAnswers`, ``Unfolded``). */
 export function readOnlyOf(operator: Operator | null, asks: Ask[], onThread: (ask: Ask) => void): {
   counted: Ask[]; thread: ((ask: Ask) => void) | null
 } {
@@ -261,6 +261,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
               total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
               <Unfolded api={api} ask={ask} fresh={fresh}
                 onThread={thread} onAnswered={onAnswered} who={operator?.username ?? null}
+                memberAnswers={operator?.memberAnswers}
                 login={login} onLoginStale={loginStale} />
             </AskRow>
           )
@@ -457,13 +458,15 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * the server refused an answer as `login_stale`, "Log in again" stands in their place
  * (LoginAgain).
  * "Chat with agent" comes last, below the card, at its left edge. */
-export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who = null,
+export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered = () => {}, who = null,
   login = FRESH_GATE, onLoginStale = () => {} }: {
   api: ConsoleApi
   ask: Ask
   fresh: number
-  /** null: a member's read-only view (ADR-035): no answer box, no chat; the answers as text. */
+  /** null: a member's view (ADR-035): no chat; an answer box only with `memberAnswers` "yes". */
   onThread: ((ask: Ask) => void) | null
+  /** A member's right to answer here (#1341); absent for an operator. */
+  memberAnswers?: MemberAnswers
   onAnswered?: () => void
   /** The operator's username, which an answer goes out as (the server takes it from the login). */
   who?: string | null
@@ -472,7 +475,7 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who
   /** The server refused an answer as `login_stale`, with the path of a fresh login. */
   onLoginStale?: (href: string | null) => void
 }) {
-  const mine = onThread !== null && (ask.forMe === true || ask.mayAnswer === true)
+  const mine = mayType(ask, onThread !== null, memberAnswers)
   const answered = ask.end === "answered"
   const list = answersOf(ask)
   return (
@@ -489,20 +492,40 @@ export function Unfolded({ api, ask, fresh, onThread, onAnswered = () => {}, who
           ) : null
         })}
         {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} who={who}
-          login={login} onLoginStale={onLoginStale} />}
+          login={login} onLoginStale={onLoginStale} threads={onThread !== null} />}
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
         {answered && <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>}
-        <ReaderNote reads={onThread === null} mine={mine} />
+        <ReaderNote reads={onThread === null} mine={mine} member={memberAnswers} ask={ask} />
       </div>
       <ChatButton ask={ask} fresh={fresh} onThread={onThread} />
     </div>
   )
 }
 
-/** Under an unfolded ask: whom it is for, or for a member's read-only view where to answer it. */
-function ReaderNote({ reads, mine }: { reads: boolean; mine: boolean }) {
-  if (reads) return <p className="muted">You read this ask here; answer it in the chat, where its agent posted it.</p>
-  return mine ? null : <p className="muted">This ask is not meant for you; you read it.</p>
+/** Whether the answer box stands under an ask: it is for the person or they may answer it,
+ * and their view answers at all, an operator's (it has threads) or a member's with the right. */
+function mayType(ask: Ask, threads: boolean, member: MemberAnswers | undefined): boolean {
+  return (threads || member === "yes") && (ask.forMe === true || ask.mayAnswer === true)
+}
+
+/** What a member reads under an ask of hers without an answer box (#1341): the chat counts
+ * while she has no key, the agent's terminal always. */
+const NOT_HERE = "You cannot answer here: answer it in the chat or in the agent's terminal."
+
+/** A member's line: whose the ask is, or why her own cannot be answered here. */
+function memberNote(ask: Ask): string {
+  if (ask.forMe === true || ask.mayAnswer === true) return NOT_HERE
+  return `This ask is ${ask.human ? `${ask.human}'s` : "not yours"} to answer; you read it.`
+}
+
+/** Under an unfolded ask without an answer box: whom it is for, or for a member why not here. */
+function ReaderNote({ reads, mine, member, ask }: {
+  reads: boolean; mine: boolean; member?: MemberAnswers; ask: Ask
+}) {
+  if (mine) return null
+  if (!reads) return <p className="muted">This ask is not meant for you; you read it.</p>
+  return <p className="muted">{member ? memberNote(ask)
+    : "You read this ask here; answer it in the chat, where its agent posted it."}</p>
 }
 
 /** "Chat with agent", none in a member's read-only view. */
@@ -520,7 +543,7 @@ function ChatButton({ ask, fresh, onThread }: { ask: Ask; fresh: number; onThrea
  * that send (AnswerHere) where the console may answer, else disabled with the reason. Where
  * they would send but the server refused an answer as `login_stale`, "Log in again" stands
  * in their place. */
-function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale }: {
+function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, threads }: {
   api: ConsoleApi
   ask: Ask
   answers: string[]
@@ -528,6 +551,8 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale }: 
   who: string | null
   login: LoginGate
   onLoginStale: (href: string | null) => void
+  /** Whether this view reads threads: a member's does not (ADR-035). */
+  threads: boolean
 }) {
   const expired = ask.end === "expired"
   const decision = ask.decision?.trim() ?? ""
@@ -539,7 +564,7 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale }: 
             <p>{approvalHeading(expired)}</p>
             <p className="asks__text asks__decision">{ask.decision}</p>
           </div>
-        : <p className="asks__counts muted">The ask states no decision of its own; read its thread before you answer.</p>
+        : <p className="asks__counts muted">The ask states no decision of its own; read {threads ? "its thread" : "it in the chat"} before you answer.</p>
       )}
       {!ask.forMe && ask.human &&
         <p className="muted small">Meant for {ask.human}; you may answer because the asking agent trusts you.</p>}

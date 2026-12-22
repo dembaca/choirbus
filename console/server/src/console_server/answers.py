@@ -283,3 +283,27 @@ class Bounds:
         for key2, when2 in list(self._per_ask.items()):
             if at - when2 >= PER_ASK_SEC:
                 del self._per_ask[key2]
+
+
+# --- the answer right a session's own record names (#1341, RT-6.43 step 14) -------------------
+
+def without_right(view: Any, fresh_login: str) -> tuple[str, int, dict[str, Any] | None]:
+    """The refusal (state, status, extra) before the publish of a credential whose own record
+    names no answer right now: a credential awaiting its renewal (one the fresh-login window cut,
+    #1167, or a member's whose right ended with it, #1341) 503 `unavailable`, try again; a
+    member's with none at all (`answer_until` 0: no home of her sphere where an agent that is hers
+    or trusts her asks, or a login service before 0.131.0) 403 `no_right` with no way to a new
+    login: a refusal by NATS comes after the publish (`Console._answer_not_sent`); an operator's
+    whose right ended or never came 403 `login_stale` with the fresh login's path (#628)."""
+    if view.answer_renewing():
+        return "unavailable", 503, None
+    if getattr(getattr(view, "reader", None), "member", False):
+        return "no_right", 403, None
+    return "login_stale", 403, {"login": fresh_login}
+
+
+def member_answers(view: Any) -> str:
+    """`/v1/me`'s `member_answers` (#1341): "yes" while the session's reader holds an answer
+    right by its own record (answer_until after now), else "none"."""
+    until = getattr(getattr(view, "reader", None), "answer_until", None)
+    return "yes" if isinstance(until, int) and until > time.time() else "none"
