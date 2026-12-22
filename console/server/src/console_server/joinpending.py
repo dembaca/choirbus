@@ -1,5 +1,5 @@
 """``POST /join/v1/pending``: a host tells its console that a login waits (ADR-040 point 3,
-RT-6.51 step 12), and the owner sees it on the Agents page (``GET /v1/join-pending``).
+RT-6.51 step 12), and the owner sees it on the Asks page (``GET /v1/join-pending``).
 
 Public, without a login, as ``/settings/v1`` is. An entry holds *no link and no code*: the
 link the owner follows is the console's own (``CB_LOGIN_ISSUER`` + ``/device``), the code
