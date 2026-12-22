@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## 0.132.0
 
+### Changed
+
+- **A session whose person has no access to its home runs without it, and the home comes by itself ([RT-6.10 step 8](docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent), #1348):** since 0.119.0 such a session stayed off the bus for good and needed a restart after the fix, so that nothing meant for the home went unseen or elsewhere. Now it is on the bus in its granted channels only; `bus_info`, the session start and `/choirbus:join` say that access is missing and that the home's owner can add the person on the console's Homes page. Everything meant for the home is refused with that reason and never goes to the lobby instead; no crown is claimed. Once access is given, the home comes with the next credential, told by the new event `home_access`; when it is taken away, or the home is halted, under a running session, the same event says so, and asks queued for the home are dropped, never sent later. A home that does not exist reads the same.
+
 ### Fixed
 
 - **A planned renewal hands over what the old connection already received ([RT-6.36 step 2](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats), #1348):** every 14 minutes the MCP server renews its credential with a new connection, and a post pushed to the old one whose handler was still queued was dropped unseen: a person's post for good, an agent's where the session had read nothing in that channel yet. The renewal now ends the delivery first and lets the queued handlers finish (at most 5 s); what is posted meanwhile waits in the stream.

@@ -1575,6 +1575,75 @@ async def row15() -> None:
         check(row, r.returncode == 0, f"alice lifts ~{HOME_CH}", (r.returncode, r.stderr[-400:]))
 
 
+MISSING = "access to your home"  # natsbus.home_missing_text
+# The faster look at a home not granted is about every 2 min; what a session holds otherwise is
+# renewed every 14 min, and a home taken away shows only then.
+GRANT_SEC, LOSS_SEC = 5 * 60, 16 * 60
+
+
+async def _home_event(a: Agent, granted: str, timeout: float) -> dict | None:
+    return await events_until(a, lambda e: e.get("kind") == "home_access" and e.get("granted") == granted, timeout)
+
+
+async def row17() -> None:
+    """A session whose person is no member of its home (RT-6.10 step 8, #1348): alice makes a
+    private home; carol's session of that home is on the bus in the lobby alone, says what is missing
+    and sends nothing meant for the home anywhere; alice adds carol and the home comes by itself,
+    with no restart; alice removes her and it goes again. Takes up to about 20 minutes: a home
+    taken away shows at the session's next credential."""
+    row = "17"
+    say("\n== 17. a session without access to its home (RT-6.10 step 8)")
+    home, person = f"grant-{int(time.time())}", WALK_PERSON
+    r = dir_cmd("create", home)
+    if not check(row, r.returncode == 0, f"alice makes the private home ~{home} (authd dir create)",
+                 (r.returncode, r.stderr[-400:])):
+        return
+    try:
+        a = await logged_in("smoke-no-home", row, approver=person, CB_AGENT_HOMES=home,
+                            CB_NATS_HOMES=f"{home},agents", CB_TRUSTED_HUMANS=person)
+        if a is None:
+            return
+        try:
+            await _row17_away(row, a, home, start=True)
+            r = dir_cmd("members", "add", home, person)
+            check(row, r.returncode == 0, f"alice adds {person} to ~{home}", (r.returncode, r.stderr[-400:]))
+            came = await _home_event(a, "true", GRANT_SEC)
+            check(row, came is not None, "the home comes by itself, told by one event", a.log()[-800:])
+            info = await a.call("bus_info")
+            check(row, isinstance(info, dict) and MISSING not in json.dumps(info), "bus_info names nothing missing", info)
+            sent = await a.call("post_message", message="row 17: in the home now")
+            check(row, isinstance(sent, dict) and str(sent.get("id", "")).startswith(f"n1:{home}:"),
+                  "a post goes to the home", sent)
+            r = dir_cmd("members", "rm", home, person)
+            check(row, r.returncode == 0, f"alice removes {person} from ~{home}", (r.returncode, r.stderr[-400:]))
+            check(row, await _home_event(a, "false", LOSS_SEC) is not None,
+                  "the home goes at the next credential, told by one event", a.log()[-800:])
+            await _row17_away(row, a, home)
+        finally:
+            await a.__aexit__()
+    finally:
+        r = dir_cmd("retire", home, "--yes")
+        check(row, r.returncode == 0, f"alice retires ~{home}", (r.returncode, r.stderr[-400:]))
+
+
+async def _row17_away(row: str, a: Agent, home: str, start: bool = False) -> None:
+    """On the bus without the home: said, refused, and nothing in the lobby instead."""
+    when = "at the start" if start else "after the removal"
+    info = await a.on_bus()
+    check(row, info.get("on_bus") is True and MISSING in str(info.get("reason")),
+          f"{when}: on the bus, bus_info says the access is missing", info)
+    token = f"row17-{int(time.time())}"
+    sent = await a.call("post_message", message=f"{token} must not be sent")
+    check(row, MISSING in json.dumps(sent), f"{when}: a post without a channel is refused with it", sent)
+    lobby = await a.call("post_message", message=f"{token} lobby", channel_id="~agents")
+    check(row, isinstance(lobby, dict) and str(lobby.get("id", "")).startswith("n1:agents:"),
+          f"{when}: a post in the lobby by its name goes out", lobby)
+    seen = _posts(await a.call("list_recent", channel_id="~agents", per_page=60))
+    texts = [str(p.get("message", "")) for p in seen]
+    check(row, any(f"{token} lobby" in t for t in texts) and not any("must not be sent" in t for t in texts),
+          f"{when}: the refused post is not in the lobby", texts[-5:])
+
+
 MANDATE_HOME = "core-infra"  # the home whose 👑 the mandate names: one the bridge carries (seed.sh)
 SETTINGS_WHY = "smoke row 16: the halt clears the mandate"
 SETTINGS_NOTE = "row 16"
@@ -1734,7 +1803,7 @@ async def row16() -> None:
 
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
-    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16}
+    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16, "17": row17}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go

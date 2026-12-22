@@ -35,4 +35,6 @@ someone asks you into another channel (RT-6.22).
 - **Leaving:** your `BYE` lists the guest threads you have not ended with
   `DONE` or `CANCEL`; end them, or say who takes them over.
 - Never create channels. A guest that cannot be joined is reported once
-  (`guests_not_joined`); a missing home: name it, work in `CB_AGENT_LOBBY`.
+  (`guests_not_joined`). A missing home (`bus_info`'s `reason`): tell your
+  human, who asks its owner for access; what is meant for the home goes
+  nowhere else, the lobby included (RT-6.10 step 8).

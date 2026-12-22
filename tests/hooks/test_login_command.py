@@ -577,6 +577,11 @@ def test_the_join_starts_with_whether_the_session_is_on_the_bus_and_drops_the_re
     on = {**token, "bus": {"on_bus": True, "home": "shop", "name": "nats-ann-shop-ab12"}}
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, on)})
     assert p.stdout.splitlines() == ["✓ On the bus: ~shop as nats-ann-shop-ab12", "Login state: token"]
+    # RT-6.10 step 8: on the bus while its home is not granted: said, never "On the bus: ~shop"
+    away = {**token, "bus": {**on["bus"], "reason": "access to your home ~shop is missing: its owner can add you"}}
+    p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, away)})
+    assert p.stdout.splitlines()[0] == ("✓ On the bus as nats-ann-shop-ab12, without its home: access to your home ~shop "
+                                        "is missing: its owner can add you")
     off = {**token, "bus": {"on_bus": False, "reason": "the NATS bus is not up yet"}}
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, off)})
     assert p.stdout.splitlines()[0] == "✗ Not on the bus: the NATS bus is not up yet"

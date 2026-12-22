@@ -309,51 +309,50 @@ async def test_nats_a_final_start_failure_reports(monkeypatch: pytest.MonkeyPatc
     assert row["step"] == "check the bus URL and your network, then restart the session"
 
 
-def test_home_the_own_home_not_granted_reports_reason_and_step() -> None:
-    """RT-6.10 step 8."""
+def _away() -> Any:
+    """A port whose credential grants the guest and the lobby, not the own home (RT-6.10 step 8)."""
     bus = Bus()
     bus.granted = {"guest": "g" * 26, "lobby": "l" * 26}
-    port, _, _ = _port(bus)
+    bus.home_grant = "missing"  # type: ignore[attr-defined]
+    return _port(bus)[0]
+
+
+def test_home_the_own_home_not_granted_reports_reason_and_step() -> None:
+    """RT-6.10 step 8: no failure of the session (until 0.131.0 it was a final one)."""
+    port = _away()
     assert [(u["channel"], u["own"]) for u in port.ungranted()] == [("home", True)]
     port.check_homes()
     row = _rows()[0]
-    assert row["stage"] == "home" and row["why"].startswith("~home was not granted")
-    assert "Homes page" in row["step"] and "CB_AGENT_HOMES" in row["step"]
-    assert port.failure is not None and port.home_refused() == row["why"]  # final: no second look needed
+    assert row["stage"] == "home" and row["why"] == "access to your home ~home is missing"
+    assert "Homes page" in row["step"] and "CB_AGENT_HOMES" in row["step"] and "granted channels" in row["step"]
+    assert port.failure is None
+    port.check_homes()
+    assert _rows()[0]["count"] == 1  # told once, not at every look
 
 
-async def test_home_the_own_home_not_granted_keeps_the_session_off_the_bus(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.10 step 8: on_bus False and `reason` in bus_info, a tool call refused with the reason,
-    nothing sent over Mattermost instead."""
+async def test_home_the_own_home_not_granted_leaves_the_session_on_the_bus(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.10 step 8: bus_info says what is missing and does not say `on_bus` false."""
     from choirbus import compose, server
-    from choirbus.nats_port import NatsPortError
 
-    bus = Bus()
-    bus.granted = {"guest": "g" * 26, "lobby": "l" * 26}
-    port, _, _ = _port(bus)
+    port = _away()
     monkeypatch.setattr(compose, "nats_port_of", lambda client: port)
     out = server._own_home_reason(object())  # type: ignore[arg-type]
-    assert out["on_bus"] is False and out["reason"].startswith("~home was not granted")
-    with pytest.raises(NatsPortError, match="~home was not granted"):
-        await port.post("hello", channel_id="x")
+    assert "on_bus" not in out and out["reason"].startswith("access to your home ~home is missing")
+    assert "owner can add your person" in out["reason"]
 
 
 async def test_home_the_grant_is_checked_when_the_record_is_read_without_a_bus_info_call() -> None:
     """RT-6.10 step 8: the start itself runs the check once the channel record is read, so the
-    own home not granted shows in the start line and refuses posts before any bus_info call."""
-    from choirbus.nats_port import NatsPortError
+    own home not granted shows in the start line before any bus_info call."""
+    port = _away()
+    bus = port._live()
 
     async def wait_channel_ids(timeout: float) -> dict[str, str]:
         return dict(bus.granted)
 
-    bus = Bus()
-    bus.granted = {"guest": "g" * 26, "lobby": "l" * 26}
-    bus.wait_channel_ids = wait_channel_ids  # type: ignore[attr-defined]
-    port, _, _ = _port(bus)
+    bus.wait_channel_ids = wait_channel_ids
     await port._check_homes_when_read(bus)
-    assert "~home was not granted" in startstage.line()
-    with pytest.raises(NatsPortError, match="~home was not granted"):
-        await port.post("hello", channel_id="x")
+    assert "access to your home ~home is missing" in startstage.line()
 
 
 def test_home_a_guest_not_granted_keeps_the_session_on_the_bus(monkeypatch: pytest.MonkeyPatch) -> None:

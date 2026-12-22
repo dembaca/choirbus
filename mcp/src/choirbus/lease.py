@@ -505,10 +505,36 @@ def nats_state() -> NatsState:
         _warn_down(why)
         return NatsState("down", why=why)
     assert source is not None
-    view = source.crown_view(_nats_home)
+    view = _crown_away(source) or source.crown_view(_nats_home)
     if view is not None:
         return NatsState("ok", view)
     return NatsState("unknown")
+
+
+def _crown_away(source: NatsSource) -> CrownView | None:
+    """Nobody's crown, with the reason, while the login service grants this session no access to
+    its home (RT-6.10 step 8) or the home is closed; None while it does."""
+    away = getattr(source, "crown_away", None)  # a stand-in of a test has none
+    return away() if away is not None else None
+
+
+def home_away() -> str:
+    """Why nothing goes to this session's home now (NatsPort.home_away): not granted (RT-6.10
+    step 8), halted or retired (RT-6.50 step 8); '' while it is there, and never raises."""
+    away = getattr(_nats_source, "home_away", None)
+    try:
+        return str(away() or "") if away is not None else ""
+    except Exception as exc:  # noqa: BLE001 — a reason to show, never a failure
+        log.info("the home's state is unreadable: %s", type(exc).__name__)
+        return ""
+
+
+async def home_lost(client: ChatPort) -> None:
+    """The home went away under a running session (RT-6.10 step 8): what this server remembers of a
+    crown there ends with it (no move is told, no hand-back waits), and a tick drops the 👑."""
+    crownmove.reset()
+    _forget_handover()
+    await command(client, "tick")
 
 
 def crown_view_line(view: CrownView) -> str:
@@ -652,6 +678,13 @@ def closed_homes() -> list[dict[str, Any]]:
         return []
 
 
+def missing_home_note() -> str:
+    """bus_info's note while the login service does not grant this session's own home (RT-6.10
+    step 8), else ''."""
+    missing = getattr(_nats_source, "home_missing", None)
+    return str(missing() or "") if missing is not None else ""
+
+
 def closed_home_note() -> str:
     """bus_info's note when this session's own home is halted or retired (RT-6.50 step 8), else ''."""
     mine = next((h for h in closed_homes() if h.get("channel") == f"~{_nats_home}"), None) if _nats_home else None
@@ -696,8 +729,7 @@ def nats_notes() -> list[str]:
             out.append(f"plan B piece 10 is on in ~{_nats_home}, but no fresh signal of the bridge says it relays "
                        "tool permission prompts there (the bridge is down, older, or its switch is not read yet): "
                        "your permission prompts stay in your terminal, none goes to Mattermost (RT-6.13)")
-    if note := closed_home_note():
-        out.append(note)
+    out.extend(note for note in (closed_home_note(), missing_home_note()) if note)
     return out
 
 
@@ -1781,6 +1813,8 @@ async def _command(client: ChatPort, action: str, passed: list[bool] | None = No
         return ""
     if not is_nats_home(client.work_channel_name):
         return ""  # every home runs over NATS since 0.118.0; the Mattermost election is gone (#902)
+    if action in ("take", "release") and (why := home_away()):
+        return f"no crown: {why}"
     return await _command_nats(client, action, passed, uid, await _home_id_or_empty(client), to)
 
 

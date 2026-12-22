@@ -30,7 +30,7 @@ from . import config
 from . import (
     __version__, a2a, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, files, gate,
     hookapi,
-    follow, hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
+    follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, rebind,
     identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, tasks, trust,
     unanswered, unread, usage, workspace_project,
@@ -522,6 +522,7 @@ def wire_nats(port: Any) -> None:
     port.card_source = _presence_card
     port.ask_source = _open_asks
     port.unmention = _unmention_text  # plan B piece 6: a post that goes on to Mattermost (RT-6.11)
+    port.on_home = _home_access  # RT-6.10 step 8
     port.on_permission = _permission_answer  # plan B piece 10: the verdict over NATS (RT-6.13)
     asks.on_change = port.asks_changed
     port.hint_source = askhint.BOOK.items  # #1265, RT-6.11 step 11
@@ -994,6 +995,29 @@ def _crown_moved_event(text: str, fields: dict[str, Any]) -> None:
 
 
 crownmove.sink = _crown_moved_event
+
+
+def _home_access_waits() -> bool:
+    return _inbox is not None and _inbox.waits(homeaccess.KIND)
+
+
+homeaccess.waiting = _home_access_waits
+
+
+async def _home_access(here: bool, why: str) -> None:
+    """RT-6.10 step 8: the login service grants the session its home now, or no longer (NatsPort.on_home):
+    what waited for the home is dropped, not kept for its return, and the agent gets one event."""
+    client = _get_client()
+    uid, home = (await identity.self_me(client)).id, client.work_channel_name
+    dropped = homeaccess.drop_waiting(uid)  # at the return too: one queued as the home went
+    text = (homeaccess.back_text(home, homeaccess.open_titles(uid), dropped) if here
+            else homeaccess.lost_text(why, dropped))
+    _get_inbox().notify(homeaccess.KIND, text, {"home": home, "granted": "true" if here else "false"})
+    if here:
+        await lease.command(client, "tick")
+        _in_background(_auto_hello(client))  # RT-6.14 step 12: the one the start could not post
+    else:
+        await lease.home_lost(client)
 
 
 def _crown_ctx_event(text: str, fields: dict[str, Any]) -> None:
@@ -1631,14 +1655,14 @@ def _person_line() -> dict[str, str]:
 
 
 def _own_home_reason(client: BusClient | None) -> dict[str, Any]:
-    """#825: once per bus, tells the person which channel the credential did not grant. The
-    session's own home among them keeps the session off the bus: on_bus False, `reason` its text
-    (a guest or the lobby not granted is only told)."""
+    """RT-6.10 step 8: tells the person which channel the credential did not grant (#825). The
+    session's own home among them leaves the session on the bus, in its other channels: `reason`
+    says what is missing (a guest or the lobby not granted is only told)."""
     port = compose.nats_port_of(client) if client is not None else None
     if port is None:
         return {}
     port.check_homes()
-    return {"on_bus": False, "reason": why} if (why := port.home_refused()) else {}
+    return {"reason": why} if (why := port.home_missing()) else {}
 
 
 def _on_the_bus(client: BusClient) -> bool:
@@ -1990,7 +2014,6 @@ async def bus_info_dict() -> dict[str, Any]:
         **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
                           sandbox.old_host_warning(), attest.keys_warning()),
-        **_own_home_reason(client),
     }
 
 
@@ -2054,6 +2077,8 @@ async def _channel_arg(client: ChatPort, value: str) -> tuple[str, str]:
     for c in own:
         if c["name"].lower() == want:
             return c["id"], ""
+    if want == client.work_channel_name.strip().lstrip("~").lower() and (why := lease.home_away()):
+        return "", why  # RT-6.10 step 8
     yours = ", ".join(f"{c['name']} ({c['role']})" for c in own)
     return "", f'unknown channel "{value.lstrip("~")}": yours are {yours}'
 
@@ -2622,6 +2647,8 @@ async def announce(
     """
     if role not in ("coordinator", "member"):
         return _refused("announce", 'role must be "coordinator" or "member"')
+    if away := lease.home_away():
+        return _refused("announce", away)  # RT-6.10 step 8; an auto-HELLO follows once the home is back
     global _announce_called
     _announce_called = True  # before any await: an auto-HELLO that wakes now posts none (RT-6.14 step 12)
     client = _get_client()
@@ -3186,13 +3213,21 @@ async def _take_files(client: ChatPort, files: list[str] | None, channel_id: str
         target = channel_id or (await client.post_channel_id(root_id) if root_id
                                 else await client.work_channel_id())
     except Exception as exc:  # noqa: BLE001 — the channel is unknown: no file goes out
-        return [], f"files: the post's channel is unknown ({type(exc).__name__})"
+        return [], lease.home_away() or f"files: the post's channel is unknown ({type(exc).__name__})"
     return attach.take(files, target)
 
 
 def _file_ids(ups: list[attach.Upload]) -> dict[str, Any]:
     """client.post's file_ids, only when the post carries files."""
     return {"file_ids": [u.file_id for u in ups]} if ups else {}
+
+
+def _attach_target_bad(channel: str, to: str) -> str:
+    """Why attach has no one place to upload to, else '': two named, or the home, which is away
+    (RT-6.10 step 8)."""
+    if channel.strip() and to.strip():
+        return "channel or to, one of them"
+    return "" if channel.strip() or to.strip() else lease.home_away()
 
 
 @tool(name="attach")
@@ -3224,8 +3259,8 @@ async def attach_text(name: str = "", text: str = "", path: str = "", channel: s
         if len(data) > attach.TEXT_MAX:
             return _refused("attach", f"text over {attach.TEXT_MAX // 1024} KB: copy the file "
                                       "into the outbox (bus_info names it) and use path")
-    if channel.strip() and to.strip():
-        return _refused("attach", "channel or to, one of them")
+    if bad := _attach_target_bad(channel, to):
+        return _refused("attach", bad)
     cid, bad = await _channel_arg(client, channel)
     if bad:
         return _refused("attach", bad)
@@ -3730,14 +3765,33 @@ def _typed_of(entry: Mapping[str, Any]) -> askclass.Typed | None:
 
 
 def _ask_args_bad(root_id: str, texts: dict[str, Any]) -> str:
-    """Why ask_human's arguments are refused (tool-call markup in a text, a bad root id), else ''."""
-    return _remnant(texts, _ASK_ARGS) or _bad_id(post=root_id)
+    """Why ask_human's arguments are refused (tool-call markup in a text, a bad root id, or
+    the home is away: an ask, its record and its queue are the home's, RT-6.10 step 8), else ''."""
+    return _remnant(texts, _ASK_ARGS) or _bad_id(post=root_id) or lease.home_away()
 
 
 async def _withdraw_queued(post_id: str) -> str:
     me = await identity.self_me(_get_client())
     return _out("resolve_ask", {"ask": post_id, "queued": True,
                                 "was_open": asks.claim(me.id, post_id) is not None})
+
+
+async def _resolve_note(client: ChatPort, uid: str, post_id: str, note: str) -> str:
+    """resolve_ask's note as a reply to the ask. Why it was not sent, else '': the home is away
+    (RT-6.10 step 8), and the note goes nowhere else."""
+    if away := lease.home_away():
+        return away
+    note, _ = await _unmention(client, note)
+    stats.record("post", chars=len(note), w=a2a.ASK)
+    with unanswered.server_line():  # resolving answered the thread, the note adds nothing
+        # An ask is always in the home (RT-6.11), and it is closed by now, so the reply
+        # path would no longer know it as this session's own (#471): name the home.
+        await client.post(lease.with_crown(note, uid,
+                                           here=await lease.crown_here(client, uid, root_id=post_id)),
+                          channel_id=await client.work_channel_id(),
+                          root_id=post_id,
+                          props=a2a.props(note))
+    return ""
 
 
 @tool()
@@ -3780,21 +3834,12 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
             await _post_queued(client, me, target)
         except Exception as exc:  # noqa: BLE001 — the heartbeat tries again
             log.info("queued ask to %s not posted: %s", target, exc)
-    if note:
-        note, _ = await _unmention(client, note)
-        stats.record("post", chars=len(note), w=a2a.ASK)
-        with unanswered.server_line():  # resolving answered the thread, the note adds nothing
-            # An ask is always in the home (RT-6.11), and it is closed by now, so the reply
-            # path would no longer know it as this session's own (#471): name the home.
-            await client.post(lease.with_crown(note, me.id,
-                                               here=await lease.crown_here(client, me.id, root_id=post_id)),
-                              channel_id=await client.work_channel_id(),
-                              root_id=post_id,
-                              props=a2a.props(note))
+    away = await _resolve_note(client, me.id, post_id, note) if note else ""
     return _out("resolve_ask", {"ask": post_id, "was_open": was_open,
                                 # #651: another agent's ask, closed by the ✅ (tasks.resolved)
                                 **({} if own else {"own": False}),
-                                **({"mark_not_set": mark_not_set} if mark_not_set else {})})
+                                **({"mark_not_set": mark_not_set} if mark_not_set else {}),
+                                **({"note_not_sent": away} if away else {})})
 
 
 @tool(meta={"ui": {"visibility": ["app"]}})
@@ -3878,6 +3923,8 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
             log.info("overview: %s", exc)
             return _refused("coordinator", f"cannot list your channels: {_why(exc)}")
     if action in ("tasks", "roster"):
+        if away := lease.home_away():
+            return _refused("coordinator", away)
         client = _get_client()
         posts, names = await _work_posts(client)
         if action == "tasks":
@@ -3932,6 +3979,14 @@ async def _goal_read(client: ChatPort, rec: dict[str, Any] | None) -> dict[str, 
     return out
 
 
+def _goal_call_bad(client: ChatPort, action: str, name: str) -> str:
+    if action not in ("read", "write"):
+        return "action is read or write"
+    if not name or not hasattr(client, "goal_record"):
+        return "the goal record needs a home over NATS (RT-6.46)"
+    return lease.home_away() if lease.is_nats_home(name) else ""  # RT-6.10 step 8
+
+
 @tool()
 async def goal(action: str = "read", home: str = "", goals: list[dict[str, Any]] | None = None) -> str:
     """The home's goal record (RT-6.46): `read` gives the record the bus delivered,
@@ -3940,12 +3995,10 @@ async def goal(action: str = "read", home: str = "", goals: list[dict[str, Any]]
     data: no task and no waiting step comes from it. `home` defaults to this session's home."""
     client = _get_client()
     name = home.strip().lower() if home else (client.nats_home() if hasattr(client, "nats_home") else "")
-    if action not in ("read", "write"):
-        return _refused("goal", "action is read or write")
-    if not name or not hasattr(client, "goal_record"):
-        return _refused("goal", "the goal record needs a home over NATS (RT-6.46)")
+    if bad := _goal_call_bad(client, action, name):
+        return _refused("goal", bad)
     if action == "read":
-        return _out("goal", {"home": name, **await _goal_read(client, client.goal_record(name))})
+        return _out("goal", {"home": name, **await _goal_read(client, client.goal_record(name))})  # type: ignore[attr-defined]
     if not goals or not all(isinstance(g, dict) for g in goals):
         return _refused("goal", "write needs goals: a non-empty list of goal objects")
     if bad := _remnant({"goals": goals}, ("action", "home", "goals")):
@@ -4046,7 +4099,7 @@ async def wait_for_events(
     followed + followed_by (a followed crown's task, no approval; RT-6.54),
     gated, expired, departed, intent (fyi: needs no answer; only when set),
     for_crown (yours only as the crown holder: answer or route it; RT-6.6), for_circle (a person
-    of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; a hint to hand over; RT-6.6 step 16), post} with a
+    of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; a hint to hand over; RT-6.6 step 16), kind home_access (home, granted; RT-6.10 step 8), post} with a
     slim post {id, root_id, channel, author, at, message, files, reactions, ask_card;
     cut, ending with where the rest is; raw=true: all} (empty list on
     timeout; raw=true for the full post and channel JSON). from_trusted_human is true only for posts by a trusted human

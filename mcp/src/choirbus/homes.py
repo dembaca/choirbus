@@ -41,14 +41,25 @@ async def watched_channel_ids(client: ChatPort) -> set[str]:
 
 async def lobby_ids(client: ChatPort) -> set[str]:
     """The lobby (ADR-002, RT-6.22 step 3): CB_AGENT_LOBBY's id while it is not the
-    home. None when it is the home (no project channel) or cannot be resolved:
-    then its posts follow the home's rules, as before 0.63.0."""
+    home. None when it is the home (no project channel) or cannot be resolved.
+    While the home has no id here (not granted, halted, retired: RT-6.10 step 8)
+    the names tell the two apart: a lobby read as the home would let a post there
+    count as a task or a mandate's, which only the home's may."""
     try:
-        cid, home = await client.lobby_channel_id(), await client.work_channel_id()
+        cid = await client.lobby_channel_id()
     except Exception as exc:  # noqa: BLE001
         log.warning("could not resolve the lobby: %s", exc)
         return set()
+    try:
+        home = await client.work_channel_id()
+    except Exception as exc:  # noqa: BLE001
+        log.info("the home is not known, told from the lobby by its name: %s", exc)
+        home = cid if _same_name(client.channel_name, client.work_channel_name) else ""
     return {cid} - {home, ""}
+
+
+def _same_name(one: str | None, other: str | None) -> bool:
+    return (one or "").strip().lstrip("~").lower() == (other or "").strip().lstrip("~").lower()
 
 
 async def guest_ids(client: ChatPort) -> set[str]:

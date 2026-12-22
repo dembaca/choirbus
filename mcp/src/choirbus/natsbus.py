@@ -1878,6 +1878,21 @@ def closed_text(h: ClosedHome) -> str:
     return f"~{h.channel} is {h.state} by {by}{since}" + (f": {why}" if why else "")
 
 
+# What the newest credential says of this session's own home (NatsBus.home_grant, RT-6.10 step 8):
+# granted; closed (halted or retired, RT-6.50 step 8); or missing: not granted, for a home that
+# does not exist as for one the person is no member of. '' until the first verdict.
+HOME_GRANTED, HOME_CLOSED, HOME_MISSING = "granted", "closed", "missing"
+
+
+def home_missing_text(home: str) -> str:
+    """Why nothing goes to or comes from the own home while the login service does not grant it
+    (RT-6.10 step 8). The same words for a home that does not exist: never whether it does, nor
+    who its owner is."""
+    return (f"access to your home ~{home} is missing: its owner can add your person on the console's Homes "
+            "page; until then you run only in your granted channels, and nothing meant for "
+            f"~{home} is sent elsewhere")
+
+
 _BOT_RECORD_KEYS = {"v", "agent", "bot", "username", "owner_account", "iat", "exp"}
 BOT_RECORD_MAX_SEC = 180.0  # a bot record counts at most this long after it was published
 # How many attestations of one agent the session keeps, and how far back, so a post read from
@@ -2684,6 +2699,12 @@ class NatsBus:
         # RT-6.50 step 8: (stream seq, server time, closed homes, exp) of the newest home state record
         self._home_state: tuple[int, float, tuple[ClosedHome, ...], float] | None = None
         self._chan_event = asyncio.Event()
+        # RT-6.10 step 8: the verdict on the own home (HOME_*), kept over a reconnect until the next
+        # credential's records are read, and the records (stream sequences) it was made from.
+        self._home_grant = ""
+        self._home_judged: tuple[int, int] | None = None
+        self._home_known = asyncio.Event()
+        self.on_home_grant: Callable[[str], None] | None = None  # the verdict changed (the port)
         self._last_anchor: dict[str, str] = {}  # account -> the anchor of its last record that decoded
 
     def __repr__(self) -> str:
@@ -2794,7 +2815,7 @@ class NatsBus:
         self._tasks = []
         nc = self._nc
         if nc is not None and self._connected:
-            if self.ask_source is not None:
+            if self.ask_source is not None and not self._home_away():
                 try:  # at the bye an empty list once: the console drops the asks at once (RT-6.43 step 5)
                     await nc.publish(self._ask_subject, encode_ask_record((), self._iat()))
                 except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
@@ -2857,7 +2878,7 @@ class NatsBus:
                 # login service makes the consumer, and the subscription is the agent's own.
                 await nc.subscribe(f"{DELIVER}.{name}.hu.{ch}", cb=self._person_handler(ch))
             await nc.subscribe(f"{DELIVER}.{name}.dm", cb=self._handler(DM_SINCE))
-            await nc.subscribe(f"{DELIVER}.{name}.presence", cb=self._on_presence_msg)
+            await nc.subscribe(f"{DELIVER}.{name}.presence", cb=self._on_presence)
             await nc.subscribe(f"{DELIVER}.{name}.goals", cb=self._on_goal_msg)
             # The trust objects of this home (ADR-024, RT-6.52 step 10b): the login service makes the
             # consumer only for an agent with a home; an older one makes none and this stays quiet.
@@ -3279,11 +3300,12 @@ class NatsBus:
         return ch
 
     def _sendable(self, ch: str) -> str:
-        """`_asked`, and not a home the login service closed (RT-6.50 step 8): a send there is
-        refused with the reason before it goes out, instead of the server's bare permission
-        refusal. Only the sends: the membership and the crown claim go on as before, so one
-        closed home stops no other channel's."""
+        """`_asked`, and not a home the login service closed (RT-6.50 step 8) or does not grant
+        (RT-6.10 step 8): a send or a crown claim there is refused with the reason before it goes
+        out, instead of the server's bare permission refusal; it never goes to another channel."""
         self._asked(ch)
+        if ch == self._s.home and self._home_grant == HOME_MISSING:
+            raise NatsBusError(home_missing_text(ch))
         for h in self.closed_homes():
             if h.channel == ch:
                 raise NatsBusError(f"{closed_text(h)}; the login service grants it to no one, "
@@ -3374,7 +3396,7 @@ class NatsBus:
         since (a renewal, step 1) is the server time of the claim whose place it keeps."""
         if to and not self.agent_ok(to):
             raise ValueError("invalid agent name")
-        await self._publish(f"{self._s.presence}.crown.{self._asked(channel)}.{self.name}",
+        await self._publish(f"{self._s.presence}.crown.{self._sendable(channel)}.{self.name}",
                             encode_claim(take, to, since))
 
     async def member(self, channel: str) -> None:
@@ -3414,6 +3436,8 @@ class NatsBus:
         """Announce each membership on its own: a channel the login service did not grant
         (a guest the human is not in) is refused, and the others go out all the same."""
         for ch in list(self._memberships):
+            if ch == self._s.home and self._home_away():
+                continue  # announced again once the home is granted (_set_home_grant)
             try:
                 await self._publish(f"{self._s.presence}.member.{ch}.{self.name}", encode_claim())
                 # Recorded here as well: the echo of the presence consumer comes later, and
@@ -3524,8 +3548,8 @@ class NatsBus:
             except asyncio.TimeoutError:
                 pass
             self._ask_now.clear()
-            if self._stopping or not self.connected or self.ask_source is None:
-                continue
+            if self._stopping or not self.connected or self.ask_source is None or self._home_away():
+                continue  # the asks are the home's: no record of them while it is not granted
             try:
                 await self.publish_asks()
             except asyncio.CancelledError:
@@ -4583,6 +4607,67 @@ class NatsBus:
         if not self._stopping:
             self._last_gap_reconnect = time.monotonic()
             self._wake.set()
+
+    async def _on_presence(self, msg: Any) -> None:
+        """A presence delivery, then the verdict on the own home (RT-6.10 step 8): here, since
+        _on_presence_msg returns early for an older presence, which may be the last one stored."""
+        await self._on_presence_msg(msg)
+        self._judge_home()
+
+    def _judge_home(self) -> None:
+        """RT-6.10 step 8: what this credential says of the own home, once per pair of its records
+        and only when everything stored was read: the login service writes the channel record, then,
+        for a halted or retired home, the home state record, both before it answers the login. So
+        a home in neither is not granted. An expired home state record changes no verdict: the
+        next credential's records do."""
+        home, record = self._s.home, self._chan_record
+        if not home or record is None or not self._synced:
+            return
+        judged = (record[0], self._home_state[0] if self._home_state else 0)
+        if judged == self._home_judged:
+            return
+        self._home_judged = judged
+        if home in record[2]:  # with an empty id too: granted, only not reachable by its id
+            verdict = HOME_GRANTED
+        else:
+            closed = any(h.channel == home for h in self.closed_homes())
+            verdict = HOME_CLOSED if closed else HOME_MISSING
+        self._home_known.set()
+        if verdict != self._home_grant:
+            self._set_home_grant(verdict)
+
+    def _set_home_grant(self, verdict: str) -> None:
+        """The verdict changed: the home's goal record and what was said of its asks count no more,
+        and a home that is granted (again) gets the membership and the ask record at once."""
+        self._home_grant = verdict
+        self._ask_sent = self._ask_failed = self._hint_sent = None
+        if verdict == HOME_GRANTED:
+            self._member_now.set()
+            self._ask_now.set()
+        else:
+            self._goal.pop(self._s.home, None)
+        log.info("nats bus: the own home ~%s: %s", self._s.home, verdict)
+        if self.on_home_grant is not None:
+            try:
+                self.on_home_grant(verdict)
+            except Exception as exc:  # noqa: BLE001 — the presence stream is read on all the same
+                log.warning("nats bus: on_home_grant callback failed: %s", type(exc).__name__)
+
+    @property
+    def home_grant(self) -> str:
+        """HOME_GRANTED, HOME_CLOSED or HOME_MISSING for the own home, '' before the first verdict."""
+        return self._home_grant
+
+    async def wait_home_grant(self, timeout: float) -> str:
+        """The verdict on the own home, waiting for the first one; '' when none came in time."""
+        try:
+            await asyncio.wait_for(self._home_known.wait(), timeout)
+        except TimeoutError:
+            pass
+        return self._home_grant
+
+    def _home_away(self) -> bool:
+        return self._home_grant in (HOME_CLOSED, HOME_MISSING)
 
     async def _on_presence_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, PRESENCE_STREAM, f"{self.name}_presence")

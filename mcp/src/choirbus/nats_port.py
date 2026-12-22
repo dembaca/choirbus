@@ -160,7 +160,7 @@ from .buserror import BusError, BusRuntimeError
 from .events import ChatEvent, EventStream, MembershipEvent, PostEvent, ReactionEvent
 from .ids import _ID, MIRROR_PROP, NATS_POST, dm_seq
 from .natsbus import is_nats_user as is_nats_user  # natsbus's since #599, as before here too
-from .model import BusNotFound, Channel, ChannelUser, FileInfo, Me, Post, Reaction, Thread, UnreadChannel
+from .model import BusNotFound, Channel, ChannelUser, FileInfo, Me, Post, Reaction, Refused, Thread, UnreadChannel
 from .natsbus import (
     BOT_RE,
     DM_SINCE,
@@ -172,6 +172,7 @@ from .natsbus import (
     NatsSettings,
     clean_why,
     closed_text,
+    home_missing_text,
 )
 from .port import AttestedCircle
 
@@ -740,6 +741,7 @@ def _since_from_read_mark(uid: str, channels: set[str]) -> dict[str, tuple[int, 
     return out
 
 
+HOME_GRANT_WAIT_SEC = 10.0  # ... and for the verdict on an own home that record does not name (RT-6.10 step 8)
 CHANNEL_RECORD_WAIT_SEC = 20.0  # how long resolve waits for the credential's channel record (piece 1)
 
 
@@ -816,8 +818,15 @@ class NatsPort:
         self._bus_options = dict(bus_options or {})
         self._bus: BusLike | None = None
         self._fatal: NatsPortError | None = None
-        self._ungranted_told: Any = None  # the bus whose ungranted channels were told (#825)
-        self._home_refused = ""  # why the credential does not grant the session's own home (#825)
+        self._ungranted_told: Any = None  # (bus, the ungranted channels) last told (#825)
+        # RT-6.10 step 8: the verdict on the own home (natsbus.HOME_*) this port last acted on, '' until
+        # its start went through; the change is worked off under the lock, one at a time.
+        self._home_was = ""
+        self._home_lock = asyncio.Lock()
+        self._home_moves: set[asyncio.Task[None]] = set()
+        # Set by the MCP server: the own home came (True) or went (False, with why), once per change
+        # and at a start without it. It tells the agent and drops what waited for the home.
+        self.on_home: Callable[[bool, str], Awaitable[None]] | None = None
         self._up = False  # the bus is started: once it is synced the switch can be read
         self._ids: dict[str, str] | None = None  # channel name -> Mattermost id
         self._ids_shut: frozenset[str] = frozenset()  # the closed homes left out of _ids (RT-6.50 step 8)
@@ -1112,6 +1121,7 @@ class NatsPort:
                 bus.shown_source = lease.presence_shown  # plan B piece 9: None while it is off
                 bus.ask_source = self._asks
                 bus.hint_source = self.hint_source
+                bus.on_home_grant = self._on_home_grant  # RT-6.10 step 8
                 await bus.start()
                 try:  # a start that fails from here stops its bus: the retry starts the only one
                     self._up = True
@@ -1128,6 +1138,8 @@ class NatsPort:
                 self._watch = asyncio.create_task(self._watch_people())
                 startstage.clear("nats")
                 self._homes_task = asyncio.create_task(self._check_homes_when_read(bus))
+                self._home_was = natsbus.HOME_GRANTED  # what the start assumed: a home away is a change
+                self._on_home_grant()
                 return
             except asyncio.CancelledError:
                 raise
@@ -1203,6 +1215,92 @@ class NatsPort:
         ids = getattr(bus, "channel_ids", None)
         return self._up and callable(ids) and ids() is not None
 
+    def _home_grant(self) -> str:
+        """The live bus's verdict on the own home (natsbus.HOME_*), '' for none (yet)."""
+        return str(getattr(self._live(), "home_grant", "") or "")
+
+    def home_missing(self) -> str:
+        """Why the own home is away because the login service does not grant it (RT-6.10 step 8);
+        '' while it is granted, halted or retired, or not judged yet."""
+        return home_missing_text(self._s.home) if self._home_grant() == natsbus.HOME_MISSING else ""
+
+    def home_away(self) -> str:
+        """Why nothing goes to the own home now: not granted (home_missing), halted or retired
+        (RT-6.50 step 8); '' while it is granted or not judged yet."""
+        if self._home_grant() != natsbus.HOME_CLOSED:
+            return self.home_missing()
+        said = next((closed_text(h) for h in self._closed(self._live()) if h.channel == self._s.home),
+                    f"~{self._s.home} is halted or retired")
+        return f"{said}; the login service grants it to no one, nothing sent (RT-6.50 step 8)"
+
+    def crown_away(self) -> lease.CrownView | None:
+        """The crown's view while the own home is away (RT-6.10 step 8): nobody's, with the reason,
+        and never this session's, also until the claim it had there has moved behind the others
+        (_home_came). None while the home is there: crown_view says it."""
+        bus = self._live()
+        if bus is None:
+            return None
+        if why := self.home_away():
+            return lease.CrownView(me=bus.name, why=why)
+        if self._home_was in (natsbus.HOME_CLOSED, natsbus.HOME_MISSING):
+            return lease.CrownView(me=bus.name, why=f"access to ~{self._s.home} has just come back")
+        return None
+
+    def _on_home_grant(self, _verdict: str = "") -> None:
+        """The bus judged the own home anew: work the change off in a task of its own, since the
+        presence stream must not wait for it. Nothing before the start went through."""
+        if not self._home_was:
+            return
+        task = asyncio.get_running_loop().create_task(self._home_moved())
+        self._home_moves.add(task)
+        task.add_done_callback(self._home_moves.discard)
+
+    async def _home_moved(self) -> None:
+        """RT-6.10 step 8, RT-6.50 step 8: the own home came or went without a restart. Its id, the
+        inbox's channel lists, the start stage and the crown follow; then the server's on_home."""
+        async with self._home_lock:
+            now = self._home_grant()
+            if not now or now == self._home_was:
+                return
+            here = now == natsbus.HOME_GRANTED
+            await self._until_connected()
+            try:
+                await (self._home_came() if here else self._home_went())
+            except Exception as exc:  # noqa: BLE001 — each read asks again; the change counts
+                log.warning("nats: the own home's change was not worked off whole: %s", _describe(exc))
+            self._home_was = now
+            self.check_homes()
+            self._tell_channels("home_access")
+            if self.on_home is not None:
+                try:
+                    await self.on_home(here, self.home_away())
+                except Exception as exc:  # noqa: BLE001 — the home's state is right all the same
+                    log.warning("nats: the own home's change was not told: %s", type(exc).__name__)
+
+    async def _until_connected(self) -> None:
+        """The verdict comes while the new connection is still being set up: wait for its end, a
+        while; what follows asks again by itself where the bus went down meanwhile."""
+        for _ in range(int(HOME_GRANT_WAIT_SEC / 0.05)):
+            bus = self._live()
+            if bus is None or bus.connected:
+                return
+            await asyncio.sleep(0.05)
+
+    async def _home_went(self) -> None:
+        self.home_id = ""
+        self._people_ids.pop(self._s.home, None)
+        await self.resolve()  # read again without it (_shut)
+
+    async def _home_came(self) -> None:
+        """The ids are read again. A claim of the crown from before still stands on the presence
+        stream for a day and would take the crown back from whoever holds it now: it is made anew,
+        behind the others, before the view counts (crown_away)."""
+        self._people_miss.pop(self._s.home, None)
+        self.home_id = (await self.resolve()).get(self._s.home, "")
+        bus = self._require()
+        if bus.claim_info(self._s.home).get(bus.name) is not None:
+            await self.claim(self._s.home)
+
     def ungranted(self) -> list[dict[str, Any]]:
         """The session's channels (home, guests, lobby) listed for NATS that the credential does
         not grant (#428, #825): {channel, why, own}; `own` is the session's own home. A closed
@@ -1220,18 +1318,14 @@ class NatsPort:
         own = self._s.home.strip().lstrip("~").lower()
         # the session's channels as its settings name them: the homes, the guests, the lobby
         names = [*self._homes, *self._s.guests, *([lobby] if lobby else [])]
-        return [{"channel": ch, "why": self._not_granted(ch, lobby), "own": ch == own}
+        return [{"channel": ch, "why": self._not_granted(ch, lobby, own), "own": ch == own}
                 for ch in self._open(list(dict.fromkeys(n.strip().lstrip("~").lower() for n in names if n)))
                 if ch in on_nats and ch not in granted]
 
-    def home_refused(self) -> str:
-        """Why the session's own home is not granted, '' when it is (bus_info's `reason`)."""
-        return self._home_refused
-
     async def _check_homes_when_read(self, bus: Any) -> None:
         """#825: once the credential's channel record is read and the bus is synced, tell which
-        channel it does not grant, without waiting for a bus_info call (the own home not granted
-        then keeps the session off). Gives up quietly after about 40 s."""
+        channel it does not grant, without waiting for a bus_info call. Gives up quietly after
+        about 40 s."""
         try:
             await bus.wait_channel_ids(30.0)
             for _ in range(20):
@@ -1245,12 +1339,11 @@ class NatsPort:
             log.debug("nats: the granted channels were not checked (%s)", type(exc).__name__)
 
     def check_homes(self) -> None:
-        """Once per synced bus: say to the person which channel of the session the credential
-        did not grant, or clear the stage (#825, RT-6.10 step 8). Does nothing before the bus is
-        up and synced, and no second time for the same bus. Never raises."""
+        """Say to the person which channel of the session the credential did not grant, or clear
+        the stage (#825, RT-6.10 step 8): once, and again when a later credential grants others.
+        Does nothing before the bus is up and synced. Never raises."""
         bus = self._live()
-        if (not self._up or bus is None or not bus.connected or not getattr(bus, "synced", False)
-                or self._ungranted_told is bus):
+        if not self._up or bus is None or not bus.connected or not getattr(bus, "synced", False):
             return
         ids = getattr(bus, "channel_ids", None)
         if not callable(ids) or ids() is None:
@@ -1261,14 +1354,17 @@ class NatsPort:
             log.debug("nats: the granted channels were not checked (%s)", type(exc).__name__)
 
     def _tell_ungranted(self, bus: Any) -> None:
-        self._ungranted_told = bus
         missing = self.ungranted()
-        own = [m for m in missing if m["own"]]
-        if own:
-            startstage.report("home", own[0]["why"], hostsettings.with_nats_hint(
-                "make or join it on the console's Homes page, or take it out of CB_AGENT_HOMES"))
-            self._home_refused = own[0]["why"]  # final: the session stays off the bus (RT-6.10 step 8)
-            self.fail(NatsPortError(self._home_refused))
+        told = (bus, tuple(m["channel"] for m in missing))
+        if told == self._ungranted_told:
+            return
+        self._ungranted_told = told
+        own = next((m for m in missing if m["own"]), None)
+        if own is not None:  # no refusal: the session runs in its other channels (RT-6.10 step 8)
+            startstage.report("home", own["why"], hostsettings.with_nats_hint(
+                "its owner can add you on the console's Homes page (or correct the name in "
+                "CB_AGENT_HOMES); until then the session runs only in its granted channels, and the "
+                "home comes by itself"))
         elif missing:
             startstage.report("home", missing[0]["why"], "the session keeps running on the channels "
                               "granted; make or join it on the console's Homes page, or take it out "
@@ -1281,13 +1377,16 @@ class NatsPort:
         a halted or retired home to no one, and a Mattermost bot would not serve it either, so it
         decides nothing about a bot; bus_info names it (`closed_homes`), and a post there is
         refused naming it."""
-        shut = self._shut()
+        shut = {h.channel for h in self._closed(self._live())}
         return [ch for ch in chans if ch not in shut]
 
-    def _not_granted(self, ch: str, lobby: str) -> str:
+    def _not_granted(self, ch: str, lobby: str, own: str = "") -> str:
         """Why the credential does not grant a channel the session asks for (#428): the lobby
-        the setting that decides it, any other the missing membership (a closed home is left
-        out before, `_open`)."""
+        the setting that decides it, the own home the same words whether it exists or not
+        (RT-6.10 step 8), any other the missing membership (a closed home is left out before,
+        `_open`)."""
+        if ch == own:
+            return f"access to your home ~{ch} is missing"
         if lobby and ch == lobby:
             return (f"~{ch} was not granted: the login service's CB_AUTH_LOBBY is unset "
                     "or names another channel")
@@ -1401,9 +1500,10 @@ class NatsPort:
     async def stop(self) -> None:
         bus, self._bus = self._bus, None
         for t in [*self._catching_up, *([self._watch] if self._watch is not None else []),
-                  *([self._homes_task] if self._homes_task is not None else [])]:
+                  *([self._homes_task] if self._homes_task is not None else []), *self._home_moves]:
             t.cancel()
         self._watch = None
+        self._home_was = ""  # a later start judges the home anew
         self._tell(None)
         if bus is not None:
             try:
@@ -1503,9 +1603,13 @@ class NatsPort:
                  ", ~".join(sorted(self._extra_ids())) or "-",
                  f"; ~{', ~'.join(sorted(self._closed12))} not reachable (no id in the channel record)"
                  if self._closed12 else "")
-        bot = identity.key_now(self)  # the bot, without one the NATS name (piece 14c-2a)
-        if bot:
-            self._tell(MembershipEvent(user_ids=(bot,), name="planb_piece12"))
+        self._tell_channels("planb_piece12")
+
+    def _tell_channels(self, name: str) -> None:
+        """Tell the inbox to read the session's channel lists again, as for a membership change."""
+        me = identity.key_now(self)  # the bot, without one the NATS name (piece 14c-2a)
+        if me:
+            self._tell(MembershipEvent(user_ids=(me,), name=name))
 
     def _named12(self, name: str | None) -> str | None:
         """The directory's id of a guest or the lobby that runs over NATS (piece 12), by name;
@@ -1858,8 +1962,9 @@ class NatsPort:
         """The Mattermost id of channel `name` from the channel record of this credential
         (RT-6.39 step 6), waiting for the first record; no Mattermost call. Raises
         NatsPortError while no record came or the directory holds no id for the channel; for a
-        home the login service closed it names the halt or the retirement (RT-6.50 step 8), so a
-        post there without a channel id is refused for that cause."""
+        home the login service closed it names the halt or the retirement (RT-6.50 step 8), for an
+        own home it does not grant the missing access (RT-6.10 step 8), so a post there without a
+        channel id is refused for that cause and goes nowhere else."""
         bus = self._require()  # a bus not up yet or failed names that cause, not the record
         got = await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC)
         if got is None:
@@ -1869,6 +1974,8 @@ class NatsPort:
                 if h.channel == name:
                     raise NatsPortError(f"{closed_text(h)}; the login service grants it to no one, "
                                         "nothing sent there (RT-6.50 step 8)")
+            if name == self._s.home and (why := self.home_away()):
+                raise NatsPortError(why)
             raise NatsPortError(f"the channel directory holds no Mattermost id for ~{name}")
         return got[name]
 
@@ -1876,13 +1983,15 @@ class NatsPort:
         """Channel name -> Mattermost id of the NATS homes, read once. With plan B piece 1 on
         for a home (always on, ADR-032, RT-6.39 step 6) its id is the directory's, from the
         credential's channel record, and no Mattermost call is made for it. A home the login
-        service closed (RT-6.50 step 8) is left out, and the ids are read again once the
-        closed homes change (a lift: the home is granted again at the next credential)."""
+        service closed (RT-6.50 step 8) or does not grant (RT-6.10 step 8) is left out, and the ids
+        are read again once that changes (a lift, a person added: at the next credential)."""
         shut = self._shut()
         if self._ids is not None and shut == self._ids_shut:
             return self._ids
         async with self._resolving:
             if self._ids is None or shut != self._ids_shut:
+                await self._home_judged()
+                shut = self._shut()
                 ids = await self._read_ids(shut)
                 self._closed12 = self._closed_read  # latched with the ids (piece 12)
                 self._ids, self._ids_shut = ids, shut
@@ -1890,8 +1999,24 @@ class NatsPort:
 
     def _shut(self) -> frozenset[str]:
         """The homes of this session the login service closed, by the live bus's home state
-        record (RT-6.50 step 8)."""
-        return frozenset(h.channel for h in self._closed(self._live()))
+        record (RT-6.50 step 8), and the own home while the bus's verdict on it says it is away
+        (RT-6.10 step 8), which outlives an expired record."""
+        shut = {h.channel for h in self._closed(self._live())}
+        if self._home_grant() in (natsbus.HOME_CLOSED, natsbus.HOME_MISSING):
+            shut.add(self._s.home)
+        return frozenset(shut)
+
+    async def _home_judged(self) -> None:
+        """Before the ids are read: when the channel record leaves the own home out, wait for the
+        bus's verdict on it (RT-6.10 step 8), since the home state record that names a halted home
+        comes after the channel record. None in time is a late record, tried again (_final)."""
+        bus = self._live()
+        wait = getattr(bus, "wait_home_grant", None)
+        if bus is None or wait is None:
+            return
+        got = await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC)
+        if got is not None and self._s.home not in got and not await wait(HOME_GRANT_WAIT_SEC):
+            raise _RecordLate(f"the login service's word on ~{self._s.home} has not come")
 
     async def _read_ids(self, shut: frozenset[str] = frozenset()) -> dict[str, str]:
         """The homes' ids, then those of the guests and the lobby that run over NATS (plan B
@@ -2293,6 +2418,7 @@ class NatsPort:
     async def post(self, message: str, *, channel_id: str | None = None,
                    root_id: str | None = None, props: dict[str, Any] | None = None,
                    file_ids: Sequence[str] = ()) -> Post:
+        channel_id = await self._away_target(channel_id, root_id)
         cid = await self._home_or(channel_id)
         name = await self.nats_name(cid)
         if channel_id is None and root_id and (got := parse_post_id(root_id)) is not None \
@@ -2357,6 +2483,24 @@ class NatsPort:
         else:
             wire |= debug_wire(props, self._s.props_prefix)
         return await self._send(bus, name, message, wire, root=root)
+
+    async def _away_target(self, channel_id: str | None, root_id: str | None) -> str | None:
+        """The channel a post names, unchanged while the own home is there. While it is away
+        (RT-6.10 step 8) a post without a channel is the home's and is refused with the reason,
+        never sent to another channel; a reply without one goes to its thread's own channel."""
+        why = self.home_away()
+        if not why:
+            return channel_id
+        if channel_id:  # the home's id from before among them: the ids no longer hold it
+            if await self.nats_name(channel_id) is None:
+                raise Refused(f"none of your granted channels, nothing sent: {why}")
+            return channel_id
+        got = parse_post_id(root_id) if root_id else None
+        where = got[0] if got else await self._mm_root_channel(root_id, self._s.home) if root_id else None
+        cid = (await self.resolve()).get(where) if where else None
+        if cid is None:
+            raise Refused(why)
+        return cid
 
     async def _post_files(self, name: str, message: str, root_id: str, kind: str | None,
                           props: dict[str, Any] | None, file_ids: list[str]) -> Post:
@@ -2662,6 +2806,10 @@ class NatsPort:
                 "post you have read in its channel; nothing sent")
         return ch
 
+    def _replying(self) -> list[str]:
+        """The session's channels that take a piece-7 reply, a reply to a person's post."""
+        return [ch for ch in self._channels() if ch in (self._ids or {}) and self._piece7(ch)]
+
     async def _mm_root_channel(self, post_id: str, name: str) -> str | None:
         """The NATS channel a reply without channel_id to the Mattermost post `post_id` goes to,
         and a reaction on it (#470): with piece 7 on in more than one of the session's channels, the one the session
@@ -2676,8 +2824,8 @@ class NatsPort:
 
         The session's own open ask, which is in the home also after a restart, needs no lookup
         (its reminder; resolve_ask's note, posted once the ask is closed, names the home)."""
-        replying = [ch for ch in self._channels() if ch in (self._ids or {}) and self._piece7(ch)]
-        if len(replying) < 2:
+        replying = self._replying()
+        if len(replying) < 2 and not self.home_away():  # the one channel left is not the home then
             return name
         if self._own_ask(post_id):
             return name  # the reminder of an open ask after a restart (the resolve note names the home)
@@ -4766,9 +4914,10 @@ class NatsPort:
         """The bus's channels whose people this session does not hear now (plan B piece 11,
         RT-6.42 step 12): the switch on and no fresh signal of the bridge; sorted. Read live,
         for bus_info (lease.nats_notes)."""
-        bus = self._live()
+        bus, shut = self._live(), self._shut()
         return sorted(ch for ch in self._people_channels()
-                      if self._piece11(ch) and not (bus is not None and bus.people_switched(ch)))
+                      if ch not in shut and self._piece11(ch)
+                      and not (bus is not None and bus.people_switched(ch)))
 
     def _piece4(self) -> bool:
         """Whether this home takes every check of a trusted human and every agent's owner from
