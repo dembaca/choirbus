@@ -107,8 +107,11 @@ func (m *Mirror) ownCopy(ctx context.Context, sender, id string) (bool, error) {
 		return false, err
 	}
 	p, ok, err := m.Store.Post(ctx, m.Home, seq)
-	if err != nil || !ok || p.ID != id || p.Reaction {
+	if err != nil || !ok {
 		return false, err
+	}
+	if p.ID != id || p.Reaction {
+		return false, nil
 	}
 	if p.Asker == "" {
 		// An ask stored before #1265 has no Asker but keeps its answers (#654): it counts

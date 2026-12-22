@@ -256,8 +256,13 @@ func TestAReplyInAThreadOfThisHomesOwnCopyIsWritten(t *testing.T) {
 	if err := m.Handle(ctx, channel, "agent-a", 6, reply(personNote, "done")); err != nil {
 		t.Fatal(err)
 	}
-	if len(sink.posts) != 2 || sink.posts[0].root != copyPost || sink.posts[1].root != copyPost {
+	if len(sink.posts) != 2 {
 		t.Fatalf("%+v", sink.posts)
+	}
+	for _, p := range sink.posts {
+		if p.root != copyPost {
+			t.Fatalf("%+v", sink.posts)
+		}
 	}
 }
 
@@ -296,9 +301,12 @@ func TestAFailedReadOfTheWayBackIsTriedAgain(t *testing.T) {
 	m, sink, st, tg, _ := targetMirror(t)
 	tg.posts[copyPost] = Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}
 	m.Store = failingSeq{st}
-	if err := m.Handle(context.Background(), channel, "agent-a", 5, reply(copyPost, "hi")); err == nil ||
-		len(sink.posts) != 0 || st.pos != 0 {
-		t.Fatalf("no retry: %v %+v %d", err, sink.posts, st.pos)
+	err := m.Handle(context.Background(), channel, "agent-a", 5, reply(copyPost, "hi"))
+	if err == nil {
+		t.Fatal("no retry")
+	}
+	if len(sink.posts) != 0 || st.pos != 0 {
+		t.Fatalf("written or moved on: %+v %d", sink.posts, st.pos)
 	}
 }
 
