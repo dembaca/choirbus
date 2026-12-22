@@ -94,6 +94,10 @@ func (a natsAttester) Publish(_ context.Context, subject string, body []byte) er
 	return a.nc.Flush()
 }
 
+func containsAll(have, want []string) bool {
+	return !slices.ContainsFunc(want, func(w string) bool { return !slices.Contains(have, w) })
+}
+
 func presenceFilters(c *cl, login string) []string {
 	pres, _ := consumers.PersonConsumerNames("person-ann~k", login)
 	if ci := c.info("PRESENCE", pres); ci != nil {
@@ -167,15 +171,7 @@ func TestManyLoginsAtOnceMakeAFewConsumersAnew(t *testing.T) {
 		}
 		names = append(names, "presence.ann."+a.name)
 	}
-	waitFor(t, "all five agents' filters", func() bool {
-		f := presenceFilters(c, login)
-		for _, n := range names {
-			if !slices.Contains(f, n) {
-				return false
-			}
-		}
-		return true
-	})
+	waitFor(t, "all five agents' filters", func() bool { return containsAll(presenceFilters(c, login), names) })
 	if got := strings.Count(c.logs.String(), "person consumer made anew"); got > 2 {
 		t.Fatalf("five logins made %d consumers anew", got)
 	}
@@ -235,8 +231,14 @@ func TestAnOperatorsConsumerIsNeverAdjusted(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(1500 * time.Millisecond) // a pass has run by now
-	if now := c.info("PRESENCE", pres); now == nil || !slices.Equal(now.Config.FilterSubjects, before.Config.FilterSubjects) ||
-		!now.Created.Equal(before.Created) {
-		t.Fatalf("an operator's consumer was touched: %+v", now)
+	now := c.info("PRESENCE", pres)
+	if now == nil {
+		t.Fatal("the operator's consumer is gone")
+	}
+	if !slices.Equal(now.Config.FilterSubjects, before.Config.FilterSubjects) {
+		t.Fatalf("an operator's filters were changed: %v", now.Config.FilterSubjects)
+	}
+	if !now.Created.Equal(before.Created) {
+		t.Fatal("an operator's consumer was made anew")
 	}
 }

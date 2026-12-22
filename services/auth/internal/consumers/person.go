@@ -274,6 +274,16 @@ type MemberLogin struct {
 	Person, Login, Sub string
 }
 
+// isMemberPresence says whether a consumer is a person's presence consumer with the member marker
+// that someone listens on (a push consumer with a bound subscription).
+func isMemberPresence(ci *nats.ConsumerInfo) bool {
+	md := ci.Config.Metadata
+	if md[metaPerson] == "" || md[metaAgent] != "" {
+		return false
+	}
+	return md[metaMember] == "1" && ci.PushBound
+}
+
 // MemberLogins lists the members' presence consumers that carry the member marker and have a
 // listener on their deliver subject. One without the marker is from before 0.131.0's last
 // renewal and becomes right at its next one; an operator's never has it.
@@ -285,7 +295,7 @@ func (m *Manager) MemberLogins(ctx context.Context) ([]MemberLogin, error) {
 	var out []MemberLogin
 	for _, ci := range cis {
 		md := ci.Config.Metadata
-		if md[metaPerson] == "" || md[metaAgent] != "" || md[metaMember] != "1" || md[metaSub] == "" || !ci.PushBound {
+		if !isMemberPresence(ci) || md[metaSub] == "" {
 			continue
 		}
 		out = append(out, MemberLogin{Person: md[metaPerson], Login: md[metaPersonLogin], Sub: md[metaSub]})
@@ -311,15 +321,14 @@ func (m *Manager) RefreshMember(ctx context.Context, person, login string, read 
 	if err != nil || ci == nil {
 		return false, err
 	}
-	md := ci.Config.Metadata
-	if md[metaPerson] != person || md[metaAgent] != "" || md[metaMember] != "1" || !ci.PushBound {
+	if ci.Config.Metadata[metaPerson] != person || !isMemberPresence(&ci.ConsumerInfo) {
 		return false, nil
 	}
 	sp, err := read(ctx)
 	if err != nil {
 		return false, err
 	}
-	meta := maps.Clone(md)
+	meta := maps.Clone(ci.Config.Metadata)
 	want := m.memberPresence(login, name, sp, meta)
 	if samePerson(ci.Config, *want) {
 		return false, nil

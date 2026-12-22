@@ -104,6 +104,19 @@ func (s *Service) memberPasses() {
 	}
 }
 
+// refreshMember makes one login's consumer anew; it says whether it did, and only logs why not.
+func (s *Service) refreshMember(ctx context.Context, mr MemberRefresher, sd PersonSphere, ml consumers.MemberLogin) bool {
+	read := func(ctx context.Context) (consumers.MemberSphere, error) {
+		sp, err := sd.Sphere(ctx, ml.Sub)
+		return memberSphere(sp), err
+	}
+	ok, err := mr.RefreshMember(ctx, ml.Person, ml.Login, read)
+	if err != nil {
+		s.log.Warn("auth callout", "event", "member refresh", "person", ml.Person, "reason", err.Error())
+	}
+	return ok
+}
+
 // refreshMembers makes the presence consumers of the logged-in members anew on their fresh
 // spheres; a member's sphere that cannot be read, or a consumer that cannot be made, is that
 // member's renewal's to do, and only logged.
@@ -122,14 +135,7 @@ func (s *Service) refreshMembers() {
 	}
 	made := 0
 	for _, ml := range logins {
-		read := func(ctx context.Context) (consumers.MemberSphere, error) {
-			sp, err := sd.Sphere(ctx, ml.Sub)
-			return memberSphere(sp), err
-		}
-		ok, err := mr.RefreshMember(ctx, ml.Person, ml.Login, read)
-		if err != nil {
-			s.log.Warn("auth callout", "event", "member refresh", "person", ml.Person, "reason", err.Error())
-		} else if ok {
+		if s.refreshMember(ctx, mr, sd, ml) {
 			made++
 		}
 	}
