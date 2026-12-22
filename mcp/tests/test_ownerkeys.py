@@ -762,3 +762,35 @@ def test_an_installation_not_known_counts_nothing_unless_nothing_is_there(host: 
     assert not _at(None).pinned
     st = _at(None, _rec(_entry(OWN)))
     assert st.pinned and _creds(st) == set() and "installation is not known" in st.problem
+
+
+def test_the_same_console_under_another_issuer_or_client_keeps_the_remembered_keys(host: Path) -> None:
+    """#1330, the review: the console's issuer or client id changed (a moved realm), so the
+    installation's name changed, the console did not. Its entry is taken over from the other file
+    whole, and a key new on the server without a `key-added` follows but never approves, as before."""
+    _at(INST_A, _rec(_entry(OWN)))
+    moved = ("https://kc.example.test/realms/moved", "agent-bus")
+    st = _at(moved, _rec(_entry(OWN), _entry(OWN_PHONE), iat=NOW + 9))
+    assert _creds(st) == {OWN.cred, OWN_PHONE.cred}
+    assert st.pins[0].approves == frozenset({OWN.cred})                    # no first use for the new key
+    own = json.loads((host / keystore.owner_keys_entry(*moved)).read_text())["owners"][OWNER]
+    at_a = json.loads((host / MEM).read_text())["owners"][OWNER]
+    assert own["first_keys"] == [OWN.cred] and own["first_seen"] == at_a["first_seen"]
+    assert any("another issuer or client" in c for c in ownerkeys.info().get("changes", []))
+    st = _at(INST_B, _rec_b(B_KEY))                                        # another console: no takeover
+    assert _creds(st) == {B_KEY.cred} and st.pins[0].approves == frozenset({B_KEY.cred})
+
+
+def test_a_held_lock_of_the_shared_memory_is_tried_again(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1330, the review: a held lock of the shared owner_keys closes this look only, not until the
+    next record."""
+    import fcntl
+
+    monkeypatch.setattr(ownerkeys, "LOCK_SEC", 0.1)
+    _write_legacy(host, _rec(_entry(OWN)))
+    held = os.open(host / "owner_keys.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    st = _at(INST_A, _rec(_entry(OWN)))
+    assert st.pinned and _creds(st) == set() and "before 0.131.0" in st.problem
+    os.close(held)                                                         # released: no new record
+    assert _creds(_state_now()) == {OWN.cred}

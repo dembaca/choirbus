@@ -115,8 +115,11 @@ From 0.125.0 your host reads your passkeys from the login service's key list rec
 you register a key once on the console's "Your signing keys" page, and nothing runs at the host. Who
 wants the set fixed copies the page's `cbpin1-…` line into `CB_OWNER_PIN` (or a file named by
 `CB_OWNER_PIN_FILE`): then only keys in both count. `bus_info.trust.keys` shows what counts and
-warns when the newest record is over two days old. The memory is the file `owner_keys` in the
-host's login store: delete it to start anew after the console's origin changed on purpose.
+warns when the newest record is over two days old. The memory is the file
+`owner_keys_<hash>` in the host's login store, one per installation (its login's issuer and
+client, from 0.131.0; before, the one file `owner_keys` served every installation): delete
+this installation's file to start anew after the console's origin changed on purpose
+(`bus_info.trust.problem` names it).
 
 **The key list alone pins your host** (from 0.130.0, when the host has no `CB_OWNER_PIN`): once
 it has read your record, a 👍 or a "yes" in Mattermost approves nothing there; answer an ask on

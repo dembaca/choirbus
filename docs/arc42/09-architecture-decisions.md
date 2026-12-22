@@ -3964,7 +3964,10 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      that is reported. **The memory is each installation's own** (#1330, 0.131.0):
      its name carries a hash of the login's issuer and client, as the device key's
      does (ADR-038 point 6 as amended), so a key registered at one installation
-     never closes another on the same host. The one memory every installation
+     never closes another on the same host. An installation without an entry of
+     its own first takes over another installation's entry for the record's relying
+     party id and origin (the newest): the same console under another issuer or
+     client, a moved realm, keeps its remembered keys and is no first use. The one memory every installation
      shared before 0.131.0 is never written again; an installation without an
      entry of its own takes the shared entry over whole when its record names the
      entry's relying party id and origin, and treats it as another's (and itself
@@ -3974,7 +3977,11 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      counts until that is clear. A takeover decides nothing an agent with write
      access to the login store could not decide before: such an agent opens the
      other installation by deleting the shared file (the next start is a first
-     use) as it could by forging another installation's memory.
+     use) as it could by forging another installation's memory. **What stays open:** a
+     host that reads no record after its issuer or client changed looks like a new
+     host and runs on names; that cannot be told from a real second installation.
+     The settings fingerprint, which covers issuer and client, guards against a
+     forged change, not under `tls-only`; there `CB_OWNER_PIN` keeps the keys fixed.
    - **Approvals only from first keys or signed in.** A key counts for approvals
      when the host saw it at first use, or when a `key-added` (point 5) signed by
      a key that counted for approvals then brought it in. A key new on the

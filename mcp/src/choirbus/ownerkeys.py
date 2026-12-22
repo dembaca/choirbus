@@ -514,10 +514,19 @@ def _start(name: str, owners: dict[str, dict[str, Any]], owner: str, rec: Record
            info: dict[str, Any]) -> tuple[dict[str, Any], bool, Result | None]:
     """An owner this installation's memory has no entry for: the shared entry taken over (`_legacy`),
     which a newer record then merges into, else a first use from the record, which it does not; or
-    the result to give at once (closed, or names)."""
-    taken, closed = _legacy(name, owner, rec)
+    the result to give at once (closed, or names). Another installation's own entry for the record's
+    console comes first (`_sibling`): the same console under another issuer or client is no new host."""
+    sibling = _sibling(name, owner, rec)
+    if sibling is not None:
+        other, held = sibling
+        owners[owner] = held
+        _note(f"the memory of this owner's keys for console {held['origin']} is taken over from {other}: "
+              "the same console under another issuer or client")
+        _persist(name, owners, owner)
+        return held, True, None
+    taken, closed, again = _legacy(name, owner, rec)
     if closed is not None:
-        return {}, False, (closed, {**info, "problem": closed.problem})
+        return {}, False, (closed, {**info, "problem": closed.problem, **({"transient": True} if again else {})})
     if taken is not None:
         owners[owner] = taken
         _note("the memory of this owner's keys from before 0.131.0 (owner_keys) is taken over for this installation")
@@ -537,10 +546,11 @@ def _start(name: str, owners: dict[str, dict[str, Any]], owner: str, rec: Record
     return entry, False, None
 
 
-def _legacy(name: str, owner: str, rec: Record | None) -> tuple[dict[str, Any] | None, trust.State | None]:
+def _legacy(name: str, owner: str, rec: Record | None) -> tuple[dict[str, Any] | None, trust.State | None, bool]:
     """The owner's entry in the memory every installation shared before 0.131.0 (`ENTRY`, #1330),
-    for an installation whose own memory has none: (entry, None) to take it over, (None, closed)
-    while it is not clear whose it is, (None, None) when it is none of this installation's.
+    for an installation whose own memory has none: (entry, None, _) to take it over, (None, closed,
+    again) while it is not clear whose it is (again: a held lock, tried again at the next look),
+    (None, None, _) when it is none of this installation's.
 
     It is this installation's when the record names its relying party id and origin: taken over
     whole (first keys, removals, retired keys), never a first use. It is another's when another
@@ -552,28 +562,42 @@ def _legacy(name: str, owner: str, rec: Record | None) -> tuple[dict[str, Any] |
         with _file_lock(ENTRY):
             old = load_memory(name=ENTRY).get(owner)
     except LockError as exc:
-        return None, _closed(f"{exc} (the memory from before 0.131.0): nothing counts")
+        return None, _closed(f"{exc} (the memory from before 0.131.0): nothing counts"), True
     except (keystore.KeyStoreError, ValueError, OSError) as exc:
-        return None, _closed(f"the memory of the owner's keys from before 0.131.0 is refused: {exc}")
+        return None, _closed(f"the memory of the owner's keys from before 0.131.0 is refused: {exc}"), False
     if old is None:
-        return None, None
+        return None, None, False
     if rec is not None and (rec.rp, rec.origin) == (old["rp_id"], old["origin"]):
-        return copy.deepcopy(old), None
+        return copy.deepcopy(old), None, False
     if _taken_elsewhere(name, owner, old):
-        return None, None
+        return None, None, False
     seen = "no key list record is read yet" if rec is None else f"this installation's record names console {rec.origin}"
     why = (f"the memory of the owner's keys from before 0.131.0 (the file owner_keys, shared by every installation "
            f"on this store) names console {old['origin']}, and {seen}: nothing counts until it is clear whose it is. "
            f"If it is another installation's, it counts no more here once a session of that installation has run "
            f"0.131.0 or later; meanwhile set CB_OWNER_PIN in this installation's projects only. If this "
            f"installation's console moved on purpose, delete owner_keys and {name} in the login store")
-    return None, _closed(why)
+    return None, _closed(why), False
 
 
-def _taken_elsewhere(name: str, owner: str, old: Mapping[str, Any]) -> bool:
-    """Whether another installation's own memory holds `owner` with the shared entry's relying party
-    id and origin: it took the entry over, so the entry is that installation's (#1330). Read
-    without that memory's lock: a write replaces the file whole."""
+def _sibling(name: str, owner: str, rec: Record | None) -> tuple[str, dict[str, Any]] | None:
+    """Another installation's own entry for `owner` with the record's relying party id and origin,
+    the newest if several: the same console under another issuer or client id (a moved realm), whose
+    keys stay remembered rather than starting anew (#1330). None without a record: a host with no
+    record cannot tell a moved issuer from a second installation (ADR-024)."""
+    if rec is None:
+        return None
+    best: tuple[str, dict[str, Any]] | None = None
+    for other, held in _held_elsewhere(name, owner):
+        if (held["rp_id"], held["origin"]) == (rec.rp, rec.origin) and (
+                best is None or (held["newest_iat"], held["newest_seq"]) > (best[1]["newest_iat"], best[1]["newest_seq"])):
+            best = (other, held)
+    return None if best is None else (best[0], copy.deepcopy(best[1]))
+
+
+def _held_elsewhere(name: str, owner: str) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Each other installation's own entry for `owner`, read without that memory's lock: a write
+    replaces the file whole; an unreadable one is skipped."""
     for other in _memory_files():
         if other in (name, ENTRY):
             continue
@@ -581,9 +605,15 @@ def _taken_elsewhere(name: str, owner: str, old: Mapping[str, Any]) -> bool:
             held = load_memory(name=other).get(owner)
         except (keystore.KeyStoreError, ValueError, OSError):
             continue
-        if held is not None and (held["rp_id"], held["origin"]) == (old["rp_id"], old["origin"]):
-            return True
-    return False
+        if held is not None:
+            yield other, held
+
+
+def _taken_elsewhere(name: str, owner: str, old: Mapping[str, Any]) -> bool:
+    """Whether another installation's own memory holds `owner` with the shared entry's relying party
+    id and origin: it took the entry over, so the entry is that installation's (#1330)."""
+    return any((held["rp_id"], held["origin"]) == (old["rp_id"], old["origin"])
+               for _, held in _held_elsewhere(name, owner))
 
 
 def _memory_files() -> list[str]:
