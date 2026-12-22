@@ -1532,7 +1532,7 @@ service, not first for bot accounts the move removes; the action-bound approval 
       console's check of the pinned release tag's signature (RT-6.48). Rejected: keeping the relay with its host
       process and the host copy, or the host copy alone.
     - **The login approval only at this machine** (owner, 2026-11-27, ask `cobsyafi9fdq784jupn9no74yh`): it
-      reaches the human through the browser the MCP server opens, the address and code in its log and the agent's
+      reaches the human through the browser the MCP server opens (until 0.131.0), the address and code in its log and the agent's
       terminal (RT-6.34 step 4), no DM and no ask in the home. Why: the bridge sending them for a session without
       a credential would need an endpoint where it cannot tell who asks, so anyone reaching it could have a person
       sent another client's login code (device-code phishing, RISK-29). The price: a session started with nobody at

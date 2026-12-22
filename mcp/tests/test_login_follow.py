@@ -143,7 +143,7 @@ async def test_the_line_says_nothing_of_a_browser_none_is_tried():
     """RT-6.34 step 4: no browser is opened for the device login any more (#1302), so the line
     never adds "no browser could be opened" (#1260); the person opens the link it shows."""
     grant = login.DeviceGrant(f"{ISSUER}/device", "", "BCDF-GHJK", 600)
-    shown = login_notice.Shown(ISSUER, err=io.StringIO())
+    shown = login_notice.Shown(err=io.StringIO())
     assert await shown.waiting(grant) is None
     line = hookapi._line_text(f"{ISSUER}/device", "BCDF-GHJK", 600, None)
     assert hookapi.NO_BROWSER not in line and "BCDF-GHJK" in line

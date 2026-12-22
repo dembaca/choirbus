@@ -68,8 +68,7 @@ class Shown:
     """The approval at this machine: the address and the code on stderr, and no browser (#1302).
     Never the device code, which no DeviceGrant carries."""
 
-    def __init__(self, issuer: str, *, err: TextIO | None = None) -> None:
-        self._issuer = issuer
+    def __init__(self, *, err: TextIO | None = None) -> None:
         self._err = err
 
     def _say(self, text: str) -> None:

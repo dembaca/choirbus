@@ -384,7 +384,7 @@ TYPE_THE_CODE = "open https://kc/device, log in and type the code ABCD-EFGH show
 
 async def test_the_machine_notice_says_only_the_own_human_can_approve():
     err = io.StringIO()
-    shown = login_notice.Shown("https://kc", err=err)
+    shown = login_notice.Shown(err=err)
     await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
                                           "ABCD-EFGH", 600))
     line = err.getvalue()
@@ -405,7 +405,7 @@ async def test_no_browser_opens_for_the_device_login(monkeypatch):
     monkeypatch.setattr("subprocess.run", lambda *a, **kw: started.append(a))
     monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: started.append(a))
     err = io.StringIO()
-    shown = login_notice.Shown("https://kc", err=err)
+    shown = login_notice.Shown(err=err)
     got = await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
                                                 "ABCD-EFGH", 600))
     assert got is None and started == [] and not hasattr(login_notice, "open_browser")
@@ -763,7 +763,7 @@ def _login_env(monkeypatch, tmp_path):
 
 def _check_current():
     """RT-6.34, #154: the stdio server logs in itself, on keystore.default(), and
-    tells the human at this machine (browser, stderr)."""
+    tells the human at this machine (stderr, no browser)."""
     lg = login.current()
     assert isinstance(lg, login.Login)
     assert isinstance(lg._store, login.Deferred)          # chosen off the event loop, on first use
