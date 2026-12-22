@@ -333,12 +333,19 @@ func (m *Manager) RefreshMember(ctx context.Context, person, login string, read 
 	if samePerson(ci.Config, *want) {
 		return false, nil
 	}
-	err = m.ensurePersonConsumerOnce(ctx, PresenceStream, want, person)
+	err = m.makeMemberAgain(ctx, want, person)
+	return err == nil, err
+}
+
+// makeMemberAgain makes the consumer anew (the old one is deleted first) and tries once more when
+// that fails, with a warning: a member without presence waits for her next renewal otherwise.
+func (m *Manager) makeMemberAgain(ctx context.Context, want *nats.ConsumerConfig, person string) error {
+	err := m.ensurePersonConsumerOnce(ctx, PresenceStream, want, person)
 	if err != nil {
 		m.log.Warn("consumers", "event", "member consumer not made again, once more", "person", person, "reason", err.Error())
 		err = m.ensurePersonConsumerOnce(ctx, PresenceStream, want, person)
 	}
-	return err == nil, err
+	return err
 }
 
 // PersonGoalsHistory is how far back the goals consumer starts: the whole GOALS stream, the
