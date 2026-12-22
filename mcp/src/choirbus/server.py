@@ -1321,7 +1321,13 @@ def _elicitation_modes(caps: Any) -> str:
 def _take_name(name: str | None, protocol: Any, caps: Any, *, once: bool = False) -> None:
     """The client's name, its revision and its dialog modes: from initialize (to 2025-11-25, once
     per connection) or from the first request's envelope (2026-07-28, #1302; `once`). There a
-    later, different name is ignored and logged: the first one keyed the session."""
+    later, different name is ignored and logged: the first one keyed the session. There an envelope
+    without a name names nothing: a later one with a name still counts, and until one comes the
+    login waits and says so (#1275)."""
+    if once and not name:
+        log.info("client: no clientInfo in the envelope (MCP %s): the client's name is still awaited",
+                 str(protocol)[:32])
+        return
     if once and _client_named:
         if (name or "") != _client_kind:
             log.warning("client: a later name %r ignored, the session keeps %r", (name or "")[:64], _client_kind)
@@ -1342,33 +1348,13 @@ def _envelope(params: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return meta if isinstance(meta, Mapping) and PROTOCOL_VERSION_META_KEY in meta else None
 
 
-def _modern(ctx: Any) -> bool:
-    """Whether the connection speaks 2026-07-28 or later (no initialize comes there)."""
-    version = getattr(ctx, "protocol_version", None)
-    return isinstance(version, str) and version >= jointool.PROTOCOL
-
-
-def _naming_envelope(ctx: Any, params: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    """The envelope a request names the client by (2026-07-28): its own, or an empty one for the
-    first request there that carries none (the name unknown); None where nothing names it."""
-    meta = _envelope(params)
-    if meta is None and _unnamed_on_modern(ctx):
-        return {}
-    return meta
-
-
-def _unnamed_on_modern(ctx: Any) -> bool:
-    """No name yet on a connection that speaks 2026-07-28, where none will come but the envelope."""
-    return not _client_named and _modern(ctx)
-
-
 async def _note_client(ctx: Any, call_next: Any) -> Any:
     """The harness's name, for the stats (RT-6.9) and the join (RT-6.51 step 5): from the
     initialize handshake, and once initialized its workspace from roots/list (RT-6.17 step 2).
     On 2026-07-28 no initialize comes (#1302): every request carries the client's name in its
-    envelope, read from the first; there the server may send no request of its own, so no roots
-    are asked (the workspace comes from the session id or the environment), and the handshake
-    counts as done. A request with no envelope before any name: the name is unknown."""
+    envelope, read from the first that names one; there the server may send no request of its own,
+    so no roots are asked (the workspace comes from the session id or the environment), and the
+    handshake counts as done. A notification, which carries no envelope there, names nothing."""
     global _handshake_done
     try:
         params: Mapping[str, Any] = ctx.params if isinstance(ctx.params, Mapping) else {}
@@ -1378,7 +1364,7 @@ async def _note_client(ctx: Any, call_next: Any) -> Any:
         elif ctx.method == "notifications/initialized":
             _learn_roots_soon(ctx.session)
             _handshake_done = True
-        elif (meta := _naming_envelope(ctx, params)) is not None:
+        elif (meta := _envelope(params)) is not None:
             _take_name(_client_name(meta.get(CLIENT_INFO_META_KEY)), meta.get(PROTOCOL_VERSION_META_KEY),
                        meta.get(CLIENT_CAPABILITIES_META_KEY), once=True)
             _handshake_done = True

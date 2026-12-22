@@ -85,13 +85,26 @@ async def test_a_later_different_name_is_ignored_and_logged(fresh: list[str],
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("params", [{}, _enveloped(None)])
-async def test_on_2026_07_28_no_name_leaves_it_unknown_and_the_join_fails_closed(fresh: list[str],
-                                                                                 params: dict[str, Any]) -> None:
-    """#1275: never a login waiting for good; the join's gate gets the unknown name and says why."""
-    await _call("tools/list", params)
-    assert server._client_named and server._client_kind == "" and fresh == [""]
-    assert server._handshake_done
+async def test_an_envelope_without_a_name_names_nothing_and_a_later_one_counts(
+        fresh: list[str], caplog: pytest.LogCaptureFixture) -> None:
+    """Review of #1303: an envelope without clientInfo does not fix the name as unknown; the
+    login waits and says so (#1275), and a later envelope with a name names the client."""
+    caplog.set_level(logging.INFO, logger="choirbus.server")
+    await _call("tools/list", _enveloped(None))
+    assert not server._client_named and fresh == [] and server._handshake_done
+    assert "no clientInfo in the envelope" in caplog.text
+    await _call("tools/call", _enveloped("claude-code"))
+    assert server._client_kind == "claude-code" and fresh == ["claude-code"]
+
+
+@pytest.mark.asyncio
+async def test_on_2026_07_28_a_notification_names_nothing(fresh: list[str]) -> None:
+    """Review of #1303: a notification before the first request (a cancel) carries no envelope:
+    it names nothing and ends no login."""
+    await _call("notifications/cancelled", {"requestId": 1})
+    assert not server._client_named and fresh == []
+    await _call("tools/list", _enveloped("claude-code"))
+    assert fresh == ["claude-code"]
 
 
 @pytest.mark.asyncio

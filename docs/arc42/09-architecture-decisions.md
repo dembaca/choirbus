@@ -8557,14 +8557,17 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      tool refused it as "too old". URL mode is in that revision too, as the server's own request
      `elicitation/create` (`ServerSession.elicit_url`), and Claude Code declares it there from
      2.1.287. So before 2026-07-28 the tool sends the dialog itself and waits in the tool call for
-     the person's answer, which it reads as round 2; a client that does not offer URL mode, or
+     the person's answer, which it reads as round 2, raced against the sign-in: one that ends
+     first (the redirect taken in, or the listener's 5 minutes over) gives its outcome and the
+     dialog's request is withdrawn, so a dialog nobody answers never holds the call; a client that does not offer URL mode, or
      refuses the request, gets no dialog and the device login, said as "the device login is the
      way in this session", never as an old protocol. Before 2025-11-25 there is no URL mode.
    - **A session without a channel** speaks 2026-07-28, where no `initialize` comes: the server
      never read the client's name, so a join by `?owner=` alone waited for good (#1275's dead end).
      The name now comes from the first request's envelope (`_meta`'s
-     `io.modelcontextprotocol/clientInfo`), once: a later different name is ignored and logged, and
-     a first request without one leaves the name unknown, so the join fails closed and says so. No
+     `io.modelcontextprotocol/clientInfo`), once: a later different name is ignored and logged; an
+     envelope without the name, or a notification, names nothing, so a later one still counts and
+     until then the login waits and says so (#1275). No
      roots are asked there (the protocol allows the server no request of its own); the workspace
      comes from the session id or the environment, which Claude Code always sets.
    - The server logs, at its start, the revision and the modes the client offers under

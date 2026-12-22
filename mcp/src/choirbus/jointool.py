@@ -50,6 +50,8 @@ GONE = ("the sign-in dialog's outcome is no longer known; "
         "/choirbus:join shows the login's state to the person")
 # How long a sign-in's outcome waits for round 2 after it ended.
 KEEP_SEC = 120.0
+# Beyond codeflow.WAIT_SEC, how long the dialog's own request (before PROTOCOL) may still wait.
+DIALOG_GRACE_SEC = 15.0
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -192,14 +194,36 @@ async def _ask(call: Round, key: str, flow: codeflow.Flow, task: asyncio.Task[st
 
 async def _ask_itself(elicit: Callable[[str, str, str], Awaitable[Any]], key: str, flow: codeflow.Flow,
                       task: asyncio.Task[str]) -> str:
-    """Before PROTOCOL: the dialog as the server's own request; its answer is round 2 at once."""
+    """Before PROTOCOL: the dialog as the server's own request, raced against the sign-in (review
+    of #1303): the person's answer is round 2 at once; a sign-in that ends first (the redirect came
+    and was taken in, or its listener ran out) gives its outcome and the dialog's request is
+    withdrawn, so a dialog nobody answers never holds the tool call past the listener's
+    codeflow.WAIT_SEC. A second /choirbus:join while it is open sends the same dialog again (the
+    same elicitation id), raced against the same sign-in."""
+    dialog = asyncio.ensure_future(elicit(_message(), flow.url, key))
     try:
-        answer = await elicit(_message(), flow.url, key)
+        await asyncio.wait({dialog, task}, timeout=codeflow.WAIT_SEC + DIALOG_GRACE_SEC,
+                           return_when=asyncio.FIRST_COMPLETED)
+    except asyncio.CancelledError:
+        # the tool call was cancelled: the dialog goes, the listener stays until its own
+        # codeflow.WAIT_SEC, so a sign-in the person finishes is still taken in
+        dialog.cancel()
+        raise
+    if not dialog.done():
+        dialog.cancel()
+        return await asyncio.shield(task) if task.done() else _gave_up(flow, task)
+    try:
+        answer = dialog.result()
     except Exception as exc:  # noqa: BLE001 - no back channel, a refused request: no dialog, the kind only
         log.warning("login: the sign-in dialog was not shown (%s)", type(exc).__name__)
         _end(flow, task)
         return NO_DIALOG.format(why=f"the client did not show it ({type(exc).__name__})")
     return await _finish(flow, task, answer)
+
+
+def _gave_up(flow: codeflow.Flow, task: asyncio.Task[str]) -> str:
+    _end(flow, task)
+    return NOT_SIGNED.format(why="the dialog was not answered in time")
 
 
 def _waits(flow: codeflow.Flow, task: asyncio.Task[str]) -> bool:

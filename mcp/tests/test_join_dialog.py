@@ -437,3 +437,36 @@ async def test_through_the_sdks_client_on_2025_11_25(running, monkeypatch):
     text = "".join(c.text for c in result.content if isinstance(c, TextContent))
     assert text == jointool.JOINED.format(user="alice")
     assert seen and seen[0] not in text and lg.state().state == "token"
+
+
+async def test_on_2025_11_25_a_sign_in_that_ends_first_withdraws_the_dialog(running):
+    """Review of #1303: the person signs in but never answers the dialog; the tool call ends with
+    the sign-in's outcome, and the dialog's request is withdrawn."""
+    lg, _ = running
+    pending: list[asyncio.Future[ElicitResult]] = []
+
+    async def elicit(message: str, url: str, key: str) -> ElicitResult:
+        asyncio.get_running_loop().create_task(_browse(url))
+        pending.append(asyncio.get_running_loop().create_future())
+        return await pending[-1]  # never answered
+
+    out = await asyncio.wait_for(_run(protocol="2025-11-25", elicit=elicit), 5)
+    assert out == jointool.JOINED.format(user="alice") and lg.state().state == "token"
+    await asyncio.sleep(0)
+    assert pending[0].cancelled()
+
+
+async def test_on_2025_11_25_a_dialog_nobody_answers_ends_with_the_listener(running, monkeypatch):
+    """Review of #1303: neither an answer nor a sign-in: the call ends at the listener's deadline,
+    never hangs, and the device login stays the way."""
+    monkeypatch.setattr(jointool.codeflow, "WAIT_SEC", 0.2)
+    monkeypatch.setattr(jointool, "DIALOG_GRACE_SEC", 0.1)
+
+    async def elicit(message: str, url: str, key: str) -> ElicitResult:
+        await asyncio.sleep(60)
+        raise AssertionError("never answered")
+
+    out = await asyncio.wait_for(_run(protocol="2025-11-25", elicit=elicit), 5)
+    assert isinstance(out, str) and "device login" in out
+    await asyncio.sleep(0)
+    assert jointool._waiting() is None
