@@ -510,6 +510,7 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	// before its records are read.
 	l.noSettle = true
 	l.chat.Channels["bob"] = []string{"home"}
+	stopReference := startReference(t, l.url)
 	var wg sync.WaitGroup
 	var durMu sync.Mutex
 	var durs []time.Duration
@@ -533,6 +534,7 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+	ref, refs := stopReference()
 	sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
 	t.Logf("fifty logins at once, client side: min %s, median %s, p90 %s, max %s",
 		durs[0], durs[len(durs)/2], durs[len(durs)*9/10], durs[len(durs)-1])
@@ -554,9 +556,41 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 		}
 		named += len(holders)
 	}
-	if named < 25 {
-		t.Errorf("only %d of the 50 logins carry a readable name — the lock's budget starves the tail more than half", named)
+	fit := float64(aliasScanBudget) / float64(ref)
+	floor := burstNamedFloor(fit)
+	t.Logf("fifty logins at once: %d of 50 carry a readable name, floor %d; reference scan during the burst %s (median of %d), %.1f fit the budget",
+		named, floor, ref, refs, fit)
+	if named < floor {
+		t.Errorf("only %d of the 50 logins carry a readable name, below %d (%.1f reference scans fit the %s budget on this machine now) — the lock starves the burst",
+			named, floor, fit, aliasScanBudget)
 	}
+}
+
+// burstNamedFloor is how many of the fifty must carry a readable name, from `fit`: how many
+// reference scans (referenceScan: JetStream's part of one scan-and-publish, timed during the
+// burst by the test's own code, none of the service's) fit in aliasScanBudget on this machine
+// at this moment. A login waits at most that budget for the lock, so the count follows the
+// machine's speed: a fixed 25 failed CI runners (main too: as low as 16 of 50 in 36 bursts)
+// while it would pass a real regression on a fast machine.
+// Measured on dev (Apple M-series, -race; names, fit, names / fit per run):
+//
+//	healthy:                      GOMAXPROCS=1: 23–26, fit 12–18, 1.3–1.9
+//	                              GOMAXPROCS=2: 35–38, fit 30–42, 0.94–1.18
+//	the scan 20 ms slower (lock): GOMAXPROCS=1: 20–21, fit 25–32, 0.65–0.8
+//	                              GOMAXPROCS=2: 22–25, fit 50–59, 0.4–0.5
+//	the scan 50 ms slower (lock): GOMAXPROCS=1: 12–13, fit 35–43, 0.30–0.37
+//	                              GOMAXPROCS=2: 13, fit 67–78, 0.17–0.19
+//	CI (ubuntu-latest, auth.yml, three runs): 26, 26, 32 names, fit 17.2, 12.5, 22.8, 1.4–2.1,
+//	                              so floors of 10, 7 and 13
+//
+// What it finds for sure: the scan-and-publish under the lock 50 ms slower, red on every run.
+// What it does not: 20 ms slower is red on two cores but not always on one (0.65–0.8 is above
+// 0.6). 0.6 of fit keeps the healthy runs' worst (0.94) half again above the floor; never more
+// than 25, the old floor (half the burst), so a fast machine asks no more than before; never
+// less than 5, so a machine slow enough to bring fit near zero still fails a burst that names
+// nobody (CI's lowest floor was 7).
+func burstNamedFloor(fit float64) int {
+	return max(5, min(25, int(0.6*fit)))
 }
 
 // fakeReflect is a fake whose Taken reflects what was published through it:
@@ -710,5 +744,89 @@ func TestTheIndexedRecordCarriesTheAttestedAlias(t *testing.T) {
 	}
 	if len(ix2.got) != 1 || ix2.got[0].Alias != "" {
 		t.Errorf("record without an alias: %+v", ix2.got)
+	}
+}
+
+// startReference runs referenceScan on a connection of its own, one after another, until the
+// returned stop is called: it gives the median time and the number of scans. It runs during the
+// burst, so it is slowed by what slows the burst's own scans, but not by the service's code.
+func startReference(t *testing.T, url string) func() (time.Duration, int) {
+	t.Helper()
+	nc, err := nats.Connect(url, nats.UserInfo("jsmin", "pwd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var took []time.Duration
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for n := 0; ; n++ {
+			select {
+			case <-stop:
+				return
+			default:
+				took = append(took, referenceScan(t, nc, js, n))
+			}
+		}
+	}()
+	return func() (time.Duration, int) {
+		close(stop)
+		<-done
+		if len(took) == 0 {
+			t.Fatal("no reference scan finished during the burst")
+		}
+		sort.Slice(took, func(i, j int) bool { return took[i] < took[j] })
+		return took[len(took)/2], len(took)
+	}
+}
+
+// referenceScan is what one alias scan asks of JetStream, with plain nats.go: two
+// last-per-subject reads of the attest records (the agent's own, then all) and one publish
+// read back, as alias() and attest() do under the lock.
+func referenceScan(t *testing.T, nc *nats.Conn, js nats.JetStreamContext, n int) time.Duration {
+	start := time.Now()
+	referenceRead(t, nc, js, "presence.attest.reference.v1")
+	referenceRead(t, nc, js, "presence.attest.*.v1")
+	// the stream acknowledges nothing (no_ack): publish, then read the subject's last message
+	// back, as NATSAttester.Publish does
+	if err := nc.Publish("presence.attest.reference.v1", fmt.Appendf(nil, `{"agent":"reference","n":%d}`, n)); err != nil {
+		t.Errorf("reference publish: %v", err)
+	}
+	if _, err := nc.Request("$JS.API.STREAM.MSG.GET.PRESENCE",
+		[]byte(`{"last_by_subj":"presence.attest.reference.v1"}`), 2*time.Second); err != nil {
+		t.Errorf("reference read-back: %v", err)
+	}
+	return time.Since(start)
+}
+
+// referenceRead reads the last record of every subject filter matches, through an ephemeral push
+// consumer, as aliasReads.lastPerSubject does.
+func referenceRead(t *testing.T, nc *nats.Conn, js nats.JetStreamContext, filter string) {
+	deliver := nats.NewInbox()
+	sub, err := nc.SubscribeSync(deliver)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	ci, err := js.AddConsumer("PRESENCE", &nats.ConsumerConfig{
+		DeliverSubject: deliver, FilterSubject: filter,
+		DeliverPolicy: nats.DeliverLastPerSubjectPolicy, AckPolicy: nats.AckNonePolicy,
+		InactiveThreshold: time.Second,
+	})
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	for i := uint64(0); i < ci.NumPending; i++ {
+		if _, err := sub.NextMsg(2 * time.Second); err != nil {
+			t.Errorf("reference read %s: %d of %d: %v", filter, i, ci.NumPending, err)
+			return
+		}
 	}
 }
