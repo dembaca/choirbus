@@ -291,26 +291,32 @@ class Dedupe:
         ack = parse_ack(reply)
         if not consumer or ack is None:
             return ""
-        if not self.consumer:
-            self.consumer = consumer
-        elif consumer != self.consumer:
+        self.consumer = self.consumer or consumer
+        if consumer != self.consumer:
             return ""
         run = self._run_of(conn, ack.consumer_seq)
         if run < self._run:
             return ""                               # the tail of an older consumer
         if run > self._run:
-            self._run = run
-            self._seen.clear()
-            self._seen_set.clear()
+            self._start(run)
         key = (ack.consumer_seq, ack.stream_seq)
         if key in self._seen_set:
             return ""                               # the other connection's copy
+        self._remember(key)
+        return consumer
+
+    def _start(self, run: int) -> None:
+        """A consumer made anew: what was read is forgotten."""
+        self._run = run
+        self._seen.clear()
+        self._seen_set.clear()
+
+    def _remember(self, key: tuple[int, int]) -> None:
         if len(self._seen) == self._seen.maxlen:
             self._seen_set.discard(self._seen[0])
         self._seen.append(key)
         self._seen_set.add(key)
-        self._last_cseq = ack.consumer_seq
-        return consumer
+        self._last_cseq = key[0]
 
 
 class View:
@@ -1162,11 +1168,14 @@ class PersonReader(_Publisher):
             await asyncio.sleep(backoff)
             return None
 
+    def _join_all(self, conn: int) -> None:
+        for seen in (self._presence, self._stats, self._goals, self._askcards, self._prompts, self._notices):
+            seen.join(conn)
+
     async def _subscribe(self, nc: Conn) -> None:
         view, settings, login = self.view, self.settings, self.login
         conn = id(nc)    # tells the two connections of a renewal's overlap apart (Dedupe)
-        for seen in (self._presence, self._stats, self._goals, self._askcards, self._prompts, self._notices):
-            seen.join(conn)   # before the first subscription: what it gets follows what was read
+        self._join_all(conn)   # before the first subscription: what it gets follows what was read
 
         async def presence(msg: Any) -> None:
             # the consumers' names are the login service's: the first seen
