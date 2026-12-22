@@ -104,6 +104,23 @@ def test_a_record_counts_only_once_the_carrier_has_caught_up() -> None:
     assert rec is not None and why == "" and rec.persons == {ALICE} and rec.by == OWNER and rec.until == NOW + 30 * DAY
 
 
+def test_nothing_counts_while_the_login_service_denies_the_carrier() -> None:
+    """An end of the follow would not arrive on such a connection (RT-6.54 step 3): the kept record
+    rests, in the presence too, and counts again once a login may read the carrier."""
+    assert _keep(_obj()) and _now()[0] is not None
+    assert follow.presence_flags(HOME, NOW + 120) == (True, True)
+    follow.carrier(False)
+    rec, why = _now()
+    assert rec is None and "no trust objects" in why
+    assert follow.presence_flags(HOME, NOW + 120) == (False, True)
+    follow.carrier(True)
+    assert _now()[0] is not None
+    follow.carrier(False)
+    follow.reset()
+    follow.carrier(True)
+    assert _now()[0] is None                                 # a denial's end brings no record of its own
+
+
 def test_the_newest_record_by_iat_wins_and_an_older_one_replayed_changes_nothing() -> None:
     wide = _obj(persons=[ALICE, BOB])
     narrow = _obj(persons=[BOB], **_times(NOW + 10))
