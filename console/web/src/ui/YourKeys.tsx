@@ -95,13 +95,13 @@ export function PinLine({ anchor, view }: { anchor: string; view: KeysView | nul
   }, [anchor, view])
   if (line === null) return null
   return (
-    <details className="homes-note">
+    <details className="homes-note homes-pin">
       <summary>Pin these keys at a host (optional)</summary>
-      <p>Set this line as <code>CB_OWNER_PIN</code> at a host, where your agents cannot write it, and the host counts only
+      <p>Run this in the shell that starts your agents at a host, or put it where they cannot write it, and the host counts only
         these keys, and each only while this list also holds it: the console and the login service can then take a key away
-        there, never add one. A key you add later counts there once you set the new line.</p>
-      <p>It names these keys: {(view?.keys ?? []).map((k) => `${k.label} (${k.alg}, ${short(k.credential_id)})`).join(", ")}.</p>
-      <textarea readOnly rows={3} value={line} aria-label="Your pin line" onFocus={(e) => { e.currentTarget.select() }} />
+        there, never add one. A settings file takes the value after the <code>=</code> as <code>CB_OWNER_PIN</code>. A key you
+        add later counts there once you set the new line.</p>
+      <textarea readOnly rows={4} value={`export CB_OWNER_PIN=${line}`} aria-label="Your pin line" onFocus={(e) => { e.currentTarget.select() }} />
     </details>
   )
 }

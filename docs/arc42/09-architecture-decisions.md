@@ -3664,7 +3664,9 @@ administrator's consent are ADR-025's; how a person's key reaches the host is AD
    - **A member reads the homes she belongs to** (added 2026-12-13, #927, ask
      n1:ai-agent-bus-dev:16940): read-only, each home's name, owner and state, never its other
      people; and her own agents that hold a credential now (`GET /v1/my-agents`: name, home,
-     last credential). See RT-6.50 step 4.
+     last credential; a card "Your agents" on the Manage page showed them until 0.131.0, removed
+     by #1337 since the Agents page does, and the route now only feeds the rows' counts). See
+     RT-6.50 step 4.
 
 3. **What a home's owner may do to their own home**, all through the console or the command
    line, all as themselves: change its members; choose and drop the bridges that carry it; halt
@@ -3961,7 +3963,27 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      remembers the record's keys; from then on a key counts only while both the
      current record and the memory hold it, so an agent that edits the memory
      can only take keys away, and the server side can take keys away or add one
-     that is reported.
+     that is reported. **The memory is each installation's own** (#1330, 0.131.0):
+     its name carries a hash of the login's issuer and client, as the device key's
+     does (ADR-038 point 6 as amended), so a key registered at one installation
+     never closes another on the same host. An installation without an entry of
+     its own first takes over another installation's entry for the record's relying
+     party id and origin (the newest): the same console under another issuer or
+     client, a moved realm, keeps its remembered keys and is no first use. The one memory every installation
+     shared before 0.131.0 is never written again; an installation without an
+     entry of its own takes the shared entry over whole when its record names the
+     entry's relying party id and origin, and treats it as another's (and itself
+     as a new host) once another installation's own memory holds the same anchor
+     with that relying party id and origin. Otherwise (no record yet, or one of
+     another console: the other installation, or this one's moved console) nothing
+     counts until that is clear. A takeover decides nothing an agent with write
+     access to the login store could not decide before: such an agent opens the
+     other installation by deleting the shared file (the next start is a first
+     use) as it could by forging another installation's memory. **What stays open:** a
+     host that reads no record after its issuer or client changed looks like a new
+     host and runs on names; that cannot be told from a real second installation.
+     The settings fingerprint, which covers issuer and client, guards against a
+     forged change, not under `tls-only`; there `CB_OWNER_PIN` keeps the keys fixed.
    - **Approvals only from first keys or signed in.** A key counts for approvals
      when the host saw it at first use, or when a `key-added` (point 5) signed by
      a key that counted for approvals then brought it in. A key new on the
@@ -7331,7 +7353,7 @@ who are no operators see more in the console (#927).
   `test_person.py`, `test_fleet.py`). Point 6's member group check is the login service's
   alone (amended there).
 - **The console's pages are built for 0.125.0** (point 5's views: `App.roleOf` with `member`,
-  `TopBar.MEMBER_NAV` without Stats, no graph, no per-agent stats, the asks read only through
+  `TopBar.MEMBER_NAV` without Stats, no graph (hers since 0.131.0, #1337), no per-agent stats, the asks read only through
   `Unfolded`'s `onThread={null}` around the answer box, no threads in `Detail`;
   `memberView.test.tsx`), with the operator guide and the site.
 - **Read by an independent Opus subagent** before the owner's question; its two blockers (which
@@ -7439,7 +7461,9 @@ who are no operators see more in the console (#927).
 5. **The console** connects a member's session with the kind `person-read` and a reader of its
    own (`PersonReader` with a member scope), and opens for it the routes whose data comes from
    that reader alone: the fleet stream, `/v1/asks`, `/v1/goals`, `/v1/groups`, `/v1/notices`
-   with its "Seen", `/v1/prompts`. It keeps `/v1/stats`, `/v1/agent-stats`, `/v1/graph`,
+   with its "Seen", `/v1/prompts`, and since 0.131.0 `/v1/graph` (#1337: the graph is built
+   from the same reading as the list beside it; until then it stayed the operators' without a
+   reason). It keeps `/v1/stats`, `/v1/agent-stats`,
    `/v1/threads/…`, `/metrics`, the answer to an ask and the remark for operators (403 as today).
    The pages show a member the Agents, Asks and Progress views with the rows her reader
    delivers, without answer buttons, and no Stats and no Administration tab. Her send-only
