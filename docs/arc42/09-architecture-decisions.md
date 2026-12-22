@@ -3664,7 +3664,9 @@ administrator's consent are ADR-025's; how a person's key reaches the host is AD
    - **A member reads the homes she belongs to** (added 2026-12-13, #927, ask
      n1:ai-agent-bus-dev:16940): read-only, each home's name, owner and state, never its other
      people; and her own agents that hold a credential now (`GET /v1/my-agents`: name, home,
-     last credential). See RT-6.50 step 4.
+     last credential; a card "Your agents" on the Manage page showed them until 0.131.0, removed
+     by #1337 since the Agents page does, and the route now only feeds the rows' counts). See
+     RT-6.50 step 4.
 
 3. **What a home's owner may do to their own home**, all through the console or the command
    line, all as themselves: change its members; choose and drop the bridges that carry it; halt
@@ -3961,7 +3963,27 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      remembers the record's keys; from then on a key counts only while both the
      current record and the memory hold it, so an agent that edits the memory
      can only take keys away, and the server side can take keys away or add one
-     that is reported.
+     that is reported. **The memory is each installation's own** (#1330, 0.131.0):
+     its name carries a hash of the login's issuer and client, as the device key's
+     does (ADR-038 point 6 as amended), so a key registered at one installation
+     never closes another on the same host. An installation without an entry of
+     its own first takes over another installation's entry for the record's relying
+     party id and origin (the newest): the same console under another issuer or
+     client, a moved realm, keeps its remembered keys and is no first use. The one memory every installation
+     shared before 0.131.0 is never written again; an installation without an
+     entry of its own takes the shared entry over whole when its record names the
+     entry's relying party id and origin, and treats it as another's (and itself
+     as a new host) once another installation's own memory holds the same anchor
+     with that relying party id and origin. Otherwise (no record yet, or one of
+     another console: the other installation, or this one's moved console) nothing
+     counts until that is clear. A takeover decides nothing an agent with write
+     access to the login store could not decide before: such an agent opens the
+     other installation by deleting the shared file (the next start is a first
+     use) as it could by forging another installation's memory. **What stays open:** a
+     host that reads no record after its issuer or client changed looks like a new
+     host and runs on names; that cannot be told from a real second installation.
+     The settings fingerprint, which covers issuer and client, guards against a
+     forged change, not under `tls-only`; there `CB_OWNER_PIN` keeps the keys fixed.
    - **Approvals only from first keys or signed in.** A key counts for approvals
      when the host saw it at first use, or when a `key-added` (point 5) signed by
      a key that counted for approvals then brought it in. A key new on the
@@ -7331,7 +7353,7 @@ who are no operators see more in the console (#927).
   `test_person.py`, `test_fleet.py`). Point 6's member group check is the login service's
   alone (amended there).
 - **The console's pages are built for 0.125.0** (point 5's views: `App.roleOf` with `member`,
-  `TopBar.MEMBER_NAV` without Stats, no graph, no per-agent stats, the asks read only through
+  `TopBar.MEMBER_NAV` without Stats, no graph (hers since 0.131.0, #1337), no per-agent stats, the asks read only through
   `Unfolded`'s `onThread={null}` around the answer box, no threads in `Detail`;
   `memberView.test.tsx`), with the operator guide and the site.
 - **Read by an independent Opus subagent** before the owner's question; its two blockers (which
@@ -7454,7 +7476,9 @@ who are no operators see more in the console (#927).
 5. **The console** connects a member's session with the kind `person-read` and a reader of its
    own (`PersonReader` with a member scope), and opens for it the routes whose data comes from
    that reader alone: the fleet stream, `/v1/asks`, `/v1/goals`, `/v1/groups`, `/v1/notices`
-   with its "Seen", `/v1/prompts`. It keeps `/v1/stats`, `/v1/agent-stats`, `/v1/graph`,
+   with its "Seen", `/v1/prompts`, and since 0.131.0 `/v1/graph` (#1337: the graph is built
+   from the same reading as the list beside it; until then it stayed the operators' without a
+   reason). It keeps `/v1/stats`, `/v1/agent-stats`,
    `/v1/threads/…`, `/metrics` and the remark for operators (403 as today). Since 0.131.0 (#1341,
    point 4 as amended) it opens the answer to an ask (`POST /v1/asks/answer`) to her session
    too: which ask and which choice stay `answer_check`'s, the bounds as an operator's, the
@@ -7572,6 +7596,25 @@ who are no operators see more in the console (#927).
   showing members the Manage page alone; an older login service gives a member's `person-read`
   login the send-only credential, which reads nothing, and the console then shows the Manage
   page alone.
+
+**Amended 2026-12-22 (#1329): a new agent reaches a logged-in member at once.** A member's presence
+consumer holds one exact filter per agent of her sphere and was made anew only at her console's
+renewal, so an agent that logged in just after it appeared for her up to 10 minutes late. Now the
+login service, after it has indexed an agent that is new on this replica or with other homes (the
+trust index write of its credential, [RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)),
+makes the presence consumers of the logged-in members anew, on their sphere read fresh from the
+directory under the person's lock, never taken from the event, so nobody sees more than the next
+renewal would show. It runs after the agent's answer, on its own with its own deadline, so the
+agent's login is neither slower nor refused for it; logins within 2 seconds make one pass and two
+passes are 10 seconds apart. Which members are logged in is in JetStream itself: the presence
+consumers that carry the member marker and have a listener (`push_bound`), so a restart or another
+replica sees the same ones and no new store exists. A consumer is made anew by delete and add, as at
+a renewal, never `UpdateConsumer`: the server takes an updated filter list but does not deliver the
+records written before the update, and the new agent's attestation is written with its credential;
+a new consumer reads the last record of each subject again, which the console takes in (`Dedupe` in `nats_read.py` follows the consumer sequence per connection: a step back on a connection is a consumer made anew, only the other connection's copy during a renewal's overlap a repeat). An agent that comes back after its record ran out counts as new again, and each member's part of a pass has its own 5 s deadline. It makes nothing that is gone, no
+operator's (no marker) and none nobody listens on (a new one would start its 15 minutes again); if
+the add fails after the delete it tries once more and logs a warning, the renewal makes it. No new
+JetStream right: the calls are the renewal's own.
 
 ## ADR-036: The start service: a start rule, the owner's quota and a start on a coordinator's request
 
@@ -8095,8 +8138,16 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    public key for one device until each was rotated once; a theft alarm or a revoked key in one
    touches the others only while they still share the taken-over key. A copied key
    needs a rotate in each console on the machine (the answer and the theft alarm say so): the
-   shared seed stays for older hosts and for a console without its own entry, and once every
-   console has its own, no host of 0.131.0 or later reads it; removing it is the owner's decision.
+   shared seed stays for older hosts, and once every console has its own, no host of 0.131.0 or
+   later reads it; removing it is the owner's decision. **Taken over once** (#1334, built for
+   0.131.0): the shared seed goes to the first installation that starts, at most, and to none after
+   a rotate at any installation. The mark `nkey_seed_taken` beside it names the installation that
+   took it (its own entry's name) or holds `rotated`; it is read and written under its own lock, and
+   a start that finds that lock busy past the 5 s, or cannot write the mark, takes nothing, and so does one on a store with `nkey_seeds` and no mark (a host that ran 0.131.0's code before the mark gave an installation an entry of its own, which may hold the shared seed already; 0.130.0 never writes `nkey_seeds`). Every
+   further installation makes a key of its own and asks for one login approval. *Why:* with the
+   takeover once per installation a rotate at one console left exactly that key for a console not
+   started since, and two installations with one key, owner and session nonce had one NATS name,
+   so one set of state files.
    The sequence is
    [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) steps 7 and 10 and
    [RT-6.57](06-runtime-view.md#657-one-host-several-consoles) step 3.

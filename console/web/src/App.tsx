@@ -93,11 +93,6 @@ export function roleOf(me: Operator | null, asked: View): {
 /** The operators' own reads (the per-agent stats): on for an operator, never for a member. */
 export function operatorReads(readsOn: boolean, member: boolean): boolean { return readsOn && !member }
 
-/** Its children for an operator only (the graph, ADR-035 point 5). */
-function OperatorsOnly({ on, children }: { on: boolean; children: ReactNode }) {
-  return on ? <>{children}</> : null
-}
-
 // The owner's "Seen" and "Seen all" (RT-6.34): taken off the list at once, then read again; a
 // refusal is said and the next read shows the notices again. "Seen all": the server confirms its
 // own open list.
@@ -497,12 +492,11 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 </div>
                 {/* #353: the graph of the list's scope and search, folded at
                     start; its libraries load when it unfolds */}
-                {/* the graph is the operators' (GET /v1/graph, ADR-035 point 5) */}
-                <OperatorsOnly on={!member}><GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
+                <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
                   height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
-                  selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} /></OperatorsOnly>
+                  selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}

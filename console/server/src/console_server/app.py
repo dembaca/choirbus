@@ -1224,7 +1224,8 @@ class Console:
             return httpd.Response.json(read(query.get("by", "home"), query.get("scope", "mine")),
                                        headers=API_HEADERS)
         if path == "/v1/graph":
-            if refused := self._not_operator(headers):
+            # a reader's too (#1337): built from the session's own fleet, like the list beside it
+            if refused := self._not_reader(headers):
                 return refused
             # #353: the graph beside the list, over the list's scope only; the
             # operator's own person node is marked from the login's own record

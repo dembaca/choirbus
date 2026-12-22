@@ -5,7 +5,7 @@ import type { AgentCard, HomeAct, HomeRecord, HomesAnswer } from "../api/types"
 import { NAV, VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
 import { AdminLater, ADMIN_TEXT, noAgentsText, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
-  HomeActions, HomeRow, Inbox, chatPeopleLine, mandateEnd, mandateLook, OwnedRows, retiredText, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
+  HomeActions, HomeRow, Inbox, chatPeopleLine, mandateEnd, mandateLook, OwnedRows, retiredText, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
 import { OtherHomes } from "./TrustFollow"
 import { mockApi } from "../api/mock"
 
@@ -194,25 +194,7 @@ describe("the Homes page", () => {
     expect(renderToStaticMarkup(<OtherHomes names={{}} member={[]} />)).toBe("")
   })
 
-  it("lists her own agents signed in now, saying an empty list is not none (#927)", () => {
-    const now = Date.UTC(2026, 11, 13, 12, 0, 0)
-    const html = renderToStaticMarkup(<MyAgents now={now} agents={[
-      { name: "agent-a", home: "dev", last_login: now / 1000 - 180 }, { name: "agent-b", home: "", last_login: 0 }]} />)
-    expect(html).not.toContain("homes-note\">agent-a<") // no alias: the credential's name is the row's name, once
-    expect(html).toContain("signed in now")
-    expect(html).toContain("agent-a")
-    expect(html).toContain("home dev")
-    expect(html).toContain("last credential 3 min ago")
-    expect(html).toContain("no home")
-    expect(html).toContain("last credential unknown")
-    expect(html).not.toContain("<button")
-    // 0.121.0: the readable name is the row's name, the credential's name (a hash on NATS) a note beside it
-    const named = renderToStaticMarkup(<MyAgents now={now} agents={[
-      { name: "6azqzimfxo5vukhafoldadqxj", alias: "dem-bus-6azq", home: "dev", last_login: now / 1000 - 60 }]} />)
-    expect(named).toContain('homes-row__name">dem-bus-6azq<')
-    expect(named).toContain('homes-note">6azqzimfxo5vukhafoldadqxj<')
-    expect(renderToStaticMarkup(<MyAgents agents={[]} />)).toContain("None of your agents is signed in now.")
-    expect(renderToStaticMarkup(<MyAgents agents={null} />)).toContain("Loading…")
+  it("says how long ago in the unit that fits", () => {
     expect([ago(5_000), ago(90_000), ago(2 * 3600_000)]).toEqual(["5 s ago", "2 min ago", "2 h ago"])
   })
 

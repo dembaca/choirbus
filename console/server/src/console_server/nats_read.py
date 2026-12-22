@@ -254,33 +254,69 @@ class Dedupe:
     """One consumer's deliveries across a renewal's overlap: its name pinned
     at the first delivery (others are dropped), and a delivery already read
     on the other connection dropped the second time. A consumer made anew
-    starts its sequence again over other stream sequences: no repeat."""
+    (the login service does that for a new agent, #1329) counts from 1 again,
+    often over the same stream sequences: on one connection the consumer
+    sequence only rises, so a step back there is the new consumer's start. A
+    run counts the consumers seen; the memory of what was read is the
+    current run's, and what a connection still gets from an older run (its
+    old consumer's tail) is dropped."""
 
     def __init__(self) -> None:
         self.consumer = ""
         self._seen: deque[tuple[int, int]] = deque(maxlen=SEEN_MAX)
         self._seen_set: set[tuple[int, int]] = set()
         self._last_cseq = 0
+        self._run = 0
+        self._on: dict[int, tuple[int, int]] = {}   # per connection: its run and last consumer sequence
 
-    def take(self, reply: str | None) -> str:
-        """The consumer's name for a delivery to read, '' to drop it."""
+    def join(self, conn: int) -> None:
+        """A connection is about to subscribe: what it gets follows what was read."""
+        self._on.pop(conn, None)
+        self._on[conn] = (self._run, self._last_cseq)
+        if len(self._on) > 8:                       # the oldest connections are long closed
+            del self._on[next(iter(self._on))]
+
+    def _run_of(self, conn: int, cseq: int) -> int:
+        """The run a delivery on `conn` belongs to: a step back there starts the next."""
+        run, last = self._on.get(conn, (self._run, 0))
+        if cseq <= last:
+            run += 1
+        self._on[conn] = (run, cseq)
+        return run
+
+    def take(self, reply: str | None, conn: int = 0) -> str:
+        """The consumer's name for a delivery to read, '' to drop it. `conn`
+        names the connection it came on (any int that differs per connection)."""
         consumer = consumer_of(reply)
         ack = parse_ack(reply)
         if not consumer or ack is None:
             return ""
-        if not self.consumer:
-            self.consumer = consumer
-        elif consumer != self.consumer:
+        self.consumer = self.consumer or consumer
+        if consumer != self.consumer:
             return ""
+        run = self._run_of(conn, ack.consumer_seq)
+        if run < self._run:
+            return ""                               # the tail of an older consumer
+        if run > self._run:
+            self._start(run)
         key = (ack.consumer_seq, ack.stream_seq)
-        if ack.consumer_seq <= self._last_cseq and key in self._seen_set:
-            return ""
+        if key in self._seen_set:
+            return ""                               # the other connection's copy
+        self._remember(key)
+        return consumer
+
+    def _start(self, run: int) -> None:
+        """A consumer made anew: what was read is forgotten."""
+        self._run = run
+        self._seen.clear()
+        self._seen_set.clear()
+
+    def _remember(self, key: tuple[int, int]) -> None:
         if len(self._seen) == self._seen.maxlen:
             self._seen_set.discard(self._seen[0])
         self._seen.append(key)
         self._seen_set.add(key)
-        self._last_cseq = ack.consumer_seq
-        return consumer
+        self._last_cseq = key[0]
 
 
 class View:
@@ -1137,13 +1173,19 @@ class PersonReader(_Publisher):
             await asyncio.sleep(backoff)
             return None
 
+    def _join_all(self, conn: int) -> None:
+        for seen in (self._presence, self._stats, self._goals, self._askcards, self._prompts, self._notices):
+            seen.join(conn)
+
     async def _subscribe(self, nc: Conn) -> None:
         view, settings, login = self.view, self.settings, self.login
+        conn = id(nc)    # tells the two connections of a renewal's overlap apart (Dedupe)
+        self._join_all(conn)   # before the first subscription: what it gets follows what was read
 
         async def presence(msg: Any) -> None:
             # the consumers' names are the login service's: the first seen
             # on this login's own deliver subject is pinned
-            consumer = self._presence.take(msg.reply)
+            consumer = self._presence.take(msg.reply, conn)
             if not consumer:
                 return
             if msg.subject == self.record_subject:
@@ -1163,7 +1205,7 @@ class PersonReader(_Publisher):
                 view.fire()
 
         async def stats(msg: Any) -> None:
-            consumer = self._stats.take(msg.reply)
+            consumer = self._stats.take(msg.reply, conn)
             if consumer:
                 view.stats_lines += 1
                 # decoded strictly; a line outside the rules is dropped (steps 7 and 8)
@@ -1171,20 +1213,20 @@ class PersonReader(_Publisher):
                                        settings.stats_stream, consumer)
 
         async def goal_records(msg: Any) -> None:
-            consumer = self._goals.take(msg.reply)
+            consumer = self._goals.take(msg.reply, conn)
             # decoded strictly; a record outside the bridge's bounds is dropped (#326)
             if consumer:
                 view.goal_book.on_delivery(msg.subject, msg.data, msg.reply, consumer)
 
         async def ask_cards(msg: Any) -> None:
-            consumer = self._askcards.take(msg.reply)
+            consumer = self._askcards.take(msg.reply, conn)
             # decoded strictly; a card outside the rules is dropped (#667)
             if consumer and view.card_book.on_delivery(msg.subject, msg.data, msg.reply,
                                                        consumer):
                 view.fire()
 
         async def prompt_records(msg: Any) -> None:
-            consumer = self._prompts.take(msg.reply)
+            consumer = self._prompts.take(msg.reply, conn)
             # decoded strictly; a record outside the bridge's bounds is dropped whole
             if consumer and view.prompt_book.on_delivery(msg.subject, msg.data, msg.reply,
                                                          consumer):
@@ -1192,7 +1234,7 @@ class PersonReader(_Publisher):
 
         async def notice(msg: Any) -> None:
             # the theft notices of the own anchor (RT-6.34), from the notices bucket
-            consumer = self._notices.take(msg.reply)
+            consumer = self._notices.take(msg.reply, conn)
             if consumer and view.fleet.on_notice(msg.subject, msg.data, msg.headers,
                                                  msg.reply, consumer):
                 view.fire()

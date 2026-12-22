@@ -154,7 +154,11 @@ func (s *Service) indexTrust(ctx context.Context, ix TrustIndex, a Attestation, 
 			r.Channels = append(r.Channels, ch)
 		}
 	}
-	return ix.Index(ctx, r)
+	if err := ix.Index(ctx, r); err != nil {
+		return err
+	}
+	s.agentIndexed(r)
+	return nil
 }
 
 // attest resolves the host's names and publishes the attestation; it
