@@ -55,17 +55,17 @@ password every time.
 
 **One device key per installation** (#1266,
 [RT-6.34 steps 7 and 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): a host
-keeps its NATS user key per console (issuer and client) instead of one per store. Nothing to do: at
-its first start each installation takes the store's shared key over, so no agent asks for a new
-approval. From then on `/choirbus:join rotate` gives only its own installation a new key; the
+keeps its NATS user key per console (issuer and client) instead of one per store. The first
+installation that starts takes the store's shared key over and asks for no new approval; **every
+further console on the same store makes a key of its own, and its first agent asks for one login
+approval** (#1334: two consoles with one key gave an agent one name, so one set of state files).
+After a rotate at any console no console takes the shared key over. From then on `/choirbus:join rotate` gives only its own installation a new key; the
 others run on. The shared entry `nkey_seed` stays in the store, only read, so a host before 0.131.0
-on the same laptop keeps its key; a later release that serves no such host removes it. Until an
-installation's first rotate, installations that took the shared key over still share one public key.
+on the same laptop keeps its key; a later release that serves no such host removes it. No two installations of 0.131.0 or later share one public key.
 **A copied host key needs a rotate in every console's session on that machine,** one per console:
 a rotate leaves the shared `nkey_seed` in the store, so a host before 0.131.0 runs on with the old
-key, and a console that has no key of its own yet takes it over at its first start. A host of
-0.131.0 or later reads the shared entry only for a console without an entry of its own; once every
-console on the store has rotated, no such host needs it. Removing it is not automated.
+key; no console of 0.131.0 or later takes it over after that rotate. A host of 0.131.0 or later
+reads the shared entry only for the first console without an entry of its own. Removing it is not automated.
 
 **A note on an unsigned yes: the login service and the bridge before the hosts** (#1265,
 [RT-6.11 step 11](../arc42/06-runtime-view.md#611-asking-a-human)): a host that pins keys now writes
