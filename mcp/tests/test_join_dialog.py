@@ -503,6 +503,7 @@ def test_the_dialog_says_to_open_the_link_and_which_window_is_which():
     ({}, "no display here"),
     ({"DISPLAY": ":0"}, ""),
     ({"WAYLAND_DISPLAY": "wayland-0"}, ""),
+    ({"WSL_DISTRO_NAME": "Ubuntu"}, ""),  # the Windows browser, localhost forwarded
     ({"DISPLAY": ":0", "SSH_CONNECTION": "10.0.0.2 51000 10.0.0.1 22"}, "an SSH session"),
 ])
 async def test_a_linux_host_without_a_browser_of_its_own_gets_the_device_login(monkeypatch, running, env, why):

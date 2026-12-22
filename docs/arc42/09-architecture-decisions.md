@@ -8589,7 +8589,9 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      only through a tunnel (`ssh -L`). The dialog is not offered there (neither to the hook nor by
      the tool, which says why), and the device login, made for such a host, is the way. A tunnel
      was not chosen: its port is the system's, new at every dialog, so the person would have to set
-     one up per sign-in. A sandbox on the person's own machine (corral) keeps the dialog.
+     one up per sign-in. WSL counts as a browser (Claude Code opens the Windows one, and Windows
+     forwards localhost). corral on macOS keeps the dialog (the host test); elsewhere a sandbox
+     keeps it where it passes the display through.
    - **No way through a shell.** `commands/join.md` and `commands/login.md` (read only when the
      hook did not answer) named `choirbus-login.sh` in the person's shell, and after a declined
      dialog the model offered it; without the session's server it only reports. They name

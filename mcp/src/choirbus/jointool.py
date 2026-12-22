@@ -131,8 +131,8 @@ def _no_browser_here(environ: Mapping[str, str]) -> str:
     """Why no browser on this machine reaches the flow's loopback redirect, '' when one may (#1302):
     an SSH session's person sits at another machine, and a Linux host without a display has no
     browser of its own; a browser elsewhere reaches 127.0.0.1 only through a tunnel, so the device
-    login is the way there. A sandbox on the person's own machine (corral) keeps the dialog: the
-    link is copied into the browser beside it."""
+    login is the way there. corral on macOS keeps the dialog (shown there): the link is copied
+    into the browser beside it; elsewhere a sandbox keeps it where it passes the display through."""
     if environ.get("SSH_CONNECTION") or environ.get("SSH_TTY"):
         return "an SSH session: a browser at another machine never reaches this one's loopback"
     if _PLATFORM.startswith("linux") and not _display(environ):
@@ -141,8 +141,10 @@ def _no_browser_here(environ: Mapping[str, str]) -> str:
 
 
 def _display(environ: Mapping[str, str]) -> bool:
-    """Whether a Linux host has a desktop: an X or a Wayland display."""
-    return bool(environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY"))
+    """Whether a Linux host has a browser of its own: an X or a Wayland display, or WSL, where
+    Claude Code opens the Windows browser and Windows forwards localhost to the Linux side."""
+    names = ("DISPLAY", "WAYLAND_DISPLAY", "WSL_DISTRO_NAME", "WSL_INTEROP")
+    return any(environ.get(name) for name in names)
 
 
 def _before(protocol: str | None, revision: str) -> bool:
