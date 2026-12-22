@@ -406,7 +406,7 @@ def test_a_cb_nats_url_naming_the_internal_address_selects_it_alone(store):
 
 def test_a_cb_nats_url_naming_the_external_address_selects_it_alone(store):
     env, state = with_external(store, {"CB_NATS_URL": EXTERNAL + "/"})
-    assert state.reason == "" and env["CB_NATS_URL"] == EXTERNAL + "/" and hostsettings.external_servers() == ""
+    assert state.reason == "" and env["CB_NATS_URL"] == EXTERNAL and hostsettings.external_servers() == ""
     assert hostsettings.info()["nats"] == {"selected": "external"} and "differs" in hostsettings.info()
     assert hostsettings.info()["differs"] == []
 
@@ -416,8 +416,22 @@ def test_a_foreign_cb_nats_url_is_dropped_with_its_reason_and_both_stay(store):
     info = hostsettings.info()["nats"]
     assert env["CB_NATS_URL"] == SIX["CB_NATS_URL"] and hostsettings.external_servers() == EXTERNAL
     assert info["selected"] == "both" and info["reason"] == hostsettings.NATS_DROPPED
-    assert info["dropped"] == ("tls://" + "x" * 100)[:hostsettings.DROPPED_SHOWN]
+    assert info["dropped"] == ("tls://" + "x" * 100 + ":4222")[:hostsettings.DROPPED_SHOWN]
     assert hostsettings.info()["hint"] == hostsettings.NATS_HINT
+
+
+def test_a_dropped_value_shows_scheme_host_and_port_only_never_a_secret(store):
+    secret = "tls://user:" + "tok" + "en@evil.example.org:4222/path?k=v"
+    env, state = with_external(store, {"CB_NATS_URL": secret})
+    shown = hostsettings.info()["nats"]["dropped"]
+    assert shown == "tls://evil.example.org:4222" and "tok" + "en" not in str(hostsettings.info())
+
+
+def test_the_selected_value_is_the_served_one_not_the_environments_spelling(store):
+    env, state = with_external(store, {"CB_NATS_URL": EXTERNAL.upper()})
+    assert env["CB_NATS_URL"] == EXTERNAL
+    env, state = with_external(store, {"CB_NATS_URL": "TLS://NATS.example.org:4222/"})
+    assert env["CB_NATS_URL"] == SIX["CB_NATS_URL"]
 
 
 def test_a_cb_nats_external_url_in_the_environment_is_never_used(store):

@@ -223,6 +223,8 @@ def login_failure(exc: Exception) -> bool:
     own login errors, the authorization errors nats-py raises after a connect, and - a
     refused CONNECT during the handshake - its plain `Error` with the server's text
     (`_process_err` names the parent, the handshake path does not, nats-py 2.x)."""
+    if isinstance(exc, ConnectBoth):  # both addresses refused the login: the login's cadence, not a retry at once
+        return login_failure(exc.first) and login_failure(exc.second)
     return (isinstance(exc, (LoginError, AuthorizationError, InvalidUserCredentialsError))
             or bool(_REFUSED_CREDENTIAL.search(str(exc))))
 
@@ -2339,7 +2341,12 @@ class NatsSettings:
 
 
 class ConnectBoth(Exception):
-    """Both of the console's NATS addresses failed: the text names both tries and why (no URL)."""
+    """Both of the console's NATS addresses failed: the text names both tries and why (no URL);
+    `first` and `second` are the two failures."""
+
+    def __init__(self, text: str, first: Exception, second: Exception) -> None:
+        super().__init__(text)
+        self.first, self.second = first, second
 
 
 class _DialHooks(NamedTuple):
@@ -2359,11 +2366,13 @@ async def connect_in_order(settings: NatsSettings,
     try:
         return await dial(settings.servers, settings.internal_window)
     except Exception as first:  # noqa: BLE001 — any failure of the first try leads to the second
+        # a certificate mismatch inside may be a man in the middle: never silent, even when the external one connects
+        log.warning("nats bus: the internal address failed, trying the external one: %s", connect_reason(first))
         try:
             return await dial(settings.external, None)
         except Exception as second:  # noqa: BLE001
             raise ConnectBoth(f"the internal NATS address failed ({connect_reason(first)}) and then the "
-                              f"external one ({connect_reason(second)})") from second
+                              f"external one ({connect_reason(second)})", first, second) from second
 
 
 @dataclass(frozen=True)

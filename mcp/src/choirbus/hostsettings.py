@@ -41,6 +41,7 @@ import time
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
+from urllib.parse import urlsplit
 
 from . import config, dnsfp, hostjoin, keystore, release, served, startstage
 
@@ -358,13 +359,27 @@ def _select_nats(values: Mapping[str, str], env: Mapping[str, str]) -> _Nats:
         return _Nats()
     hand = _hand_nats(env)
     if _names(hand, internal):
-        return _Nats({"selected": "internal"}, hand)
+        return _Nats({"selected": "internal"}, internal)
     if _names(hand, external):
-        return _Nats({"selected": "external"}, hand)
+        return _Nats({"selected": "external"}, external)
     info = {"selected": "both" if external else "internal"}
     if hand:
-        info |= {"dropped": served.shown(hand)[:DROPPED_SHOWN], "reason": NATS_DROPPED}
+        info |= {"dropped": _address_shown(hand), "reason": NATS_DROPPED}
     return _Nats(info, internal, external)
+
+
+def _address_shown(value: str) -> str:
+    """A dropped value as bus_info shows it: the first entry's scheme, host and port only, never a user,
+    a password, a path or a query (a secret may sit there); '(unreadable)' when it has no host."""
+    entry = next((e for e in re.split(r"[,\s]+", value) if e), "")
+    try:
+        parts = urlsplit(entry)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return "(unreadable)"
+    if not host or not parts.scheme:
+        return "(unreadable)"
+    return served.shown(f"{parts.scheme.lower()}://{host}{f':{port}' if port else ''}")[:DROPPED_SHOWN]
 
 
 def _names(hand: str, served_value: str) -> bool:

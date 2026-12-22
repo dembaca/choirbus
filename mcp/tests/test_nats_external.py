@@ -61,6 +61,20 @@ def test_both_failing_the_text_names_both_tries() -> None:
     assert "bus.example.org" not in text
 
 
+def test_both_refusing_the_login_is_a_login_failure_one_alone_is_not() -> None:
+    """The login's cadence (#222), not a retry at once, when both addresses refused the credential."""
+    refused = natsbus.AuthorizationError("authorization violation")
+    both = natsbus.ConnectBoth("x", refused, refused)
+    assert natsbus.login_failure(both)
+    assert not natsbus.login_failure(natsbus.ConnectBoth("x", refused, ConnectionRefusedError("no")))
+
+
+def test_a_failed_internal_try_is_logged_even_when_the_external_one_connects(caplog) -> None:
+    with caplog.at_level("WARNING"):
+        run(settings(external=EXTERNAL), Dials(bad=(INTERNAL,)))
+    assert "the internal address failed, trying the external one" in caplog.text
+
+
 def test_the_internal_window_is_a_real_timeout() -> None:
     async def slow(servers: tuple[str, ...], window: float | None) -> object:
         if servers == INTERNAL:

@@ -100,7 +100,7 @@ PROVEN = {
         # crown, member and ask state records by one table; PublishRefused names a refused publish: the tags pass again;
         # #1280 (0.131.0): natsbus connects to the console's internal address, then its external one
         # (`_dial` split out of `_open`, `connect_in_order`), which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "9f9935ea74a01e345311360ec9958f574b2a1c806c85820f9140fcba32423a7c",
+        "12aff47dfafccdbd73c6883f0f8c2e25b4610f5ee06cdac62b3e1470f83287ff",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
